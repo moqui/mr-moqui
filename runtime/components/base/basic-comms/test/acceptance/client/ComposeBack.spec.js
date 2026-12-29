@@ -5,7 +5,7 @@
 // Drafts by its subject, with the bold word as it was typed. The user is ChatWalkFixtures' chat.walk.a, whose mail account
 // is never reached (a draft only). An acceptance test (a walk against the suite's server):
 // ./moq accept basic-comms --spec ComposeBack
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 let a = null
 
 // the draft of this subject: its body as composeData answers it, or null while Drafts has none
@@ -40,10 +40,12 @@ function write(page, subject) {
     page.locator(".m-compose input[name=subject]").click()
     page.keyboard.type(subject)
     page.locator(".m-compose [contenteditable=true]").click()
+    // the editor's bold key is Command's on a Mac
+    const bold = page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta+b" : "Control+b"))
     page.keyboard.type("Keep ")
-    page.keyboard.press("Control+b")
+    page.keyboard.press(bold)
     page.keyboard.type("bold")
-    page.keyboard.press("Control+b")
+    page.keyboard.press(bold)
     page.keyboard.type(" here.")
 }
 function back(page) {

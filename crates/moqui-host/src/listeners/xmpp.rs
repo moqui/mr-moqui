@@ -212,6 +212,12 @@ impl Running<XmppLive> for XmppRun {
         starttls.or(direct)
     }
 
+    /// Its client ports' and its federation port's.
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        let clients = self.node.addresses().into_iter().flatten();
+        clients.chain(self.node.s2s_address()).collect()
+    }
+
     /// The next session reads the new settings; the sessions open keep theirs.
     fn apply(&mut self, live: &XmppLive) {
         for problem in &live.problems {

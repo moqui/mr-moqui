@@ -7,7 +7,7 @@
 // the sign-in page; a revoked link's page is not found. The users are ChatWalkFixtures'. An acceptance test (a walk against
 // the suite's server):
 // ./moq accept basic-comms --spec ChatInvites
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 let a = null
 let b = null
 const rooms = {}

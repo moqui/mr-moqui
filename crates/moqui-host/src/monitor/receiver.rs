@@ -2,6 +2,7 @@
 //! (`grpc.rs`): the concurrency budget, ingest-key authentication with its rate limit, targeted per-key load shedding
 //! (plans/proposals/Load-Shedding.md), and the decode and enqueue as the key's owner. A refusal carries an HTTP status,
 //! a message, and optional retry hints; gRPC maps it to a `tonic::Status`.
+// hemp: framework:interface/TelemetryIngest
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -220,6 +221,8 @@ pub(crate) struct Authorized {
     pub(crate) key: String,
     pub(crate) source: String,
     pub(crate) username: String,
+    /// The key sends client events and attempts, and nothing else.
+    pub(crate) client_only: bool,
 }
 
 pub(crate) fn receiver_enabled(factory: &ExecutionContextFactory) -> bool {
@@ -245,18 +248,27 @@ pub(crate) fn admit(factory: &ExecutionContextFactory) -> Result<tokio::sync::Ow
 }
 
 /// Fast-shed an already-shed key before taking a concurrency permit or reading the body, then admit, authenticate
-/// `token`, check load shedding and per-key rate limits.
+/// `token`, check load shedding and per-key rate limits. A request with no key, or one not known to be good yet, first
+/// counts against its client, `from`, in the web's load shedding, and is shed with it: the web leaves these paths to
+/// the receiver, which knows no actor for it.
 pub(crate) async fn authorize(
     factory: &Arc<ExecutionContextFactory>,
     token: String,
     declared_bytes: u64,
+    from: Option<(&crate::guard::Guard, std::net::IpAddr)>,
 ) -> Result<Authorized, Refusal> {
+    let hash = token_hash(&token);
+    let shed = receiver_shed(factory);
+    let hint = shed.lookup_hint(&hash);
+    if let (None, Some((guard, client))) = (&hint, from) {
+        if let Decision::Shed { retry_after, .. } = guard.client_load(client, declared_bytes) {
+            return Err(Refusal::shed(retry_after));
+        }
+    }
     if token.is_empty() {
         return Err(Refusal::new(401, "an ingest key is required"));
     }
-    let hash = token_hash(&token);
-    let shed = receiver_shed(factory);
-    if let Some(hint_key) = shed.lookup_hint(&hash) {
+    if let Some(hint_key) = hint {
         if let Some(Decision::Shed { retry_after, .. }) = shed.shedder.pre_check_shed(&hint_key, declared_bytes) {
             tracing::debug!(key = %hint_key, "telemetry receiver shed an ingest request before authentication");
             return Err(Refusal::shed(retry_after));
@@ -268,7 +280,11 @@ pub(crate) async fn authorize(
         let _suppressed = moqui_core::telemetry::suppress();
         let ec = factory.new_context();
         let _entered = ec.enter();
-        let (key, source) = moqui_report::monitor::authenticate(&ec, &token).map_err(authentication_error)?;
+        let moqui_report::monitor::IngestKey {
+            id: key,
+            source,
+            client_only,
+        } = moqui_report::monitor::authenticate(&ec, &token).map_err(authentication_error)?;
         shed.remember_hint(hash, &key);
         match shed.shedder.check(&key, declared_bytes) {
             Decision::Allow => {}
@@ -300,6 +316,7 @@ pub(crate) async fn authorize(
             key,
             source,
             username,
+            client_only,
         })
     })
     .await
@@ -341,6 +358,9 @@ pub(crate) async fn run_as<T: Send + 'static>(
     .await
     .unwrap_or_else(|_| Err(Refusal::new(500, "ingest worker stopped")))
 }
+
+/// The longest a request's body takes to arrive, over HTTP and gRPC: its request holds one of the receiver's permits.
+pub(crate) const BODY_WAIT: Duration = Duration::from_secs(30);
 
 /// The ingest source of a managed instance's key, `instance:<AppInstance id>` (moqui-instance `monitor::ingest_source`).
 const INSTANCE_SOURCE: &str = "instance:";
@@ -411,10 +431,12 @@ pub(crate) fn refuse_claims(
 }
 
 /// Decode with `decode` and hand the documents to the telemetry queue. Answers the rejected count and its message
-/// for the partial-success response. What the key's `source` may not claim is rejected ([`refuse_claims`]).
+/// for the partial-success response. What the key's `source` may not claim is rejected ([`refuse_claims`]), and so is what
+/// is no client event when the key is for these only (`client_only`).
 pub(crate) fn enqueue(
     factory: &ExecutionContextFactory,
     source: &str,
+    client_only: bool,
     decode: impl FnOnce(&Decoder) -> Result<Decoded, Error>,
 ) -> Result<(u64, String), Refusal> {
     let telemetry = moqui_core::telemetry::for_factory(factory);
@@ -447,6 +469,32 @@ pub(crate) fn enqueue(
         decoded.rejected += refused;
         let note = format!(
             "{refused} records refused: they name a managed instance this key is not, or a manager's instance metric"
+        );
+        decoded.message = if decoded.message.is_empty() {
+            note
+        } else {
+            format!("{}; {note}", decoded.message)
+        };
+    }
+    // client events and attempts are held to the registry and the instance's ceiling (telemetry/client.rs)
+    let client_refused = moqui_core::telemetry::client::admit(
+        factory,
+        decoded.index,
+        &mut decoded.documents,
+        &moqui_core::telemetry::client::Sender {
+            level: moqui_core::telemetry::client::ceiling(factory),
+            origin: if client_only {
+                moqui_core::telemetry::client::Origin::ClientKey
+            } else {
+                moqui_core::telemetry::client::Origin::Key
+            },
+            key: source,
+        },
+    );
+    if client_refused > 0 {
+        decoded.rejected += client_refused;
+        let note = format!(
+            "{client_refused} client records refused: not declared, above the client level, over their rate, deleted or of a private path"
         );
         decoded.message = if decoded.message.is_empty() {
             note
@@ -567,7 +615,8 @@ async fn ingest(
                 .map(|peer| peer.0.ip())
         });
     let token_given = !token.is_empty();
-    let authorized = match authorize(&state.factory, token, declared_bytes).await {
+    let from = client.map(|client| (&*state.guard, client));
+    let authorized = match authorize(&state.factory, token, declared_bytes, from).await {
         Ok(authorized) => authorized,
         Err(refusal) => {
             if let Some(client) = client {
@@ -577,12 +626,7 @@ async fn ingest(
         }
     };
     let limit = body_limit(&state.factory);
-    let body = match tokio::time::timeout(
-        Duration::from_secs(30),
-        axum::body::to_bytes(request.into_body(), limit),
-    )
-    .await
-    {
+    let body = match tokio::time::timeout(BODY_WAIT, axum::body::to_bytes(request.into_body(), limit)).await {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(_)) => return refused(Refusal::new(413, "ingest body exceeds the configured limit")),
         Err(_) => return refused(Refusal::new(408, "ingest body timed out")),
@@ -599,6 +643,10 @@ async fn ingest(
         let extra_bytes = (body.len() as u64).saturating_sub(declared_bytes);
         if extra_bytes > 0 {
             record_bytes(factory, &authorized.key, extra_bytes);
+        }
+        if authorized.client_only && (is_recovery || is_annotation) {
+            moqui_core::telemetry::client::note_undeclared(factory);
+            return Err(Refusal::new(403, "this ingest key is for client events only"));
         }
         if is_recovery {
             if !content_type.starts_with("application/json") {
@@ -630,7 +678,7 @@ async fn ingest(
                 .map_err(|error| Refusal::new(400, error.to_string()))?;
             return Ok((0, String::new()));
         }
-        let answer = enqueue(factory, &authorized.source, |decoder| {
+        let answer = enqueue(factory, &authorized.source, authorized.client_only, |decoder| {
             decoder.decode_scoped(signal, &content_type, &body, &authorized.key, &authorized.source)
         })?;
         touch_key(factory, ec, &authorized.key);

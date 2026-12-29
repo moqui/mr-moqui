@@ -243,7 +243,7 @@ test("peers come and go, the others' awareness applies and their carets go with 
         const me = client.ofKind("join")[0].client;
         client.deliver({ topic, type: "joined", client: me, canEdit: true, update: b64(Y.encodeStateAsUpdate(new Y.Doc())), sv: b64(new Uint8Array([0])),
             peers: [{ client: "c-ann", userId: "EX_ANN", name: "Ann", awareness: other.clientID }, { client: me, userId: "EX_ME", name: "Me", awareness: ed.doc.clientID }] });
-        assert.deepEqual(ed.last().peers, [{ client: "c-ann", userId: "EX_ANN", name: "Ann" }]);
+        assert.deepEqual(ed.last().peers, [{ client: "c-ann", userId: "EX_ANN", name: "Ann", edits: true }]);
         otherAwareness.setLocalStateField("user", { name: "Ann", color: "#e53935" });
         client.deliver({ topic, type: "awareness", client: "c-ann", update: b64(T.encodeAwarenessUpdate(otherAwareness, [other.clientID])) });
         assert.deepEqual(ed.awareness.getStates().get(other.clientID).user, { name: "Ann", color: "#e53935" });
@@ -251,6 +251,14 @@ test("peers come and go, the others' awareness applies and their carets go with 
         assert.deepEqual(ed.last().peers.map((peer) => peer.name), ["Ann", "Bob"]);
         client.deliver({ topic, type: "peer", client: "c-ann", userId: "EX_ANN", name: "Ann", awareness: other.clientID, joined: false });
         assert.deepEqual(ed.last().peers.map((peer) => peer.name), ["Bob"]);
+        // an agent is named with whom it works for and its section, also when that is one who is here
+        client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", agent: "Dev", section: "Tasks", awareness: null, canEdit: true, joined: true });
+        assert.deepEqual(ed.last().peers.map((peer) => [peer.name, peer.edits, peer.agent]), [["Bob", true, undefined], ["Bob", true, "Dev"]]);
+        assert.equal(moqui.agentLabel("Dev", "Bob", false) + "|" + moqui.agentLabel("Dev", "Bob", true) + "|" + moqui.agentLabel("Dev", null, false), "Dev for Bob|Dev for you|Dev");
+        // whom it works for stands apart from the name that it gave itself, however long that is
+        assert.deepEqual(moqui.agentParts("Bob, please wait", "Bob", false), ["", "Bob, please wait", " for Bob"]);
+        client.deliver({ topic, type: "peer", client: "agent:k", userId: "EX_BOB", name: "Bob", awareness: null, joined: false });
+        assert.equal(ed.last().peers.length, 1);
         assert.equal(ed.awareness.getStates().has(other.clientID), false, "Ann's caret is gone");
         // a local caret change goes as an awareness frame of our state only
         const before = client.ofKind("awareness").length;
@@ -306,6 +314,73 @@ test("read-only: canEdit false sends no diff and no edits, and a 403 after the j
     } finally {
         ed2.done();
     }
+});
+
+test("the right to edit is given and taken away while the document is open, without losing what others wrote", async () => {
+    const client = fakeClient();
+    const server = fakeServer();
+    const ed = editor(client);
+    try {
+        server.attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        const access = (canEdit, to) => client.deliver({ topic: "collab:WikiPage:100023", type: "access", client: to || ed.provider.clientId, canEdit });
+        access(false, "other");
+        assert.equal(ed.last().state, "synced", "another client's right");
+        access(false);
+        assert.equal(ed.last().state, "readonly");
+        const joins = client.ofKind("join").length;
+        typeParagraph(server.doc, "meanwhile");
+        access(true);
+        assert.equal(client.ofKind("join").length, joins + 1);
+        assert.equal(ed.last().state, "synced");
+        assert.ok(paragraphs(ed.doc).includes("meanwhile"));
+        assert.deepEqual(ed.seen.access, [true, false, true]);
+    } finally {
+        ed.done();
+    }
+});
+
+test("one who follows what the others write is one who edits from the first change on, which the watch is told of", async () => {
+    const client = fakeClient();
+    let wrote = 0;
+    const told = [];
+    const watch = moqui.watch;
+    moqui.watch = { wrote: (key, still) => told.push([key, still]), leftDocument: (key) => told.push([key, false]) };
+    const ed = editor(client, { follows: true, onWrote: () => wrote++ });
+    try {
+        fakeServer().attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        assert.equal(client.ofKind("join")[0].follows, true);
+        const peer = (more) => client.deliver(Object.assign({ topic: "collab:WikiPage:100023", type: "peer", client: "bob", userId: "EX_BOB", name: "", awareness: 9, joined: true }, more));
+        peer({ canEdit: true, follows: true });
+        assert.deepEqual(ed.last().peers.map((one) => [one.name, one.edits]), [[moqui.t("Someone"), false]], "one not named to this user");
+        peer({ canEdit: false, follows: false });
+        assert.equal(ed.last().peers[0].edits, false);
+        peer({ canEdit: true, follows: false });
+        assert.equal(ed.last().peers[0].edits, true);
+        // and from their first change, before a frame says so
+        peer({ canEdit: true, follows: true });
+        assert.equal(ed.last().peers[0].edits, false);
+        const theirs = new Y.Doc();
+        typeParagraph(theirs, "theirs");
+        client.deliver({ topic: "collab:WikiPage:100023", type: "update", client: "bob", update: b64(Y.encodeStateAsUpdate(theirs)) });
+        assert.equal(ed.last().peers[0].edits, true);
+        theirs.destroy();
+        assert.equal(wrote, 0);
+        typeParagraph(ed.doc, "mine");
+        typeParagraph(ed.doc, "more");
+        assert.equal(wrote, 1);
+        assert.deepEqual(told[0], ["WikiPage:100023", undefined]);
+        client.setOpen(false);
+        client.setOpen(true);
+        assert.equal(client.ofKind("join")[1].follows, false);
+    } finally {
+        ed.done();
+        moqui.watch = watch;
+    }
+    assert.deepEqual(told[told.length - 1], ["WikiPage:100023", false], "left");
 });
 
 test("an error answering the join, or no answer, is a fallback; a 409 after it joins again, three times at most", async () => {
@@ -483,6 +558,38 @@ test("a peer's awareness frame changes its own state only, not another's caret",
     }
 });
 
+test("a caret that comes before the frame that says whose it is, as from another server, is shown once that comes", () => {
+    const client = fakeClient();
+    const ed = editor(client);
+    const topic = "collab:WikiPage:100023";
+    const other = new Y.Doc();
+    other.clientID = 88;
+    const awareness = new T.Awareness(other);
+    try {
+        fakeServer().attach(client, "EX_ANN", "Ann");
+        client.open = true;
+        ed.provider.start();
+        const move = (anchor) => {
+            awareness.setLocalState({ user: { name: "Vic", color: "#43a047" }, cursor: { anchor } });
+            client.deliver({ topic, type: "awareness", client: "vic", update: b64(T.encodeAwarenessUpdate(awareness, [88])) });
+        };
+        const peer = (more) => client.deliver(Object.assign({ topic, type: "peer", client: "vic", userId: "EX_VIC", name: "Vic", awareness: 88, joined: true }, more));
+        move(1);
+        move(2);
+        assert.equal(ed.awareness.getStates().has(88), false, "nobody's yet");
+        peer();
+        assert.deepEqual(ed.awareness.getStates().get(88).cursor, { anchor: 2 });
+        // one who left before that is not shown, nor when another comes with their client's name
+        peer({ joined: false });
+        move(3);
+        peer({ joined: false });
+        peer();
+        assert.equal(ed.awareness.getStates().has(88), false);
+    } finally {
+        ed.done(); awareness.destroy(); other.destroy();
+    }
+});
+
 test("rejoin false joins again with the same doc while the room's seed is the same, and falls back when it was seeded again", () => {
     const client = fakeClient();
     const ed = editor(client, { rejoin: false });
@@ -505,4 +612,54 @@ test("rejoin false joins again with the same doc while the room's seed is the sa
     } finally {
         ed.done();
     }
+});
+
+test("a page's picture is shown from its own address, while the shared document, its HTML and a copied piece keep _attachments/x.png", async () => {
+    const picture = (name) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><title>' + name + "</title></svg>");
+    const doc = new Y.Doc();
+    const awareness = new T.Awareness(doc);
+    const image = new Y.XmlElement("image");
+    image.setAttribute("src", "_attachments/x%201.png");
+    image.setAttribute("alt", "The shelf");
+    const other = new Y.XmlElement("image");
+    other.setAttribute("src", picture("own"));
+    typeParagraph(doc, "Read it");
+    doc.getXmlFragment("default").push([image, other]);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = Vue.createApp({
+        data: () => ({ collab: { doc, awareness, user: { name: "Ann", color: "#1e88e5" } } }),
+        methods: { imageSource(src) { const name = moqui.markdown.attachmentName(src); return name && picture(name); } },
+        template: '<m-rich-text ref="rich" :collab="collab" :image-source="imageSource"></m-rich-text>'
+    });
+    app.use(Quasar);
+    Object.entries(moqui.qvt.components).forEach(([name, component]) => app.component(name, component));
+    const vm = app.mount(host);
+    try {
+        for (let i = 0; i < 200 && !vm.$refs.rich.editor; i++) await sleep(10);
+        const editor = vm.$refs.rich.editor;
+        const shown = () => Array.from(host.querySelectorAll(".ProseMirror img")).map((el) => [el.getAttribute("src"), el.getAttribute("alt")]);
+        assert.deepEqual(shown(), [[picture("x 1.png"), "The shelf"], [picture("own"), null]]);
+        const saved = '<img src="_attachments/x%201.png" alt="The shelf">';
+        assert.ok(editor.getHTML().includes(saved), editor.getHTML());
+        // copied and pasted over it, as the browser does
+        const at = editor.state.doc.firstChild.nodeSize;
+        editor.commands.setNodeSelection(at);
+        const copied = editor.view.serializeForClipboard(editor.state.selection.content()).dom.innerHTML;
+        assert.ok(copied.includes('src="_attachments/x%201.png"') && !copied.includes(picture("x 1.png")), copied);
+        editor.view.pasteHTML(copied);
+        assert.ok(paragraphs(doc).includes('src="_attachments/x%201.png"'), paragraphs(doc));
+        // another address of the image is shown as that one's
+        editor.chain().setNodeSelection(at).updateAttributes("image", { src: "_attachments/y.png" }).run();
+        assert.equal(shown()[0][0], picture("y.png"));
+        const text = paragraphs(doc);
+        assert.ok(text.includes("_attachments/y.png") && !text.includes("x%201") && !text.includes(picture("y.png")), text);
+    } finally {
+        app.unmount();
+        host.remove();
+        awareness.destroy();
+        doc.destroy();
+    }
+    const named = ["_attachments/a.png", "./_attachments/a%2Bb+c.png", "_attachments/50%.png", "_attachments/", "_attachments/a/b.png", "x/_attachments/a.png", "https://example.com/_attachments/a.png", null];
+    assert.deepEqual(named.map(moqui.markdown.attachmentName), ["a.png", "a+b+c.png", "50%.png", null, null, null, null, null]);
 });

@@ -29,6 +29,7 @@ use indexmap::IndexMap;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::geo::{self, Format, RowError};
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::string::csv_formula_guarded;
 
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
@@ -1149,17 +1150,18 @@ fn run(facade: &EntityFacade, plan: &Plan, path: &std::path::Path) -> Ended {
     }
 }
 
-/// The rejected rows as CSV (line, field, message, row), with a last line saying how many more were not kept.
-fn error_csv(rejected: &Rejections) -> Option<String> {
+/// The rejected rows as CSV (line, field, message, row), with a last line saying how many more were not kept. A person
+/// opens it in a spreadsheet and the texts are the file's, so a cell cannot start a formula.
+pub(super) fn error_csv(rejected: &Rejections) -> Option<String> {
     let mut writer = csv::Writer::from_writer(Vec::new());
     writer.write_record(["line", "field", "message", "row"]).ok()?;
     for error in &rejected.kept {
         writer
             .write_record([
                 error.line.to_string().as_str(),
-                &error.field,
-                &error.message,
-                &error.text,
+                &csv_formula_guarded(&error.field),
+                &csv_formula_guarded(&error.message),
+                &csv_formula_guarded(&error.text),
             ])
             .ok()?;
     }

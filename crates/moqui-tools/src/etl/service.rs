@@ -26,10 +26,11 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::etl::{Loader, SimpleEntry, SimpleEtl, ROW_NUMBER_KEY};
-use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
+use moqui_core::service::{asks_a_person, require_opened_tool, OpenedTool};
 use moqui_core::transaction::TransactionAttribute;
 
 use super::access;
@@ -106,6 +107,14 @@ fn mapping_allowed(facade: &EntityFacade, mapping: &Mapping) -> bool {
         return false;
     }
     true
+}
+
+/// A mapping whose SQL or expressions a person gives runs what they write, so it asks what the SQL Runner and the command
+/// line ask when they are opened: a recent sign-in, once while they are used ([`OpenedTool`]). A saved mapping was asked
+/// about when it was saved, so its job and its queued run are not. False with an error added.
+fn tools_opened(mapping: &Mapping) -> bool {
+    (mapping.source_kind != SourceKind::Sql || require_opened_tool(OpenedTool::SqlRunner))
+        && (!mapping.has_expression() || require_opened_tool(OpenedTool::Shell))
 }
 
 fn current_user() -> String {
@@ -518,6 +527,12 @@ pub(crate) fn run_etl_mapping(
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let mut parameters = parameters.clone();
+    // the worker's call of a queued run has authorization disabled: its caller was asked here
+    let own_text = moqui_core::service::current_job_run_id().is_none()
+        || ["mapping", "location"]
+            .iter()
+            .any(|name| parameters.get(*name).is_some_and(|value| !is_empty(value)));
+    let asks = own_text && asks_a_person();
     let mut _owner = None;
     if let Some(job_name) = moqui_core::service::current_job_name().filter(|_| current_user().is_empty()) {
         let mapping_id = text(&parameters, "mappingId");
@@ -556,7 +571,7 @@ pub(crate) fn run_etl_mapping(
     let Some(mapping) = mapping_of(parameters, facade) else {
         return Ok(Out::new());
     };
-    if !mapping_allowed(facade, &mapping) {
+    if !mapping_allowed(facade, &mapping) || (asks && !tools_opened(&mapping)) {
         return Ok(Out::new());
     }
     // a location that does not expand is left as it is: opening the source fails the run with that error
@@ -776,6 +791,7 @@ pub(crate) fn check_etl_sample(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
+    let asks = asks_a_person();
     let _user = match access::run_as_user() {
         Ok(user) => user,
         Err(err) => {
@@ -789,7 +805,7 @@ pub(crate) fn check_etl_sample(
     let Some(mapping) = mapping_of(parameters, facade) else {
         return Ok(Out::new());
     };
-    if !mapping_allowed(facade, &mapping) {
+    if !mapping_allowed(facade, &mapping) || (asks && !tools_opened(&mapping)) {
         return Ok(Out::new());
     }
     let mut options = source_options(parameters);
@@ -1153,6 +1169,7 @@ pub(crate) fn store_etl_mapping(
     };
     if !may_change_mapping(facade, mapping.mapping_id.as_deref(), "Changing that ETL mapping")
         || !mapping_allowed(facade, &mapping)
+        || !tools_opened(&mapping)
     {
         return Ok(Out::new());
     }
@@ -1186,7 +1203,7 @@ pub(crate) fn copy_etl_mapping(
             return Ok(Out::new());
         }
     };
-    if !mapping_allowed(facade, &mapping) {
+    if !mapping_allowed(facade, &mapping) || !tools_opened(&mapping) {
         return Ok(Out::new());
     }
     let mut out = Out::new();

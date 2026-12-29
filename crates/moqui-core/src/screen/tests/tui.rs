@@ -870,6 +870,9 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
                 <field name="city"><default-field>
                     <text-line prefix="${'@'}" disabled="true" default-transition="getCity"><depends-on field="orgId"/></text-line>
                 </default-field></field>
+                <field name="about"><default-field>
+                    <text-area default-transition="getCity" parameter-map="{kind:'about'}"><depends-on field="orgId"/></text-area>
+                </default-field></field>
                 <field name="total"><default-field>
                     <display dynamic-transition="getTotal" parameter-map="{currency:'USD'}"><depends-on field="orgId"/></display>
                 </default-field></field>
@@ -885,9 +888,13 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
                 <field name="shown"><default-field><editable text="" transition="saveNote" display-if-empty="true"/></default-field></field>
                 <field name="upload"><default-field><file/></default-field></field>
             </form-single>
-            <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field></form-single>
+            <form-single name="Plain"><field name="a"><default-field><text-line/></default-field></field>
+                <field name="page"><default-field><text-area editor-type="md" merge="true"/></default-field></field></form-single>
+            <markdown-view text="Now" live="true"/>
+            <markdown-view text="Then"/>
             <dynamic-dialog id="Dd" button-text="Open" transition="dlg"/>
             <dynamic-dialog id="Dt" button-text="Open" title="Edit It" transition="dlg"/>
+            <dynamic-dialog id="Di" button-text="" icon="sym_o_edit" tooltip="Edit the entry" transition="dlg"/>
         </widgets></screen>"#,
         BTreeMap::new(),
     );
@@ -912,6 +919,20 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
     assert!(city.get("defaultParameters").is_none(), "{city}");
     assert_eq!(city["prefix"], json!("@"));
     assert_eq!(city["disabled"], json!(true));
+    let about = &field_named(&doc, "about")["w"];
+    assert_eq!(about["kind"], json!("textArea"));
+    assert!(about["defaultUrl"].as_str().unwrap().ends_with("getCity"), "{about}");
+    assert_eq!(about["dependsOn"], json!({"orgId": "orgId"}));
+    assert_eq!(about["defaultParameters"], json!({"kind": "about"}));
+    assert!(about.get("merge").is_none(), "{about}");
+    assert_eq!(field_named(&doc, "page")["w"]["merge"], json!(true));
+    let texts: Vec<_> = doc["c"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|node| node["t"] == "markdown")
+        .collect();
+    assert_eq!((&texts[0]["live"], texts[1].get("live")), (&json!(true), None));
     let total = &field_named(&doc, "total")["w"];
     assert_eq!(total["kind"], json!("display"));
     assert_eq!(total["text"], json!("12"));
@@ -951,6 +972,8 @@ fn autocomplete_default_and_dynamic_values_and_editables_carry_their_transitions
         .collect();
     assert_eq!(dialogs[0]["title"], json!("Open"));
     assert_eq!(dialogs[1]["title"], json!("Edit It"));
+    // an icon is no name in a terminal: its tooltip is
+    assert_eq!(dialogs[2]["button"], json!("Edit the entry"));
     let model = client_model(&body);
     let kinds: Vec<String> = client_nodes(&model)
         .iter()
@@ -1567,7 +1590,7 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
                 <field name="extra"><default-field title="Offered field"><display/></default-field></field>
                 <field name="rate" hide="1 == 1"><default-field title="Hidden rate"><display/></default-field></field>
                 <field name="unitCost"><default-field title=""><display/></default-field></field>
-                <form-list-column><field-ref name="name"/></form-list-column>
+                <form-list-column><field-ref name="name"/><field-ref name="rate"/></form-list-column>
             </form-list>
         </widgets></screen>"#
     );
@@ -1577,6 +1600,8 @@ fn a_column_chooser_leaves_out_a_field_its_hide_hides() {
         assert!(!body.contains("Hidden rate"), "{mode}: {body}");
     }
     let doc = document(&render_in("column-chooser", "tui", &xml));
+    // nor does the header of a column it shares with others say its title
+    assert_eq!(list_named(&doc, "Cols")["columns"][0]["title"], "Name", "{doc}");
     let columns = &list_named(&doc, "Cols")["selectColumns"];
     assert_eq!(
         columns["hidden"],
@@ -1854,7 +1879,8 @@ fn a_nav_card_is_a_container_of_its_link_its_text_and_its_child_links() {
 }
 
 /// A `status-chip` (Big-Reviews1 5.1) is a strong text whose tone is its color, among the widgets and in a list's cells; a
-/// color that is no color name is grey-7, and a chip with no text or a false condition is left out.
+/// color that is no color name is grey-7, a filled one (a record's key) has no tone, and a chip with no text or a false
+/// condition is left out.
 #[test]
 fn a_status_chip_is_a_strong_text_in_its_tone() {
     let context = ExecutionContextFactory::test_context();
@@ -1885,6 +1911,13 @@ fn a_status_chip_is_a_strong_text_in_its_tone() {
         ],
         "{body}"
     );
+    let key = nodes(&doc)
+        .into_iter()
+        .find(|node| node.get("id") == Some(&json!("RecordKey")))
+        .unwrap_or_else(|| panic!("{body}"));
+    assert_eq!(key.get("text"), Some(&json!("RK-100")), "{body}");
+    assert_eq!(key.get("style"), Some(&json!("strong")), "{body}");
+    assert!(!key.contains_key("tone"), "{body}");
     assert!(!body.contains("Hidden chip") && !body.contains("onclick"), "{body}");
     let model = client_model(&body);
     assert!(client_nodes(&model).iter().any(|node| matches!(
@@ -2662,6 +2695,85 @@ fn a_tree_view_is_the_rows_with_their_parents_and_a_board_groups_by_the_first_gr
     );
 }
 
+/// A list with a `view-lanes` has its steps in order among its views, each with its lane, its cells' text and where it leads (an
+/// arrow of `previous-field` too), and what a move posts; the `lanes` component draws them.
+#[test]
+fn a_lanes_view_is_the_steps_in_order_with_their_lane_and_arrows() {
+    let xml = r#"<screen require-authentication="false">
+        <transition name="move"><default-response type="none"/></transition>
+        <actions>
+            <set field="stepList" from="[{stepId: 'S1', actor: 'Buyer', name: 'Asks', no: '4a', next: [{id: 'S2', label: 'Or', style: 'dotted'}]},
+                {stepId: 'S2', actor: 'Seller', name: 'Offers', owner: 'Bo'}, {stepId: 'S3', actor: 'Buyer', name: 'Orders', before: 'S2'}]"/>
+        </actions>
+        <widgets>
+            <form-list name="Steps" list="stepList" views="lanes,list" paginate="false" skip-form="true">
+                <hidden-parameters><parameter name="storyId" value="ST"/></hidden-parameters>
+                <view-lanes lane-field="actor" lane-order="Buyer,Seller,Bank" parameter-name="toActor" card-title-field="name" number-field="no" card-fields="owner,remove" next-field="next"
+                    previous-field="before" key-fields="stepId" transition="move"/>
+                <field name="name"><default-field title="Step"><display/></default-field></field>
+                <field name="owner"><default-field title="Owner"><display/></default-field></field>
+                <field name="remove"><default-field title=""><link url="move" text="Take out" confirmation="Take it out?"/></default-field></field>
+            </form-list>
+        </widgets>
+    </screen>"#;
+    let output = render("lanes-view", xml, BTreeMap::new());
+    let body = output.body_text();
+    let doc = document(&output);
+    let lanes = &list_named(&doc, "Steps")["views"]["lanes"];
+    let values: Vec<_> = lanes["lanes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|lane| &lane["value"])
+        .collect();
+    assert_eq!(values, ["Buyer", "Seller", "Bank"], "{body}");
+    assert_eq!(
+        lanes["rows"][0]["next"],
+        json!([{"id": "S2", "label": "Or", "style": "dotted"}]),
+        "{body}"
+    );
+    assert_eq!(lanes["rows"][1]["next"][0]["id"], json!("S3"), "{body}");
+    assert_eq!(
+        [
+            &lanes["moveLane"],
+            &lanes["moveAfter"],
+            &lanes["moveFields"]["storyId"],
+            &lanes["rows"][0]["keys"]["stepId"]
+        ],
+        [
+            &json!("toActor"),
+            &json!("previousSiblingId"),
+            &json!("ST"),
+            &json!("S1")
+        ],
+        "{body}"
+    );
+    let model = client_model(&body);
+    let found = client_nodes(&model).into_iter().find_map(|node| match node {
+        moqui_tui::Node::FormList { list } if list.id.ends_with("Steps") => list.views.map(|views| views.lanes),
+        _ => None,
+    });
+    let text: Vec<String> = moqui_tui::find_component("lanes")
+        .expect("the lanes component")
+        .lines(
+            &found.expect("the list's lanes"),
+            &moqui_tui::ComponentState::default(),
+            70,
+            false,
+        )
+        .iter()
+        .map(moqui_tui::line_text)
+        .collect();
+    let text = text.join("\n");
+    for expected in [" 4a  Buyer   Asks", "Offers", "Bo", "Orders"] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
+    assert!(
+        !text.contains("Take out"),
+        "what removes a step is in the list view: {text}"
+    );
+}
+
 fn render_in(label: &str, mode: &str, xml: &str) -> RenderOutput {
     let path = std::env::temp_dir().join(format!("moqui-tui-{}-{label}-{mode}.xml", std::process::id()));
     std::fs::write(&path, xml).unwrap();
@@ -3221,7 +3333,11 @@ fn a_screen_context_reaches_the_terminal_as_its_record_and_its_state() {
         .map(|nodes| nodes.iter().filter(|node| node["t"] == json!("context")).collect())
         .unwrap_or_default();
     assert_eq!(records.len(), 2, "{body}");
-    assert_eq!(records[1]["state"], json!({"unsaved": "2", "order": "SO10023"}), "{body}");
+    assert_eq!(
+        records[1]["state"],
+        json!({"unsaved": "2", "order": "SO10023"}),
+        "{body}"
+    );
     assert_eq!(records[0]["state"], Json::Null, "{body}");
     assert_eq!(records[0]["entity"], json!("moqui.test.Order"), "{body}");
     assert_eq!(records[0]["record"], json!("SO10023"), "{body}");

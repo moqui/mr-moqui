@@ -170,6 +170,7 @@ pub fn with<R>(overlay: Arc<ServiceOverlay>, body: impl FnOnce() -> R) -> R {
     }
     let previous = ACTIVE.with(|active| active.borrow_mut().replace(overlay));
     let _restore = Restore(previous);
+    let _held = crate::context::proposed::hold(true, Vec::new());
     body()
 }
 

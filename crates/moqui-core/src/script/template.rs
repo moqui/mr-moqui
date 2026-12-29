@@ -1504,17 +1504,25 @@ fn write_json_text(text: &str, out: &mut String) {
 /// string, timestamps are text, an entity value is its field map and an entity list is a list of
 /// those. Anything else (`ec`, `sri`, finds) is dropped.
 pub fn unwrap_json(value: &Value) -> serde_json::Value {
+    unwrap_json_with(value, &|number| number.to_string())
+}
+
+/// [`unwrap_json`] with the text `decimal` writes of each decimal.
+pub(crate) fn unwrap_json_with(
+    value: &Value,
+    decimal: &dyn Fn(&moqui_lib::format::Decimal) -> String,
+) -> serde_json::Value {
     use serde_json::Value as Json;
     match value {
-        Value::Decimal(number) => Json::String(number.to_string()),
+        Value::Decimal(number) => Json::String(decimal(number)),
         // A date and a time are their own text, as Java's `toString`, so the template formats them with no zone.
         Value::Date(date) => Json::String(date.strftime("%Y-%m-%d").to_string()),
         Value::Time(time) => Json::String(time.strftime("%H:%M:%S").to_string()),
-        Value::List(items) => Json::Array(items.iter().map(unwrap_json).collect()),
+        Value::List(items) => Json::Array(items.iter().map(|item| unwrap_json_with(item, decimal)).collect()),
         Value::Map(entries) => Json::Object(
             entries
                 .iter()
-                .map(|(key, item)| (key.clone(), unwrap_json(item)))
+                .map(|(key, item)| (key.clone(), unwrap_json_with(item, decimal)))
                 .collect(),
         ),
         Value::Object(_) => {
@@ -1522,11 +1530,11 @@ pub fn unwrap_json(value: &Value) -> serde_json::Value {
                 Json::Object(
                     entries
                         .iter()
-                        .map(|(key, item)| (key.clone(), unwrap_json(item)))
+                        .map(|(key, item)| (key.clone(), unwrap_json_with(item, decimal)))
                         .collect(),
                 )
             } else if let Some(items) = super::value_items(value) {
-                Json::Array(items.iter().map(unwrap_json).collect())
+                Json::Array(items.iter().map(|item| unwrap_json_with(item, decimal)).collect())
             } else {
                 tracing::warn!("a host object is not part of a locked-down template snapshot and was dropped");
                 Json::Null

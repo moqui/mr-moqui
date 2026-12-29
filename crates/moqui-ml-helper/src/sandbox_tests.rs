@@ -23,6 +23,7 @@ use moqui_ml_proto::types::EngineConfig;
 use moqui_ml_meta::device::BuiltWith;
 
 use super::{reach, reach_built};
+use moqui_helper::confine::how_held;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("moqui-ml-sandbox-{name}-{}", std::process::id()));
@@ -144,15 +145,61 @@ fn a_vulkan_helper_also_writes_its_kernel_cache_and_the_system_reach_is_narrow()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The kernel cache holds candle's Vulkan pipeline cache: a helper with Vulkan writes it, one without does not.
+/// The kernel cache holds candle's Vulkan pipeline cache and probe, which a helper with Vulkan writes, and what CUDA's driver
+/// compiles in a directory of its own, the one a helper with CUDA writes; another writes nothing there.
 #[test]
-fn only_a_vulkan_helper_writes_its_kernel_cache() {
+fn a_helper_writes_its_own_part_of_the_kernel_cache() {
     let dir = scratch("kernels");
     let configure = configure(&dir);
     let cuda = BuiltWith::from_names(&["cpu", "cuda"]);
-    assert_eq!(reach_built(&configure, None, &cuda).write, [dir.join("tmp/ml-helper")]);
+    let drivers = [dir.join("models/.kernels/cuda"), dir.join("tmp/ml-helper")];
+    assert_eq!(reach_built(&configure, None, &cuda).write, drivers);
+    let cpu = BuiltWith::from_names(&["cpu"]);
+    assert_eq!(reach_built(&configure, None, &cpu).write, [dir.join("tmp/ml-helper")]);
     let vulkan = BuiltWith::from_names(&["cpu", "vulkan"]);
     let kept = [dir.join("models/.kernels"), dir.join("tmp/ml-helper")];
     assert_eq!(reach_built(&configure, None, &vulkan).write, kept);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Whether every thread is held is the kernel's own answer, and is said.
+#[test]
+fn it_says_which_threads_are_held() {
+    assert!(how_held(Some(true), true).contains("on every thread"));
+    assert!(how_held(Some(false), true).contains("on every thread"));
+    for full in [true, false] {
+        let said = how_held(Some(full), false);
+        assert!(
+            said.starts_with("partly") && said.contains("the engine's threads only"),
+            "{said}"
+        );
+    }
+    assert_eq!(how_held(None, false), "not supported by this kernel");
+}
+
+/// Asked of a process of its own, since it is the process that changes.
+#[cfg(unix)]
+#[test]
+fn a_helper_leaves_no_core_and_is_closed_to_others() {
+    const CHILD: &str = "MOQUI_ML_HELPER_TEST_CLOSED";
+    if std::env::var_os(CHILD).is_some() {
+        println!("set {:?}", super::no_core_dumps());
+        let core = rustix::process::getrlimit(rustix::process::Resource::Core);
+        println!("core {:?}", core.current);
+        #[cfg(target_os = "linux")]
+        println!("is {:?}", rustix::process::dumpable_behavior().unwrap());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "sandbox::tests::a_helper_leaves_no_core_and_is_closed_to_others",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stdout).unwrap();
+    assert!(said.contains("set Ok(())") && said.contains("core Some(0)"), "{said}");
+    assert!(!cfg!(target_os = "linux") || said.contains("is NotDumpable"), "{said}");
 }

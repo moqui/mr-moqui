@@ -157,6 +157,40 @@
         }
     };
 
+    // <nearest field="embedding" text-from="queryText" limit="10" min-score="0.3" score-list="scores"/> in an
+    // entity-find: the rows nearest to a text or a vector in a type="vector" field, nearest first, among the rows the
+    // find's conditions leave (docs/data/Vector-Search.md). The find is then a list read only: it has no order of its
+    // own, no page, no cursor and no cache.
+    const nearestCall = (node) => {
+        const near = child(node, "nearest");
+        if (!near) return "";
+        const refused = ["search-form-inputs", "order-by", "limit-range", "limit-view", "use-iterator"]
+            .filter((name) => child(node, name));
+        if (refused.length > 0) {
+            throw new Error(`entity-find with nearest cannot have ${refused.join(", ")}: its rows come nearest first, up to its limit`);
+        }
+        if (attr(node, "cache") === "true") throw new Error("entity-find with nearest cannot be cached");
+        if (has(near, "text-from") && has(near, "vector-from")) {
+            throw new Error("nearest takes text-from or vector-from, not both");
+        }
+        if (!has(near, "text-from") && !has(near, "vector-from")) {
+            throw new Error("nearest needs text-from or vector-from");
+        }
+        const options = joinPresent([
+            has(near, "text-from") && `text: ${attr(near, "text-from")}, `,
+            has(near, "vector-from") && `vector: ${attr(near, "vector-from")}, `,
+            has(near, "limit") && `limit: ${countExpr(attr(near, "limit"))}, `,
+            has(near, "min-score") && `minScore: ${countExpr(attr(near, "min-score"))}, `
+        ]);
+        return `.nearest(${literalOrExpand(attr(near, "field"))}, { ${options}})`;
+    };
+
+    const formFields = (node) => {
+        const always = jsString(attr(node, "form-select-fields") || "");
+        // the fields with a hide expression, each its name or ""
+        return has(node, "form-select-shown") ? `[${always}, ${attr(node, "form-select-shown")}].join(",")` : always;
+    };
+
     const findPrefix = (node) => {
         const cached = attr(node, "cache") === "true";
         return joinPresent([
@@ -165,9 +199,11 @@
             has(node, "limit") && `.limit(${countExpr(attr(node, "limit"))})`,
             childrenNamed(node, "select-field").map((kid) => `.selectField(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
             // The fields a form-list shows, set by the screen on the copy of its entity-find (not a schema attribute).
-            has(node, "form-select-fields") && `.selectFormFields(${jsString(attr(node, "form-select-fields"))})`,
+            (has(node, "form-select-fields") || has(node, "form-select-shown")) &&
+                `.selectFormFields(${formFields(node)})`,
             childrenNamed(node, "order-by").map((kid) => `.orderBy(${literalOrExpand(attr(kid, "field-name"))})`).join(""),
-            node.children.map((kid) => findCondition(kid, cached)).join("")
+            node.children.map((kid) => findCondition(kid, cached)).join(""),
+            node.name === "entity-find" && nearestCall(node)
         ]);
     };
 
@@ -184,6 +220,9 @@
             defs = `{${parts.join(", ")}}`;
         }
         const paginate = has(node, "paginate") ? attr(node, "paginate") : "true";
+        // The two with ${} are expanded when the find runs, as an entity-name is: what a list skips may go by who reads it.
+        const skipFields = literalOrExpand(attr(node, "skip-fields"));
+        const orderBy = literalOrExpand(attr(node, "default-order-by"));
         // A find method gives the next find, so the variable takes it.
         const requireLine = has(node, "require-parameters")
             ? `${listName}_xafind = ${listName}_xafind.requireSearchFormParameters(${expandExpr(attr(node, "require-parameters"))} === "true");`
@@ -191,7 +230,7 @@
         return js`
             if (true) {
                 ${requireLine}
-                ${listName}_xafind = ${listName}_xafind.searchFormMap(${input}, ${defs}, ${jsString(attr(node, "skip-fields"))}, ${jsString(attr(node, "default-order-by"))}, ${paginate}, ${generic});
+                ${listName}_xafind = ${listName}_xafind.searchFormMap(${input}, ${defs}, ${skipFields}, ${orderBy}, ${paginate}, ${generic});
             }
         `;
     };
@@ -302,7 +341,7 @@
         `;
     };
 
-    // A sync call is one host call, ec.service.callXml(name, flags, timeout, inMap, fields), with the options as the
+    // A sync call is one host call, ec.service.callXml(name, flags, timeout, inMap, fields, outMap), with the options as the
     // bits of service.rs's call_xml (plans/archive/Profiling3.md S3a); an async call keeps the builder.
     const serviceCallXml = (node) => {
         const inMap = attr(node, "in-map");
@@ -312,6 +351,7 @@
         if (attr(node, "multi") === "true") flags |= 2;
         // optional="true": the call answers {out, failure} (service/optional.rs, Big-Reviews1 4.6)
         if (attr(node, "optional") === "true") flags |= 64;
+        if (attr(node, "ignore-error") === "true") flags |= 128;
         if (has(node, "transaction")) {
             if (tx === "ignore") flags |= 4;
             if (tx === "force-new" || tx === "force-cache") flags |= 8;
@@ -333,7 +373,10 @@
         const fieldsExpr = fieldMaps.length
             ? `{${fieldMaps.map((kid) => `${jsString(attr(kid, "field-name"))}: ${fieldExpr(kid)}`).join(", ")}}`
             : "null";
-        return `ec.service.callXml(${literalOrExpand(attr(node, "name"))}, ${flagsExpr}, ${timeout}, ${inMapExpr}, ${fieldsExpr})`;
+        // the out-map's name, whose value the call drops when it is still what the request sent (service.rs, drop_request)
+        const outMap = attr(node, "out-map");
+        const outMapArg = outMap ? `, ${jsString(outMap.split(".")[0])}` : "";
+        return `ec.service.callXml(${literalOrExpand(attr(node, "name"))}, ${flagsExpr}, ${timeout}, ${inMapExpr}, ${fieldsExpr}${outMapArg})`;
     };
 
     const serviceCallChain = (node, isAsync) => {
@@ -378,7 +421,7 @@
         // Elements a parent macro reads directly render nothing themselves.
         ...noops([
             "condition", "then", "else", "else-if", "search-form-inputs", "default-parameters", "select-field",
-            "order-by", "limit-range", "limit-view", "use-iterator", "field-map"
+            "order-by", "limit-range", "limit-view", "use-iterator", "field-map", "nearest"
         ]),
         "actions": stmt((node) => unraw(js`
             (function() {
@@ -610,12 +653,17 @@
                 ${list}PageRangeLow = ${list}PageIndex * ${list}PageSize + 1;
                 ${list}PageRangeHigh = Math.min(${list}PageIndex * ${list}PageSize + ${list}PageSize, ${list}Count);
             ` : "";
+            // The scores of a nearest find's rows, in the rows' order, when its nearest element names a list for them.
+            const near = child(node, "nearest");
+            const scoreLines = near && has(near, "score-list")
+                ? `${attr(near, "score-list")} = ${list}_xafind.nearestScores();` : "";
             // Keep the find in context too: later screen sections read its executed SQL.
             return js`
                 ${list}_xafind = ${findPrefix(node)};
                 ${sfi ? searchFormLines(list, sfi, node) : ""}
                 ${pageLines}
                 ${list} = ${run};
+                ${scoreLines}
                 ${dateFilters}
                 ${pageAfter}
             `;

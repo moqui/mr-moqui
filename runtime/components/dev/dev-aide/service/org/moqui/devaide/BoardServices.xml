@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Boards of a component's HEMP set (plans/Dev-HEMP.md 7.6, H23 to H26), in JavaScript over the Workspace and HEMP
+<!-- The Boards of a component's HEMP set (plans/archive/Dev-HEMP.md 7.6, H23 to H26), in JavaScript over the Workspace and HEMP
     services (service/org/moqui/devaide/Boards.js): they read and write only through get#File, list#Directory and
     save#File, so a board has the tier, the upstream lock, the confinement, the audit and the base hash of every save.
     A set is named by `component` (the default site component when empty) and `rootId`; a board by its `path` under
@@ -60,6 +60,50 @@ along with this software (see the LICENSE.md file). If not, see
             error = out.conflict ? out.error : null
         ]]></script></actions>
     </service>
+    <service verb="make" noun="HempActivities" allow-remote="false">
+        <description>Make activity (plans/archive/Dev-HEMP.md 7.6, H35): notes of a board made activities of a story of its component,
+            each note linked to its activity (hemp:), the board's scene and the story in one change set. The scene goes over
+            the board read at baseHash, as save#HempBoard: a board changed since is answered as conflict, and a story
+            changed since storyHash is refused; nothing is written then. A note that is linked already is left out and named
+            in skipped.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="path" required="true"/>
+            <parameter name="scene" required="true" allow-html="any"/>
+            <parameter name="preview" allow-html="any"/>
+            <parameter name="baseHash"/>
+            <parameter name="story" required="true"><description>A story of the board's component.</description></parameter>
+            <parameter name="storyHash" required="true"/>
+            <parameter name="previousSiblingId"><description>The row the first goes below, as place#HempItem puts one there with
+                no parentId; the others follow it. Empty: the first of the story.</description></parameter>
+            <parameter name="notes" type="List" required="true" allow-html="any"><description>Maps in the order of the activities:
+                id (the note's shape), actors (a list of ids), condition, action.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="hash"/><parameter name="conflict" type="Boolean"/><parameter name="diskHash"/>
+            <parameter name="problems" type="List"/><parameter name="previewNote"/><parameter name="error"/>
+            <parameter name="elements" type="List"><description>The shapes that changed: id, link, version, versionNonce,
+                updated.</description></parameter>
+            <parameter name="ids" type="List"/><parameter name="reference"/><parameter name="storyUrl"/>
+            <parameter name="skipped" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
+                .makeActivities(component, rootId, path, {scene, preview, baseHash, story, storyHash, previousSiblingId, notes})
+            if (out.refused) ec.message.addError(out.error)
+            hash = out.hash || null
+            conflict = !!out.conflict
+            diskHash = out.diskHash || null
+            problems = out.problems || []
+            previewNote = out.previewNote || null
+            error = out.conflict ? out.error : null
+            elements = out.elements || []
+            ids = out.ids || []
+            reference = out.reference || null
+            storyUrl = out.storyUrl || null
+            skipped = out.skipped || []
+        ]]></script></actions>
+    </service>
     <service verb="make" noun="HempBoardText" allow-remote="false" read-only="true">
         <description>The text of a board file after shapes or changes that an agent proposes (propose_edit's board), made by the
             whiteboard's own rules (WikiBoardTools.js of the framework), so that no agent writes a board's JSON. Nothing is
@@ -81,7 +125,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
     <service verb="draw" noun="HempSketch" allow-remote="false" read-only="true">
-        <description>Draw sketch (plans/Dev-HEMP.md 7.2, H25): the skeleton of a layout sketch from a Screen Outline, a
+        <description>Draw sketch (plans/archive/Dev-HEMP.md 7.2, H25): the skeleton of a layout sketch from a Screen Outline, a
             frame per section in order and a wireframe shape per element labelled with its label and linked to it
             (hemp:component:outline/Screen#element), which the whiteboard turns into shapes. With present, the links a
             sketch has already, only the elements it lacks, unframed: it never redraws.</description>
@@ -108,7 +152,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
     <service verb="get" noun="HempBoardFrame" allow-remote="false" read-only="true">
-        <description>Open as board (plans/Dev-HEMP.md 7.6, H26): the Mermaid of a frame and the hemp: link of each of its
+        <description>Open as board (plans/archive/Dev-HEMP.md 7.6, H26): the Mermaid of a frame and the hemp: link of each of its
             nodes by node id, for the whiteboard to convert and link. source story:reference is a story's flow, a lane
             per actor, each node's id its activity's id; flow is the Screen Flow Diagram.</description>
         <in-parameters>

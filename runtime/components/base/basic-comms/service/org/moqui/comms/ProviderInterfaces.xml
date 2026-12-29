@@ -45,10 +45,11 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="recipient" noun="Source" type="interface">
         <description>recipient-source: people, groups and lists with addresses for a text (recipientList), each {itemId (unique in
             the source), kind, name, and its addresses; for kinds phone (the Dialer, V3), phoneList [{number in E.164, label}]}, at
-            most limit, the source's own page (recipientListCount, its total). Authority is the signed-in user's.</description>
+            most limit, the source's own page (recipientListCount, its total); for kinds email, emailList [{address}]: with a provider, To, Cc
+            and Bcc of a mail offer its people in place of this server's accounts (ComposeServices.search#Recipients). Authority is the signed-in user's.</description>
         <in-parameters>
             <parameter name="text"/>
-            <parameter name="kinds"><description>A comma list of person, group, list and phone (recipients with phone numbers);
+            <parameter name="kinds"><description>A comma list of person, group, list, phone and email (recipients with phone numbers or email addresses);
                 empty for all</description></parameter>
             <parameter name="limit" type="Integer" default="10"/>
         </in-parameters>
@@ -205,17 +206,81 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="consent" type="Boolean"/>
         </out-parameters>
     </service>
+    <service verb="same" noun="Organization" type="interface">
+        <description>same-organization: which of the users in userIdList are of the current user's organization
+            (org.moqui.ui.WatchServices get#People), for whom that user's screens show their full names. Registered in a
+            component's conf (screen-facade shell-providers), so it is asked for every user, with authorization disabled: it
+            answers only ids it was asked of. With no provider everyone is; with several each must say so; one that fails
+            answers for nobody.</description>
+        <in-parameters>
+            <parameter name="userIdList" type="List" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="sameUserIdList" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="socket" noun="Room" type="interface">
+        <description>socket-room: whether the current user may be in a place where people see each other, and what they see there
+            (docs/tools/Comms.md, Rooms). Registered in a component's conf (screen-facade shell-providers) and asked by the
+            notification socket when a page joins and again every 35 seconds: 60 seconds after the last good answer the page is
+            out. Unlike the other providers of a conf it runs as the user with authorization on. Of the others there nothing is
+            asked: a zone the answer gives as full shows this user everyone shown in it. The service itself decides about people from
+            outside, guarded accounts (GUARDED_ACCOUNT, such as a child's) and who is here only for a household, whom it lets see, and
+            with a sound hear, everybody there. One thing the framework finds itself: whether the account is one from outside
+            (ec.user.isOutsideAccount). Then everybody is told so, and never who they are but by publicName; and this user is told
+            nobody's status or user id to write to, and a name only of whom they may write to in the chat. No trace is kept of a call, and all it
+            logs is at debug, as it is of a person and a place.</description>
+        <in-parameters>
+            <parameter name="place" required="true"><description>The whole name, {provider}/{name}</description></parameter>
+            <parameter name="name" required="true"><description>What the component calls it, as the page gave it: check it</description></parameter>
+            <parameter name="sessionPlaces" type="List"><description>The places the other pages of this login are in now</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="admitted" type="Boolean"><description>Anything but true refuses them</description></parameter>
+            <parameter name="shown" type="Boolean"><description>Whether the others see them; one who is not shown sees nobody
+                either</description></parameter>
+            <parameter name="sees"><description>all: they see the others also when not shown</description></parameter>
+            <parameter name="figure" type="Map"><description>How they look, given to the others' pages as it is: 1024 bytes at
+                most</description></parameter>
+            <parameter name="status"><description>available (the default), away, busy or call; a user from outside is told nobody's</description></parameter>
+            <parameter name="bounds" type="List"><description>[x0, z0, x1, z1] in metres; a position outside is not
+                taken</description></parameter>
+            <parameter name="zones" type="List"><description>Each {id, boxes: [[x0, z0, x1, z1]], sees, enters, seen, sound}: sees is how this user
+                sees those in it (full, veiled: that somebody is there and nothing else, or none), enters whether they may
+                be in it. seen true, for a zone they see as none: those in it may be told of this user, who is told nothing of them, not even
+                that the zone is there. A service that says so has to tell this user, always, that they can be seen from there. The first zone with a position in it counts; one in no zone is not taken. sound, 1 to 100 characters, lets those in it talk to each
+                other, as one space with every zone of the place that has the same: anybody who may enter it, sees it full and is
+                shown may hear all who speak there, however far away. Without it nobody is heard in the zone.</description></parameter>
+            <parameter name="says" type="Map"><description>By word, {crosses, text, seconds, to}: crosses tells those who see the zone
+                veiled that it was said, by nobody; text lets it carry up to 80 characters; seconds is the least time between two
+                of one person; to false takes none that is said to one person. The words wave, nod, shrug, point, follow, unfollow, knock and bell need no entry, unless saysOnly.</description></parameter>
+            <parameter name="saysOnly" type="Boolean"><description>says is the whole list: this user may say no other word, none of the
+                eight either, and is told no other that is said there; and a text only of a word whose entry has text</description></parameter>
+            <parameter name="publicName"><description>What everybody is told that this user is called, none for nothing. Read only for an
+                account from outside: anybody else is called what org.moqui.ui.WatchServices.get#UserNames says</description></parameter>
+            <parameter name="userIds" type="Boolean"><description>Whether the page is given the user id of those this user may start a
+                chat with</description></parameter>
+            <parameter name="memberIds" type="Boolean"><description>Whether the page is told of everybody it is told of there who they
+                are (memberId, a user id), to find them in a list this user has already: only for a place where all know each
+                other so, as those in one call do. It is no leave to start a chat, which userId alone is.</description></parameter>
+        </out-parameters>
+    </service>
     <service verb="call" noun="Target" type="interface">
         <description>call-target: which of the users in userIdList the current user may not call, transfer a call to or add
             to a call (org.moqui.call.CallTransferServices transfer#Call and add#CallParticipant, CallServices start#Call),
             for an app that keeps them to the user's own (IronStone: the user's organizations). A user named in any
             provider's refusedUserIdList is refused, with the same answer as a user that does not exist; with no provider
-            every enabled user may be reached; a provider that fails refuses them all.</description>
+            every enabled user may be reached; a provider that fails refuses them all. How the providers of two suites of apps
+            count: org.moqui.ui.ShellServices.call#Providers. A guarded account (GUARDED_ACCOUNT, such as a child's) and somebody
+            it shares no chat room with are refused each other by the framework, but for those a provider names in
+            allowedUserIdList: the relatives of a household, say. Naming a user who is no such case changes nothing.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"/>
         </in-parameters>
         <out-parameters>
             <parameter name="refusedUserIdList" type="List"/>
+            <parameter name="allowedUserIdList" type="List"><description>Of userIdList, those whom the app says the current user may
+                reach though one of the two is a guarded account and they share no chat room</description></parameter>
         </out-parameters>
     </service>
     <service verb="chat" noun="Target" type="interface">
@@ -224,13 +289,19 @@ along with this software (see the LICENSE.md file). If not, see
             (org.moqui.chat.ChatServices create#Room, add#Member) or mention in a public room they are not in, for an app that
             keeps them to the user's own (IronStone: the user's organizations). A user named in any provider's
             refusedUserIdList is refused, with the same answer as a user that does not exist; with no provider every enabled
-            user may be reached; a provider that fails refuses them all. Its parameters are call#Target's, so one service
-            may answer both hooks.</description>
+            user may be reached; a provider that fails refuses them all. An external user (EXTERNAL_USER) is found in the search only by
+            whom a provider names them to in allowedUserIdList. The search asks first with listAmong, where the answer counts of amongUserIdList alone: a provider that
+            knows whom the user may reach at most names them in amongUserIdList, so that they are found on a server of many accounts; one that
+            does not answers none. Its parameters are call#Target's, a guarded account's
+            allowedUserIdList with them, so one service may answer both hooks.</description>
         <in-parameters>
             <parameter name="userIdList" type="List" required="true"/>
+            <parameter name="listAmong" type="Boolean"/>
         </in-parameters>
         <out-parameters>
+            <parameter name="amongUserIdList" type="List"/>
             <parameter name="refusedUserIdList" type="List"/>
+            <parameter name="allowedUserIdList" type="List"/>
         </out-parameters>
     </service>
     <service verb="fill" noun="Source" type="interface">

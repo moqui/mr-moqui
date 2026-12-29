@@ -31,6 +31,10 @@ moqui_entity::hooks::submit! {
         visit_id: || crate::user::visit_id().ok().flatten(),
         agent_id: || ExecutionContext::with_current(|ec| ec.agent_origin()).flatten().map(|origin| origin.agent_id),
         in_group: crate::user::is_in_group,
+        has_permission: crate::user::has_permission,
+        narrow_credential: crate::user::withhold::acts_by_narrow_credential,
+        outside_embedding_refused: crate::user::outside_embedding_refused,
+        origin: crate::watch::origin,
         locale: crate::l10n::locale,
         time_zone: crate::l10n::time_zone,
         entity_eca_disabled: || ExecutionContext::with_current(|ec| ec.entity_eca_disabled()) == Some(true),
@@ -59,23 +63,33 @@ moqui_entity::hooks::submit! {
         },
         authz_disabled: || ExecutionContext::with_current(|ec| ec.authz_disabled()).unwrap_or(false),
         disable_authz: || ExecutionContext::with_current(|ec| Box::new(ec.disable_authz()) as Guard),
-        push_entity: |name, action, requires_authz, sub_type| {
+        push_entity: |name, action, requires_authz, sub_type, changes| {
             ExecutionContext::with_current(|ec| {
                 // a command over a mesh never widens its own access (plans/archive/Chat-Mesh.md §4.6), authorization or
                 // not
-                if action != "view" && ec.mesh_origin().is_some() && crate::service::mesh_admin::guarded_write(name) {
+                if action != "view"
+                    && ec.mesh_origin().is_some()
+                    && crate::service::mesh_admin::guarded_write(name)
+                    && !(action == "update" && crate::service::mesh_admin::only_ends(name, changes))
+                {
                     tracing::warn!(entity = %name, "a {action} of {name} was refused: not offered over a mesh");
                     return Err(crate::context::Error::new(format!(
                         "{name} is not changed by a command over a mesh"
                     )));
                 }
                 ec.push_checked("AT_ENTITY", name, action, Authz::required_if(requires_authz), Tarpit::Skip, None)?;
+                if action == "view" {
+                    crate::user::note_entity_read(name);
+                }
                 ec.set_hit_detail(Some(sub_type), None);
                 Ok(())
             })
         },
+        judges_update: |name| {
+            crate::service::mesh_admin::ends_by_update(name) && crate::service::mesh_admin::mesh_origin().is_some()
+        },
         entity_permitted: |name, action, requires_authz| {
-            ExecutionContext::with_current(|_| crate::user::entity_permitted(name, action, requires_authz))
+            ExecutionContext::with_current(|_| crate::user::permitted_unfiltered(name, action, requires_authz))
         },
         pop_artifact: || {
             ExecutionContext::with_current(|ec| {
@@ -86,9 +100,17 @@ moqui_entity::hooks::submit! {
             ExecutionContext::with_current(|ec| ec.set_hit_detail(Some(sub_type), None));
         },
         stack_names: || ExecutionContext::with_current(ExecutionContext::artifact_stack_names).unwrap_or_default(),
-        entity_filters: crate::user::apply_entity_filters,
+        entity_filters: |name, condition| {
+            let _paused = crate::watch::read::pause();
+            crate::user::apply_entity_filters(name, condition)
+        },
         entity_filters_apply: crate::user::entity_filters_apply,
-        view_filters: crate::user::apply_view_filters,
+        view_filters: |view, condition| {
+            let _paused = crate::watch::read::pause();
+            crate::user::apply_view_filters(view, condition)
+        },
+        write_filter: crate::user::write_filter,
+        outside_write: crate::user::outside_write,
         note_write: crate::user::note_entity_write,
         push_frame: crate::script::push_context_frame,
         pop_frame: || drop(crate::script::ContextFrame),

@@ -35,7 +35,7 @@ function asReader(name, parameters) {
         ec.message.clearErrors()
         return {error: String(error.message)}
     } finally {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
     }
 }
 // a call as the steward (john.doe, ADMIN), refused or not

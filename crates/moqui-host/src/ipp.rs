@@ -233,16 +233,13 @@ fn send(server: &PrintServer, path: &str, request: IppRequestResponse) -> Result
         return Err(refused);
     }
     let response = crate::edge::block_on(async move {
-        let response = client(deny_internal)?
+        let request = client(deny_internal)?
             .post(&url)
             .header("Content-Type", "application/ipp")
-            .body(body)
-            .send()
-            .await
-            // the resolver's refusal of an address is the reason, under reqwest's own text
-            .map_err(|err| moqui_lib::http::guard_refusal(&err).unwrap_or_else(|| err.to_string()))?;
-        let status = response.status();
-        let bytes = response.bytes().await.map_err(|err| err.to_string())?;
+            .body(body);
+        let sent = moqui_lib::http::send_limited(request).await?;
+        let status = sent.response.status();
+        let bytes = sent.response.bytes().await.map_err(|err| err.to_string())?;
         if !status.is_success() {
             return Err(format!("HTTP status {status}"));
         }

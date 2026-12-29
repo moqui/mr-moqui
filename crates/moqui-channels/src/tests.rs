@@ -598,7 +598,7 @@ impl Bed {
         );
         let get = |name: &str| row.get(name).cloned().unwrap_or_default();
         (
-            get("statusEnumId"),
+            get("statusId"),
             get("reasonCode"),
             get("attemptCount"),
             get("remoteEventId"),

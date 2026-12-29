@@ -18,8 +18,13 @@ along with this software (see the LICENSE.md file). If not, see
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
     <service verb="get" noun="Roots" type="rust" location="dev_aide::workspace::get_roots" allow-remote="false" read-only="true">
         <description>The roots (repositories and plain directories) with their components and whether each is upstream; whether git runs; the user's tier; the site
-            components. With file, also where it is: its root and its path there, when it is in one.</description>
-        <in-parameters><parameter name="file"><description>component://..., a full path, or root:path</description></parameter></in-parameters>
+            components. With file, also where it is: its root and its path there, when it is in one. With instructions, each root
+            whose AGENTS.md is followed has followed: the branch whose text it is now, whether that has one committed (there), and
+            where it is not the tree's branch (review), the number of the merge request that is why, where it is known which.</description>
+        <in-parameters>
+            <parameter name="file"><description>component://..., a full path, or root:path</description></parameter>
+            <parameter name="instructions" type="Boolean"/>
+        </in-parameters>
         <out-parameters>
             <parameter name="roots" type="List"/>
             <parameter name="fileRootId"/>
@@ -81,9 +86,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="status"/>
             <parameter name="readOnly" type="Boolean"/>
             <parameter name="readOnlyReason"/>
+            <parameter name="asksRecentAuth" type="Boolean"><description>Conf this server runs with: a person's save, move or
+                delete of it asks for a recent sign-in (docs/security/Recent-Auth.md).</description></parameter>
             <parameter name="component"/>
         </out-parameters>
     </service>
+    <!-- hemp: dev-aide:process/SavePipeline -->
     <service verb="save" noun="File" type="rust" location="dev_aide::workspace::save_file" allow-remote="false">
         <description>Write a file read at baseHash (its line endings, byte order mark and mode kept); conflict with the disk's text when it changed since. Answers the reload report, the problems and the git status.
             On a hosted root (plans/archive/design-dev-aide.md 4.10) the write is a commit to the root's branch by the user through
@@ -358,7 +366,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="set" noun="Setting" type="rust" location="dev_aide::workspace::set_setting" allow-remote="false">
         <description>An instance-wide setting of Settings over the conf: siteComponents (a comma list), or networkGit (Y,
-            an admin's, on a shared dev server). The full tier.</description>
+            an admin's, on a shared dev server). The full tier, with a recent sign-in.</description>
         <in-parameters><parameter name="settingName" required="true"/><parameter name="settingValue"/></in-parameters>
     </service>
     <service verb="store" noun="Root" type="rust" location="dev_aide::workspace::store_root" allow-remote="false">
@@ -371,6 +379,8 @@ along with this software (see the LICENSE.md file). If not, see
                 the framework): its components are changed in place, as a site component's, and are not upstream</description></parameter>
             <parameter name="publishBranch"/>
             <parameter name="publishBranchRequired" type="Boolean"/>
+            <parameter name="instructionsTrusted"><description>Y, N or empty (Y for a root the instance found): whether its AGENTS.md is
+                followed as the repository owner's instructions. An administrator's to change.</description></parameter>
             <parameter name="flagsShown" type="Boolean"><description>The form shows every flag (readOnly, developed,
                 publishBranchRequired): one not sent was left unticked, and is off. Without it, a flag not sent is kept.</description></parameter>
         </in-parameters>

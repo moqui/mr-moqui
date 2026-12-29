@@ -63,7 +63,8 @@ comes back ([below](#admin-over-a-mesh)).
 - **In:** `args` (the words after the verb), `chatRoomId`, `bridged` (the line came through a bridge: keep the answer
   short and leave out any sealed value, a key, a password or a token), `commandLine` (the command line's commands are
   open to the user here, for `help`). **Out:** `text`, plain text. An error message is the answer.
-- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right.
+- **It runs as the user,** with authorization on, under the service's own authorization: the registration adds no right,
+  and a line sent by a narrow credential (an app password, an access token) is run with what that credential may do.
   A user calls the service as they would anywhere else, so the component's setup data grants it (the framework's own are
   granted to `ALL_USERS` and check their permission themselves). A refusal before the call (no grant of the service) is
   the vague answer.
@@ -81,7 +82,8 @@ comes back ([below](#admin-over-a-mesh)).
 
 - **The prompt's gates:** a build with the dev tools, `terminal@command-line` on (`dev` by default: a dev instance),
   `SSH_SHELL`, and the place rule of a command line session ([Terminal](../ui/Terminal.md#who-may-open-what-and-from-where):
-  this machine, or `terminal@remote` with HTTPS and a sign-in within the hour, and the server's own origin), asked of the
+  this machine, or `terminal@remote` with HTTPS and a sign-in within the hour, the server's own origin, and a command line
+  this session opened after a sign-in in the last five minutes or such a sign-in now), asked of the
   request the message was sent in (the host's `Extension::chat_command_place`). A message sent with no HTTP request (an
   XMPP client's app password, an API key, a scheduled send through `run#AsSender`) never meets it, nor does a request
   whose user is not the message's sender: from those, registered commands and `assist` only. From a bridge an unlocked
@@ -91,9 +93,10 @@ comes back ([below](#admin-over-a-mesh)).
 - **One line, one answer:** a multi-line `js` block is not offered, and nor are `sh`, `attach`, `apps`, `sessions`,
   `capture`, `send`, `wait` or the vault leases: such a command says it is not offered in chat.
 - **What is checked for sealed values,** from any origin (an answer is kept in the room, synced to devices and shown
-  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`) is refused before it runs, and a JSON
-  answer of `service`, `entity` or `js` with a field that names a secret (`moqui_core::context::secret_parameter`) or has
-  the name of a field some entity encrypts (`configJson`) is withheld after; the command's one audit row says which.
+  again): an `entity` find of an entity with an encrypted field (`encrypt="true"`), or of a view that gives one under any
+  name, is refused before it runs, and a JSON answer of `service`, `entity` or `js` with a field that names a secret
+  (`moqui_core::context::secret_parameter`) or has the name of a field some entity encrypts or a view gives one under
+  (`configJson`) is withheld after; the command's one audit row says which.
   Nothing more: a plain value `js` gives (a string, a number) is not filtered for a local session. Its answer is private,
   as every answer of the node (below): no room snippet, push text or search document.
 - **From a bridge,** even a verified one, they run only inside an unlocked admin session of a registered address
@@ -109,7 +112,8 @@ comes back ([below](#admin-over-a-mesh)).
 
 - **The agent** is the user's choice among the agents that serve chat (the preference `CHAT_ASSIST_AGENT`, an agent id),
   else `assist`, else the first agent that serves chat.
-- **The run** is the user's, with the user's own authorization and no more (`AgentUse`, not an external user), on the
+- **The run** is the user's, with the user's own authorization and no more (`AgentUse`, which an external user
+  and a [guarded account](../ai/Guarded-Accounts.md) never hold), on the
   chat surface, in the user's conversation of the room (`AgentServices.start#ChatCommandAssist`). The same line again
   starts no second run.
 - **The answer** is the node's message in the room, cut as any answer. A run that takes more than 15 seconds says once
@@ -155,7 +159,7 @@ built against fake radios.
 | 3 | The user turned it on for this address: Settings › Chat › Mesh, Turn on, a dialog with the radio's key and what it opens, an optional end date (`enable#AddressAdmin`: their own address, a signed-in request over IP, a strong sign-in, a password and a second factor or SSO, in the last hour) | `ChatAddress.adminEnabled`, `adminThruDate` |
 | 4 | An unlocked session of this address (below) | `MeshAdminSession` |
 | 5 | A changing command is confirmed (below) | `MeshAdminConfirm` |
-| 6 | No replays: a line seen before (the SHA-256 of address, timestamp and text, kept a day, and past the day while it is at the last accepted timestamp), one whose sender timestamp is earlier than the last accepted from the address (two in one second share one, CM0), and one whose app counter is not past the last are dropped with no answer, audited, and neither counted nor ending a session, so a recorded line sent again locks no one out; an app's MAC must be good (below) | the adapter's `accept#Line`, `MeshAdminLine` |
+| 6 | No replays: a line seen before (the SHA-256 of address, timestamp and text, kept a day, and past the day while it is at the last accepted timestamp; on a network whose messages carry no time of the sender's, Meshtastic, of address, packet id and text, kept 30 days), one whose sender timestamp is earlier than the last accepted from the address (two in one second share one, CM0), and one whose app counter is not past the last are dropped with no answer, audited, and neither counted nor ending a session, so a recorded line sent again locks no one out; an app's MAC must be good (below) | the adapter's `accept#Line`, `MeshAdminLine` |
 | 7 | A direct message over a trusted link: the bridge the line came through verifies its senders (`sender_verified`: a serial radio, a loopback TCP one, or a network an administrator trusts), for the command lines and for `unlock`, `lock` and `where` alike (a `lock` through an untrusted link is dropped silently); a channel never posts as a user and a prefix two contacts share is refused (CM3) | `accept#Line` with the receiving bridge (kept on `MeshAdminLine`), and the origin |
 
 The adapter accepts a line before it posts it, under the event id it posts it as; the node finds the accepted line by
@@ -164,7 +168,8 @@ that id (`MeshAdminLine.externalEventId`). A line that came any other way, anoth
 
 **The session.** `unlock <code>`, with a code of the user's authenticator or one of their single-use codes
 (`validate#UserAuthcFactorCode`, which takes it: a single-use code ends, a TOTP step is used). `unlock` alone opens one for
-a user an administrator marked trusted (System › Mesh Admin, `grant#AdminTrust`: by another holder of `MESH_ADMIN_TRUST`,
+a user an administrator marked trusted, where the radio's messages carry its own time (MeshCore) or the address has a
+command key: a radio running Meshtastic without one always needs a code, and is told so (System › Mesh Admin, `grant#AdminTrust`: by another holder of `MESH_ADMIN_TRUST`,
 never oneself, with a reason and an optional end date; the dialog says what it trades away; the user sees it on their
 radios in Settings; setting or ending it writes an audit row and tells the user and the administrators). A session is
 that address's alone, for `chat/mesh@admin-session-minutes` (10), and ends on `lock`, at its time, and on any refusal,
@@ -193,7 +198,12 @@ the mark, whatever a script does with authorization:
   passwords and codes, SSH keys, password history, device credentials and the apps' and an edge node's pairing codes,
   delegated sessions, SSO hand-offs, MCP and XMPP tokens, a mailbox's OAuth tokens, a SIP device's verifier, chat
   devices and keys, API clients and MCP OAuth grants); links and shares that let someone in (guest shares, chat
-  invite links, call links) and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
+  invite links, call links, an application's invitations of staff and outside contacts, a terminal session's, a
+  calendar's and a contact book's shares, an edge node's and a managed instance's pairing, the leave for an outside
+  pipeline run), but for an update that only ends an invitation, a link, a share or a grant (its end set or put sooner,
+  or it is revoked; what deletes such a row or makes one is refused whole: deleting a calendar or a contact book that has
+  shares, handing over one that is managed by a share, making a shared contact book or an organization's calendar, and
+  merging two parties when the merged one has a contact grant to move), and the chat bridges; who holds what (groups, members, group permissions, permissions, capability bundles, artifact
   groups, grants and filters, entity filters, the terminal's OS accounts, the sign-in providers and their role maps);
   the keyring and sealed values, a vault's members, machine access and keys; work that runs later (service jobs, their
   parameters and users, the outbox, a scheduled chat message); and what holds code (a wiki space, the database
@@ -254,7 +264,8 @@ Service Run). Silence leaves it for the web.
 
 **The app's command MAC.** An mr-moqui app's address gets a command key at linking, over IP (`create#CommandKey`: 32
 random bytes, answered once, kept encrypted on the address, with a strong sign-in in the last hour; the desktop app calls
-it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. Each command line from that
+it, CM9). A kept key that does not read (it did not decrypt) refuses every command line of the address. The key ends with the
+device whose app made it (its sign-out, or the device revoked), and admin is then off for the address until turned on again. Each command line from that
 address, the `unlock` and a confirmation number included, then ends with ` ~<counter>.<mac>`: the counter in decimal,
 greater than the last accepted; the MAC the first 8 bytes of HMAC-SHA256 under the key over `moqui-mesh-cmd`, a zero
 byte, the counter as 4 bytes big-endian and the text before the suffix, in unpadded base64url (11 characters). It is
@@ -263,7 +274,11 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
 **Around them.**
 
 - **A radio's clock ahead:** a line whose sender timestamp is more than 10 minutes past the server's clock is not taken
-  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead.
+  and not kept as the last (which would drop the radio's own later lines); the radio is told its clock is ahead. One that changes what the radio follows and is
+  older than its last, with a timestamp more than an hour before the server's clock, is not taken either, and the radio is
+  told once a day that its clock is behind.
+- **A message without its id:** where the messages carry no time, a command line whose packet has no id either is not
+  taken without a command key, and the radio is told; its other lines are posted, and `unlock` with a code works. A session that is open stays open.
 - **Failures slow down, never lock out:** a wrong code, a bad or missing MAC, a wrong number: the wait before the next
   try doubles from 30 seconds to an hour for that address, and each tenth in a row tells the user and the administrators
   (`MeshAdminFailures`). A right code starts the count again. `unlock` with no code and no mark is refused, not counted;
@@ -291,10 +306,15 @@ beside the unlock, not in place of it; the suffix is taken off before the line i
   session. A cut answer ends with what is left and the whole answer's size, `(more: 1200 of 5200 chars)`, at a line end
   where there is one.
 - **`more`** gives the next part. The rest is kept per room (`moqui.chat.ChatCommandMore`) for 30 minutes, for the user
-  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept.
+  whose answer it was, and the next answer replaces it; at most 262,144 characters of an answer are kept. From a bridge it
+  gives only what was asked from the same radio. Of the command line's commands it gives the rest only where one would
+  run now: over a bridge inside an unlocked admin session, in a local session where the command line is open to the user.
 - The command line's answers are preformatted (`<pre>`, JSON keeps its indent); others are plain paragraphs.
-- What a command read is shown in the room only: the node's answers are sent with `send#Message`'s `privateText`, so the
-  room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
+- **An answer goes where its line came from.** A command sent from the web or an app is answered in the room alone, and
+  neither the line nor the answer goes to a radio that follows the room; one that came over a radio is answered on
+  that radio, by its follow of the room, and shown in the room. So does what an `assist` run says, by the line that
+  started it (`append#Event` `answersEventSeq`). The node's answers are sent
+  with `send#Message`'s `privateText`, so the room list and a device's push show "Command answer" instead of a snippet, and they get no search document, link
   preview or links list.
 
 ## Audit

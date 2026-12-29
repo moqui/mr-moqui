@@ -20,8 +20,9 @@ along with this software (see the LICENSE.md file). If not, see
     get#CommsHome through org.moqui.comms.InboxServices.run#Operation (an app's own Home data when it answers the inbox), which
     reads each part on its own: one that fails is left out and said so. An app adds its boxes with a screen-extend into
     HomeMain (before the rooms) and after HomeShortcuts. -->
+<!-- hemp: basic-comms:outline/CommsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        default-menu-title="Home" default-menu-index="1" menu-image="sym_o_dashboard" menu-image-type="icon">
+        default-menu-title="Home" default-menu-index="1" menu-image="sym_o_home" menu-image-type="icon">
 
     <actions>
         <service-call name="org.moqui.comms.InboxServices.run#Operation" in-map="{operation: 'get#CommsHome'}" out-map="homeOut"/>
@@ -91,8 +92,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <container-box id="HomeNeedsReply"><box-header title="Needs reply"/><box-toolbar>
                         <link url="${appLink}/Inbox" url-type="plain" link-type="anchor" text="Inbox"/>
                     </box-toolbar><box-body-nopad>
+                        <!-- hemp: basic-comms:outline/CommsHome#e4f8c -->
                         <form-list name="NeedsReply" list="needsReplyList" skip-form="true" skip-header="true" paginate="false">
-                            <field name="subject"><default-field><link url="${link}" url-type="plain" text="${subject}"/></default-field></field>
+                            <field name="subject"><conditional-field condition="link"><link url="${link}" url-type="plain" text="${subject}"/></conditional-field>
+                                <default-field><display/></default-field></field>
                             <field name="who"><default-field><display style="text-caption"/></default-field></field>
                             <field name="whenText" align="right"><default-field><display style="text-caption m-muted text-no-wrap"/></default-field></field>
                             <columns type="mobile">
@@ -108,8 +111,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box id="HomeRooms"><box-header title="Rooms with unread"/><box-toolbar>
                     <link url="${appLink}/Chat" url-type="plain" link-type="anchor" text="Chat"/>
                 </box-toolbar><box-body-nopad>
+                    <!-- hemp: basic-comms:outline/CommsHome#edngn -->
                     <form-list name="RoomsUnread" list="roomList" skip-form="true" skip-header="true" paginate="false">
-                        <field name="name"><default-field><link url="${link}" url-type="plain" text="${name}"/></default-field></field>
+                        <field name="name"><conditional-field condition="link"><link url="${link}" url-type="plain" text="${name}"/></conditional-field>
+                            <default-field><display/></default-field></field>
                         <field name="countText" align="right"><default-field><display style="${mentionCount ? 'text-caption text-primary text-weight-medium text-no-wrap' : 'text-caption text-no-wrap'}"/></default-field></field>
                         <columns type="mobile">
                             <column><field-ref name="name"/></column>
@@ -142,8 +147,10 @@ along with this software (see the LICENSE.md file). If not, see
                             <link url="${sourceCard.link}" url-type="plain" link-type="anchor" text="${sourceCard.linkText || ec.l10n.localize('More')}"/>
                         </widgets></section></box-toolbar>
                         <box-body-nopad>
+                        <!-- hemp: basic-comms:outline/CommsHome#ea7ue -->
                         <form-list name="SourceCardRows" list="sourceCard.rowList" skip-form="true" skip-header="true" paginate="false">
-                            <field name="title"><default-field><link url="${link || ''}" url-type="plain" text="${title}"/></default-field></field>
+                            <field name="title"><conditional-field condition="link"><link url="${link}" url-type="plain" text="${title}"/></conditional-field>
+                                <default-field><display/></default-field></field>
                             <field name="countText" align="right"><default-field><display text="${countText || detail || ''}" style="text-caption text-weight-medium text-no-wrap"/></default-field></field>
                         </form-list>
                         <section name="SourceCardEmpty" condition="!sourceCard.rowList.length"><widgets>

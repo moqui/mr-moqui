@@ -127,6 +127,7 @@ feature("an upstream screen in extension mode stages its edits in the site's scr
     when() {
         // the site's own component, and the upstream lock on again (the fixture turned it off for the user)
         setting("dev-aide")
+        setConf("dev-aide@developed-default", "false")
         ec.user.setPreference("DEV_AIDE_UPSTREAM_EDITS", "")
         try {
             const twin = dev()

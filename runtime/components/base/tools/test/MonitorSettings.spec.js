@@ -50,7 +50,7 @@ function renderTab() {
     return {status: str.status, output, broken: /Error rendering|Exception in render/.test(output)}
 }
 function setThroughTab() {
-    const str = ec.screen.makeTest().rootScreen(monitorRoot).render("Conf/Logging/setSetting", CHANGE, null)
+    const str = ec.screen.makeTest().rootScreen(monitorRoot).render("Conf/Logging/setSetting", CHANGE, "post")
     const errors = str.errorMessages.join(" | ") + " " + ec.message.getErrorsString()
     ec.message.clearErrors()
     return errors
@@ -72,8 +72,10 @@ spec({
                 make("moqui.security.UserAccount", {userId: USER, username: USERNAME, userFullName: "Monitor Settings Spec", disabled: "N"})
                 make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Monitor app only (MonitorSettings spec)"})
                 make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate: new Date(Date.now() - 60000)})
-                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, artifactGroupId: "SYSTEM_APP", userGroupId: GROUP,
-                    authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, artifactGroupId: "SYSTEM_APP", userGroupId: GROUP,
+                        authzTypeEnumId: "AUTHZT_ALLOW", authzActionEnumId: "AUTHZA_ALL"})
+                })
             }
         })
         ec.user.internalLoginUser(USERNAME)

@@ -13,8 +13,7 @@
  */
 
 
-/// SEC-CLI-123: Chromium's Safe Browsing list updates are off (the windows' links and downloads are checked where they
-/// go), and its component updater, which keeps the revocation and Certificate Transparency lists, is not turned off.
+/// SEC-CLI-123: Chromium's Safe Browsing list updates are off (as `cef` and the guide say of the web tabs), and its component updater, which keeps the revocation and Certificate Transparency lists, is not turned off.
 #[test]
 fn chromium_runs_without_safe_browsing_and_keeps_its_component_updates() {
     let settings = format!("{:?}", super::cef());

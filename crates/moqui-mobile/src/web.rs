@@ -272,9 +272,17 @@ pub(crate) fn method(text: &str) -> Result<reqwest::Method, String> {
     }
 }
 
+/// Seconds between HTTP/2 pings, and how long a ping waits for its answer (moqui-client's own, src/http.rs).
+const PING_SECONDS: u64 = 5;
+/// Seconds of silence before a TCP keep-alive probe and between probes, and the probes unanswered before it closes.
+const PROBE_SECONDS: u64 = 5;
+const PROBE_RETRIES: u32 = 3;
+
 /// A client for the web, shared by the requests and the media relay: no redirects of its own, no cookies, no proxy,
 /// and names resolved to public addresses only. An idle connection closes after a few seconds: after a network change
-/// an old one can be dead, and a request on it waits for its whole timeout.
+/// an old one can be dead, and a request on it waits for its whole timeout. A connection in use is checked too: an
+/// HTTP/2 one (YouTube's, which carries every range of the relay at once and so is never idle) with pings, an HTTP/1.1
+/// one with TCP keep-alive probes, so a VPN or Wi-Fi switch does not leave every later request on a dead connection.
 pub(crate) fn client() -> Result<&'static reqwest::blocking::Client, String> {
     static CLIENT: OnceLock<Result<reqwest::blocking::Client, String>> = OnceLock::new();
     CLIENT
@@ -285,6 +293,12 @@ pub(crate) fn client() -> Result<&'static reqwest::blocking::Client, String> {
                 .dns_resolver(Arc::new(moqui_lib::http::PublicOnly))
                 .connect_timeout(Duration::from_secs(10))
                 .pool_idle_timeout(Duration::from_secs(5))
+                .tcp_keepalive(Duration::from_secs(PROBE_SECONDS))
+                .tcp_keepalive_interval(Duration::from_secs(PROBE_SECONDS))
+                .tcp_keepalive_retries(PROBE_RETRIES)
+                .http2_keep_alive_interval(Duration::from_secs(PING_SECONDS))
+                .http2_keep_alive_timeout(Duration::from_secs(PING_SECONDS))
+                .http2_keep_alive_while_idle(true)
                 .build()
                 .map_err(|err| format!("HTTP client: {err}"))
         })

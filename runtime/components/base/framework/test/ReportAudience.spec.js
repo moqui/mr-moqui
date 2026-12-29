@@ -47,7 +47,7 @@ function as(username, name, parameters) {
         ec.message.clearErrors()
         return {error: String(error.message)}
     } finally {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
     }
 }
 const one = (entityName, fields) => sys(() => ec.entity.find(entityName).condition(fields).useCache(false).one())
@@ -1001,7 +1001,7 @@ feature("a definition is shared with a group of the saver's own, or one their ow
             try {
                 call(R + "save#Definition", board("rda-share-kept", null))
             } finally {
-                login("john.doe")
+                assert.ok(ec.user.internalLoginUser("john.doe"))
             }
             ec.entity
                 .find("moqui.report.ReportDefinition")

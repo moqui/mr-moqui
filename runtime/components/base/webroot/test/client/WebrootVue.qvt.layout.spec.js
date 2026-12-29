@@ -10,7 +10,7 @@ browser.runInPage({
 feature("the tray fits its layout when a scrollbar reduces the available width", {
     expect() {
         // A constrained component fixture, not an application phone walk: the outer viewport remains desktop-sized.
-        const page = browser.newPage({viewport: {width: 1920, height: 1080}})
+        const page = browser.newPage({ viewport: {width: 1920, height: 1080}, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"><style>
             .q-layout-container .scroll {overflow-y:scroll!important;} *::-webkit-scrollbar {width:15px;}
@@ -21,9 +21,11 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
             const app=Vue.createApp({data(){return {trayMounted:true,trayOpen:true,trayTab:'today',trayLoaded:{},trayScroll:{},shellTray:null,
-                trayTabs:[{key:'today',label:'Today',icon:'sym_o_today'}],trayFloating:{},labels:{closeTray:'Close tray'}};},
-                computed:{trayDockedTabs(){return this.trayTabs;}},
-                methods:{countOf(){return 0;},countText(){return '';},openTray(key){this.trayTab=key;this.trayOpen=true;},
+                trayTabs:[{key:'today',label:'Today',icon:'sym_o_today'},{key:'chat',label:'Chat',icon:'sym_o_chat'},
+                    {key:'notifications',label:'Alerts',icon:'sym_o_notifications'},{key:'dialer',label:'Call',icon:'sym_o_dialpad'}],
+                trayFloating:{},labels:{closeTray:'Close tray'}};},
+                computed:{trayDockedTabs(){return this.trayTabs;},trayScreens(){return this.trayTabs.map(tab=>({id:tab.key,key:tab.key,current:true,loaded:false}));}},
+                methods:{countOf(){return 12;},countText(){return '12';},openTray(key){this.trayTab=key;this.trayOpen=true;},
                     closeTray(){this.trayOpen=false;},keepTrayScroll(){},trayFloatTarget(){return null;}}});
             app.use(Quasar);app.config.globalProperties.moqui=moqui;
             app.component('m-shell-tray',moqui.qvt.components['m-shell-tray']);window.trayApp=app.mount('#app');
@@ -38,9 +40,11 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
         assert.ok(first.stickyLeft >= first.canvasLeft - 1 && first.stickyRight <= first.canvasRight + 1)
         assert.ok(first.cardLeft >= first.canvasLeft - 1 && first.cardRight <= first.canvasRight + 1)
         assert.ok(first.cardWidth <= first.canvasWidth)
+        assert.ok(page.locator("#m-tray .q-tabs__content").evaluate(strip => strip.scrollWidth <= strip.clientWidth),
+            "all four tray tabs fit without an arrow covering Call")
         page.evaluate(() => {trayApp.closeTray();document.querySelector('.q-layout-container').style.width='340px';return true;})
         page.evaluate(() => {trayApp.openTray('today');return true;})
-        page.waitFor(() => trayGeometry().canvasWidth === 325)
+        page.waitFor(() => !!document.getElementById('m-tray') && trayGeometry().canvasWidth === 325)
         const resized = page.evaluate(() => trayGeometry())
         assert.ok(resized.stickyLeft >= resized.canvasLeft - 1 && resized.stickyRight <= resized.canvasRight + 1)
         assert.ok(resized.cardLeft >= resized.canvasLeft - 1 && resized.cardRight <= resized.canvasRight + 1)
@@ -49,7 +53,7 @@ feature("the tray fits its layout when a scrollbar reduces the available width",
 
 feature("the compact wizard retains named previous steps and prevents forward header navigation", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1920, height: 1080 } })
+        const page = browser.newPage({viewport: {width: 1920, height: 1080}, settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app"><m-subscreens-wizard ref="wizard"></m-subscreens-wizard></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
@@ -88,6 +92,7 @@ feature("the compact wizard retains named previous steps and prevents forward he
         page.waitFor(() => !document.querySelector('.q-stepper__tab[role="button"]').hasAttribute('aria-disabled'))
         assert.equal(page.locator('.q-stepper__tab[role="button"]').evaluate(el => el.getAttribute('tabindex')), '0')
         page.locator('.q-stepper__tab[role="button"]').press('Enter')
+        page.waitFor(() => visits.length > 0)
         assert.deepEqual(page.evaluate(() => visits), ['/wizard/Customer'])
         page.locator('.q-stepper__tab:last-child').click()
         assert.deepEqual(page.evaluate(() => visits), ['/wizard/Customer'])
@@ -97,13 +102,14 @@ feature("the compact wizard retains named previous steps and prevents forward he
 
 feature("a dialog's header drags it by touch and pen as by mouse, but not from its close button or when it fills a phone", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1280, height: 900 } })
+        const page = browser.newPage({ viewport: { width: 1280, height: 900 }, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
-            <m-dialog v-model="open" title="Drag me" width="400"><p>Body</p></m-dialog></div>
+            <m-dialog v-model="open" title="Drag me" width="400" @on-show="shown = true"><p>Body</p></m-dialog></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            const app=Vue.createApp({data(){return {open:false};}});
+            Quasar.QDialog.props.transitionDuration.default=0;
+            const app=Vue.createApp({data(){return {open:false,shown:false};}});
             app.use(Quasar);app.component('m-dialog',moqui.qvt.components['m-dialog']);window.dialogApp=app.mount('#app');
             // opened as a screen opens one: its show sets up the drag
             dialogApp.open=true;
@@ -119,7 +125,7 @@ feature("a dialog's header drags it by touch and pen as by mouse, but not from i
                 header().dispatchEvent(new PointerEvent('pointerup',{pointerId:3,pointerType:type,clientX:x+dx,clientY:y+dy,bubbles:true}));
                 return offset();};
             </script></body></html>`)
-        page.waitFor(() => !!document.querySelector('.q-dialog .q-card .m-dialog-drag'))
+        page.waitFor(() => dialogApp.shown && !!document.querySelector('.q-dialog .q-card .m-dialog-drag'))
         assert.equal(page.evaluate(() => getComputedStyle(document.querySelector('.m-dialog-drag')).touchAction), 'none',
             'a touch on the header drags rather than scrolls')
         assert.deepEqual(page.evaluate(() => dragBy(document.querySelector('.m-dialog-drag'), 'touch', 60, 40)), { left: 60, top: 40 })
@@ -135,5 +141,23 @@ feature("a dialog's header drags it by touch and pen as by mouse, but not from i
         page.evaluate(() => { Quasar.Screen.setSizes({ sm: 2000, md: 2200, lg: 2400, xl: 2600 }); return true })
         page.waitFor(() => !!document.querySelector('.q-dialog__inner--maximized'))
         assert.deepEqual(page.evaluate(() => dragBy(document.querySelector('.m-dialog-drag'), 'touch', -100, 0)), before)
+    },
+})
+
+feature("a container with the look of a box is a dark panel in dark mode, as a box is", {
+    expect() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
+            <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body class="body--dark">
+            <div id="box" class="q-card q-card--dark q-dark m-container-box"></div>
+            <div id="plain" class="q-card m-container-box m-box-warning">No ship-to address</div></body></html>`)
+        const look = id => page.evaluate(id => {
+            const {backgroundColor, color} = getComputedStyle(document.getElementById(id))
+            return backgroundColor + " " + color
+        }, id)
+        page.waitFor(() => getComputedStyle(document.getElementById("box")).backgroundColor !== "rgba(0, 0, 0, 0)")
+        assert.equal(look("plain"), look("box"))
+        page.evaluate(() => { document.body.className = "body--light"; return true })
+        assert.ok(look("plain") !== look("box"), "in light mode it stays light")
     },
 })

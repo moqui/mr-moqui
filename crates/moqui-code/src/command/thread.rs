@@ -31,14 +31,25 @@ use crate::shell::{
     interaction_mode_enum, runtime_mode_enum, runtime_mode_rank, thread_for, CONVERSATION, CONVERSATION_USER, SURFACE,
     TAG,
 };
-use crate::support::{int_of, millis_of, parse_iso, stamp, text_of};
+use crate::support::{has_permission, int_of, millis_of, parse_iso, stamp, text_of};
+use crate::HOST_PERMISSION;
 
 /// The longest tag (T3: 64, one line).
 pub const TAG_MAX: usize = 64;
+/// The most tags one user gives a thread: each is in its summary, which each of its changes holds.
+pub const TAGS_MAX: usize = 100;
 /// The longest title.
 pub const TITLE_MAX: usize = 255;
+/// The longest name of a model, an effort or a branch.
+pub const NAME_MAX: usize = 255;
+/// The longest `modelSelection.options`, as JSON: as a client setting's ([`crate::settings::USER_VALUE_MAX`]), as the
+/// summary has them too.
+pub const OPTIONS_MAX: usize = crate::settings::USER_VALUE_MAX;
 /// The longest search text a visit carries (T3: 200).
 pub const SEARCH_MAX: usize = 200;
+
+/// The effect that has a model write a thread's title.
+const TITLE_EFFECT: &str = "title.generate";
 
 const fn client(name: &'static str, handler: super::Handler) -> CommandType {
     CommandType {
@@ -178,6 +189,10 @@ fn require_active(call: &Call<'_>) -> Result<(), CommandError> {
     Ok(())
 }
 
+/// The mode with no asks and the provider's sandbox off, so it runs as the server's OS user: for holders of
+/// `AgentCodeHost` alone (plans/agent-code/14-Security.md section 4).
+const FULL_ACCESS: &str = "AgrmFull";
+
 /// The highest runtime mode the policy allows (`limits.maxRuntimeMode`), as an enum id.
 fn max_runtime_mode(call: &Call<'_>) -> String {
     crate::settings::policy_value(call.facade, "limits.maxRuntimeMode")
@@ -190,18 +205,15 @@ fn max_runtime_mode(call: &Call<'_>) -> String {
 
 fn runtime_mode(call: &Call<'_>, name: &str) -> Result<&'static str, CommandError> {
     let mode = runtime_mode_enum(name).ok_or_else(|| CommandError::invalid(format!("{name} is not a runtime mode")))?;
-    if mode == "AgrmFull"
-        && crate::support::current_user().is_some()
-        && !crate::support::has_permission(crate::HOST_PERMISSION)
-    {
-        return Err(CommandError::forbidden(crate::HOST_PERMISSION));
-    }
     let ceiling = max_runtime_mode(call);
     if runtime_mode_rank(mode) > runtime_mode_rank(&ceiling) {
         return Err(CommandError::invalid(format!(
             "runtime mode {name} is above the limit of this server, {}",
             crate::shell::runtime_mode_name(&ceiling)
         )));
+    }
+    if mode == FULL_ACCESS && !has_permission(HOST_PERMISSION) {
+        return Err(CommandError::forbidden(HOST_PERMISSION));
     }
     Ok(mode)
 }
@@ -211,21 +223,32 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
     let object = selection
         .as_object()
         .ok_or_else(|| CommandError::invalid("modelSelection is not an object"))?;
-    let text = |key: &str| {
-        object
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|t| !t.is_empty())
+    let text = |key: &str| match object.get(key).and_then(serde_json::Value::as_str).map(str::trim) {
+        Some(text) if text.chars().count() > NAME_MAX => Err(CommandError::invalid(format!(
+            "modelSelection.{key} is {NAME_MAX} characters or less"
+        ))),
+        found => Ok(found.filter(|text| !text.is_empty())),
     };
-    let instance = text("instanceId").unwrap_or("native");
+    let options = object
+        .get("options")
+        .filter(|options| !options.is_null())
+        .map(ToString::to_string);
+    if options
+        .as_ref()
+        .is_some_and(|options| options.chars().count() > OPTIONS_MAX)
+    {
+        return Err(CommandError::invalid(format!(
+            "modelSelection.options is {OPTIONS_MAX} characters of JSON or less"
+        )));
+    }
+    let instance = text("instanceId")?.unwrap_or("native");
     let mut fields = Vec::new();
     if instance == "native" {
         fields.push(("engineEnumId", Value::string("AgengNative")));
         fields.push(("providerInstanceId", Value::Null));
         fields.push(("harnessModel", Value::Null));
-        if text("model") == Some(crate::native::AGENT) {
-            if text("effort").is_some()
+        if text("model")? == Some(crate::native::AGENT) {
+            if text("effort")?.is_some()
                 || object.get("options").is_some_and(|value| {
                     !value.is_null() && value.as_object().is_none_or(|options| !options.is_empty())
                 })
@@ -236,21 +259,15 @@ fn model_fields(selection: &serde_json::Value) -> Result<Vec<(&'static str, Valu
             fields.push(("agentId", Value::string(crate::native::AGENT)));
             fields.push(("modelId", Value::Null));
         } else {
-            fields.push(("modelId", text("model").map_or(Value::Null, Value::string)));
+            fields.push(("modelId", text("model")?.map_or(Value::Null, Value::string)));
         }
     } else {
         fields.push(("engineEnumId", Value::string("AgengHarness")));
         fields.push(("providerInstanceId", Value::string(instance)));
-        fields.push(("harnessModel", text("model").map_or(Value::Null, Value::string)));
+        fields.push(("harnessModel", text("model")?.map_or(Value::Null, Value::string)));
     }
-    fields.push(("reasoningLevel", text("effort").map_or(Value::Null, Value::string)));
-    fields.push((
-        "modelOptionsJson",
-        object
-            .get("options")
-            .filter(|options| !options.is_null())
-            .map_or(Value::Null, |options| Value::string(options.to_string())),
-    ));
+    fields.push(("reasoningLevel", text("effort")?.map_or(Value::Null, Value::string)));
+    fields.push(("modelOptionsJson", options.map_or(Value::Null, Value::string)));
     Ok(fields)
 }
 
@@ -333,6 +350,17 @@ fn workspace(
     }
 }
 
+/// The command's `branch`, when it names one.
+fn branch_field(call: &Call<'_>) -> Result<Option<String>, CommandError> {
+    let branch = call.text("branch");
+    if branch.as_ref().is_some_and(|name| name.chars().count() > NAME_MAX) {
+        return Err(CommandError::invalid(format!(
+            "branch is {NAME_MAX} characters or less"
+        )));
+    }
+    Ok(branch)
+}
+
 fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let facade = call.facade;
     let mut row = facade.make_value(CONVERSATION).map_err(|err| failed(&err))?;
@@ -341,6 +369,12 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             if !super::valid_id(&id) {
                 return Err(CommandError::invalid(
                     "threadId is not a plain id of 40 characters or less",
+                ));
+            }
+            // the sequence of the conversations comes to its numbers without a look at what is there
+            if moqui_core::entity::is_sequence_form(facade, &id) {
+                return Err(CommandError::invalid(
+                    "threadId is a number, which the server gives; send a UUID, or none",
                 ));
             }
             let taken = facade
@@ -381,6 +415,12 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     let mode_name = call
         .text("runtimeMode")
         .or_else(|| default_mode.as_str().map(str::to_string))
+        // a server default of full access is one for those who may have it, and not an error for the others
+        .filter(|name| {
+            call.text("runtimeMode").is_some()
+                || runtime_mode_enum(name) != Some(FULL_ACCESS)
+                || has_permission(HOST_PERMISSION)
+        })
         .unwrap_or_else(|| "approval-required".into());
     row.set("runtimeModeEnumId", Value::string(runtime_mode(call, &mode_name)?));
     let interaction = call.text("interactionMode").unwrap_or_else(|| "default".into());
@@ -404,7 +444,7 @@ fn create(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
             "Assist requires approval-required and default modes",
         ));
     }
-    if let Some(branch) = call.text("branch") {
+    if let Some(branch) = branch_field(call)? {
         row.set("branch", Value::string(branch));
     }
     if let Some(strategy) = call.command.get("workspaceStrategy").filter(|value| !value.is_null()) {
@@ -737,6 +777,19 @@ fn tag_set(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         .map_err(|err| failed(&err))?;
     let present = find.count().map_err(|err| failed(&err))? > 0;
     if tagged && !present {
+        let given = call
+            .facade
+            .find(TAG)
+            .and_then(|find| {
+                find.eq("conversationId", Value::string(&thread_id))
+                    .eq("userId", Value::string(call.user_id))
+                    .disable_authz()
+                    .count()
+            })
+            .map_err(|err| failed(&err))?;
+        if usize::try_from(given).unwrap_or(usize::MAX) >= TAGS_MAX {
+            return Err(CommandError::invalid(format!("a thread has {TAGS_MAX} tags or less")));
+        }
         let mut row = call.facade.make_value(TAG).map_err(|err| failed(&err))?;
         row.set("conversationId", Value::string(&thread_id));
         row.set("tag", Value::string(&tag));
@@ -809,7 +862,7 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     }
     if call.command.get("branch").is_some() {
         expect(call, "branch", "branch")?;
-        fields.push(("branch", call.text("branch").map_or(Value::Null, Value::string)));
+        fields.push(("branch", branch_field(call)?.map_or(Value::Null, Value::string)));
     }
     if call.flag("expectedEmpty") == Some(true) && int_of(call.thread()?, "lastMessageSeq").unwrap_or(0) > 0 {
         return Err(CommandError::conflict("the thread is not empty"));
@@ -818,6 +871,11 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     if fields.is_empty() && !regenerate {
         return Err(CommandError::invalid("the update names no field"));
     }
+    if regenerate && !crate::effect::has_handler(TITLE_EFFECT) {
+        return Err(CommandError::invalid(
+            "this server does not write titles by itself yet; give the title",
+        ));
+    }
     let mut outcome = if fields.is_empty() {
         upserted(call, &call.thread_id())?
     } else {
@@ -825,7 +883,7 @@ fn metadata_update(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
     };
     if regenerate {
         outcome.effects.push(EffectSpec {
-            effect_type: "title.generate".into(),
+            effect_type: TITLE_EFFECT.into(),
             conversation_id: Some(call.thread_id()),
             payload: json!({"threadId": call.thread_id(), "userId": call.user_id}),
         });

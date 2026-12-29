@@ -12,15 +12,15 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Dev AIDE, the assisted IDE (plans/archive/design-dev-aide.md 1), its menu the HEMP process (plans/Dev-HEMP.md 4): the
+<!-- Dev AIDE, the assisted IDE (plans/archive/design-dev-aide.md 1), its menu the HEMP process (plans/archive/Dev-HEMP.md 4): the
     Overview (the HEMP artifacts by group, the restart a change needs and Publish), Requirements, Existing System, User
     Interface Design, Technical Design (the Data Model, Initial Data), Implementation (the Screen, Service & API, the ECA
     rules, the site's Customizations), Review and Boards; then the tools: the Workspace (the IDE: files in the editor,
     changes and commits, the reload log), Repositories (with Create site component and Create component), Artifacts
-    (search, the references, the Browser, the docs), Tasks and Settings; then the Book (the HEMP book, plans/Dev-HEMP.md
+    (search, the references, the Browser, the docs), Tasks and Settings; then the Book (the HEMP book, plans/archive/Dev-HEMP.md
     9). Mounted under apps as dev by the component's MoquiConf.xml; only on a dev instance, for ADMIN, DEV_AIDE_USERS and
     DEV_AIDE_EXTENDERS (the DEV_AIDE_APP artifact group). -->
-<!-- hemp: dev-aide:outline/Menu -->
+<!-- hemp: dev-aide:outline/Menu dev-aide:outline/AssistPrompts -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         include-child-content="true" menu-image="sym_o_code" menu-image-type="icon">
     <subscreens default-item="Overview">
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <assist-prompt label="What does my site customize here?" text="What does the site component extend of the artifact I have open, and is any extension broken?"/>
         <assist-prompt label="Fix the problems in this file" text="Fix the problems in the file I have open, as a change set."/>
         <!-- on the HEMP screens, prompts that name the artifact open there and load the role's skill by its @name
-            (skill/hemp-*.md, plans/Dev-HEMP.md §10) -->
+            (skill/hemp-*.md, plans/archive/Dev-HEMP.md §10) -->
         <assist-prompt label="Check this story" screen="dev/Requirements/Stories"
                 text="@hemp-interview Check the story I have open against the book's rules (an actor in each sentence, no system as an actor, record and review as the verbs, no why and no design) and propose the fixes as a change set."/>
         <assist-prompt label="What comes next in this story?" screen="dev/Requirements/Stories"

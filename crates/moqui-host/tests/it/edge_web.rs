@@ -977,11 +977,12 @@ impl TerminalSocket<'_> {
         use futures_util::{SinkExt as _, StreamExt as _};
         use tokio_tungstenite::tungstenite::Message;
         let stream = browser(tls, port, self.host).await.unwrap();
-        let uri = format!("wss://{}/termws?session={}&ticket={}", self.host, self.id, self.ticket);
+        let uri = format!("wss://{}/termws?session={}", self.host, self.id);
         let request = tokio_tungstenite::tungstenite::ClientRequestBuilder::new(uri.parse().unwrap())
             .with_header("login_key", self.key);
         let (mut socket, _) = tokio_tungstenite::client_async(request, stream).await.unwrap();
-        let attach = serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": have});
+        let attach =
+            serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": have, "ticket": self.ticket});
         socket.send(Message::Text(attach.to_string().into())).await.unwrap();
         if let Some(input) = input {
             socket.send(Message::Binary(input.to_vec().into())).await.unwrap();

@@ -652,14 +652,14 @@ fn respond(call: &mut Call<'_>) -> Result<Outcome, CommandError> {
         "statusId",
         Value::string(if allowed { "AgaApproved" } else { "AgaRejected" }),
     );
-    approval.set("decisionUserId", Value::string(call.user_id));
+    approval.set("decidedByUserId", Value::string(call.user_id));
     approval.set("decisionDate", crate::support::stamp(call.now));
     approval.set("decisionChannel", Value::string("agent-code"));
     if matches!(decision_name.as_str(), "allowForSession" | "acceptForSession") {
         approval.set("scopeEnumId", Value::string("AgasSession"));
     }
     if let Some(feedback) = &feedback {
-        approval.set("feedback", Value::string(feedback));
+        approval.set("reason", Value::string(feedback));
     }
     approval.update(call.facade).map_err(|err| failed(&err))?;
     Ok(Outcome {

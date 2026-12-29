@@ -41,7 +41,8 @@ use super::dispatch;
 use super::gate::{self, HeldWrite, RenderOptions, RenderOrigin, TransitionGate, TransitionOutcome};
 use super::url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 use crate::context::{
-    AnonymousAccess, AnonymousLogin, Authz, Error, ErrorKind, ExecutionContext, ExecutionContextFactory, Tarpit,
+    AnonymousAccess, AnonymousLogin, Authz, Error, ErrorClass, ErrorKind, ErrorMark, ExecutionContext,
+    ExecutionContextFactory, Tarpit,
 };
 use crate::script::{self, ContextFrame};
 use crate::user;
@@ -248,6 +249,12 @@ impl ScreenRender {
         let owned = (!ExecutionContext::is_entered()).then(|| self.factory.new_context());
         let _entered = owned.as_ref().map(ExecutionContext::enter);
         let _tarpit = (!self.tarpit).then(TarpitOff::new);
+        // what the path's always-actions set for the user (the organizations its entity filters hold them to) ends with a
+        // render within other work, which goes on as it was; a screen test's own render is a request, whose test reads it
+        let is_within = owned.is_none() && !(self.as_request && active_depth() == 0);
+        let _user = is_within
+            .then(|| ExecutionContext::with_current(ExecutionContext::keep_user_context))
+            .flatten();
         let mut request = WebRequest::new(self.method.clone(), self.path.clone());
         for (name, value) in &self.headers {
             request.set_header(name.clone(), value.clone());
@@ -408,6 +415,8 @@ pub struct RenderState {
     pub stopped: RefCell<Vec<String>>,
     /// A screen rendered by `include-screen`, which is the active screen while it renders.
     pub override_def: RefCell<Option<Arc<ScreenDef>>>,
+    /// A request for the rows of one view of a form-list.
+    pub(crate) list_rows: super::list_rows::ListRows,
     /// Text for the end of the output, and for a script block after it.
     pub after_text: RefCell<String>,
     pub script_text: RefCell<String>,
@@ -419,6 +428,8 @@ pub struct RenderState {
     /// `ScreenRenderImpl.baseLinkUrl`. A markdown template rendered while it is set resolves its relative link and
     /// image destinations against it (the wiki screens set it to the wiki space); `None` leaves them as written.
     pub base_link_url: RefCell<Option<String>>,
+    /// The entity of the map of the form-single being rendered, when that is an entity value (`sri.coEditForm`).
+    pub form_map_entity: RefCell<Option<String>>,
     /// The first form focus id of this render (`form.field`). Empty until a form macro sets it.
     pub focus: RefCell<String>,
     /// Node ids `sri.uniqueId` has given out in this document, and the next suffix to try for each id asked for.
@@ -501,11 +512,13 @@ impl RenderState {
             skipped_calls_at_start: ExecutionContext::with_current(|ec| ec.message().skipped_calls()).unwrap_or(0),
             stopped: RefCell::new(Vec::new()),
             override_def: RefCell::new(None),
+            list_rows: super::list_rows::ListRows::default(),
             after_text: RefCell::new(String::new()),
             script_text: RefCell::new(String::new()),
             form_lists: RefCell::new(Vec::new()),
             dynamic_forms: RefCell::new(std::collections::HashMap::new()),
             base_link_url: RefCell::new(None),
+            form_map_entity: RefCell::new(None),
             focus: RefCell::new(String::new()),
             node_ids: RefCell::default(),
             once: RefCell::new(std::collections::HashSet::new()),
@@ -817,20 +830,8 @@ fn has_scheme(location: &str) -> bool {
 pub fn save_screen_last_info(path: Option<&str>) {
     let current = with_current_render(|state| state.url_info.full_path_url());
     if let Some(path) = path.map(str::to_string).or(current) {
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
-}
-
-/// The request parameters as text, without passwords, the session token, or uploaded files.
-fn plain_request_parameters() -> BTreeMap<String, String> {
-    web::parameters()
-        .into_iter()
-        .filter(|(name, value)| {
-            let lower = name.to_ascii_lowercase();
-            !lower.contains("password") && lower != "moquisessiontoken" && !matches!(value, Value::Object(_))
-        })
-        .map(|(name, value)| (name, moqui_lib::object::to_plain_string(&value)))
-        .collect()
 }
 
 /// Appends the script samples of a render job when it ends ([`crate::script::oxide::sampler`]).
@@ -851,7 +852,12 @@ impl Drop for SampleFlush<'_> {
 /// a proposed screen shows does not leave with no click (plans/archive/Security-Review-Low.md SEC-AI-102). Scripts and styles
 /// of the page's own origin and inline ones run as on any page.
 pub(crate) const PREVIEW_POLICY: &str = "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; \
-     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; form-action 'self';";
+     style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; \
+     frame-ancestors 'self'; form-action 'self';";
+
+/// The policy of a page stamped for the screen builder's canvas: the shipped one, framed by the app.
+const STAMPED_POLICY: &str = "frame-ancestors 'self'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+     script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:";
 
 pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<(), Error> {
     let _profile = crate::telemetry::profile::request(job.path);
@@ -873,10 +879,7 @@ pub(crate) fn run_job(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> 
             .is_some_and(|user| crate::devtools::dev_aide_user(factory, &user));
     let run = || {
         if stamped {
-            web::set_header(
-                "Content-Security-Policy",
-                Some("frame-ancestors 'self'; form-action 'self';"),
-            );
+            web::set_header("Content-Security-Policy", Some(STAMPED_POLICY));
             super::stamp::with(|| run_job_now(factory, job))
         } else {
             run_job_now(factory, job)
@@ -970,6 +973,10 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
     }
     check_authentication(&info)?;
     drop(url_span);
+    let reads_only = script::preview::ScreensRead::held();
+    if reads_only && (info.file_resource.is_some() || info.target_transition_name.is_some()) {
+        return Err(super::statics::not_run(&info.target_screen.location));
+    }
     // Under a screen that says include-child-content a text file or template renders inside the screens, with the
     // request in the context; a binary file is still sent.
     let child_content = info.file_resource.as_ref().filter(|file| {
@@ -985,35 +992,53 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         } else {
             super::static_files::respond(factory, job.request, file, versioned)?;
         }
+        web::mark_static_file();
         if info.target_screen.track_artifact_hit && web::output_status() == 200 {
             record_content_telemetry(file, started);
         }
         return Ok(());
     }
 
+    let _suite = super::suites::enter_page(&info, Some(job.request));
+    // what the page the request is of was opened for, where the request does not say it itself (root_parameters.rs)
+    web::set_page_parameters(super::root_parameters::named_in(job.request));
+    let filled = super::root_parameters::filled(job, &info);
+    let with_page = filled.as_ref().map(|parameters| Job { parameters, ..*job });
+    let job = with_page.as_ref().unwrap_or(job);
+
     // Parameters live in a context frame for the request, so nothing leaks into the next one.
-    let _frame = ContextFrame::push();
     // `context` names the context itself, so a parameter of that name (GitHub's commit status field, which outside CI
     // posts) is not put there: it stays among the request's parameters, which a REST service and a transition's
     // service call read
-    for (name, value) in job.parameters {
-        if name == "context" {
-            continue;
+    let _frames = push_request_values(job.parameters, &info, info.transition(Some(job.method)))?;
+
+    // the records this request reads, for the tab it is of (watch.rs); a render within it is not what the tab shows
+    let own = || crate::watch::link_request() && job.request.header(crate::watch::TAB_HEADER).is_some();
+    let (reading, _paused) = if job.enforce_request_checks || own() {
+        (crate::watch::reading(job.request, factory.entity()), None)
+    } else if job.options.noted {
+        (None, None)
+    } else {
+        (None, Some(crate::watch::read::pause()))
+    };
+    let watch = |reading: Option<crate::watch::Reading>| {
+        if let Some(reading) = reading {
+            reading.done();
         }
-        script::set_context_name(name, value.clone())?;
-    }
-    for (name, value) in &info.inline_parameters {
-        if name != "context" && !job.parameters.contains_key(name) {
-            script::set_context_name(name, Value::string(value))?;
-        }
-    }
+    };
 
     if info.target_transition_name.is_some() {
         if job.screens_only {
             web::send_json_error(404, "A screen was asked for, and this path is a transition");
             return Ok(());
         }
-        return run_transition(factory, job, info);
+        let reading = reading.filter(|_| info.transition(Some(job.method)).is_some_and(|found| found.read_only));
+        if let Some(reading) = &reading {
+            reading.announce(web::shows_once());
+        }
+        run_transition(factory, job, info)?;
+        watch(reading);
+        return Ok(());
     }
 
     let picked = pick_render_mode(&facade, job, &info)?;
@@ -1065,17 +1090,33 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
         if !libraries.is_empty() {
             web::add_header("X-Moqui-Libraries", libraries.join(","));
         }
-        record_history(job, &state);
+        record_history(factory, job, &state);
         return Ok(());
     }
+    if reads_only {
+        return Err(super::statics::not_run(&state.url_info.target_screen.location));
+    }
+    // the rows of one view of a list alone: a second render of the page the user has, which changes nothing
+    let rows_asked = (state.render_mode == "qvt")
+        .then(|| super::list_rows::asked(job.parameters))
+        .flatten();
+    let _only_reads = rows_asked.as_ref().map(|asked| {
+        state.list_rows.ask(asked.clone());
+        crate::entity::fence::enter_firm(format!("the {} view of a list", asked.view))
+    });
     // a qvue asked for as its bundle: the text the render writes is compiled in its place, so it is kept whole
     let bundle = state.render_mode == "qvue" && super::qvue_bundle::asked(job.request);
-    if !bundle {
+    if !bundle && rows_asked.is_none() {
         arm_stream(job, &facade, &state);
+    }
+    if let Some(reading) = &reading {
+        reading.announce(web::shows_once());
     }
     let begin = state.url_info.begin_transaction;
     let timeout = state.url_info.transaction_timeout;
     in_transaction(begin, timeout, || render_screens(&state, &facade))?;
+    super::list_rows::answer(&state);
+    watch(reading);
     // a response sent as it was written got these headers when its head went (arm_stream)
     if !web::stream::committed() {
         if matches!(state.render_mode.as_str(), "qvue" | "qjs" | "qvt")
@@ -1093,7 +1134,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
             super::qvue_bundle::answer_render(&state, job.request);
         }
     }
-    record_history(job, &state);
+    record_history(factory, job, &state);
     Ok(())
 }
 
@@ -1105,6 +1146,7 @@ fn run_job_now(factory: &Arc<ExecutionContextFactory>, job: &Job<'_>) -> Result<
 /// when the head goes.
 fn arm_stream(job: &Job<'_>, facade: &ScreenFacade, state: &Rc<RenderState>) {
     let streams = job.render_mode.is_none()
+        && !crate::watch::check::checking()
         && !state.binary
         && matches!(state.output_kind, OutputKind::Html | OutputKind::Text)
         && !matches!(state.render_mode.as_str(), "qvue" | "qjs")
@@ -1217,10 +1259,17 @@ fn add_client_component_headers(state: &RenderState) {
     web::add_header("Cache-Control", "private, no-store");
     if state.render_mode == "qvt" {
         web::add_header("X-Moqui-Qvt", "merged-fragment");
+        if state.url_info.target_screen.update_in_place {
+            web::add_header(IN_PLACE_HEADER, "true");
+        }
     } else if is_static_component(state) {
         web::add_header(STATIC_COMPONENT_HEADER, "true");
     }
 }
+
+/// The header of a merged `.qvt` answer whose screen says `update-in-place`: the client may put another answer of the screen in the
+/// place of this one without making its components anew (`moqui.inPlace`).
+pub(crate) const IN_PLACE_HEADER: &str = "X-Moqui-In-Place";
 
 /// The header that tells the `/qapps` client a `.qvue` or `.qjs` answer is the same for everyone, so it may keep the
 /// component in the page (`moqui.componentCache`) while the HTTP answer stays `private, no-store` for a signed-in user.
@@ -1249,24 +1298,43 @@ fn is_public_island(state: &RenderState) -> bool {
 }
 
 /// A screen the user got goes on the screen history, newest first, with its query, as Java's `saveScreenHistory`: not a
-/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, or a
-/// render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches.
-fn record_history(job: &Job<'_>, state: &RenderState) {
+/// standalone screen, one that says `history="false"`, a fragment asked for with a negative `lastStandalone`, the rows of
+/// a list's view, or a render with no socket. A qvt screen the `/qapps` shell loads counts, as Java counted the vapps fetches, and
+/// the shell's page at the address of a screen that says so is that screen's.
+fn record_history(factory: &ExecutionContextFactory, job: &Job<'_>, state: &RenderState) {
     let target = &state.url_info.target_screen;
     if !(job.enforce_request_checks || job.history)
         || !job.method.eq_ignore_ascii_case("get")
         || state.url_info.last_standalone < 0
+        || state.list_rows.asked().is_some()
         || target.standalone
         || !target.history
         || matches!(state.render_mode.as_str(), "qjs" | "qvue")
         || web::output_status() != 200
+        || crate::watch::check::checking()
     {
         return;
     }
     let mut path = state.url_info.full_path_url();
     // The sign-in pages are not places to return to.
     let first = path.trim_start_matches('/').split('/').next().unwrap_or("");
-    if ["Login", "SecondFactor", "ChangePassword", "sso", "error", "rest", "rpc"].contains(&first) {
+    if [
+        "Login",
+        "SecondFactor",
+        "FactorRecovery",
+        "ChangePassword",
+        "sso",
+        "error",
+        "rest",
+        "rpc",
+    ]
+    .contains(&first)
+    {
+        return;
+    }
+    if first == "qapps"
+        && ScreenUrlInfo::parse_page(factory, job.root, &path).is_ok_and(|shown| !shown.target_screen.history)
+    {
         return;
     }
     let query: Vec<(String, String)> = job
@@ -1311,6 +1379,12 @@ fn render_screens(state: &RenderState, facade: &ScreenFacade) -> Result<(), Erro
             }
         }
     }
+
+    // the terminal client keeps what the page was opened for, and names it in what it asks from there
+    if state.render_mode == "tui" {
+        super::root_parameters::tell(info);
+    }
+    super::root_parameters::note(info);
 
     // A screen that sets saveFilename makes the response a download.
     if let Some(filename) = script::context_value("saveFilename").map(|value| text_of(Some(&value))) {
@@ -1431,6 +1505,7 @@ pub(super) fn path_items_available(info: &ScreenUrlInfo, count: usize) -> Result
 /// Render the first screen to render, which renders the ones below it through `sri.renderSubscreen`.
 /// The output opens when the first text is written, or here when nothing was.
 fn render_body(state: &RenderState) -> Result<(), Error> {
+    state.list_rows.rendering();
     let is_target = state.url_info.path_defs.len() <= state.screen_path_index.get() + 1;
     script::with_screen_runner(|runner| super::sri::render_active_screen(state, runner, is_target))?;
     if state.binary {
@@ -1475,13 +1550,16 @@ fn wrap_json_envelope(state: &RenderState) {
     }
     let raw = web::with_body(<[u8]>::to_vec);
     let nodes = json_root_array(&raw, &state.url_info);
-    let envelope = json_envelope(
+    let mut envelope = json_envelope(
         &state.url_info,
         nodes,
         envelope_parameters(),
         &state.focus.borrow(),
         envelope_messages(),
     );
+    if let Some(ago) = crate::watch::ago_words() {
+        envelope["ago"] = ago;
+    }
     web::replace_body(envelope.to_string().into_bytes());
 }
 
@@ -1512,18 +1590,19 @@ pub(super) fn json_envelope(
     // the document; they are moved in.
     let mut envelope = serde_json::Map::new();
     envelope.insert("v".to_string(), 1.into());
-    envelope.insert(
-        "screen".to_string(),
-        serde_json::json!({
-            "path": strip(&screen_path(info)),
-            "pathList": path_list,
-            "pathTitles": path_titles,
-            "extraPathCount": extra_path_count,
-            "title": strip(&title),
-            "renderModes": render_modes,
-            "standalone": info.render_path_difference,
-        }),
-    );
+    let mut screen = serde_json::json!({
+        "path": strip(&screen_path(info)),
+        "pathList": path_list,
+        "pathTitles": path_titles,
+        "extraPathCount": extra_path_count,
+        "title": strip(&title),
+        "renderModes": render_modes,
+        "standalone": info.render_path_difference,
+    });
+    if target.update_in_place {
+        screen["updateInPlace"] = true.into();
+    }
+    envelope.insert("screen".to_string(), screen);
     envelope.insert("parameters".to_string(), parameters);
     envelope.insert("messages".to_string(), messages);
     envelope.insert("focus".to_string(), strip(focus).into());
@@ -1726,7 +1805,9 @@ pub(super) fn check_web_settings(info: &ScreenUrlInfo) -> Result<(), Error> {
 }
 
 /// A screen to render that does not say `require-encryption="false"`, asked for over http when the webapp has https
-/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`).
+/// enabled, redirects to the same URL over https (Java's `checkWebappSettings`). Only a page read by GET or HEAD does, as
+/// a person's browser asks for: anything else (a transition, REST, a write) is refused with 403, since a program that is
+/// redirected goes on sending its credentials and data over http without anyone noticing (ASVS 4.1.2).
 fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &ScreenUrlInfo) -> bool {
     if job.request.https || !info.render_defs().iter().any(|def| def.web.require_encryption) {
         return false;
@@ -1734,6 +1815,12 @@ fn redirect_to_https(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     let Some((host, port)) = factory.webapp_https(WEBAPP) else {
         return false;
     };
+    let page = info.target_transition_name.is_none()
+        && (job.method.eq_ignore_ascii_case("get") || job.method.eq_ignore_ascii_case("head"));
+    if !page {
+        web::send_json_error(403, "This address is served over https only");
+        return true;
+    }
     let host = if host.is_empty() {
         web::host_without_port(job.request.header("host").unwrap_or("localhost")).to_string()
     } else {
@@ -1774,7 +1861,18 @@ fn redirect_to_login(factory: &ExecutionContextFactory, job: &Job<'_>, info: &Sc
     } else {
         format!("/{path}")
     };
-    user::session::save_screen_last(&path, &plain_request_parameters());
+    // after the sign-in the browser comes back with a GET, which a form's action does not take; a body sent to the page is not
+    // of the page. Data that a page's script asks for, as one left open does for its notices, is no page to come back to
+    let fetched = job
+        .request
+        .header("sec-fetch-dest")
+        .is_some_and(|dest| dest.trim() == "empty");
+    if info.target_transition_name.is_none() || (!fetched && info.transition(Some("get")).is_some()) {
+        let read = matches!(job.request.method.as_str(), "GET" | "HEAD");
+        let of_page = |name: &str| read || job.request.query.iter().any(|(asked, _)| asked == name);
+        let parameters = web::parameters().into_iter().filter(|(name, _)| of_page(name));
+        user::session::save_screen_last(&path, parameters);
+    }
     save_messages();
     if info.last_standalone != 0
         || info.target_transition_name.is_some()
@@ -1971,9 +2069,8 @@ enum Step {
 }
 
 /// Why a request to a transition is refused at its path, or `None` (SEC-WEB-81): through the FOP servlet (`/fop`), whose
-/// renders are screens, or with extra path names that a transition with no `path-parameter` would ignore, which paths a
-/// rule or a limit of the host's web protection would not match. A read-only transition (the REST and menu-data ones,
-/// which read the extra path as their own resource path) and one under a screen with `allow-extra-path` keep it.
+/// renders are screens, or with path names after its own that it does not take ([`TransitionDef::takes_path_names`]). One
+/// under a screen with `allow-extra-path` keeps them.
 fn refused_transition_path(job: &Job<'_>, info: &ScreenUrlInfo) -> Option<&'static str> {
     info.target_transition_name.as_ref()?;
     if job.render_mode == Some("xsl-fo") {
@@ -1983,7 +2080,7 @@ fn refused_transition_path(job: &Job<'_>, info: &ScreenUrlInfo) -> Option<&'stat
         return None;
     }
     let transition = info.transition(Some(job.method))?;
-    (!transition.read_only && transition.path_parameters.is_empty()).then_some("screen path not found")
+    (!transition.takes_path_names(info.extra_path.len())).then_some("screen path not found")
 }
 
 /// The paths the host's web protection is asked about for a request that reached `info` (SEC-WEB-81): its reached path
@@ -2015,14 +2112,13 @@ fn reached_paths(facade: &ScreenFacade, info: &ScreenUrlInfo) -> Vec<String> {
 
 /// The methods a screen renders for.
 const SCREEN_METHODS: &[&str] = &["GET", "HEAD", "POST", "OPTIONS"];
-/// The methods a transition of method `any` runs for: a REST transition dispatches the others itself.
-const TRANSITION_METHODS: &[&str] = &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 
 /// The `Allow` list of a request whose method the screen or transition it reached does not take, whatever web
-/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD, POST and OPTIONS, and a transition of
-/// method `any` runs for those and PUT, PATCH and DELETE, so TRACE or a made-up method neither renders a page nor runs
-/// a transition. A transition of the method itself takes it, and one with none for the method is answered by
-/// [`run_transition`]; a file is answered by its own rules.
+/// protection's `methods` list says (SEC-WEB-89): a screen renders for GET, HEAD and POST (a page asked for with its
+/// parameters in the body, as the browser client and an html form do to keep them out of the address), and a transition of
+/// method `any` runs for those and, when it says `any` itself, PUT, PATCH and DELETE ([`TransitionDef::any_methods`]), so
+/// TRACE or a made-up method neither renders a page nor runs a transition. A transition of the method itself takes it, and
+/// one with none for the method is answered by [`run_transition`]; a file is answered by its own rules.
 fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'static str]> {
     if info.file_resource.is_some() {
         return None;
@@ -2031,19 +2127,45 @@ fn refused_method(method: &str, info: &ScreenUrlInfo) -> Option<&'static [&'stat
     let Some(name) = info.target_transition_name.as_deref() else {
         return (!takes(SCREEN_METHODS)).then_some(SCREEN_METHODS);
     };
-    let any = info
-        .target_screen
-        .transitions
-        .iter()
-        .filter(|item| item.name == name)
-        .fold(None, |any, item| {
-            if item.method.eq_ignore_ascii_case(method) {
-                Some(false)
-            } else {
-                any.or((item.method == "any").then_some(true))
+    let named = || info.target_screen.transitions.iter().filter(|item| item.name == name);
+    if named().any(|item| item.method.eq_ignore_ascii_case(method)) {
+        return None;
+    }
+    let allowed = named().find(|item| item.method == "any")?.any_methods();
+    (!takes(allowed)).then_some(allowed)
+}
+
+/// What the screen, transition or file at `path` answers to, for the `Allow` of an OPTIONS; `None` for a path that a
+/// request is refused at, whatever its method.
+pub(super) fn allowed_methods(factory: &ExecutionContextFactory, root: &str, path: &str) -> Option<Vec<String>> {
+    let info = ScreenUrlInfo::parse(factory, root, path, 0).ok()?;
+    check_web_settings(&info).ok()?;
+    if web::reached::refused(&reached_paths(&ScreenFacade::of(factory), &info)).is_some() {
+        return None;
+    }
+    let mut allowed: Vec<String> = Vec::new();
+    let mut add = |names: &[&str]| {
+        for name in names {
+            if !allowed.iter().any(|found| found.eq_ignore_ascii_case(name)) {
+                allowed.push(name.to_ascii_uppercase());
             }
-        });
-    (any == Some(true) && !takes(TRANSITION_METHODS)).then_some(TRANSITION_METHODS)
+        }
+    };
+    if info.file_resource.is_some() {
+        add(&["GET", "HEAD"]);
+    } else if let Some(name) = info.target_transition_name.as_deref() {
+        for item in info.target_screen.transitions.iter().filter(|item| item.name == name) {
+            match item.method.as_str() {
+                "any" => add(item.any_methods()),
+                "get" => add(&["GET", "HEAD"]),
+                method => add(&[method]),
+            }
+        }
+    } else {
+        add(SCREEN_METHODS);
+    }
+    add(&["OPTIONS"]);
+    Some(allowed)
 }
 
 fn run_transition(
@@ -2051,6 +2173,8 @@ fn run_transition(
     job: &Job<'_>,
     info: Arc<ScreenUrlInfo>,
 ) -> Result<(), Error> {
+    // a person reads what a page's transition says; a program (REST, an agent) reads the refusals with their codes
+    web::note_page_transition(!info.target_screen.location.ends_with(dispatch::REST_SCREEN) && !gate::agent_render());
     let Some(transition) = info.transition(Some(job.method)).cloned() else {
         let name = info.target_transition_name.clone().unwrap_or_default();
         let allow: Vec<String> = info
@@ -2070,6 +2194,7 @@ fn run_transition(
             return Ok(());
         }
         if !job.header_authenticated && !job.new_session && csrf_rejected(job, &transition)? {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CSRF);
             web::send_json_error(401, "Session token is missing or is not valid");
             return Ok(());
         }
@@ -2083,6 +2208,7 @@ fn run_transition(
                 .is_some_and(|site| !site.trim().is_empty());
         if ((!job.header_authenticated && !job.new_session) || page_of_a_program) && cross_site_write(job, &transition)?
         {
+            log_refused_write(factory, job, crate::security_events::REFUSED_CROSS_SITE);
             web::send_json_error(
                 403,
                 "A screen transition that changes data does not run on a GET another site started; use the page's button",
@@ -2095,6 +2221,7 @@ fn run_transition(
         }
     }
 
+    let before = ExecutionContext::with_current(|ec| ec.message().error_mark()).unwrap_or_default();
     let observer = gate::observer().filter(|observer| {
         let user_id = user::current_user_id().ok().flatten();
         observer.wants(user_id.as_deref())
@@ -2110,13 +2237,36 @@ fn run_transition(
             // An approved write runs outside the render's read fence; any other stays inside it.
             let _lifted =
                 (gated && matches!(job.options.gate, TransitionGate::Approved { .. })).then(crate::entity::fence::lift);
-            run_gated_transition(factory, job, &info, &transition)
+            run_gated_transition(factory, job, &info, &transition).map_err(|err| as_its_refusals(err, before))
         }
     };
     if let Some(observer) = observer {
         observer.observed(&transition_outcome(job, &info, &transition, held.is_some(), &result));
     }
     result
+}
+
+/// `err`, which a transition threw, by the refusals it added since `before` when it only says them again
+/// (`if (ec.message.hasError()) throw new Error(ec.message.errorsString)` after a call that was refused): the request was
+/// refused, as when the script leaves the errors for the answer, so it is answered with the same status and the words, in
+/// production too, and not as a fault's 500. A service's throw is told the same way (`service::call`).
+fn as_its_refusals(err: Error, before: ErrorMark) -> Error {
+    if err.kind() != ErrorKind::General {
+        return err;
+    }
+    let class = ExecutionContext::with_current(|ec| {
+        let messages = ec.message();
+        messages
+            .restates_refusals_since(before, err.message())
+            .then(|| messages.class_since(before))
+            .flatten()
+    })
+    .flatten();
+    match class {
+        None | Some(ErrorClass::Fault) => err,
+        Some(ErrorClass::Refusal) => Error::of_kind(ErrorKind::BadRequest, err.message()),
+        Some(class) => Error::of_kind(class.kind(), err.message()),
+    }
 }
 
 /// The write the gate holds, with the approval that did not match it: `None` when the transition may run.
@@ -2239,7 +2389,7 @@ fn run_gated_transition(
     // transition runs the always-actions of its path, its actions and its responses' conditions in one, as Java's
     // ScreenRenderImpl does, so a write in an always-action rolls back with the transition.
     let own_transaction =
-        transition.implicit == super::Implicit::Actions || transition.screen_location.ends_with("/webroot/rest.xml");
+        transition.implicit == super::Implicit::Actions || transition.screen_location.ends_with(dispatch::REST_SCREEN);
     let begin = transition.begin_transaction && !own_transaction;
     let step = in_transaction(begin, None, || run_transition_steps(job, info, &state, transition))?;
     match step {
@@ -2307,6 +2457,12 @@ fn run_transition_steps(
     // and its own frame below is only recorded and counted (BOSS ADM-UI-001). A screen granted without inheritance
     // answers its actions to whoever may view it.
     let screen_decides = transition.implicit == super::Implicit::Actions;
+    // a write that names two values of a page parameter runs nothing, not the always-actions, which would take one of them
+    let writes = !transition.read_only && runs_actions(transition);
+    if writes && super::root_parameters::write_differs(job, info) {
+        web::send_json_error(400, &super::root_parameters::open_again());
+        return Ok(Step::Sent);
+    }
     let mut frames = Frames::default();
     let mark = enter_path(info, state, &mut frames, screen_decides)?;
     let screen = Arc::clone(&info.target_screen);
@@ -2336,6 +2492,18 @@ fn run_transition_steps(
         Tarpit::Count,
     )?;
     frames.hit_detail(Some(&state.content_type), true);
+
+    // nor does one that names none of a page parameter its root wants named, or one the root did not take, now that the
+    // always-actions say so
+    if writes && !path_error_since(mark) && super::root_parameters::write_refused(job, info)? {
+        let refused = super::root_parameters::open_again();
+        ExecutionContext::with_current(|ec| ec.message().add_error(refused));
+        let response = transition
+            .error_response
+            .as_ref()
+            .unwrap_or(&transition.default_response);
+        return Ok(Step::Respond(response.clone()));
+    }
 
     set_all_parameters(info, transition)?;
     // After the path parameters and `from` values are in, it is too late to supply a required parameter.
@@ -2380,7 +2548,7 @@ fn run_transition_steps(
         }
         super::Implicit::FormSaveFind => {
             // The screen with only the saved find, which the render applies; else the screen as it was.
-            let shown = super::saved_finds::process_saved_find(&transition.screen_location)?;
+            let shown = super::saved_finds::process_saved_find(&transition.screen_location, info)?;
             let mut response = implicit_response(".");
             if let Some(id) = shown {
                 response.parameters.push(ParameterDef {
@@ -2388,6 +2556,7 @@ fn run_transition_steps(
                     required: false,
                     from: None,
                     value: Some(super::saved_finds::template_literal(&id)),
+                    required_on_write: None,
                 });
             }
             return Ok(Step::Respond(response));
@@ -2558,16 +2727,13 @@ fn reject_html_for_entity_auto(transition: &TransitionDef) {
     for (field, _, _) in &shape.fields {
         if let Some(Value::String(text)) = script::context_value(field) {
             if text.contains('<') {
+                // said first: a text that is not cached is looked up, which reads the messages that are borrowed below
+                let refusal =
+                    crate::l10n::localize("HTML not allowed including less-than (<), greater-than (>), etc symbols")
+                        .unwrap_or_else(|_| "HTML not allowed".to_string());
                 ExecutionContext::with_current(|ec| {
-                    ec.message().add_validation_error(
-                        "",
-                        field,
-                        service,
-                        &crate::l10n::localize(
-                            "HTML not allowed including less-than (<), greater-than (>), etc symbols",
-                        )
-                        .unwrap_or_else(|_| "HTML not allowed".to_string()),
-                    );
+                    ec.message()
+                        .add_validation_error_rule("", field, service, "html", &refusal);
                 });
             }
         }
@@ -2658,6 +2824,41 @@ fn set_all_parameters(info: &ScreenUrlInfo, transition: &TransitionDef) -> Resul
     Ok(())
 }
 
+/// The request's values in the context: those of a name that a screen on the path or the transition declares as a
+/// `parameter` are the screens', any other is the request's own until something sets it
+/// ([`script::RequestFrames`]).
+pub(super) fn push_request_values(
+    parameters: &BTreeMap<String, Value>,
+    info: &ScreenUrlInfo,
+    transition: Option<&TransitionDef>,
+) -> Result<script::RequestFrames, Error> {
+    let mut sent = moqui_lib::object::ValueMap::default();
+    for (name, value) in parameters {
+        sent.insert(name.clone(), value.clone());
+    }
+    for (name, value) in &info.inline_parameters {
+        if !parameters.contains_key(name) {
+            sent.insert(name.clone(), Value::string(value));
+        }
+    }
+    let mut declared = moqui_lib::object::ValueMap::default();
+    if !sent.is_empty() {
+        let parameters = info
+            .path_defs
+            .iter()
+            .flat_map(|def| def.parameters.iter())
+            .chain(info.target_screen.parameters.iter())
+            .chain(transition.iter().flat_map(|transition| transition.parameters.iter()));
+        // one with a from or a value is set when its screen runs
+        for parameter in parameters.filter(|parameter| parameter.from.is_none() && parameter.value.is_none()) {
+            if let Some(value) = sent.shift_remove(&parameter.name) {
+                declared.insert(parameter.name.clone(), value);
+            }
+        }
+    }
+    script::RequestFrames::push(sent, declared)
+}
+
 pub(super) fn parameter_value(parameter: &ParameterDef) -> Result<Option<Value>, Error> {
     if let Some(from) = &parameter.from {
         return Ok(Some(script::eval_value(from)?));
@@ -2678,7 +2879,7 @@ fn respond(
         // Java's `saveScreenLastInfo(full path, null)`: the target a later `screen-last` returns to,
         // with the request parameters. Screen history is a different list (`record_history`).
         let path = info.full_path_url();
-        user::session::save_screen_last(&path, &plain_request_parameters());
+        user::session::save_screen_last(&path, web::parameters());
     }
     if response.kind == ResponseKind::None {
         if response.save_parameters {
@@ -2757,12 +2958,12 @@ fn respond(
     let mut parameters = carried;
     for parameter in &response.parameters {
         if let Some(value) = parameter_value(parameter)? {
-            parameters.insert(parameter.name.clone(), moqui_lib::object::to_plain_string(&value));
+            parameters.insert(parameter.name.clone(), crate::l10n::sent_text(&value));
         }
     }
     if let Some(expression) = &response.parameter_map {
         for (name, value) in script::eval_map(expression)? {
-            parameters.insert(name, moqui_lib::object::to_plain_string(&value));
+            parameters.insert(name, crate::l10n::sent_text(&value));
         }
     }
     let mut screen_path = None;
@@ -2940,7 +3141,8 @@ fn send_json_redirect(
     let mut current = serde_json::Value::Object(
         web::parameters()
             .into_iter()
-            .filter(|(_, value)| !matches!(value, V::Object(_)))
+            // nor a secret, nor the body as it came, which has every field again
+            .filter(|(name, value)| !matches!(value, V::Object(_)) && crate::user::kept::keeps(name))
             .map(|(name, value)| {
                 (
                     name,
@@ -2991,29 +3193,43 @@ fn path_parameters(info: &ScreenUrlInfo, names: &[String]) -> Result<BTreeMap<St
 }
 
 /// Messages ride the session to the next screen, which shows them, as Java's `saveMessagesToSession`: each message
-/// with its type, the errors, and the validation errors for the fields of the form that was submitted.
+/// with its type, the errors, and the validation errors for the fields of the form that was submitted. Those of a
+/// page's transition go in words, without their refusal codes ([`web::told`]).
 fn save_messages() {
-    let (messages, errors, validation) = ExecutionContext::with_current(|ec| {
+    let (messages, errors, mut validation) = ExecutionContext::with_current(|ec| {
         let facade = ec.message();
         let messages: Vec<(String, String)> = facade
             .messages()
             .iter()
             .enumerate()
-            .map(|(index, text)| (text.clone(), facade.message_type(index).to_string()))
+            .map(|(index, text)| {
+                let kind = facade.message_type(index).to_string();
+                let refused = web::refusal_codes::is_refusal_type(&kind);
+                (if refused { web::told(text.clone()) } else { text.clone() }, kind)
+            })
             .collect();
         (messages, facade.errors().to_vec(), facade.validation_errors().to_vec())
     })
     .unwrap_or_default();
-    for (message, kind) in &messages {
-        user::session::add_flash_message_typed(message, kind);
+    let errors = web::told_errors(errors);
+    for error in &mut validation {
+        error.message = web::told(std::mem::take(&mut error.message));
     }
-    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line.
+    // A validation error is saved as one, which the next page shows with its field; its text is not also an error line, nor
+    // a line of an error that a service threw with `errorsString`, which writes it with its field.
     let as_text: Vec<String> = validation.iter().map(|error| error.message.clone()).collect();
-    for message in errors.iter().filter(|message| !as_text.contains(message)) {
-        user::session::add_flash_error(message);
-    }
-    for error in &validation {
-        user::session::add_flash_validation_error(&validation_map(error));
+    let with_field: Vec<String> = validation
+        .iter()
+        .map(crate::context::ValidationError::to_string_pretty)
+        .collect();
+    let errors: Vec<String> = errors
+        .into_iter()
+        .filter(|message| !as_text.contains(message))
+        .filter_map(|message| web::refusal_codes::without_lines(message, &with_field))
+        .collect();
+    let validation: Vec<_> = validation.iter().map(validation_map).collect();
+    if !(messages.is_empty() && errors.is_empty() && validation.is_empty()) {
+        user::session::add_flash(&messages, &errors, &validation);
     }
 }
 
@@ -3031,22 +3247,26 @@ fn validation_map(error: &crate::context::ValidationError) -> BTreeMap<String, S
     ])
 }
 
-/// The request parameters of a failed submit ride the session so the form shows what was typed. A
-/// password or the token is not kept.
+/// The request parameters of a failed submit ride the session so the form shows what was typed, but for secrets.
 fn save_error_parameters() {
-    for (name, value) in web::parameters() {
-        let lower = name.to_ascii_lowercase();
-        if lower.contains("password") || lower == "moquisessiontoken" || matches!(value, Value::Object(_)) {
-            continue;
-        }
-        user::session::set_error_parameter(&name, &moqui_lib::object::to_plain_string(&value));
-    }
+    user::session::set_error_parameters(kept_parameters());
 }
 
+/// The request's parameters kept for the session's next request (`save-parameters`), but those of a request another
+/// site started or a page loads as a part ([`web::get_write_refused`]): what those name is not the user's.
 fn save_parameters() {
-    for (name, value) in web::parameters() {
-        user::session::save_parameter(&name, &moqui_lib::object::to_plain_string(&value));
+    if web::current_request().is_some_and(|request| web::get_write_refused(&request)) {
+        return;
     }
+    user::session::save_parameters(kept_parameters());
+}
+
+/// The request's parameters the session may keep: a page parameter is of the page that sent it, and the session's next
+/// request may be another tab's (root_parameters.rs).
+fn kept_parameters() -> impl Iterator<Item = (String, Value)> {
+    web::parameters()
+        .into_iter()
+        .filter(|(name, _)| !web::is_page_parameter(name))
 }
 
 pub(super) fn with_query(mut location: String, parameters: &BTreeMap<String, String>) -> String {
@@ -3162,6 +3382,16 @@ pub(super) fn is_empty(value: Option<&Value>) -> bool {
         Some(Value::String(text)) => text.is_empty(),
         Some(_) => false,
     }
+}
+
+/// Log a write refused because it may not be the page's own (`kind` of [`crate::security_events`]).
+fn log_refused_write(factory: &ExecutionContextFactory, job: &Job<'_>, kind: &'static str) {
+    let detail = format!(
+        "{} {}",
+        job.method.to_ascii_uppercase(),
+        super::token_route::redact(factory, &job.request.path)
+    );
+    crate::security_events::note_refusal(kind, &web::current_client_ip(), &detail);
 }
 
 /// A GET (or HEAD) of a transition that runs actions and is not read-only, started by another site

@@ -13,6 +13,7 @@
     some viewers may not see, a scope choice) shows these sections in a screen of its own, with the page from its own
     service (BOSS Insights › Drill): a record's row then links the screen the app gives it (recordUrl). The screen has
     no transition. -->
+<!-- hemp: tools:outline/DashboardsAndPanels -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Drill" default-menu-include="false">
 
@@ -67,6 +68,7 @@
                 <container-box>
                     <box-header title="Breakdown"/>
                     <box-body>
+                        <!-- hemp: tools:outline/DashboardsAndPanels#esbtr -->
                         <form-single name="Breakdown" transition="." map="drill.breakdownValues">
                             <field name="definitionId"><default-field><hidden/></default-field></field>
                             <field name="panelId"><default-field><hidden/></default-field></field>
@@ -90,6 +92,7 @@
                     <box-body-nopad>
                         <section name="DrillPanelBuckets" condition="drill.panelBuckets.length">
                             <widgets>
+                                <!-- hemp: tools:outline/DashboardsAndPanels#esbtr -->
                                 <form-list name="PanelBucketList" list="drill.panelBuckets" skip-form="true" paginate="false">
                                     <field name="label"><default-field title="Choose a value">
                                         <link url="." text="${label}" link-type="anchor" parameter-map="chooseParameters"/>
@@ -100,6 +103,7 @@
                         </section>
                         <section name="DrillBreakdownRows" condition="drill.breakdown.length">
                             <widgets>
+                                <!-- hemp: tools:outline/DashboardsAndPanels#esbtr -->
                                 <form-list name="BreakdownList" list="drill.breakdown" skip-form="true" paginate="false">
                                     <field name="label"><default-field title="${drill.breakdownDimension}"><display/></default-field></field>
                                     <field name="valuesText"><default-field title="Value"><display/></default-field></field>
@@ -121,6 +125,7 @@
                             <label type="p" style="q-pa-md m-muted" text="${drill.rowsReason}" condition="!drill.rowsAvailable"/>
                             <section name="DrillSourceRowsShown" condition="drill.rowsAvailable">
                                 <widgets>
+                                    <!-- hemp: tools:outline/DashboardsAndPanels#exiqt -->
                                     <form-list name="SourceRows" list="drill.rows" skip-form="true" paginate="false">
                                         <field name="title">
                                             <conditional-field condition="recordUrl" title="Record">

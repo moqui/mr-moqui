@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<experience-story actor="SoftwareDeveloper" title="A Software Developer works through a day with an agent" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A draft written from the guide and the plans, for the team to correct.</description>
+    <paragraph id="pyfkg">
+        <text>Software Developer starts with the tasks of the day, picks one, and brings the repositories up to date
+            before touching anything.</text>
+        <link type="experience" ref="story/PickUpTask#adypm"/>
+        <link type="experience" ref="story/PickUpTask#au15s"/>
+        <link type="experience" ref="story/TakeUpdates#avrfb"/>
+    </paragraph>
+    <paragraph id="pzkkw">
+        <text>The task changes a service that three screens use. Before anything else they want to know why it is as
+            it is, and read the activity it was built for.</text>
+        <link type="experience" ref="story/FindArtifacts#aoptv"/>
+        <link type="experience" ref="story/FindArtifacts#a8oye"/>
+    </paragraph>
+    <paragraph id="p3su5">
+        <text>The change is larger than it looked. They describe it to the agent and ask for a plan first, correct
+            one step of it, and let the agent work on a branch of its own.</text>
+        <link type="experience" ref="story/DelegateToAgents#accr3"/>
+        <link type="experience" ref="story/DelegateToAgents#adhr4"/>
+        <link type="experience" ref="story/DelegateToAgents#a7lfj"/>
+    </paragraph>
+    <paragraph id="ptckl">
+        <text>Meanwhile they mend a small fault by hand, trying the service on the order that showed it until the
+            rows it would write are right.</text>
+        <link type="experience" ref="story/EditFiles#abl10"/>
+        <link type="experience" ref="story/WriteLogic#ag4go"/>
+    </paragraph>
+    <paragraph id="puufv">
+        <text>In the afternoon the agent is done. Software Developer reads what would land, file by file, sees which
+            specs ran on exactly that, and sends one part back. The second time they approve it, and push at the end of
+            the day.</text>
+        <link type="experience" ref="story/DelegateToAgents#a34if"/>
+        <link type="experience" ref="story/DelegateToAgents#af1q3"/>
+        <link type="experience" ref="story/VersionAndPublish#anow4"/>
+    </paragraph>
+</experience-story>

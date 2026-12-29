@@ -29,7 +29,7 @@ use tokio::net::UnixStream;
 
 use super::hold::{self, ask, read_line, write_line, PROTOCOL};
 use super::host::Launch;
-use super::session::{Kind, Program, ThreadMeta};
+use super::session::{Account, Kind, Program, ThreadMeta};
 use super::Ended;
 
 /// A session of an earlier build's holder: a line that says so, and an end that asks that holder to end it.
@@ -50,6 +50,7 @@ fn earlier_program(path: PathBuf, id: String) -> Program {
         input: Box::pin(tokio::io::sink()),
         resize: Box::new(|_, _| {}),
         redraw: None,
+        window: None,
         hang_up: Some(Box::new(move || {
             let _ = end.send(());
         })),
@@ -163,7 +164,7 @@ impl Holder {
         helper_line.extend(helper.1);
         let request = serde_json::json!({
             "op": "open", "id": id, "argv": launch.argv, "arg0": launch.arg0, "helper": helper_line,
-            "directory": launch.directory.to_string_lossy(), "env": launch.env, "cols": launch.cols, "rows": launch.rows,
+            "directory": launch.helper_directory().to_string_lossy(), "env": launch.helper_env(), "cols": launch.cols, "rows": launch.rows,
             "replay": replay, "meta": meta, "record": record.map(super::record::Keep::to_json),
         });
         let (stream, _) = self.stream(&request).await?;
@@ -233,6 +234,7 @@ impl Holder {
                 resize.request(serde_json::json!({"op": "resize", "id": id_resize, "cols": cols, "rows": rows}));
             }),
             redraw: None,
+            window: None,
             hang_up: Some(Box::new(move || {
                 hang_up.request(serde_json::json!({"op": "signal", "id": id_hup, "signal": "HUP"}));
             })),
@@ -257,6 +259,47 @@ impl Holder {
                     },
                 }
             }),
+        }
+    }
+
+    /// Whose session `id` is, as the holder keeps it in `meta`: the account's id, or, of a session whose holder keeps the
+    /// username alone, that of the session's row (the account that opened it). With neither the id is empty: only an
+    /// administrator sees the session, to end it.
+    async fn owner_of(factory: &Weak<ExecutionContextFactory>, id: &str, meta: &serde_json::Value) -> Account {
+        let text = |key: &str| {
+            meta.get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let (user_id, name) = (text("userId"), text("username"));
+        if !user_id.is_empty() {
+            return Account {
+                id: user_id,
+                name,
+                scope: None,
+            };
+        }
+        let row_id = id.to_string();
+        let read = crate::worker::on_pool_without_authz(factory, move |factory| {
+            let row = factory
+                .entity()
+                .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?
+                .find("moqui.terminal.TerminalSession")?
+                .eq("terminalSessionId", moqui_lib::object::Value::string(&row_id))
+                .disable_authz()
+                .one()?;
+            Ok(row.and_then(|row| row.get("userId").map(moqui_lib::object::to_plain_string)))
+        })
+        .await;
+        let user_id = read.unwrap_or_else(|err| {
+            tracing::error!("terminal session {id}: its user was not read: {}", err.message());
+            None
+        });
+        Account {
+            id: user_id.unwrap_or_default(),
+            name,
+            scope: None,
         }
     }
 
@@ -308,7 +351,7 @@ impl Holder {
                 factory,
                 super::registry::Adopted {
                     id: id.clone(),
-                    username,
+                    user: Self::owner_of(&Arc::downgrade(factory), &id, &meta).await,
                     profile: text("profile"),
                     title: format!("{} (earlier build)", text("title")),
                     cwd: text("cwd"),
@@ -384,7 +427,7 @@ impl Holder {
                         &strong,
                         super::registry::Adopted {
                             id: id.clone(),
-                            username,
+                            user: Self::owner_of(&factory, &id, &meta).await,
                             profile: text("profile"),
                             title: text("title"),
                             cwd: text("cwd"),

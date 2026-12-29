@@ -817,8 +817,15 @@ pub struct RunOutcome {
     pub timed_out: bool,
 }
 
-/// Write the audit row of an attempt that was refused before anything ran.
-fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, sql_text: &str, refusal: &Refusal) {
+/// Write the audit row of an attempt that was refused before anything ran, with changes or a `read`, and return the
+/// refusal.
+fn audit_refusal(
+    facade: &EntityFacade,
+    actor: &Actor,
+    db: &str,
+    (run_id, sql_text, read): (&str, &str, bool),
+    refusal: Refusal,
+) -> Refusal {
     audit::record_as(
         facade,
         &AuditEntry {
@@ -826,7 +833,7 @@ fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, s
             db: Some(db.to_string()),
             run_id: valid_run_id(run_id).then(|| run_id.to_string()),
             statement_text: Some(sql_text.to_string()),
-            is_change: true,
+            is_change: !read,
             duration_ms: Some(0),
             error_text: Some(refusal.0.clone()),
             detail_json: Some(serde_json::json!({"refused": true, "ran": false}).to_string()),
@@ -834,6 +841,7 @@ fn audit_refusal(facade: &EntityFacade, actor: &Actor, db: &str, run_id: &str, s
         },
         actor,
     );
+    refusal
 }
 
 /// The typed database name a change on production needs.
@@ -860,15 +868,20 @@ pub fn run(
     actor: &Actor,
     production: bool,
 ) -> Result<RunOutcome, Refusal> {
-    // a command over a mesh reads with SQL and never changes the database, its DDL included (plans/archive/Chat-Mesh.md
-    // §4.6)
-    if request.allow_changes && moqui_core::service::mesh_admin::mesh_origin().is_some() {
-        return Err(Refusal::new(
-            "SQL that changes the database is not run by a command over a mesh",
-        ));
-    }
     let group = request.group.as_str();
     let db = catalog::db_text(group);
+    // an attempt with changes is audited
+    let refused = |refusal: Refusal| {
+        if request.allow_changes {
+            let attempt = (request.run_id.as_str(), request.sql_text.as_str(), false);
+            audit_refusal(facade, actor, &db, attempt, refusal)
+        } else {
+            refusal
+        }
+    };
+    if request.allow_changes {
+        refuse_mesh_change().map_err(refused)?;
+    }
     let syntax = syntax_of(facade, group);
     let statements = statements(facade, group, &request.sql_text).map_err(|err| Refusal::new(err.to_string()))?;
     if statements.is_empty() {
@@ -896,18 +909,9 @@ pub fn run(
                 "Running with changes allowed needs the confirmation of these statements; confirm them again",
             ))
         };
-        if let Err(refusal) = confirmed {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-            return Err(refusal);
-        }
+        confirmed.map_err(refused)?;
     }
     // a refusal after the confirmation was taken is audited as the confirmation's was (SEC-TLS-102)
-    let refused = |refusal: Refusal| {
-        if request.allow_changes {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-        }
-        refusal
-    };
     let mut bound = Vec::with_capacity(statements.len());
     for statement in &statements {
         bound.push(bind_parameters(&statement.sql, syntax, &request.params, false).map_err(refused)?);
@@ -1413,9 +1417,27 @@ pub struct ExplainOutcome {
     pub rolled_back: bool,
 }
 
+/// A command over a mesh reads with SQL and never changes the database, its DDL included (plans/archive/Chat-Mesh.md
+/// §4.6).
+fn refuse_mesh_change() -> Result<(), Refusal> {
+    if moqui_core::service::mesh_admin::mesh_origin().is_some() {
+        return Err(Refusal::new(
+            "SQL that changes the database is not run by a command over a mesh",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuse what does not run read only in an analyzed statement that is taken as a read, which needs no confirmation: on
+/// MySQL and MariaDB it runs in a transaction that is rolled back, and a rollback does not undo a file or a lock.
+fn refuse_analyzed_read(sql: &str, syntax: SqlSyntax) -> Result<(), Refusal> {
+    moqui_core::entity::sql_read_only::refusal(sql, syntax).map_or(Ok(()), |reason| Err(Refusal::new(reason)))
+}
+
 /// Explain the one statement of `request`; with `analyze` it runs. A statement that may change data needs the token
 /// of [`classify`] to be analyzed (and on production the database name typed), and runs in a transaction that is
-/// rolled back; on MySQL and MariaDB every analyzed statement does, since there an analyzed read is not run read only.
+/// rolled back; on MySQL and MariaDB every analyzed statement does, since there an analyzed read is not run read only,
+/// and one that a read-only run refuses is refused.
 /// The explain is registered for [`cancel`] under its run id, runs under the run timeout, and gets an audit row.
 ///
 /// # Errors
@@ -1445,7 +1467,15 @@ pub fn explain(
     if analyze && changes && target.read_only {
         return Err(Refusal::new("This connection is read only"));
     }
+    let refused = |refusal: Refusal| {
+        let attempt = (request.run_id.as_str(), request.sql_text.as_str(), !changes);
+        audit_refusal(facade, actor, &db, attempt, refusal)
+    };
+    if analyze && !changes {
+        refuse_analyzed_read(&statement.sql, syntax).map_err(refused)?;
+    }
     if analyze && changes {
+        refuse_mesh_change().map_err(refused)?;
         let confirmed = if take_token(facade, &request.token, actor.user_id.as_deref(), &db, &request.sql_text) {
             if production {
                 check_database_name(facade, group, &request.confirm_database_name)
@@ -1457,12 +1487,17 @@ pub fn explain(
                 "Explain Analyze runs the statement, which may change data: it needs the confirmation of the statement",
             ))
         };
-        if let Err(refusal) = confirmed {
-            audit_refusal(facade, actor, &db, &request.run_id, &request.sql_text, &refusal);
-            return Err(refusal);
-        }
+        confirmed.map_err(refused)?;
     }
-    let (sql, values) = bind_parameters(&statement.sql, syntax, &request.params, false)?;
+    // a refusal of a confirmed change is audited as the confirmation's was, and one of a plan or a read is not, as in `run`
+    let refused_change = |refusal: Refusal| {
+        if analyze && changes {
+            refused(refusal)
+        } else {
+            refusal
+        }
+    };
+    let (sql, values) = bind_parameters(&statement.sql, syntax, &request.params, false).map_err(refused_change)?;
     let mysql = syntax == SqlSyntax::Mysql;
     let (text, format) = match (mysql, analyze) {
         (false, false) => (format!("EXPLAIN (FORMAT JSON, VERBOSE, BUFFERS) {sql}"), "json"),
@@ -1478,7 +1513,7 @@ pub fn explain(
         Duration::ZERO => DEFAULT_TIMEOUT,
         timeout => timeout.min(MAX_TIMEOUT),
     };
-    let registered = start_run(facade, &request.run_id, actor, group, timeout)?;
+    let registered = start_run(facade, &request.run_id, actor, group, timeout).map_err(refused_change)?;
     let state = Arc::clone(&registered.state);
     let mut on_start = |start: SqlStart| {
         *lock(&state.backend_id) = start.backend_id;

@@ -18,9 +18,11 @@
 //! The authorization cache stays on the context and is not written to the row. With no context
 //! entered, reads see an empty session and writes are dropped.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, MutexGuard};
+use std::sync::{Arc, Condvar};
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -33,11 +35,12 @@ use moqui_db::sql::{
 use moqui_lib::codec::hex_encode;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::{lock, wait};
+use moqui_lib::sync::{lock, wait, MutexGuard};
 use serde_json::Value as Json;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 use super::authz::AuthzCheck;
+use super::kept;
 use super::login::now_millis;
 use super::withhold::Withheld;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
@@ -55,8 +58,15 @@ pub(crate) struct AuthzCache {
     /// How many of those this session has passed. A read that one passed under is of memberships from before it, so it is
     /// not kept ([`super::authz`] `cached`).
     pub(crate) boundaries_passed: u64,
-    /// The count of membership writes when their dates were last noted ([`super::authz`] `note_written_boundaries`).
+    /// The count of membership writes when they were last read ([`super::authz`] `note_written_memberships`).
     pub(crate) memberships_read: Option<u64>,
+    /// The groups that read found, whoever made it and whether or not it was kept in `groups`.
+    pub(crate) groups_read: Option<Arc<std::collections::HashSet<String>>>,
+    /// The groups `unnarrowed` was read for: once they are not `groups_read`, the checks go.
+    pub(crate) checked_groups: Option<Arc<std::collections::HashSet<String>>>,
+    /// The count of writes to the checks' own rows that `checks` and `unnarrowed` are as of ([`super::authz`]
+    /// `CHECK_WRITES`).
+    pub(crate) check_writes: u64,
     pub(crate) checks: Option<Arc<[Arc<AuthzCheck>]>>,
     pub(crate) tarpit: BTreeMap<String, Arc<[TarpitCheck]>>,
     /// What the user turned off for agents, set for a run on the drawer or terminal ([`super::withhold`]). It belongs to
@@ -75,7 +85,56 @@ pub(crate) struct AuthzCache {
     pub(crate) unnarrowed: Option<Arc<[Arc<AuthzCheck>]>>,
 }
 
+/// What narrows a user's authority in a session, of their [`AuthzCache`]: what they turned off for agents and what the
+/// narrow credential they signed in by withholds. It is of one user.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Narrowing {
+    withheld: Option<Arc<Withheld>>,
+    floor: Option<Arc<Withheld>>,
+    floor_scope: Option<String>,
+    floor_added: std::collections::BTreeSet<String>,
+}
+
+impl Narrowing {
+    /// The narrowing that withholds `withheld`, by a narrow credential of `floor_scope` when there is one: what
+    /// [`Narrowing::carried`] gave, on the context of the work it was carried with.
+    pub(crate) fn of(withheld: Option<Arc<Withheld>>, floor_scope: Option<String>) -> Self {
+        let floor = floor_scope.as_deref().map(super::withhold::credential_floor);
+        Self {
+            withheld,
+            floor: floor.map(Arc::new),
+            floor_scope,
+            floor_added: std::collections::BTreeSet::new(),
+        }
+    }
+
+    /// What is withheld, the credential's scope included, and that scope.
+    pub(crate) fn carried(&self) -> (Option<&Arc<Withheld>>, Option<&str>) {
+        (self.withheld.as_ref(), self.floor_scope.as_deref())
+    }
+}
+
 impl AuthzCache {
+    /// Nothing read yet, narrowed by `narrowing`: what a login of its user starts from.
+    fn narrowed(narrowing: Narrowing) -> Self {
+        Self {
+            withheld: narrowing.withheld,
+            floor: narrowing.floor,
+            floor_scope: narrowing.floor_scope,
+            floor_added: narrowing.floor_added,
+            ..Self::default()
+        }
+    }
+
+    fn narrowing(&self) -> Narrowing {
+        Narrowing {
+            withheld: self.withheld.clone(),
+            floor: self.floor.clone(),
+            floor_scope: self.floor_scope.clone(),
+            floor_added: self.floor_added.clone(),
+        }
+    }
+
     /// Keep the earliest of `dates`, each a start or end of a membership, and the one noted before.
     pub(crate) fn note_boundaries(&mut self, dates: Vec<Value>) {
         for date in dates {
@@ -126,19 +185,59 @@ pub const SESSION_COOKIE_NAME: &str = "moqui.session";
 /// name has no session, so its user signs in again once after the rename.
 pub const SECURE_SESSION_COOKIE_NAME: &str = "__Host-moqui.session";
 
-/// The session cookie's name for a request over https or plain http.
-pub fn session_cookie_name(https: bool) -> &'static str {
-    if https {
+/// The session cookie's name for a request over https or plain http. On a dev instance the port it listens on follows
+/// (`__Host-moqui.session.8443`): a browser keeps one set of cookies for every port of a host, so with one name two
+/// servers on localhost replace each other's session and sign the user out of both.
+pub fn session_cookie_name(https: bool) -> Cow<'static, str> {
+    let name = if https {
         SECURE_SESSION_COOKIE_NAME
     } else {
         SESSION_COOKIE_NAME
+    };
+    match dev_cookie_port(https) {
+        Some(port) => Cow::Owned(format!("{name}.{port}")),
+        None => Cow::Borrowed(name),
     }
 }
+
+/// The port in a dev instance's session cookie name: the one its listener of the request's scheme has in the conf, else
+/// (a proxy in front ends TLS) the other's. `None` for another purpose, a port of the kernel's choosing, and a node
+/// behind an edge or front node, whose browsers are at that node's address and whose members share their sessions.
+fn dev_cookie_port(https: bool) -> Option<u16> {
+    use crate::context::conf_env::{setting, switch_on, webroot_setting};
+    if !crate::devtools::is_dev_instance()
+        || [crate::edge::NODE_URL, crate::edge::FRONT_URL]
+            .iter()
+            .any(|name| !setting(name).is_empty())
+    {
+        return None;
+    }
+    let schemes = if https { ["https", "http"] } else { ["http", "https"] };
+    let scheme = schemes
+        .into_iter()
+        .find(|scheme| switch_on(&webroot_setting(&format!("{scheme}-listen-enabled"))))?;
+    webroot_setting(&format!("{scheme}-listen-port"))
+        .parse()
+        .ok()
+        .filter(|port| *port != 0)
+}
 pub const VISITOR_COOKIE_NAME: &str = "moqui.visitor";
+/// The visitor cookie's name over https, the only one read there, as [`SECURE_SESSION_COOKIE_NAME`].
+pub const SECURE_VISITOR_COOKIE_NAME: &str = "__Host-moqui.visitor";
+
+/// The visitor cookie's name for a request over https or plain http.
+pub fn visitor_cookie_name(https: bool) -> &'static str {
+    if https {
+        SECURE_VISITOR_COOKIE_NAME
+    } else {
+        VISITOR_COOKIE_NAME
+    }
+}
 
 const HTTP_SESSION: &str = "moqui.server.HttpSession";
 const VISITOR: &str = "moqui.server.Visitor";
 pub(super) const VISIT: &str = "moqui.server.Visit";
+const DELEGATED_SESSION: &str = "moqui.security.public.DelegatedSession";
 const USER_ACCOUNT: &str = "moqui.security.UserAccount";
 const SAVED: &str = "moqui.saved.parameters";
 const ERROR_PARAMETERS: &str = "moqui.error.parameters";
@@ -154,7 +253,48 @@ const LAST_PARAMETERS: &str = "moqui.screen.last.parameters";
 const MAX_FLUSH_ATTEMPTS: usize = 5;
 /// Live sessions a factory keeps when `session-config` `max` is unset.
 pub(crate) const DEFAULT_MAX_LIVE: usize = 10_000;
+/// The bytes of attributes that each session of `session-config` `max` stands for: together the sessions in memory hold
+/// no more than `max` of these, 160 MiB at the default, whatever a few of them hold.
+const SESSION_BYTES: usize = 16 << 10;
 const VISITOR_MAX_AGE: u64 = 31_536_000;
+/// The attribute of a session with a new id ([`renew_id`]) until the first request with it: the id before, which that
+/// request ends.
+const MOVED_FROM: &str = "moquiMovedFrom";
+/// The attribute of a session whose user got a new id for it ([`renew_id`]): `{to, until}`, that id and when this one ends
+/// if the new one was not used before, epoch millis.
+const MOVING: &str = "moquiMoving";
+/// How long a session's old id goes on for a browser that did not get the new one ([`MOVING`]).
+const MOVING_MILLIS: i64 = 30_000;
+/// The attribute with the ids a session had before, each as [`id_hash`], the last [`RENEWED_KEPT`] of them: how a server
+/// that did not see them end, or was started since, knows a late request with one ([`Renewed`]).
+const RENEWED: &str = "moquiRenewedIds";
+const RENEWED_KEPT: usize = 20;
+/// How long after an old id ended a request with it is sent round again, once ([`Resolved::Again`]).
+const AGAIN_MILLIS: i64 = 30_000;
+/// How many requests with one old id are sent round: what [`Renewed::sent`] holds at the most.
+const AGAIN_KEPT: usize = 50;
+/// How long an id that was replaced is remembered when no session here says it had it ([`RENEWED`]).
+const RENEWED_MILLIS: i64 = 3_600_000;
+/// The attribute of a session made for a browser whose last one a limit ended, naming that setting of `session-config`
+/// ([`BY_HOURS`], [`BY_COUNT`]): the sign-in page says so once (webroot `Login.xml`).
+const ENDED_BY: &str = "moquiSessionEndedBy";
+const BY_HOURS: &str = "absolute-hours";
+const BY_COUNT: &str = "max-per-user";
+/// How long the server that ended a session at a limit can say so.
+const ENDED_BY_MILLIS: i64 = 24 * 3_600_000;
+/// What a session holds while a sign-in is under way in it: the password proved ([`super::pre_authc`]), a provider's
+/// sign-in begun (`service/sso.rs`, `service/sso_app.rs`), and a PASS site's (mr-pass `service/pass/Account.js`, framework
+/// `org/moqui/public/Account.js`), with the visitor signed in there ([`SIGNED_IN`]).
+const SIGN_IN_STEPS: [&str; 8] = [
+    super::pre_authc::PRE_AUTHC,
+    "moquiAuthFlowPending",
+    "moquiAppAuthPending",
+    "moquiAuthFlowAsked",
+    "passSsoState",
+    "passSsoHandoffId",
+    "passSendableFactors",
+    SIGNED_IN,
+];
 /// `sessionId` is dictionary type `id` (`VARCHAR(40)`). Hex encoding uses two characters per byte.
 const SESSION_ID_BYTES: usize = 20;
 /// `sessionToken` is `text-short` (`VARCHAR(63)`). Twenty bytes is forty hex characters.
@@ -192,6 +332,8 @@ pub struct SessionTable {
     last_purge: i64,
     /// Most live sessions kept, from `session-config` `max`. `None` keeps every session.
     max_live: Option<usize>,
+    /// The bytes added to sessions since [`evict_over_cap`] last counted what they hold.
+    grown: usize,
     /// Ids a flush or a row delete is working on. One at a time per id.
     flushing: BTreeSet<String>,
     /// Signalled when an id leaves `flushing`.
@@ -200,6 +342,10 @@ pub struct SessionTable {
     expired: Vec<String>,
     /// The last id a bounded flush reached; the next one starts after it ([`flush_dirty_bounded`]).
     flush_cursor: Option<String>,
+    /// The ids that ended because their session has another, by [`id_hash`].
+    renewed: HashMap<String, Renewed>,
+    /// The ids of sessions a limit ended, by [`id_hash`], with the limit and when ([`ENDED_BY`]).
+    limited: HashMap<String, (&'static str, i64)>,
 }
 
 impl SessionTable {
@@ -209,12 +355,180 @@ impl SessionTable {
             sessions: BTreeMap::new(),
             last_purge: 0,
             max_live,
+            grown: 0,
             flushing: BTreeSet::new(),
             flushed: Arc::new(Condvar::new()),
             expired: Vec::new(),
             flush_cursor: None,
+            renewed: HashMap::new(),
+            limited: HashMap::new(),
         }
     }
+
+    /// The session `id` ended at `limit`.
+    fn note_limited(&mut self, id: &str, limit: &'static str) {
+        self.limited.insert(id_hash(id), (limit, now_millis()));
+    }
+
+    /// Whether `id` names a session here that a request may be given now.
+    fn is_live(&self, id: &str) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|live| !live.retired && moving(&live.attributes).is_none_or(|(_, until)| now_millis() < until))
+    }
+
+    /// `id` ended, its session has the id `to` now. One that ended before stays ended since then.
+    fn note_renewed(&mut self, id: &str, to: &str, ending: Ending) {
+        let now = now_millis();
+        let known = self.renewed.entry(id_hash(id)).or_insert_with(|| Renewed {
+            to: to.to_string(),
+            ended_at: None,
+            again: true,
+            follows: true,
+            sent: HashMap::new(),
+            noted: now,
+        });
+        known.to = to.to_string();
+        known.follows &= ending.follows;
+        known.again &= ending.again;
+        known.ended_at.get_or_insert(ending.at);
+    }
+
+    /// Whether the session `id` ended here because it moved to another id (a sign-in, a re-authentication), not by signing out.
+    fn has_moved(&self, id: &str) -> bool {
+        self.renewed
+            .get(&id_hash(id))
+            .is_some_and(|known| known.again && known.ended_at.is_some())
+    }
+
+    /// The ids the session `id` says it had ([`RENEWED`]), for a server that did not see them end.
+    fn note_renewed_before(&mut self, id: &str) {
+        let Some(live) = self.sessions.get(id) else {
+            return;
+        };
+        let now = now_millis();
+        for hash in renewed_ids(&live.attributes) {
+            self.renewed.entry(hash).or_insert_with(|| Renewed {
+                to: id.to_string(),
+                ended_at: None,
+                again: false,
+                follows: false,
+                sent: HashMap::new(),
+                noted: now,
+            });
+        }
+    }
+
+    /// What becomes of the web request `asked`, which came with the replaced id `id`; none when `id` is no such one.
+    fn late(&mut self, id: &str, asked: Asked<'_>) -> Option<Late> {
+        let (to, follows, again) = self.renewed_to(id)?;
+        let known = self.renewed.get_mut(&id_hash(id))?;
+        let before = known.ended_at.is_some_and(|ended_at| asked.at < ended_at);
+        if before && follows {
+            return Some(Late::Follows(to));
+        }
+        let now = now_millis();
+        let soon = before || known.ended_at.is_some_and(|ended_at| now < ended_at + AGAIN_MILLIS);
+        if !again || !soon {
+            return Some(Late::Alone);
+        }
+        let full = known.sent.len() >= AGAIN_KEPT;
+        Some(match known.sent.entry(id_hash(asked.what)) {
+            // it came after the answer that sent it round: its client has no other cookie
+            Entry::Occupied(sent) if asked.at >= *sent.get() => Late::Alone,
+            // the same from another tab, on its way already
+            Entry::Occupied(_) => Late::Again(to),
+            Entry::Vacant(_) if full => Late::Alone,
+            Entry::Vacant(sent) => {
+                sent.insert(now);
+                Late::Again(to)
+            }
+        })
+    }
+
+    /// The id the session of the ended id `id` has now, whether what had `id` goes on in it, and whether a request with
+    /// `id` may be sent round to it ([`Renewed::again`]), through every id between.
+    fn renewed_to(&self, id: &str) -> Option<(String, bool, bool)> {
+        let mut known = self.renewed.get(&id_hash(id))?;
+        let (mut follows, mut again) = (known.follows, known.again);
+        for _ in 0..RENEWED_KEPT {
+            if self.is_live(&known.to) {
+                break;
+            }
+            // one that is still to end by its time says itself where its session goes
+            let Some(next) = self.renewed.get(&id_hash(&known.to)) else {
+                break;
+            };
+            follows &= next.follows;
+            again &= next.again;
+            known = next;
+        }
+        let due = self.sessions.get(&known.to).filter(|live| !live.retired);
+        match due.and_then(|live| moving(&live.attributes)) {
+            Some((to, until)) if until <= now_millis() => Some((to, follows, again)),
+            _ => Some((known.to.clone(), follows, again)),
+        }
+    }
+}
+
+impl SessionTable {
+    fn put(&mut self, id: String, live: LiveSession) {
+        self.grown += held(&live);
+        self.sessions.insert(id, live);
+    }
+}
+
+/// The bytes a session's attributes take in memory, about: twice, as a session holds what its row has beside them.
+fn held(live: &LiveSession) -> usize {
+    2 * live
+        .attributes
+        .iter()
+        .map(|(name, value)| name.len() + json_bytes(value))
+        .sum::<usize>()
+}
+
+fn json_bytes(value: &Json) -> usize {
+    std::mem::size_of::<Json>()
+        + match value {
+            Json::String(text) => text.len(),
+            Json::Array(items) => items.iter().map(json_bytes).sum(),
+            Json::Object(map) => map.iter().map(|(name, value)| name.len() + json_bytes(value)).sum(),
+            Json::Null | Json::Bool(_) | Json::Number(_) => 0,
+        }
+}
+
+/// A session id as [`RENEWED`] and [`Renewed`] keep it: the id itself is what a cookie names.
+fn id_hash(id: &str) -> String {
+    hex_encode(&Sha256::digest(id.as_bytes())[..16])
+}
+
+/// [`RENEWED`] of a session's attributes.
+fn renewed_ids(attributes: &BTreeMap<String, Json>) -> Vec<String> {
+    let ids = attributes.get(RENEWED).and_then(Json::as_array);
+    ids.into_iter()
+        .flatten()
+        .filter_map(Json::as_str)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Add `id` to the ids the session of `attributes` had ([`RENEWED`]).
+fn add_renewed_id(attributes: &mut BTreeMap<String, Json>, id: &str) {
+    let mut ids = renewed_ids(attributes);
+    let hash = id_hash(id);
+    ids.retain(|known| *known != hash);
+    ids.push(hash);
+    let over = ids.len().saturating_sub(RENEWED_KEPT);
+    attributes.insert(
+        RENEWED.to_string(),
+        Json::Array(ids.into_iter().skip(over).map(Json::String).collect()),
+    );
+}
+
+/// [`MOVING`] of a session's attributes: the id its user got for it, and when this one ends.
+fn moving(attributes: &BTreeMap<String, Json>) -> Option<(String, i64)> {
+    let moving = attributes.get(MOVING)?;
+    Some((moving.get("to")?.as_str()?.to_string(), moving.get("until")?.as_i64()?))
 }
 
 /// An attribute of the `webroot` webapp's `session-config` in the merged conf, trimmed.
@@ -284,6 +598,9 @@ struct LiveSession {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    /// Its row was there when the request began that put this back in the table ([`store_view`]): without the row now, the
+    /// session has ended meanwhile.
+    had_row: bool,
     invalidated: bool,
     /// Previous id after password rotation. Not flushed and not adopted.
     retired: bool,
@@ -301,6 +618,80 @@ struct LiveSession {
     client_ip: Option<String>,
 }
 
+/// An id that ended because its session has another ([`renew_id`], [`rotate_on_password_login`]). While it is known, no
+/// answer to a request with it sets a session cookie, which would take the place of the one the browser has by then.
+#[derive(Clone, Debug)]
+struct Renewed {
+    to: String,
+    /// When it ended, epoch millis: a request whose head came before that is the session's still, if `follows`. None when
+    /// only the session's list names it ([`RENEWED`]), so it ended before now.
+    ended_at: Option<i64>,
+    /// Whether its session has another cookie to come back with: a request with it is sent round, for [`AGAIN_MILLIS`] or
+    /// if its head came before the ending. Not after signing out, here or everywhere, nor when the time was up with no
+    /// use of the new id.
+    again: bool,
+    /// The requests with it that were sent round, by [`id_hash`] of what they asked for ([`Asked::what`]), and when. A
+    /// repeat is not sent again: the browser has no other cookie. Another server of a cluster does not know, and may send
+    /// it once more.
+    sent: HashMap<String, i64>,
+    /// Whether what had the old id goes on in the session: after a re-authentication, by its own user. Not after a
+    /// sign-in (the old session was another's, or nobody's), nor when the old id was ended for good.
+    follows: bool,
+    /// When this server learned of it.
+    noted: i64,
+}
+
+/// How an old id ends: what of [`Renewed`] its ending decides.
+#[derive(Clone, Copy, Debug)]
+struct Ending {
+    at: i64,
+    again: bool,
+    follows: bool,
+}
+
+/// A web request, as which session it is given depends on it ([`bind_request`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Asked<'a> {
+    /// When its head came, epoch millis ([`crate::web::WebRequest::arrived_at`]).
+    pub at: i64,
+    /// Its method and address: what tells its repeat ([`Resolved::Again`]).
+    pub what: &'a str,
+}
+
+/// What becomes of a request with a replaced id ([`SessionTable::late`]).
+enum Late {
+    /// It began before the id ended, and is of the session that has this id now.
+    Follows(String),
+    /// Sent round, once, to the session that has this id now.
+    Again(String),
+    /// Served with a session for itself alone.
+    Alone,
+}
+
+/// The session a request is given ([`resolve_id`]).
+enum Resolved {
+    /// The one its cookie names.
+    Own(String),
+    /// The one that had the cookie's id when the request began, under the id it has now.
+    Followed(String),
+    /// One made for it. `replaced` when the cookie's id is one that was replaced: it goes with the request, and its cookie
+    /// is sent only for a sign-in ([`sends_session`]).
+    Made { id: String, replaced: Option<String> },
+    /// None: the browser is to send the request again, with the cookie it has by now.
+    Again,
+}
+
+/// How the bound session stands to the id its request came with.
+#[derive(Clone, Debug, Default)]
+enum Standing {
+    #[default]
+    Plain,
+    /// [`Resolved::Followed`], with the session's id at the bind.
+    Followed(String),
+    /// [`Resolved::Made`] in the place of this id, which was replaced.
+    Replaced(String),
+}
+
 /// What [`flush_id`] writes, copied from the live session under the lock.
 struct FlushPlan {
     revision: u64,
@@ -309,6 +700,7 @@ struct FlushPlan {
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
     snapshot: Option<Snapshot>,
+    had_row: bool,
     invalidated: bool,
 }
 
@@ -329,6 +721,11 @@ struct Merged {
 #[derive(Clone, Default)]
 pub(crate) struct Memory {
     pub(crate) authz: AuthzCache,
+    /// The narrowed users this context has worked for, beside its own user: those signed in before on it, and in a scope
+    /// of its own ([`super::system`]) or async work the ones it was made for, each with what narrowed them. An internal
+    /// login of one of them here is as narrow ([`set_user`]). A sign-in with a credential drops it
+    /// ([`forget_narrowed_callers`]); no web session stores it, so a request starts with none.
+    narrowed_callers: Vec<(String, Narrowing)>,
     user_id: Option<String>,
     username: Option<String>,
     visit_id: Option<String>,
@@ -344,6 +741,8 @@ pub(crate) struct Memory {
     screen_history: Vec<String>,
     attributes: BTreeMap<String, Json>,
     bound_id: Option<String>,
+    /// The bound session had an `HttpSession` row when it was bound.
+    had_row: bool,
     factory: Option<Arc<ExecutionContextFactory>>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
@@ -364,7 +763,7 @@ pub(crate) struct Memory {
     scoped_key: Option<String>,
     /// This context's user signed in by an app password, for this request only, as `login_key_kind`: a credential the
     /// sealed permissions refuse ([`narrow_credential`], plans/archive/Sealed-Secrets.md §3.6).
-    app_password: bool,
+    app_password: Option<String>,
     /// The scope of the narrow credential this context's user signed in with, for this request only: the route an app
     /// password was taken for (`ai`, `ssh`, ...), or the one service a key was made for (`gateway`, `terminal`, `git`
     /// for an access token). The sealed permissions it still holds are that scope's own ([`narrow_scope`]).
@@ -398,6 +797,28 @@ impl Memory {
     pub(crate) fn user_id(&self) -> Option<&str> {
         self.user_id.as_deref()
     }
+
+    /// The narrowed users this session works or worked for: its own, when narrowed, and those before them. What a scope
+    /// made from it is for ([`Memory::enter_scope`]), and what it keeps when its user changes ([`set_user`]).
+    pub(crate) fn narrowed_callers(&self) -> Vec<(String, Narrowing)> {
+        let own = self
+            .user_id
+            .iter()
+            .map(|user_id| (user_id.clone(), self.authz.narrowing()));
+        let outer = self.narrowed_callers.iter();
+        own.chain(
+            outer
+                .filter(|(user_id, _)| self.user_id.as_ref() != Some(user_id))
+                .cloned(),
+        )
+        .filter(|(_, narrowing)| narrowing.withheld.is_some() || narrowing.floor.is_some())
+        .collect()
+    }
+
+    /// This session is of a scope, or of async work, made for `narrowed_callers`.
+    pub(crate) fn enter_scope(&mut self, narrowed_callers: Vec<(String, Narrowing)>) {
+        self.narrowed_callers = narrowed_callers;
+    }
 }
 
 struct ThreadView {
@@ -414,6 +835,7 @@ struct ThreadView {
     attributes: BTreeMap<String, Json>,
     dirty_columns: BTreeSet<Column>,
     dirty_json: BTreeSet<String>,
+    had_row: bool,
 }
 
 /// Borrow of one web session on this thread. Drop copies dirty fields back to the factory.
@@ -465,8 +887,12 @@ impl SessionCookies {
         format_session_cookie(&self.session_id(), self.https)
     }
 
+    /// The visitor's cookie; none where the server keeps no visitors, though the session may have one from before.
     pub fn visitor_cookie_header(&self) -> Option<String> {
-        self.visitor_id()
+        bound_factory()
+            .is_none_or(|factory| stats_enabled(&factory, "visitor-enabled"))
+            .then(|| self.visitor_id())
+            .flatten()
             .map(|visitor_id| format_visitor_cookie(&visitor_id, self.https))
     }
 }
@@ -488,13 +914,45 @@ pub fn bind(
     https: bool,
 ) -> Result<SessionGuard, Error> {
     let presented = presented_id(session_cookie)?;
-    // A request with no moqui cookie may come from a client that keeps none, such as a crawler, which
-    // would leave a Visitor and a Visit behind on every request. Its visit starts when the session
-    // cookie comes back or a user logs in.
-    let keeps_cookies = [session_cookie, visitor_cookie]
+    let keeps_cookies = keeps_cookies(session_cookie, visitor_cookie);
+    let found = resolve_id(factory, presented.as_deref(), None)?;
+    bind_resolved(factory, found, keeps_cookies, visitor_cookie, https)
+}
+
+/// [`bind`] for the web request `asked`. Which session it belongs to was decided when its head came, however long its body
+/// and its wait for a worker took: one that came with the id its session had before a re-authentication meanwhile is the
+/// session's all the same, with none of the recent sign-in ([`began_before`]). `None` when the browser is to send it again
+/// instead: it was on its way with an id that ended, which the browser has another for by now. That is once: a repeat with
+/// the same id is of a client that never got the other, and is served as anybody's with no session, whose sign-in is taken.
+///
+/// # Errors
+///
+/// As [`bind`].
+pub fn bind_request(
+    factory: &Arc<ExecutionContextFactory>,
+    session_cookie: Option<&str>,
+    visitor_cookie: Option<&str>,
+    https: bool,
+    asked: Asked<'_>,
+) -> Result<Option<SessionGuard>, Error> {
+    let presented = presented_id(session_cookie)?;
+    let found = resolve_id(factory, presented.as_deref(), Some(asked))?;
+    let keeps_cookies = match &found {
+        Resolved::Again => return Ok(None),
+        // a visit is of a session that goes on; a sign-in in it starts its own
+        Resolved::Made { replaced: Some(_), .. } => false,
+        _ => keeps_cookies(session_cookie, visitor_cookie),
+    };
+    bind_resolved(factory, found, keeps_cookies, visitor_cookie, https).map(Some)
+}
+
+/// Whether the client keeps cookies. A request with no moqui cookie may come from one that keeps none, such as a crawler,
+/// which would leave a Visitor and a Visit behind on every request. Its visit starts when the session cookie comes back or
+/// a user logs in.
+fn keeps_cookies(session_cookie: Option<&str>, visitor_cookie: Option<&str>) -> bool {
+    [session_cookie, visitor_cookie]
         .iter()
-        .any(|cookie| cookie.is_some_and(|value| !value.trim().is_empty()));
-    bind_presented(factory, presented.as_deref(), keeps_cookies, visitor_cookie, https)
+        .any(|cookie| cookie.is_some_and(|value| !value.trim().is_empty()))
 }
 
 /// Bind this thread to the factory session `id`, already authenticated by the caller with a MAC of its own (the PASS
@@ -502,12 +960,13 @@ pub fn bind(
 /// no session, mints a new one. Its visit starts when the id comes back or a user logs in, as for [`bind`].
 pub fn bind_id(factory: &Arc<ExecutionContextFactory>, id: Option<&str>, https: bool) -> Result<SessionGuard, Error> {
     let id = id.filter(|id| is_session_id(id));
-    bind_presented(factory, id, id.is_some(), None, https)
+    let found = resolve_id(factory, id, None)?;
+    bind_resolved(factory, found, id.is_some(), None, https)
 }
 
-fn bind_presented(
+fn bind_resolved(
     factory: &Arc<ExecutionContextFactory>,
-    presented: Option<&str>,
+    found: Resolved,
     keeps_cookies: bool,
     visitor_cookie: Option<&str>,
     https: bool,
@@ -518,13 +977,24 @@ fn bind_presented(
     if with_session(|session| session.bound_id.is_some()) {
         return Err(Error::new("a web session is already bound"));
     }
-    let (id, created) = resolve_id(factory, presented)?;
+    // the browser has the id it sends: the one before it ends
+    let used = matches!(&found, Resolved::Own(_));
+    let (id, created, standing) = match found {
+        Resolved::Own(id) => (id, false, Standing::Plain),
+        Resolved::Followed(id) => (id.clone(), false, Standing::Followed(id)),
+        Resolved::Made { id, replaced } => (id, true, replaced.map_or(Standing::Plain, Standing::Replaced)),
+        Resolved::Again => return Err(Error::new("no session for a request that is to be sent again")),
+    };
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
             request.made = created;
+            request.standing = standing;
         }
     });
     touch_session(factory, &id);
+    if used {
+        end_id_before(factory, &id, true);
+    }
     install_thread(factory, &id)?;
     if created {
         let scripts = factory.webapp_scripts();
@@ -581,10 +1051,11 @@ pub fn format_session_cookie(session_id: &str, https: bool) -> Result<String, Er
     ))
 }
 
-/// `moqui.visitor` cookie. `Max-Age` is one year. `Secure` only when `https` is set.
+/// `moqui.visitor` cookie, over `https` `__Host-moqui.visitor` with `Secure`. `Max-Age` is one year.
 pub fn format_visitor_cookie(visitor_id: &str, https: bool) -> String {
     format!(
-        "{VISITOR_COOKIE_NAME}={visitor_id}{}",
+        "{}={visitor_id}{}",
+        visitor_cookie_name(https),
         cookie_flags(https, Some(VISITOR_MAX_AGE))
     )
 }
@@ -611,19 +1082,25 @@ pub fn verify_session_cookie(value: &str) -> Result<Option<String>, Error> {
 /// away. An eventual flush has not written a new login yet, so the live copy comes first. A copy
 /// another node changed is current only for the columns written here.
 pub fn live_session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Option<Option<String>> {
+    let absolute = absolute_millis(factory);
     let table = lock_sessions(factory);
     let live = table.sessions.get(session_id)?;
-    if live.retired {
+    if !table.is_live(session_id) {
         return Some(None);
     }
     if live.invalidated && !live.dirty_columns.contains(&Column::UserId) {
         return None;
     }
+    // a socket or stream that stands on it ends with it
+    if is_spent(&live.columns, &live.attributes, now_millis(), absolute) {
+        return Some(None);
+    }
     Some(live.columns.user_id.clone().filter(|user_id| !user_id.is_empty()))
 }
 
 /// Guarantee mode flushes the bound session. Eventual mode returns without writing, except a session whose row is not
-/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]).
+/// written yet (new in this request, or a new id after sign-in) on a member of a pool behind an edge node ([`pooled`]),
+/// or that of a sign-in where no visits are kept ([`flush_bound`]).
 pub fn end_request() -> Result<(), Error> {
     flush_bound_if_guarantee()
 }
@@ -760,16 +1237,28 @@ fn flush_dirty_within(factory: &ExecutionContextFactory, bound: Option<FlushBoun
 }
 
 /// Move the bound session onto a new id after a successful password check.
+///
+/// When another request moved it first (a second click of the sign-in button, both requests bound to the one session),
+/// this one starts a session of its own, with only what this request itself signed in and stored ([`stage_rotated`]): the
+/// browser may have dropped the other's response, and its new id is never given to this request.
 pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
-    let (factory, old_id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
-    let (Some(factory), Some(old_id)) = (factory, old_id) else {
+    let view = with_session(thread_view);
+    let (Some(factory), Some(old_id)) = (view.factory.clone(), view.bound_id.clone()) else {
         return Ok(());
     };
     sync_bound(&factory);
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
-    stage_rotated(&factory, &old_id, &new_id, &new_token)?;
+    // the id the browser sent, which a request still on its way may have: this session's own, one that was replaced
+    // before, or none when the session was made for this request, whose id nobody has
+    let sent = match standing() {
+        Standing::Replaced(id) => Some(id),
+        _ if session_made_for_request() => None,
+        _ => Some(old_id.clone()),
+    };
+    let brought_user = view.user_id.is_some() && !signed_in_here(&view);
+    let own = stage_rotated(&factory, &old_id, &new_id, &new_token, sent.as_deref(), view)?;
     {
         // A flush of the old id that is under way would write the row back after the delete.
         let _claim = FlushClaim::wait(&factory, &old_id);
@@ -779,11 +1268,32 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         }
         retire_old(&factory, &old_id);
     }
+    if own.is_none() && sent.as_ref() == Some(&old_id) {
+        // another server may hold the old session live, and would go on serving the user it was of; and each is to know
+        // a late request with its id, whose answer must not take the new cookie's place
+        let ending = Ending {
+            at: now_millis(),
+            again: true,
+            follows: false,
+        };
+        lock_sessions(&factory).note_renewed(&old_id, &new_id, ending);
+        publish_session_end(&facade, &[&old_id], Some((&new_id, ending)));
+    }
     invalidate(&old_id);
     invalidate(&new_id);
+    if own.is_some() && brought_user {
+        clear_login();
+    }
     with_session(|session| {
         session.bound_id = Some(new_id.clone());
         session.csrf_token = Some(new_token);
+        if let Some(attributes) = own {
+            session.attributes = attributes;
+            project_known(session);
+        }
+        if let Some(sent) = &sent {
+            add_renewed_id(&mut session.attributes, sent);
+        }
         session.dirty_columns.clear();
         session.dirty_json.clear();
     });
@@ -792,6 +1302,265 @@ pub(crate) fn rotate_on_password_login() -> Result<(), Error> {
         flush_id(&factory, &new_id)?;
     }
     Ok(())
+}
+
+/// Move the bound session to a new id once its own user proved again who they are (a re-authentication, the login form,
+/// an identity provider), so a copy of the old cookie gains nothing by it (SEC-WEB-05). The user, the attributes and the
+/// session token stay, so the pages that are open go on. What the user proves is noted after it, so on the new id alone.
+///
+/// The answer that names the new id may be lost, and the sign-in must not end for that at once: the old id stays what it
+/// was until the first request with the new one, which ends it on every server ([`end_id_before`]), and for
+/// [`MOVING_MILLIS`] at the longest, whether or not anybody comes ([`MOVING`]). A request with the old id then is the
+/// session's if its head came before ([`bind_request`]); its answer never carries a session cookie.
+///
+/// Nothing with no web session bound, for a session made for this request (a client that keeps no cookies), under a
+/// scoped key's request, and when another request of the same browser moved the session meanwhile (two tabs, a double
+/// click), before this one's bind or since: that one's new id is what the browser has.
+///
+/// # Errors
+///
+/// Returns an error when the system random source fails; the session is left as it was.
+pub(crate) fn renew_id() -> Result<(), Error> {
+    let (factory, old_id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
+    let (Some(factory), Some(old_id)) = (factory, old_id) else {
+        return Ok(());
+    };
+    if session_made_for_request() || identity_held() || began_before() {
+        return Ok(());
+    }
+    sync_bound(&factory);
+    let new_id = random_hex(SESSION_ID_BYTES)?;
+    let until = now_millis() + MOVING_MILLIS;
+    {
+        let mut table = lock_sessions(&factory);
+        // moved meanwhile by another request of the browser
+        let Some(old) = table.sessions.get_mut(&old_id).filter(|old| !old.retired) else {
+            return Ok(());
+        };
+        // an id given earlier in this same request is new already
+        if old.attributes.contains_key(MOVED_FROM) {
+            return Ok(());
+        }
+        let mut born = old.clone();
+        born.attributes
+            .insert(MOVED_FROM.to_string(), Json::String(old_id.clone()));
+        born.attributes.remove(MOVING);
+        add_renewed_id(&mut born.attributes, &old_id);
+        born.dirty_columns = all_columns();
+        born.dirty_json = born.attributes.keys().cloned().collect();
+        born.snapshot = None;
+        born.had_row = false;
+        born.invalidated = false;
+        born.revision = next_revision();
+        if old.attributes.remove(super::login::REAUTH_PASSWORD).is_some() {
+            old.dirty_json.insert(super::login::REAUTH_PASSWORD.to_string());
+        }
+        set_moving(old, &new_id, until);
+        table.put(new_id.clone(), born);
+    }
+    with_session(|session| {
+        session.bound_id = Some(new_id.clone());
+        session
+            .attributes
+            .insert(MOVED_FROM.to_string(), Json::String(old_id.clone()));
+        session.attributes.remove(MOVING);
+        add_renewed_id(&mut session.attributes, &old_id);
+    });
+    // written now: the next request, with either id, may come to another member of the cluster, or after a restart
+    for id in [&new_id, &old_id] {
+        if let Err(err) = flush_id(&factory, id) {
+            tracing::warn!("a session with a new id could not be written yet; the scheduled flush will: {err}");
+        }
+    }
+    if let Some(facade) = factory.entity() {
+        publish_session_moving(&facade, &old_id, &new_id);
+    }
+    Ok(())
+}
+
+/// Note on a session that it ends at `until`, for the id `to` its user has now ([`MOVING`]).
+fn set_moving(old: &mut LiveSession, to: &str, until: i64) {
+    old.attributes
+        .insert(MOVING.to_string(), serde_json::json!({ "to": to, "until": until }));
+    old.dirty_json.insert(MOVING.to_string());
+    old.revision = next_revision();
+}
+
+/// Whether the bound session got its id by a re-authentication after this request began ([`bind_request`]): whoever sent
+/// it had the old id alone, which a copied cookie has too, so nothing of the recent sign-in is for it.
+pub(crate) fn began_before() -> bool {
+    matches!(standing(), Standing::Followed(_))
+}
+
+fn standing() -> Standing {
+    REQUEST_SESSION.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .map(|request| request.standing.clone())
+            .unwrap_or_default()
+    })
+}
+
+/// The id of the web session bound on this thread.
+pub(crate) fn bound_session_id() -> Option<String> {
+    with_session(|session| session.bound_id.clone())
+}
+
+/// Whether the answer to this web request, which came with the session `presented`, carries the bound session's cookie: it
+/// has an id the browser was not sent. Never for a request that came with an id that was replaced ([`Renewed`]): the
+/// browser has another cookie by then, and would lose its sign-in to this one. The exception is a request that signs in
+/// itself, or begins to ([`SIGN_IN_STEPS`]), which a browser that never got that other cookie does.
+pub fn sends_session(presented: Option<&str>) -> bool {
+    let bound = with_session(|session| session.bound_id.clone());
+    match standing() {
+        Standing::Plain => presented != bound.as_deref(),
+        Standing::Followed(id) => bound.as_deref() != Some(id.as_str()) && sign_in_under_way(),
+        Standing::Replaced(_) => sign_in_under_way(),
+    }
+}
+
+/// Whether the bound session goes with this web request: made in the place of an id that was replaced, with no sign-in in it
+/// ([`sends_session`]).
+pub fn session_ends_with_request() -> bool {
+    matches!(standing(), Standing::Replaced(_)) && !sign_in_under_way()
+}
+
+/// Whether the bound session is another than the request's own, `presented`: its token was never sent to the client.
+pub fn session_is_new(presented: Option<&str>) -> bool {
+    let bound = with_session(|session| session.bound_id.clone());
+    match standing() {
+        Standing::Followed(id) => bound.as_deref() != Some(id.as_str()),
+        _ => presented != bound.as_deref(),
+    }
+}
+
+fn sign_in_under_way() -> bool {
+    with_session(|session| {
+        !by_program(&session.attributes) && SIGN_IN_STEPS.iter().any(|step| session.attributes.contains_key(*step))
+    })
+}
+
+/// The first request with the id [`renew_id`] gave: the id before it ends, on every server, and so does another new id the
+/// same old one got (a double click), since this is the one the browser kept. With `goes_on` what had the old id goes on in
+/// the session ([`Renewed`]), and a request on its way with it is sent round; without, it is over.
+fn end_id_before(factory: &ExecutionContextFactory, id: &str, goes_on: bool) {
+    let before = {
+        let mut table = lock_sessions(factory);
+        let Some(live) = table.sessions.get_mut(id) else {
+            return;
+        };
+        let Some(before) = live.attributes.remove(MOVED_FROM) else {
+            return;
+        };
+        live.dirty_json.insert(MOVED_FROM.to_string());
+        live.revision = next_revision();
+        before.as_str().unwrap_or_default().to_string()
+    };
+    let mut ended = vec![before];
+    let other = current_id(factory, &ended[0]);
+    if other != ended[0] && other != id {
+        ended.push(other);
+    }
+    let ending = Ending {
+        at: now_millis(),
+        again: goes_on,
+        follows: goes_on,
+    };
+    end_replaced(factory, &ended, id, ending);
+}
+
+/// End the ids `ended` of the session that has the id `to` now, on every server, live and in their rows.
+fn end_replaced(factory: &ExecutionContextFactory, ended: &[String], to: &str, ending: Ending) {
+    for old in ended {
+        lock_sessions(factory).note_renewed(old, to, ending);
+        retire_old(factory, old);
+    }
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    for old in ended {
+        let _claim = FlushClaim::wait(factory, old);
+        if let Err(err) = delete_session_row(&facade, old) {
+            // ended on the servers that are up, by the message below; a member that starts later may find the row, which
+            // says itself when it ends (MOVING)
+            tracing::error!("the row of a session that has a new id was not deleted: {err}");
+        }
+    }
+    publish_session_end(&facade, &ended.iter().collect::<Vec<_>>(), Some((to, ending)));
+}
+
+/// End the old ids whose time is up ([`MOVING`]), whether or not anybody came with the new ones.
+fn end_moving(factory: &ExecutionContextFactory) {
+    let now = now_millis();
+    let due: Vec<(String, String, i64)> = lock_sessions(factory)
+        .sessions
+        .iter()
+        .filter(|(_, live)| !live.retired)
+        .filter_map(|(id, live)| moving(&live.attributes).map(|(to, until)| (id.clone(), to, until)))
+        .filter(|(_, _, until)| *until <= now)
+        .collect();
+    for (id, to, until) in due {
+        end_replaced(factory, &[id], &to, moving_ending(until));
+    }
+}
+
+/// The ending of an old id whose time was up at `at`: nothing with it is sent round again, since a browser that did not
+/// get the new one would go round with the old.
+fn moving_ending(at: i64) -> Ending {
+    Ending {
+        at,
+        again: false,
+        follows: true,
+    }
+}
+
+/// The id the session `id` has now, for an open socket or stream that stands on it: another one once a re-authentication
+/// gave it a new id and the old one ended. The new cookie's holder is who opened the socket, or the user it was of. A new
+/// upgrade with the old id is refused all the same, and nothing goes on past a sign-in or an id ended for good (signing
+/// out everywhere).
+pub fn current_id(factory: &ExecutionContextFactory, id: &str) -> String {
+    let table = lock_sessions(factory);
+    if table.is_live(id) {
+        return id.to_string();
+    }
+    // ended by its time, before the sweep came to it
+    if let Some((to, _)) = table
+        .sessions
+        .get(id)
+        .filter(|live| !live.retired)
+        .and_then(|live| moving(&live.attributes))
+    {
+        return to;
+    }
+    match table.renewed_to(id) {
+        Some((to, true, _)) => to,
+        _ => id.to_string(),
+    }
+}
+
+/// The userId of the web session `id`, whether this server holds it live or only its row is there; none for a session that
+/// ended.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read.
+pub fn session_user_id(factory: &ExecutionContextFactory, id: &str) -> Result<Option<String>, Error> {
+    // a login the eventual flush has not written yet is in the live session of this node
+    if let Some(user_id) = live_session_user_id(factory, id) {
+        return Ok(user_id);
+    }
+    let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
+    let Some(row) = read_row(&facade, id)? else {
+        return Ok(None);
+    };
+    if row_spent(&row, now_millis(), absolute_millis(factory))? {
+        return Ok(None);
+    }
+    let base = base_from_row(&row)?;
+    if moving(&base.attributes).is_some_and(|(_, until)| until <= now_millis()) {
+        return Ok(None);
+    }
+    Ok(base.columns.user_id)
 }
 
 /// Replace the bound session after a logout: its id is retired and its row deleted with every attribute in it (the
@@ -811,6 +1580,9 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let new_id = random_hex(SESSION_ID_BYTES)?;
     let new_token = random_hex(SESSION_TOKEN_BYTES)?;
+    // the browser has this id, unless the session was made for this request
+    let sent = !session_made_for_request();
+    let mut attributes = BTreeMap::new();
     let visitor_id = {
         let mut table = lock_sessions(&factory);
         let Some(old) = table.sessions.get(&old_id).filter(|old| !old.retired) else {
@@ -824,16 +1596,26 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         };
         born.username = None;
         born.anonymous = false;
+        // nothing of the old session but the ids it had: a request that began in it and ends after the next sign-in must
+        // not take that one's cookie
         born.attributes = BTreeMap::new();
+        if let Some(ids) = old.attributes.get(RENEWED) {
+            born.attributes.insert(RENEWED.to_string(), ids.clone());
+        }
+        if sent {
+            add_renewed_id(&mut born.attributes, &old_id);
+        }
+        attributes.clone_from(&born.attributes);
         born.dirty_columns = all_columns();
-        born.dirty_json = BTreeSet::new();
+        born.dirty_json = born.attributes.keys().cloned().collect();
         born.snapshot = None;
+        born.had_row = false;
         born.invalidated = false;
         born.retired = false;
         born.client_ip = None;
         born.revision = next_revision();
         let visitor_id = born.columns.visitor_id.clone();
-        table.sessions.insert(new_id.clone(), born);
+        table.put(new_id.clone(), born);
         visitor_id
     };
     {
@@ -845,7 +1627,15 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         retire_old(&factory, &old_id);
     }
     // another server may hold the old session live, and would go on serving its attributes
-    publish_session_end(&facade, &[&old_id]);
+    let ending = Ending {
+        at: now_millis(),
+        again: false,
+        follows: false,
+    };
+    if sent {
+        lock_sessions(&factory).note_renewed(&old_id, &new_id, ending);
+    }
+    publish_session_end(&facade, &[&old_id], sent.then_some((&new_id, ending)));
     invalidate(&old_id);
     invalidate(&new_id);
     with_session(|session| {
@@ -858,7 +1648,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.visitor_id = visitor_id;
         session.locale = None;
         session.time_zone = None;
-        session.attributes = BTreeMap::new();
+        session.attributes = attributes;
         session.flash.clear();
         session.flash_errors.clear();
         session.saved.clear();
@@ -869,7 +1659,7 @@ pub(crate) fn renew_after_logout() -> Result<(), Error> {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -909,7 +1699,7 @@ fn end_user_visit_using(
     if visit_id.is_empty() {
         return Err(Error::new("No session (visit) to end"));
     }
-    if visit_id_now().as_deref() == Some(visit_id) {
+    if session_key().as_deref() == Some(visit_id) {
         return Err(Error::new("This is the current session: sign out to end it"));
     }
     let factory = bound_factory()
@@ -917,13 +1707,18 @@ fn end_user_visit_using(
         .ok_or_else(|| Error::new("no execution context"))?;
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
-    let visit = facade
-        .find(VISIT)
-        .map_err(Error::from)?
-        .eq("visitId", Value::string(visit_id))
-        .one()
-        .map_err(Error::from)?;
-    if !visit.is_some_and(|row| row.get("userId").and_then(Value::as_str) == Some(user_id.as_str())) {
+    let own = if is_session_key(visit_id) {
+        !keys_of_user(&factory, &facade, &user_id, [visit_id])?.is_empty()
+    } else {
+        facade
+            .find(VISIT)
+            .map_err(Error::from)?
+            .eq("visitId", Value::string(visit_id))
+            .one()
+            .map_err(Error::from)?
+            .is_some_and(|row| row.get("userId").and_then(Value::as_str) == Some(user_id.as_str()))
+    };
+    if !own {
         return Err(Error::new(format!("Session {visit_id} is not one of yours")));
     }
     end_sessions_using(&factory, &facade, &user_id, Some(&[visit_id.to_string()]), delete)
@@ -933,8 +1728,10 @@ fn end_user_visit_using(
 /// `revoke#AccountAccess`): those of the visits `visit_ids` that are the user's, or with none every session and open
 /// visit of the user. Each `Visit` gets its `thruDate` and each web session (a live one on this node and its
 /// `HttpSession` row) is ended as [`end_user_visit`] ends one, with the session end published to the cluster. The
-/// current request's own session and visit are kept (a logout ends them). The caller checks who may do this; this
-/// function decides nothing about authority. Returns how many web sessions were ended.
+/// current request's own session and visit are kept (a logout ends them), under a new id when all the others of its user
+/// ended ([`renew_id`]), and then the id it had ends at once. With none named and in a transaction, the sessions there are
+/// once it has committed end too ([`end_sessions_once_committed`]). The caller checks who may do this; this function
+/// decides nothing about authority. Returns how many web sessions were ended.
 ///
 /// # Errors
 ///
@@ -949,21 +1746,116 @@ pub fn end_user_sessions(user_id: &str, visit_ids: Option<&[String]>) -> Result<
         .ok_or_else(|| Error::new("no execution context"))?;
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let _authz = without_authz();
-    end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)
+    let ended = end_sessions_using(&factory, &facade, user_id, visit_ids, delete_session_row)?;
+    // in a try or a preview this session goes on under its id, as the others do
+    if visit_ids.is_some() || facade.sim_active() {
+        return Ok(ended);
+    }
+    // the user ends every session but this one (a new password, "sign out everywhere"): a copy of this one's cookie is
+    // another session too, so this one goes on under a new id, and what had the old one does not
+    let renewed = if stored_user_id().as_deref() == Some(user_id) {
+        renew_id().map(|()| {
+            if let Some(id) = with_session(|session| session.bound_id.clone()) {
+                end_id_before(&factory, &id, false);
+                with_session(|session| session.attributes.remove(MOVED_FROM));
+            }
+        })
+    } else {
+        Ok(())
+    };
+    // once this session has the id it keeps, which the others leave alone
+    publish_sessions_of(&factory, &facade, Some(user_id));
+    end_sessions_once_committed(&factory, &facade, user_id);
+    renewed.map(|()| ended)
+}
+
+/// End the sessions of `user_id` but this one again when the transaction in place commits: until then others read the
+/// account as it was, its old password or its access, and may have signed in by that. Outside a transaction what the
+/// caller wrote is there already, and nothing more is done.
+fn end_sessions_once_committed(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, user_id: &str) {
+    let tx = facade
+        .transactions_for(super::login::USER_ACCOUNT)
+        .ok()
+        .filter(crate::transaction::TransactionManager::in_transaction);
+    let Some(tx) = tx else {
+        return;
+    };
+    let (factory, facade, user) = (Arc::clone(factory), facade.clone(), user_id.to_string());
+    let registered = tx.on_commit(move || {
+        let _authz = without_authz();
+        if let Err(err) = end_sessions_using(&factory, &facade, &user, None, delete_session_row) {
+            tracing::error!(user_id = %user, "the sessions begun before a commit were not ended: {err}");
+        }
+        publish_sessions_of(&factory, &facade, Some(&user));
+    });
+    if let Err(err) = registered {
+        tracing::error!(%user_id, "the sessions begun before the commit will not be ended: {err}");
+    }
+}
+
+/// Tell every other server to end the sessions of `user_id` (of everybody for None) that it holds, but this one: a server
+/// writes a new session some time after its request, and until then only that server knows it.
+fn publish_sessions_of(factory: &ExecutionContextFactory, facade: &EntityFacade, user_id: Option<&str>) {
+    let bound = with_session(|session| session.bound_id.clone());
+    let kept: BTreeSet<String> = bound
+        .into_iter()
+        .flat_map(|id| [current_id(factory, &id), id])
+        .collect();
+    let body = match user_id {
+        Some(user_id) => serde_json::json!({ "ofUser": user_id, "except": kept }),
+        None => serde_json::json!({ "ofEverybody": true, "except": kept }),
+    };
+    publish_session(facade, body);
+}
+
+/// The live sessions here that a message of another server names by their user or visit ([`publish_sessions_of`]).
+fn live_sessions_of(factory: &ExecutionContextFactory, body: &Json) -> Vec<String> {
+    let texts = |name: &str| -> BTreeSet<&str> {
+        let list = body.get(name).and_then(Json::as_array);
+        list.into_iter().flatten().filter_map(Json::as_str).collect()
+    };
+    let user_id = body.get("ofUser").and_then(Json::as_str);
+    let everybody = body.get("ofEverybody").and_then(Json::as_bool).unwrap_or_default();
+    let (visits, except) = (texts("ofVisits"), texts("except"));
+    if user_id.is_none() && !everybody && visits.is_empty() {
+        return Vec::new();
+    }
+    let named = |columns: &Columns| {
+        let user = columns.user_id.as_deref();
+        (user.is_some() && (everybody || user == user_id))
+            || columns.visit_id.as_deref().is_some_and(|visit| visits.contains(visit))
+    };
+    lock_sessions(factory)
+        .sessions
+        .iter()
+        .filter(|(id, live)| !live.retired && !except.contains(id.as_str()) && named(&live.columns))
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// What [`end_every_session`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct EndedSessions {
+    /// The accounts whose sessions ended.
+    pub accounts: usize,
+    /// The sessions ended.
+    pub sessions: usize,
+    /// The accounts of which a session, or a connection signed in by a password, was not ended.
+    pub accounts_not_ended: usize,
 }
 
 /// End every session of every account on every server, as [`end_user_sessions`] does for one (an emergency rotation,
 /// plans/archive/Sealed-Secrets.md §3.11): each account that holds a session row or an open visit. One account whose sessions
-/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Returns
-/// the accounts and the sessions ended.
+/// cannot be ended is logged and the rest go on (failure tolerance). The caller's own current visit is kept. Every
+/// account's `accessEndedDate` is set too, so the SSH connections signed in by a password end ([`super::standing`]).
 ///
 /// # Errors
 ///
-/// The session rows and visits cannot be read.
+/// The session rows, the visits or the accounts cannot be read.
 pub fn end_every_session(
     factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
-) -> Result<(usize, usize), Error> {
+) -> Result<EndedSessions, Error> {
     let _authz = without_authz();
     let mut users = BTreeSet::new();
     for row in facade
@@ -995,17 +1887,127 @@ pub fn end_every_session(
             .filter(|live| !live.retired)
             .filter_map(|live| live.columns.user_id.clone()),
     );
-    let (mut accounts, mut ended) = (0, 0);
-    for user_id in users.iter().filter(|user_id| !user_id.trim().is_empty()) {
-        match end_sessions_using(factory, facade, user_id, None, delete_session_row) {
+    let mut done = EndedSessions::default();
+    let mut not_ended = BTreeSet::new();
+    for user_id in users.into_iter().filter(|user_id| !user_id.trim().is_empty()) {
+        match end_sessions_using(factory, facade, &user_id, None, delete_session_row) {
             Ok(count) => {
-                accounts += 1;
-                ended += count;
+                done.accounts += 1;
+                done.sessions += count;
             }
-            Err(err) => tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended"),
+            Err(err) => {
+                tracing::error!(user_id = %user_id, error = %err, "the sessions of an account were not ended");
+                not_ended.insert(user_id);
+            }
         }
     }
-    Ok((accounts, ended))
+    publish_sessions_of(factory, facade, None);
+    end_every_password_standing(facade, &mut not_ended)?;
+    done.accounts_not_ended = not_ended.len();
+    Ok(done)
+}
+
+/// Set every account's `accessEndedDate`. One that cannot be written is logged and added to `not_ended`, and the rest go
+/// on.
+///
+/// # Errors
+///
+/// The accounts cannot be read.
+fn end_every_password_standing(facade: &EntityFacade, not_ended: &mut BTreeSet<String>) -> Result<(), Error> {
+    let accounts = facade
+        .find(USER_ACCOUNT)
+        .and_then(|find| find.select_field("userId").list())
+        .map_err(Error::from)?;
+    let now = super::login::now_value();
+    for account in accounts.iter() {
+        let Some(user_id) = account.get("userId").cloned() else {
+            continue;
+        };
+        let ended = facade.find(USER_ACCOUNT).and_then(|find| {
+            find.eq("userId", user_id.clone())
+                .update_all([("accessEndedDate".to_string(), now.clone())])
+        });
+        if let Err(err) = ended {
+            tracing::error!(?user_id, error = %err, "the end of an account's access was not kept");
+            not_ended.insert(moqui_lib::object::to_plain_string(&user_id));
+        }
+    }
+    Ok(())
+}
+
+/// Those of `keys` that a session of `user_id` has in a visit's place ([`SESSION_KEY`]): one live here, or a row.
+fn keys_of_user<'a>(
+    factory: &ExecutionContextFactory,
+    facade: &EntityFacade,
+    user_id: &str,
+    keys: impl IntoIterator<Item = &'a str>,
+) -> Result<BTreeSet<String>, Error> {
+    let asked: BTreeSet<&str> = keys
+        .into_iter()
+        .map(str::trim)
+        .filter(|key| is_session_key(key))
+        .collect();
+    if asked.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let mut own: BTreeSet<String> = lock_sessions(factory)
+        .sessions
+        .values()
+        .filter(|live| !live.retired && live.columns.user_id.as_deref() == Some(user_id))
+        .filter_map(|live| live.columns.visit_id.clone())
+        .filter(|key| asked.contains(key.as_str()))
+        .collect();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("userId", Value::string(user_id))
+        .condition(moqui_db::sql::Condition::is_in(
+            "visitId",
+            asked.iter().copied().map(Value::string).collect(),
+        ))
+        .list()
+        .map_err(Error::from)?;
+    own.extend(
+        rows.iter()
+            .filter_map(|row| row.get("visitId").and_then(Value::as_str).map(str::to_string)),
+    );
+    Ok(own)
+}
+
+/// Revoke what a PASS frontend holds of the sessions of `user_id` that end, where they have a key in a visit's place: a
+/// delegation issued in a visit is refused once the visit has its `thruDate` (`org/moqui/public/Account.js`), and here
+/// there is none. Those issued in `ended`, or with none every one but the `kept` session's. A failure is logged.
+fn end_delegations(facade: &EntityFacade, user_id: &str, ended: Option<&BTreeSet<String>>, kept: Option<&str>) {
+    use moqui_db::sql::Condition;
+    let keys: Option<Vec<Value>> = ended.map(|ended| {
+        ended
+            .iter()
+            .filter(|key| is_session_key(key))
+            .map(Value::string)
+            .collect()
+    });
+    if keys.as_ref().is_some_and(Vec::is_empty) || !crate::entity::info::is_entity_defined(facade, DELEGATED_SESSION) {
+        return;
+    }
+    let revoked = facade.find(DELEGATED_SESSION).and_then(|find| {
+        let find = find
+            .eq("userId", Value::string(user_id))
+            .condition(Condition::is_null("revokedDate"));
+        let find = match (keys, kept) {
+            (Some(keys), _) => find.condition(Condition::is_in("visitId", keys)),
+            (None, kept) => {
+                let find = find.condition(Condition::like("visitId", Value::string(format!("{SESSION_KEY}%"))));
+                match kept {
+                    Some(kept) => find.condition(Condition::not_equals("visitId", Value::string(kept))),
+                    None => find,
+                }
+            }
+        };
+        find.update_all([("revokedDate".to_string(), super::login::now_value())])
+    });
+    if let Err(err) = revoked {
+        tracing::error!(user_id, error = %err, "the delegations of ended sessions were not revoked");
+    }
 }
 
 fn end_sessions_using(
@@ -1015,7 +2017,7 @@ fn end_sessions_using(
     visit_ids: Option<&[String]>,
     delete: impl Fn(&EntityFacade, &str) -> Result<(), Error>,
 ) -> Result<usize, Error> {
-    let current_visit = visit_id_now();
+    let current_visit = session_key();
     // the visits to end: the named ones of this user, or every open visit of the user
     let mut visits = facade
         .find(VISIT)
@@ -1054,7 +2056,25 @@ fn end_sessions_using(
         }
         visit_set.insert(id);
     }
+    if let Some(ids) = visit_ids {
+        let mut keys = keys_of_user(factory, facade, user_id, ids.iter().map(String::as_str))?;
+        keys.retain(|key| current_visit.as_deref() != Some(key.as_str()));
+        visit_set.append(&mut keys);
+    }
     let every = visit_ids.is_none();
+    end_delegations(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
+    // their browsers get no more pushes; a session that only timed out does not come here, and its browser keeps them
+    crate::service::web_push::forget_sessions(
+        facade,
+        user_id,
+        (!every).then_some(&visit_set),
+        current_visit.as_deref(),
+    );
     // the sessions: those this node holds live (an eventual flush may not have written them yet) and the rows
     let mut ids: BTreeSet<String> = lock_sessions(factory)
         .sessions
@@ -1096,14 +2116,23 @@ fn end_sessions_using(
         );
     }
     for row in &rows {
-        let current = row.get("visitId").and_then(Value::as_str) == current_visit.as_deref() && current_visit.is_some();
+        // every session means the current visit's other ids too: one a re-authentication gave or left a moment ago
+        let current =
+            !every && current_visit.is_some() && row.get("visitId").and_then(Value::as_str) == current_visit.as_deref();
         if let (Some(id), false) = (row.get("sessionId").and_then(Value::as_str), current) {
             ids.insert(id.to_string());
         }
     }
+    // the current session, by the id it has and, when another request of its browser moved it meanwhile, by its new one
     let bound = with_session(|session| session.bound_id.clone());
+    let now_has = bound.as_deref().map(|id| current_id(factory, id));
+    ids.retain(|id| Some(id) != bound.as_ref() && Some(id) != now_has.as_ref());
+    if facade.sim_active() {
+        // a try or a preview ends the visits in the sim's copy; the sessions, here and on the other servers, go on
+        return Ok(ids.len());
+    }
     let mut ended_ids = Vec::new();
-    for id in ids.iter().filter(|id| Some(id.as_str()) != bound.as_deref()) {
+    for id in &ids {
         // a flush of the session under way would write the row back after the delete
         let _claim = FlushClaim::wait(factory, id);
         if let Err(error) = delete(facade, id) {
@@ -1113,20 +2142,89 @@ fn end_sessions_using(
         retire_old(factory, id);
         ended_ids.push(id);
     }
-    if !ended_ids.is_empty() {
-        // another server may hold one of them live, and would go on serving it (and write its row back)
-        publish_session_end(facade, &ended_ids);
+    // another server may hold one of them live, and would go on serving it (and write its row back); or one of these visits
+    // whose row it has not written yet, which this one could not find
+    if every {
+        if !ended_ids.is_empty() {
+            publish_session_end(facade, &ended_ids, None);
+        }
+    } else if !visit_set.is_empty() {
+        let body = serde_json::json!({ "sessionIds": ended_ids, "ofVisits": visit_set });
+        publish_session(facade, body);
     }
     Ok(ended_ids.len())
 }
 
-/// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again.
-fn publish_session_end(facade: &EntityFacade, ids: &[&String]) {
+/// The browsers whose sessions a limit ended (`absolute-hours`, `max-per-user`) get no more pushes, as when their user ends
+/// one ([`end_sessions_using`]); one that only sat idle does not come here. A visit that goes on in another session keeps
+/// them: the two ids a re-authentication gives are sessions of one visit ([`renew_id`]).
+fn end_pushes_of(factory: &ExecutionContextFactory, facade: &EntityFacade, ended: &[Columns]) {
+    for columns in ended {
+        let (Some(user_id), Some(visit_id)) = (&columns.user_id, &columns.visit_id) else {
+            continue;
+        };
+        match visit_goes_on(factory, facade, visit_id) {
+            Ok(true) => {}
+            Ok(false) => {
+                let visits = BTreeSet::from([visit_id.clone()]);
+                crate::service::web_push::forget_sessions(facade, user_id, Some(&visits), None);
+            }
+            Err(err) => tracing::error!("the sessions of an ended session's visit were not read: {err}"),
+        }
+    }
+}
+
+/// Whether a session of the visit is there, on this server or in its row, but for an old id about to end ([`MOVING`]).
+fn visit_goes_on(factory: &ExecutionContextFactory, facade: &EntityFacade, visit_id: &str) -> Result<bool, Error> {
+    if lock_sessions(factory).sessions.values().any(|live| {
+        !live.retired && live.columns.visit_id.as_deref() == Some(visit_id) && moving(&live.attributes).is_none()
+    }) {
+        return Ok(true);
+    }
+    let _authz = without_authz();
+    let rows = facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("visitId", Value::string(visit_id))
+        .list()
+        .map_err(Error::from)?;
+    let moves = |row: &EntityValue| {
+        row.get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .is_some_and(|attributes| moving(&attributes).is_some())
+    };
+    let goes_on = rows.iter().any(|row| !moves(row));
+    Ok(goes_on)
+}
+
+/// Tell every server of the cluster (this one too) that the sessions `ids` ended, so none serves its live copy again. With
+/// `moved_to` the session has that id now ([`Renewed`]).
+fn publish_session_end(facade: &EntityFacade, ids: &[&String], moved_to: Option<(&str, Ending)>) {
+    let body = match moved_to {
+        Some((to, ending)) => {
+            serde_json::json!({ "sessionIds": ids, "movedTo": to, "again": ending.again, "follows": ending.follows })
+        }
+        None => serde_json::json!({ "sessionIds": ids }),
+    };
+    publish_session(facade, body);
+}
+
+/// Tell every server that the session `id` ends soon, for the id `to` its user has now ([`MOVING`]): one that holds a copy
+/// of it notes that there, so it ends in time whether or not the new id is used.
+fn publish_session_moving(facade: &EntityFacade, id: &str, to: &str) {
+    publish_session(facade, serde_json::json!({ "movingId": id, "movingTo": to }));
+}
+
+fn publish_session(facade: &EntityFacade, body: Json) {
+    if facade.sim_active() {
+        return;
+    }
     let message = match crate::entity::uuid_v4() {
         Ok(message_id) => crate::notify::TopicMessage {
             origin_id: crate::notify::origin_id().to_string(),
             message_id,
-            body: serde_json::json!({ "sessionIds": ids }),
+            body,
         },
         Err(err) => {
             tracing::warn!("session end: not published to the cluster: {err}");
@@ -1151,9 +2249,46 @@ pub(crate) fn install_session_end(factory: &Arc<ExecutionContextFactory>) {
         let Some(factory) = weak.upgrade() else {
             return;
         };
+        let text = |name: &str| message.body.get(name).and_then(Json::as_str);
+        let flag = |name: &str| message.body.get(name).and_then(Json::as_bool).unwrap_or_default();
+        if let (Some(id), Some(to)) = (text("movingId"), text("movingTo")) {
+            let mut table = lock_sessions(&factory);
+            if let Some(live) = table.sessions.get_mut(id).filter(|live| !live.retired) {
+                if moving(&live.attributes).is_none_or(|(known, _)| known != to) {
+                    set_moving(live, to, now_millis() + MOVING_MILLIS);
+                }
+            }
+        }
         let ids = message.body.get("sessionIds").and_then(Json::as_array);
+        let ending = Ending {
+            at: now_millis(),
+            again: flag("again"),
+            follows: flag("follows"),
+        };
         for id in ids.into_iter().flatten().filter_map(Json::as_str) {
+            if let Some(to) = text("movedTo") {
+                lock_sessions(&factory).note_renewed(id, to, ending);
+            }
+            if let Some(limit) = [BY_HOURS, BY_COUNT]
+                .into_iter()
+                .find(|limit| text("endedBy") == Some(*limit))
+            {
+                lock_sessions(&factory).note_limited(id, limit);
+            }
             drop_live(&factory, id);
+            crate::watch::session_ended(&factory, id, text("movedTo").filter(|_| ending.follows));
+        }
+        // the server that sent it ended its own
+        if message.origin_id != crate::notify::origin_id() {
+            for id in live_sessions_of(&factory, &message.body) {
+                drop_live(&factory, &id);
+                crate::watch::session_ended(&factory, &id, None);
+                // its row may have been written after the other server looked for it
+                let gone = factory.entity().map(|facade| delete_session_row(&facade, &id));
+                if let Some(Err(err)) = gone {
+                    tracing::error!(session_id = %id, error = %err, "the row of a session that ended was not deleted");
+                }
+            }
         }
     });
     match crate::notify::subscribe(crate::notify::SESSION_END, listener) {
@@ -1223,6 +2358,7 @@ pub(crate) fn retire_gone(factory: &ExecutionContextFactory) -> Result<usize, Er
         let present: BTreeSet<String> = rows.iter().filter_map(|row| opt_text(row, "sessionId")).collect();
         for id in chunk.iter().filter(|id| !present.contains(*id)) {
             drop_live(factory, id);
+            crate::watch::session_ended(factory, id, None);
             retired += 1;
         }
     }
@@ -1231,11 +2367,6 @@ pub(crate) fn retire_gone(factory: &ExecutionContextFactory) -> Result<usize, Er
 
 /// Session ids [`retire_gone`] reads in one query.
 const RETIRE_CHUNK: usize = 1000;
-
-/// The visit of this session, if it has one.
-fn visit_id_now() -> Option<String> {
-    with_session(|session| session.visit_id.clone())
-}
 
 pub(crate) fn flush_after_logout() -> Result<(), Error> {
     flush_bound_if_guarantee()
@@ -1324,8 +2455,7 @@ pub fn session_attribute_values() -> BTreeMap<String, Json> {
 
 /// Replace one session attribute with a JSON value, a map or list kept as one. `None` removes it.
 pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     match value {
@@ -1339,6 +2469,19 @@ pub fn set_session_attribute_json(name: &str, value: Option<Json>) {
 /// `picture:<thru>:<id>` for the browser that takes a picture of a page as its user ([`picture_mark`]). Only
 /// [`set_presenter_mark`] sets it: the attribute setters app code reaches leave it alone.
 pub const PRESENTER_MARK: &str = "moqui.presenter";
+
+/// The session attribute that says whose sign-in a web session goes on from while it is another user's: who used Login as,
+/// or whoever else a service made this user of with no credential of theirs. [`note_signed_in_by`] alone sets it.
+const SIGNED_IN_BY: &str = "moquiSignedInBy";
+
+/// Whether the session attribute `name` is one that only the sign-in sets, which is logged where app code tries to.
+fn is_of_the_sign_in(name: &str) -> bool {
+    let is = [PRESENTER_MARK, SIGNED_IN_BY].contains(&name);
+    if is {
+        tracing::warn!("{name} is set only by a sign-in");
+    }
+    is
+}
 
 /// How long the web session of a picture may be used, from when its key was made: a turn to wait for and the page
 /// in several looks take over a minute at the most (`moqui-host`'s `browser_worker/picture.rs`), and one whose browser or
@@ -1438,10 +2581,43 @@ pub fn presenter_mark() -> Option<String> {
 /// (plans/archive/Assist-Presenter.md §2.3; a screen request of it runs in the read fence instead).
 #[must_use]
 pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) -> Option<String> {
+    read_attributes(factory, session_id, presenter_mark_in)?
+}
+
+fn presenter_mark_in(attributes: &BTreeMap<String, Json>) -> Option<String> {
+    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
+}
+
+/// Whether the session with these attributes is its user's own, who signed in to it.
+fn is_own_in(attributes: &BTreeMap<String, Json>) -> bool {
+    presenter_mark_in(attributes).is_none() && !attributes.contains_key(SIGNED_IN_BY)
+}
+
+/// Whether the web session `session_id`, live on this node or else in its row, is its user's own: no presenter's, and of
+/// nobody who signed in as them. False for one that is not there or has ended. What shows people to each other by an open
+/// socket asks.
+#[must_use]
+pub fn session_is_own(factory: &ExecutionContextFactory, session_id: &str) -> bool {
+    // one that ended is kept for a while, with its attributes
+    live_session_user_id(factory, session_id) != Some(None)
+        && read_attributes(factory, session_id, is_own_in).unwrap_or(false)
+}
+
+/// [`session_is_own`] of this context's session; true where there is no web session.
+pub(crate) fn is_own() -> bool {
+    with_session(|session| is_own_in(&session.attributes))
+}
+
+/// What `read` makes of the attributes of the web session `session_id`, or none for one that is not there.
+fn read_attributes<T>(
+    factory: &ExecutionContextFactory,
+    session_id: &str,
+    read: impl Fn(&BTreeMap<String, Json>) -> T,
+) -> Option<T> {
     {
         let table = lock_sessions(factory);
         if let Some(live) = table.sessions.get(session_id) {
-            return attribute_text(live.attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty());
+            return Some(read(&live.attributes));
         }
     }
     let facade = factory.entity()?;
@@ -1452,14 +2628,8 @@ pub fn presenter_mark_of(factory: &ExecutionContextFactory, session_id: &str) ->
         .eq("sessionId", Value::string(session_id))
         .list()
         .ok()?;
-    let text = rows
-        .iter()
-        .next()?
-        .get("attributes")
-        .and_then(Value::as_str)?
-        .to_string();
-    let attributes = parse_attributes(&text).ok()?;
-    attribute_text(attributes.get(PRESENTER_MARK)).filter(|mark| !mark.is_empty())
+    let text = rows.iter().next()?.get("attributes").and_then(Value::as_str)?;
+    Some(read(&parse_attributes(text).ok()?))
 }
 
 /// One session attribute as text. Maps and lists are returned as JSON.
@@ -1469,8 +2639,7 @@ pub fn session_attribute(name: &str) -> Option<String> {
 
 /// Replace one session attribute. `None` removes it.
 pub fn set_session_attribute(name: &str, value: Option<&str>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     with_session(|session| match value {
@@ -1492,8 +2661,7 @@ pub fn set_session_attribute(name: &str, value: Option<&str>) {
 /// copy takes the result but is not marked changed, so its write-back at the end of the request
 /// does not put an older value back.
 pub fn update_session_attribute(name: &str, update: impl FnOnce(Option<String>) -> Option<String>) {
-    if name == PRESENTER_MARK {
-        tracing::warn!("{PRESENTER_MARK} is set only by a presenter's sign-in");
+    if is_of_the_sign_in(name) {
         return;
     }
     let (bound, own) = with_session(|session| {
@@ -1582,8 +2750,30 @@ pub fn csrf_token() -> Result<String, Error> {
     Ok(with_session(|session| session.csrf_token.clone().unwrap_or(token)))
 }
 
+/// The `moqui.server.Visit` of this session; `None` too where the server keeps none ([`session_key`]).
 pub fn visit_id() -> Result<Option<String>, Error> {
-    Ok(with_session(|session| session.visit_id.clone()))
+    Ok(session_key().filter(|key| !is_session_key(key)))
+}
+
+/// What names this session where sessions are listed and ended, and in what is kept for it alone (a push subscription, a
+/// delegation): its visit's id, or a key of its own ([`SESSION_KEY`]) where the server keeps no visits. `None` before a
+/// session that goes on has either.
+pub fn session_key() -> Option<String> {
+    with_session(|session| session.visit_id.clone())
+}
+
+/// With this a session's `visitId` is a key made for the session alone, not a [`VISIT`]: with
+/// `server-stats@visit-enabled` false no Visit is stored, and a session must still be told from another, listed and ended.
+/// It says nothing of the client, and goes with the session.
+pub(crate) const SESSION_KEY: &str = "session:";
+
+pub(super) fn is_session_key(key: &str) -> bool {
+    key.starts_with(SESSION_KEY)
+}
+
+fn new_session_key() -> Result<String, Error> {
+    let id = crate::entity::uuid_v4()?;
+    Ok(format!("{SESSION_KEY}{}", id.replace('-', "")))
 }
 
 pub fn visitor_id() -> Result<Option<String>, Error> {
@@ -1591,11 +2781,15 @@ pub fn visitor_id() -> Result<Option<String>, Error> {
 }
 
 /// User id and visitor id of the entered context, for telemetry logs. `None` when no context is entered.
-pub fn current_log_actor() -> Option<(Option<String>, Option<String>)> {
-    ExecutionContext::with_current(|ec| {
-        let session = ec.session();
-        (session.user_id.clone(), session.visitor_id.clone())
-    })
+/// `None` too while the session is in use, by the work that logs or panics: a line is never the reason a borrow fails.
+pub fn try_current_log_actor() -> Option<(Option<String>, Option<String>)> {
+    ExecutionContext::try_current_session(|session| (session.user_id.clone(), session.visitor_id.clone()))
+}
+
+/// Run `work` with the session in use, for a test of [`try_current_log_actor`].
+#[doc(hidden)]
+pub fn with_session_in_use<R>(work: impl FnOnce() -> R) -> R {
+    with_session(|_| work())
 }
 
 /// Who an HTTP log line is for. All three are absent when no context is entered or no session is bound. The username is
@@ -1623,7 +2817,7 @@ pub fn http_log_identity() -> HttpLogIdentity {
     .unwrap_or_default()
 }
 
-/// The user and visitor [`current_log_actor`] reads. The username stored with the user id is the same text.
+/// The user and visitor [`try_current_log_actor`] reads. The username stored with the user id is the same text.
 #[doc(hidden)]
 pub fn set_current_log_actor(user_id: &str, visitor_id: &str) {
     set_user(user_id, user_id);
@@ -1670,40 +2864,61 @@ pub fn set_time_zone(time_zone: Option<&str>) {
 
 #[cfg(test)]
 pub fn add_flash_message(message: &str) {
-    add_flash_message_typed(message, "info");
+    add_flash(&[(message.to_string(), "info".to_string())], &[], &[]);
 }
 
-/// A message the next page shows, with its type as Java's `MessageInfo`.
-pub fn add_flash_message_typed(message: &str, kind: &str) {
+/// What the next page shows: `messages`, each with its type as Java's `MessageInfo`, `errors`, kept apart from them, and
+/// the validation errors, each beside its field. As many as the session has room for ([`kept::Messages`]).
+pub fn add_flash(messages: &[(String, String)], errors: &[String], validation: &[BTreeMap<String, String>]) {
     with_session(|session| {
-        session.flash.push(message.to_string());
-        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
-        types.resize(session.flash.len() - 1, "info".to_string());
-        types.push(if kind.is_empty() { "info" } else { kind }.to_string());
-        let encoded = json_string_list(&session.flash);
-        put_json(session, MESSAGE_PUBLIC, encoded);
-        put_json(session, MESSAGE_TYPES, json_string_list(&types));
-    });
-}
-
-/// A validation error the next page shows beside its field.
-pub fn add_flash_validation_error(error: &BTreeMap<String, String>) {
-    with_session(|session| {
-        let mut list = match session.attributes.get(MESSAGE_VALIDATION) {
+        let mut fields = match session.attributes.get(MESSAGE_VALIDATION) {
             Some(Json::Array(items)) => items.clone(),
             _ => Vec::new(),
         };
-        list.push(json_string_map(error));
-        put_json(session, MESSAGE_VALIDATION, Json::Array(list));
-    });
-}
-
-/// An error message the next page shows, kept apart from the messages.
-pub fn add_flash_error(message: &str) {
-    with_session(|session| {
-        session.flash_errors.push(message.to_string());
-        let encoded = json_string_list(&session.flash_errors);
-        put_json(session, MESSAGE_ERROR, encoded);
+        let of_fields = fields
+            .iter()
+            .filter_map(Json::as_object)
+            .flat_map(serde_json::Map::values);
+        let mut room = kept::Messages::beside(
+            session
+                .flash
+                .iter()
+                .chain(&session.flash_errors)
+                .map(String::as_str)
+                .chain(of_fields.filter_map(Json::as_str)),
+        );
+        // the errors first: they say why nothing was done
+        for error in errors {
+            session.flash_errors.extend(room.take(error));
+        }
+        for error in validation {
+            let kept: Option<BTreeMap<String, String>> = error
+                .iter()
+                .map(|(name, text)| Some((name.clone(), room.take(text)?)))
+                .collect();
+            fields.extend(kept.as_ref().map(json_string_map));
+        }
+        let mut types = attributes_string_list(&session.attributes, MESSAGE_TYPES);
+        types.resize(session.flash.len(), "info".to_string());
+        for (message, kind) in messages {
+            if let Some(message) = room.take(message) {
+                session.flash.push(message);
+                types.push(if kind.is_empty() { "info" } else { kind }.to_string());
+            }
+        }
+        drop(room);
+        if !messages.is_empty() {
+            let encoded = json_string_list(&session.flash);
+            put_json(session, MESSAGE_PUBLIC, encoded);
+            put_json(session, MESSAGE_TYPES, json_string_list(&types));
+        }
+        if !errors.is_empty() {
+            let encoded = json_string_list(&session.flash_errors);
+            put_json(session, MESSAGE_ERROR, encoded);
+        }
+        if !validation.is_empty() {
+            put_json(session, MESSAGE_VALIDATION, Json::Array(fields));
+        }
     });
 }
 
@@ -1717,6 +2932,15 @@ pub struct SavedForPage {
     pub errors: Vec<String>,
     pub validation_errors: Vec<BTreeMap<String, String>>,
     pub error_parameters: BTreeMap<String, String>,
+}
+
+impl SavedForPage {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+            && self.errors.is_empty()
+            && self.validation_errors.is_empty()
+            && self.error_parameters.is_empty()
+    }
 }
 
 pub fn take_saved_for_page() -> SavedForPage {
@@ -1763,23 +2987,54 @@ pub fn take_saved_for_page() -> SavedForPage {
     })
 }
 
+#[cfg(test)]
 pub fn save_parameter(name: &str, value: &str) {
+    save_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// Parameters a response saves for the next request, those a session keeps ([`kept::parameters`]).
+pub fn save_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.saved.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.saved, parameters, room, "the parameters of a response");
+        if kept.is_empty() {
+            return;
+        }
+        session.saved.extend(kept);
         let encoded = json_string_map(&session.saved);
         put_json(session, SAVED, encoded);
     });
 }
 
+#[cfg(test)]
 pub fn set_error_parameter(name: &str, value: &str) {
+    set_error_parameters([(name.to_string(), Value::string(value))]);
+}
+
+/// The parameters of a failed submit, for the form to show again, those a session keeps ([`kept::parameters`]).
+pub fn set_error_parameters(parameters: impl IntoIterator<Item = (String, Value)>) {
     with_session(|session| {
-        session.errors.insert(name.to_string(), value.to_string());
+        let room = kept::Room::of(session.user_id.is_some());
+        let kept = kept::parameters(&session.errors, parameters, room, "the inputs of a failed form");
+        if kept.is_empty() {
+            return;
+        }
+        session.errors.extend(kept);
         let encoded = json_string_map(&session.errors);
         put_json(session, ERROR_PARAMETERS, encoded);
     });
 }
 
 pub fn push_screen_history(screen: &str) {
+    // one too long for a URL to come back to is kept without its query, or not at all
+    let screen = if screen.len() > kept::PAGE {
+        screen.split('?').next().unwrap_or("")
+    } else {
+        screen
+    };
+    if screen.len() > kept::PAGE {
+        return;
+    }
     with_session(|session| {
         // Newest first, without repeats, and no more than 40.
         session.screen_history.retain(|existing| existing != screen);
@@ -1816,11 +3071,25 @@ pub fn take_error_parameters() -> BTreeMap<String, String> {
 }
 
 /// `WebFacade.saveScreenLastInfo`: the path and parameters a `screen-last` response goes back to, such as the page a user
-/// asked for before signing in.
-pub fn save_screen_last(path: &str, parameters: &BTreeMap<String, String>) {
+/// asked for before signing in. They go back in a URL, so parameters past the length of one are left out, and a path past
+/// it is not kept.
+pub fn save_screen_last(path: &str, parameters: impl IntoIterator<Item = (String, Value)>) {
+    if !kept::page_fits(path, &BTreeMap::new()) {
+        tracing::info!("Not kept as the page to come back to, too long: {}", cut(path, 200));
+        return;
+    }
+    let room = kept::Room::of(false);
+    let mut kept = kept::parameters(&BTreeMap::new(), parameters, room, "the page to come back to");
+    if !kept::page_fits(path, &kept) {
+        tracing::info!(
+            "The page to come back to is kept without its parameters, too long: {}",
+            cut(path, 200)
+        );
+        kept.clear();
+    }
     with_session(|session| {
         put_json(session, LAST_PATH, Json::String(path.to_string()));
-        put_json(session, LAST_PARAMETERS, json_string_map(parameters));
+        put_json(session, LAST_PARAMETERS, json_string_map(&kept));
     });
 }
 
@@ -1850,40 +3119,47 @@ pub fn remove_screen_last_parameters(to_saved: bool) {
     });
 }
 
-/// A new login starts a new session view: the CSRF token and cached authorization data are dropped.
+/// A new login starts a new session view: the cached authorization data is dropped, and the CSRF token when the user is
+/// another (one who signs in again keeps the token of the pages that are open, [`renew_id`]).
+///
+/// What narrows a user stays with them (user/withhold.rs), so a service that works as another user, or as none, and then
+/// signs its caller in again does not widen the credential or the agent run it works for. A login again as the session's
+/// user keeps it, and so does a login as a user who was signed in here before, or for whom the scope
+/// ([`super::system`]) or the async work this context runs was made, whoever was signed in between. Any other login is
+/// whole, and so is one with a credential, which first drops what is kept of others ([`forget_narrowed_callers`]).
 pub fn set_user(user_id: &str, username: &str) {
     with_session(|session| {
-        // a login again as the same user keeps what the user turned off for agents (user/withhold.rs): dropping it there
-        // would widen an agent run that logs its user in again
-        let (withheld, floor, floor_scope, floor_added) = if session.user_id.as_deref() == Some(user_id) {
-            (
-                session.authz.withheld.take(),
-                session.authz.floor.take(),
-                session.authz.floor_scope.take(),
-                std::mem::take(&mut session.authz.floor_added),
-            )
+        let narrowing = if session.user_id.as_deref() == Some(user_id) {
+            session.authz.narrowing()
         } else {
-            (None, None, None, std::collections::BTreeSet::new())
+            ExecutionContext::with_current(|ctx| ctx.spec_login(user_id));
+            session.csrf_token = None;
+            session.narrowed_callers = session.narrowed_callers();
+            let mut callers = session.narrowed_callers.iter();
+            callers
+                .find(|(caller, _)| caller == user_id)
+                .map(|(_, narrowing)| narrowing.clone())
+                .unwrap_or_default()
         };
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
-        session.csrf_token = None;
-        session.authz = AuthzCache {
-            withheld,
-            floor,
-            floor_scope,
-            floor_added,
-            ..AuthzCache::default()
-        };
+        session.authz = AuthzCache::narrowed(narrowing);
         session.login_key_kind = None;
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
+}
+
+/// Drop what narrowed the users this context worked for before ([`Memory::narrowed_callers`]): a sign-in with a
+/// credential of its own (a password, a key, an identity provider) starts whole, narrowed by that credential alone.
+#[doc(hidden)]
+pub fn forget_narrowed_callers() {
+    with_session(|session| session.narrowed_callers.clear());
 }
 
 /// Note the kind of login key the user just signed in with ([`super::login::LoginKeyKind`]).
@@ -1928,9 +3204,15 @@ pub fn login_key_kind() -> Option<super::login::LoginKeyKind> {
     with_session(|session| session.login_key_kind)
 }
 
-/// Note that this context's user just signed in by an app password.
-pub(crate) fn set_app_password_login(app_password: bool) {
-    with_session(|session| session.app_password = app_password);
+/// Note that this context's user just signed in by the app password `app_password_id` (empty where it is not known), or works
+/// for a session that began with a narrow credential ([`super::login::internal_login_scoped`]).
+pub(crate) fn set_app_password_login(app_password_id: &str) {
+    with_session(|session| session.app_password = Some(app_password_id.to_string()));
+}
+
+/// The id of the app password this context's user signed in by, if they did, as [`login_key_id`] is of a login key.
+pub fn app_password_id() -> Option<String> {
+    with_session(|session| session.app_password.clone()).filter(|id| !id.is_empty())
 }
 
 /// Note the scope of the narrow credential this context's user just signed in with ([`narrow_scope`]).
@@ -1957,7 +3239,7 @@ pub fn narrow_scope() -> Option<String> {
 /// signed-in session are not narrow ([`super::signin_core::SCOPE_EXCEPTIONS`]).
 pub fn narrow_credential() -> bool {
     with_session(|session| {
-        session.app_password
+        session.app_password.is_some()
             || matches!(
                 session.login_key_kind,
                 Some(super::login::LoginKeyKind::Token | super::login::LoginKeyKind::Scoped)
@@ -1969,25 +3251,36 @@ pub(crate) fn set_anonymous(anonymous: bool) {
     with_session(|session| session.anonymous = anonymous);
 }
 
-pub(crate) fn set_visit(visit_id: &str, visitor_id: &str) {
+/// The session's visit, or its key where none is kept ([`session_key`]), and its visitor.
+pub(crate) fn set_visit<'a>(visit_id: &str, visitor_id: impl Into<Option<&'a str>>) {
+    let visitor_id = visitor_id.into();
     with_session(|session| {
         session.visit_id = Some(visit_id.to_string());
-        session.visitor_id = Some(visitor_id.to_string());
+        session.visitor_id = visitor_id.map(str::to_string);
         mark_column(session, Column::VisitId);
         mark_column(session, Column::VisitorId);
     });
 }
 
 /// Clears the user and the anonymous flag. Visit ids and screen state stay. The CSRF token and
-/// cached authorization data go, so a later login cannot reuse them.
+/// cached authorization data go, so a later login cannot reuse them. What narrowed the user is kept for an internal login
+/// of them ([`set_user`]).
 pub fn clear_login() {
+    ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
     with_session(|session| {
         // under a device's request the web session's own user signs out; the request stays a device's, with no user
         if let Some(hold) = session.device.as_mut() {
             hold.user_id = None;
             hold.username = None;
             hold.anonymous = false;
+        } else {
+            for name in [SIGNED_IN, SIGNED_IN_BY] {
+                if session.attributes.remove(name).is_some() && session.bound_id.is_some() {
+                    session.dirty_json.insert(name.to_string());
+                }
+            }
         }
+        session.narrowed_callers = session.narrowed_callers();
         session.user_id = None;
         session.username = None;
         session.anonymous = false;
@@ -1997,7 +3290,7 @@ pub fn clear_login() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         mark_column(session, Column::UserId);
     });
@@ -2024,6 +3317,7 @@ pub(crate) fn enter_device(user_id: &str, username: &str, scope: Arc<super::devi
             },
         };
         session.device = Some(hold);
+        ExecutionContext::with_current(ExecutionContext::end_spec_fixture);
         session.user_id = Some(user_id.to_string());
         session.username = Some(username.to_string());
         session.anonymous = false;
@@ -2101,7 +3395,7 @@ pub(crate) fn release_scoped_hold() {
             session.login_key_kind = None;
             session.login_key_id = None;
             session.scoped_key = None;
-            session.app_password = false;
+            session.app_password = None;
             session.narrow_scope = None;
             if let Some(kept) = hold.kept {
                 session.csrf_token = kept.csrf_token;
@@ -2141,19 +3435,23 @@ pub struct Identity {
     time_zone: Option<String>,
     csrf_token: Option<String>,
     authz: AuthzCache,
+    narrowed_callers: Vec<(String, Narrowing)>,
     pre_authc: Option<Json>,
+    pre_authc_username: Option<Json>,
     factor_required: Option<Json>,
-    /// The recent sign-in stamps (`login.rs`), so a local login does not take or drop the session user's.
-    last_auth: Option<Json>,
-    last_strong_auth: Option<Json>,
-    reauth_password: Option<Json>,
+    /// The key that began the session's login (`login.rs`), which a local login by another key leaves as it was.
+    key_login: Option<Json>,
+    signed_in: Option<Json>,
+    signed_in_by: Option<Json>,
+    /// The recent sign-in stamps (`login.rs` `SIGN_IN_STAMPS`), so a local login does not take or drop the session user's.
+    stamps: [Option<Json>; super::login::SIGN_IN_STAMPS.len()],
     login_key_kind: Option<super::login::LoginKeyKind>,
     login_key_id: Option<String>,
     device_key: Option<String>,
     scoped_key: Option<String>,
     /// How the session's user signed in, as a local login round trip must not change it: an app password, and a narrow
     /// credential's scope ([`narrow_scope`]), whose sealed permissions the request keeps.
-    app_password: bool,
+    app_password: Option<String>,
     narrow_scope: Option<String>,
 }
 
@@ -2166,16 +3464,19 @@ pub fn identity() -> Identity {
         time_zone: session.time_zone.clone(),
         csrf_token: session.csrf_token.clone(),
         authz: session.authz.clone(),
-        pre_authc: session.attributes.get(super::login::PRE_AUTHC_USERNAME).cloned(),
-        factor_required: session.attributes.get(super::login::AUTHC_FACTOR_REQUIRED).cloned(),
-        last_auth: session.attributes.get(super::login::LAST_AUTH).cloned(),
-        last_strong_auth: session.attributes.get(super::login::LAST_STRONG_AUTH).cloned(),
-        reauth_password: session.attributes.get(super::login::REAUTH_PASSWORD).cloned(),
+        narrowed_callers: session.narrowed_callers.clone(),
+        pre_authc: session.attributes.get(super::pre_authc::PRE_AUTHC).cloned(),
+        pre_authc_username: session.attributes.get(super::pre_authc::PRE_AUTHC_USERNAME).cloned(),
+        factor_required: session.attributes.get(super::pre_authc::AUTHC_FACTOR_REQUIRED).cloned(),
+        key_login: session.attributes.get(super::login::KEY_LOGIN).cloned(),
+        signed_in: session.attributes.get(SIGNED_IN).cloned(),
+        signed_in_by: session.attributes.get(SIGNED_IN_BY).cloned(),
+        stamps: super::login::SIGN_IN_STAMPS.map(|name| session.attributes.get(name).cloned()),
         login_key_kind: session.login_key_kind,
         login_key_id: session.login_key_id.clone(),
         device_key: session.device_key.clone(),
         scoped_key: session.scoped_key.clone(),
-        app_password: session.app_password,
+        app_password: session.app_password.clone(),
         narrow_scope: session.narrow_scope.clone(),
     })
 }
@@ -2190,22 +3491,27 @@ pub fn restore_identity(identity: &Identity) {
         session.time_zone.clone_from(&identity.time_zone);
         session.csrf_token.clone_from(&identity.csrf_token);
         session.authz = identity.authz.clone();
+        session.narrowed_callers.clone_from(&identity.narrowed_callers);
         session.login_key_kind = identity.login_key_kind;
         session.login_key_id.clone_from(&identity.login_key_id);
         session.device_key.clone_from(&identity.device_key);
         session.scoped_key.clone_from(&identity.scoped_key);
-        session.app_password = identity.app_password;
+        session.app_password.clone_from(&identity.app_password);
         session.narrow_scope.clone_from(&identity.narrow_scope);
         mark_column(session, Column::UserId);
         mark_column(session, Column::Locale);
         mark_column(session, Column::TimeZone);
         for (key, value) in [
-            (super::login::PRE_AUTHC_USERNAME, &identity.pre_authc),
-            (super::login::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
-            (super::login::LAST_AUTH, &identity.last_auth),
-            (super::login::LAST_STRONG_AUTH, &identity.last_strong_auth),
-            (super::login::REAUTH_PASSWORD, &identity.reauth_password),
-        ] {
+            (super::pre_authc::PRE_AUTHC, &identity.pre_authc),
+            (super::pre_authc::PRE_AUTHC_USERNAME, &identity.pre_authc_username),
+            (super::pre_authc::AUTHC_FACTOR_REQUIRED, &identity.factor_required),
+            (super::login::KEY_LOGIN, &identity.key_login),
+            (SIGNED_IN, &identity.signed_in),
+            (SIGNED_IN_BY, &identity.signed_in_by),
+        ]
+        .into_iter()
+        .chain(super::login::SIGN_IN_STAMPS.into_iter().zip(&identity.stamps))
+        {
             match value {
                 Some(value) => put_json(session, key, value.clone()),
                 None => {
@@ -2260,14 +3566,42 @@ fn presented_id(session_cookie: Option<&str>) -> Result<Option<String>, Error> {
     }
 }
 
-fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Result<(String, bool), Error> {
+/// The session of a request that came with the id `presented`. For the web request `asked` an id that was replaced is told
+/// from one that is unknown or ended ([`Renewed`]); with none a new session is made for either.
+fn resolve_id(
+    factory: &ExecutionContextFactory,
+    presented: Option<&str>,
+    asked: Option<Asked<'_>>,
+) -> Result<Resolved, Error> {
+    let mut replaced = None;
     if let Some(id) = presented {
         if adopt_presented(factory, id, pooled(factory))? {
-            return Ok((id.to_string(), false));
+            return Ok(Resolved::Own(id.to_string()));
+        }
+        let late = asked.and_then(|asked| lock_sessions(factory).late(id, asked));
+        if let Some(late) = late {
+            match late {
+                Late::Follows(to) if adopt_presented(factory, &to, pooled(factory))? => {
+                    return Ok(Resolved::Followed(to));
+                }
+                // a session that ended since, by a sign-out elsewhere, is nothing to come back to
+                Late::Again(to) if adopt_presented(factory, &to, pooled(factory))? => return Ok(Resolved::Again),
+                _ => replaced = Some(id.to_string()),
+            }
         }
     }
     let id = random_hex(SESSION_ID_BYTES)?;
     let token = random_hex(SESSION_TOKEN_BYTES)?;
+    let ended_by = presented.and_then(|id| {
+        lock_sessions(factory)
+            .limited
+            .get(&id_hash(id))
+            .map(|(limit, _)| *limit)
+    });
+    let attributes: BTreeMap<String, Json> = ended_by
+        .map(|limit| (ENDED_BY.to_string(), Json::from(limit)))
+        .into_iter()
+        .collect();
     let live = LiveSession {
         columns: Columns {
             session_token: Some(token),
@@ -2275,10 +3609,11 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
         },
         username: None,
         anonymous: false,
-        attributes: BTreeMap::new(),
         dirty_columns: all_columns(),
-        dirty_json: BTreeSet::new(),
+        dirty_json: attributes.keys().cloned().collect(),
+        attributes,
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),
@@ -2287,22 +3622,37 @@ fn resolve_id(factory: &ExecutionContextFactory, presented: Option<&str>) -> Res
         revision: next_revision(),
         client_ip: None,
     };
-    lock_sessions(factory).sessions.insert(id.clone(), live);
-    Ok((id, true))
+    lock_sessions(factory).put(id.clone(), live);
+    Ok(Resolved::Made { id, replaced })
 }
 
 fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) -> Result<bool, Error> {
     let timeout = session_timeout_millis(factory);
+    let absolute = absolute_millis(factory);
     let now = now_millis();
     let mut expired = false;
     let mut stale = false;
+    let mut over = None;
+    let mut limited = None;
     let retired = {
         let mut table = lock_sessions(factory);
         match table.sessions.get(id) {
             Some(live) if live.retired => true,
-            Some(live) if is_idle(live.last_access, now, timeout) => {
+            Some(live) if moving(&live.attributes).is_some_and(|(_, until)| until <= now) => {
+                over = moving(&live.attributes);
+                false
+            }
+            Some(live)
+                if is_idle(live.last_access, now, timeout)
+                    || is_spent(&live.columns, &live.attributes, now, absolute) =>
+            {
                 expired = true;
+                let spent = is_spent(&live.columns, &live.attributes, now, absolute);
+                limited = spent.then(|| live.columns.clone());
                 table.sessions.remove(id);
+                if spent {
+                    table.note_limited(id, BY_HOURS);
+                }
                 false
             }
             // on a member of a pool, a copy that sat unused may be behind what another member wrote (pooled)
@@ -2315,6 +3665,10 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
         }
     };
     if retired {
+        return Ok(false);
+    }
+    if let Some((to, until)) = over {
+        end_replaced(factory, &[id.to_string()], &to, moving_ending(until));
         return Ok(false);
     }
     let Some(facade) = factory.entity() else {
@@ -2333,14 +3687,24 @@ fn adopt_presented(factory: &ExecutionContextFactory, id: &str, pooled: bool) ->
     if expired {
         let _claim = FlushClaim::wait(factory, id);
         delete_session_row(&facade, id)?;
+        end_pushes_of(factory, &facade, limited.as_slice());
         return Ok(false);
     }
     let Some(row) = read_row(&facade, id)? else {
         return Ok(false);
     };
     let stamp = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
-    if stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) {
+    let spent = row_spent(&row, now, absolute)?;
+    if spent || stamp.is_some_and(|stamp| is_idle(stamp, now, timeout)) {
         delete_session_row(&facade, id)?;
+        if spent {
+            lock_sessions(factory).note_limited(id, BY_HOURS);
+            end_pushes_of(factory, &facade, &[base_from_row(&row)?.columns]);
+        }
+        return Ok(false);
+    }
+    if let Some((to, until)) = moving(&attributes_from_row(&row)?).filter(|(_, until)| *until <= now) {
+        end_replaced(factory, &[id.to_string()], &to, moving_ending(until));
         return Ok(false);
     }
     install_from_row(factory, id)?;
@@ -2360,8 +3724,269 @@ fn is_idle(last_access: i64, now: i64, timeout: Option<i64>) -> bool {
     timeout.is_some_and(|timeout| now.saturating_sub(last_access) > timeout)
 }
 
+/// When the session's user signed in, epoch millis: set by a sign-in ([`note_signed_in`]) and by nothing else, so a new
+/// session id, a re-authentication and a renewed device key leave it. A PASS site sets it for the visitor of a delegation,
+/// who is no user of its own (mr-pass `service/pass/Account.js`).
+const SIGNED_IN: &str = "moquiSignedInAt";
+
+/// The `webroot` webapp's `session-config` `absolute-hours` (a fraction is allowed): how long after its sign-in a session
+/// ends however much it is used. None, the default, when it is empty, 0 or no number.
+pub(crate) fn absolute_millis(factory: &ExecutionContextFactory) -> Option<i64> {
+    let hours = factory
+        .webapp_child_setting("webroot", "session-config", "absolute-hours")
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|hours| hours.is_finite() && *hours > 0.0)?;
+    #[allow(clippy::cast_possible_truncation)] // Hours past i64 milliseconds are no limit in use.
+    let millis = (hours * 3_600_000.0).round() as i64;
+    Some(millis)
+}
+
+/// Whether a session with a sign-in is past the absolute limit `absolute`. One that has a user and does not say since when
+/// is: no sign-in leaves it so.
+fn is_spent(columns: &Columns, attributes: &BTreeMap<String, Json>, now: i64, absolute: Option<i64>) -> bool {
+    let Some(absolute) = absolute else {
+        return false;
+    };
+    match attribute_text(attributes.get(SIGNED_IN)).and_then(|at| at.parse::<i64>().ok()) {
+        Some(at) => now.saturating_sub(at) > absolute,
+        None => columns.user_id.as_deref().is_some_and(|user_id| !user_id.is_empty()),
+    }
+}
+
+/// [`is_spent`] of a session's row.
+fn row_spent(row: &DbRow, now: i64, absolute: Option<i64>) -> Result<bool, Error> {
+    if absolute.is_none() {
+        return Ok(false);
+    }
+    let base = base_from_row(row)?;
+    Ok(is_spent(&base.columns, &base.attributes, now, absolute))
+}
+
+/// Note when the session's user signed in, for the absolute limit ([`absolute_millis`]): `at` for a login key, which knows
+/// ([`super::login`]), else now. A user the session holds already (`same_user`: a re-authentication, the login form once
+/// more) and one the signed-in user becomes with no credential (`borrowed`: Login as) keep the time that is there. Not
+/// under a scoped key's request, whose login is not the session's.
+pub(crate) fn note_signed_in(same_user: bool, borrowed: bool) {
+    if identity_held() || ((same_user || borrowed) && signed_in_at().is_some()) {
+        return;
+    }
+    set_signed_in_at(now_millis());
+}
+
+/// Note whose sign-in this web session goes on from as `before` becomes `user_id` in it ([`SIGNED_IN_BY`]). `borrowed`: with
+/// no credential of `user_id`. Going back to the one who signed in, and a sign-in of one's own, end it. Not under a
+/// scoped key's request, whose login is not the session's, and not in the work of no web session.
+pub(crate) fn note_signed_in_by(before: Option<&str>, user_id: &str, borrowed: bool) {
+    if identity_held() || (borrowed && before == Some(user_id)) {
+        return;
+    }
+    with_session(|session| {
+        if session.bound_id.is_none() {
+            return;
+        }
+        let by = attribute_text(session.attributes.get(SIGNED_IN_BY)).or_else(|| before.map(str::to_string));
+        match by.filter(|by| borrowed && by != user_id) {
+            Some(by) => put_json(session, SIGNED_IN_BY, Json::String(by)),
+            None => {
+                if session.attributes.remove(SIGNED_IN_BY).is_some() {
+                    session.dirty_json.insert(SIGNED_IN_BY.to_string());
+                }
+            }
+        }
+    });
+}
+
+pub(crate) fn set_signed_in_at(at: i64) {
+    set_session_attribute(SIGNED_IN, Some(&at.to_string()));
+}
+
+/// When this session's user signed in, epoch millis ([`SIGNED_IN`]).
+pub(crate) fn signed_in_at() -> Option<i64> {
+    session_attribute(SIGNED_IN).and_then(|at| at.parse().ok())
+}
+
+/// The `webroot` webapp's `session-config` `max-per-user`: the most web sessions one account may have. None, the default,
+/// when it is empty or 0.
+fn max_per_user(factory: &ExecutionContextFactory) -> Option<usize> {
+    factory
+        .webapp_child_setting("webroot", "session-config", "max-per-user")
+        .trim()
+        .parse::<usize>()
+        .ok()
+        .filter(|max| *max > 0)
+}
+
+/// The attribute of a browser's session: the user who signed in to it on a page of this server. It is set in one place, at
+/// the end of that request ([`end_over_max_per_user`]), so [`max_per_user`] counts what a sign-in made, and a session made
+/// in any other way (for a program, an installed app, the server of a PASS site) is none without being listed.
+pub(crate) const BROWSER_OF: &str = "moquiBrowserOf";
+
+/// Whether the session with these attributes is a browser's of `user_id` ([`BROWSER_OF`]).
+fn is_browser_of(attributes: &BTreeMap<String, Json>, user_id: &str) -> bool {
+    attribute_text(attributes.get(BROWSER_OF)).as_deref() == Some(user_id)
+}
+
+/// Whether a session's user came by a key, an app password or a request header ([`super::login::KEY_LOGIN`],
+/// [`super::login::HEADER_LOGIN`]).
+fn by_program(attributes: &BTreeMap<String, Json>) -> bool {
+    [super::login::KEY_LOGIN, super::login::HEADER_LOGIN]
+        .iter()
+        .any(|mark| attributes.contains_key(*mark))
+}
+
+/// Whether this web request is one of a page, a screen or its transition: not a script servlet's and not the service REST
+/// API's, whose callers are programs.
+pub(crate) fn note_page(page: bool) {
+    REQUEST_SESSION.with(|slot| {
+        if let Some(request) = slot.borrow_mut().as_mut() {
+            request.page = page;
+        }
+    });
+}
+
+/// A person signed in in this web request (a password, a second factor's code, an identity provider, the end of a forced
+/// password change). On a page ([`note_page`]) that makes a browser session of theirs, which [`end_over_max_per_user`] sees
+/// to at its end. Nothing outside a web request: a DAV, git or SSH client's password makes none.
+pub(crate) fn note_person_signed_in() {
+    note_browser_sign_in(true);
+}
+
+/// The sign-in of this web request is no browser's after all: an installed app's, which goes on by the key it asked for.
+pub(crate) fn note_app_signed_in() {
+    note_browser_sign_in(false);
+}
+
+fn note_browser_sign_in(signed_in: bool) {
+    REQUEST_SESSION.with(|slot| {
+        if let Some(request) = slot.borrow_mut().as_mut() {
+            request.signed_in = signed_in && request.page;
+        }
+    });
+}
+
+/// At the end of a web request in which a person signed in to a browser session its answer keeps: mark it as theirs
+/// ([`BROWSER_OF`]), and keep them within [`max_per_user`]: their other browser sessions used longest ago end, as the user
+/// would end them in the list of their sessions, until this one makes the limit. Any other request changes nothing: Login
+/// as, which signs an administrator in as somebody, ends none of that user's. Sessions another server holds and has not
+/// written yet are not seen; the next sign-in finds them. A failure is logged and the sign-in stands.
+pub(crate) fn end_over_max_per_user() {
+    if !REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.signed_in)) {
+        return;
+    }
+    let (factory, user_id) = with_session(|session| (session.factory.clone(), session.user_id.clone()));
+    let (Some(factory), Some(user_id)) = (factory, user_id.filter(|id| !id.is_empty())) else {
+        return;
+    };
+    set_session_attribute(BROWSER_OF, Some(&user_id));
+    let user_id = user_id.as_str();
+    let Some(max) = max_per_user(&factory) else {
+        return;
+    };
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    let _authz = without_authz();
+    if let Err(err) = end_oldest_over(&factory, &facade, user_id, max) {
+        tracing::error!(user_id = %user_id, error = %err, "the sessions of an account over session-config max-per-user were not ended");
+    }
+}
+
+fn end_oldest_over(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &EntityFacade,
+    user_id: &str,
+    max: usize,
+) -> Result<(), Error> {
+    // this session, and an id one of them had until its new id is used ([`renew_id`]), are no other session; that id ends
+    // with its session
+    let mut same = BTreeSet::new();
+    let mut before: BTreeMap<String, String> = BTreeMap::new();
+    let moved_from = |attributes: &BTreeMap<String, Json>| attribute_text(attributes.get(MOVED_FROM));
+    with_session(|session| {
+        same.extend(session.bound_id.clone());
+        same.extend(moved_from(&session.attributes));
+    });
+    let mut others: BTreeMap<String, i64> = BTreeMap::new();
+    let mut visits: BTreeMap<String, String> = BTreeMap::new();
+    let current_visit = session_key();
+    for row in facade
+        .find(HTTP_SESSION)
+        .map_err(Error::from)?
+        .eq("userId", Value::string(user_id))
+        .list()
+        .map_err(Error::from)?
+        .iter()
+    {
+        let attributes = row
+            .get("attributes")
+            .and_then(Value::as_str)
+            .and_then(|text| parse_attributes(text).ok())
+            .unwrap_or_default();
+        if !is_browser_of(&attributes, user_id) {
+            continue;
+        }
+        same.extend(moved_from(&attributes));
+        if let Some(id) = row.get("sessionId").and_then(Value::as_str) {
+            before.extend(moved_from(&attributes).map(|old| (id.to_string(), old)));
+            let used = row.get("lastUpdatedStamp").and_then(super::login::value_millis);
+            others.insert(id.to_string(), used.unwrap_or(0));
+            visits.extend(
+                row.get("visitId")
+                    .and_then(Value::as_str)
+                    .map(|visit| (id.to_string(), visit.to_string())),
+            );
+        }
+    }
+    for (id, live) in &lock_sessions(factory).sessions {
+        if live.retired || !is_browser_of(&live.attributes, user_id) {
+            others.remove(id);
+        } else if live.columns.user_id.as_deref() == Some(user_id) {
+            others.insert(id.clone(), live.last_access);
+            visits.extend(live.columns.visit_id.clone().map(|visit| (id.clone(), visit)));
+            same.extend(moved_from(&live.attributes));
+            before.extend(moved_from(&live.attributes).map(|old| (id.clone(), old)));
+        }
+    }
+    others.retain(|id, _| !same.contains(id));
+    // this session is one of them
+    let excess = (others.len() + 1).saturating_sub(max);
+    let mut oldest: Vec<(i64, String)> = others.into_iter().map(|(id, used)| (used, id)).collect();
+    oldest.sort_unstable();
+    let mut ended = Vec::new();
+    for (_, id) in oldest.into_iter().take(excess) {
+        for id in before.remove(&id).into_iter().chain([id]) {
+            let _claim = FlushClaim::wait(factory, &id);
+            delete_session_row(facade, &id)?;
+            retire_old(factory, &id);
+            lock_sessions(factory).note_limited(&id, BY_COUNT);
+            ended.push(id);
+        }
+    }
+    if !ended.is_empty() {
+        tracing::info!(user_id = %user_id, ended = ended.len(), "sessions ended: the account has more than session-config max-per-user");
+        let columns: Vec<Columns> = ended
+            .iter()
+            .filter_map(|id| visits.remove(id))
+            .filter(|visit| current_visit.as_ref() != Some(visit))
+            .map(|visit| Columns {
+                user_id: Some(user_id.to_string()),
+                visit_id: Some(visit),
+                ..Columns::default()
+            })
+            .collect();
+        end_pushes_of(factory, facade, &columns);
+        publish_session(facade, serde_json::json!({ "sessionIds": ended, "endedBy": BY_COUNT }));
+    }
+    Ok(())
+}
+
 /// Record a request on a bound session. `lastUpdatedStamp` is rewritten at most every quarter timeout.
 fn touch_session(factory: &ExecutionContextFactory, id: &str) {
+    if crate::watch::check::checking() {
+        return;
+    }
     let timeout = session_timeout_millis(factory);
     let now = now_millis();
     let mut table = lock_sessions(factory);
@@ -2386,38 +4011,51 @@ pub fn note_use(factory: &ExecutionContextFactory, id: &str) {
     touch_session(factory, id);
 }
 
-/// Keep the table within `session-config` `max`: drop the sessions used longest ago, down to nine
+/// Keep the table within `session-config` `max`, in number and in the bytes that many stand for ([`SESSION_BYTES`],
+/// counted when a tenth of them was added since the last count): drop the sessions used longest ago, down to nine
 /// tenths of the cap. A dropped session reloads from its row, so a dirty one is written first and
 /// dropped on the next pass. A failed write leaves the table over the cap until a later request.
 fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
-    for _ in 0..2 {
+    for pass in 0..2 {
         let dirty = {
             let mut table = lock_sessions(factory);
             let Some(max) = table.max_live else {
                 return;
             };
-            if table.sessions.len() <= max {
+            let max_bytes = max.saturating_mul(SESSION_BYTES);
+            if pass == 0 && table.sessions.len() <= max && table.grown <= max_bytes / 10 {
                 return;
             }
-            let excess = table.sessions.len() - (max - max / 10);
-            let mut oldest: Vec<(i64, String)> = table
+            table.grown = 0;
+            let mut oldest: Vec<(i64, String, usize)> = table
                 .sessions
                 .iter()
-                .filter(|(id, _)| id.as_str() != keep)
-                .map(|(id, live)| (live.last_access, id.clone()))
+                .map(|(id, live)| (live.last_access, id.clone(), held(live)))
                 .collect();
+            let mut excess = match table.sessions.len() {
+                count if count > max || pass > 0 => count.saturating_sub(max - max / 10),
+                _ => 0,
+            };
+            let all: usize = oldest.iter().map(|(_, _, bytes)| bytes).sum();
+            let mut excess_bytes = all.saturating_sub(max_bytes - max_bytes / 10);
+            if excess_bytes > 0 {
+                tracing::info!("The sessions in memory hold {all} bytes, past what session-config max stands for");
+            }
             oldest.sort_unstable();
             let mut dirty = Vec::new();
-            let mut removed = 0;
-            for (_, id) in oldest {
-                if removed + dirty.len() >= excess {
+            for (_, id, bytes) in oldest {
+                if excess == 0 && excess_bytes == 0 {
                     break;
                 }
+                if id == keep {
+                    continue;
+                }
+                excess = excess.saturating_sub(1);
+                excess_bytes = excess_bytes.saturating_sub(bytes);
                 if table.sessions.get(&id).is_some_and(needs_flush) {
                     dirty.push(id);
                 } else {
                     table.sessions.remove(&id);
-                    removed += 1;
                 }
             }
             dirty
@@ -2434,35 +4072,66 @@ fn evict_over_cap(factory: &ExecutionContextFactory, keep: &str) {
     }
 }
 
-/// Drop idle sessions from memory and, at most once a minute, delete idle `HttpSession` rows.
+/// Drop idle sessions and those past the absolute limit from memory and, at most once a minute, delete idle `HttpSession`
+/// rows. The row of a session past the absolute limit goes with the copy a server holds, else when it is presented
+/// ([`adopt_presented`]) or idle.
 fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
-    let Some(timeout) = session_timeout_millis(factory) else {
-        return Ok(());
-    };
-    let now = now_millis();
-    let listening = factory.webapp_scripts().has_listeners();
-    let purge = {
-        let mut table = lock_sessions(factory);
-        let mut expired = Vec::new();
-        table.sessions.retain(|id, live| {
-            let idle = is_idle(live.last_access, now, Some(timeout));
-            if idle && listening {
-                expired.push(id.clone());
-            }
-            !idle
-        });
-        table.expired.extend(expired);
-        if now.saturating_sub(table.last_purge) > 60_000 {
-            table.last_purge = now;
-            true
-        } else {
-            false
-        }
-    };
-    if !purge {
+    end_moving(factory);
+    forget_renewed(factory);
+    let timeout = session_timeout_millis(factory);
+    let absolute = absolute_millis(factory);
+    if timeout.is_none() && absolute.is_none() {
         return Ok(());
     }
+    let now = now_millis();
+    let listening = factory.webapp_scripts().has_listeners();
+    let (purge, spent, limited, expired) = {
+        let mut table = lock_sessions(factory);
+        let mut expired = Vec::new();
+        let mut spent = Vec::new();
+        let mut limited = Vec::new();
+        table.sessions.retain(|id, live| {
+            let past = !live.retired && is_spent(&live.columns, &live.attributes, now, absolute);
+            let ends = past || is_idle(live.last_access, now, timeout);
+            if past {
+                spent.push(id.clone());
+                limited.push(live.columns.clone());
+            }
+            if ends {
+                expired.push(id.clone());
+            }
+            !ends
+        });
+        for id in &spent {
+            table.note_limited(id, BY_HOURS);
+        }
+        table.limited.retain(|_, (_, at)| now - *at < ENDED_BY_MILLIS);
+        if listening {
+            table.expired.extend(expired.iter().cloned());
+        }
+        let purge = now.saturating_sub(table.last_purge) > 60_000;
+        if purge {
+            table.last_purge = now;
+        }
+        (purge, spent, limited, expired)
+    };
+    for id in &expired {
+        crate::watch::session_ended(factory, id, None);
+    }
     let Some(facade) = factory.entity() else {
+        return Ok(());
+    };
+    for id in &spent {
+        let _claim = FlushClaim::wait(factory, id);
+        if let Err(err) = delete_session_row(&facade, id) {
+            tracing::error!("the row of a session past the absolute limit was not deleted: {err}");
+        }
+    }
+    if !spent.is_empty() {
+        end_pushes_of(factory, &facade, &limited);
+        publish_session(&facade, serde_json::json!({ "sessionIds": spent, "endedBy": BY_HOURS }));
+    }
+    let Some(timeout) = timeout.filter(|_| purge) else {
         return Ok(());
     };
     let cutoff = super::login::stamp_value(now.saturating_sub(timeout));
@@ -2477,6 +4146,40 @@ fn expire_idle(factory: &ExecutionContextFactory) -> Result<(), Error> {
         Ok(())
     })?;
     cache::on_write(&facade, HTTP_SESSION, "delete", &BTreeMap::new()).map_err(Error::from)
+}
+
+/// `millis` pass for the ids that were replaced and those about to be, as if they had been renewed that much earlier.
+#[cfg(test)]
+pub(crate) fn pass_time_for_renewed(factory: &ExecutionContextFactory, millis: i64) {
+    let mut table = lock_sessions(factory);
+    for known in table.renewed.values_mut() {
+        known.ended_at = known.ended_at.map(|at| at - millis);
+        known.noted -= millis;
+    }
+    for live in table.sessions.values_mut() {
+        if let Some((to, until)) = moving(&live.attributes) {
+            set_moving(live, &to, until - millis);
+        }
+    }
+}
+
+/// Forget the ids that were replaced, once their session is not here any more ([`RENEWED_MILLIS`]): a session read from its
+/// row says which it had.
+fn forget_renewed(factory: &ExecutionContextFactory) {
+    let past = now_millis() - RENEWED_MILLIS;
+    let mut table = lock_sessions(factory);
+    if table.renewed.values().all(|known| known.noted > past) {
+        return;
+    }
+    let held: BTreeSet<String> = table
+        .sessions
+        .values()
+        .filter(|live| !live.retired)
+        .flat_map(|live| renewed_ids(&live.attributes))
+        .collect();
+    table
+        .renewed
+        .retain(|hash, known| known.noted > past || held.contains(hash));
 }
 
 /// The sessions that expired in memory since the last call, for the listeners' `sessionDestroyed`. A session that
@@ -2505,6 +4208,7 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
         dirty_columns: BTreeSet::new(),
         dirty_json: BTreeSet::new(),
         snapshot: Some(snapshot_from_base(&base)),
+        had_row: false,
         invalidated: false,
         retired: false,
         // The request adopting it is an access, and eviction must not take it before the bind ends.
@@ -2518,7 +4222,8 @@ fn install_from_row(factory: &ExecutionContextFactory, id: &str) -> Result<(), E
     if table.sessions.get(id).is_some_and(|existing| !existing.retired) {
         return Ok(());
     }
-    table.sessions.insert(id.to_string(), live);
+    table.put(id.to_string(), live);
+    table.note_renewed_before(id);
     Ok(())
 }
 
@@ -2543,10 +4248,11 @@ fn install_thread(factory: &Arc<ExecutionContextFactory>, id: &str) -> Result<()
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         project_known(session);
         session.bound_id = Some(id.to_string());
+        session.had_row = live.snapshot.is_some();
         session.factory = Some(Arc::clone(factory));
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -2576,6 +4282,8 @@ fn refresh_from_account() -> Result<(), Error> {
         .one()
         .map_err(Error::from)?
     else {
+        // an account that is not there is closed, as `login::user_account_closed` has it
+        clear_login();
         return Ok(());
     };
     let logged_out = account
@@ -2585,6 +4293,20 @@ fn refresh_from_account() -> Result<(), Error> {
     // a logout elsewhere, or an account disabled for good or past its end date (impl-admin F4, F6): the login ends here
     if logged_out || super::login::account_closed(&account, now_millis()) {
         clear_login();
+        return Ok(());
+    }
+    // the address a sign-in is held to holds for the session it began (ASVS 8.2.4); the user's groups are the ones this
+    // request's authorization reads and keeps
+    let groups = || Ok(super::authz::current_user_groups()?.iter().cloned().collect());
+    if !super::login::session_address_allowed(&facade, &account, &binding_address(), groups)? {
+        clear_login();
+        set_session_attribute(super::login::KEY_LOGIN, None);
+        return Ok(());
+    }
+    // a login a key began ends with that key
+    if !super::login::key_login_stands(&user_id)? {
+        clear_login();
+        set_session_attribute(super::login::KEY_LOGIN, None);
         return Ok(());
     }
     let text = |name: &str| {
@@ -2605,20 +4327,66 @@ fn refresh_from_account() -> Result<(), Error> {
     Ok(())
 }
 
+/// The client's address of the work a session is bound for: the web request's, which its [`VisitRequest`] has before the
+/// request is installed, else what the work gave ([`super::login::client_ip`]). Empty for the server's own.
+fn binding_address() -> String {
+    VISIT_REQUEST
+        .with(|slot| slot.borrow().as_ref().map(|request| request.client_ip.clone()))
+        .filter(|address| !address.is_empty())
+        .unwrap_or_else(super::login::client_ip)
+}
+
+/// The client of the work a session is bound for, as a [`VISIT`] names it: its address and its user agent, empty where
+/// there is none. For what is kept of a request whose visit may be taken back with it (a failed login's history row).
+pub(super) fn request_client() -> [(&'static str, String); 2] {
+    let agent = VISIT_REQUEST.with(|slot| slot.borrow().as_ref().map(|request| cut(&request.user_agent, 255)));
+    [
+        ("clientIpAddress", binding_address()),
+        ("clientUserAgent", agent.unwrap_or_default()),
+    ]
+}
+
+/// Whether the server stores what `server-stats@visit-enabled` or `@visitor-enabled` (`name`) turns off, as Java's
+/// `UserFacadeImpl.initFromHttpRequest` reads them.
+fn stats_enabled(factory: &ExecutionContextFactory, name: &str) -> bool {
+    factory.conf_setting("server-stats", name) != "false"
+}
+
+/// Give the session its visitor and its visit, each unless the conf keeps none; with no visit it has a key of its own
+/// ([`SESSION_KEY`]).
 fn ensure_visit(factory: &ExecutionContextFactory, visitor_cookie: Option<&str>) -> Result<(), Error> {
     if NO_VISIT.with(std::cell::Cell::get) || visit_id()?.is_some() {
+        return Ok(());
+    }
+    let visits = stats_enabled(factory, "visit-enabled");
+    let visitors = stats_enabled(factory, "visitor-enabled");
+    let key = session_key();
+    if !visits && (!visitors || visitor_id()?.is_some()) {
+        if key.is_none() {
+            set_visit(&new_session_key()?, visitor_id()?.as_deref());
+        }
         return Ok(());
     }
     let _authz = without_authz();
     let facade = factory.entity().ok_or_else(|| Error::new("no entity facade"))?;
     let (visitor_id, visit_id) = in_cache_frame(&facade, VISIT, || {
-        let visitor_id = resolve_visitor(&facade, visitor_cookie)?;
-        let visit_id = create_visit(&facade, &visitor_id)?;
+        let visitor_id = visitors.then(|| resolve_visitor(&facade, visitor_cookie)).transpose()?;
+        let visit_id = visits
+            .then(|| create_visit(&facade, visitor_id.as_deref()))
+            .transpose()?;
         Ok((visitor_id, visit_id))
     })?;
-    set_visit(&visit_id, &visitor_id);
-    let new_visitor = (visitor_cookie.map(str::trim) != Some(visitor_id.as_str())).then(|| visitor_id.clone());
-    note_started_visit(&visit_id, new_visitor);
+    let named = match visit_id.clone().or(key) {
+        Some(named) => named,
+        None => new_session_key()?,
+    };
+    set_visit(&named, visitor_id.as_deref());
+    let new_visitor = visitor_id.filter(|id| visitor_cookie.map(str::trim) != Some(id.as_str()));
+    let started = visit_id.is_some();
+    note_started_visit(visit_id, new_visitor);
+    if !started {
+        return Ok(());
+    }
     // Java defines first-hit-in-visit and never runs it; here it runs when a request starts a visit (Parity-Diffs P9-02)
     factory
         .webapp_scripts()
@@ -2705,11 +4473,18 @@ struct RequestSession {
     scoped_login: bool,
     /// This request began a scoped key's hold ([`hold_for_scoped_key`]), which its scope ends.
     held: bool,
+    /// How the session stands to the id the request came with ([`bind_request`]).
+    standing: Standing,
+    /// It is a page's ([`note_page`]).
+    page: bool,
+    /// A person signed in to a browser's session in this request ([`note_person_signed_in`]).
+    signed_in: bool,
 }
 
 /// A `moqui.server.Visit` this request created, with the `moqui.server.Visitor` it created for it, if any.
 struct StartedVisit {
-    visit_id: String,
+    /// `None` where the server keeps no visits.
+    visit_id: Option<String>,
     new_visitor: Option<String>,
 }
 
@@ -2784,13 +4559,10 @@ pub fn session_made_for_request() -> bool {
     REQUEST_SESSION.with(|slot| slot.borrow().as_ref().is_some_and(|request| request.made))
 }
 
-fn note_started_visit(visit_id: &str, new_visitor: Option<String>) {
+fn note_started_visit(visit_id: Option<String>, new_visitor: Option<String>) {
     REQUEST_SESSION.with(|slot| {
         if let Some(request) = slot.borrow_mut().as_mut() {
-            request.started = Some(StartedVisit {
-                visit_id: visit_id.to_string(),
-                new_visitor,
-            });
+            request.started = Some(StartedVisit { visit_id, new_visitor });
         }
     });
 }
@@ -2808,7 +4580,7 @@ pub fn take_back_request_visit() {
         return;
     }
     with_session(|session| {
-        if session.visit_id.as_deref() == Some(started.visit_id.as_str()) {
+        if started.visit_id.is_none() || session.visit_id == started.visit_id {
             session.visit_id = None;
             session.visitor_id = None;
             mark_column(session, Column::VisitId);
@@ -2821,7 +4593,7 @@ pub fn take_back_request_visit() {
     let _authz = without_authz();
     // the Visit first, as it refers to its Visitor
     let rows = [
-        (VISIT, "visitId", Some(started.visit_id)),
+        (VISIT, "visitId", started.visit_id),
         (VISITOR, "visitorId", started.new_visitor),
     ];
     for (entity, field, id) in rows {
@@ -2911,13 +4683,15 @@ fn without_secret_parameters(url: &str) -> String {
     out
 }
 
-/// A new `moqui.server.Visit` for `visitor_id`, with the current user when one is logged in, the session, and, in a web
+/// A new `moqui.server.Visit`, for `visitor_id` where visitors are kept, with the current user when one is logged in, the session, and, in a web
 /// request, what Java's visit records of it (`initialRequest`, `initialReferrer`, `initialUserAgent`, `initialLocale`,
 /// `webappName`, the client and server addresses). The two URLs keep their query parameters but credentials and other
 /// secrets ([`without_secret_parameters`]). Returns its id.
-pub(crate) fn create_visit(facade: &EntityFacade, visitor_id: &str) -> Result<String, Error> {
+pub(crate) fn create_visit(facade: &EntityFacade, visitor_id: Option<&str>) -> Result<String, Error> {
     let mut visit = facade.make_value(VISIT).map_err(Error::from)?;
-    visit.set("visitorId", Value::string(visitor_id));
+    if let Some(visitor_id) = visitor_id {
+        visit.set("visitorId", Value::string(visitor_id));
+    }
     visit.set("fromDate", super::login::now_value());
     if let Some(user_id) = current_user_id()? {
         visit.set("userId", Value::string(user_id));
@@ -2996,17 +4770,25 @@ fn unbind_current() {
 }
 
 /// Copy the thread's dirty fields to the live session. A session the table dropped meanwhile, by
-/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep.
+/// expiry, eviction or a cleared map, comes back whole when the thread has changes to keep; one whose row is gone by the
+/// time it is written had ended, and ends here too ([`flush_id`]).
 fn store_view(table: &mut SessionTable, id: &str, view: &ThreadView) {
+    // a page looking for changes changes nothing of the session, nor uses up what it gives once
+    if crate::watch::check::checking() {
+        return;
+    }
     if let Some(live) = table.sessions.get_mut(id) {
         if !live.retired {
             apply_thread(live, view);
+            let written = view.dirty_json.iter().filter_map(|name| view.attributes.get(name));
+            table.grown += 2 * written.map(json_bytes).sum::<usize>();
         }
     } else if view_dirty(view) {
         let mut live = live_from_thread(view);
         live.dirty_columns = all_columns();
         live.dirty_json = live.attributes.keys().cloned().collect();
-        table.sessions.insert(id.to_string(), live);
+        live.had_row = view.had_row;
+        table.put(id.to_string(), live);
     }
 }
 
@@ -3018,7 +4800,7 @@ fn clear_bind() {
         session.login_key_id = None;
         session.device_key = None;
         session.scoped_key = None;
-        session.app_password = false;
+        session.app_password = None;
         session.narrow_scope = None;
         session.dirty_columns.clear();
         session.dirty_json.clear();
@@ -3049,27 +4831,37 @@ fn flush_bound_if_guarantee() -> Result<(), Error> {
     flush_bound(pooled)
 }
 
-/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first`
-/// says so for this node. A failure of the second is logged and not the request's: the session stays dirty, and the
-/// scheduled flush tries again.
+/// Flush the bound session in guarantee mode, or in eventual mode when its row is not written yet and `new_first` says
+/// so for this node, or when its row does not name its user and it has a key in a visit's place ([`SESSION_KEY`]): with
+/// no visit the row alone lists it and says whose it is where it is ended. A failure in eventual mode is logged and not
+/// the request's: the session stays dirty, and the scheduled flush tries again.
 fn flush_bound(new_first: impl FnOnce(&ExecutionContextFactory) -> bool) -> Result<(), Error> {
-    let (factory, id) = with_session(|session| (session.factory.clone(), session.bound_id.clone()));
+    let (factory, id, user_id, key) = with_session(|session| {
+        (
+            session.factory.clone(),
+            session.bound_id.clone(),
+            session.user_id.clone().filter(|_| !session.anonymous),
+            session.visit_id.clone().filter(|key| is_session_key(key)),
+        )
+    });
     let (Some(factory), Some(id)) = (factory, id) else {
         return Ok(());
     };
-    let (guarantee, unwritten) = {
+    let (guarantee, unwritten, unlisted) = {
         let table = lock_sessions(&factory);
-        let unwritten = table
-            .sessions
-            .get(&id)
-            .is_none_or(|live| live.snapshot.is_none() && !live.retired);
-        (table.mode == FlushMode::Guarantee, unwritten)
+        let live = table.sessions.get(&id);
+        let unwritten = live.is_none_or(|live| live.snapshot.is_none() && !live.retired);
+        let names_both = |row: &Snapshot| row.columns.user_id == user_id && row.columns.visit_id == key;
+        let unlisted = user_id.is_some()
+            && key.is_some()
+            && live.is_none_or(|live| !live.retired && !live.snapshot.as_ref().is_some_and(names_both));
+        (table.mode == FlushMode::Guarantee, unwritten, unlisted)
     };
     if guarantee {
         sync_bound(&factory);
         return flush_id(&factory, &id);
     }
-    if !(unwritten && new_first(&factory)) {
+    if !unlisted && !(unwritten && new_first(&factory)) {
         return Ok(());
     }
     sync_bound(&factory);
@@ -3094,7 +4886,7 @@ fn flush_id(factory: &ExecutionContextFactory, id: &str) -> Result<(), Error> {
         #[cfg(test)]
         tests::flush_hook(id)?;
         let base = load_base(&facade, id, &plan, force_sql)?;
-        if !base.exists && (row_seen || plan.snapshot.is_some()) {
+        if !base.exists && (row_seen || plan.snapshot.is_some() || plan.had_row) {
             // The row was written and is gone: the session was ended elsewhere (another server's end#UserVisit), and
             // inserting it again would bring it back. Only a session never written gets a new row.
             retire_old(factory, id);
@@ -3107,7 +4899,7 @@ fn flush_id(factory: &ExecutionContextFactory, id: &str) -> Result<(), Error> {
             continue;
         }
         store_success(&mut lock_sessions(factory), id, &merged, plan.revision);
-        cache::on_write(&facade, HTTP_SESSION, "update", &session_key(id)).map_err(Error::from)?;
+        cache::on_write(&facade, HTTP_SESSION, "update", &session_pk(id)).map_err(Error::from)?;
         return Ok(());
     }
     Err(Error::new(format!("HttpSession sessionRevision conflict for {id}")))
@@ -3123,6 +4915,7 @@ fn flush_plan(table: &SessionTable, id: &str) -> Option<FlushPlan> {
         dirty_columns: live.dirty_columns.clone(),
         dirty_json: live.dirty_json.clone(),
         snapshot: live.snapshot.clone(),
+        had_row: live.had_row,
         invalidated: live.invalidated,
     })
 }
@@ -3326,10 +5119,10 @@ fn delete_session_row(facade: &EntityFacade, id: &str) -> Result<(), Error> {
         conn.execute(&sql, &[Value::string(id)])?;
         Ok(())
     })?;
-    cache::on_write(facade, HTTP_SESSION, "delete", &session_key(id)).map_err(Error::from)
+    cache::on_write(facade, HTTP_SESSION, "delete", &session_pk(id)).map_err(Error::from)
 }
 
-fn session_key(id: &str) -> crate::entity::FieldMap {
+fn session_pk(id: &str) -> crate::entity::FieldMap {
     let mut keys = crate::entity::FieldMap::new();
     keys.insert(std::sync::Arc::from("sessionId"), Value::string(id));
     keys
@@ -3406,24 +5199,54 @@ fn opt_text(row: &DbRow, name: &str) -> Option<String> {
     }
 }
 
-fn stage_rotated(factory: &ExecutionContextFactory, old_id: &str, new_id: &str, new_token: &str) -> Result<(), Error> {
+/// Put the session under `new_id` with a new token for a sign-in: a copy of the one at `old_id`, or when another request
+/// moved that first ([`SessionTable::has_moved`]), one of what this request's `view` holds itself: its user when the
+/// request signed them in, and of the attributes only those it wrote, which are returned. A session that ended otherwise
+/// (a logout, an end elsewhere) is an error.
+fn stage_rotated(
+    factory: &ExecutionContextFactory,
+    old_id: &str,
+    new_id: &str,
+    new_token: &str,
+    sent: Option<&str>,
+    mut view: ThreadView,
+) -> Result<Option<BTreeMap<String, Json>>, Error> {
     let mut table = lock_sessions(factory);
-    let Some(old) = table.sessions.get(old_id) else {
-        return Err(Error::new("bound session is missing"));
+    let (mut born, own) = match table.sessions.get(old_id) {
+        Some(old) if !old.retired => (old.clone(), None),
+        Some(_) if table.has_moved(old_id) => {
+            // the sign-in's time beside what was written: Login as leaves the one there is ([`note_signed_in`])
+            let signed_in = signed_in_here(&view);
+            view.attributes.retain(|name, _| {
+                view.dirty_json.contains(name) || (signed_in && [SIGNED_IN, SIGNED_IN_BY].contains(&name.as_str()))
+            });
+            if !signed_in {
+                view.user_id = None;
+                view.username = None;
+            }
+            (live_from_thread(&view), Some(view.attributes))
+        }
+        _ => return Err(Error::new("bound session is missing")),
     };
-    if old.retired {
-        return Err(Error::new("bound session is missing"));
+    if let Some(sent) = sent {
+        add_renewed_id(&mut born.attributes, sent);
     }
-    let mut born = old.clone();
+    born.attributes.remove(MOVING);
     born.columns.session_token = Some(new_token.to_string());
     born.dirty_columns = all_columns();
     born.dirty_json = born.attributes.keys().cloned().collect();
     born.snapshot = None;
+    born.had_row = false;
     born.invalidated = false;
     born.retired = false;
     born.revision = next_revision();
-    table.sessions.insert(new_id.to_string(), born);
-    Ok(())
+    table.put(new_id.to_string(), born);
+    Ok(own)
+}
+
+/// Whether the request of `view` itself signed its user in, or out: not one it has from the session it was bound to.
+fn signed_in_here(view: &ThreadView) -> bool {
+    view.dirty_columns.contains(&Column::UserId)
 }
 
 fn retire_old(factory: &ExecutionContextFactory, old_id: &str) {
@@ -3486,6 +5309,7 @@ fn thread_view(session: &mut Memory) -> ThreadView {
         attributes,
         dirty_columns: session.dirty_columns.clone(),
         dirty_json,
+        had_row: session.had_row,
     }
 }
 
@@ -3551,6 +5375,7 @@ fn live_from_thread(view: &ThreadView) -> LiveSession {
         dirty_columns: view.dirty_columns.clone(),
         dirty_json: view.dirty_json.clone(),
         snapshot: None,
+        had_row: false,
         invalidated: false,
         retired: false,
         last_access: now_millis(),

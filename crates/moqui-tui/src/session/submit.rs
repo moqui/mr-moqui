@@ -21,7 +21,7 @@ use crate::forms::{self, Scope};
 use crate::link::{LinkCall, LinkError, TransitionOutcome};
 use crate::model::{Choice, Widget};
 use crate::nav::Location;
-use crate::state::{Confirm, Purpose, Then};
+use crate::state::{Confirm, Purpose, Save, Then};
 
 impl Session {
     // ---- forms ----
@@ -58,8 +58,8 @@ impl Session {
         self.submit_form_with(form_id, then, None);
     }
 
-    fn submit_form_with(&mut self, form_id: &str, then: Option<Then>, pressed: Option<String>) {
-        if self.lanes.busy(&Purpose::Transition) {
+    pub(super) fn submit_form_with(&mut self, form_id: &str, then: Option<Then>, pressed: Option<String>) {
+        if self.lanes.busy(&Purpose::Transition) || self.together_is_waiting() {
             return;
         }
         let Some(form) = self.index.forms.get(form_id).cloned() else {
@@ -78,8 +78,13 @@ impl Session {
             &values,
             form.exclude_empty_fields,
         );
-        if let Some(name) = pressed {
-            fields.insert(name.clone(), name);
+        for id in &form.fields {
+            if let Some(field) = self.index.fields.get(id).filter(|field| forms::is_merged(field)) {
+                fields.insert(format!("{}_base", field.name), self.edits.original(id).to_string());
+            }
+        }
+        if let Some(name) = &pressed {
+            fields.insert(name.clone(), name.clone());
         }
         // A row action's form posts the selected rows as its list's selection parameter.
         if let Some(list) = &form.selection {
@@ -121,16 +126,37 @@ impl Session {
             self.request_level(&location.path, location.parameters, Intent::Navigate { history: true });
             return;
         }
-        let keys = form
+        let save = || Save {
+            form: form_id.to_string(),
+            then: then.clone(),
+            pressed: pressed.clone(),
+        };
+        if form.writes && !self.watch_may_save(&form, save) {
+            return;
+        }
+        if form.writes {
+            if let Some(by) = self.together_held(form_id) {
+                self.set_message(format!("{by} is saving this form, save again in a moment"), true);
+                return;
+            }
+        }
+        // what was typed a moment ago is to be in the draft first
+        if self.together_waits(form_id, save) {
+            return;
+        }
+        let keys: Vec<String> = form
             .fields
             .iter()
             .filter_map(|id| self.index.fields.get(id))
             .flat_map(forms::field_keys)
             .collect();
+        let sent = |key: &String| (key.clone(), self.edits.get(key).to_string());
+        let stays_with = form.background_submit.then(|| keys.iter().map(sent).collect());
         self.submitted = Some(Submitted {
             form: form.id.clone(),
             keys,
             submit_message: form.submit_message.clone(),
+            stays_with,
             background_hide_id: form.background_hide_id.clone(),
             background_reload_id: form.background_reload_id.clone(),
             then,
@@ -143,6 +169,7 @@ impl Session {
                 fields,
             },
         );
+        self.together_saving(form_id);
     }
 
     /// The find dialog of a list: the list again with its header fields as parameters.
@@ -199,6 +226,14 @@ impl Session {
 
     pub(super) fn transition_reply(&mut self, result: Result<TransitionOutcome, LinkError>) {
         let submitted = self.submitted.take();
+        self.together_goes_on();
+        let done = matches!(&result, Ok(outcome)
+            if outcome.messages.errors.is_empty() && outcome.messages.validation_errors.is_empty());
+        // the fields others fill in too: they keep what they show, which is of the draft
+        let shared = submitted
+            .as_ref()
+            .map(|submitted| self.together_saved(&submitted.form, done))
+            .unwrap_or_default();
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(err) => {
@@ -255,7 +290,16 @@ impl Session {
             self.set_message(outcome.messages.errors.join("; "), true);
             return;
         }
-        self.reload_parents();
+        // A form with `background-submit` whose answer is this screen again, or none: the screen stays as it is, with what was
+        // sent as the form's values. One filled in with others goes on as any form of theirs.
+        let stays_with = submitted
+            .as_ref()
+            .filter(|done| done.then.is_none() && !self.together_goes_with(&done.form))
+            .filter(|done| outcome.screen_url.is_empty() || self.is_here(&outcome, &done.form))
+            .and_then(|done| done.stays_with.clone());
+        if stays_with.is_none() {
+            self.reload_parents();
+        }
         // every message the transition sent, as errors are: a summary's details follow it (each 1099 vendor that
         // failed, after the count; ACC-UI-024), and the line and its history keep them all
         let text = Some(super::distinct_join(&outcome.messages.info))
@@ -288,7 +332,14 @@ impl Session {
                 .as_ref()
                 .map(|(_, names)| self.kept_keys(&done.form, names))
                 .unwrap_or_default();
-            let dropped: Vec<String> = done.keys.iter().filter(|key| !kept.contains(key)).cloned().collect();
+            let stays = |key: &&String| kept.contains(key) || shared.contains(*key);
+            let mut dropped: Vec<String> = done.keys.iter().filter(|key| !stays(key)).cloned().collect();
+            if let Some(sent) = stays_with.clone().filter(|_| keep.is_none()) {
+                for (key, value) in sent {
+                    self.edits.saved_here(&key, value);
+                }
+                dropped.clear();
+            }
             self.edits.drop_keys(&dropped);
             for key in &dropped {
                 self.cursors.remove(key);
@@ -297,9 +348,14 @@ impl Session {
             self.edits.clear_marks();
             if !done.background_hide_id.is_empty() && keep.as_ref().is_none_or(|(id, _)| id != &done.background_hide_id)
             {
+                // as its author calls it: in the body of a container its id is after that one's
                 let hide = done.background_hide_id.clone();
+                let hides = |id: &str| {
+                    id.strip_suffix(hide.as_str())
+                        .is_some_and(|before| before.is_empty() || before.ends_with('/'))
+                };
                 self.overlays
-                    .retain(|overlay| overlay != &Overlay::Dialog(hide.clone()));
+                    .retain(|overlay| !matches!(overlay, Overlay::Dialog(id) if hides(id)));
             }
         }
         // A saved row's editor, and a row action's selection, are done with. So is the dialog the form was in: in the
@@ -322,6 +378,10 @@ impl Session {
             .as_ref()
             .map(|done| done.background_reload_id.clone())
             .unwrap_or_default();
+        // a form filled in with others goes on where the save comes back to its screen, with what was typed meanwhile
+        let goes_on = submitted
+            .as_ref()
+            .is_some_and(|done| self.together_goes_with(&done.form) && self.is_here(&outcome, &done.form));
         match then {
             Some(Then::Navigate(url)) => self.navigate(&url, true),
             Some(Then::Quit) => self.quit = true,
@@ -329,8 +389,12 @@ impl Session {
             // A form whose background-reload-id names a dynamic container on screen: that container loads again,
             // and the rest of the screen, with its edits, stays.
             _ if !reload_id.is_empty() && self.reload_container(&reload_id) => {}
+            // `background-submit`: nothing else on the screen changed.
+            _ if stays_with.is_some() => {}
+            // `update-in-place`: this record again, with what is typed elsewhere on it.
+            _ if keep.is_none() && !goes_on && self.update_in_place(submitted.as_ref(), &outcome) => {}
             // A keep-open dialog stays on this screen: the screen again, so its list shows what was saved.
-            _ if keep.is_none() && !outcome.screen_url.is_empty() => {
+            _ if keep.is_none() && !outcome.screen_url.is_empty() && !goes_on => {
                 let mut location = Location::of_url(&outcome.screen_url);
                 location.parameters.extend(outcome.parameters.clone());
                 self.focus_after_submit(submitted.as_ref(), &location.path);
@@ -357,8 +421,55 @@ impl Session {
         }
         if !text.is_empty() {
             self.set_message(text.clone(), false);
-            self.after_level = Some(text);
+            // no screen is on its way that would take the message off the line
+            if stays_with.is_none() {
+                self.after_level = Some(text);
+            }
         }
+    }
+
+    /// The answer of a save on a screen with `update-in-place` that is the same record again: the screen is read again as F5
+    /// reads it, keeping the other edits, the rows picked and the focus. False when it is another screen or record, by the
+    /// browser's rule (`moqui.inPlace.same`): another path, or a parameter with another value.
+    fn update_in_place(&mut self, submitted: Option<&Submitted>, outcome: &TransitionOutcome) -> bool {
+        if !self.model().screen.update_in_place || outcome.screen_url.is_empty() {
+            return false;
+        }
+        let mut to = Location::of_url(&outcome.screen_url);
+        to.parameters.extend(outcome.parameters.clone());
+        let here = self.nav.location();
+        if to.path != here.path && super::shell::terminal_url(&to.path) != here.path {
+            return false;
+        }
+        let dialog = to.parameters.remove("_openDialog");
+        to.parameters.retain(|_, value| !value.is_empty());
+        let mut parameters = here.parameters;
+        parameters.remove("_openDialog");
+        let other =
+            |(name, value): (&String, &String)| parameters.get(name).is_some_and(|now| !now.is_empty() && now != value);
+        if to.parameters.iter().any(other) {
+            return false;
+        }
+        parameters.extend(to.parameters);
+        self.focus_after_submit(submitted, &here.path);
+        self.dialog_after = dialog.map(|dialog| (here.path.clone(), dialog));
+        // read from the root again, as what was saved may be in them
+        self.trees.clear();
+        self.request_level(&here.path, parameters, Intent::Reload);
+        true
+    }
+
+    /// Whether the screen an answer names is the one shown, or the one of the container or dialog the form is in.
+    fn is_here(&self, outcome: &TransitionOutcome, form: &str) -> bool {
+        let mut to = Location::of_url(&outcome.screen_url);
+        to.parameters.extend(outcome.parameters.clone());
+        let is = |here: &Location| {
+            let same = |(name, value): (&String, &String)| here.parameters.get(name) == Some(value);
+            let path = to.path == here.path || super::shell::terminal_url(&to.path) == here.path;
+            path && to.parameters.iter().all(same)
+        };
+        let body = self.form_body(form).and_then(|id| self.index.dynamic.get(&id));
+        is(&self.nav.location()) || body.is_some_and(|body| is(&Location::of_url(&body.url)))
     }
 
     /// A form submitted whose answer is `path`: when that is this screen and the form has a `focus-field`, the cursor
@@ -394,6 +505,8 @@ impl Session {
             .iter()
             .filter_map(|id| self.index.fields.get(id))
             .flat_map(forms::field_keys)
+            // what another typed here is not the user's to take back
+            .filter(|key| !self.is_anothers(key))
             .collect();
         self.edits.drop_keys(&keys);
         for key in &keys {
@@ -416,10 +529,13 @@ impl Session {
         }
     }
 
+    /// The form to save as the user leaves: the first with an edit of their own, not one that only others typed in.
     pub(super) fn first_dirty_form(&self) -> Option<String> {
-        let key = self.edits.dirty_keys().next()?;
-        let node = key.split('#').next().unwrap_or(key);
-        self.index.form_of(node).map(|form| form.id.clone())
+        let form = |key: &String| {
+            let node = key.split('#').next().unwrap_or(key);
+            self.index.form_of(node).map(|form| form.id.clone())
+        };
+        self.own_edits().find_map(form)
     }
 
     /// After a field changed: drop-downs that depend on it fetch their options, and fields shown by its value appear.
@@ -446,6 +562,8 @@ impl Session {
     }
 
     pub(super) fn apply_choices(&mut self, field: &str, choices: Vec<Choice>) {
+        // another chose what these options depend on, and their choice of this one comes too
+        let kept = self.together_keeps(field);
         let value = self.buffer(field).to_string();
         let multiple = matches!(self.field_widget(field), Some(Widget::DropDown { multiple: true, .. }));
         let combo = matches!(self.field_widget(field), Some(Widget::DropDown { combo: true, .. }));
@@ -457,15 +575,18 @@ impl Session {
             })
         );
         let known = choices.iter().any(|choice| choice.value == value);
-        // A search's answer is the matches for what was typed: the value chosen before stays, with its label.
+        // A search's answer is the matches for what was typed: the value chosen before stays, with its label. The answer
+        // for another's choice has only that, and the user may go back to what the field came with.
         let mut choices = choices;
         if search {
-            if let Some(current) = self.index.choices(field).iter().find(|choice| choice.value == value) {
-                if !value.is_empty() && !known {
-                    choices.insert(0, current.clone());
+            let original = kept.then(|| self.edits.original(field).to_string());
+            for stays in original.into_iter().chain([value]).filter(|value| !value.is_empty()) {
+                let choice = self.index.choices(field).iter().find(|choice| choice.value == stays);
+                if let Some(choice) = choice.filter(|_| !choices.iter().any(|choice| choice.value == stays)) {
+                    choices.insert(0, choice.clone());
                 }
             }
-        } else if !value.is_empty() && !combo && !multiple && !known {
+        } else if !value.is_empty() && !combo && !multiple && !known && !kept {
             // a value the options do not hold goes: an edit after an edit, else where the screen starts (a start load
             // leaves the screen unchanged)
             if self.edits.is_dirty(field) {
@@ -476,7 +597,7 @@ impl Session {
         }
         // A drop-down left with no value takes the first choice where the browser's does (forms::takes_first): a value
         // the screen starts with when the user has not touched it, else an edit as the choice that emptied it was.
-        let first = (!search && self.buffer(field).is_empty())
+        let first = (!search && !kept && self.buffer(field).is_empty())
             .then(|| {
                 self.field_widget(field)
                     .and_then(|widget| forms::takes_first(widget, &choices))
@@ -486,6 +607,7 @@ impl Session {
             kept.clone_from(&choices);
         }
         self.index.set_choices(field, choices);
+        self.relabel_typed_over(field);
         if let Some(first) = first {
             if self.edits.is_dirty(field) {
                 self.edits.set(field, first);

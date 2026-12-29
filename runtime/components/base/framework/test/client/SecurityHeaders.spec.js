@@ -72,6 +72,25 @@ feature("A10 the unauthorized page escapes a message and has no script tag", {
     },
 })
 
+// The page of a failed request gets its number from the server; a page asked for by its own path gets what the address says,
+// as text.
+feature("A10 the #page error page writes its code as text", {
+    where: [
+        { page: "Forbidden" },
+        { page: "InternalError" },
+        { page: "NotFound" },
+        { page: "TooMany" },
+        { page: "Unauthorized" },
+    ],
+    when({ page }) {
+        return { res: session().get(`/error/${page}`, { params: { errorCode: "4&4" }, accept: "html" }) }
+    },
+    then({ res }) {
+        res.text.includes("(4&amp;4)</h1>")
+        noScriptOrStack(res.text)
+    },
+})
+
 // test_a01_more.py: test_multipart_executable_upload_is_rejected
 // The check is on every upload (WebUtilities.isExecutable). This transition is the Python path. An MZ program and a
 // #! script are rejected; a ZIP (PK) is not a program. magic is the response's first four bytes, not the upload.

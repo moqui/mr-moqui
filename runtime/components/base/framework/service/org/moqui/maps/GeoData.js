@@ -43,14 +43,7 @@ const STALE_MS = 3600 * 1000
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+const {text, find, one, rows} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const stampText = value => (value ? ec.l10n.format(value, "yyyy-MM-dd HH:mm") : "")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const asSystemWrite = write => {
@@ -610,6 +603,9 @@ function startImport(p) {
             return refuse(say("${id} has no file for ${country}", {id: set.dataSetId, country: text(country.geoName)}))
         countryGeoId = country.geoId
     }
+    // the data set's row locked for this transaction, as startQueue does: of two starts, the second sees the first's run
+    find(DATA_SET, {dataSetId: set.dataSetId}).forUpdate(true).one()
+    runCache.delete(set.sourceKey)
     // refused before an upload is written
     const removal = removalRefusal(set, countryGeoId)
     if (removal) return removal
@@ -775,6 +771,9 @@ function readiness(p) {
         throw ec.resource
             .script("component://framework/service/org/moqui/Refusals.js")
             .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
+    return {checks: geoDataChecks()}
+}
+function geoDataChecks() {
     const fix = {fixRoute: "mapsConfiguration"}
     const checks = []
     const locale = text(ec.factory.getConfValue("instance@default-locale"))
@@ -848,7 +847,7 @@ function readiness(p) {
                 )
             )
     }
-    return {checks}
+    return checks
 }
 
 const operations = {
@@ -874,6 +873,8 @@ const OWN_GRANTS = {
     scheduleRefresh: ["schedule#GeoDataRefresh", "all"]
 }
 ;({
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    geoDataChecks,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown Geo data operation " + op)
         const grant = OWN_GRANTS[op]

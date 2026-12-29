@@ -41,9 +41,13 @@ resource or network access, and weight files only inside the model's directory. 
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})`, or `open(model, opts)` giving `push(pcm)` and `finish()` |
 | `tts` | `voices(model)`, `speak(model, text, {voice, rate}, onFrame)` |
 | `vad` | `open(model)` giving `push(pcm)` |
+| `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep) -> {pixels, width, height, seed}`, `pixels` RGB bytes row by row; `images`, the files' bytes of the images to change, only for a model whose settings have `max_images` (`ml/z_image.js`, `ml/flux2_klein.js`) |
+| `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart) -> {width, height, frames, fps, seed}`; `onPart` gets each step (`{step, steps}`), then the frames in order, as many at a time as the script likes (`{pixels, frames, width, height}`, `pixels` RGB bytes) (`ml/wan_video.js`) |
 | `chat` | `info(model)` giving `{context, template, tool_format}`, `generate(model, messages, {max_tokens, temperature, top_k, top_p, stop, tools, schema, grammar, enable_thinking, cache}, onToken)` (`ml/chat.js`, `ml/qwen4.js`; their text side is `lib/chat_text.js`) |
 
-A callback that returns `false` ends a `speak` or `generate` loop. A script may have `reset(model)`, which gives the
+A callback that returns `false` ends a `speak`, `generate`, `generate_image` or `generate_video` loop. A `generate_video` whose
+callback answered `false` counts as stopped, and its frames are not kept; it says `stopped: false` in its result when its last
+frame was already out. A script may have `reset(model)`, which gives the
 next caller of the session its model (the framework's chat script keeps its conversations' caches there).
 
 A script whose model places itself over the GPUs and the RAM (its settings' `places_itself`) may have three functions more,
@@ -159,11 +163,12 @@ int64 as `BigInt64Array`; `x.int().to_array()` for an `Int32Array`). `item()` gi
 | `layer_norm(x, shape, w, b, eps)`, `rms_norm(x, shape, w, eps)`, `group_norm(x, groups, w, b, eps)` | |
 | `batch_norm(x, mean, var, w, b, training=false, momentum, eps)` | inference only: `training` true is refused |
 | `embedding(ids, weight)` | |
+| `silu_mul(gate, up)` | `silu(gate) * up`, in one step on a GPU |
 | `gelu(x, {approximate})`, `silu`, `relu`, `sigmoid`, `tanh`, `elu(x, alpha)`, `leaky_relu(x, slope)`, `glu(x, dim)` | gelu exact unless `'tanh'` |
 | `softmax(x, dim)`, `log_softmax`, `normalize(x, p, dim, eps)`, `dropout(x)` | dropout is the identity |
 | `pad(x, pads, mode, value)` | constant (negative pads crop), reflect, replicate, circular |
 | `interpolate(x, {size, scale_factor, mode, align_corners})` | nearest, linear, bilinear, trilinear |
-| `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite |
+| `scaled_dot_product_attention(q, k, v, attn_mask, {is_causal, causal, scale, half})` | fused; grouped-query heads; a float or boolean mask; `causal: 'bottom_right'` for a step over a cache; a fully masked row stays finite; `half: true` says that keys, values and scaled queries stay under 65504, which lets CUDA take the products in f16 on its tensor cores, several times as fast for thousands of queries |
 | `rope(x, cos, sin, {style, layout})` | ours: `'half'` (Qwen3, Llama in transformers) or `'interleaved'`; cos and sin per pair or Hugging Face's full width (told by width) |
 | `rope_cos_sin(positions, rot, {theta, offset})` | ours: `[cos, sin]`, `(positions, rot / 2)` |
 | `snake_beta(x, alpha, beta, {logscale, eps})` | ours: a vocoder's SnakeBeta, `x + sin(x * exp(alpha))^2 / (exp(beta) + eps)` per channel (dim 1); `logscale: false` takes `alpha` and `beta` as they are; `eps` 1e-9 |
@@ -292,12 +297,53 @@ D35, D40); the catalog sets it for both.
 ## Whole models in Rust
 
 A model whose forward pass, sampling and drafting run whole in Rust, the script rendering, keeping and streaming
-(plans/Qwen4-Local.md §5; `ml/qwen4.js`).
+(plans/archive/Qwen4-Local.md §5; `ml/qwen4.js`).
+
+- `new ec.ml.NemoChonk(first, second, options)` opens the two MXFP4_MOE GGUF shards in order.
+  For Concise v2 Q3_K pass the ordered pair and set `expert_quant: "Q3_K"`.
+  A single file with IQ1_M experts (none in the catalog) takes `null` as the second path and `expert_quant: "IQ1_M"`.
+  The loader checks the requested type against the routed weights. The optional prediction block uses
+  Q3_K for that variant and MXFP4 for the other two. Set `mtp_drafts` to 1–3 to load it. The default is 0.
+  The text model keeps one active context. Options include `max_tokens` (65,536), `prefill_chunk`
+  (1–512), `reserve_mb`, `parked_mb` and `second_device` (another Vulkan GPU, disabled by default).
+  Experts that do not fit on Vulkan run on the CPU. Inspect `plan`, `held()`, `meta(name)` and
+  `tokenizer()`. On a `context(seed)`, `prefill(ids, poll)` returns the last logits. Returning
+  `false` from the poll interrupts prefill and returns `null`. Dispose of the interrupted context.
+  Sample the first token separately, then call `step(anchor, history, options)`. It returns one
+  token unless `options.drafts` requests proposals, capped at the loaded count. `drafts(most)` gives the count
+  that pays by how many of the reply's proposals were accepted so far. Consume every
+  returned token in order and pass the last one as the next anchor. Only the main model samples.
+  Schema-constrained replies use single-token masked logits. `snapshot()` returns a parked copy that shares storage
+  until a write. `park()` reports the bytes retained on the original devices. Use `resume(seed?)`
+  before advancing a parked context and `dispose()` to release it. See `framework/ml/nemochonk.js`.
+
+- `new ec.ml.Glimmer(body, options)` opens the Muse Glimmer target GGUF. Options include `draft`,
+  `vision`, `max_tokens`, `contexts`, `kv_cache`, `second_device`, `layer_split` and `prefill_chunk`.
+  The catalog selects `primary` to keep as many layers as fit on the first device. Omitting
+  `layer_split` in a script keeps the previous `balanced` memory distribution. For the global
+  layers, `kv_cache` accepts `auto`, `f16`, `fp8` (E4M3 on compatible GPUs) and `int4`. See
+  `framework/ml/glimmer.js` for template and ATEM handling. `tokenizer()`, `meta(name)`, `plan`,
+  `contexts` and `held()` describe the loaded model. When `vision` is true, `encode(bytes)` produces
+  image embeddings, one row for each of the `image_tokens(bytes)` that the image's headers alone
+  tell. Each `context(seed)` owns its own position and attention state. `forward(ids,
+  embeds?, offset?, length?)` returns the next-token logits. `vision_seconds(tokens)` is about how long an image
+  of so many rows takes where the projector runs on the CPU, by the last one encoded there, and null on a GPU. When the model's `pipeline` is true,
+  `prefill(ids, poll)` can overlap text chunks on two Vulkan devices. It polls the caller before
+  each configured chunk. Returning `false` interrupts prefill, which returns `null` instead of logits.
+  Dispose of an interrupted context and avoid accessing it from `poll`.
+  `step(anchor, options, history)` verifies
+  drafts and returns accepted tokens and the correction or bonus token. The model's `step(contexts,
+  anchors, options, histories)` combines target verification for concurrent callers. A context's
+  `snapshot()` makes an independent parked copy of just its live prefix, including the drafter's
+  state. Use `park()` to move a context to host memory and report its bytes, `resume(seed?)` to
+  restore it, and `dispose()` to release it.
 
 - `new ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
   cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads, vision})`: Qwen4 (`qwen4exp`) from its body's and its
-  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device` (`auto`, the default:
-  another CUDA GPU, used only when the first lacks room; `none`; `cuda:N`) and the RAM, its attention cache sized for
+  engram's GGUF, placed by its own plan on `device` (the session's by default), `second_device`
+  (`auto` for another CUDA or discrete Vulkan GPU by default, `none`, `cuda:N` or `vulkan:N`) and RAM.
+  An automatic Vulkan split respects `cpu_expert_layers` and keeps experts in RAM if the peer lacks room.
+  The attention cache is sized for
   `context` tokens (8192) at `kv_cache` (`auto`, `f32`, `f16`, `fp8`) for each of `contexts` contexts on the device
   (with none given, as many as its plan finds room for beside the weights, 1 to 8, each GPU it uses keeping
   `reserve_others_mb` (8192) free for the other models), with the multi-token prediction
@@ -317,7 +363,9 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   times. A context with a prompt queued runs a piece of it in the same call and gives no tokens: the step's prompt
   rows are `prefill_chunk` (512) less the others' rows, the shortest prompt first, so the others keep getting tokens
   while a long prompt runs (beside a 100k-token prompt, a decoding context's longest wait about a quarter of a
-  second), and a context alone runs its prompt in the chunks `prefill` would.
+  second). A model with one slot and no drafting block can overlap up to four consecutive text
+  chunks per step on two Vulkan GPUs. The script checks for cancellation between these groups.
+  A queued segment containing an image runs one chunk at a time.
 - A `Qwen4Context`: `prefill(ids)` runs tokens after the context's (what is queued first); `queue(ids)` queues them
   instead, a prompt its steps run a piece at a time (the model's `step`, or its own), `queued` what is left of it and
   `drop_queued()` dropping that (a call stopped in its prompt); `step({temperature, top_k, top_p, min_p,
@@ -325,7 +373,8 @@ A model whose forward pass, sampling and drafting run whole in Rust, the script 
   block's drafts the model keeps and the token after them, by speculative sampling when sampling, so they follow the
   model's distribution); `logits()` the next token's logits `(vocab,)` and `accept(id)` a caller's own choice of it
   (a grammar's). A step's last token is decided, not yet run: `pending`, after `tokens` (the tokens run); `length`
-  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)`.
+  both, `max_len`, `stats` (`{steps, drafted, accepted}` of the block), `drop_pending()`, `reseed(seed)` (a new reply).
+  `drafts(most)` is the count of drafts that pays for the next step, by how many of the reply's so far were kept.
   `snapshot()` is a context as this one stands, sharing its caches: of a context and its snapshots only one goes on
   (going on writes the caches past their shared length), so a script makes one context and a snapshot of it for each
   sequence, and keeps a snapshot to go back to (a turn's prompt where the messages end). The recurrent layers'
@@ -387,6 +436,12 @@ script makes them ordinary text in untrusted messages (`ml/chat.js`).
 `ec.ml.read_text(file)` gives a UTF-8 text file of the model's directory, and `ec.ml.read_json(file)` a JSON file
 parsed (a checkpoint's `config.json`), each at most 16 MiB. A file is named as `load` names one: relative to the
 model's directory, or absolute inside it.
+
+`ec.ml.read_image(bytes, {max_area, multiple, dtype, device})` is the pixels of an image a call came with, a PNG, JPEG,
+GIF or WebP file, as a tensor `(1, 3, height, width)` of -1 to 1. It is brought to at most `max_area` pixels with its
+proportions kept (one within them keeps its size), then cut at its middle to sides that are whole multiples of
+`multiple` (1), upright, on white where it is transparent. A file past the limits of a chat's images, or
+that does not decode, is refused as the caller's mistake.
 
 ## Libraries
 
@@ -484,6 +539,10 @@ Every failure is a JavaScript exception the script can catch. An operation's nam
 and dtypes, and why: `matmul (input [2, 3] f32, other [4, 5] f32): shape mismatch in matmul`. A wrong argument is a
 `TypeError` (`add: expected a Tensor or a number`) or a `RangeError` (`transpose: dim 5 is out of range for a tensor
 of rank 2`). The session's interrupt and the heap cap are the engine's own (`out of memory` is catchable).
+
+The user of a call is told only that the model failed; the error is in the log and on System's Built-in page. A script that
+refuses what the request asks for (a voice the model lacks, a text too long) throws an error that begins with
+`request refused: `, and an image one with `image refused: `: the caller is then told the rest of that line.
 
 ## Differences from PyTorch
 

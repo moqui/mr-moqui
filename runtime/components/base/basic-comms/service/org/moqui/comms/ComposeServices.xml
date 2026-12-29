@@ -70,8 +70,8 @@ along with this software (see the LICENSE.md file). If not, see
             subject, body (its quoted part apart), attachments and the message it answers. A reply (replyToEmailMessageId, a
             message the user reads; replyAll for every recipient but the user) or a forward (forwardEmailMessageId: a draft
             made now, with copies of the files): the account it came to, the sender (its Reply-To) and recipients, "Re:" or
-            "Fwd:" and the quoted message. A new message takes to, cc, bcc, subject and body (mailto style), and the record
-            chip recordEntity, recordId when a record-lookup provider answers for it. Each recipient is {value, label, kind
+            "Fwd:" and the quoted message. A new message takes to, cc, bcc, subject and body (mailto style); its record is null, as
+            mail is put on a record (recordEntity, recordId) only by an app with an inbox-source (send#Compose). Each recipient is {value, label, kind
             (address), locked}. An internal message or a mailbox post is an app's (its inbox-source answers this operation).
         </description>
         <in-parameters>
@@ -266,22 +266,16 @@ along with this software (see the LICENSE.md file). If not, see
                 if (body) result.body = /<[a-z]/i.test(String(body)) ? StringUtilities.cleanHtml(String(body)) : '<p>' + escape(body).replace(/\n/g, '<br>') + '</p>'
                 if (contactListId) { ec.message.addError(L('Mailboxes are not available here')); return }
             }
-            // the record chip: one the user sees
-            if (recordEntity && recordId) {
-                const looked = ec.service.sync().name('org.moqui.comms.ChatScreenServices.lookup#Records').parameters({operation: 'info',
-                    records: [{recordEntityName: recordEntity, recordId: recordId}]}).call()
-                ec.message.clearErrors()
-                const info = Array.from(looked?.recordList || [])[0]
-                if (info && info.visible) result.record = {recordEntityName: info.entity || recordEntity, recordId: recordId, title: info.title || recordId,
-                    typeLabel: info.typeLabel || null, icon: info.icon || 'sym_o_link', url: info.url || null}
-            }
             compose = result
         ]]></script></actions>
     </service>
 
     <service verb="search" noun="Recipients">
-        <description>The recipients the To, Cc and Bcc chips offer for the term: the users of this system (by name or
-            address) and the addresses of the user's recent mail, then what was typed when it is an address. Options
+        <description>The recipients the To, Cc and Bcc chips offer for the term: the people that the recipient-source providers of the user's
+            apps have with an email address (kinds email); with no provider the users of this system (by name or
+            address) the user may reach (as CommsServices.search#Users: none of the system's own accounts, no external user,
+            and nobody an app's chat-target provider refuses) and the addresses of the user's recent mail, then what was
+            typed when it is an address. Options
             {value, label, kind address}: value is the address as a header ("Name" &lt;address&gt;). The people, contact
             groups and mailboxes of an app's contact books are its own (its inbox-source answers this operation).</description>
         <in-parameters>
@@ -295,7 +289,7 @@ along with this software (see the LICENSE.md file). If not, see
             optionList = []
             const text = String(term || '').trim()
             const max = Math.max(1, Math.min(limit || 12, 50))
-            const like = (field) => cf.makeCondition(field, 'like', `%${text}%`, false, true)
+            const has = (field) => cf.makeCondition(field, 'contains', text, false, true)
             if (mode === 'internal') return
             if (text.length < 1) return
             const seen = new Set()
@@ -307,10 +301,28 @@ along with this software (see the LICENSE.md file). If not, see
                 optionList.push({value: clean ? `"${clean}" <${String(address).trim()}>` : String(address).trim(), label: clean ? `${clean} <${String(address).trim()}>` : String(address).trim(), kind: 'address'})
             }
             const userId = ec.user.userId
-            // users of this system, by name or address
-            if (optionList.length < max) for (const account of ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition([like('username'), like('userFullName'),
-                    like('emailAddress')], 'or')).condition('emailAddress', 'not-equals', null).condition(cf.makeCondition('disabled', 'not-equals', 'Y', true))
-                    .selectField('emailAddress').selectField('userFullName').limit(max).disableAuthz().list()) add(account.emailAddress, account.userFullName)
+            // the people of the user's apps, as each app shows them; this server's accounts only where no app answers
+            const people = ec.service.sync().name('org.moqui.ui.ShellServices.call#Providers').parameters({hook: 'recipient-source',
+                parameters: {text, kinds: 'email', limit: max}}).call() || {}
+            ec.message.clearErrors()
+            const hasSource = people.unavailable === false
+            for (const result of people.results || []) for (const person of result.recipientList || []) for (const {address} of person.emailList || [])
+                if (optionList.length < max) add(address, person.name)
+            // users of this system, by name or address; more than a page is read, so the people left out below seldom leave it short
+            const accounts = hasSource ? [] : Array.from(ec.entity.find('moqui.security.UserAccount').condition(cf.makeCondition([has('username'), has('userFullName'),
+                    has('emailAddress')], 'or')).condition('emailAddress', 'not-equals', null).condition(cf.makeCondition('disabled', 'not-equals', 'Y', true))
+                    .condition('username', 'not-like', '\\_%').selectField('userId').selectField('emailAddress').selectField('userFullName')
+                    .orderBy('^userFullName,^username').limit(Math.min(max * 3, 150)).disableAuthz().list())
+            if (accounts.length) {
+                const ids = accounts.map((account) => account.userId)
+                // a failed check leaves everyone out
+                const outside = ec.service.sync().name('org.moqui.chat.ChatServices.get#ExternalUsers').parameter('userIdList', ids).disableAuthz().call()
+                const left = new Set(outside ? Array.from(outside.externalUserIdList || []) : ids)
+                const inside = ids.filter((id) => !left.has(id))
+                if (inside.length) for (const id of ec.service.sync().name('org.moqui.chat.ChatServices.get#RefusedUsers')
+                        .parameters({userIdList: inside, hook: 'chat-target'}).call()?.refusedUserIdList || []) left.add(id)
+                for (const account of accounts) if (!left.has(account.userId) && optionList.length < max) add(account.emailAddress, account.userFullName)
+            }
             // the user's recent correspondents: addresses of the latest mail in the accounts the user reaches
             if (optionList.length < max) {
                 const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').requireNewTransaction(true).call()
@@ -318,7 +330,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const accountIds = Array.from(access?.accountList || []).filter((account) => !account.isInternal).map((account) => account.emailAccountId)
                 if (accountIds.length) {
                     const rows = Array.from(ec.entity.find('moqui.basic.email.EmailMessage').condition('emailAccountId', 'in', accountIds)
-                            .condition(cf.makeCondition([like('fromAddress'), like('fromName'), like('toAddresses')], 'or'))
+                            .condition(cf.makeCondition([has('fromAddress'), has('fromName'), has('toAddresses')], 'or'))
                             .selectField('fromAddress').selectField('fromName').selectField('toAddresses').orderBy('-messageDate').limit(60).list())
                     const lower = text.toLowerCase()
                     for (const row of rows) {
@@ -385,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="save" noun="ComposeDraft">
         <description>Save an email draft (org.moqui.mail.EmailClientServices.save#Draft) from the composer: the identity
             (fromValue identity:id or account:id of an account the user may send from), the recipient chips, subject and
@@ -685,6 +698,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="send" noun="Compose">
         <description>
             Send what the composer has: the draft is saved (strict about recipients), then sent through
@@ -794,6 +808,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: basic-comms:process/SendFromComposer -->
     <service verb="cancel" noun="ComposeSend">
         <description>Undo send. An email waiting in the Outbox (the undo hold or a scheduled send) goes back to Drafts
             (org.moqui.mail.EmailClientServices.cancel#ScheduledSend); one sent already cannot come back.</description>

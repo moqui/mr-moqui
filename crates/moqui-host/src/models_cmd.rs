@@ -84,7 +84,7 @@ mod built_in {
             .map(|info| (info.name.clone(), info.location.clone()))
             .collect();
         let sources = Sources::new(&framework, &named, runtime.join(SCRIPTS_SCRATCH));
-        let catalog = sources.catalog();
+        let catalog = sources.catalog(&settings);
         for problem in &catalog.problems {
             eprintln!("skipped: {problem}");
         }
@@ -149,7 +149,10 @@ mod built_in {
         }
         // a GPU that is not discrete as its probe against the CPU decided, which a hello does not say
         if let Some(hello) = chosen.hello.as_mut() {
-            remote::take_recorded_probes(hello, &settings.models_location.join(".kernels"));
+            let (runtime, _) = crate::runtime_framework_dirs();
+            if let Some(kernels) = remote::kernel_cache(&settings.models_location, &runtime) {
+                remote::take_recorded_probes(hello, &kernels);
+            }
         }
         chosen
     }
@@ -174,7 +177,7 @@ mod built_in {
         let mut out = format!(
             "Models in {} (ml@download {})\n",
             models.store.location().display(),
-            models.settings.download_name()
+            models.settings.download_text()
         );
         if models.catalog.models.is_empty() {
             out.push_str("No catalog model: no component of this runtime has an ml/catalog.json that reads.\n");
@@ -299,6 +302,9 @@ mod built_in {
                 )))
             }
         };
+        if let Some(why) = &models.settings.download_refusal {
+            return Err(Error::new(format!("nothing is downloaded: {why}")));
+        }
         if models.settings.download == DownloadPolicy::Never {
             return Err(Error::new(format!(
                 "ml@download is never on this runtime (air-gapped): copy the files of {id} into {}, then `moqui models \
@@ -318,7 +324,9 @@ mod built_in {
             let _ = writeln!(err, "Notice: {notice}");
         }
         if let (Some(repository), Some(revision)) = (&entry.repository, &entry.revision) {
-            let _ = writeln!(err, "From: {repository} at {revision}");
+            let mirror = models.settings.download_mirror();
+            let by = mirror.map(|mirror| format!(", by {mirror}")).unwrap_or_default();
+            let _ = writeln!(err, "From: {repository} at {revision}{by}");
         }
         let mut shown: Option<(String, u64)> = None;
         let mut progress = |progress: &Progress| {

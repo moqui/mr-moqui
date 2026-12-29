@@ -102,6 +102,36 @@ fn a_viewers_reads_are_held_to_their_limits() {
         .filter(|file| entry(file, "diffOmitted") == &Value::Bool(true))
         .count();
     assert_eq!(counted, 2);
+    // the same diffs without their html, for a caller that wants the text alone
+    let plain = ok(
+        &fixture,
+        READER,
+        &git("get#GitCommitDiff"),
+        &[
+            ("repositoryId", s("site")),
+            ("commitId", s(&first)),
+            ("withHtml", Value::Bool(false)),
+        ],
+    );
+    let plain = list(&plain, "fileDiffList");
+    assert_eq!(entry(&plain[0], "unifiedDiff"), entry(&files[0], "unifiedDiff"));
+    assert!(plain.iter().all(|file| matches!(entry(file, "html"), Value::Null)));
+    // no more text than maxDiffBytes: with room for the first alone, the second is listed without its diff
+    let room = text_of(entry(&files[0], "unifiedDiff")).len();
+    let bounded = ok(
+        &fixture,
+        READER,
+        &git("get#GitCommitDiff"),
+        &[
+            ("repositoryId", s("site")),
+            ("commitId", s(&first)),
+            ("maxDiffBytes", s(&room.to_string())),
+        ],
+    );
+    let bounded = list(&bounded, "fileDiffList");
+    assert_eq!(bounded.len(), 4);
+    assert_eq!(entry(&bounded[0], "unifiedDiff"), entry(&files[0], "unifiedDiff"));
+    assert_eq!(entry(&bounded[1], "diffOmitted"), &Value::Bool(true));
     let last = text_of(entry(&files[3], "path"));
     let alone = ok(
         &fixture,

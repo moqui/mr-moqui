@@ -63,7 +63,8 @@ fn of_config(config: &Map<String, Json>) -> Option<Json> {
 /// Why `lookup` is not resolved, or None when it may be: its entity is defined and is not restricted to generic access
 /// (nor a view over one), its `keyField` is the entity's single primary-key field, so it reads only the rows the frame's
 /// ids name and not every row that shares a value, its `conditions` are a map of plain values (equalities), and none of
-/// its key, display and condition fields is a password or encrypted field, nor an identity field of `UserAccount` (its
+/// its key, display and condition fields is a password or encrypted field, a custom field the user may not see or all of
+/// a record's, nor an identity field of `UserAccount` (its
 /// own, or a view's alias that reads one, by any name and through views of views).
 pub(crate) fn refusal(ec: &ExecutionContext, lookup: &Json) -> Option<String> {
     if !lookup.is_object() {
@@ -109,9 +110,11 @@ pub(crate) fn refusal(ec: &ExecutionContext, lookup: &Json) -> Option<String> {
     }
     let condition_fields = conditions.into_iter().flat_map(|map| map.keys().map(String::as_str));
     let fields: Vec<&str> = [key, display].into_iter().chain(condition_fields).collect();
-    if let Some(field) = fields.iter().find(|field| access.hidden(field)) {
+    // a record's custom fields as a whole are a map, of which each user sees their own keys
+    let unread = |field: &&&str| access.hidden(field) || access.custom.document(field).is_some();
+    if let Some(field) = fields.iter().find(unread) {
         return Some(format!(
-            "field {field} of {full_name} is a password or encrypted field, which a lookup does not read"
+            "field {field} of {full_name} is a password, encrypted or limited field, which a lookup does not read"
         ));
     }
     // by origin: a view's alias of a UserAccount identity field under any name, through views of views
@@ -167,6 +170,11 @@ fn resolve(ec: &ExecutionContext, lookup: &Json, keys: &BTreeSet<String>) -> Res
         .limit(MAX_KEYS as i64);
     for (name, value) in lookup["conditions"].as_object().into_iter().flat_map(|map| map.iter()) {
         find = find.eq(name, moqui_lib::json::from_json(value));
+    }
+    // of the audit log, no change of a custom field the user does not see
+    let access = sensitive::generic_access(&entity, text(lookup, "entityName", ""));
+    if let Some(condition) = access.custom.audit_condition() {
+        find = find.condition(condition);
     }
     let rows = find.list()?;
     Ok(rows

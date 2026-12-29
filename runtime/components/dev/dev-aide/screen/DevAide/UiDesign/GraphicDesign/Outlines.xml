@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The Outlines dialog of a Graphic Design: the screen outlines it is for (its styles links), each with Remove, and an
+    outline picked to link: the component's own, or another one's by its reference. -->
+<!-- hemp: dev-aide:outline/GraphicDesign -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" standalone="true">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+    <parameter name="reference" required="true"/>
+    <parameter name="design"/>
+
+    <transition name="outlineChoices" method="get" read-only="true">
+        <actions><script><![CDATA[
+            ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .outlineChoices(String(component || ''), String(rootId || ''), String(term || '')))
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- hemp: dev-aide:outline/GraphicDesign#ektsc -->
+    <transition name="addOutline" method="post">
+        <actions><script><![CDATA[
+            if (!outline) ec.message.addError('Pick the outline it is for')
+            else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('add#HempLink', {component, rootId, hash: linkHash || '', reference, type: 'styles', ref: outline})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <transition name="removeOutline" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .write('remove#HempLink', {component, rootId, hash: linkHash || '', reference, type: 'styles', ref: linkRef})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const found = lib.read('get#HempLinks', {component, rootId, reference})
+            linksError = found.error
+            linksSummary = found.summary || reference
+            linkRows = (found.outgoing || []).filter(link => link.type == 'styles')
+                .map(link => Object.assign({}, link, {summary: link.summary || link.target, openUrl: lib.itemUrl(link.target, component, rootId)}))
+            linksMayWrite = !found.error && !found.readOnly
+            linkParams = {component, rootId, reference, design, linkHash: found.hash || ''}
+            ]]></script>
+    </actions>
+    <widgets>
+        <label type="p" text="${linksSummary}" style="text-subtitle1"/>
+        <label type="p" text="${linksError}" style="text-negative" condition="linksError"/>
+        <label type="p" text="No outline is linked yet." style="m-muted" condition="!linksError &amp;&amp; !linkRows.length"/>
+        <form-list name="LinkedOutlines" list="linkRows" skip-form="true" paginate="false">
+            <field name="summary">
+                <conditional-field condition="openUrl" title="Outline"><link url="${openUrl}" url-type="plain" text="${summary}" link-type="anchor"/></conditional-field>
+                <default-field title="Outline"><display/></default-field></field>
+            <field name="remove" align="right"><default-field title="">
+                <link url="removeOutline" text="Remove" link-type="hidden-form" condition="linksMayWrite"
+                        parameter-map="Object.assign({linkRef: target}, linkParams)"/></default-field></field>
+            <columns type="mobile">
+                <column><field-ref name="summary"/></column>
+                <column><field-ref name="remove"/></column>
+            </columns>
+        </form-list>
+        <section name="AddOutline" condition="linksMayWrite"><widgets>
+            <!-- hemp: dev-aide:outline/GraphicDesign#ektsc -->
+            <form-single name="AddOutline" transition="addOutline">
+                <field name="component" from="linkParams.component"><default-field><hidden/></default-field></field>
+                <field name="rootId" from="linkParams.rootId"><default-field><hidden/></default-field></field>
+                <field name="reference" from="linkParams.reference"><default-field><hidden/></default-field></field>
+                <field name="design" from="linkParams.design"><default-field><hidden/></default-field></field>
+                <field name="linkHash" from="linkParams.linkHash"><default-field><hidden/></default-field></field>
+                <field name="outline"><default-field title="Link an outline"><drop-down allow-empty="true">
+                    <dynamic-options transition="outlineChoices" server-search="true" min-length="0"
+                        parameter-map="{component: linkParams.component, rootId: linkParams.rootId}"/></drop-down></default-field></field>
+                <field name="submitButton"><default-field title="Link"><submit/></default-field></field>
+            </form-single>
+        </widgets></section>
+    </widgets>
+</screen>

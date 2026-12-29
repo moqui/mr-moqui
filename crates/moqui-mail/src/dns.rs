@@ -215,6 +215,12 @@ impl Records {
         Ok(())
     }
 
+    /// A name with no TXT records, for [`txt`], until [`Records::fix_txt`] gives it one: a test that asks no resolver.
+    #[cfg(test)]
+    pub(crate) fn fix_no_txt(&self, name: &str) {
+        lock(&self.raw_txt).insert(fqdn(name), Vec::new());
+    }
+
     /// A TXT lookup of `name` that fails as a resolver error (a timeout, a server failure): a test's temporary error.
     #[cfg(test)]
     pub(crate) fn fail_txt(&self, name: &str) {

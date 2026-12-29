@@ -12,16 +12,16 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Overview list's Publish dialog (plans/Dev-HEMP.md 3.5, H21), the terminal's form of the picker Overview.qvue and
+<!-- The Overview list's Publish dialog (plans/archive/Dev-HEMP.md 3.5, H21), the terminal's form of the picker Overview.qvue and
     the Workspace show: the activities offered from the root's unpublished site changes (VcsServices.get#PublishActivities),
     each with why it was offered (file:line and the artifact), all checked, and the files that gave none; a summary.
     Publish commits and pushes them (publish#Site) with an Activity trailer for each activity left checked. -->
-<!-- hemp: dev-aide:outline/Overview -->
+<!-- hemp: dev-aide:outline/Overview dev-aide:outline/Changes -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-include="false" standalone="true">
     <parameter name="rootId" required="true"/>
 
-    <transition name="publish"><parameter name="summary"/><parameter name="activities"/>
+    <transition name="publish" method="post"><parameter name="summary"/><parameter name="activities"/>
         <service-call name="org.moqui.devaide.VcsServices.publish#Site" in-map="{rootId: rootId, summary: summary || '', activities: activities || ''}"/>
         <actions><message type="${published ? 'success' : 'warning'}">${(message || 'Published')}</message></actions>
         <default-response url=".."/>

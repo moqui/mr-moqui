@@ -130,6 +130,8 @@ feature("only registered projections are answered, and a secret is never a value
         const out = {}
         out.stranger = as(users.none, () => changes())
         as(users.view, () => {
+            out.auditGrant = ec.artifactExecution.isPermittedOwn("org.moqui.admin.AuditServices.find#Changes", "AT_SERVICE", "view")
+            out.secretGrant = ec.artifactExecution.isPermittedOwn("org.moqui.admin.AuditServices.find#SecretAccess", "AT_SERVICE", "view")
             out.all = changes()
             out.byProjection = changes({auditProjectionId: "EmailServerDisabled"})
             out.byCategory = changes({category: "connection"})
@@ -149,7 +151,9 @@ feature("only registered projections are answered, and a secret is never a value
         return out
     },
     then(out) {
-        has(out.stranger.error, /ADMIN_AUDIT_VIEW is required/)
+        has(out.stranger.error, /not authorized for AT_SERVICE.*find#Changes/)
+        out.auditGrant == true
+        out.secretGrant == false
         out.all.error === ""
         // the relay's registered changes and nothing else: not the account's, not the enumeration's, not the field whose
         // permission the reader lacks (its entity's every-other-field registration does not answer it either), and not the
@@ -227,6 +231,8 @@ feature("a deleted record's values are in the log, one change, and read as delet
 
 feature("an administrative action on an account leaves a row with the actor, the session and the reason", {
     when() {
+        const confirmed = invoke("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
+        assert(!confirmed.error, confirmed.error)
         const revoked = invoke("org.moqui.admin.IdentityServices.revoke#AccountAccess", {
             userId: users.none,
             kindList: ["loginKeys", "appPasswords"],

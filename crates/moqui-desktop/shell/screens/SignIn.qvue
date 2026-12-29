@@ -24,7 +24,22 @@ along with this software (see the LICENSE.md file). If not, see
     <q-form @submit="submit">
     <q-card flat bordered>
         <q-card-section>
-            <div class="text-h6">{{codeAsk ? t('Authentication code') : t('Sign in to a server')}}</div>
+            <div class="m-shell-sign-in-header">
+                <div class="text-h6">{{codeAsk ? t('Authentication code') : t('Sign in to a server')}}</div>
+                <q-btn v-if="reporter" flat round dense icon="sym_o_more_vert" :aria-label="t('More options')">
+                    <q-menu anchor="bottom right" self="top right">
+                        <q-list dense>
+                            <q-item clickable v-close-popup @click="reportIssue">
+                                <q-item-section>{{t('Report an issue')}}</q-item-section>
+                            </q-item>
+                        </q-list>
+                    </q-menu>
+                </q-btn>
+            </div>
+            <div v-if="askedBy" role="status" class="m-shell-sign-in-reason">
+                <div class="text-weight-medium">{{askedText}}</div>
+                <div>{{reasonText}}</div>
+            </div>
             <div v-if="failed || error" role="alert" class="text-negative q-mt-sm">{{error || failed}}</div>
         </q-card-section>
         <q-card-section v-if="!codeAsk" class="q-gutter-y-sm">
@@ -92,14 +107,23 @@ const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) =
 // test tools read), kept only here for the second factor's step, and dropped when that step ends.
 const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
+const REASON_LABELS = {
+    session_expired: 'Your session expired. Sign in again to continue.',
+    unauthorized: 'Sign in again to continue.',
+    account_required: 'Sign in to use account features.'
+};
 
 module.exports = {
     name: 'DesktopSignIn',
     // asked: Add an account, from the shell of a signed-in one (which Cancel goes back to)
     // retryServer: the server a sign-in that did not finish was to, to try again
+    // state.signInAsked: a page of an account asked for its sign-in, {account, server, reason}: the account's own fields are
+    // filled in, the server that asks is named, and the host goes back to the page after it, or when it is closed
     props: { state: Object, failed: String, asked: Boolean, retryServer: String },
     data() {
-        const current = this.asked ? null
+        const wanted = this.state && this.state.signInAsked;
+        const current = wanted ? ((this.state && this.state.accounts) || []).find((account) => account.id === wanted.account)
+            : this.asked ? null
             : ((this.state && this.state.accounts) || []).find((account) => account.id === (this.state && this.state.current));
         return { server: this.retryServer || (current ? current.server : ''), username: current && !this.retryServer ? current.username : '', password: '', code: '',
             codeAsk: null, sent: false, busy: false, error: '', providers: [], waiting: false, accounts: (this.state && this.state.accounts) || [],
@@ -114,12 +138,36 @@ module.exports = {
         asksMode() { return !!(this.state && this.state.deviceMode === 'choose'); },
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
-        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
+        askedBy() { return (this.state && this.state.signInAsked) || null; },
+        askedText() { return fill(t('{server} asks you to sign in.'), { server: this.askedBy ? this.askedBy.server : '' }); },
+        canCancel() { return (this.asked || !!this.askedBy) && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        // what takes a report here, in an app that has it; the menu is only there with one
+        reporter() {
+            const bridge = host();
+            if (bridge && typeof bridge.reportIssue === 'function') return () => bridge.reportIssue();
+            if (typeof moqui.reportIssue === 'function') return () => moqui.reportIssue();
+            return typeof window.moquiReportIssue === 'function' ? () => window.moquiReportIssue() : null;
+        },
+        reasonText() { return this.askedBy ? t(REASON_LABELS[this.askedBy.reason] || REASON_LABELS.unauthorized) : ''; }
     },
-    beforeUnmount() { held.delete(this); },
+    mounted() {
+        // Android's Back closes a sign-in that a page asked for, as Cancel does
+        if (this.askedBy && moqui.back) moqui.back.base = () => {
+            if (!this.canCancel || this.busy) return false;
+            this.cancel();
+            return true;
+        };
+    },
+    beforeUnmount() {
+        held.delete(this);
+        if (this.askedBy && moqui.back) moqui.back.base = null;
+    },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
+        reportIssue() {
+            Promise.resolve(this.reporter()).catch((err) => { this.error = message(err); });
+        },
         t,
         submit() {
             if (!this.ready || this.busy) return;
@@ -129,11 +177,13 @@ module.exports = {
             host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
-                // signed in: the host shows the account's shell
+                // signed in: the host shows the account's shell, which opens the page that asked again
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                } else held.delete(this);
+                } else {
+                    held.delete(this);
+                }
             }, (err) => {
                 this.busy = false;
                 this.error = message(err);
@@ -160,7 +210,7 @@ module.exports = {
         },
         cancelSso() { host().ssoCancel().then(() => { this.waiting = false; }, (err) => { this.error = message(err); }); },
         back() { held.delete(this); this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
-        cancel() { host().switchAccount(this.state.current).catch((err) => { this.error = message(err); }); },
+        cancel() { (this.askedBy ? host().signInClosed() : host().switchAccount(this.state.current)).catch((err) => { this.error = message(err); }); },
         sendCode(factor) {
             this.busy = true;
             this.sent = false;
@@ -171,7 +221,7 @@ module.exports = {
             }, (err) => { this.busy = false; this.error = message(err); });
         },
         choose(account) {
-            if (account.signedIn) { host().switchAccount(account.id); return; }
+            if (account.signedIn && !(this.askedBy && this.askedBy.account === account.id)) { host().switchAccount(account.id); return; }
             this.server = account.server;
             this.username = account.username;
             this.password = '';

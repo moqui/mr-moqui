@@ -490,6 +490,15 @@ fn sri_methods_called_from_actions() {
         ("/go?x=1".into(), String::new())
     );
     assert_eq!(text_of("trans"), "/Sri/go?p=1&q=two&who=w");
+    // v5.0.0-1.2.2: a name and a value are encoded whatever they look like, so the target reads back what was put in; and a
+    // plain URL that runs script or carries a document goes nowhere, however a browser would still read it
+    assert_eq!(text_of("encoded"), "/Forms?a%2Bb=x%2By%252F+%C3%A9%26c%3D1%23");
+    // one that could be an encoded text already, which "x yA" would be read from
+    assert_eq!(text_of("looksEncoded"), "/Forms?a=x%2By%2541");
+    assert_eq!(
+        text_of("plains"),
+        "# # # # data:image/png;base64,AA== mailto:a@example.com https://example.com/?next=javascript:x /data:x"
+    );
     assert_eq!(
         (text_of("transReadOnly"), text_of("changeReadOnly")),
         ("true".into(), "false".into())

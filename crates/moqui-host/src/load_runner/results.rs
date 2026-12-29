@@ -227,7 +227,7 @@ type SummaryCache = HashMap<PathBuf, (SystemTime, u64, Option<Value>)>;
 
 static SUMMARIES: LazyLock<Mutex<SummaryCache>> = LazyLock::new(Mutex::default);
 
-fn lock_cache() -> std::sync::MutexGuard<'static, SummaryCache> {
+fn lock_cache() -> moqui_lib::sync::MutexGuard<'static, SummaryCache> {
     moqui_lib::sync::lock(&SUMMARIES)
 }
 

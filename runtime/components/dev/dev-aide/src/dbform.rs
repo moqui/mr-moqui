@@ -28,6 +28,7 @@
 //! transaction, so the DbForm is gone only when the extension is written. A dated DbForm, whose fields a render may
 //! read as of another date, stays a DbForm.
 
+// hemp: dev-aide:outline/Customizations
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::EntityFacade;
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
@@ -231,8 +232,7 @@ fn conversion(context: &Context, form_id: &str) -> Result<Conversion, LibError> 
         .get(form_name)
         .ok_or_else(|| LibError::new(format!("{screen} has no form {form_name}")))?;
     let kind = if base.list { "form-list" } else { "form-single" };
-    let after = screen.strip_prefix("component://").unwrap_or(screen);
-    let target = crate::site::site_path(context, &format!("screen-extend/{after}")).ok_or_else(|| {
+    let target = crate::site::extension_of(context, screen).ok_or_else(|| {
         LibError::new("there is no site component to write the extension in: Repositories creates one")
     })?;
     let root = context.root(&target.root_id)?;

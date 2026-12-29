@@ -20,6 +20,7 @@
 //! reached through the application's REST, which the server offers (`application.restBase`); any other through the
 //! framework's. Merging stays on the server's page (question 17).
 
+// hemp: dev-aide:outline/MergeRequests
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;
@@ -376,7 +377,7 @@ pub(crate) fn resolve(context: &Context, root: &Root) -> Result<Option<Json>, Li
                         "repository": repository }),
                     ));
                 }
-                Ok(_) => tried.push(format!("{} has no repository at {url} you may see", server.base)),
+                Ok(_) => tried.push(format!("{} has no repository at {asked} you may see", server.base)),
                 Err(err) => tried.push(err.to_string()),
             }
         }
@@ -468,12 +469,87 @@ pub(crate) fn refresh_after_fetch(context: &Context, root: &Root) {
     if super::client::Server::all(&context.facade, &current_user()).is_empty() {
         return;
     }
-    if let Err(err) = resolve(context, root) {
-        tracing::warn!(
+    match resolve(context, root) {
+        Ok(_) => settle_reviewed(context, root),
+        Err(err) => tracing::warn!(
             "Dev AIDE: the hosted repository of {} was not asked again: {err}",
             root.label
-        );
+        ),
     }
+}
+
+/// Ask the server of each merge request of which something is kept here whether it is done, and forget those that are
+/// ([`crate::agent::agents_file::forget_reviewed`]). After a fetch or a checkout, never in a read. A person waits for it, so
+/// it ends at the first request the server does not answer, and after a while in any case: the rest are asked next time.
+fn settle_reviewed(context: &Context, root: &Root) {
+    use crate::agent::agents_file::{forget_reviewed, reviewed_numbers};
+    /// The most that are asked of at once, and the time for all of them; the next time goes on where this one ended.
+    const MOST: usize = 50;
+    const TIME: std::time::Duration = std::time::Duration::from_secs(10);
+    static ASKED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if context.tier == Tier::View || moqui_core::entity::fence::active() {
+        return;
+    }
+    let git = context.git();
+    let numbers: Vec<String> = reviewed_numbers(&git, main_tree(context, root)).into_iter().collect();
+    let Some(hosted) = hosted(context, root).filter(|_| !numbers.is_empty()) else {
+        return;
+    };
+    let default = hosted.repository["defaultBranch"].as_str().unwrap_or("");
+    let settle = |number: &String, left: std::time::Duration| {
+        let made = match hosted.server.get_within(&merge_request_at(&hosted, number), left) {
+            Ok(made) => client::result_of(&made).clone(),
+            Err((err, answered)) => {
+                tracing::warn!("Dev AIDE: whether merge request !{number} is done was not read: {err}");
+                return answered;
+            }
+        };
+        let item = item_of(&made);
+        let field = |name: &str| item[name].as_str().unwrap_or("");
+        let target = field("targetRef");
+        let target = target.strip_prefix("refs/heads/").unwrap_or(target);
+        let state = item["statusId"].as_str().or_else(|| item["state"].as_str());
+        match state {
+            Some("GmrMerged") if !default.is_empty() && target == default && !field("headCommitId").is_empty() => {
+                forget_reviewed(&git, main_tree(context, root), number, Some(field("headCommitId")));
+            }
+            Some("GmrMerged" | "GmrClosed") => forget_reviewed(&git, main_tree(context, root), number, None),
+            _ => {}
+        }
+        true
+    };
+    let from = ASKED.load(std::sync::atomic::Ordering::Relaxed);
+    let asked = ask_in_turn(&numbers, from, MOST, TIME, settle);
+    ASKED.fetch_add(asked, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Hands `ask` each of `items` once, from the one at `from` on, with the time left of `time`: at most `most` of them, to
+/// the first of which it says that none answered. How many it was handed.
+pub(super) fn ask_in_turn<T>(
+    items: &[T],
+    from: usize,
+    most: usize,
+    time: std::time::Duration,
+    mut ask: impl FnMut(&T, std::time::Duration) -> bool,
+) -> usize {
+    let until = std::time::Instant::now() + time;
+    let count = items.len().min(most);
+    for (asked, item) in items
+        .iter()
+        .cycle()
+        .skip(from % items.len().max(1))
+        .take(count)
+        .enumerate()
+    {
+        let left = until.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return asked;
+        }
+        if !ask(item, left) {
+            return asked + 1;
+        }
+    }
+    count
 }
 
 /// `resolve#RootHosting`: the root's hosted repository, asked of the connected servers now.
@@ -543,6 +619,29 @@ fn get_merge_requests(
     Ok(out)
 }
 
+/// What the server answers of merge request `number`: with its approvals and checks beside it from the framework's REST.
+fn merge_request_of(hosted: &Hosted, number: &str) -> Result<Json, LibError> {
+    let path = merge_request_at(hosted, number);
+    Ok(client::result_of(&hosted.server.get(&path, &[])?).clone())
+}
+
+/// Where the server has merge request `number`.
+fn merge_request_at(hosted: &Hosted, number: &str) -> String {
+    super::threads::merge_request_path(
+        &hosted.via(),
+        &hosted.server.rest_path("repositories"),
+        &hosted.id(),
+        number,
+    )
+}
+
+/// The merge request in such an answer: beside the others, or an application's, which is the answer itself.
+fn item_of(made: &Json) -> &Json {
+    Some(&made["mergeRequest"])
+        .filter(|item| item.is_object())
+        .unwrap_or(made)
+}
+
 /// `get#MergeRequest`: one merge request of the hosted repository by its number: as the list shows it, with its
 /// description, head, approvals, checks and what keeps it from merging, from the framework's REST or the application's.
 fn get_merge_request(
@@ -558,20 +657,8 @@ fn get_merge_request(
     if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(LibError::new("a merge request's number is a whole number"));
     }
-    let path = super::threads::merge_request_path(
-        &hosted.via(),
-        &hosted.server.rest_path("repositories"),
-        &hosted.id(),
-        &number,
-    );
-    let answer = hosted.server.get(&path, &[])?;
-    let made = client::result_of(&answer);
-    // the framework answers the merge request beside its approvals and checks; an application, the merge request
-    let item = if made["mergeRequest"].is_object() {
-        &made["mergeRequest"]
-    } else {
-        made
-    };
+    let made = merge_request_of(&hosted, &number)?;
+    let item = item_of(&made);
     let mut detail = merge_request_item(item, &hosted.server);
     let pick = |value: &Json, keys: &[&str]| -> Json {
         keys.iter()
@@ -582,11 +669,11 @@ fn get_merge_request(
     };
     detail["description"] = pick(item, &["description", "body"]);
     detail["headCommitId"] = pick(item, &["headCommitId"]);
-    detail["approvalCount"] = pick(made, &["approvalCount", "approvals"]);
+    detail["approvalCount"] = pick(&made, &["approvalCount", "approvals"]);
     if detail["checkState"].is_null() {
-        detail["checkState"] = pick(made, &["checkState"]);
+        detail["checkState"] = pick(&made, &["checkState"]);
     }
-    detail["missing"] = pick(made, &["missingList", "missing"]);
+    detail["missing"] = pick(&made, &["missingList", "missing"]);
     let mut out = Parameters::new();
     out.insert("mergeRequest".into(), json_value(&detail));
     Ok(out)
@@ -890,6 +977,11 @@ fn checkout_branch(parameters: &Parameters, number: &str) -> String {
         .unwrap_or_else(|| format!("mr/{number}"))
 }
 
+/// The first ten characters of a commit's id, as a message shows it.
+fn short_id(commit: &str) -> String {
+    commit.chars().take(10).collect()
+}
+
 /// What checking out a merge request means here: its code runs in this instance.
 pub const CHECKOUT_WARNING: &str = "This is someone else's code: the file watcher reloads it into this instance as it \
     is checked out, so its services, screens and scripts run here with your rights. Read the changes first.";
@@ -897,7 +989,9 @@ pub const CHECKOUT_WARNING: &str = "This is someone else's code: the file watche
 /// `checkout#MergeRequest`: `refs/merge-requests/<n>/head` of the hosted remote fetched into a local branch (`mr/<n>`
 /// by default) and switched to. A branch is never overwritten by force: a new branch is made from the head; the
 /// merge request's own `mr/<n>` takes a new head only when it has no commits of its own that the head lacks; any other
-/// branch that exists is refused. The answer warns that the code now runs here (hot reload).
+/// branch that exists is refused. With `headCommitId` (the head the page showed) only that commit is checked out: a
+/// head that moved since is refused, before any branch changes. The answer warns that the code now runs here (hot
+/// reload).
 fn checkout_merge_request(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -931,10 +1025,25 @@ fn checkout_merge_request(
     let fetched =
         run_network_with(&context, root, &["fetch", "--", &hosted.remote, &source], None)?.checked("fetch")?;
     shown.push_str(&fetched.stderr);
+    // the commit fetched, by its id from here on: what was compared is what is checked out
+    let head = context
+        .git()
+        .read(&root.path, &["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?
+        .trim()
+        .to_string();
+    let expected = text(parameters, "headCommitId");
+    if !expected.is_empty() && !expected.eq_ignore_ascii_case(&head) {
+        return Err(LibError::new(format!(
+            "merge request !{number} is at {} now, not at {}: it has changed since you read it, so read its changes \
+             again, then check it out",
+            short_id(&head),
+            short_id(&expected)
+        )));
+    }
     if exists {
         let ahead = context
             .git()
-            .read(&root.path, &["rev-list", "--count", &format!("FETCH_HEAD..{local}")])
+            .read(&root.path, &["rev-list", "--count", &format!("{head}..{local}")])
             .map(|out| out.trim().to_string())
             .unwrap_or_default();
         if ahead != "0" {
@@ -948,28 +1057,24 @@ fn checkout_merge_request(
             // the working tree's own changes are kept; a change that the new head touches stops it
             context
                 .git()
-                .run(&root.path, Mode::Write, &["reset", "--keep", "FETCH_HEAD"], &[], None)?
+                .run(&root.path, Mode::Write, &["reset", "--keep", &head], &[], None)?
                 .checked("reset --keep")?
         } else {
             context
                 .git()
-                .run(
-                    &root.path,
-                    Mode::Write,
-                    &["update-ref", &local, "FETCH_HEAD"],
-                    &[],
-                    None,
-                )?
+                .run(&root.path, Mode::Write, &["update-ref", &local, &head], &[], None)?
                 .checked("update-ref")?
         };
         shown.push_str(&moved.stdout);
     } else {
         let made = context
             .git()
-            .run(&root.path, Mode::Write, &["branch", &branch, "FETCH_HEAD"], &[], None)?
+            .run(&root.path, Mode::Write, &["branch", &branch, &head], &[], None)?
             .checked("branch")?;
         shown.push_str(&made.stderr);
     }
+    // kept before the tree holds it, so the files its author wrote are known as theirs (crate::agent::agents_file)
+    crate::agent::agents_file::keep_reviewed(&context.git(), root, &number, &head)?;
     if current != branch {
         let switched = context
             .git()
@@ -981,10 +1086,12 @@ fn checkout_merge_request(
         &context,
         root,
         "checkout-merge-request",
-        json!({ "number": number, "branch": branch }),
+        json!({ "number": number, "branch": branch, "commit": head }),
     );
+    settle_reviewed(&context, root);
     let mut out = Parameters::new();
     out.insert("branch".into(), Value::string(branch));
+    out.insert("headCommitId".into(), Value::string(head));
     out.insert("output".into(), Value::string(shown));
     out.insert("warning".into(), Value::string(CHECKOUT_WARNING));
     // the file watcher reloads what changed; a changed entity or conf file still takes a restart

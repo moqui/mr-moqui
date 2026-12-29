@@ -530,8 +530,9 @@ fn each_budget() {
     // Time: a section that loops forever stops at its budget and is left out; the rest renders.
     let looping = stone_with(&[(
         "sections/hero.html.fancy-locked",
-        // Catastrophic backtracking: runs for ever without allocating.
-        Some("<section>${/(a+)+$/.test('a'.repeat(60) + 'b')}</section>"),
+        // Catastrophic backtracking (the back-reference keeps it from the engine's automaton): runs for ever without
+        // allocating.
+        Some("<section>${/(a+)+\\1$/.test('a'.repeat(60) + 'b')}</section>"),
     )]);
     let mut request = product_request();
     request.limits = Limits::default().lowered_by(&json!({"renderTimeMs": 150}));
@@ -915,6 +916,32 @@ fn foreign_content_cannot_hide_markup() {
         "{:?}",
         rendered.omitted
     );
+}
+
+/// Text in a `<textarea>` or in an SVG's `<title>` and comments between elements are ordinary markup, in the source and
+/// in the output.
+#[test]
+fn text_only_elements_and_comments_pass() {
+    let block = "blocks/text.html.fancy-locked";
+    let markup =
+        "<!-- the icon --><svg viewBox=\"0 0 8 8\"><title>Cart &amp; bag</title><!-- a dot --><circle r=\"4\"/></svg>\
+                  <textarea rows=\"2\">3 < 5 &lt;b&gt;</textarea><p>after</p>";
+    let changes = [(block, Some(markup))];
+    assert_eq!(errors(&validate_stone(&changes)), Vec::<String>::new());
+    let rendered = render(&stone_with(&changes), &product_request());
+    assert!(rendered.html.contains(markup), "{:?}", rendered.diagnostics);
+}
+
+/// A presentation attribute is CSS: colors, keywords and references to the drawing's own ids pass, in a template and in
+/// an SVG asset.
+#[test]
+fn svg_presentation_attributes_pass() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 8 8\"><path d=\"M0 0L8 8\" fill=\"none\" \
+               stroke=\"currentColor\" filter=\"url('#soft')\" clip-path=\"url(#a\\.b)\"/>\
+               <circle r=\"4\" fill=\"url(#shade) #fff\" stroke=\"rgb(0 0 0 / 50%)\" mask=\"url( #cut )\"/></svg>";
+    assert_eq!(sanitize_svg(svg), svg);
+    let block = "blocks/text.html.fancy-locked";
+    assert_eq!(errors(&validate_stone(&[(block, Some(svg))])), Vec::<String>::new());
 }
 
 #[test]

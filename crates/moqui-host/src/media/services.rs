@@ -56,6 +56,7 @@ fn register_services(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<
     moqui_core::rust_service!(map, compose_recording)?;
     moqui_core::rust_service!(map, remove_media_variants)?;
     moqui_core::rust_service!(map, drain_recording_exports)?;
+    moqui_core::rust_service!(map, drain_videos)?;
     Ok(())
 }
 
@@ -214,6 +215,7 @@ fn media_params(parameters: &Parameters) -> Result<MediaParams, String> {
         end_ms: number(parameters, "endMs")?,
         sample_rate: small(parameters, "sampleRate")?,
         loudness: flag(parameters, "loudness"),
+        tags: BTreeMap::new(),
     })
 }
 
@@ -294,10 +296,16 @@ fn transcode_media(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             "An output location is taken only from a caller that checked where the file may go (authorization disabled)",
         );
     }
-    let params = match media_params(parameters) {
+    let mut params = match media_params(parameters) {
         Ok(params) => params,
         Err(why) => return refuse("badRequest", &why),
     };
+    if let Some(Value::Map(tags)) = parameters.get("tags") {
+        params.tags = tags
+            .iter()
+            .map(|(name, value)| (name.clone(), moqui_lib::object::to_plain_string(value)))
+            .collect();
+    }
     match super::transcode(
         &*factory()?,
         &source,
@@ -425,6 +433,7 @@ fn status_value(status: &MediaStatus) -> Value {
     ] {
         map.insert(key.to_string(), strings(value));
     }
+    map.insert("tags".to_string(), Value::Bool(pool.tags));
     for (key, value) in [
         ("workers", pool.workers),
         ("readyWorkers", pool.ready_workers),
@@ -474,8 +483,9 @@ fn get_media_status(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
     Ok(BTreeMap::from([("status".to_string(), status_value(&status))]))
 }
 
-/// The readiness of the media helper: its state (`ready` or `warning`), reason code and message.
-pub(crate) fn readiness_of(status: &MediaStatus) -> (&'static str, Option<&'static str>, String) {
+/// The readiness of the media helper: its state (`ready` or `warning`), reason code and message. What does not hold the
+/// helper on this system is told, and is a warning in `production` only: a developer's machine may have none of it.
+pub(crate) fn readiness_of(status: &MediaStatus, production: bool) -> (&'static str, Option<&'static str>, String) {
     if !status.built {
         return (
             "ready",
@@ -488,14 +498,25 @@ pub(crate) fn readiness_of(status: &MediaStatus) -> (&'static str, Option<&'stat
     }
     let pool = status.pool.clone().unwrap_or_default();
     match pool.state.as_str() {
-        "ready" => (
-            "ready",
-            None,
-            format!(
+        "ready" => {
+            let answers = format!(
                 "The media helper answers: {} {}, FFmpeg {}",
                 pool.helper, pool.helper_version, pool.ffmpeg
-            ),
-        ),
+            );
+            if pool.missing.is_empty() {
+                return ("ready", None, answers);
+            }
+            let message = format!(
+                "{answers}. This system does not hold it to all of its limits: {}. Run it on Linux with Landlock and seccomp, \
+                 or have it convert nothing without them (media@require-sandbox)",
+                pool.missing.join("; ")
+            );
+            if production {
+                ("warning", Some("HELPER_NOT_HELD"), message)
+            } else {
+                ("ready", None, message)
+            }
+        }
         "starting" => ("ready", None, "The media helpers are starting".to_string()),
         _ => (
             "warning",
@@ -510,7 +531,7 @@ pub(crate) fn readiness_of(status: &MediaStatus) -> (&'static str, Option<&'stat
 }
 
 /// `check#MediaReadiness`, the readiness provider `media.helper` (`ADMIN_OVERVIEW_VIEW`): one check, a warning when
-/// `media@enabled` is on and no helper answers.
+/// `media@enabled` is on and no helper answers, and in production when the system does not hold the one that does.
 fn check_media_readiness(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     if param(parameters, "providerKey") != READINESS {
         return Err(LibError::new(format!(
@@ -527,7 +548,7 @@ fn check_media_readiness(parameters: &Parameters, _facade: &EntityFacade) -> Out
         .into());
     }
     let status = super::status(&*factory()?, true);
-    let (state, reason, message) = readiness_of(&status);
+    let (state, reason, message) = readiness_of(&status, moqui_core::web::is_production());
     let mut check = ValueMap::default();
     check.insert("checkKey".to_string(), Value::string(READINESS));
     check.insert("title".to_string(), Value::string("Media helper"));
@@ -815,7 +836,7 @@ fn compose_recording(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 let mut told = progress_parameters.clone();
                 let heard = f32::from_bits(fraction.load(std::sync::atomic::Ordering::Relaxed));
                 told.insert("fraction".to_string(), Value::F64(f64::from(heard)));
-                match moqui_core::service::call::sync_with_owned(
+                match moqui_core::service::call::sync_apart(
                     &progress_service,
                     told,
                     &moqui_core::service::call::CallOptions::default(),
@@ -894,6 +915,19 @@ fn remove_media_variants(parameters: &Parameters, _facade: &EntityFacade) -> Out
         "removedCount".to_string(),
         Value::I64(i64::try_from(removed).unwrap_or(i64::MAX)),
     )]))
+}
+
+/// `drain#Videos`: wakes the drain that makes the videos asked of a model ([`super::drain`]), as
+/// [`drain_recording_exports`] does the exports'. Only for a caller with authorization disabled (VideoServices).
+fn drain_videos(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        return refuse(
+            "notAllowed",
+            "The videos' drain is woken only by the video services (authorization disabled)",
+        );
+    }
+    super::drain::wake_videos(&factory()?);
+    Ok(BTreeMap::new())
 }
 
 /// `drain#RecordingExports`: wakes the drain that runs the call recordings' exports ([`super::drain`]), started on a

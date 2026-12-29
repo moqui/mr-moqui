@@ -19,7 +19,7 @@
 //! whole.
 
 use crate::decode::decode;
-use crate::ogg::packets;
+use crate::ogg::opus_packets;
 use crate::opus::OpusDecoder;
 
 /// The rate the peaks are taken at.
@@ -86,12 +86,8 @@ fn last_granule(bytes: &[u8]) -> Option<u64> {
 
 /// The waveform of an Ogg Opus file, at most `max_seconds` of it read.
 fn of_ogg_opus(bytes: &[u8], count: usize, max_seconds: usize) -> Result<Waveform, String> {
-    let packets = packets(bytes)?;
-    let head = packets.first().ok_or("an empty Ogg file")?;
-    if head.len() < 19 || &head[..8] != b"OpusHead" {
-        return Err("not Ogg Opus".to_string());
-    }
-    let pre_skip48 = u64::from(u16::from_le_bytes([head[10], head[11]]));
+    let (pre_skip, packets) = opus_packets(bytes)?;
+    let pre_skip48 = u64::from(pre_skip);
     let ratio = u64::from(crate::RATE / PEAK_RATE);
     let length48 = last_granule(bytes).unwrap_or(0).saturating_sub(pre_skip48);
     let limit = max_seconds.saturating_mul(PEAK_RATE as usize);
@@ -104,10 +100,9 @@ fn of_ogg_opus(bytes: &[u8], count: usize, max_seconds: usize) -> Result<Wavefor
     let mut peaks = vec![0u8; count];
     let mut frame = Vec::new();
     let mut index = 0usize;
-    // the second packet is OpusTags
-    for packet in packets.iter().skip(2).filter(|packet| !packet.is_empty()) {
+    for packet in packets {
         frame.clear();
-        decoder.decode_f32(packet, &mut frame).map_err(|e| e.to_string())?;
+        decoder.decode_f32(&packet?, &mut frame).map_err(|e| e.to_string())?;
         let skipped = skip.min(frame.len());
         skip -= skipped;
         for sample in &frame[skipped..] {

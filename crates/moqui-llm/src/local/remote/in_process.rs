@@ -90,6 +90,8 @@ impl Spawn for InProcess {
                 .chain(self.gpus.iter().cloned())
                 .collect(),
             ),
+            // its GPUs are names in a list: none is opened, and none is lost
+            lost_gpu: || None,
         };
         std::thread::Builder::new()
             .name("ml-helper-in-process".to_string())

@@ -74,11 +74,33 @@ body:not(.body--dark) :is(.q-card, .q-menu, .q-table__card, .q-stepper, .q-tab-p
 @media (max-width: 599.98px) { .q-dialog__inner > .m-reference-dialog { width:100vw; max-width:100vw; height:100%; max-height:100%; } }
 /* between the header buttons that open the tray and the ones that go to a screen */
 #top .m-header-divider { background:currentColor; opacity:.2; margin-top:12px; margin-bottom:12px; }
-/* the shell indicators (moqui.shellIndicators): a dense chip each, its label cut short from 600 px, its icon alone below */
-#top .m-shell-indicator { flex:0 1 auto; min-width:0; max-width:240px; }
+/* Keep a whole icon even when a long breadcrumb competes with the indicators. */
+#top .m-shell-indicator { flex:0 1 auto; min-width:32px; max-width:240px; }
 #top .m-shell-indicator .q-chip__content { flex-wrap:nowrap; min-width:0; }
 #top .m-shell-indicator-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-@media (max-width:599.98px) { #top .m-shell-indicator { padding:0 6px; } #top .m-shell-indicator .q-chip__icon--left { margin-right:0; } }
+/* Use the margins for buttons before breaking the toolbar onto a second line. */
+@media (max-width:699.98px) {
+    #top .q-toolbar { padding:0 4px; flex-wrap:wrap; }
+    #top .m-header-divider { display:none; }
+    #top .q-toolbar > .q-btn { margin:4px 0; }
+    #top #m-launcher { padding-inline:4px; }
+}
+@media (max-width:899.98px) {
+    #top .m-shell-indicator { flex:none; min-width:0; padding:0 6px; }
+    #top .m-shell-indicator-label { display:none; }
+    #top .m-shell-indicator .q-chip__icon--left { margin-right:0; }
+}
+/* Let a long trail wrap before the controls. */
+#m-breadcrumbs { min-width:0; overflow-wrap:anywhere; }
+@media (max-width:439.98px) {
+    #top .q-toolbar > .q-btn--round { min-width:32px; padding-inline:0; }
+    #top .m-shell-indicator { margin-inline:2px; }
+}
+/* A conditional account plugin can render only a Vue comment. */
+.m-account-plugin:has(> .q-item__section:empty) { display:none; }
+@media (max-width:599.98px) {
+    #top #m-record-walk { order:1; flex-basis:100%; justify-content:center; margin-left:0; }
+}
 body { background-image:var(--m-page-bg-image, none); }
 .q-btn--rectangle { border-radius:var(--m-btn-radius, 3px); border:var(--m-btn-border, 0); }
 .q-btn.bg-primary { background:var(--m-btn-primary-bg, var(--q-primary)) !important; }
@@ -128,6 +150,8 @@ a { color:var(--m-link); text-decoration:none; }
    In light mode the page is white and the panels are white with only a hairline border, so they do not stand out (dark mode
    already separates them by the tint step of the panel over the body). Put the light-mode content on a light gray ground and
    give the white panels a soft shadow, the standard app-frame elevation. */
+/* Ordinary pages keep their padding. A full-height pane ends at the bottom of its scroll container. */
+:is(.m-layout-page, .m-float-screen):has(.m-page-fill, .m-dev-workspace) { padding-bottom:0 !important; }
 body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:var(--m-page-bg-image, none); }
 .m-container-box, .m-number-card, .m-nav-card, .m-card, .q-table__card { box-shadow:var(--m-card-shadow, 0 1px 2px rgba(0,0,0,.05), 0 1px 3px rgba(0,0,0,.08)) !important; } /* the panels are q-card--flat no-shadow, which is !important */
 
@@ -136,6 +160,8 @@ body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:va
    q-ma-sm, 8px) lets the content breathe the way the consumer apps do. The dashboard's 8px sides are the q-mx-sm class
    the template writes, so its cards stay flush with the boxes, which carry q-ma-sm. */
 .m-container-box { margin-top:12px; margin-bottom:12px; }
+/* a container a screen gives the look of a box has no dark class of its own */
+.body--dark .q-card.m-container-box { background:var(--m-panel-bg); color:#fff; }
 /* Opt-in section jumps leave the heading below the fixed 50px shell toolbar. */
 .m-anchor-section { scroll-margin-top:66px; }
 .m-dashboard { margin-top:12px; margin-bottom:0; }
@@ -157,6 +183,8 @@ body:not(.body--dark) .q-page { background:var(--m-page-bg); background-image:va
 strong, .text-strong { font-weight:bold; }
 
 form, fieldset { border:none; display:contents; }
+/* the form of a link that posts takes the gutter of its row, as the links beside it do */
+[class*="q-gutter-"] > .m-link-form { display:inline-block; width:auto; }
 
 /* Quasar styles have huge h? sizes by default, trim down to something more reasonable */
 h1, .text-h1 { font-size:calc(2.5rem * var(--m-fs-large-scale)); line-height:calc(2.5rem * var(--m-fs-large-scale)); letter-spacing:initial; }
@@ -171,9 +199,6 @@ pre { text-wrap: normal; white-space: pre-line; word-wrap: normal; word-break: n
 
 /* ====== shell ====== */
 
-/* A dev or test deployment marks the window with a small square in the corner (the color is the webapp-list/webapp[webroot]@dev-marker-color conf
-   property, set on the body by the shell; an empty value turns it off). It never overrides the theme's colors. */
-body:is(.dev,.test)::after { content:""; position:fixed; right:10px; bottom:10px; width:12px; height:12px; background:var(--m-dev-marker); pointer-events:none; z-index:9000; }
 /* The page is a shade darker than its surfaces, as in dark mode (page --q-dark-page, surfaces --q-dark): a light grey page with
    the header, drawer, cards, boxes and dialogs white; an outlined field on the page itself stays white too (the body's background
    is --m-page-bg, in the tokens above). */
@@ -230,7 +255,7 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .body--dark .m-drawer > .q-item.m-drawer-current { background:var(--m-drawer-current-bg, color-mix(in srgb, var(--q-primary) 26%, transparent)); }
 
 /* the app title as the menu of the app's top-level screens: the size of the breadcrumbs that follow it and in line with them, not a toolbar button */
-.q-btn.m-app-screens { min-height:0; padding:2px 8px 0 0; }
+.q-btn.m-app-screens { min-height:0; padding:4px 8px; margin-inline-end:4px; }
 .q-btn.m-app-screens .q-icon { font-size:18px; }
 #m-breadcrumbs .q-breadcrumbs__el { color:var(--m-header-fg); }
 .q-btn.m-breadcrumb-menu { min-height:1.5em; margin:0; padding:0 2px; font:inherit; }
@@ -246,15 +271,40 @@ body.m-drawer-resizing .q-drawer, body.m-drawer-resizing .q-page-container, body
 .m-palette .q-item__section--avatar.m-palette-icon { min-width:32px; }
 .m-palette .q-item.m-palette-active { color:inherit; background:color-mix(in srgb, var(--q-primary) 12%, transparent); }
 .body--dark .m-palette .q-item.m-palette-active { background:color-mix(in srgb, var(--q-primary) 24%, transparent); }
-/* the tray panel: at the right of the canvas between the header and the footer, over the screen; the full width on a phone */
+/* the tray panel: at the right of the canvas below the header, over the screen, as wide as its left border is dragged
+   (m-tray-resize, the shell's trayResizeStart); the full width on a phone */
 .q-page-sticky.m-tray-sticky { z-index:1000; align-items:stretch; justify-content:flex-end; max-width:100%; }
 .m-tray { width:400px; max-width:100%; height:100%; border-top:none; border-bottom:none; border-right:none; }
+.m-drawer-resize.m-tray-resize { left:-5px; right:auto; }
 @media (max-width: 599.98px) { .q-page-sticky.m-tray-sticky, .m-tray { width:100%; } }
-.m-tray .q-tab { padding:0 10px; min-height:40px; }
+.m-float-body > .m-tray { width:100%; border:none; }
+.m-tray > .row .q-tab { padding:0 8px; min-height:40px; }
+/* With all four tabs docked, put counts beside the icons and leave the labels clear. */
+.m-tray > .row .q-tab__content.column .q-badge { top:2px; right:-10px; }
 .m-tray-body { overflow-y:auto; min-height:0; }
 @media print { .m-tray-sticky { display:none!important; } }
 /* floats (WebrootFloats.js, plans/archive/Terminal-Fancy.md §10): a fixed layer over the page, the header (2000) and the docked drawers,
    below the call's ring bar (2100), an overlay drawer (3000), dialogs and menus (6000) and notices; it takes no pointer itself */
+/* A reserved page scrolls in its own frame. Windows and the handles stay on the full viewport. */
+body.m-layout-open:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
+    margin-top:var(--m-layout-top); height:var(--m-layout-height) !important; min-height:0 !important; overflow:auto;
+}
+/* A page framed over what a component draws behind the shell, which sets body.m-page-framed: clear of the window's edges and
+   scrolling in its own frame, below the room floats reserve. No transform or filter here: either would trap a fixed child. */
+body.m-page-framed:not(.m-chat-single, .m-terminal-solo) :is(.m-layout-page, .m-assist-canvas) {
+    margin:calc(var(--m-layout-top, 0px) + var(--m-frame-top, 16px)) var(--m-frame-side, 48px) 0; overflow:auto;
+    height:calc(var(--m-layout-height, 100vh) - var(--m-frame-top, 16px) - var(--m-frame-bottom, 16px)) !important;
+    min-height:0 !important; background:var(--m-page-bg);
+}
+/* a page of a set height: the wrappers around a screen are as tall as it, so its first heading's margin stays inside them */
+body:is(.m-layout-open, .m-page-framed) .m-layout-page > div:not([class]),
+body:is(.m-layout-open, .m-page-framed) .m-layout-page > div:not([class]) > div:not([class]) { display:flow-root; }
+@media (max-width: 599.98px) { body.m-page-framed { --m-frame-top:0px; --m-frame-side:0px; --m-frame-bottom:0px; } }
+.m-layout-handle { position:absolute; left:50%; transform:translateX(-50%); width:64px; height:12px; display:grid; place-items:center;
+    z-index:100002; pointer-events:auto; touch-action:none; cursor:row-resize; }
+.m-layout-handle::after { content:""; width:44px; height:4px; border-radius:4px; background:var(--m-muted, #808080); opacity:.55; }
+.m-layout-handle:is(:hover,:focus-visible,:active)::after { background:var(--q-primary); opacity:1; }
+body.m-chat-single .m-layout-handle { display:none; }
 .m-float-layer { position:fixed; inset:0; z-index:2050; pointer-events:none; }
 .m-float { position:absolute; pointer-events:auto; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border);
     border-radius:8px; box-shadow:0 8px 24px rgba(0,0,0,.18), 0 2px 6px rgba(0,0,0,.12); overflow:hidden; min-width:0; min-height:0; }
@@ -295,9 +345,25 @@ body.m-float-over-modal .q-menu, body.m-float-over-modal .q-dialog.m-assist-popu
 /* a drag at the window's home docks it at the drop (plans/archive/Terminal-Fancy.md §15): a dashed outline of where it goes, labelled */
 .m-float-snap--home { border-style:dashed; display:flex; align-items:center; justify-content:center; }
 .m-float-snap-label { padding:2px 10px; border-radius:12px; background:var(--q-primary); color:#fff; font-size:13px; font-weight:500; }
+/* Entity Watch (js/WebrootWatch.js): the notice in its window, or as a bar where nothing floats; the chips; the dialog of conflicts */
+.m-watch-notice { flex:1 1 0; min-height:0; overflow:auto; padding:12px; display:flex; flex-direction:column; gap:8px; }
+.m-watch-buttons { margin-top:auto; }
+.m-watch-person { min-height:32px; }
+.m-watch-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.m-watch-text.ellipsis { white-space:nowrap; }
+.m-watch-bar { position:fixed; left:0; right:0; bottom:0; z-index:2051; max-height:50vh; background:var(--m-panel-bg); color:var(--m-text);
+    border-top:1px solid var(--m-border); box-shadow:0 -4px 16px rgba(0,0,0,.18); }
+.m-watch-bar--over { z-index:6001; }
+.m-watch-chips { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(12px + var(--m-layout-bottom, 0px)); z-index:2049; display:flex; gap:8px; }
+.m-watch-conflict { border-bottom:1px solid var(--m-divider); padding-bottom:12px; }
+/* a field someone else is in, of a form filled in together (js/WebrootTogether.js) */
+[data-with] { position:relative; outline:2px solid var(--q-secondary); outline-offset:1px; border-radius:4px; }
+[data-with]::after { content:attr(data-with); position:absolute; right:4px; top:-9px; z-index:1; max-width:60%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+    padding:0 6px; border-radius:4px; font-size:11px; line-height:16px; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--q-secondary); pointer-events:none; }
 /* the strip at the bottom: Arrange and the minimized windows */
-.m-float-strip { position:absolute; left:8px; bottom:8px; max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
+.m-float-strip { position:absolute; left:8px; bottom:calc(8px + var(--m-layout-bottom, 0px)); max-width:calc(100% - 16px); gap:4px; overflow-x:auto; pointer-events:none; z-index:100001; }
 .m-float-strip > * { pointer-events:auto; }
+.m-layout-handle ~ .m-float-strip { max-width:calc(50% - 48px); }
 .m-float-strip-btn { background:var(--m-panel-bg); border:1px solid var(--m-border); }
 .m-float-chip.q-chip { margin:0; max-width:220px; background:var(--m-panel-bg); color:var(--m-text); border:1px solid var(--m-border); }
 @media print { .m-float-layer { display:none!important; } }
@@ -369,10 +435,22 @@ form.q-form { width:100%; }
 
 .big-row { display:flex; flex-wrap:wrap; justify-content:flex-start; align-items:center; gap:4px 8px; }
 .big-row.text-center { justify-content:center; }
+/* a drop-down is as wide as its chosen text: no wider than the row, or a phone's page is */
+.big-row-item { max-width:100%; }
 .big-row-item .q-field { display:inline-flex; }
 
 .form-date-find { display:inline-flex; }
 .form-list-nav-row { padding:4px 8px; }
+/* Give the pager unused space beside the list actions. Wrap the range and the page buttons
+   as units when the list is narrow, keeping the page numbers in reading order. */
+.form-list-nav-row > .col-sm-6 { flex:1 1 auto; width:auto; max-width:100%; }
+.form-list-nav-row > .col-xs-12 > .row:has(> .m-form-pager) { align-items:center; justify-content:flex-end; }
+form.q-form.m-form-go-page { display:inline-flex; width:auto; }
+.m-form-pager { max-width:100%; }
+.form-list-nav-row .q-pagination { max-width:100%; overflow-x:auto; }
+.form-list-nav-row .q-pagination__content { margin:0; }
+.form-list-nav-row .q-pagination__middle { flex-wrap:nowrap; }
+.form-list-nav-row .q-pagination .q-btn { margin:0; }
 .m-text-find-options, .m-date-period-options { min-width:220px; }
 
 /* Search fields and configuration lists scroll independently of their actions. A wide desktop dialog groups
@@ -482,6 +560,8 @@ td, .td { min-height:21px; }
 .table.m-cols-natural { width: max-content !important; }
 .table.m-cols-natural :is(.th, .td), .table.m-cols-natural :is(.th, .td) * { white-space: nowrap !important; }
 .table.m-cols-least { width: min-content !important; }
+/* a text area that grows with its text needs its cols, not its words on one line, which would leave the columns beside it out */
+.table:is(.m-cols-natural, .m-cols-least) .q-textarea--autogrow textarea { field-sizing: fixed; }
 /* the room probe: the grid as wide as it could be, so a box with a max-width, or one that follows its content, gives its room */
 .table.m-cols-probe { min-width: 200vw !important; }
 .q-table .th.m-cols-more { width: 1%; padding-left: 0; padding-right: 4px; text-align: right; vertical-align: middle; }
@@ -591,13 +671,12 @@ ul.float-plain.condensed li { margin: 0 4px 0 0; padding: 4px; }
     *, *:before, *:after { background: transparent none !important; }
     body { background: white none !important; font-size: 10px; }
 
-    #top, #footer, .q-drawer, .q-tabs, .q-btn, .form-list-nav-row { display: none; }
+    #top, .q-drawer, .q-tabs, .q-btn, .form-list-nav-row { display: none; }
     .q-page-container { padding:0!important; }
 
     tbody>tr:nth-child(even)>td, .tbody .tr:nth-child(even)>.td { background-color: #EEEEEE !important; }
 }
 
-.ScreenTreeNested { margin: 4px 0 4px 12px; padding: 0 0 0 12px; border-left: 1px dashed lightgrey; }
 
 /* container-box, container-panel, hover image and widget details the macros write */
 .m-container-box.m-box-primary { border-left: 3px solid var(--q-primary); }
@@ -636,6 +715,8 @@ span.hover-image-container:hover img.hover-image { display: initial; margin: 10p
 .m-status-bar { gap: 6px 12px; }
 .m-status-stages { gap: 4px; }
 .m-status-actions { gap: 6px; }
+/* a row of controls that stand as far apart whatever margins each has (a dialog's button, a link's form, a chip) */
+.m-row-gap { gap:4px 6px; }
 form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-status-sep { margin: 0 -2px; }
 
@@ -644,13 +725,49 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
    divider) is the facts with the actions (m-record-actions) at its right. From 1024px the status-bar's stages sit on one line
    with its buttons under them, both at the right; below that everything stacks at the left. */
 .m-record-header { background:var(--m-panel-bg); border:1px solid var(--m-border); border-radius:4px; padding:12px 16px; margin-bottom:8px; }
-.m-record-title h5, .m-record-title .text-h5 { margin:0 0 4px; line-height:1.5rem; }
+.m-record-title h5, .m-record-title .text-h5 { margin-block:0 4px; line-height:1.5rem; }
 .m-record-title .text-caption { line-height:1.25rem; }
 .m-record-foot { margin-top:12px; padding-top:8px; border-top:1px solid var(--m-divider); }
 @media (min-width:1024px) {
     .m-record-status .m-status-bar { flex-direction:column; align-items:flex-end; }
     .m-record-status .m-status-stages, .m-record-status .m-status-actions, .m-record-actions { justify-content:flex-end; }
+    /* m-status-with-actions: an m-record-status with the record's actions (m-record-foot m-record-actions) under its status-bar;
+       with no divider, and from 1280px in the row of the status-bar's buttons */
+    .m-status-with-actions > .m-record-foot { margin-top:6px; padding-top:0; border-top:0; }
 }
+@media (min-width:1280px) {
+    .m-status-with-actions { display:grid; grid-template-columns:auto auto; justify-content:end; align-items:center; gap:6px 16px; }
+    .m-status-with-actions > .m-status-bar { display:contents; }
+    .m-status-with-actions .m-status-stages { grid-column:1 / -1; }
+    .m-status-with-actions > .m-record-foot { grid-column:2; margin-top:0; }
+}
+
+/* the body of a long record page (style-guide §3.3): in m-record-body, m-record-columns holds the main sections (m-record-main),
+   the side boxes (m-record-side) and what comes last (m-record-last), one under the other in that order. From 1100px of its own
+   width, whatever the window has beside it, the side boxes are a column at the right and the last goes on under the main; with
+   no side boxes the last is that column. The side boxes stand beside each other where there is room for two. */
+.m-record-body { container-type:inline-size; }
+.m-record-columns { display:grid; grid-template-columns:minmax(0, 1fr); }
+.m-record-main, .m-record-last { min-width:0; }
+.m-record-side { min-width:0; display:grid; grid-template-columns:repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); align-items:start; align-content:start; }
+.m-record-side > * { min-width:0; }
+/* the icon of a link as large as that of a button beside it (a link's q-icon has its 24px as an inline style) */
+:is(.m-record-header, .m-record-columns) :is(a, button) .q-icon[style*="24px"] { font-size:1.3em !important; }
+@container (min-width:1100px) {
+    .m-record-columns { grid-template-columns:minmax(0, 1fr) minmax(20rem, 27%); grid-template-rows:auto 1fr; }
+    .m-record-side { grid-area:1 / 2 / span 2; }
+    /* a list in m-name-wraps, whose first column is the name: here only the name wraps, and another value of more than 16rem */
+    .m-name-wraps .td:not(:first-child) > .form-group { width:max-content; min-width:100%; max-width:16rem; }
+}
+/* the facts of a record as label and value (m-field-text) in groups (each a child) that stand beside each other, as many as fit;
+   m-fact-wide is a line of its own under them */
+.m-fact-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(17rem, 100%), 1fr)); gap:0 24px; align-items:start; }
+.m-fact-grid > * { min-width:0; }
+.m-fact-grid .m-field-text { padding:3px 0; grid-template-columns:7rem minmax(0, 1fr); }
+.m-fact-grid > .m-fact-wide { grid-column:1 / -1; }
+/* m-show-all starts in line with what is over it; while it is off, what has no value in its box is not shown */
+.m-show-all { margin-left:-8px; }
+.m-show-all-box:has(.m-show-all:not(.m-show-all--on)) .m-empty { display:none; }
 .markdown-preview { border: 1px solid rgba(0,0,0,0.12); margin-top: 4px; }
 
 /* dashboard and number-card (style-guide §3.1, §8.2): a grid of columns at least --m-dashboard-min wide, as many as fit; a
@@ -752,6 +869,13 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-coedit { position:relative; width:100%; }
 .m-coedit-presence { gap:0 4px; min-height:26px; margin-bottom:2px; color:var(--m-text-muted); }
 .m-coedit-peer + .m-coedit-state-icon { margin-left:4px; }
+.m-coedit-agent { display:inline-flex; align-items:center; min-width:0; margin-right:6px; white-space:pre; }
+.m-coedit-agent > .q-icon { margin-right:2px; }
+.m-coedit-agent-name, .m-coedit-agent-section { overflow:hidden; text-overflow:ellipsis; }
+.m-coedit-agent-name { flex:0 1 auto; min-width:3em; max-width:12em; }
+.m-coedit-agent-section { flex:0 2 auto; min-width:0; max-width:18em; }
+.m-coedit-agent-for { flex:none; }
+.m-coedit-looks-on { opacity:.55; }
 .m-coedit-state { line-height:1.2; }
 .m-coedit[data-state="saving"] .m-coedit-state-icon, .m-coedit[data-state="connecting"] .m-coedit-state-icon { color:var(--q-primary); }
 .m-coedit[data-state="offline"] .m-coedit-state-icon, .m-coedit[data-state="failed"] .m-coedit-state-icon { color:var(--q-negative); }
@@ -843,9 +967,9 @@ form.q-form.m-status-form, .m-status-form { display: inline-flex; width: auto; }
 .m-chat-phone .m-chat-composer .m-rich-text-content { min-height:0; padding:11px 18px; }
 .m-chat-phone .m-chat-composer .m-rich-text-editor { min-height:0; }
 
-/* The single-room mode (Chat's single=true): the page is the room. No header, drawer or footer of the page (m-qapps-root's or
+/* The single-room mode (Chat's single=true): the page is the room. No header or drawer of the page (m-qapps-root's or
    the client's shell), no padding round it, and a composer of attach, emoji and Send. */
-body.m-chat-single .q-header, body.m-chat-single .q-footer, body.m-chat-single .q-drawer-container { display:none !important; }
+body.m-chat-single .q-header, body.m-chat-single .q-drawer-container { display:none !important; }
 body.m-chat-single .q-page-container { padding:0 !important; }
 body.m-chat-single .q-page-container > .q-page { padding:0 !important; }
 .m-chat-single-room .m-chat-sticker-btn, .m-chat-single-room .m-chat-poll-btn, .m-chat-single-room .m-chat-card-btn-open,
@@ -879,6 +1003,11 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-record-card { min-width:0; max-width:420px; }
 .m-record-card-item { min-height:0; padding:6px 10px; }
 .m-record-card-icon { min-width:32px; color:var(--q-primary); }
+/* the whole address of another site, which a guarded account is shown before it opens or in place of it (qvt.onOutsideClick), and no
+   menu of the browser's own on a long press of such a link */
+.m-leave-address { margin-top:8px; max-height:40vh; overflow:auto; overflow-wrap:anywhere; user-select:text; }
+.m-guarded a[href^="http"] { -webkit-touch-callout:none; }
+
 /* m-html-view: an email body in its sandboxed frame, as tall as its content; a designed message keeps a light card in dark mode */
 .m-html-view { width:100%; min-width:0; }
 .m-html-view-frame { display:block; width:100%; border:0; background:transparent; }
@@ -922,21 +1051,13 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .body--dark .m-wizard-nav { border-top-color:rgba(255,255,255,0.14); }
 .m-stack-crumbs { font-size:0.95rem; }
 
-/* form-list views (style-guide §3.6, §3.7, §3.15, §8.2; m-list-views): the view switch above the list; in the board, calendar and
-   tree the list's rows are hidden, and its nav row and a head with find fields stay, so the filters, saved finds and pages still apply */
+/* form-list views (style-guide §3.6, §3.7, §3.15, §8.2; m-list-views): the view switch above the list; in the board, calendar,
+   tree and lanes the list's rows are hidden, and its nav row and a head with find fields stay, so the filters, saved finds and pages still apply */
 .m-list-views { min-width:0; }
 .m-list-views-bar { margin:4px 0 -4px; gap:4px; }
-.m-list-views--board .m-list-views-list .tbody, .m-list-views--calendar .m-list-views-list .tbody, .m-list-views--tree .m-list-views-list .tbody { display:none; }
-.m-list-views--board .m-list-views-list .thead:not(:has(.form-header-field)),
-    .m-list-views--calendar .m-list-views-list .thead:not(:has(.form-header-field)),
-    .m-list-views--tree .m-list-views-list .thead:not(:has(.form-header-field)) { display:none; }
-.m-list-views--board .m-list-views-list .q-table__container, .m-list-views--calendar .m-list-views-list .q-table__container,
-    .m-list-views--tree .m-list-views-list .q-table__container { margin-bottom:4px; }
-.m-list-views--board .m-list-views-list .table ~ .form-list-nav-row, .m-list-views--calendar .m-list-views-list .table ~ .form-list-nav-row,
-    .m-list-views--tree .m-list-views-list .table ~ .form-list-nav-row { display:none; }
-.m-list-views--board .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)),
-    .m-list-views--calendar .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)),
-    .m-list-views--tree .m-list-views-list .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field)) { display:none; }
+.m-list-views:is(.m-list-views--board, .m-list-views--calendar, .m-list-views--tree, .m-list-views--lanes) .m-list-views-list :is(.tbody, .thead:not(:has(.form-header-field)),
+    .table ~ .form-list-nav-row, .q-table__container:not(:has(.form-list-nav-row)):not(:has(.form-header-field))) { display:none; }
+.m-list-views:is(.m-list-views--board, .m-list-views--calendar, .m-list-views--tree, .m-list-views--lanes) .m-list-views-list .q-table__container { margin-bottom:4px; }
 /* the peek pane (form-list peek-url, style-guide §3.8): the views and a pane at the right with a separator to drag, the pane in view as
    the page scrolls; a peeked row is the list's selected row, a peeked card outlined */
 .m-list-views-body { min-width:0; align-items:flex-start; }
@@ -961,7 +1082,6 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-board-card--selected { border-color:var(--q-primary) !important; box-shadow:0 0 0 1px var(--q-primary); }
 /* the tree (view-tree, style-guide §3.15): the first column indented a level at a time, a chevron or an empty gutter before the label,
    guide lines down the open branches; a parent's label medium, a row placed only for a descendant muted; the drop lines and target */
-.m-tree-bar { margin:4px 0 -4px; min-height:32px; }
 .m-list-tree .q-table__container { overflow-x:auto; }
 .m-tree-row:focus { outline:none; }
 .m-tree-row:focus-visible .td { box-shadow:inset 0 0 0 1px var(--q-primary); }
@@ -978,7 +1098,7 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-tree-label .form-group { margin:0; padding:0; }
 .m-tree-row--parent .m-tree-label { font-weight:500; }
 .m-tree-row--muted .td { color:var(--m-text-muted); }
-.m-tree-row[draggable=true] { cursor:grab; }
+.m-tree-row--moves { cursor:grab; }
 .m-tree-row--dragged { opacity:0.5; }
 .q-table .tbody .m-tree-drop-before .td { box-shadow:inset 0 2px 0 var(--q-primary); }
 .q-table .tbody .m-tree-drop-after .td { box-shadow:inset 0 -2px 0 var(--q-primary); }
@@ -987,6 +1107,8 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-tree-total .td { border-top:1px solid rgba(0,0,0,0.12); }
 .body--dark .m-tree-total .td { border-top-color:rgba(255,255,255,0.16); }
 @media (max-width:599.98px) {
+    .m-tree-label { min-width:9rem; } /* the hours beside it scroll before the title is squeezed */
+    .m-tree-row .td .row.no-wrap.justify-end { flex-wrap:wrap; } /* a row's actions, which else go on past the list's edge */
     .m-tree-indent { background-size:12px 100%; background-image:linear-gradient(to right, transparent 5px, rgba(0,0,0,0.12) 5px, rgba(0,0,0,0.12) 6px, transparent 6px); }
 }
 /* m-elapsed: a running time, its digits of one width so it does not jitter as it ticks */
@@ -1014,12 +1136,76 @@ body.m-chat-single .m-chat-attach-menu .m-chat-attach-more { display:none; }
 .m-board-col > .m-board-empty { order:1; }
 .m-board-col > .m-board-cards { order:2; }
 .m-board--dragging .m-board-card { cursor:grabbing; }
+/* the lanes (view-lanes): the steps in a box that scrolls both ways under the lanes' titles, a line each in the column of its lane; the
+   arrows one layer over the lanes' tint and under the cards, one that goes back up in the primary color; the line where a step picked up
+   would go. On a phone the steps are below each other and there is no box. */
+.m-list-lanes { --m-lanes-bg:var(--m-page-bg); min-width:0; }
+.q-card .m-list-lanes { --m-lanes-bg:var(--m-panel-bg); }
+.m-lanes-bar { gap:4px; min-height:32px; }
+.m-lanes-lifted { min-width:0; font-size:calc(13px * var(--m-fs-small-scale)); }
+/* while changes wait to be saved: over the view's top right corner, or the page's while that is out of view, taking no room */
+.m-lanes-saving { position:sticky; top:60px; z-index:5; height:0; display:flex; justify-content:flex-end; align-items:flex-start; pointer-events:none; }
+.m-lanes-saving > div { margin-top:4px; padding:3px 10px; border:1px solid var(--m-border); border-radius:12px; background:var(--m-panel-bg); font-size:calc(12px * var(--m-fs-small-scale)); }
+.m-lanes-linked .q-item { padding:6px 0; }
+.m-lanes-scroll { overflow:auto; max-height:max(320px, calc(100vh - 168px)); position:relative; overscroll-behavior-x:contain; border-radius:6px; }
+.m-lanes-sheet { min-width:100%; position:relative; }
+/* no lanes, so no columns to be as wide as */
+.m-lanes-empty { white-space:nowrap; }
+.m-lanes-heads { display:grid; position:sticky; top:0; z-index:4; background:var(--m-lanes-bg); }
+.m-lanes-head { font-weight:500; line-height:1.25; padding:4px 4px 4px 10px; min-height:36px; min-width:0; border-radius:6px 6px 0 0; background:color-mix(in srgb, var(--m-text) 7%, var(--m-lanes-bg)); }
+.m-lanes-head--target { box-shadow:inset 0 -2px 0 var(--q-primary); }
+.m-lanes-title { min-width:0; overflow:hidden; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow-wrap:anywhere; }
+.m-lanes-canvas { display:grid; position:relative; row-gap:26px; padding:18px 0 24px; align-items:center; }
+.m-lanes-band { position:absolute; top:0; bottom:0; background:color-mix(in srgb, var(--m-text) 3.5%, transparent); pointer-events:none; }
+.m-lanes-band--target { background:color-mix(in srgb, var(--q-primary) 9%, transparent); }
+.m-lanes-arrows { position:absolute; left:0; top:0; overflow:visible; color:color-mix(in srgb, var(--m-text) 58%, var(--m-lanes-bg)); pointer-events:none; }
+.m-lanes-line { fill:none; stroke:currentColor; stroke-width:1.5; }
+.m-lanes-point { fill:currentColor; }
+.m-lanes-arrow--dotted .m-lanes-line { stroke-dasharray:2 4; stroke-linecap:round; stroke-width:2; }
+.m-lanes-arrow--up { color:var(--m-link); }
+.m-lanes-arrow--off { opacity:0.35; }
+.m-lanes-arrow--on .m-lanes-line { stroke-width:2.5; }
+.m-lanes-hit { fill:none; stroke:transparent; stroke-width:12; pointer-events:stroke; cursor:pointer; }
+.m-lanes-label { fill:currentColor; stroke:var(--m-lanes-bg); stroke-width:4px; stroke-linejoin:round; paint-order:stroke; font-size:calc(11.5px * var(--m-fs-small-scale)); pointer-events:auto; cursor:pointer; }
+.m-lanes-drawn { z-index:3; }
+.m-lanes-draw { fill:none; stroke:var(--q-primary); stroke-width:2; stroke-dasharray:5 4; }
+.m-lanes-divider { grid-column:1 / -1; position:relative; z-index:1; display:flex; align-items:center; gap:8px; color:var(--m-text-muted); font-weight:500; pointer-events:none; }
+.m-lanes-divider > span { position:sticky; left:0; background:var(--m-lanes-bg); padding:0 8px; border-radius:4px; }
+.m-lanes-divider::after { content:''; flex:1; height:1px; background:var(--m-border); }
+.m-lane-card { position:relative; z-index:1; min-width:0; display:flex; flex-direction:column; justify-content:center; }
+.m-lane-card--menu .m-card-head, .m-lane-card--menu > .m-card-title { padding-right:18px; }
+/* a field with no value says nothing of a step */
+.m-lane-card .m-card-field:has(.m-card-value .form-group > span:only-child:is(:empty, :has(> span:only-child:empty))) { display:none; }
+.m-lane-card .m-card-title::before { content:var(--m-lane-number, none); margin-right:0.4em; color:var(--m-text-muted); font-weight:400; }
+.m-lane-card--moves { cursor:grab; user-select:none; -webkit-touch-callout:none; }
+.m-lane-card:focus { outline:none; }
+.m-lane-card:focus-visible { outline:2px solid var(--q-primary); outline-offset:1px; }
+.m-lane-card--lifted { opacity:0.45; }
+.m-board-card.m-lane-card--over { border-color:var(--q-primary); box-shadow:0 0 0 2px var(--q-primary); }
+.m-lane-menu { position:absolute; top:3px; right:2px; }
+.m-lane-port { position:absolute; right:-9px; bottom:-9px; width:20px; height:20px; border-radius:50%; display:flex; align-items:center; justify-content:center; background:var(--m-panel-bg); color:var(--m-link);
+    border:1px solid color-mix(in srgb, var(--m-link) 55%, transparent); cursor:crosshair; touch-action:none; }
+.m-lane-port:hover { background:var(--q-primary); color:#fff; }
+@media (hover:hover) and (pointer:fine) {
+    .m-lane-menu, .m-lane-port { opacity:0; transition:opacity 120ms ease; }
+    .m-lane-card:hover :is(.m-lane-menu, .m-lane-port), .m-lane-card:focus-within :is(.m-lane-menu, .m-lane-port), .m-lane-menu:focus-visible { opacity:1; }
+}
+.m-list-lanes--moving .m-lane-card, .m-list-lanes--linking .m-lane-card { user-select:none; }
+.m-lane-ghost { position:fixed; z-index:9000; margin:0; pointer-events:none; box-shadow:0 6px 18px rgba(0,0,0,0.3); cursor:grabbing; }
+.m-lanes-mark { position:absolute; z-index:2; height:4px; border-radius:2px; background:var(--q-primary); pointer-events:none; }
+.m-list-lanes--phone .m-lanes-scroll { max-height:none; overflow:visible; }
+.m-list-lanes--phone .m-lanes-canvas { display:flex; flex-direction:column; align-items:stretch; row-gap:18px; padding:4px 0; }
+.m-lane-leads { margin-top:4px; font-size:calc(12px * var(--m-fs-small-scale)); }
+.m-lane-lead { gap:4px; min-width:0; color:var(--m-text-muted); }
+.m-lane-lead--dotted { font-style:italic; }
+.m-lane-on { position:absolute; left:50%; bottom:-17px; margin-left:-8px; }
+@media print { .m-lanes-scroll { max-height:none; overflow:visible; } }
 /* a card: the title (the title field's cell, whose link opens the record), a tinted badge, then two to four fields with their labels */
 .m-card-head { gap:6px; align-items:flex-start; }
 .m-card-title { font-weight:500; min-width:0; flex:1 1 auto; word-break:break-word; line-height:1.3; }
 .m-card-title .q-link, .m-card-title .m-link-text { color:inherit; }
-.m-card-badge { flex:none; font-size:calc(11px * var(--m-fs-small-scale)); line-height:18px; padding:0 6px; border-radius:9px; color:var(--q-primary);
-    background:color-mix(in srgb, var(--q-primary) 12%, transparent); white-space:nowrap; }
+.m-card-badge { flex:none; font-size:calc(11px * var(--m-fs-small-scale)); line-height:18px; padding:0 6px; border-radius:9px; color:var(--m-link);
+    background:color-mix(in srgb, currentColor 12%, transparent); white-space:nowrap; }
 .m-card-badge:empty { display:none; }
 .m-card-field { font-size:calc(12px * var(--m-fs-small-scale)); line-height:1.45; display:flex; gap:6px; min-width:0; margin-top:2px; }
 .m-card-label { flex:none; }
@@ -1304,6 +1490,12 @@ body.m-density-handheld .q-checkbox__inner, body.m-density-handheld .q-radio__in
 body.m-density-handheld .q-table--dense .q-table .tbody .tr, body.m-density-handheld .q-table--dense .q-table .tbody .td { height:48px; }
 body.m-density-handheld .q-header .q-toolbar { min-height:48px; }
 
+/* style="m-touch" on a link or a container: a control a thumb finds, 48 px high on a phone and as the others elsewhere */
+@media (max-width: 599.98px) {
+    .q-btn.m-touch, .m-touch .q-btn { min-height:48px; min-width:48px; }
+    a.m-touch, .m-touch > a.m-link-text { display:inline-flex; align-items:center; min-height:48px; }
+}
+
 /* scan-input (m-scan-input): the code in the monospace face; the line under the field that names the match or the failure */
 .m-scan-input .m-scan-text { font-family:var(--m-font-mono); }
 .m-scan-input .m-scan-message { padding:2px 4px 0; }
@@ -1409,6 +1601,9 @@ a.m-assist-plan-file { color:var(--m-link); }
 .m-assist-plan-file .q-icon, .m-assist-plan-try .q-icon { margin-right:4px; }
 .m-assist-plan-edit { font-family:var(--m-font-mono); font-size:12px; }
 .m-assist-step-mode { padding-left:18px; color:var(--m-text); }
+.m-assist-private-menu { max-width:340px; }
+.m-assist-private-menu ul { margin:4px 0; padding-left:18px; }
+.m-assist-private-menu li { margin:2px 0; }
 .m-assist-auto-mark { padding:0 4px; border:1px solid currentColor; border-radius:4px; font-size:.85em; color:var(--m-warning-text); }
 .m-assist-image { display:inline-block; padding:2px 6px; border:1px dashed rgba(127,127,127,0.6); border-radius:4px; font-size:0.85em; }
 .m-markdown-body a.m-assist-external::after { content:" (" attr(title) ")"; font-size:0.85em; opacity:0.7; }
@@ -1559,7 +1754,7 @@ button.m-report-native.m-report-cell-filter { min-height:0; margin:0; padding:0;
 .m-terminal-dot-error { background:var(--q-negative); opacity:1; }
 .m-terminal-dot-ended { background:transparent; border:1px solid var(--m-text-muted); }
 /* the Terminal's pop-out window: one session, no shell chrome (Terminal-Fancy §10.4) */
-body.m-terminal-solo #top, body.m-terminal-solo #footer, body.m-terminal-solo .q-drawer, body.m-terminal-solo .m-float-layer,
+body.m-terminal-solo #top, body.m-terminal-solo .q-drawer, body.m-terminal-solo .m-float-layer,
 body.m-terminal-solo .m-terminal-pane-header { display:none !important; }
 body.m-terminal-solo .q-page-container { padding:0 !important; }
 .m-terminal-search { border-bottom:1px solid var(--m-border, rgba(0,0,0,.12)); }
@@ -1586,5 +1781,18 @@ html.m-call-panel-open #m-canvas > .q-page, html.m-call-panel-open .m-shell-view
 .m-call-full .q-banner.m-tonal { background:rgba(255,255,255,.12); color:#fff; }
 /* in its column that does not wrap the banners keep their height, and the compact view (the stage and the call's buttons)
    takes what is left, its own min-height (the screen's) given up so the buttons stay on the screen */
-.m-call-full > .q-banner { flex-shrink:0; }
+.m-call > .q-banner, .m-call-compact > .q-banner { flex-shrink:0; }
 .m-call-full > .m-call-compact { flex:1 1 auto; min-height:0 !important; }
+/* in its window (m-call-dock): the stage is as tall as what is left, the rest scrolls, and the call's buttons stay at the foot */
+.m-call-float { flex:1 1 0; min-height:0; overflow:auto; padding:8px; }
+.m-call-float > .m-call-compact { flex:1 0 auto; }
+.m-call-float .m-call-controls { position:sticky; bottom:-8px; z-index:1; margin-bottom:-8px; background:var(--m-panel-bg); }
+/* the small window of the call on a phone, folded to its buttons, clear of the page's own foot */
+.m-live-call.is-folded { border-radius:24px; }
+.m-live-call.is-folded .q-card__actions { padding:4px 8px; }
+.m-live-call-fold .q-icon { margin-right:4px; }
+/* a call elsewhere: a bar no wider than what it says, and what is left of it at the foot */
+.m-call-elsewhere { max-width:min(640px, calc(100vw - 16px)); border:1px solid var(--m-border); box-shadow:0 2px 10px rgba(0,0,0,.25); }
+.m-call-elsewhere-folded { border:1px solid var(--m-border); max-width:min(280px, calc(100vw - 32px)); box-shadow:0 2px 8px rgba(0,0,0,.3); }
+.m-call-elsewhere-folded .q-btn__content { flex-wrap:nowrap; }
+.m-call-elsewhere-folded .block { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

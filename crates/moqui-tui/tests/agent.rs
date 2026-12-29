@@ -411,6 +411,28 @@ const EDIT_JSON: &str = r#"{
   ]
 }"#;
 
+/// What was typed in a password field is not in an answer, which may go in a log: the elements have its length.
+#[test]
+fn a_password_is_not_in_an_answer() {
+    let link = FakeLink::from_json(&[EDIT_JSON]).unwrap();
+    let mut agent = Agent::open(link, "/edit", 100, 30);
+    for command in [
+        "set Secret pine42",
+        "elements",
+        "elements --json",
+        "look",
+        "look --json",
+    ] {
+        let answer = agent.run(command).text;
+        assert!(!answer.contains("pine42"), "{command}: {answer}");
+    }
+    let json: serde_json::Value = serde_json::from_str(&agent.run("elements --json").text).unwrap();
+    let elements = json["elements"].as_array().unwrap();
+    let secret = elements.iter().find(|element| element["id"] == "EditThing.secret");
+    assert_eq!(secret.unwrap()["value"], "••••••");
+    assert_eq!(secret.unwrap()["changed"], true);
+}
+
 #[test]
 fn writes_are_marked_and_browser_values_go_in_by_dom_id_and_name() {
     let link = FakeLink::from_json(&[EDIT_JSON]).unwrap();
@@ -508,6 +530,17 @@ fn writes_are_marked_and_browser_values_go_in_by_dom_id_and_name() {
     let navigated = agent.follow(&here);
     assert_eq!(navigated[0].0, "ui.navigate", "{navigated:?}");
     assert_eq!(navigated[0].1["parameters"]["x"], "1");
+}
+
+#[test]
+fn the_address_of_a_page_can_be_gone_to_again() {
+    let link = FakeLink::from_json(&[EDIT_JSON]).unwrap();
+    let mut agent = Agent::open(link, "/edit", 100, 30);
+    // a value with a space and a & in it, as a search has
+    let there = agent.run("go /edit?x=two words %26 more");
+    assert_eq!(lines(&there.text)[0], "path /edit?x=two+words+%26+more", "{}", there.text);
+    let again = agent.run("go /edit?x=two+words+%26+more");
+    assert_eq!(lines(&again.text)[0], lines(&there.text)[0], "{}", again.text);
 }
 
 #[test]

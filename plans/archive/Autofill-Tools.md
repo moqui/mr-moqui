@@ -496,7 +496,16 @@ The module was not kept; what it proved and what the code says:
     count's tab) and closed after; history kept nothing of a private tab. Found on the way: a command that is not async
     runs on the main thread inside CEF's message pump, where a getter of a webview or a window (its URL, its focus)
     waits on that same thread and the app hangs; every command of the tools and the browser is async now (the viewer's
-    and the call controls' were not), with a test that keeps them so
+    and the call controls' were not), with a test that keeps them so.
+    On 2026-12-19 the arm64 macOS release bundle at `bc1a74fc1` contained all five custom helpers, including
+    the renderer, and the bundled `moqui-ml-helper` reported Metal on the M1 Pro. With no signing identity
+    the executable had only its linker's ad hoc signature. Strict verification and Gatekeeper both rejected it.
+    The signed and notarized build and its web tab checks remain open.
+    On a fresh profile the change to external links in `3cf066b39` left no way into the first tab. Both the
+    ＋ and the link setting were in the strip that opening a tab created. The tray's "Web tabs…" now opens
+    that menu on its own. Once the window has child views, Tauri's `get_webview_window("main")` returns none.
+    The app now uses the window for visibility and the main webview for navigation and page events. The
+    first tab from the tray and closing and reopening with tabs still need a live check on this build.
 12. **AT4 as built, the walk on macOS** (2026-12-03): `crates/moqui-desktop/acceptance/tools-walk.mjs` serves a sign-in
     page on two origins (127.0.0.1:8621 and localhost:8622, another site, each with a frame of the other), makes a
     single-secret vault with one sign-in for the first from the node's page (the page's own vault client), opens it in

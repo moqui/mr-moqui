@@ -184,11 +184,21 @@ fn calls() -> Vec<Body> {
             options: json!({}),
             images: vec![vec![0x89, b'P', 0, 255], vec![7; 3]],
         }),
+        call(Request::GenerateImage {
+            prompt: "Make it snow".to_string(),
+            options: json!({"seed": 7}),
+            images: vec![vec![0x89, b'P', 0, 255], vec![7; 3]],
+        }),
+        call(Request::GenerateVideo {
+            prompt: "A fox runs".to_string(),
+            options: json!({"frames": 25}),
+        }),
         Body::Chunk(Chunk::Frame {
             pcm: (0..1920).map(|n| (n as f32 * 0.01).sin()).collect(),
             timings: json!({"words": [{"text": "Good", "start": 0.0}]}),
         }),
         Body::Chunk(Chunk::Token { token: json!("Hel") }),
+        Body::Taken { chunks: u64::MAX },
         Body::Done(Response::Embeddings {
             vectors: vec![vec![0.1, 0.2, 0.3], vec![], vec![-4.5]],
         }),
@@ -214,6 +224,33 @@ fn calls() -> Vec<Body> {
             tokens: 7,
             stopped: false,
             result: json!({"text": "Hello!", "finish_reason": "stop"}),
+        }),
+        Body::Chunk(Chunk::Step {
+            step: json!({"step": 1, "steps": 8}),
+        }),
+        Body::Chunk(Chunk::Pictures {
+            frames: 2,
+            width: 2,
+            height: 1,
+            pixels: (0..12).collect(),
+        }),
+        Body::Done(Response::Video {
+            stopped: false,
+            result: json!({"seed": 9}),
+        }),
+        Body::Done(Response::Image {
+            pixels: (0..24).collect(),
+            width: 4,
+            height: 2,
+            stopped: false,
+            result: json!({"seed": 9}),
+        }),
+        Body::Done(Response::Image {
+            pixels: Vec::new(),
+            width: 4,
+            height: 2,
+            stopped: true,
+            result: json!({}),
         }),
     ];
     let kinds = vec![
@@ -300,6 +337,7 @@ fn every_message_round_trips() {
             bounds: OpenBounds {
                 wait: Some(Duration::from_millis(250)),
                 affinity: Some("conversation-7".to_string()),
+                checked: Vec::new(),
             },
         },
         Body::Opened,
@@ -364,6 +402,7 @@ fn every_message_round_trips() {
             }],
             memory,
             devices: vec![device],
+            held: Some("held to its directories".to_string()),
         }),
         Body::Log(LogRecord {
             level: LogLevel::Warn,
@@ -557,15 +596,18 @@ fn the_handshake_refuses_versions_that_do_not_meet() {
 /// A helper of each version this side speaks is agreed with at its own, and what it does is told by the version.
 #[test]
 fn a_helper_of_an_older_version_is_agreed_with_at_its_own() {
-    assert_eq!(PROTOCOL, (1, 5));
+    assert_eq!(PROTOCOL, (1, 7));
     let current = Hello::new("0.0.1");
     assert_eq!(current.engine, EngineName::Candle);
-    assert_eq!(agree(&current), Ok(crate::IMAGES));
+    assert_eq!(agree(&current), Ok(crate::PACES_CHUNKS));
     assert!(reads_files_locations(&current));
-    // a helper of version 4 says its status once ready (plans/Candle-Vulkan.md V6); one welcomed before it does not
+    // a helper of version 4 says its status once ready (plans/archive/Candle-Vulkan.md V6); one welcomed before it does not
     assert!(says_ready_status(crate::READY_STATUS) && !says_ready_status(crate::FILES_LOCATIONS));
     // one of version 4 takes no images
     assert!(takes_images(crate::IMAGES) && !takes_images(crate::READY_STATUS));
+    // and one of version 5 makes none
+    assert!(makes_images(crate::MAKES_IMAGES) && !makes_images(crate::IMAGES));
+    assert!(paces_chunks(crate::PACES_CHUNKS) && !paces_chunks(crate::MAKES_IMAGES));
     // a helper of version 2 does not read the files locations
     let two = Hello {
         protocol: (1, 2),
@@ -806,6 +848,12 @@ fn a_spilled_file_of_a_refused_message_is_removed() {
         Vec::new(),
     );
     assert!(error.to_string().contains("too large"), "{error}");
+    let over = super::MAX_FILE_PAYLOAD / 4 + 1;
+    let error = refused(
+        json!({"call": 6, "body": push, "blob": {"kind": "f32", "len": over, "file": file}}),
+        Vec::new(),
+    );
+    assert!(error.to_string().contains("of samples are over"), "{error}");
     let error = refused(
         json!({"call": 5, "body": {"teleport": {}}, "blob": {"kind": "f32", "len": 2, "file": file}}),
         Vec::new(),

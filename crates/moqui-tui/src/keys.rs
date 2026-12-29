@@ -241,10 +241,12 @@ pub enum Action {
     /// The record before and after the one shown in the list it was opened from (F5).
     RecordPrev,
     RecordNext,
+    /// Edit the screen's record together with the others who have it open, or alone again.
+    Together,
 }
 
 /// Every action, in the order the help lists them.
-pub const ACTIONS: [Action; 43] = [
+pub const ACTIONS: [Action; 44] = [
     Action::Help,
     Action::Next,
     Action::Prev,
@@ -283,6 +285,7 @@ pub const ACTIONS: [Action; 43] = [
     Action::Messages,
     Action::Tray,
     Action::EditRow,
+    Action::Together,
     Action::Copy,
     Action::Mouse,
     Action::Assist,
@@ -338,6 +341,7 @@ impl Action {
             Self::Copy => "copy".into(),
             Self::RecordPrev => "record-prev".into(),
             Self::RecordNext => "record-next".into(),
+            Self::Together => "together".into(),
         }
     }
 
@@ -388,6 +392,7 @@ impl Action {
             Self::Copy => "Copy",
             Self::RecordPrev => "Previous record",
             Self::RecordNext => "Next record",
+            Self::Together => "Edit together",
         }
     }
 
@@ -467,6 +472,7 @@ impl KeyMap {
             (ch('N'), Action::FindPrev),
             (KeyPress::with_alt(Key::Char('m')), Action::Messages),
             (KeyPress::with_alt(Key::Char('t')), Action::Tray),
+            (KeyPress::with_alt(Key::Char('e')), Action::Together),
             (ch('e'), Action::EditRow),
             (plain(Key::F(2)), Action::Assist),
             (KeyPress::with_alt(Key::Char('a')), Action::Assist),
@@ -543,6 +549,7 @@ impl KeyMap {
             (ch('N'), Action::FindPrev),
             (KeyPress::with_alt(Key::Char('m')), Action::Messages),
             (KeyPress::with_alt(Key::Char('t')), Action::Tray),
+            (KeyPress::with_alt(Key::Char('e')), Action::Together),
             (ch('e'), Action::EditRow),
             (plain(Key::F(2)), Action::Assist),
             (KeyPress::with_alt(Key::Char('a')), Action::Assist),

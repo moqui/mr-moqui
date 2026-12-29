@@ -79,7 +79,7 @@ fn the_field_key_is_a_keyring_row_made_once_and_recorded_in_the_seal() {
     assert_eq!(rows.len(), 1);
     let row = rows.get(0).unwrap();
     assert_eq!(to_plain_string(row.get("secretKeyringId").unwrap()), "field.1");
-    assert_eq!(to_plain_string(row.get("state").unwrap()), ACTIVE);
+    assert_eq!(to_plain_string(row.get("stateCode").unwrap()), ACTIVE);
     let keys = facade.field_keys().unwrap().unwrap();
     assert_eq!(keys.active_id(), "field.1");
     let seal = keeper.seal_file().unwrap();
@@ -135,7 +135,7 @@ fn a_changed_or_dropped_keyring_row_is_refused() {
 
     // the state changed to decrypt-only by a writer: its wrap no longer opens, so no key opens while values remain
     let mut row = field_rows(&facade).get(0).unwrap().clone();
-    row.set("state", Value::string(DECRYPT_ONLY));
+    row.set("stateCode", Value::string(DECRYPT_ONLY));
     row.update(&facade).unwrap();
     facade.clear_field_keys();
     changed();
@@ -299,7 +299,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     junk.set("secretKeyringId", Value::string(format!("field.{}", i64::MAX).as_str()));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(i64::MAX));
-    junk.set("state", Value::string(ACTIVE));
+    junk.set("stateCode", Value::string(ACTIVE));
     junk.set("wrappedKey", Value::string("AAAA"));
     junk.create(&facade).unwrap();
     // and a junk row at the id the next rotation makes, which is replaced
@@ -307,7 +307,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
     squat.set("secretKeyringId", Value::string("field.2"));
     squat.set("purpose", Value::string(FIELD));
     squat.set("generation", Value::I64(2));
-    squat.set("state", Value::string(DECRYPT_ONLY));
+    squat.set("stateCode", Value::string(DECRYPT_ONLY));
     squat.set("wrappedKey", Value::string("AAAA"));
     squat.create(&facade).unwrap();
 
@@ -319,7 +319,7 @@ fn a_junk_row_at_the_largest_generation_does_not_stop_rotate_or_reset() {
         Some(&3)
     );
     let keyring = keeper.keyring().unwrap();
-    assert!(create_version(&keyring.key, &facade, FIELD, u64::MAX, None, None, true).is_err());
+    assert!(create_version(&keyring, &facade, FIELD, u64::MAX, None, None, true).is_err());
 }
 
 /// A rotation says the rewrap started only when the registered starter started one: the vault's machine access has no
@@ -336,6 +336,35 @@ fn rotate_reports_a_rewrap_only_when_one_started() {
     assert!(!rotate(&keeper, &facade, VAULT_MACHINE, false).unwrap().rewrap_started);
 }
 
+/// A rotation that stopped once its version was written leaves the version before it active: finishing it leaves that one
+/// decrypting only and starts the rewrap, once.
+#[test]
+fn a_rotation_that_stopped_is_finished() {
+    set_rewrap_starter(Arc::new(|_: &EntityFacade, purpose: &str| Ok(purpose == FIELD)));
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    facade.field_keys().unwrap();
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None, "one version");
+    let first = || {
+        let rows = field_rows(&facade);
+        let row = rows.iter().find(|row| text(row, "secretKeyringId") == "field.1");
+        row.expect("field.1").clone()
+    };
+    let before = first();
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None, "a rotation that ended");
+    // as it was when the new version had been written and nothing more
+    first().delete(&facade).unwrap();
+    before.clone().create(&facade).unwrap();
+    assert_eq!(text(&first(), "stateCode"), ACTIVE);
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), Some(true));
+    assert_eq!(text(&first(), "stateCode"), DECRYPT_ONLY);
+    assert_eq!(finish(&keeper, &facade, FIELD).unwrap(), None);
+    assert_eq!(facade.field_keys().unwrap().unwrap().active_id(), "field.2");
+}
+
 /// A row a writer of the database adds that does not open moves nothing: the active key stays, seal.json keeps its
 /// generation, and once the row goes the server still opens (plans/archive/Sealed-Secrets.md §3.2).
 #[test]
@@ -350,7 +379,7 @@ fn a_row_that_does_not_open_does_not_move_the_record() {
     junk.set("secretKeyringId", Value::string("field.999"));
     junk.set("purpose", Value::string(FIELD));
     junk.set("generation", Value::I64(999));
-    junk.set("state", Value::string(ACTIVE));
+    junk.set("stateCode", Value::string(ACTIVE));
     junk.set("wrappedKey", Value::string("AAAA"));
     junk.create(&facade).unwrap();
     facade.clear_field_keys();
@@ -380,11 +409,11 @@ fn the_newest_version_that_opens_must_be_active() {
     newer.set("secretKeyringId", Value::string("field.2"));
     newer.set("purpose", Value::string(FIELD));
     newer.set("generation", Value::I64(2));
-    newer.set("state", Value::string(DECRYPT_ONLY));
+    newer.set("stateCode", Value::string(DECRYPT_ONLY));
     newer.set(
         "wrappedKey",
         Value::string(wrap_row(
-            &keyring.key,
+            &keyring.key.write,
             "field.2",
             FIELD,
             DECRYPT_ONLY,
@@ -398,6 +427,32 @@ fn the_newest_version_that_opens_must_be_active() {
     changed();
     let err = facade.field_keys().unwrap_err();
     assert!(err.message().contains("not active"), "{err}");
+}
+
+/// A row above the generation this seal records that does not open says the seal is an older one: no key is made over it,
+/// with no value in the database too.
+#[test]
+fn a_key_newer_than_the_seal_knows_is_never_replaced() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    assert!(!purpose_versions(&keeper, &facade, SESSION).unwrap().is_empty());
+    for row in facade.find(ENTITY).unwrap().use_cache(false).list().unwrap().iter() {
+        row.clone().delete(&facade).unwrap();
+    }
+    let mut newer = facade.make_value(ENTITY).unwrap();
+    newer.set("secretKeyringId", Value::string(format!("{SESSION}.2")));
+    newer.set("purpose", Value::string(SESSION));
+    newer.set("generation", Value::I64(2));
+    newer.set("stateCode", Value::string(ACTIVE));
+    newer.set("wrappedKey", Value::string("AAAA"));
+    newer.create(&facade).unwrap();
+    changed();
+    let refused = purpose_versions(&keeper, &facade, SESSION).err().expect("refused");
+    assert!(refused.message().contains("newest recovery bundle"), "{refused}");
+    let rows = facade.find(ENTITY).unwrap().use_cache(false).list().unwrap();
+    let kept: Vec<String> = rows.iter().map(|row| text(row, "wrappedKey")).collect();
+    assert_eq!(kept, ["AAAA"]);
 }
 
 /// An operator who accepts the loss of the field keys gets a new key above every generation: values under the lost
@@ -436,6 +491,33 @@ fn an_accepted_reset_makes_a_new_key_above_the_lost_ones() {
     assert_eq!(read_secret(&facade, "R2").as_deref(), Some("under the new key"));
 }
 
+/// An accepted reset leaves the key rows that do not open as they are and takes the first id above them.
+#[test]
+fn an_accepted_reset_keeps_the_rows_of_another_seal() {
+    let theirs = Scratch::new();
+    let other = opened(&theirs);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&other));
+    put_secret(&facade, "R1", "under the other seal");
+    rotate(&other, &facade, FIELD, false).unwrap();
+    let wrapped = || {
+        let mut rows: Vec<(String, String)> = field_rows(&facade)
+            .iter()
+            .map(|row| (text(row, "secretKeyringId"), text(row, "wrappedKey")))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let kept = wrapped();
+    assert_eq!(kept.len(), 2);
+
+    let ours = Scratch::new();
+    let keeper = opened(&ours);
+    assert_eq!(accept_reset(&keeper, &facade, FIELD).unwrap(), "field.3");
+    assert_eq!(wrapped()[..2], kept[..]);
+    assert_eq!(purpose_versions(&keeper, &facade, FIELD).unwrap()[0].key_id, "field.3");
+}
+
 /// Sealed, the keys are dropped and an encrypt is refused; the bundle names the keyring, and a rekey keeps it open.
 #[test]
 fn sealed_keys_are_dropped_and_the_bundle_names_the_keyring() {
@@ -444,10 +526,17 @@ fn sealed_keys_are_dropped_and_the_bundle_names_the_keyring() {
     let facade = crate::testing::open();
     install(&facade, Arc::clone(&keeper));
     assert!(facade.field_keys().unwrap().is_some());
+    let held = || {
+        let cache = CACHE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.keys().any(|(path, _)| path == keeper.path())
+    };
+    purpose_versions(&keeper, &facade, SESSION).unwrap();
+    assert!(held());
     let bundle: serde_json::Value = serde_json::from_str(&keeper.export_bundle().unwrap()).unwrap();
     let id = keeper.seal_file().unwrap().keyring.unwrap().id;
     assert_eq!(bundle["keyring_id"], serde_json::Value::String(id));
     keeper.seal();
+    assert!(!held());
     let err = facade.field_keys().unwrap_err();
     assert!(err.message().contains("sealed"), "{err}");
 }
@@ -474,7 +563,7 @@ fn a_rotated_field_key_writes_under_the_new_version_and_reads_the_old() {
         .map(|row| {
             (
                 to_plain_string(row.get("secretKeyringId").unwrap()),
-                to_plain_string(row.get("state").unwrap()),
+                to_plain_string(row.get("stateCode").unwrap()),
             )
         })
         .collect();
@@ -653,6 +742,28 @@ fn a_seal_drops_the_field_keys_at_once() {
     assert!(held.upgrade().is_some(), "the facade holds its keys while unsealed");
     keeper.seal();
     assert!(held.upgrade().is_none(), "the seal dropped them, which clears them");
+}
+
+/// The keyring is read in a transaction of its own: a first use of a field key in a transaction that can only be rolled
+/// back, which refuses reads, still loads the keys.
+#[test]
+fn the_keyring_is_read_apart_from_a_transaction_that_only_rolls_back() {
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    put_secret(&facade, "K1", "kept");
+    facade.clear_field_keys();
+    let tx = facade.transactions_for(ENTITY).unwrap();
+    let mut active = None;
+    let ended = tx.run(TransactionAttribute::ForceNew, None, || {
+        tx.set_rollback_only("the work of this transaction is given up")?;
+        active = facade.field_keys()?.map(|keys| keys.active_id().to_string());
+        Ok(())
+    });
+    assert!(ended.is_err(), "rolled back");
+    assert_eq!(active.as_deref(), Some("field.1"));
+    assert_eq!(read_secret(&facade, "K1").as_deref(), Some("kept"));
 }
 
 /// A key refused in an emergency stays refused after the next normal rotation: the floor the emergency set (the new
@@ -959,7 +1070,7 @@ fn state_of(facade: &EntityFacade, key_id: &str) -> String {
         .use_cache(false)
         .one()
         .unwrap()
-        .map(|row| to_plain_string(row.get("state").unwrap()))
+        .map(|row| to_plain_string(row.get("stateCode").unwrap()))
         .unwrap_or_default()
 }
 
@@ -1018,17 +1129,7 @@ fn a_late_promotion_keeps_the_version_before_verifying_and_a_second_one_does_not
     // a rotation begun a day ago, its bound on version 1 long past, still pending
     let keyring = keeper.keyring().unwrap();
     let begun = now_millis() - 24 * 3_600_000;
-    assert!(create_version_in(
-        &keyring.key,
-        &facade,
-        PASS_HANDLE,
-        2,
-        Some(begun),
-        Some(1),
-        true,
-        PENDING
-    )
-    .unwrap());
+    assert!(create_version_in(&keyring, &facade, PASS_HANDLE, 2, Some(begun), Some(1), true, PENDING).unwrap());
     keeper.note_keyring_generation(PASS_HANDLE, 2).unwrap();
     let read = read_versions(&keyring.key, &facade, PASS_HANDLE).unwrap();
     let pending = read
@@ -1130,7 +1231,7 @@ fn an_emergency_notice_stops_the_refused_version_verifying_here_at_once() {
     let keyring = keeper.keyring().unwrap();
     let read = read_versions(&keyring.key, &facade, SESSION).unwrap();
     let now = now_millis();
-    assert!(create_version_in(&keyring.key, &facade, SESSION, 2, Some(now), Some(2), true, ACTIVE).unwrap());
+    assert!(create_version_in(&keyring, &facade, SESSION, 2, Some(now), Some(2), true, ACTIVE).unwrap());
     for version in &read.opened {
         demote_version(&keyring.key, &facade, SESSION, version, Some(now)).unwrap();
     }
@@ -1157,7 +1258,7 @@ fn a_member_behind_on_the_keyring_reads_it_again_at_its_heartbeat() {
 
     let keyring = keeper.keyring().unwrap();
     let read = read_versions(&keyring.key, &facade, FIELD).unwrap();
-    assert!(create_version_in(&keyring.key, &facade, FIELD, 2, None, None, true, ACTIVE).unwrap());
+    assert!(create_version_in(&keyring, &facade, FIELD, 2, None, None, true, ACTIVE).unwrap());
     for version in &read.opened {
         demote_version(&keyring.key, &facade, FIELD, version, None).unwrap();
     }
@@ -1221,5 +1322,93 @@ fn a_sealed_value_opens_only_as_sealed_and_a_lost_mesh_radio_key_is_refused_whil
         changed();
         let refused = seal_value(MESH_RADIO_KEY, "mesh-radio-key", &ad, b"x").unwrap_err();
         assert!(refused.message().contains("holds encrypted values"), "{refused}");
+    });
+}
+
+/// v5.0.0-11.1.1, the last phase of a key: `retire` deletes a replaced version's row once nothing needs it, and what is
+/// under the new version still reads. Refused while the database holds a value under it (a live one or a copy in the
+/// audit log), for an active key, for a signing key that still verifies and within a day of the rotation. Not shown: a
+/// backup from before still holds the key.
+#[test]
+fn a_replaced_key_is_destroyed_only_once_nothing_needs_it() {
+    const NOW: std::time::Duration = std::time::Duration::ZERO;
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    install(&facade, Arc::clone(&keeper));
+    let refused = |key_id: &str, wait, why: &str| {
+        let err = retire_after(&keeper, &facade, key_id, wait).unwrap_err();
+        assert!(err.message().contains(why), "{key_id}: {err}");
+    };
+    put_secret(&facade, "R1", "moved by the rewrap");
+    refused("field.1", NOW, "is active");
+    refused("field.7", NOW, "holds no key");
+    refused("nothing.1", NOW, "nothing");
+
+    rotate(&keeper, &facade, FIELD, false).unwrap();
+    refused("field.1", NOW, "a value of moqui.test.TestSecret.secretText");
+    moqui_entity::entity::rewrap::rewrap_entity(&facade, "moqui.test.TestSecret").unwrap();
+    let day = retire(&keeper, &facade, "field.1").unwrap_err();
+    assert!(day.message().contains("less than 24 hours ago"), "{day}");
+    retire_after(&keeper, &facade, "field.1", NOW).unwrap();
+    assert_eq!(field_rows(&facade).len(), 1, "the row and its wrapped key are gone");
+    assert_eq!(facade.field_keys().unwrap().unwrap().ids(), ["field.2"]);
+    assert_eq!(read_secret(&facade, "R1").as_deref(), Some("moved by the rewrap"));
+    let next = rotate(&keeper, &facade, FIELD, false).unwrap();
+    assert_eq!(next.key_id, "field.3", "its id is not used again");
+    moqui_entity::entity::rewrap::rewrap_entity(&facade, "moqui.test.TestSecret").unwrap();
+    let mut copy = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+    copy.set("auditHistorySeqId", Value::string("R1"));
+    copy.set("oldValueText", Value::string("v2:field.2:a copy"));
+    copy.create(&facade).unwrap();
+    refused("field.2", NOW, "EntityAuditLog.oldValueText");
+
+    // a signing key: while it verifies, and once an emergency ended that
+    purpose_versions(&keeper, &facade, SESSION).unwrap();
+    rotate(&keeper, &facade, SESSION, false).unwrap();
+    refused("session.1", NOW, "still verifies");
+    rotate(&keeper, &facade, SESSION, true).unwrap();
+    retire_after(&keeper, &facade, "session.1", NOW).unwrap();
+    assert_eq!(state_of(&facade, "session.3"), ACTIVE);
+}
+
+/// The other encryption purposes: a radio's kept key names its version, and a vault item under machine access, which
+/// names none, counts as under the old one until it opens under the new.
+#[test]
+fn a_radios_key_or_a_vault_items_machine_access_keeps_its_key_version() {
+    const NOW: std::time::Duration = std::time::Duration::ZERO;
+    let scratch = Scratch::new();
+    let keeper = opened(&scratch);
+    let facade = crate::testing::open();
+    with_test_ring(Arc::clone(&keeper), facade.clone(), || {
+        let mut radio = facade.make_value("moqui.chat.MeshRadio").unwrap();
+        radio.set("meshRadioId", Value::string("MR1"));
+        let sealed = || Value::string(seal_value(MESH_RADIO_KEY, "x", &[b"MR1"], b"key").unwrap().unwrap());
+        radio.set("keySealed", sealed());
+        radio.create(&facade).unwrap();
+        rotate(&keeper, &facade, MESH_RADIO_KEY, false).unwrap();
+        let held = retire_after(&keeper, &facade, "mesh-radio-key.1", NOW).unwrap_err();
+        assert!(held.message().contains("moqui.chat.MeshRadio"), "{held}");
+        radio.set("keySealed", sealed());
+        radio.update(&facade).unwrap();
+        retire_after(&keeper, &facade, "mesh-radio-key.1", NOW).unwrap();
+
+        let machine = || sealing_keys(VAULT_MACHINE, VAULT_MACHINE).unwrap().unwrap().remove(0).1;
+        let item = |key: &Key32| {
+            let sealed = moqui_vault::machine::seal(key, "E1", "V1", "I1", &Key32::random(&mut OsRng), &mut OsRng);
+            Value::string(moqui_vault::text::hex(&sealed))
+        };
+        let mut access = facade.make_value(MACHINE_ACCESS).unwrap();
+        for (name, value) in [("environmentId", "E1"), ("vaultId", "V1"), ("vaultItemId", "I1")] {
+            access.set(name, Value::string(value));
+        }
+        access.set("sealedItemKey", item(&machine()));
+        access.create(&facade).unwrap();
+        rotate(&keeper, &facade, VAULT_MACHINE, false).unwrap();
+        let held = retire_after(&keeper, &facade, "vault-machine.1", NOW).unwrap_err();
+        assert!(held.message().contains(MACHINE_ACCESS), "{held}");
+        access.set("sealedItemKey", item(&machine()));
+        access.update(&facade).unwrap();
+        retire_after(&keeper, &facade, "vault-machine.1", NOW).unwrap();
     });
 }

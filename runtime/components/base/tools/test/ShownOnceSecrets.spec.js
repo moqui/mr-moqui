@@ -6,7 +6,7 @@
 const SYSTEM = "component://tools/screen/System/", SETTINGS = "component://basic-comms/screen/BasicComms/Settings/"
 const SHOWN = [
     [SYSTEM + "Security/UserAccount/UserAccountDetail.xml", ["${code1}", "${code2}", "${code3}"]],
-    [SYSTEM + "Security/UserAccount/UserAccountDetail/VerifyTotp.xml", ["${qrSecret}", "${dataUri}"]],
+    [SYSTEM + "Security/UserAccount/UserAccountDetail/VerifyTotp.xml", ["${qrSecret}", "${qrSvg}"]],
     [SYSTEM + "Llm/Gateway/ClientDetail.xml", ["${madeKey}"]],
     [SYSTEM + "EdgeClients/Clients.xml", ["${newCode}"]],
     [SYSTEM + "Instances/InstanceDetail.xml", ["${newPairing.code}"]],

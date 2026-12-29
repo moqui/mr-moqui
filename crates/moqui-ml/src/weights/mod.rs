@@ -38,6 +38,7 @@
 mod cache;
 pub(crate) mod gguf;
 pub mod hf;
+pub(crate) mod repack;
 mod safetensors;
 
 use std::collections::BTreeMap;

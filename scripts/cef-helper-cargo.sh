@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The cargo the Tauri bundler builds the macOS CEF helper apps' executable with (SEC-CLI-132). The bundler compiles its
-# own helper (tauri-bundler 3.0.0-alpha.5, src/bundle/macos/cef_helper.rs) as
+# own helper (tauri-bundler 3.0.0-alpha.6, src/bundle/macos/cef_helper.rs) as
 #   $CARGO build --release --manifest-path <dir>/Cargo.toml --bin tauri-cef-helper --target <triple>
 # with CARGO_TARGET_DIR=<dir>/target, then copies <dir>/target/<triple>/release/tauri-cef-helper into every
 # "<app> Helper*.app" of the bundle and signs them with the rest. ./moq desktop runs the CLI with CARGO set to this

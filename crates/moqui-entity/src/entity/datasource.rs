@@ -13,7 +13,8 @@
  */
 
 //! A `<datasource>` of the merged conf. Its server and credentials are its own attributes (`host`, `port`,
-//! `database`, `user`, `password`, `sslmode`, `sslrootcert`; plans/archive/Conf-Paths.md §6.6), and a group other than
+//! `database`, `user`, `password`, `sslmode`, `sslrootcert`,
+//! `sslcert`, `sslkey`; plans/archive/Conf-Paths.md §6.6), and a group other than
 //! `transactional` takes the transactional datasource's where it leaves one empty. A conf from Java gives them in the
 //! datasource's own `inline-jdbc` instead (`xa-properties`, or `jdbc-uri`), which then replaces the attributes, read the
 //! way Java's `EntityDatasourceFactoryImpl` and `TransactionInternalBitronix` read it. The pool settings come from the
@@ -287,6 +288,10 @@ pub struct DatasourceConf {
     /// `sslrootcert`: a PEM file of the certificate authorities to trust in place of the public ones. Empty is the
     /// public ones.
     pub tls_root_cert: String,
+    /// `sslcert` and `sslkey`: the PEM files of the certificate this side shows a Postgres server and of its key, both or
+    /// neither.
+    pub tls_client_cert: String,
+    pub tls_client_key: String,
     pub pool: PoolConfig,
     /// The `inline-jdbc` `isolation-level`, else the database's `default-isolation-level`, which each connection sets
     /// for its session, as Java's pool sets it on each connection; `None` leaves the server's default.
@@ -328,6 +333,8 @@ impl std::fmt::Debug for DatasourceConf {
             .field("tls", &self.tls)
             .field("tls_verify", &self.tls_verify)
             .field("tls_root_cert", &self.tls_root_cert)
+            .field("tls_client_cert", &self.tls_client_cert)
+            .field("tls_client_key", &self.tls_client_key)
             .field("pool", &self.pool)
             .field("isolation_level", &self.isolation_level)
             .field("startup_add_missing", &self.startup_add_missing)
@@ -408,6 +415,8 @@ pub fn datasource_conf(conf: &MNode, group: &str) -> Result<DatasourceConf, Erro
         tls: true,
         tls_verify: TlsVerify::Full,
         tls_root_cert: String::new(),
+        tls_client_cert: String::new(),
+        tls_client_key: String::new(),
         pool,
         isolation_level,
         // As Java's `EntityFacadeImpl` and `EntityDbMeta`.
@@ -463,6 +472,17 @@ pub fn datasource_conf(conf: &MNode, group: &str) -> Result<DatasourceConf, Erro
         match own_connection {
             Some(own) => connection(&mut conf, &own)?,
             None => attributes(&mut conf, &datasource, transactional.as_ref())?,
+        }
+        if conf.tls_client_cert.is_empty() != conf.tls_client_key.is_empty() {
+            return Err(Error::new(format!(
+                "datasource {group} has one of sslcert and sslkey: a client certificate needs both"
+            )));
+        }
+        if !conf.tls && !conf.tls_client_cert.is_empty() {
+            return Err(Error::new(format!(
+                "datasource {group} has an sslcert and sslmode disable: a certificate is shown only over TLS, so take one \
+                 of them out"
+            )));
         }
         if conf.host.is_empty() {
             return Err(Error::new(format!(
@@ -583,6 +603,13 @@ fn attributes(conf: &mut DatasourceConf, datasource: &MNode, fallback: Option<&M
     conf.tls = tls_wanted(&mode);
     conf.tls_verify = tls_verify(&mode);
     conf.tls_root_cert = get("sslrootcert");
+    // the certificate and its key are of one datasource, and only a Postgres server is shown one, over TLS
+    let client_of = |node: &MNode| (trimmed(node, "sslcert"), trimmed(node, "sslkey"));
+    let mut client = client_of(datasource);
+    if client == Default::default() && conf.kind == DatasourceKind::Postgres && conf.tls {
+        client = fallback.map(client_of).unwrap_or_default();
+    }
+    (conf.tls_client_cert, conf.tls_client_key) = client;
     Ok(())
 }
 
@@ -606,6 +633,8 @@ fn connection(conf: &mut DatasourceConf, inline: &MNode) -> Result<(), Error> {
         conf.tls = tls_wanted(&mode);
         conf.tls_verify = tls_verify(&mode);
         conf.tls_root_cert = get(&["sslrootcert", "sslRootCert"]);
+        conf.tls_client_cert = get(&["sslcert"]);
+        conf.tls_client_key = get(&["sslkey"]);
         let url = get(&["url", "URL"]);
         if conf.host.is_empty() && !url.is_empty() {
             jdbc_uri(conf, &url)?;
@@ -622,8 +651,8 @@ fn connection(conf: &mut DatasourceConf, inline: &MNode) -> Result<(), Error> {
 }
 
 /// `jdbc:postgresql://host[:port]/db[?k=v&...]` or the `jdbc:mysql:` form. Java hands every parameter to the JDBC
-/// driver. Those with an equivalent in this port's drivers are read: `sslmode`/`sslMode`, `sslrootcert` and MySQL's
-/// `useSSL` for TLS, and Postgres `currentSchema` (one plain name) as the schema when the datasource has no
+/// driver. Those with an equivalent in this port's drivers are read: `sslmode`/`sslMode`, `sslrootcert`, `sslcert`,
+/// `sslkey` and MySQL's `useSSL` for TLS, and Postgres `currentSchema` (one plain name) as the schema when the datasource has no
 /// `schema-name`. Any other is logged and left out.
 fn jdbc_uri(conf: &mut DatasourceConf, uri: &str) -> Result<(), Error> {
     let rest = uri
@@ -648,6 +677,10 @@ fn jdbc_uri(conf: &mut DatasourceConf, uri: &str) -> Result<(), Error> {
             conf.tls_verify = tls_verify(value);
         } else if key.eq_ignore_ascii_case("sslrootcert") {
             conf.tls_root_cert = value.to_string();
+        } else if key.eq_ignore_ascii_case("sslcert") {
+            conf.tls_client_cert = value.to_string();
+        } else if key.eq_ignore_ascii_case("sslkey") {
+            conf.tls_client_key = value.to_string();
         } else if key.eq_ignore_ascii_case("useSSL") {
             conf.tls = !value.eq_ignore_ascii_case("false");
         } else if key == "currentSchema"

@@ -237,6 +237,41 @@ pub(super) fn read_unchecked(ec: &ExecutionContext, id: &str) -> Result<Option<J
     .transpose()
 }
 
+/// The SQL sources of a CalcGrid document's sheets, which run as whoever reads it.
+fn sql_sources(definition: &Json) -> Vec<&Json> {
+    if definition["type"] != crate::schedule::CALCGRID {
+        return Vec::new();
+    }
+    definition["body"]["dataSheets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|sheet| &sheet["source"])
+        .filter(|source| source["type"] == "sql")
+        .collect()
+}
+
+/// Ask the person who has the definition `id` read now, in a sign-in the server makes, for the recent sign-in its SQL asks
+/// for, as the SQL Runner does when it is opened (docs/security/Recent-Auth.md): its own, or that of a workbook it shows. The
+/// read itself is then under [`moqui_core::service::SavedSql`].
+pub(crate) fn ask_for_sql(ec: &ExecutionContext, id: &str) -> Result<(), Error> {
+    let mut seen = BTreeSet::new();
+    let mut shown = BTreeSet::from([id.to_owned()]);
+    while let Some(id) = shown.pop_first() {
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let Some(definition) = read_unchecked(ec, &id)? else {
+            continue;
+        };
+        if !sql_sources(&definition).is_empty() {
+            return moqui_core::service::assert_opened_tool(moqui_core::service::OpenedTool::SqlRunner);
+        }
+        references(&definition["body"], &mut shown);
+    }
+    Ok(())
+}
+
 pub fn list(ec: &ExecutionContext, kind: Option<&str>) -> Result<Vec<Json>, Error> {
     let mut definitions = shipped(ec)
         .iter()
@@ -486,7 +521,7 @@ pub(super) fn engine_revise(
         ("definitionId", Value::string(id)),
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
-        ("note", Value::string(note)),
+        ("comments", Value::string(note)),
         ("createdByUserId", Value::string(actor)),
         ("createdDate", moqui_core::user::now_value()),
     ] {
@@ -555,6 +590,11 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
                 return Err(fail("definition changed since it was read; reload before saving"));
             }
         }
+    }
+    // SQL a person keeps is asked about here, as it is saved: a schedule runs it later with nobody to ask
+    let stored = previous.as_ref().map(sql_sources).unwrap_or_default();
+    if sql_sources(definition).iter().any(|source| !stored.contains(source)) {
+        moqui_core::service::assert_opened_tool(moqui_core::service::OpenedTool::SqlRunner)?;
     }
     // The group a definition is shared with is one the saver may name ([`may_share_with`]); a group kept as it is stored
     // is not asked again, so an owner who left a group still saves their definition.
@@ -688,7 +728,7 @@ fn save_definition_as(ec: &ExecutionContext, definition: &Json, note: &str, owne
         ("definitionId", Value::string(id)),
         ("versionNumber", Value::I64(version)),
         ("bodyJson", Value::String(snapshot.to_string())),
-        ("note", Value::string(note)),
+        ("comments", Value::string(note)),
         ("createdByUserId", Value::String(current)),
         ("createdDate", moqui_core::user::now_value()),
     ] {
@@ -862,7 +902,7 @@ pub fn versions_definition(
     let rows = internal(ec, || {
         entity(ec)?.find(VERSION)?.eq("definitionId", Value::string(id)).list()
     })?;
-    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("note").map(moqui_lib::json::to_json),"changedBy":row.get("createdByUserId").map(moqui_lib::json::to_json),"changedDate":row.get("createdDate").map(moqui_lib::json::to_json)})).collect();
+    let versions:Vec<_>=rows.iter().map(|row|json!({"version":row.get("versionNumber").map(moqui_lib::json::to_json),"note":row.get("comments").map(moqui_lib::json::to_json),"changedBy":row.get("createdByUserId").map(moqui_lib::json::to_json),"changedDate":row.get("createdDate").map(moqui_lib::json::to_json)})).collect();
     Ok(output(json!({"versions":versions})))
 }
 pub fn restore_definition(
@@ -1114,6 +1154,20 @@ mod tests {
         assert_eq!(value["datasetId"], "copy-sales");
         assert_eq!(value["title"], "sales");
         assert_eq!(value["panels"][0]["panelRef"], "copy-panel");
+    }
+    #[test]
+    fn the_sql_of_a_workbook_s_sheets_is_what_a_save_asks_about() {
+        let mut workbook = json!({"type":"calcgrid","body":{"dataSheets":[
+            {"name":"Orders","source":{"type":"entity","entityName":"moqui.basic.Uom"}},
+            {"name":"Users","source":{"type":"sql","db":"","sql":"SELECT 1"}},
+            {"name":"File","source":{"type":"file"}}]}});
+        assert_eq!(
+            sql_sources(&workbook),
+            [&json!({"type":"sql","db":"","sql":"SELECT 1"})]
+        );
+        workbook["type"] = json!("report");
+        assert!(sql_sources(&workbook).is_empty());
+        assert!(sql_sources(&json!({"type":"calcgrid","body":{}})).is_empty());
     }
     #[test]
     fn alert_rules_reference_shared_items_by_id_lists() {

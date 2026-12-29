@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<screen-outline title="Graphic Design" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>User Interface Design › Graphic Design: what the screens of a component look like: the style rules
+        every screen keeps, mockups of a few of them, the outlines it is for and what was made from it.</description>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Outlines.xml"/>
+    <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Built.xml"/>
+    <link type="code" file="src/hemp/graphic.rs"/>
+    <link type="code" file="src/hemp/sections.rs"/>
+    <link type="code" file="src/hemp/outline/images.rs"/>
+    <section id="sj54n" title="Graphic Designs">
+        <element id="enjhr" kind="table" label="Graphic designs">
+            <shows>each design with the outlines it is for, its style rules and mockups counted, and what it was
+                built as; the outlines with none</shows>
+            <interaction>a design opened; New graphic design</interaction>
+            <response>the design; graphic-design/(Name).xml made</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#FileRows"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
+        </element>
+    </section>
+    <section id="sgxz7" title="A graphic design">
+        <element id="ekewr" kind="table" label="Style rules">
+            <shows>each rule in order: what it is of, the rule and why</shows>
+            <interaction>a rule changed and Save clicked; a row dragged; Move up, Move down, Delete; a new rule added</interaction>
+            <response>the design's file saved, given its hash as read</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#RuleRows"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#updateRule:post"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
+        </element>
+        <element id="eaaar" kind="form" label="Mockups">
+            <shows>each mockup as an image, with its file's name</shows>
+            <interaction>an image attached or removed; an image clicked</interaction>
+            <response>the image kept beside the design and named for it, checked by its first bytes; the image alone
+                in a new tab</response>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign.xml#mockup:get"/>
+            <link type="designs" ref="story/DesignUserInterface#amh5x" pin="20b5748d"/>
+        </element>
+        <element id="ektsc" kind="form" label="Outlines">
+            <shows>the screen outlines the design is for</shows>
+            <interaction>an outline picked; Remove</interaction>
+            <response>the styles link written, or taken out</response>
+            <link type="implements" artifact="form:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Outlines.xml#AddOutline"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/UiDesign/GraphicDesign/Outlines.xml#addOutline:post"/>
+            <link type="target" ref="outline/Outlines"/>
+            <link type="designs" ref="story/DesignUserInterface#a3eqg" pin="59d9a316"/>
+        </element>
+        <element id="e5vqj" kind="form" label="Built as">
+            <shows>the data file of the theme made from the design, and the style sheets and code files that keep it
+                or one of its rules</shows>
+            <interaction>what was built picked from the artifact index, or a file named; Remove</interaction>
+            <response>the link and its tag written together, or taken out together</response>
+            <link type="designs" ref="story/DesignUserInterface#a3eqg" pin="59d9a316"/>
+        </element>
+    </section>
+</screen-outline>

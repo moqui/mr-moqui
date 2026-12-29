@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Analyst builds figures and explains them"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Dashboards, Explore, Analysis and CalcGrid. docs/tools/Monitoring.md.</description>
+    <activity id="ad2cg" actors="Analyst">
+        <action>finds the dashboards they use, by folder, tag or star</action>
+    </activity>
+    <activity id="aqvjl" actors="Analyst">
+        <action>searches a dataset they may read, and narrows it to the question</action>
+    </activity>
+    <activity id="am8ch" actors="Analyst">
+        <condition>If entries come in all the time</condition>
+        <action>follows the new ones as they come</action>
+    </activity>
+    <activity id="axc96" actors="Analyst">
+        <condition>If one entry stands out</condition>
+        <action>reviews the entries around it</action>
+    </activity>
+    <activity id="a6n7g" actors="Analyst">
+        <action>compares two times or two versions with each other</action>
+    </activity>
+    <activity id="a8tee" actors="Analyst">
+        <action>sums up a measure by groups and over time</action>
+    </activity>
+    <activity id="ah2z2" actors="Analyst">
+        <action>builds a dashboard of charts, tables and figures</action>
+    </activity>
+    <activity id="ac5s3" actors="Analyst">
+        <condition>If several dashboards need the same chart</condition>
+        <action>keeps it as a panel they share</action>
+    </activity>
+    <activity id="au8mi" actors="Analyst">
+        <condition>If a figure needs calculation of its own</condition>
+        <action>calculates in a workbook over the data, alone or with others</action>
+    </activity>
+    <activity id="aghnh" actors="Analyst">
+        <condition>If a figure needs explaining</condition>
+        <action>goes from it to what it consists of and the records behind it</action>
+    </activity>
+    <activity id="ad4a4" actors="Analyst">
+        <action>records what happened at a point in time</action>
+    </activity>
+    <activity id="agiw5" actors="Analyst">
+        <action>shares a definition with a group</action>
+    </activity>
+    <activity id="adaye" actors="Analyst">
+        <condition>If a change was wrong</condition>
+        <action>compares a definition with an earlier version, and goes back to it</action>
+    </activity>
+    <activity id="af3a8" actors="Analyst">
+        <condition>If another instance needs it</condition>
+        <action>takes a definition out with all it uses, or takes one in</action>
+    </activity>
+</process-story>

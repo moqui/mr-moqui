@@ -1,0 +1,6 @@
+# The Chromium snapshot ./moq chromium-download takes on each platform: the milestone, the platform's directory, the revision, the file
+# and its SHA-256. ./moq chromium-download --stable takes the current Stable position instead, and prints the line to put here.
+# Chromium fixes security bugs every few weeks: ./moq advisories fails when a milestone here gets no fixes any more.
+159 Linux_x64 1739867 chrome-linux.zip e3dc14d0c796c4cff0a2e67e1d2d384a5228ab7e6adb4d4822d813772e4b8b4b
+159 Mac_Arm 1739833 chrome-mac.zip 9c87ffa8c5812db60e92c62e181da69151e764aef21a63718fb3f62a7c7bfe9e
+159 Mac 1739842 chrome-mac.zip c5f7e11243aeb1e8445b56de8ce60437531c8732dc04722d372187e109e14871

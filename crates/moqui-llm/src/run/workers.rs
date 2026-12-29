@@ -31,6 +31,9 @@ use super::{load_run, quietly, AgentDef, RunLimits, RunState, StartRequest, Star
 use crate::approval::mode::{self, Mode};
 use crate::text_of;
 
+/// What the client message id of a manager's message to its worker begins with.
+pub(crate) const FROM_MANAGER: &str = "task:";
+
 /// What a manager's call asks of a worker: the task or one more message.
 pub(crate) struct Ask<'a> {
     pub worker_id: &'a str,
@@ -48,6 +51,15 @@ pub(crate) struct Ask<'a> {
 ///
 /// The text to give the model: no manager run, a worker's run, or the start refused.
 pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Result<Started, String> {
+    start_with_documents(manager_id, ask, limits, Vec::new())
+}
+
+pub(crate) fn start_with_documents(
+    manager_id: &str,
+    ask: &Ask<'_>,
+    limits: RunLimits,
+    attachments: Vec<Json>,
+) -> Result<Started, String> {
     let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
         .ok_or_else(|| "There is no server context to start the worker in.".to_string())?;
     let facade = factory
@@ -70,19 +82,50 @@ pub(crate) fn start(manager_id: &str, ask: &Ask<'_>, limits: RunLimits) -> Resul
     })
     .map_err(|error| format!("The worker's mode could not be read: {error}"))?;
     let request = StartRequest {
+        attachments,
         user_id: run.user_id.clone(),
         agent_id: ask.worker_id.to_string(),
         conversation_id: ask.conversation_id.map(str::to_string),
-        client_message_id: Some(format!("task:{}", ask.task.tool_call_id)),
+        client_message_id: Some(format!("{FROM_MANAGER}{}", ask.task.tool_call_id)),
         surface: run.surface,
         text: ask.text.to_string(),
         limits,
         parent_run_id: Some(manager_id.to_string()),
         mode,
         task: Some(ask.task.clone()),
+        defer_submit: ask.task.held,
         ..StartRequest::default()
     };
     super::start_run(&factory, &request).map_err(|error| format!("The worker could not start: {error}"))
+}
+
+/// The conversation of a worker's manager, and whose it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Managed {
+    pub conversation_id: String,
+    pub user_id: String,
+}
+
+/// The conversation that gave the worker's conversation `conversation_id` its task: what is that conversation's own (the
+/// worktree it works in) is read there by its workers, also in a later turn of the user's with one. `None` for a conversation
+/// that is no worker's.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read, or the manager's run is gone: where it worked is not known then.
+pub fn managed_by(facade: &EntityFacade, conversation_id: &str) -> Result<Option<Managed>, Error> {
+    quietly(|| {
+        let Some(parent) = super::model::manager_of(facade, conversation_id)? else {
+            return Ok(None);
+        };
+        let manager = load_run(facade, &parent)?.ok_or_else(|| {
+            Error::new("the conversation that gave this worker its task is gone, and with it where it worked")
+        })?;
+        Ok(Some(Managed {
+            conversation_id: manager.conversation_id,
+            user_id: manager.user_id,
+        }))
+    })
 }
 
 /// Stop the worker's run `run_id`; a failure is logged, and the recovery sweep stops it then ([`sweep`]).

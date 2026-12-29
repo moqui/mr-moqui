@@ -44,7 +44,7 @@
     const RAW_END = "\u0002";
     const RAW_MARKS = /[\u0001\u0002]/g;
 
-    const options = { debug: false, trace: false };
+    const options = { debug: false, trace: false, formDefaultsV2: true };
 
     const attr = (node, name) => {
         const attrs = node.attrs || {};

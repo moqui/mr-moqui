@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Push, Reply, ScreenModel};
+use moqui_tui::{AppView, FakeLink, Key, KeyPress, LinkCall, Overlay, Push, Reply, ScreenModel};
 use serde_json::{json, Value};
 
 const TASKS: &str = r#"{
@@ -221,6 +221,7 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
                 "approval.requested",
                 json!({"approvalId": "ap1", "runId": "r1", "toolCallId": "t1", "classification": "write",
                     "targetKind": "screen-tool", "summary": "Note on the board", "status": "pending",
+                    "hidden": {"count": 2, "names": "U+202E right-to-left override (2)"},
                     "changes": [given("note", "N", ""), given("tenantId", "VICTIM", "screen"), given("a", &long, "pageOnly"), given("b", &long, "pageOnly")],
                     "screenTool": {"screen": "Board", "page": {"path": "/apps/board", "parameters": {"a": long, "b": long}}}}),
             ),
@@ -240,6 +241,7 @@ fn a_card_that_does_not_fit_is_read_to_its_end_before_it_is_approved() {
     for part in [
         "This is not the page you are on.",
         "tenantId (set by the screen): VICTIM",
+        "! 2 hidden characters in this: U+202E",
         "below: PgUp, PgDn",
         "[ Approve ]",
     ] {
@@ -1501,4 +1503,253 @@ fn the_workers_of_a_run_are_lines_with_keys_to_stop_open_and_decide() {
         "c1"
     );
     assert_eq!(assist_calls(&link, "turn").len(), 1, "nothing was written there");
+}
+
+#[test]
+fn drive_documents_are_selected_for_one_turn_and_citations_reopen_in_their_conversation() {
+    let (mut view, link, _) = asked("/files report");
+    link.answer_json(
+        "/assist/documentFiles",
+        params(&[("text", "report")]),
+        json!({"files":[{"driveId":"D","driveName":"Shared","path":"Reports/Q1 report.pdf"}]}),
+    );
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("Q1 report.pdf"));
+    press(&mut view, Key::Enter);
+    assert_eq!(view.session().assist().documents.len(), 1);
+    typed(&mut view, "/files");
+    press(&mut view, Key::Enter);
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+    typed(&mut view, "/file D Reports/Q1 report.pdf");
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Read it");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["text"], "Read it");
+    assert_eq!(
+        serde_json::from_str::<Value>(&turns[0]["documents"]).unwrap(),
+        json!([{"kind":"drive","driveId":"D","path":"Reports/Q1 report.pdf"}])
+    );
+    assert!(view.session().assist().documents.is_empty());
+    let expected = params(&[("ref", "D4"), ("conversationId", "c1")]);
+    link.answer_json(
+        "/assist/document",
+        expected.clone(),
+        json!({"ref":"D4","source":{"kind":"drive","path":"Reports/Q1 report.pdf"},"fileName":"Q1 report.pdf"}),
+    );
+    view.session_mut().paste("/cite D4.ab.1.0");
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().pasted.is_empty());
+    assert_eq!(assist_calls(&link, "document"), vec![expected]);
+    assert!(view.screen_text(100, 40).contains("Q1 report.pdf"));
+    typed(&mut view, "/file D example.pdf");
+    press(&mut view, Key::Enter);
+    typed(&mut view, "/new");
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+}
+
+#[test]
+fn reopened_documents_show_reference_reason_and_partial_locations() {
+    let mut thread = moqui_tui::assist_state::Thread::default();
+    let receipt = json!({"callId":"t","documentRef":"D4","complete":false,"citations":[{"cite":"D4.ab.1.0","at":{"pages":[1,3]}}]});
+    let mut unrelated = receipt.clone();
+    unrelated["callId"] = json!("other");
+    thread.snapshot(
+        &json!({"items":[
+            {"role":"user","parts":[{"kind":"document","fileName":"drive","ref":"D4"},
+                {"kind":"document","fileName":"mail","reasonCode":"changed"}]},
+            {"role":"assistant","parts":[{"kind":"tool-call","toolCallId":"t","name":"run_tool",
+                "arguments":json!({"name":" document_read ","parameters":json!({"ref":"D4"}).to_string()}).to_string()},
+                {"kind":"tool-call","toolCallId":"other","name":"other","arguments":json!({"ref":"D4"}).to_string()}]},
+            {"role":"tool","parts":[{"kind":"tool-result","toolCallId":"t","text":receipt.to_string()},{"kind":"tool-result","toolCallId":"other","text":unrelated.to_string()}]}
+        ]}),
+        "client",
+    );
+    let text = thread.rows().into_iter().map(|r| r.text).collect::<Vec<_>>().join(" ");
+    assert!(
+        text.contains("drive · /cite D4") && text.contains("mail unavailable · changed"),
+        "{text}"
+    );
+    assert_eq!(text.matches("pages [1,3] · partial").count(), 1, "{text}");
+}
+
+#[test]
+fn typed_source_keys_are_consumed_once_without_pasting_the_command_into_the_turn() {
+    let (mut view, link, _) = asked("");
+    for bad in [
+        r#"{"kind":"mail","store":"email","attachmentId":"A\u001b42"}"#,
+        r#"{"kind":"drive","driveId":"D","path":"a","location":"hidden"}"#,
+        r#"{"kind":"sheet","documentId":"x","roomId":"y"}"#,
+        r#"{"kind":"chat","chatAttachmentId":"A42"}"#,
+        r#"{"kind":"board","wikiPageId":{"data":"hidden"}}"#,
+    ] {
+        view.session_mut().paste(&format!("/document {bad}"));
+        press(&mut view, Key::Enter);
+        assert!(view.session().assist().documents.is_empty(), "{bad}");
+    }
+    let mail = json!({"kind":"mail","store":"email","attachmentId":"A42"});
+    view.session_mut().paste(&format!("/document {mail}"));
+    press(&mut view, Key::Enter);
+    typed(&mut view, "/files");
+    press(&mut view, Key::Enter);
+    assert!(view.screen_text(100, 40).contains("A42"));
+    press(&mut view, Key::Enter);
+    assert!(view.session().assist().documents.is_empty());
+    view.session_mut().paste(&format!("/document {mail}"));
+    press(&mut view, Key::Enter);
+    let git = json!({"kind":"git","repositoryId":"R1","path":"a review.md","revision":"main"});
+    view.session_mut().paste(&format!("/document {git}"));
+    press(&mut view, Key::Enter);
+    typed(&mut view, "Compare these");
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0]["text"], "Compare these");
+    assert!(!turns[0].contains_key("pasted"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&turns[0]["documents"]).unwrap(),
+        json!([mail, git])
+    );
+    assert!(view.session().assist().documents.is_empty());
+}
+
+/// Private (docs/ai/Assist.md "Private conversations"): chosen before the first message it goes with that, with the model
+/// elsewhere its user was told of; in a conversation the server hears at once.
+#[test]
+fn a_private_conversation_is_chosen_from_the_menu_and_marked() {
+    let mut agent = dev_assist();
+    agent["private"] = json!({"days": 7, "goesTo": {"model": "Big", "endpoint": "far", "told": "far 0"}});
+    let (mut view, link, _) = asked_of(agent, "");
+    let choose = |view: &mut AppView| {
+        press(view, Key::F(10));
+        press(view, Key::Char('p'));
+        let menu = view.screen_text(100, 40);
+        press(view, Key::Enter);
+        menu
+    };
+    let menu = choose(&mut view);
+    assert!(menu.contains("Make private: kept 7 days, not analyzed"), "{menu}");
+    let said = view.session().message().to_string();
+    assert!(said.contains("goes to Big at far, not on this server"), "{said}");
+    assert!(view.screen_text(180, 40).contains("Private · New conversation"));
+    assert!(assist_calls(&link, "private").is_empty(), "no conversation to tell yet");
+    let read = |on: bool| {
+        json!({"conversation": {"conversationId": "c1", "agentId": "dev", "title": "July",
+                   "private": {"on": on, "offered": true, "days": 7, "since": 0, "deleteAfter": 1_790_000_000_000_i64, "goesTo": null}},
+               "items": [], "runs": [], "pending": {}})
+    };
+    link.answer_json("/assist/conversation", BTreeMap::new(), read(true));
+    events(&link, 0, Vec::new(), "TASK_STATE_WORKING");
+    typed(&mut view, "My salary");
+    press(&mut view, Key::Enter);
+    let turn = &assist_calls(&link, "turn")[0];
+    assert_eq!(
+        (turn["private"].as_str(), turn["privateTold"].as_str()),
+        ("true", "far 0")
+    );
+    assert!(view.screen_text(180, 40).contains("Private · July"));
+
+    let mut answer = read(false)["conversation"].clone();
+    answer["conversationId"] = json!("c1");
+    link.answer_json("/assist/private", BTreeMap::new(), answer);
+    let menu = choose(&mut view);
+    assert!(menu.contains("Take private back"), "{menu}");
+    assert_eq!(assist_calls(&link, "private")[0]["private"], "false");
+    assert!(view.session().message().contains("No longer private"));
+    assert!(!view.screen_text(180, 40).contains("Private ·"));
+}
+
+/// A link to a page that names an agent (`assistAgent`) opens the pane at it beside the page, with nothing sent: only
+/// an agent the user is offered, once for the link, and one the Agent menu does not show too.
+#[test]
+fn a_link_opens_the_pane_at_the_agent_it_names() {
+    let tasks = |agent: &str| TASKS.replace("taskId=T1\"", &format!("taskId=T1&assistAgent={agent}\""));
+    let opened = |agent: &str| {
+        let tasks = tasks(agent);
+        let link = FakeLink::from_json(&[&tasks, EDIT]).unwrap();
+        link.answer_json(
+            "/assist/bootstrap",
+            BTreeMap::new(),
+            json!({"agents": [{"agentId": "assist", "name": "Assist"}, {"agentId": "helper", "name": "Helper", "listed": false}],
+                   "defaultAgentId": "assist", "features": {"enabled": true}, "limits": {"maxMessageChars": 16000}}),
+        );
+        let mut view = AppView::new(ScreenModel::from_json(&tasks).unwrap(), link.clone());
+        press(&mut view, Key::Enter);
+        assert_eq!(view.session().path(), "/apps/tasks/EditTask");
+        assert_eq!(
+            view.session().parameters(),
+            &params(&[("taskId", "T1")]),
+            "the agent is not the page's"
+        );
+        (view, link)
+    };
+    let menu = |view: &mut AppView| {
+        press(view, Key::F(10));
+        press(view, Key::Char('a'));
+        let Some(Overlay::Menu(menu)) = view.session().top_overlay() else {
+            panic!("no Agent menu");
+        };
+        let names: Vec<String> = menu.items.iter().map(|item| item.label.clone()).collect();
+        press(view, Key::Escape);
+        names
+    };
+
+    let (mut view, link) = opened("helper");
+    assert!(view.session().assist_focused());
+    assert_eq!(view.session().assist().agent_id, "helper");
+    assert!(assist_calls(&link, "turn").is_empty(), "nothing is sent");
+    assert_eq!(menu(&mut view), ["Assist", "Helper"], "the current one is listed");
+
+    let (mut view, _) = opened("missing");
+    assert!(!view.session().assist().open, "an agent the user is not offered");
+    assert_eq!(view.session().assist().agent_id, "assist", "and no other in its place");
+    press(&mut view, Key::F(2));
+    assert_eq!(menu(&mut view), ["Assist"]);
+}
+
+/// With only agents a link opens, nobody answers a message of the pane's own: it is said, the message stays and nothing
+/// is sent. A link to one of them opens it all the same, with that message and the document chosen for it.
+#[test]
+fn with_only_linked_agents_a_message_is_kept_and_a_link_takes_it_along() {
+    let tasks = TASKS.replace("taskId=T1\"", "taskId=T1&assistAgent=helper\"");
+    let link = FakeLink::from_json(&[&tasks, EDIT]).unwrap();
+    link.answer_json(
+        "/assist/bootstrap",
+        BTreeMap::new(),
+        json!({"agents": [{"agentId": "helper", "name": "Helper", "listed": false}], "defaultAgentId": null,
+               "features": {"enabled": true}, "limits": {"maxMessageChars": 16000}}),
+    );
+    let mut view = AppView::new(ScreenModel::from_json(&tasks).unwrap(), link.clone());
+    press(&mut view, Key::F(2));
+    typed(&mut view, "/file D report.pdf");
+    press(&mut view, Key::Enter);
+    assert_eq!(view.session().assist().documents.len(), 1);
+    typed(&mut view, "What waits?");
+    press(&mut view, Key::Enter);
+    assert!(assist_calls(&link, "turn").is_empty());
+    assert_eq!(view.session().assist().composer, "What waits?");
+    assert!(
+        view.session().message().contains("no general agent"),
+        "{}",
+        view.session().message()
+    );
+    // the keys back to the screen, and its link
+    press(&mut view, Key::Escape);
+    press(&mut view, Key::Enter);
+    let assist = view.session().assist();
+    assert_eq!(
+        (assist.agent_id.as_str(), assist.composer.as_str()),
+        ("helper", "What waits?")
+    );
+    assert_eq!(
+        assist.documents.len(),
+        1,
+        "the document chosen for the message stays with it"
+    );
+    press(&mut view, Key::Enter);
+    let turns = assist_calls(&link, "turn");
+    assert_eq!((turns.len(), turns[0]["agentId"].as_str()), (1, "helper"));
 }

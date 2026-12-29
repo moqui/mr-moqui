@@ -346,16 +346,32 @@ impl MappingTransformer {
             return Err(format!("lookup in {entity}: that field is not available"));
         }
         let result_field = field.lookup_result_field.clone();
-        // as the user: a lookup reads what the user may read
+        // as the user: a lookup reads what the user may read, of the audit log no change of a custom field they may not see
+        let unseen = super::access::hidden_fields_of(&self.facade, entity).condition();
+        // a key of a json field is in a row that selects it, by its name without the type
+        let json_key = result_field
+            .as_deref()
+            .filter(|name| moqui_db::json_field::JsonKey::split(name).is_some());
         let found = {
             self.facade
                 .find(entity)
-                .and_then(|find| find.eq(match_field, Value::string(&text)).limit(1).list())
+                .and_then(|mut find| {
+                    if let Some(condition) = unseen {
+                        find = find.condition(condition);
+                    }
+                    if let Some(name) = json_key {
+                        find = find.select_field(name);
+                    }
+                    find.eq(match_field, Value::string(&text)).limit(1).list()
+                })
                 .map_err(|err| format!("lookup in {entity}: {err}"))?
                 .iter()
                 .next()
                 .map(|row| match &result_field {
-                    Some(result) => row.get(result).cloned().unwrap_or(Value::Null),
+                    Some(result) => {
+                        let name = json_key.and_then(|name| name.split(':').next()).unwrap_or(result);
+                        row.get(name).cloned().unwrap_or(Value::Null)
+                    }
                     None => {
                         // the record's single primary key field
                         let pk = self

@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Correspondent write to each other by mail"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The mail client's and the server's part of mail; its screens are in Comms (component basic-comms).
+        docs/tools/Comms.md, docs/interfaces/Mail-Inbound.md, docs/interfaces/Mail-OAuth.md.</description>
+    <activity id="axrtw" actors="User">
+        <action>records an account: its servers are found from its address</action>
+    </activity>
+    <activity id="art3m" actors="User">
+        <condition>If the provider asks for it</condition>
+        <action>signs in at the provider and allows the access</action>
+    </activity>
+    <activity id="abdb5" actors="Correspondent">
+        <action>writes to a user or to a shared address</action>
+    </activity>
+    <activity id="aldfr" actors="User">
+        <action>has the same mail and folders here as at the provider</action>
+    </activity>
+    <activity id="aspfw" actors="User">
+        <action>records what is to be done with mail of a kind</action>
+    </activity>
+    <activity id="aagh2" actors="User">
+        <action>reports unwanted mail and keeps a sender out</action>
+    </activity>
+    <activity id="a6tor" actors="User">
+        <action>writes a message, or an answer</action>
+    </activity>
+    <activity id="a9yll" actors="User">
+        <action>sends it now or at a time they choose, and can take it back shortly after</action>
+    </activity>
+    <activity id="a4mhw" actors="User">
+        <condition>If a message could not be delivered</condition>
+        <action>sees that it was not, and why</action>
+    </activity>
+    <activity id="a3uok" actors="User">
+        <condition>While away</condition>
+        <action>has an automatic answer sent</action>
+    </activity>
+    <activity id="ac8li" actors="User">
+        <condition>If they want no more of a mailing they get</condition>
+        <action>has their address taken off its list</action>
+    </activity>
+    <activity id="afq4g" actors="User">
+        <condition>When an application writes to someone</condition>
+        <action>finds its messages made from a template</action>
+    </activity>
+    <activity id="adv50" actors="Administrator">
+        <condition>If mail to an address belongs in an application</condition>
+        <action>records what is made of it</action>
+    </activity>
+    <activity id="at4iy" actors="Administrator">
+        <condition>If the instance receives mail itself</condition>
+        <action>records its domains and publishes the key each one signs with</action>
+    </activity>
+</process-story>

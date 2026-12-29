@@ -404,6 +404,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </xs:choice>
 
                 <xs:element minOccurs="0" ref="having-econditions"/>
+                <xs:element minOccurs="0" ref="nearest"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="select-field"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="order-by"/>
                 <xs:choice minOccurs="0">
@@ -486,9 +487,11 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.web.parameters map if the web facade is available, otherwise the current context (ec.context).</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="default-order-by" type="xs:string">
-                <xs:annotation><xs:documentation>If no orderByField parameter, order by this.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:annotation><xs:documentation>If no orderByField parameter, order by this. May have ${} expressions, not
+                    of the request's own order: the default order may name any field.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="skip-fields" type="xs:string">
-                <xs:annotation><xs:documentation>Comma separate list of entity field names to skip when processing input fields</xs:documentation></xs:annotation></xs:attribute>
+                <xs:annotation><xs:documentation>Comma separate list of entity field names to skip when processing input fields.
+                    May have ${} expressions: a field to skip for some users only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="paginate" type="xs:string" default="true">
                 <xs:annotation><xs:documentation>Indicate if this find should set pagination options even if there are
                     no pageSize and pageIndex parameters. Also adds a context field called "${entity-find.@list}Count"
@@ -551,7 +554,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>Adds a econdition to the query to compare the field-name field to a context
             field, a String value, or another field on the entity.</xs:documentation></xs:annotation>
         <xs:complexType>
-            <xs:attribute name="field-name" type="name-field" use="required">
+            <xs:attribute name="field-name" type="name-find-field" use="required">
                 <xs:annotation><xs:documentation>The field on the entity to constrain on. If from, value and
                     to-field-name are all empty this is also used as the name of the context field to compare to.</xs:documentation></xs:annotation>
             </xs:attribute>
@@ -635,6 +638,44 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="size" type="xs:string" use="required">
                 <xs:annotation><xs:documentation>The number of results to include beyond the start.</xs:documentation></xs:annotation>
+            </xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="nearest">
+        <xs:annotation><xs:documentation>
+            MR Moqui: read the rows nearest to a text or a vector in a type="vector" field of the entity, nearest
+            first, among the rows the find's conditions and the user's entity filters leave
+            (docs/data/Vector-Search.md). An entity-find with this element is a list read only: it cannot have
+            search-form-inputs, order-by, limit-range, limit-view, use-iterator, distinct, for-update or cache. When the
+            vector field is not available (no pgvector extension, a database other than Postgres, no embedding profile)
+            the find fails with a message that says why; a screen checks ec.entity.vectorStatus(entityName,
+            fieldName).available first and leaves the find out.
+        </xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="field" type="xs:string" use="required">
+                <xs:annotation><xs:documentation>The name of the entity's vector field.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="text-from" type="xs:string">
+                <xs:annotation><xs:documentation>An expression for the text to compare with; the field's embedding
+                    profile embeds it as a query. Empty text finds no rows. One of text-from and vector-from is
+                    required.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="vector-from" type="xs:string">
+                <xs:annotation><xs:documentation>An expression for the vector to compare with, an array of numbers of
+                    the profile's length.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="limit" type="xs:string">
+                <xs:annotation><xs:documentation>The most rows to return, 10 when not set and 1000 at most. May be a
+                    ${} expression.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="min-score" type="xs:string">
+                <xs:annotation><xs:documentation>Leave out rows whose score (cosine similarity, 1 for the same
+                    direction) is below this number. What a good floor is depends on the model, so none is the
+                    default.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="score-list" type="xs:string">
+                <xs:annotation><xs:documentation>The name of a list to put each row's score in, in the rows'
+                    order.</xs:documentation></xs:annotation>
             </xs:attribute>
         </xs:complexType>
     </xs:element>

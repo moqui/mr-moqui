@@ -42,14 +42,16 @@ Each component is its own git repository. Commit in each repository that a chang
 | `screen-extend/` | Extensions of another component's screens. |
 | `template/*.xml` | Shared screen parts: `transition-include` files (`CatalogChoiceTransitions.xml`, `FilePickerTransitions.xml`), section includes; `*.fancy` text templates. |
 | `build/js-build.json`, `build/<project>/` | Browser libraries from npm: the locked projects and the build script that `./moq build-js` runs. Its output is under `screen/`, ignored by git apart from its `MANIFEST.json` ([Build-Test, Browser libraries of a component](../Build-Test.md#browser-libraries-of-a-component)). |
+| `git-mirrors.xml` | Lists of git repositories that an administrator can add as read-only mirrors, such as what the component is built from ([Git-Hosting, Mirror sets](../interfaces/Git-Hosting.md#mirror-sets)). |
 | `test/*.spec.js` | Server specs, run by `moqui test` inside the server's script engine. |
 | `test/client/*.spec.js`, `test/client/suite.js` | Client specs (HTTP, WebSocket, headless Chromium), run by `moqui test-client`; `suite.js` orders them and names the server specs that load their fixtures. |
 | `plan/`, `docs/` | In mr-boss: research, design and implementation plans per app, the style guide; reference notes for built apps. |
-| `hemp/` | The component's HEMP set (plans/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, data statements and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
+| `hemp/` | The component's HEMP set (plans/archive/Dev-HEMP.md §3, the book in `runtime/components/dev/dev-aide/book/`): stories, actors, requirements, screen outlines, graphic designs, data statements, deployment plans and the other designs as XML in `mr-hemp.xsd`, each item with an id and its links. What is built from a design carries a tag naming it, a comment on its own line directly before the element (`<!-- hemp: my-site:outline/Pack#e3m9 -->`, `// hemp: ...` in Rust, `.qvue` and client JavaScript, `/* hemp: ... */` in a style sheet, below the title of a page of the component's `docs/`), written with the design's link to it in the same change. `moqui refs <file> --hemp` traces code to its designs and activities, and a design to its code. `runtime/components/dev/example/hemp/` is a complete set, with its prototype screen. |
 
 ### Entity lifecycle
 
-- Mark a retired entity or field `deprecated="true"`. Keep existing reads, writes and exports working. For
+- Mark a retired entity or field `deprecated="true"`. It leaves the model in the next release
+  ([Build-Test](../Build-Test.md#changing-the-model-after-010)). Keep existing reads, writes and exports working. For
   discovery, use `ec.entity.getAllEntityNames(null, true)` and `<auto-fields-entity exclude-deprecated="true">`.
   Application forms keep all fields by default. The opt-in exclusion keeps primary keys.
 - Use `runtime="true"` for state that only exists while the system runs, such as leases and sessions. It needs
@@ -61,6 +63,49 @@ Each component is its own git repository. Commit in each repository that a chang
   with the devkit's full index rebuild. Recreate WikiPageLink from page text with `WikiServices.index#WikiPageLinks`
   for each page. Reimport OverturePlace and OvertureAddress with the OvertureImport job for each region, theme
   and source release.
+
+### Relationships and foreign keys
+
+Choose the relationship by the role the field plays and how long the rows live. Trace the writer, including seed
+data and imports, and the service that deletes or purges the parent. Decide on foreign keys before the first release
+that writes the table ([changing the model after 0.1.0](../Build-Test.md#changing-the-model-after-010)).
+
+- Use `one` when a row requires its parent for as long as the reference is set. Examples include a price's vendor,
+  an employment's pay detail and a quantity's unit. An optional reference may be null. A key checks existence.
+  The service still checks the organization, date, type and access, and requires all parts of a key when applicable.
+- Use `one-nofk` to navigate a known reference that may legitimately be missing. Examples include the user who acted,
+  a copy of a parent's scope, a previous version and records with independent retention. A log must survive a purge.
+  A job or message written in a separate transaction may precede the commit of its parent, and a foreign key can
+  block waiting for that parent. Avoid foreign keys on logs or between databases. Fetch content separately.
+  Check reverse lookups and dependent deletes even for a relationship with no foreign key.
+- Map the complete target key in order. For example, a putaway destination uses both `facilityId` and
+  `toLocationSeqId`, the latter mapped to `locationSeqId`. Give different roles distinct titles and unique short
+  aliases. Put a relationship to an optional component's entity in an extension supplied with that component.
+- Leave external codes, labels, generic entity-name and record-id pairs, and references without an identifiable
+  target unlinked. Describe the value on the field where its meaning is unclear. A matching field name alone
+  does not establish a target.
+
+Load parents before children, including enumeration types before the rows that use them. Check both database
+catalogs and the load logs, since a failed file need not stop the load. Run `moqui lint --entities` on the framework
+alone and with the applications. Check the [indexes](#indexes) before adding one or removing a foreign key.
+
+### Indexes
+
+The table check makes an entity's `index` elements and an index for each `one` relationship, except one that the primary
+key, a declared index or another relationship's index already covers by starting with the same fields in the same order.
+Do not declare an index for a foreign key alone. A unique index is settled before a release: one added later fails on
+rows older members write. Besides `index-field`, an index can have:
+
+| | Use it for | Databases |
+|---|---|---|
+| `unique="true"` `nulls-equal="true"` | A unique key with a field that may be empty, where two rows with it empty are the same. By default each empty value is different | Postgres 15 and later; elsewhere the service keeps the rule |
+| `econdition` (`is-null`, `is-not-null`, `equals`, `not-equals` with a literal) | A partial index, for a find or a unique rule over few of the rows. A find uses it only when its own conditions imply it: `date-filter` does not imply `thruDate` `is-null` | Postgres; elsewhere over every row and not unique |
+| `include-field` | A field a frequent find selects beside the key | Postgres |
+| `index-field` `descending="true"` | A list by one field ascending and another descending | All |
+| `method="brin"` | A large table read by a range of the date its rows are written in | Postgres; elsewhere btree |
+
+On Postgres `id` and `id-long` columns have the `C` collation, so they compare and sort by character code whatever the
+database's locale, and a find by a prefix uses their index. Text fields sort as the database's locale does.
 
 ### Languages and render modes
 
@@ -91,7 +136,7 @@ Each component is its own git repository. Commit in each repository that a chang
 | `./moq run` | Start the server on the dev conf. |
 | `./moq test <component> [--spec S] [--feature F]` | Server specs on a fresh database ([Testing](../Build-Test.md#component-specs)). |
 | `./moq test-client <component> --serve -- --spec S` | Client specs against a started server ([JS-Test-Client](JS-Test-Client.md)). |
-| `./moq test-apps` | The regression suite of every app component, before a commit ([The two suites](../Build-Test.md#the-two-suites)). |
+| `./moq test-apps` | The regression suite of every app component, once at the end of a batch or work session ([The full run](../Build-Test.md#the-full-run)). |
 | `./moq accept <component> [--spec S]` | The acceptance suite (`test/acceptance/`), only when asked or when you add or change an acceptance test. |
 | `target/release/moqui lint --screens [report-file]` | Screen expression lint. The argument is the report's **output** file, not a screen to check: passing a screen path overwrites that screen. |
 | `moqui lint [service-file]`, `moqui lint --groovy <dir>` | Service expression lint; leftover Groovy. |
@@ -150,6 +195,10 @@ Each component is its own git repository. Commit in each repository that a chang
   milliseconds. It returns null when the requested start is already covered. `moqui lint --entities` reports a data
   row with no id (`grant-period-without-id`). A script that reads a period for update and then writes it calls
   `ec.entity.lockGrantPeriods(entityName, userGroupId, subjectId)` before the read, so it locks in the writers' order.
+- **A seed value fits its field's type**: 40 characters for `id`, 63 for `text-short`, 255 for `text-medium` and `id-long`.
+  PostgreSQL holds the longer texts unbounded, so a longer value loads there and on MySQL stops its file, then every file
+  that names its rows. `moqui lint --entities` refuses one (`seed-text-too-long`). Split a long pattern over two rows, or
+  give the field `text-long`.
 - **Reads come from view permissions.** Do not make an app's read capability "holds any of its permissions": another
   app's group is given an edit permission for its own work (Projects' managers hold `RECEIVABLE_EDIT` to bill), and it
   then opens this app's lists, search and links. Give each kind of record a view permission
@@ -162,7 +211,8 @@ Each component is its own git repository. Commit in each repository that a chang
 - **Compare reason codes, not message text.** A policy that refuses returns a code (`denied(reason, message)` in
   `mantle/product/PricePolicy.js`), and callers test the code. Matching on an error's wording breaks when the wording
   changes. A new policy module starts with codes, as Accounting's `AccountingPolicy.js` does through
-  `mantle/ledger/EntityLib.js` (`denied`, `reasonCode`).
+  `mantle/ledger/EntityLib.js` (`denied`, `reasonCode`). A page's client reads the code in the answer's `reasonCodes`; its
+  texts have none ([Services](../logic/Services.md#a-refusals-code-in-an-answer)).
 - **Shared screens** (`screen/Shared/*.xml`) take `appRoot` and compute capabilities on the server through the app's
   shared-context service; the mounting app's context adds tabs and filters, never authority (design-crosscut §1.1).
   `sharedLinks` gives the paths to other shared screens under the current app.
@@ -211,10 +261,18 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `EntityLib.rowInEffect(rows, date, rank)`. A save keeps a setting it is not given and clears only one given empty
   (`EntityLib.keepUnsent(p, row, fields)`), since a form need not show every setting. A setting that is a list or names a
   record is a typed field, not a `PartySetting` or `WorkEffortSetting` value.
+- **An entity whose row lets someone in says so.** Where a row signs someone in, grants something or has something done
+  as a user (a link's or an invitation's token hash, a one-use code, a member of a shared thing, an approval, a
+  `runAsUserId`), its definition has `generic-access="read"`: the generic tools read it and only its services write it.
+  `none` keeps its reads from them too, for a session, a PIN or a key. The entity lint refuses a credential field in an
+  entity that says neither; `any` says that it was looked at and lets nobody in. A record of such an entity is not
+  written nested in another's: its service writes it.
 - **The audit log holds deletes too.** A delete of a record writes a row for each audited field it held (the value as
   `oldValueText`, `changeOperation` `delete`), so a history read from the audit log sees a record end; the rows of one
-  write share a `changeId` and a `changedDate`. Read who changed a record's children (a budget's items) from its rows
-  rather than keeping a field for it.
+  write share a `changeId` and a `changedDate`, and the rows of one transaction, whatever records they are of, a
+  `changedInTransactionId`: group by it for what one save changed (it is empty on a row a data load brought without one).
+  It counts the server's transactions, so a service that shows history to a user gives a number for each group, not the id.
+  Read who changed a record's children (a budget's items) from its rows rather than keeping a field for it.
 - **Audit identity.** On an association with a sequenced period id, mark each public business identifier
   `audit-identity="true"` to keep its value on the audit rows of a change. Use `enable-audit-log` separately
   for the fields whose changes trigger those rows. Each audit row carries the original entity name and named
@@ -226,6 +284,51 @@ References: [JS-Service-Scripts](JS-Service-Scripts.md) (what a service body see
   `moqui_core::entity::audit_identity::preserve_original_key` to retain the original name and positions
   (`positional-v1`, `entity`, `primary`, `secondary`, `rest`) without guessing the names of deleted fields.
   Use the business rows for effective dates and the shared change id for attribution.
+- **Entity filters hold writes too.** A user's write is held to the `EntityFilter` rows of the grant that authorizes it,
+  as their finds are ([Attack-Surface-Data](../security/Attack-Surface-Data.md)). With `write-filters="refuse"` in the
+  conf, the default, an update or a delete of a row the filters leave out is the error of a row that is not there, and a
+  create, or a change of a field a filter reads, that leaves a row outside them is an authorization error; with `log` each
+  goes on, and with both the log has the warning `Write outside the entity filters`. Write services for `refuse`:
+  - Write the organization (or the owner) in the create itself, not in an update after it, and leave no row of a filtered
+    entity without one unless its filter says so.
+  - `ec.artifactExecution.disableAuthz()` in a service does not hold for the services it calls: a `create#`, `update#` or
+    `delete#` call checks the user again. A service whose own check allows a write the user's filters do not puts
+    `.disableAuthz()` (`disable-authz="true"`) on that one call, after the check, with a comment naming the check.
+  - A filter whose `filterMap` lists the rows of the user by id needs a `writeMap`, since a new row cannot be in the
+    list. It says what the user may create: the organization, the owner, the kind of record and the permission, never
+    any row. With no `writeMap` such a create is refused.
+  - A script that catches the error of a write must not take "does not exist" for a row that was deleted: it may be one
+    the user does not see.
+- **A part is held as its header is.** Give an entity whose records belong to another record a `filter-through` mark on
+  the relationship to it, not a filter with a list of ids, so every filter set that holds the header holds the part:
+  `<relationship type="one" related="mantle.shipment.Shipment" filter-through="all"/>`.
+  - Mark the nearest record whose key the entity has; it may be a part itself. `all` when the record must be held in each
+    relationship so marked, `any` when one of them is enough (a reservation: the asset or the order).
+  - A record that names no parent is found by nobody a filter set holds; `filter-empty="shared"` is for one all may read.
+    On an entity with a filter of its own, `emptyMeans` says it for the fields of the `filterMap`.
+  - A filter on the entity itself replaces the marks in its set. One with no `filterMap` says the set has no rule for it.
+  - Create the header before its parts, with its organization, and move a part to another header only as a user who sees
+    both.
+  - On a view, an optional member held by a mark that the user does not see reads as one that is not there, so a condition
+    such as "has no invoice" finds a record whose invoice is hidden, and a sum over an optional member leaves out what is
+    hidden. Where that matters, the service checks and reads with authorization off. A filter on the member's own entity
+    leaves the main row out with a member outside it.
+  - No filter reaches the records inside a member that is itself a view (a summary joined to its record). Join it by the key of a
+    record the filters hold, and give it the organization too when it is joined by a product, a party or another shared record.
+  - A sum that decides a quantity or a limit (what is left to ship, bill or return, a customer's credit) is read with
+    authorization off after the service's own check, so a row the user does not see never makes it wrong.
+  - A `filterMap` whose script reads entities does so with authorization off: what it reads may be held by the map itself.
+  - Rows held by the people or things joined to them take a map with `_exists`, which the database answers row by row, rather than
+    a list of their ids: `({_exists: "mantle.work.effort.WorkEffortParty", _on: {workEffortId: "workEffortId"}, _where: {partyId: me}})`.
+    `_on` and `_where` are both needed (`_where: {}` for any record), and an index of the named entity begins with the
+    fields of `_on`. With `_not: true` beside them it holds the rows that no such record names.
+    An empty list in `_where` finds no record, so with `_not` it holds every row: a list that may be empty, such as the user's
+    organizations, does not belong there, or the map answers for the empty list first.
+  - On MySQL a sorted page of a very large table can take a few hundred milliseconds under a mark or `_exists`, as MySQL joins and
+    sorts before it takes the page, and on any database a count of all under `any` takes seconds once a million records count.
+    For such a table prefer a filter on a field of its own.
+  - A set for one more kind of user names the set it is like in `includeFilterSetId` and has only the filters that differ.
+    Its filter on an entity replaces the included one, unless it is `someRecordsOnly`: then both count.
 - **Writing as the system.** A service that has checked its caller and must write what the caller may not (a page
   space with `restrictUpdate`) uses `ec.artifactExecution.runAsSystem(() => ...)`: no user, authorization off, the
   same transaction. Only a service's own code may call it ([The system
@@ -277,8 +380,9 @@ to Rust:
   `refusal`, `page`, `call`, `probe`) are the framework's `ScriptLib.js`, imported by destructuring, under the file's
   own name where it differs: `const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")`
   ([JS-Globals, The script library](JS-Globals.md#the-script-library)). Do not define a local `blank`, `text` or `ms`:
-  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). A helper with another meaning gets another name, and so
-  does a read or call that keeps artifact authorization on (the library's turn it off). The library's `denied(text)`
+  `moqui lint --scripts` refuses a new copy (`script-lib-copy`). Use `checkedFind`, `checkedOne`, `checkedOneWith`,
+  `checkedRows` or `checkedRowsIn` for reads under the caller's authorization and filters. The older entity helpers
+  bypass authorization. Both `call` and `probe` check service authorization. The library's `denied(text)`
   returns the error for the caller to throw; Mantle's `EntityLib.denied(reason, message)` throws by itself, so never
   trade one for the other without changing the calls.
   Copies drift: Products had three versions of the empty-value check and two date conversions with different results.
@@ -319,10 +423,28 @@ to Rust:
 - A call whose failure the caller expects and gets past runs as a probe, in its own transaction, with
   `ec.message.pushErrors()`/`popErrors()` around it ([Services](../logic/Services.md) "A probe call"). Clearing the errors
   does not clear the transaction's rollback mark.
-- Check concurrency: pass `lastUpdatedStamp` or the service's `expectedRevision` back on update so a stale write is
-  refused. Compare it under a lock, or two people saving at once both pass: for one row, after the caller's right to it
-  is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and refuses a changed
-  revision with `REVISION_CHANGED`.
+- Two people may have the same record open. What a save does about it depends on what it writes:
+  - **A form that saves many fields** sends back what it read: the row's `lastUpdatedStamp`, or the service's
+    `expectedRevision` where the record has a revision. A changed row is refused with `REVISION_CHANGED` and a message to
+    open it again. Compare under a lock, or two people saving at once both pass: for one row, after the caller's right to
+    it is checked, Mantle's `EntityLib.lockRevision(entity, key, expected, label)` reads it for update and compares.
+    An edit service that jobs and other services call too takes the stamp as an optional parameter and calls
+    `EntityLib.asRead(entity, key, lastUpdatedStamp, label)`, which checks nothing when there is none.
+  - **An edit of one field** (a board, a grid cell, a quick action) writes that field only, with no check: the last one
+    wins, and nothing else on the row is lost.
+  - **A decision on what was reviewed** (an approval, an acceptance, an issue, a release) names the revision it is of, and
+    the row keeps it (`decidedRevision`, `acknowledgedRevision`). It is no edit check: it says what was decided on.
+  - **A dated row** (a policy, a price, a rate) is ended and another made, so an older edit is still there to read.
+- A check that decides a write (a code not yet used, a limit, a balance, stock left) holds when two calls make it at once:
+  read the row it is about with `forNoKeyUpdate` (`for-no-key-update="true"`; `forUpdate` where a key changes), check,
+  then write, in one transaction; or write with the check as the update's condition and look at the count. For a sum over
+  many rows lock the one they belong to (the customer, the promotion). `parallel` in a spec proves it. An entity-auto
+  update holds the row of a `statusId` it checks.
+- `optimistic-lock="true"` on an entity makes the check for every writer: an update of the row that does not carry the
+  `lastUpdatedStamp` it read is refused ([Services](../logic/Services.md)). Use it where each writer reads the row first
+  and losing an edit costs money (`Invoice`, `Payment`, `BankReconciliation`); a service, a job and an import that
+  update the row by its key alone must then read it first. On an entity that many services write a field of, leave it out
+  and check in the edit's service.
 
 ### Conf settings
 
@@ -362,7 +484,10 @@ are in [Attack-Surface](../security/Attack-Surface-Admin.md)). The fields are de
   source's freshness, with the row's `expectedFrequencyMinutes` and `maxLagMinutes`). It checks the caller's permission
   and scope itself and refuses with a reason code (`PERMISSION_DENIED`, `RECORD_UNAVAILABLE`), which leaves the
   provider out for that caller; any other failure shows it as not checked. A row whose registration names a scope is
-  an organization's or a store's check: Health shows it, the System home does not.
+  an organization's or a store's check: Health shows it, the System home does not. Set `expensive="Y"` for work
+  such as validating a whole catalog. Normal reads run lightweight providers (unset or `N`). The **Run extended
+  checks** dialog calls `get#Readiness` with `expensiveOnly: true` for just the expensive providers, with the same
+  filters and permissions. Results are calculated on request.
 - **A place is a key, never a path.** A row's `fixRoute` and `fixId`, a check's own `fixRoute`, `fixId` and
   `fixParameters`, and a settings entry's `destinationRoute` name a route the application showing them resolves
   ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)):
@@ -405,7 +530,7 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **Element order** follows the XSD: `parameter`, `always-actions`, `transition`/`transition-include` (and
   `agent-skill`, `agent-tool`, `agent-tool-include`), `subscreens`,
   `pre-actions`, `condition`, `actions`, `widgets`, `fail-widgets`. In a form-list: the fields, then `columns`
-  (including `columns type="mobile"`), then `view-board`.
+  (including `columns type="mobile"`), then `view-board` and the other views.
 - **`always-actions` stay small:** the shared-context check and what every subscreen needs. A subscreen rendered on
   its own (a standalone tab render, a TUI tab) runs its parents' `always-actions` but not their `actions`, so data a
   tab needs from its parent goes in `always-actions`; everything else goes in the tab's own `actions`. A screen path
@@ -433,6 +558,12 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
   that is in the context, so a copied block of parameters carries stale values to other screens (Accounting's
   delete of a draft went back to a list filtered by the deleted id). A response then needs no `parameter` list beyond
   what the target lacks.
+- **What an app's page is opened for is a parameter of its root**, not a preference or a session attribute: one organization or
+  household of several, which two tabs may have open at once. Declare it on the app root, settle and check it in the root's
+  always-actions, and say `required-on-write` when a write must name it; forms, links, requests and Clear carry it
+  ([Qvt-Client, Page parameters](../ui/Qvt-Client.md#page-parameters)). A `.qvue` screen sends requests with `moqui.request`, or its own
+  `fetch` with `moqui.tabHeaders()`, and takes `moqui.withPageParameters(url)` for a download or an image, and `moqui.askOutside(url, open)` to open another site from a script. The check that the user may have
+  the value is the root's and the services', as for any parameter: the header is only a request's word.
 - **A form's `map` falls back to the context.** A field missing or empty in the map takes the context's value, so an
   empty map does not keep a form blank, and an Edit form that `extends` an Add form in a list row reads the row's
   values. Do not keep a page variable named like a field of a form on the page unless the form should show it.
@@ -441,11 +572,58 @@ References: [JS-Screen-Scripts](JS-Screen-Scripts.md) (actions, transitions and 
 - **A transition with no actions is a link.** The form that targets it renders as a GET link form (`m-form-link`),
   which does not post a row-selection's checked rows. A row-selection action that opens another screen with the
   selection needs at least one action in its transition (Products' `bulkPrice` normalizes the id list).
+- **A transition names the HTTP method it takes**; any other is a 405 before its actions run (OWASP ASVS 3.5.3 and 4.1.4;
+  mr-boss's `InProcessProofs`, mr-pass's `SourceRules`, and mr-marble's and dev-aide's `TransitionMethods` refuse one that
+  names none). A `get` one takes a HEAD too. One that names none takes GET, HEAD and POST; only `any` takes PUT, PATCH and
+  DELETE, which the REST transitions dispatch by. Choose it by who calls it, not by its name:
+
+  | The transition | Declare | Because |
+  |---|---|---|
+  | Changes something | `method="post"` | Forms, `hidden-form` links, `editable`, boards, calendars and trees send a POST, and a link to it is a form |
+  | Only reads, for a drop-down (`dynamic-options`), a link, an image, a `dynamic-dialog`, a tui `source` or a `moqui.request` with no method | `method="get" read-only="true"` | Those send a GET. An `m-drop-down` of a `.qvue` posts unless it has `options-method="get"` |
+  | Only reads, for a `form-list`, a `default-transition`, a `dynamic-transition` or an `editable-load` | `method="post"` | They post in every client, whatever the transition declares |
+  | Only reads, for a `form-single` or a `hidden-form` link | `method="post"` | The browser client sends a GET to a `get` one, with the fields in its address and without the session's token, but the `html` render and the terminal always post: there it would be a 405 |
+  | Only reads, and both a link and a form call it | `method="any" read-only="true"`, with a comment that says so | The one use of `any` |
+  | Has no actions | `method="get"` | It is a link |
+
+  A page's own actions write nothing either, whatever its parameters, and start no work that a link on another site must not
+  (a test that signs in to a server, a run of many calls): the button's POST, or the step before, does it. What a page shows once
+  (a new link, a code, a test's result) is made by the POST and kept in the session until the page reads it (mr-boss's
+  `template/ShownOnce.js`, basic-comms' `template/MailTest.js`). In a spec, `render(path, parameters, null)` is a GET: give
+  `"post"` for a transition that acts, above all where the test expects a refusal, which a 405 would seem to be. The
+  framework's `TransitionMethods` checks the framework's own screens, and names the few that write on a GET. A component's own
+  spec reads its screens with the same reader (`component://framework/test/TransitionReader.js`; mr-marble's
+  `test/TransitionMethods.spec.js` is one).
+- **A save that need not load the page again**: `background-submit="true"` on the form-single, with the transition's answer left at
+  `url="."`. The page stays, with other forms' edits and the place on it. Only when all of these hold, since nothing draws what else
+  changed: no title, header, status, list, total, history or other form of the page (its parent screens included) shows what is saved;
+  the save does not change which fields, choices or buttons there are; the service stores the values as typed (no default for an empty
+  one, no rounding); and the form posts no version of its record or key of the operation (`lastUpdatedStamp`, `expectedRevision`,
+  `operationKey`), which the next save would send again. Settings and preferences are the usual case. When what changes is in one
+  `dynamic-container`, name it in `background-reload-id`: it loads, and not the page.
+- **A page people stay on while they save** (a record's page with comments, dialogs and fields edited in place; a list with a Peek pane):
+  `update-in-place="true"` on the `screen`. A save answered with the page draws what changed and keeps the rest, with what is typed
+  ([Qvt-Client](../ui/Qvt-Client.md), Pages updated in place). It is per screen so that each is looked at. Before setting it: do each
+  kind of save the page has and compare the page with a fresh load of it in another tab, its text, the values in its fields and what its
+  forms would post (`moqui.watch.forms()`, the `fields` of each); do it with half a comment typed and a box open, which must stay (a
+  part that is made anew as a section appears before it needs an `id`); give a `.qvue` panel that shows something the saves change
+  a `shellRefresh()` method that reads its data again; and save twice in a row with each form that posts a version or an operation key,
+  and in a list that is one form after a row has left it. A record's parent screen that shows something of it needs the attribute too. The transitions need no change: their answer stays `url="."`.
 - **Open a dialog after a reload** with the `_openDialog=<dialog id>` parameter, for "edit this row" links that reload
   the page with the row selected, and for a "Review" transition whose answer (`url="."` with `_openDialog` in its
   `parameter-map`) hands back what to review: both clients open it, a server-static screen too.
 - **Links:** `target-window="_blank"`, not `target`. Other screens of the app through `sharedLinks`, not literal
-  paths.
+  paths. A link, form or drop-down that names a transition its screen does not have is drawn disabled or
+  without choices, and no error says so: a screen that takes in a section of another file (`section-include`, a form's
+  `extends`) needs the section's transitions too. mr-boss's and mr-marble's `LinkTargets` spec finds one, with the
+  framework's reader (`component://framework/test/LinkReader.js`).
+- A form-single posts its own fields only. On a page with a `required` parameter (its screen's or that of a screen over it, as a tab has)
+  each form whose answer shows the page again has the parameter as a `hidden` field; without it the transition runs without the record and
+  the page is not found. It is not needed where an `always-actions` sets the parameter, nor in a form-list, whose forms post the parameters
+  of the page's URL too. In a row of a list whose rows have a value of the same name, the field and a posting link take the page's by
+  another name (`pageWorkEffortId`). mr-boss's and mr-marble's `LinkTargets` spec finds a form that does not send it.
+- An `always-actions` runs before each transition too, so a value it sets takes the place of one posted by that name: a form's choice that
+  has the name of the page's own parameter is posted by another name (Marble's EditAgreement: `signerPartyId`).
 - **A `conditional-default` reads only parameters and permissions**, never a value an app root's `always-actions` set
   (`appRoot`): the browser shell's menu walk chooses the default subscreen before any actions run. A link to such a screen
   names the tab (`Customer360/ServiceOverview`) or carries the parameter.
@@ -501,7 +679,8 @@ with the findings behind these rules, is [plans/archive/Admin-Screens-Down.md](.
   below it (transition, service, entity), so a transition the app must not offer is kept off its route, not refused
   on it.
 - **Mount context is data, never authority.** The app's root sets the map (`adminMount`; `reportLinks` and
-  `reportPolicy`) in its `always-actions`, so that transitions read it too, and the framework's own roots set it to
+  `reportPolicy`; `mountPolicy`, the [parts and words](../ui/Qvt-Client.md#parts-and-words-of-a-mounted-screen) of screens of
+  basic-comms and of other apps) in its `always-actions`, so that transitions read it too, and the framework's own roots set it to
   null, so a request parameter never supplies one. It says where links go and which values of the app's policy apply.
   What a value allows is enforced by the transition, which reads the map and never a parameter, or by the service it
   calls; a list of what is offered gives no right. A service's context is its own: a module function an app calls
@@ -528,7 +707,12 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **Record header** on detail and 360 screens (style-guide §3.3, §3.4), as in `Projects/Projects/ProjectDetail.xml`:
   `m-record-header` holding `m-record-title` (a key chip, an h5 name and a caption of facts),
   `m-record-status` (a `status-bar` or a state chip), `m-record-foot` (tags, links) and `m-record-actions`. Readers
-  see the same header with fewer actions, not a separate label stack.
+  see the same header with fewer actions, not a separate label stack. Actions with no facts beside them stand in the
+  status-bar's column (`m-record-status m-status-with-actions`), not in a foot of their own.
+- **A record on one page**, without tabs: `m-record-body` holding `m-record-columns` with `m-record-main`,
+  `m-record-side` (the side boxes) and `m-record-last`, in the order a phone shows them. The side boxes are a column at
+  the right when the page itself, not the window, has 1100px. Its facts are `m-field-text` rows in the groups of an
+  `m-fact-grid`, as many groups beside each other as fit; `m-fact-wide` is a line under them.
 - **One primary action**, chosen by status (Approve, Publish, Activate; New when there is no record yet):
   `btn-type="primary"` on a link, `type="primary"` on a `container-dialog`. The other actions go in a `button-menu`
   "More" with `icon="more_horiz"`.
@@ -544,7 +728,8 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   one letter an action, the same letter for the same action on every screen of the app, never a key the clients keep
   (`moqui lint --screens` reports one). The browser shows the key in the button and the terminal on its key line
   ([TUI, Keys](../ui/TUI.md#keys)). A `status-bar`'s status moves take theirs in `shortcuts="OrderApproved:a,
-  OrderCompleted:F"`. An entry row is a `form-single` with `focus-field` posting to a transition that answers `url="."`:
+  OrderCompleted:F"`, and ask in the browser when changed by the key. A dialog with a key on a page whose cursor starts in a field for scans
+  or codes has a `confirmation` on its `submit`, as the letters and the Enter of a code can open and send it. An entry row is a `form-single` with `focus-field` posting to a transition that answers `url="."`:
   the cursor comes back to that field after each save, in both clients.
 - **Landing** screens use `number-card`s in a `dashboard`, each linking to a filtered list, shortcut buttons with one
   primary, and an empty state that offers the first steps (Create, Import). The screens an app home features are
@@ -565,8 +750,14 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **The first column is the record link.**
 - **Names, not IDs:** `display-entity` (`mantle.party.PartyDetail` with `text="PartyNameTemplate"`,
   `moqui.basic.Enumeration`, `moqui.basic.Uom`, `moqui.basic.StatusItem`), or a `*Name`/`*Text` the service returns.
-- **Amounts** with `currency-unit-field` and `align="right"`; quantities with `display format="#,##0.###"` and
-  `align="right"`.
+- **Amounts** with `currency-unit-field`; quantities with `display format="#,##0.###"`. A column whose `default-field`
+  shows a number (a currency, or a number format) is right-aligned by default, so write no `align`; write
+  `align="right"` only where the number is shown in a `conditional-field`.
+- **Write no default.** A list with no `transition` draws no row form (`skip-form` unset), and one with a transition
+  draws it; its find fields are in the Find Options dialog (`header-dialog` true); a drop-down in a `header-field`
+  offers an empty choice (`allow-empty`). Write `skip-form="false"`, `header-dialog="false"` or `allow-empty="false"`
+  only to change that. These differ from Moqui Java (Big-Reviews1 4.3, [Parity-Diffs](../../plans/Parity-Diffs.md));
+  the XSD documents each rule, and `moqui lint --screens` warns of a value that says nothing.
 - **States as chips:** a `status-chip` element, never a `render-mode` with a hand-written `q-chip`: `<status-chip
   text="${stateText}" color="${stateColor}"/>` for a state the service names and colors, `<status-chip
   status-id="${statusId}"/>` for a StatusItem, whose description and `statusColor` it reads. It writes every mode: the
@@ -576,6 +767,16 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
   is seeded on its StatusItem (`statusColor`), not kept in an app's map; a `color` at the call is for a state that is
   not a StatusItem, or a status that means something else in that app. Where a `render-mode` is still needed, a `tui`
   text must be JSON produced by `JSON.stringify({t: "text", text: ...})`, never JSON with `${}` pasted into it.
+- **A record's key before its name** in the header card is the filled chip: `<status-chip id="InvoiceKey"
+  text="${invoiceId}" look="filled" style="q-mr-sm text-mono"/>`, grey in the browser and strong in the terminal, with no
+  color. The value of a `${}` is never translated, so an id is shown as it is.
+- **These chips stay by hand**, as each is more than one text in a color. The terminal and html say what the chip leaves
+  to its place on the page (Capacity's "over", ProductionCosts, EmployeeAdvances, Employee360's employment and badge,
+  Supplier360's approval); a caption or an icon follows the chip in its cell (the two Downtime lists, the built-in models,
+  Portfolio); or the chip holds something else (CommitDetail's short id with the full one as its title, WorkItemDetail's
+  running time, the Inbox message's status as HTML, a project's key beside its color). Several chips in one cell are by
+  hand too. A chip left out when its text is empty (`${loadText ? '<q-chip ...>' : ''}`) is no such reason: `status-chip`
+  writes nothing for an empty text, so one still written that way is work left.
 - **Row actions in the row** (style-guide §4.4): inline `container-dialog`s for the common actions (Schedule, Correct,
   End), and a "More" menu for the rest; not a box of per-row forms below the list.
 - **Bulk actions** are `row-selection` actions on the list, not a separate screen where the user types IDs.
@@ -602,12 +803,17 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 
 ### Inputs
 
-- **Choose records with server-search drop-downs:** `drop-down` with `dynamic-options transition="choices"
-  server-search="true" min-length="0"`, through the shared choices transition, which also returns the label of the
-  selected value. No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
+- **Choose records with server-search drop-downs:** `drop-down` with `dynamic-options transition="choices"`, through
+  the shared choices transition, which also returns the label of the selected value. A server search from no letters
+  is the default (`server-search` true, `min-length` 0); write `server-search="false"` for options loaded once and
+  filtered in the client. Opening a picker chooses nothing. A hand-written `m-drop-down` in a `.qvue` searches from
+  `:server-min-length` (0 unset). No text inputs for IDs, and no drop-downs that load every record. The choices service is a table of
   named sources, like an operations table: each finds its authorized rows, searches its fields in the query (§4), and
-  reads a selected value outside the page on its own; an unknown choice throws. A spec calls every choice once with a
-  selected value that is not in the page.
+  reads a selected value outside the page on its own; an unknown choice throws. For the label of a field's current value the
+  page (qvt, html and tui, and their clients) asks with that value as `term` and as `selected`, takes the option whose value
+  it is, and shows the bare value when none is: a source finds a row by its value or adds the selected one. Give the field's
+  value as `selected` in the `parameter-map` too, for the searches after that. A spec calls every choice once with a selected
+  value that is not in the page.
 - **Closed lists** (languages, currencies, units, types) are drop-downs from the server's options.
 - **Wording:** dialog titles and buttons in the user's words, saying what they do ("Edit category membership",
   "Review price changes"), not form names. Hints go in `tooltip`, not in the field title ("Through", not "Through
@@ -615,6 +821,29 @@ Follow the style guide's archetype for each screen, as the Projects app does. In
 - **No implementation words in the UI:** "phase", "later", "scheduled", "placeholder". An area that is not built is
   left out of the menu, and its page says what it is not yet, in the user's terms.
 - Group related fields with `field-layout`, `field-row` and `field-row-big`; a wide dialog uses two columns.
+
+### Words inside an expression
+
+The words that an expression of a text shows are localized too, each by a `LocalizedMessage` row of its own:
+`text="${ready ? 'Ready' : 'Not ready'}"` needs the rows `Ready` and `Not ready`, and
+`Order ${orderId}${late ? ' (late)' : ''}` the rows of the whole text and of ` (late)`, its outer space included. This
+covers a branch of `?:`, a side of `||` or `??`, the right side of `&&`, a part joined with `+`, and a value of a literal
+map or list read by a key (`({d: 'Day', w: 'Week'})[unit]`). It applies wherever a text is localized and then expanded: a
+screen's texts, a `<message>`, a service's `<return message>` and `ec.resource.expand`. What is compared, passed to a call
+or in a template literal with a `${}` of its own is not localized, nor is a URL, a parameter's `value`, a `visible-when`'s
+`value` or a style. A sentence of 256 characters or more has no row, so it stays English with the words in it: write a shorter one.
+Whole sentences translate better than pieces: prefer `${late ? 'Order is late' : 'Order is on time'}`
+to words joined to a shared rest.
+
+### Screens an agent can tell apart
+
+An agent finds a screen by its title. Where several titles are easily taken for each other, such as Metrics and
+Artifacts, give each screen a `description`: what it is for, in a phrase of at most 120 characters. The agent's search
+shows it beside the title when it finds more than one screen. People do not see it, and it is not localized.
+
+```xml
+<screen default-menu-title="Metrics" description="Pick one metric by name and chart it over time">
+```
 
 ### Text that AI may not read
 
@@ -649,7 +878,7 @@ loads reads alone: put what writes in a transition, not in the actions of a scre
 ## 6. Vue single-file screens (`.qvue`)
 
 - Use one only when the XML widgets cannot express the screen (the variant builder's matrix, a board or calendar
-  beyond `view-board`/`view-calendar`). Prefer extending a widget (style-guide §8.1) when several screens need it.
+  beyond `view-board`/`view-calendar`, a flow beyond `view-lanes`). Prefer extending a widget (style-guide §8.1) when several screens need it.
 - A `.qvue` sits beside an XML screen that declares `render-modes` and `server-static`, and keeps its transitions,
   parameters and authorization in that XML. It has a `tui` twin: a `<Name>.tui.json` beside it (usually one `component` node
   registered by name, as the gallery's `Board.tui.json`), or a separate XML screen (`VariantBuilderTui.xml`).
@@ -662,12 +891,14 @@ loads reads alone: put what writes in a transition, not in the actions of a scre
 ## 7. Tests
 
 There are two suites ([The two suites](../Build-Test.md#the-two-suites), the
-[testing skill](../../.agents/skills/testing/SKILL.md)): the **regression suite** (`test/`), small rule tests run while
-working and before every commit, and the **acceptance suite** (`test/acceptance/`), complete scenarios run on a schedule,
-before a release or when asked. Say which suite a new test goes in, and why. Regression tests check rules, not pages:
-write one for a business rule you add or change (its result and its refusals) and for a bug you fix. What to run before
-a commit, by what changed, is the [pre-commit skill](../../.agents/skills/pre-commit/SKILL.md): `./moq test-apps` for
-application work, and the Rust checks as well when the change reaches a crate.
+[testing skill](../../.agents/skills/testing/SKILL.md)): the **regression suite** (`test/`), small rule tests, of which
+the specs of what you touched run while working and before a commit, and the **acceptance suite** (`test/acceptance/`),
+complete scenarios run on a schedule, before a release or when asked. Say which suite a new test goes in, and why.
+Regression tests check rules, not pages: write one for a business rule you add or change (its result and its refusals)
+and for a bug you fix. What to run before a commit, by what changed, is the
+[pre-commit skill](../../.agents/skills/pre-commit/SKILL.md). The whole regression suite, `./moq test-apps`, with the Rust
+checks when a change reached a crate, is [the full run](../Build-Test.md#the-full-run): once at the end of a batch or
+work session, for all of its commits.
 
 ### Server specs (`test/*.spec.js`)
 
@@ -699,8 +930,9 @@ application work, and the Rust checks as well when the change reaches a crate.
 - A spec line that begins with `(` or `[` continues the line before it (no semicolons): compute the value in `when`
   and compare it in `then`.
 - A Mantle spec creates its own data and does not depend on BOSS.
-- Run the specs of the screens and services you touched while working (`./moq test <component> --spec ...`), and
-  `./moq test-apps` before a commit. Run an acceptance test only when the user asks, or when you add or change one.
+- Run the specs of the screens and services you touched while working and before a commit (`./moq test <component> --spec
+  ...`), and `./moq test-apps` once, in the full run at the end of a batch or work session. Run an acceptance test only
+  when the user asks, or when you add or change one.
 - **Keep a spec fast.** A regression spec runs in well under a second as a rule; one over 15 seconds fails the run,
   and a component over 1.5 times its budget (`test/budget`) fails it too
   ([The regression budget](../Build-Test.md#the-regression-budget)). Cut duplicates or move the scenario to
@@ -715,7 +947,8 @@ application work, and the Rust checks as well when the change reaches a crate.
   and do not keep it in the suite. A failed browser feature still writes its own `failed-*.png` for debugging.
   A phone-width (390 px) check is an acceptance test; a theme is checked only where a feature depends on it.
 - Open the browser pages in `setupSpec`, one per user and width. Module variables are not shared between cases.
-- **Walks.** The regression suite has one golden-path client walk per app (`test/client/`), kept current. Every other
+- **Walks.** An app's golden-path walk is a journey (`test/journeys/`, [Build-Test](../Build-Test.md#journeys)); until one is
+  approved, the regression suite keeps one client walk per app (`test/client/`), kept current. Every other
   walk is an acceptance test (`test/acceptance/client/`): a plan's "usable when" scenario, server side through the screens'
   transitions or in a browser, a phone-width check, an access or isolation walk. A walk has a user with only the
   needed grants, every click a user makes, and an assertion of the result.
@@ -759,8 +992,8 @@ application work, and the Rust checks as well when the change reaches a crate.
 - Screens that differ by record kind share a template; each screen declares only the parameters it reads.
 - Mantle's services used or extended, not rebuilt beside them; service implementations in inline XML Actions, script
   modules only for complex logic; no caller-name guards, no self-guarding EECAs, nothing for tests in production files.
-- The phase's regression tests for the rules it added pass, `./moq test-apps` passes within budget, and `moqui lint
-  --screens` has no new idiom sites. The plan's "usable when" scenarios are acceptance tests to write, named in the
+- The phase's regression tests for the rules it added pass, with the specs of what it touched, and `moqui lint
+  --screens` has no new idiom sites. `./moq test-apps` and the budgets are the full run's, after the plan's last phase. The plan's "usable when" scenarios are acceptance tests to write, named in the
   plan; running them is not part of done.
 - A mechanical pass over the changed files:
   - `isInGroup(` in a service or script;

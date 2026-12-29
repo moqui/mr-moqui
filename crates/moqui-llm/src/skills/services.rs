@@ -23,6 +23,7 @@ use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::{parse_skill, retrieval, sync, Audience, Provenance, Skill, SkillIndex, DRAFT, PUBLISHED, RETIRED, SKILL};
+use crate::assist::audit::Reason;
 use crate::prompt::{self, Surface};
 use crate::{int_of, text_of};
 use moqui_core::context::ExecutionContext;
@@ -306,9 +307,9 @@ fn get_skill_retrieval(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // another user's retrieval ranks and quotes their personal skills: AgentAudit's, with the read logged
     if let Some(user_id) = &user_id {
         let reason = format!("skill retrieval of user {user_id} in System › LLM › Skills");
-        let (shown, _) = {
+        let shown = {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-            crate::assist::audit::may_read(facade, Some(user_id), None, None, &reason)?
+            crate::assist::audit::may_read(facade, Some(user_id), None, None, Reason::of(&reason))?.shown()
         };
         if !shown {
             add_error(format!(
@@ -438,7 +439,7 @@ fn get_agent_skill(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // or to AgentAudit with the read logged, as a conversation's content does; to anyone else only that it is hidden
     if let Some(owner) = &skill.owner {
         let reason = format!("personal skill {} in System › LLM › Skills", skill.name);
-        let (shown, _) = crate::assist::audit::may_read(facade, Some(owner), None, None, &reason)?;
+        let shown = crate::assist::audit::may_read(facade, Some(owner), None, None, Reason::of(&reason))?.shown();
         if !shown {
             return Ok(out([
                 ("contentHidden", Value::string("Y")),

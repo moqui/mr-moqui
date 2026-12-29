@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     Java stub kept, so UserServices.send#AuthcCodeSms sends sign-in codes through it. The logic is
     org/moqui/call/Sms.js; the provider's adapter is crates/moqui-channels. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:interface/TextMessages -->
     <service verb="send" noun="SmsMessage" authenticate="anonymous-view" allow-remote="false">
         <description>Send a text from fromNumber (empty: the system's number, VoicePolicy.smsSystemNumber, which needs a
             messaging bridge) straight to its provider, kept in no room, so a sign-in code is seen by nobody else. userId: who
@@ -23,8 +24,9 @@ along with this software (see the LICENSE.md file). If not, see
             SmsServices.check#SmsSend's: the destination's class (international and premium off until enabled), the person's
             opt-out (STOP), the day's limits, and for isPromotional a yes from an sms-consent provider (an app's, or a
             component's conf's, asked for the system too); a promotional text counts for its number's day
-            (smsMaxPromotionalPerNumber), and with no userId not against the system's own. A refusal is an error,
-            with reasonCode. Not callable from outside the server.</description>
+            (smsMaxPromotionalPerNumber), and with no userId not against the system's own; nor does a notice with no userId
+            from another number than the system's, which counts for its number apart, with the same limit. A refusal is an
+            error, with reasonCode. Not callable from outside the server.</description>
         <in-parameters>
             <parameter name="countryCode" default-value="1"/>
             <parameter name="areaCode"/>

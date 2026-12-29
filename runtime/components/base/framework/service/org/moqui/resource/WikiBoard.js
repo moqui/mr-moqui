@@ -7,6 +7,7 @@ function expandBoards(text, pageId) {
     const targets = new Map(links.filter(link => link.found && link.linkTarget.startsWith('wiki:'))
         .map(link => [link.linkTarget, link.toWikiPageId]))
     const boards = new Map()
+    let commsRoot = null
     let fence = ''
     return text.split('\n').map(line => {
         const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})/)
@@ -27,7 +28,8 @@ function expandBoards(text, pageId) {
                 }
                 const board = boards.get(id)
                 if (!board) return original
-                const url = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '') + '/Boards/Board'
+                commsRoot ??= ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot()
+                const url = commsRoot + '/Boards/Board'
                 const query = '?wikiPageId=' + encodeURIComponent(id)
                 const title = WebUtilities.encodeHtml(label || board.pageName)
                 const preview = (board.attachmentList || []).some(a => a.filename === '_board.svg')
@@ -41,16 +43,21 @@ function expandBoards(text, pageId) {
 // meeting snapshot's capture.png, and a file written in the last graceMillis (ten minutes), whose element may not have reached the
 // saved scene yet. An older version that showed a removed image shows it no more. Out: the names removed; a file that
 // will not delete is logged and the others go on.
+const previewName = /^_board.*\.svg$/
+// the attachments that the images on a board show
+const shownFiles = scene => {
+    const files = scene?.files || {}
+    return new Set((Array.isArray(scene?.elements) ? scene.elements : [])
+        .filter(e => e && !e.isDeleted && e.type === 'image' && files[e.fileId]?.attachmentName)
+        .map(e => files[e.fileId].attachmentName))
+}
 function pruneFiles(wikiPageId, versionName, graceMillis = 600000) {
     const info = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageInfo').parameters({wikiPageId}).disableAuthz().call() || {}
     if (info.wikiType !== 'excalidraw' || !info.pageReference) return []
     let scene
     try { scene = JSON.parse(info.pageReference.getText(versionName || null)) }
     catch (e) { ec.logger.warn('Board ' + wikiPageId + ' version ' + versionName + ' is not a scene; its files are kept: ' + e); return [] }
-    const files = scene?.files || {}
-    const shown = new Set((Array.isArray(scene?.elements) ? scene.elements : [])
-        .filter(e => e && !e.isDeleted && e.type === 'image' && files[e.fileId]?.attachmentName)
-        .map(e => files[e.fileId].attachmentName))
+    const shown = shownFiles(scene)
     const since = Number(ec.user.nowTimestamp) - graceMillis
     // when the file was written: its time, else (a database file) its current version's
     const written = file => Number(file.lastModified || 0) ||
@@ -59,10 +66,40 @@ function pruneFiles(wikiPageId, versionName, graceMillis = 600000) {
     const removed = []
     for (const file of Array.from(info.attachmentList || [])) {
         const name = String(file.filename)
-        if (shown.has(name) || /^_board.*\.svg$/.test(name) || name === 'capture.png' || (graceMillis > 0 && written(file) > since)) continue
+        if (shown.has(name) || previewName.test(name) || name === 'capture.png' || (graceMillis > 0 && written(file) > since)) continue
         try { file.resourceReference.delete(); removed.push(name) }
         catch (e) { ec.logger.error('Could not remove board file ' + name + ' of page ' + wikiPageId + ': ' + e) }
     }
     return removed
 }
-;({expandBoards, pruneFiles})
+// What upload#WikiPageAttachment has left for a board: {images, bytes, imageBytes}, how many images more, their bytes together and those
+// of one. So a page asks before it uploads the first of many.
+function imageRoom(wikiPageId) {
+    const info = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageInfo').parameters({wikiPageId}).disableAuthz().call() || {}
+    if (info.wikiType !== 'excalidraw') return null
+    const images = Array.from(info.attachmentList || []).filter(file => !previewName.test(String(file.filename)))
+    const limit = name => Number(ec.factory.getConfValue('board@' + name))
+    return {images: Math.max(0, limit('max-images') - images.length), imageBytes: limit('max-image-bytes'),
+        bytes: Math.max(0, limit('max-total-image-bytes') - images.reduce((sum, file) => sum + Number(file.resourceReference.getSize() || 0), 0))}
+}
+// Removes images that were uploaded for a board and not put on it (an Add that was stopped or refused), for a user who may change
+// it. One the board shows, as it is now, stays, as do its previews. Out: the names removed.
+function removeUnused(wikiPageId, names) {
+    const board = ec.service.sync().name('org.moqui.resource.CollabServices.get#CollabBoard').parameters({documentKey: 'WikiPage:' + wikiPageId}).disableAuthz().call()
+    if (ec.message.hasError() || !board?.canEdit) return []
+    const shown = shownFiles(JSON.parse(board.scene)), asked = new Set(names)
+    const info = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageInfo').parameters({wikiPageId}).disableAuthz().call() || {}
+    const removed = []
+    // the right was asked above: that of the board
+    const wasDisabled = ec.artifactExecution.disableAuthz()
+    try {
+        for (const file of Array.from(info.attachmentList || [])) {
+            const name = String(file.filename)
+            if (!asked.has(name) || shown.has(name) || previewName.test(name) || name === 'capture.png') continue
+            try { file.resourceReference.delete(); removed.push(name) }
+            catch (e) { ec.logger.error('Could not remove board file ' + name + ' of page ' + wikiPageId + ': ' + e) }
+        }
+    } finally { if (!wasDisabled) ec.artifactExecution.enableAuthz() }
+    return removed
+}
+;({expandBoards, pruneFiles, imageRoom, removeUnused})

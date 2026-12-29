@@ -13,7 +13,163 @@
  */
 
 //! Which network addresses are internal, for the outbound guards (the HTTP client's in `http`, and the clients
-//! that connect by themselves: SMTP, IPP). std only, so a crate without the `http` feature has it.
+//! that connect by themselves: SMTP, IPP), the deployer's list of the hosts they may go to, and the parts of a URL as those guards read it. Not behind the `http`
+//! feature, so a crate without it has them.
+
+/// The parts of a URL as the parser of every fetch in `http` reads it ([`url_parts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UrlParts {
+    /// In lower case, without the colon.
+    pub scheme: String,
+    /// In lower case, with no brackets on an IPv6 address, and a number written as an address the address it is
+    /// (`http://2852039166/`). None for a URL with no host (`mailto:`).
+    pub host: Option<String>,
+    /// The one written, else the scheme's default, if it has one.
+    pub port: Option<u16>,
+    /// Percent encoded, its `.` and `..` segments resolved.
+    pub path: String,
+    /// After the `?`, percent encoded.
+    pub query: Option<String>,
+    /// `user` or `user:password`, percent encoded.
+    pub user_info: Option<String>,
+}
+
+/// The parts of `url`, or `None` for text that is not an absolute URL. `url::Url` is the parser the HTTP client uses
+/// (reqwest re-exports it), so a check of these parts and the call that follows read one host. No lookup.
+pub fn url_parts(url: &str) -> Option<UrlParts> {
+    let parsed = url::Url::parse(url).ok()?;
+    let user_info = match (parsed.username(), parsed.password()) {
+        ("", None) => None,
+        (user, None) => Some(user.to_string()),
+        (user, Some(password)) => Some(format!("{user}:{password}")),
+    };
+    Some(UrlParts {
+        scheme: parsed.scheme().to_string(),
+        host: parsed
+            .host_str()
+            .filter(|host| !host.is_empty())
+            .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string()),
+        port: parsed.port_or_known_default(),
+        path: parsed.path().to_string(),
+        query: parsed.query().map(str::to_string),
+        user_info,
+    })
+}
+
+/// Reads `resource-facade@outbound-hosts` as it is now ([`install_outbound_hosts`]).
+static OUTBOUND_HOSTS: std::sync::OnceLock<fn() -> String> = std::sync::OnceLock::new();
+
+/// Have the full guard hold its requests to the list `read` answers, empty for no list: moqui-core's at its boot, which
+/// has the conf. The first one given stays.
+pub fn install_outbound_hosts(read: fn() -> String) {
+    let _ = OUTBOUND_HOSTS.set(read);
+}
+
+/// Why a request that the full guard covers may not go to `host`: it is not on the deployer's list
+/// (`resource-facade@outbound-hosts`, [`outbound_listed`]). None when it is, or when there is no list. `url` is an
+/// HTTP request's. No lookup.
+pub fn outbound_refusal(host: &str, port: u16, url: Option<&str>) -> Option<String> {
+    let list = OUTBOUND_HOSTS.get()?();
+    (!list.trim().is_empty() && !outbound_listed(&list, host, port, url))
+        .then(|| format!("{host} is not one of the hosts a request may go to here (resource-facade@outbound-hosts)"))
+}
+
+/// Whether the deployer has set a list of hosts ([`outbound_refusal`]).
+pub fn outbound_limited() -> bool {
+    OUTBOUND_HOSTS.get().is_some_and(|read| !read().trim().is_empty())
+}
+
+/// Whether `list` has `host` and `port`. Its entries, apart by commas or white space, are a host (`api.example.com`, any
+/// port), a host and port, `*.example.com` for every name below that one, or a URL (`https://api.example.com/v2`), which
+/// an HTTP request's `url` must be at or under: its scheme, host and port, and its path or one below it. Each is read
+/// by the parser that reads the URL, so upper case, an international name and a number written as an address compare
+/// as what is called. An entry that does not parse lists nothing.
+pub fn outbound_listed(list: &str, host: &str, port: u16, url: Option<&str>) -> bool {
+    let plain = |host: &str| host.trim_end_matches('.').to_string();
+    let host_of = |text: &str| {
+        url_parts(&format!("http://{text}"))
+            .and_then(|parts| parts.host)
+            .map(|h| plain(&h))
+    };
+    let bracketed = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_string()
+    };
+    let Some(called) = host_of(&bracketed) else {
+        return false;
+    };
+    list.split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            if entry.contains("://") {
+                return url
+                    .and_then(url_parts)
+                    .zip(url_parts(entry))
+                    .is_some_and(|(url, base)| {
+                        let path = base.path.trim_end_matches('/');
+                        (&url.scheme, &url.host, url.port) == (&base.scheme, &base.host, base.port)
+                            && url.user_info.is_none()
+                            && url
+                                .path
+                                .strip_prefix(path)
+                                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+                    });
+            }
+            let (name, below) = entry.strip_prefix("*.").map_or((entry, false), |name| (name, true));
+            // the last colon is a port's unless it is inside an IPv6 address
+            let written = name
+                .rsplit_once(':')
+                .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
+                .map(|(_, port)| port.parse::<u16>());
+            let name = if written.is_none() && name.contains(':') && !name.starts_with('[') {
+                host_of(&format!("[{name}]"))
+            } else {
+                host_of(name)
+            };
+            let Some(name) = name else { return false };
+            written.is_none_or(|written| written == Ok(port))
+                && if below {
+                    called
+                        .strip_suffix(name.as_str())
+                        .is_some_and(|rest| rest.len() > 1 && rest.ends_with('.'))
+                } else {
+                    called == name
+                }
+        })
+}
+
+/// [`public_addresses`] of a host on the deployer's list ([`outbound_refusal`]): for a client that is not HTTP and is
+/// told its host by a user or a stored row.
+///
+/// # Errors
+///
+/// Returns an error when the host is not on the list, does not resolve or has an internal address.
+pub fn guarded_addresses(
+    host: &str,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    match outbound_refusal(host, port, None) {
+        Some(refusal) => Err(refusal.into()),
+        None => public_addresses(host, port),
+    }
+}
+
+/// [`non_link_local_addresses`] of a host on the deployer's list ([`outbound_refusal`]): [`guarded_addresses`] for a
+/// row or a setting that allows the private network. What it allows is an internal address, not a host off the list.
+///
+/// # Errors
+///
+/// Returns an error when the host is not on the list, does not resolve or has only link-local addresses.
+pub fn listed_addresses(
+    host: &str,
+    port: u16,
+) -> Result<Vec<std::net::SocketAddr>, Box<dyn std::error::Error + Send + Sync>> {
+    match outbound_refusal(host, port, None) {
+        Some(refusal) => Err(refusal.into()),
+        None => non_link_local_addresses(host, port),
+    }
+}
 
 /// The addresses of `host`, or an error when any is internal: one internal address among public ones could still be
 /// the one connected to. A caller that must not look the name up again (the lookup could answer differently) connects
@@ -238,6 +394,59 @@ mod tests {
         }
         let found = public_addresses("93.184.216.34", 587).unwrap();
         assert_eq!(found, vec!["93.184.216.34:587".parse().unwrap()]);
+    }
+
+    /// ASVS 1.3.6: what an entry of `resource-facade@outbound-hosts` lists, and what looks like it and is not.
+    #[test]
+    fn an_outbound_host_is_listed_by_its_name_port_or_url_and_by_nothing_like_it() {
+        let listed = |list: &str, url: &str| {
+            let parts = url_parts(url).unwrap();
+            outbound_listed(list, &parts.host.unwrap(), parts.port.unwrap(), Some(url))
+        };
+        let list =
+            "api.example.com, *.files.example.com hooks.example.net:8443,https://maps.example.org/v2/ , 93.184.216.34";
+        for url in [
+            "https://api.example.com/x",
+            "http://API.example.com:8080/x",
+            "https://api.example.com./x",
+            "https://user:pw@api.example.com/x",
+            "https://eu.files.example.com/",
+            "https://a.b.files.example.com/",
+            "https://hooks.example.net:8443/in",
+            "https://maps.example.org/v2/tiles",
+            "https://maps.example.org/v2",
+            "http://1572395042/",
+        ] {
+            assert!(listed(list, url), "{url}");
+        }
+        for url in [
+            "https://example.com/",
+            "https://api.example.com.evil.example/",
+            "https://api.example.com@evil.example/",
+            "https://evil.example/api.example.com",
+            "https://evilapi.example.com/",
+            "https://files.example.com/",
+            "https://evilfiles.example.com/",
+            "https://hooks.example.net/in",
+            "http://maps.example.org/v2/tiles",
+            "https://maps.example.org/v20",
+            "https://maps.example.org/v2/../admin",
+            "https://user@maps.example.org/v2/tiles",
+            "http://93.184.216.35/",
+        ] {
+            assert!(!listed(list, url), "{url}");
+        }
+        // an IPv6 address with and without a port, a name in letters other than Latin ones, and a client that is not HTTP
+        assert!(listed("2606:4700::1111", "https://[2606:4700:0::1111]:444/"));
+        assert!(listed("[2606:4700::1111]:444", "https://[2606:4700::1111]:444/"));
+        assert!(!listed("[2606:4700::1111]:444", "https://[2606:4700::1111]/"));
+        assert!(listed("b\u{fc}cher.example", "https://xn--bcher-kva.example/"));
+        assert!(outbound_listed(list, "hooks.example.net", 8443, None));
+        assert!(!outbound_listed(list, "maps.example.org", 443, None));
+        // what does not parse lists nothing
+        for bad in ["*", "*.", "http://", "hooks.example.net:no", ":443"] {
+            assert!(!listed(bad, "https://hooks.example.net/"), "{bad}");
+        }
     }
 
     #[test]

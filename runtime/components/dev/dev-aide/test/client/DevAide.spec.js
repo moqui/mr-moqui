@@ -18,7 +18,7 @@ browser.runInPage({
 // The Artifact Browser mounted with Vue and Quasar on answers made in the page: a center drawn on a board (H9).
 
 browser.runInPage({
-    styles: ["/libs/quasar/quasar.prod.css"],
+    styles: ["/libs/quasar/quasar.prod.css", "/libs/material-symbols/outlined.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js",
         "/files/component/dev-aide/screen/devstatic/DevAide.js",
         "/files/component/dev-aide/screen/devstatic/DevAideBrowser.js"],

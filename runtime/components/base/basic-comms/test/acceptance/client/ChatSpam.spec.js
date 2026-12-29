@@ -6,7 +6,7 @@
 // the banner's Unblock, which brings it back. A direct chat's menu blocks the person (Block Chat Walk B), with its own banner
 // and Unblock. An acceptance test (a walk against the suite's server):
 // ./moq accept basic-comms --spec ChatSpam
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 let a = null
 let b = null
 const rooms = {}

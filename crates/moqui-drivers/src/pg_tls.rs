@@ -12,7 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The rustls client configuration of a Postgres server connection, by libpq's `sslmode` and `sslrootcert`: which
+//! The rustls client configuration of a Postgres server connection, by libpq's `sslmode`, `sslrootcert`, `sslcert` and
+//! `sslkey`: the certificate this side shows the server, if any, which
 //! authorities are trusted (the `webpki-roots` public ones, or a PEM file of others, as a managed database with its
 //! own authority needs) and what of the server's certificate is checked.
 
@@ -24,7 +25,7 @@ use moqui_lib::error::Error;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::client::WebPkiServerVerifier;
 use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::{CertificateError, DigitallySignedStruct, SignatureScheme};
 
 /// What a TLS connection checks, and the authorities it trusts.
@@ -33,6 +34,9 @@ pub struct TlsOptions {
     pub verify: TlsVerify,
     /// A PEM file of the authorities to trust. `None` is the `webpki-roots` public ones.
     pub root_cert: Option<PathBuf>,
+    /// The PEM files of the certificate this side shows a server that asks for one, with the chain after it, and of its
+    /// key: a role the server signs in by certificate then needs no password.
+    pub client: Option<(PathBuf, PathBuf)>,
 }
 
 impl TlsOptions {
@@ -43,7 +47,16 @@ impl TlsOptions {
         Self {
             verify,
             root_cert: (!root_cert.is_empty()).then(|| PathBuf::from(root_cert)),
+            client: None,
         }
+    }
+
+    /// With the client certificate of a conf's `sslcert` and `sslkey` paths, both empty for none.
+    #[must_use]
+    pub fn client(mut self, cert: &str, key: &str) -> Self {
+        let (cert, key) = (cert.trim(), key.trim());
+        self.client = (!cert.is_empty() && !key.is_empty()).then(|| (PathBuf::from(cert), PathBuf::from(key)));
+        self
     }
 
     /// `require` with a root certificate file is `verify-ca`, as in libpq.
@@ -59,8 +72,8 @@ impl TlsOptions {
 ///
 /// # Errors
 ///
-/// Returns an error when the root certificate file cannot be read or holds no certificate, or rustls refuses the
-/// configuration.
+/// Returns an error when the root certificate file, the client's certificate or its key cannot be read or holds none, or
+/// rustls refuses the configuration (a key that is not the certificate's).
 pub fn client_config(options: &TlsOptions) -> Result<Arc<rustls::ClientConfig>, Error> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
@@ -72,8 +85,8 @@ pub fn client_config(options: &TlsOptions) -> Result<Arc<rustls::ClientConfig>, 
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         }),
     };
-    let config = match options.effective_verify() {
-        TlsVerify::Full => builder.with_root_certificates(roots()?).with_no_client_auth(),
+    let builder = match options.effective_verify() {
+        TlsVerify::Full => builder.with_root_certificates(roots()?),
         TlsVerify::Ca => {
             // as libpq: verify-ca trusts the sslrootcert file alone. With the public authorities and no name check,
             // a certificate any of them issued for any domain would pass (SEC-DAT-93).
@@ -88,31 +101,87 @@ pub fn client_config(options: &TlsOptions) -> Result<Arc<rustls::ClientConfig>, 
             builder
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(AnyName(inner)))
-                .with_no_client_auth()
         }
         TlsVerify::Encrypt => builder
             .dangerous()
-            .with_custom_certificate_verifier(Arc::new(Unchecked(provider.signature_verification_algorithms)))
-            .with_no_client_auth(),
+            .with_custom_certificate_verifier(Arc::new(Unchecked(provider.signature_verification_algorithms))),
+    };
+    let config = match &options.client {
+        None => builder.with_no_client_auth(),
+        Some((cert, key)) => {
+            warn_open_key(key);
+            let shown = key.display();
+            let key = PrivateKeyDer::from_pem_file(key)
+                .map_err(|err| Error::new(format!("postgres TLS client key {shown}: {err}")))?;
+            builder
+                .with_client_auth_cert(certificates(cert, "client certificate")?, key)
+                .map_err(|err| Error::new(format!("postgres TLS client certificate {}: {err}", cert.display())))?
+        }
     };
     Ok(Arc::new(config))
 }
 
+/// Log a warning, once for each file, when other users of this machine can read the client's key ([`open_to_others`]).
+fn warn_open_key(key: &Path) {
+    static WARNED: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    if open_to_others(key) && moqui_lib::sync::lock(&WARNED).insert(key.to_path_buf()) {
+        tracing::warn!(
+            "postgres TLS client key {} can be read by other users of this machine: whoever has it signs in to the \
+             database as this server does. Set its mode to 0600",
+            key.display()
+        );
+    }
+}
+
+/// Whether a key file's mode lets another user than its owner have it.
+fn open_to_others(key: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(key).is_ok_and(|meta| open_mode(meta.mode(), meta.uid()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = key;
+        false
+    }
+}
+
+/// [`open_to_others`] of a file's mode and owner. As libpq has it, a file of root's may be read by its group, which is
+/// how a service gets a key it does not own; any other owner's may not, since that group is not the server alone.
+#[cfg(unix)]
+fn open_mode(mode: u32, owner: u32) -> bool {
+    mode & if owner == 0 { 0o037 } else { 0o077 } != 0
+}
+
 /// Every certificate in the PEM file at `path`.
 fn root_store(path: &Path) -> Result<rustls::RootCertStore, Error> {
-    let shown = path.display();
-    let certs = CertificateDer::pem_file_iter(path)
-        .map_err(|err| Error::new(format!("postgres TLS root certificate {shown}: {err}")))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|err| Error::new(format!("postgres TLS root certificate {shown}: {err}")))?;
     let mut store = rustls::RootCertStore::empty();
-    let (added, _ignored) = store.add_parsable_certificates(certs);
+    let (added, _ignored) = store.add_parsable_certificates(certificates(path, "root certificate")?);
     if added == 0 {
         return Err(Error::new(format!(
-            "postgres TLS root certificate {shown} holds no certificate"
+            "postgres TLS root certificate {} holds no certificate",
+            path.display()
         )));
     }
     Ok(store)
+}
+
+/// The certificates of the PEM file at `path`, the setting `what`'s.
+fn certificates(path: &Path, what: &str) -> Result<Vec<CertificateDer<'static>>, Error> {
+    let failed = |err| Error::new(format!("postgres TLS {what} {}: {err}", path.display()));
+    let certs = CertificateDer::pem_file_iter(path)
+        .map_err(failed)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(failed)?;
+    if certs.is_empty() {
+        return Err(Error::new(format!(
+            "postgres TLS {what} {} holds no certificate",
+            path.display()
+        )));
+    }
+    Ok(certs)
 }
 
 /// `verify-ca`: the chain to a trusted authority is checked, and the name in the certificate is not.
@@ -199,5 +268,40 @@ impl ServerCertVerifier for Unchecked {
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
         self.0.supported_schemes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    /// The mode of a client's key as libpq judges it: its owner's alone.
+    #[test]
+    fn a_key_that_others_can_read_is_told_apart() {
+        for (mode, owner, open) in [
+            (0o600, 501, false),
+            (0o400, 501, false),
+            (0o640, 501, true),
+            (0o620, 501, true),
+            (0o604, 501, true),
+            (0o600, 0, false),
+            (0o640, 0, false),
+            (0o660, 0, true),
+            (0o644, 0, true),
+        ] {
+            assert_eq!(open_mode(0o100_000 | mode, owner), open, "{mode:o} of {owner}");
+        }
+        let key = std::env::temp_dir().join(format!("moqui-open-key-{}", std::process::id()));
+        std::fs::write(&key, "k").unwrap();
+        for (mode, open) in [(0o600, false), (0o644, true)] {
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(open_to_others(&key), open, "{mode:o}");
+        }
+        std::fs::remove_file(&key).unwrap();
+        assert!(
+            !open_to_others(&key),
+            "a file that is not there is reported by its read"
+        );
     }
 }

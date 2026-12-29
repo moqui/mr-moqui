@@ -52,15 +52,11 @@ const FILE_FOLDER = 'Calls'
 /** The most text a summary is asked of, in characters (the start of a longer transcript). */
 const SUMMARY_CHARS = 120000
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
+/** Why a call's recording gets no text: a guarded account's voice may be in it (docs/ai/Guarded-Accounts.md). */
+const GUARDED_HEARD = 'Someone in this call has an account without AI, so its recording is not transcribed'
+
+const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -92,12 +88,14 @@ function transcriptKept(callSessionId) {
  * A call's live transcript, its hosts' (D8): the session, or a refusal; notKept for a call that never kept one (captions
  * kept by calls/captions@store alone are no transcript).
  */
-function liveSource(callSessionId) {
+function liveSource(callSessionId, requireCompleted = false) {
   const me = ec.user.userId
   if (!me) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
   const session = callSessionId ? one(SESSION, { callSessionId }) : null
   if (!session || !isHost(session, me)) return { refusal: refuse('notFound', 'Call not found') }
-  if (!transcriptKept(callSessionId)) return { refusal: refuse('notKept', 'No transcript was kept of this call') }
+  if (!transcriptKept(callSessionId)) {
+    return { refusal: requireCompleted ? { reasonCode: 'notKept' } : refuse('notKept', 'No transcript was kept of this call') }
+  }
   return { session }
 }
 
@@ -112,12 +110,17 @@ function recordingSource(callRecordingId) {
 }
 
 /** A file of a drive the user may view: its location and name, or a refusal. */
-function fileSource(driveId, path) {
+function fileSource(driveId, path, claimedJob = null) {
   if (!ec.user.userId) return { refusal: refuse('notSignedIn', 'Sign in first') }
   const clean = String(path || '').split('/').filter((part) => part && part !== '.').join('/')
   if (!driveId || !clean || String(path).split('/').includes('..')) return { refusal: refuse('notFound', 'File not found') }
-  const access = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({ driveId, path: clean })
-    .call() || {}
+  const accessCall = ec.service.sync().name('org.moqui.resource.FileServices.get#DriveAccess').parameters({ driveId, path: clean })
+  // The drain has no screen grant. Recheck its stored path as the signed-in requester, with no internal drive override.
+  if (claimedJob && claimedJob.userId === ec.user.userId && claimedJob.driveId === driveId &&
+      claimedJob.path === path && claimedJob.statusId === 'CrxRunning' && ec.artifactExecution.authzDisabled()) {
+    accessCall.disableAuthz()
+  }
+  const access = accessCall.call() || {}
   if (ec.message.hasError() || !access.drive || !(access.level >= 1)) {
     ec.message.clearErrors()
     return { refusal: refuse('notFound', 'File not found') }
@@ -182,6 +185,9 @@ function clock(millis) {
 /** One line of text, as a turn or a list item has it. */
 const oneLine = (text) => String(text || '').replace(/\s+/g, ' ').trim()
 
+/** A name as one line of the document's Markdown: shown as it is written, with none of its characters a mark. */
+const nameText = (text) => oneLine(text).replace(/[\\`*_[\]<>#|~!&]/g, '\\$&')
+
 /** The summary's sections: the summary, the decisions and the action items. */
 function summaryLines(summary) {
   const lines = [`## ${ec.l10n.localize('Summary')}`, '', oneLine(summary.summary) || '-', '', `## ${ec.l10n.localize('Decisions')}`, '']
@@ -198,18 +204,18 @@ function summaryLines(summary) {
  * fileName}; turns: [{offsetMs, speaker, text}] in order.
  */
 function documentOf(source, turns, summary) {
-  const lines = [`# ${source.title}`, '']
-  if (source.fileName) lines.push(`- ${ec.l10n.localize('File')}: ${source.fileName}`)
-  else lines.push(`- ${ec.l10n.localize('Call')}: ${source.callName}`)
-  if (source.room) lines.push(`- ${ec.l10n.localize('Room')}: ${source.room}`)
+  const lines = [`# ${nameText(source.title)}`, '']
+  if (source.fileName) lines.push(`- ${ec.l10n.localize('File')}: ${nameText(source.fileName)}`)
+  else lines.push(`- ${ec.l10n.localize('Call')}: ${nameText(source.callName)}`)
+  if (source.room) lines.push(`- ${ec.l10n.localize('Room')}: ${nameText(source.room)}`)
   if (source.startedMs) lines.push(`- ${ec.l10n.localize('Date')}: ${ec.l10n.format(new Date(source.startedMs), 'yyyy-MM-dd HH:mm')}`)
   lines.push(`- ${ec.l10n.localize('Duration')}: ${lengthText(source.durationMs)}`)
-  if (source.people?.length) lines.push(`- ${ec.l10n.localize('People')}: ${source.people.join(', ')}`)
+  if (source.people?.length) lines.push(`- ${ec.l10n.localize('People')}: ${source.people.map(nameText).join(', ')}`)
   lines.push('')
   if (summary) lines.push(...summaryLines(summary))
   lines.push(`## ${ec.l10n.localize('Transcript')}`, '')
   if (!turns.length) lines.push(ec.l10n.localize('Nothing was said, or nothing was transcribed.'), '')
-  for (const turn of turns) lines.push(`${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`, '')
+  for (const turn of turns) lines.push(`${clock(turn.offsetMs)} ${nameText(turn.speaker)}: ${oneLine(turn.text)}`, '')
   return lines.join('\n')
 }
 
@@ -259,17 +265,17 @@ function recordingDocument(recording, session) {
  * binding's text (SpeechServices.transcribe#Audio, turns). Out: { turns, failedCount, durationMs } or { reasonCode,
  * errorText }.
  */
-function turnsOf(location, mediaType, purpose, maxSeconds) {
+function turnsOf(location, mediaType, purpose, maxSeconds, speakerUserIdList) {
   const out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({
     audioLocation: location, mediaType, turns: true, userId: ec.user.userId, purpose, maxSeconds,
-    timeoutSeconds: 120,
+    speakerUserIdList, timeoutSeconds: 120,
   }).disableAuthz().call() || {}
   if (out.reasonCode) return { reasonCode: out.reasonCode, errorText: out.errorText || out.reasonCode }
   return { turns: Array.from(out.turnList || []), failedCount: Number(out.failedCount || 0), durationMs: Number(out.durationMs || 0) }
 }
 
-/** Refusals of speech to text that hold for every file: no model, none here, no quota. */
-const FATAL = ['notConfigured', 'notBuiltIn', 'quota']
+/** Refusals of speech to text that hold for every file: no model, none here, no quota, a guarded account's voice. */
+const FATAL = ['notConfigured', 'notBuiltIn', 'quota', 'refused']
 
 /** What the Recordings screen shows of a recording's transcript job: its state, progress and what it made, or why not. */
 function jobView(recording) {
@@ -291,6 +297,7 @@ function transcribeRecording({ callRecordingId }) {
   const got = recordingSource(callRecordingId)
   if (got.refusal) return got.refusal
   if (ACTIVE.includes(got.recording.statusId)) return refuse('notAllowed', 'Stop the recording before transcribing it')
+  if (guardedCalls.heardIn(got.recording.callSessionId).length) return refuse('guardedInCall', GUARDED_HEARD)
   const provider = ec.service.sync().name('org.moqui.call.SpeechServices.get#SpeechProvider').parameter('feature', 'transcribe')
     .disableAuthz().call() || {}
   if (!provider.available) return refuse(provider.reasonCode || 'notConfigured', 'Transcribing needs a speech to text model: ' + (provider.errorText || 'none is set up'))
@@ -300,7 +307,8 @@ function transcribeRecording({ callRecordingId }) {
     transcriptRunDate: null, transcriptEndedDate: null, transcriptProgress: 0, transcriptTurnCount: null, transcriptFailedCount: null,
     transcriptReasonCode: null, transcriptErrorText: null }, true, null, null)
   recording.update()
-  ec.service.special().name('org.moqui.call.CallTranscriptServices.drain#RecordingTranscripts').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallTranscriptServices.wake#RecordingTranscript')
+    .parameter('callRecordingId', callRecordingId).registerOnCommit()
   return { transcript: jobView(recording) }
 }
 
@@ -369,10 +377,15 @@ function runTranscript({ callRecordingId }) {
 
 function makeTranscript(recording) {
   const callRecordingId = recording.callRecordingId
+  // asked again here: the job may have waited since a grant changed, and each piece is asked for by the model's service
+  const guardedIds = guardedCalls.heardIn(recording.callSessionId)
   const people = peopleOf(recording.callSessionId)
-  const tracks = rows(TRACK, { callRecordingId }).filter((t) => t.trackKindEnumId === 'CrtAudio')
-  const mixed = !tracks.length ? rows(TRACK, { callRecordingId }).filter((t) => t.trackKindEnumId === 'CrtMix') : []
+  // The last segments can still be arriving from the edge after stop. Resolve their tracks afterwards.
   const segments = rows(SEGMENT, { callRecordingId }).filter((s) => s.processingStatusId === 'CrgStored' && s.contentLocation)
+  const trackIds = new Set(segments.map((s) => s.callRecordingTrackId))
+  const recorded = rows(TRACK, { callRecordingId }).filter((t) => trackIds.has(t.callRecordingTrackId))
+  const tracks = recorded.filter((t) => t.trackKindEnumId === 'CrtAudio')
+  const mixed = !tracks.length ? recorded.filter((t) => t.trackKindEnumId === 'CrtMix') : []
   // where each period starts, from the recording's start: its segments' start less their offset in it
   const periodStart = new Map()
   const recordingStart = ms(recording.startedDate) || 0
@@ -395,7 +408,7 @@ function makeTranscript(recording) {
   let lastRefusal = null
   let done = 0
   for (const { track, speaker, segment } of work) {
-    const made = turnsOf(segment.contentLocation, segment.contentType || 'audio/ogg', `transcript:${callRecordingId}`, maxSeconds)
+    const made = turnsOf(segment.contentLocation, segment.contentType || 'audio/ogg', `transcript:${callRecordingId}`, maxSeconds, guardedIds)
     done++
     if (made.reasonCode) {
       if (FATAL.includes(made.reasonCode)) return jobFailed(callRecordingId, made.reasonCode, made.errorText)
@@ -452,7 +465,7 @@ function storeRecording({ callRecordingId, callSessionId, turnList }) {
 function fileJobView(row) {
   if (!row) return { state: null }
   return {
-    fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
+    canAskAssist: !!row.sourceTag, fileTranscriptId: row.fileTranscriptId, state: JOB_CODES[row.statusId] || 'failed', progress: Number(row.progress || 0),
     driveId: row.driveId, path: row.path, fileName: row.fileName, title: row.title || null, baseName: row.baseName || null,
     turnCount: row.turnCount == null ? null : Number(row.turnCount), failedCount: Number(row.failedCount || 0),
     durationMs: row.durationMs == null ? null : Number(row.durationMs), reasonCode: row.reasonCode || null,
@@ -499,7 +512,8 @@ function transcribeFile({ driveId, path }) {
   row.setFields({ userId: me, driveId, path: got.path, fileName: got.name, statusId: 'CrxPending', requestedDate: ec.user.nowTimestamp,
     progress: 0 }, true, null, null)
   row.create()
-  ec.service.special().name('org.moqui.call.CallTranscriptServices.drain#FileTranscripts').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallTranscriptServices.wake#FileTranscript')
+    .parameter('fileTranscriptId', row.fileTranscriptId).registerOnCommit()
   return { fileTranscript: fileJobView(row) }
 }
 
@@ -584,10 +598,12 @@ function noteFileProgress({ progressId, fraction }) {
  * helper (prepare#SpeechAudio) to a temporary WAV, removed after; without one it fails notAvailable.
  */
 function runFile({ fileTranscriptId }) {
+  if (!ec.artifactExecution.authzDisabled()) return refuse('notAllowed', 'Only the transcript worker may run a file job')
   const row = fileTranscriptId ? one(FILE_JOB, { fileTranscriptId }) : null
   if (!row || row.statusId !== 'CrxRunning') return {}
   try {
-    const got = fileSource(row.driveId, row.path)
+    if (row.userId !== ec.user.userId) return fileJobFailed(fileTranscriptId, 'notFound', 'The requester is unavailable')
+    const got = fileSource(row.driveId, row.path, row)
     ec.message.clearErrors()
     if (got.refusal) return fileJobFailed(fileTranscriptId, 'notFound', 'The one who asked may no longer view the file')
     return makeFileTranscript(fileTranscriptId, got)
@@ -597,6 +613,7 @@ function runFile({ fileTranscriptId }) {
 }
 
 function makeFileTranscript(fileTranscriptId, got) {
+  const sourceTag = ec.resource.getContentAddress(got.location)?.tag || null
   // only the first bytes are read to tell its type; one over calls/transcript@max-file-mb is cut to fit by the helper
   const prepared = ec.service.sync().name('org.moqui.call.SpeechServices.prepare#SpeechAudio')
     .parameters({ location: got.location, fileName: got.name, maxSeconds: FILE_MAX_SECONDS }).disableAuthz().call() || {}
@@ -634,6 +651,7 @@ function makeFileTranscript(fileTranscriptId, got) {
   const turns = made.turns.map((turn) => ({ offsetMs: Number(turn.startMs || 0), speaker, text: String(turn.text || '') }))
   // done, though nothing was said: the document then says so, and saves
   fileJobUpdate(fileTranscriptId, { statusId: 'CrxDone', endedDate: ec.user.nowTimestamp, expireDate: fileExpiry(), progress: 1,
+    sourceTag: sourceTag && ec.resource.getContentAddress(got.location)?.tag === sourceTag ? sourceTag : null,
     document: documentOf(source, turns, null), title: source.title, baseName: cleanName(got.name.replace(/\.[^.]+$/, '')),
     turnCount: turns.length, failedCount: made.failedCount, durationMs: made.durationMs })
   return {}
@@ -700,6 +718,12 @@ function summaryProvider() {
   return { available: !!out.available, local: !!out.local, providerLabel: out.providerLabel || null }
 }
 
+/** The refusal of a summary of a call a guarded account was in, or null. */
+function guardedSummary(callSessionId) {
+  return guardedCalls.heardIn(callSessionId).length
+    ? refuse('guardedInCall', 'Someone in this call has an account without AI, so no summary is made of it') : null
+}
+
 /** A summary, decisions and action items of a transcript's turns (as text) by the summarize binding, or { error }. */
 function summarize(transcript) {
   const text = String(transcript || '').trim().slice(0, SUMMARY_CHARS)
@@ -730,11 +754,15 @@ function sourceDocument(p) {
   if (p.callRecordingId) {
     const got = recordingSource(p.callRecordingId)
     if (got.refusal) return got
-    return { doc: Object.assign(recordingDocument(got.recording, got.session), { kind: 'recording' }) }
+    // The reader asks only for an existing transcript. Check playback rights first, then skip old
+    // turns from an earlier job while the current one is pending or failed.
+    if (p.requireCompleted && got.recording.transcriptStatusId !== 'CrxDone') return { refusal: { reasonCode: 'notTranscribed' } }
+    return { doc: Object.assign(recordingDocument(got.recording, got.session), { kind: 'recording',
+      callSessionId: got.recording.callSessionId }) }
   }
-  const got = liveSource(p.callSessionId)
+  const got = liveSource(p.callSessionId, p.requireCompleted)
   if (got.refusal) return got
-  return { doc: Object.assign(liveDocument(got.session), { kind: 'live', made: true }) }
+  return { doc: Object.assign(liveDocument(got.session), { kind: 'live', made: true, callSessionId: got.session.callSessionId }) }
 }
 
 /**
@@ -774,11 +802,28 @@ function options(p) {
   } }
 }
 
-/** get#TranscriptDocument: the document of a call's live transcript or a recording's, as it would be saved (no summary). */
+/**
+ * get#TranscriptDocument: the document of a call's live transcript or a recording's, as it would be saved (no summary). With
+ * summary, also the summary, decisions and action items alone (summaryText) by the summarize binding, as save#Transcript
+ * makes them, refused alike: noSummary with no model set up, summaryNotLocal until summaryNoticeSeen when that model is not
+ * local; a summary that fails is summaryError (Big-Reviews1 6.11, B-7: a call logged on a record with its summary).
+ */
 function getDocument(p) {
   const got = sourceDocument(p)
   if (got.refusal) return got.refusal
-  return { title: got.doc.title, document: documentOf(got.doc, got.doc.turns, null), turnCount: got.doc.turns.length }
+  const out = { title: got.doc.title, document: documentOf(got.doc, got.doc.turns, null), turnCount: got.doc.turns.length }
+  if (!(p.summary === true || p.summary === 'true')) return out
+  if (got.doc.kind === 'recording' && !got.doc.made) return refuse('notTranscribed', 'Transcribe the recording first')
+  const guarded = guardedSummary(got.doc.callSessionId)
+  if (guarded) return guarded
+  const provider = summaryProvider()
+  if (!provider.available) return refuse('noSummary', 'No model is set up to summarize')
+  if (!provider.local && !(p.summaryNoticeSeen === true || p.summaryNoticeSeen === 'true')) {
+    return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this server: confirm to send the transcript there`)
+  }
+  const made = summarize(got.doc.turns.map((turn) => `${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`).join('\n'))
+  if (made.error) return Object.assign(out, { summaryError: made.error })
+  return Object.assign(out, { summaryText: summaryLines(made).join('\n') })
 }
 
 /** A page name or file path no page or file there has: the name, then "name (2)" and on. */
@@ -830,10 +875,12 @@ function save(p) {
   let summary = null
   let summaryError = null
   if (wantSummary) {
+    const guarded = guardedSummary(doc.callSessionId)
+    if (guarded) return guarded
     const provider = summaryProvider()
     if (!provider.available) return refuse('noSummary', 'No model is set up to summarize')
     if (!provider.local && !(p.summaryNoticeSeen === true || p.summaryNoticeSeen === 'true')) {
-      return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this organization's own servers: confirm to send the transcript there`)
+      return refuse('summaryNotLocal', `The summary is made by ${provider.providerLabel || 'a model'} outside this server: confirm to send the transcript there`)
     }
     // a file's document: its turns are the lines that start with a time
     const transcript = doc.turns ? doc.turns.map((turn) => `${clock(turn.offsetMs)} ${oneLine(turn.speaker)}: ${oneLine(turn.text)}`).join('\n')
@@ -858,8 +905,9 @@ function save(p) {
       if (ec.message.hasError() || !wikiSpaceId) return {}
     }
     const pageName = freePageName(wikiSpaceId, cleanName(p.pageName || doc.baseName))
+    // what was said is anybody's text: no raw HTML, also in a space that allows any
     const out = ec.service.sync().name('org.moqui.resource.WikiServices.update#WikiPage').parameters({ wikiSpaceId, pageName,
-      pageText: text, wikiType: 'md', versionNote }).call() || {}
+      pageText: StringUtilities.cleanMarkdown(text), wikiType: 'md', versionNote }).call() || {}
     if (ec.message.hasError()) return {}
     savedFileJob(fileJobId)
     return { saved: { target, wikiSpaceId, wikiPageId: out.wikiPageId || null, pagePath: out.pagePath || pageName,

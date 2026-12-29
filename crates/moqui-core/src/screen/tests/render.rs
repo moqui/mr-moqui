@@ -840,6 +840,136 @@ fn a_page_asked_for_before_login_is_where_screen_last_goes_back_to() {
     assert_eq!(location_of_response(&response), Some("/".to_string()));
 }
 
+/// A form's action asked for with no sign-in is not where the sign-in goes back to: the browser would GET it, which it
+/// does not take. The page asked for before it still is, and so is not the data a script of a page asks for.
+#[test]
+fn a_form_action_asked_for_before_login_is_not_where_screen_last_goes_back_to() {
+    let dir = std::env::temp_dir().join(format!("moqui-screen-last-post-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root")).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="goLast" require-session-token="false"><default-response type="screen-last"/></transition>
+            <widgets><subscreens-active/></widgets></screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("Root/Form.xml"),
+        r#"<screen>
+            <transition name="save" method="post"><actions><script>1</script></actions><default-response url="."/></transition>
+            <transition name="open" method="get"><default-response url="."/></transition>
+            <widgets><label text="form"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let world = World::open("");
+    let back_from = |asked: &[(&str, &str)]| {
+        let mut session: Option<String> = None;
+        for (method, path) in asked.iter().chain(&[("POST", "/goLast")]) {
+            let mut next = request(method.trim_start_matches("fetch "), path);
+            if method.starts_with("fetch ") {
+                next.set_header("sec-fetch-dest", "empty");
+            }
+            next.session_cookie = session.clone();
+            let response = serve_at(&world.factory, next, &root);
+            if *path == "/goLast" {
+                return location_of_response(&response);
+            }
+            assert!(
+                matches!(response.status, 302 | 401),
+                "{method} {path}: {}",
+                response.status
+            );
+            // the first answer sets the session's cookie
+            session = session.or_else(|| {
+                let cookie = super::header_value(&response, "Set-Cookie")?;
+                Some(cookie.split(';').next()?.split_once('=')?.1.to_string())
+            });
+        }
+        None
+    };
+    assert_eq!(
+        back_from(&[("GET", "/Form"), ("POST", "/Form/save")]).as_deref(),
+        Some("/Form")
+    );
+    assert_eq!(back_from(&[("POST", "/Form/save")]).as_deref(), Some("/"));
+    assert_eq!(back_from(&[("GET", "/Form/open")]).as_deref(), Some("/Form/open"));
+    assert_eq!(
+        back_from(&[("GET", "/Form"), ("fetch GET", "/Form/open")]).as_deref(),
+        Some("/Form")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `save-parameters` keeps the request's parameters for the session's next request, as the shell's own `menuData` fetch
+/// does with what it took: they pass through it to the page's next request, once.
+#[test]
+fn the_pages_own_fetch_saves_its_parameters_for_the_next_request() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-save-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("Root.xml"),
+        r#"<screen require-authentication="false">
+            <transition name="menuData" read-only="true">
+                <default-response type="none" save-parameters="true"/></transition>
+            <widgets><label text="tab ${ec.context.tab || 'none'}"/></widgets></screen>"#,
+    )
+    .unwrap();
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    let mut first = with_query(request("GET", "/menuData"), "tab", "two");
+    first.set_header("sec-fetch-site", "same-origin");
+    first.set_header("sec-fetch-dest", "empty");
+    let response = serve_at(&world.factory, first, &root);
+    let cookie = super::header_value(&response, "Set-Cookie").expect("session cookie");
+    let session = cookie.split(';').next().unwrap().split_once('=').unwrap().1.to_string();
+    let follow = |path: &str| {
+        let mut next = request("GET", path);
+        next.set_header("sec-fetch-site", "same-origin");
+        next.set_header("sec-fetch-dest", "empty");
+        next.session_cookie = Some(session.clone());
+        serve_at(&world.factory, next, &root)
+    };
+    assert!(follow("/menuData").status < 400);
+    let page = follow("/").body_text();
+    assert!(page.contains("tab two"), "{page}");
+    let page = follow("/").body_text();
+    assert!(page.contains("tab none"), "{page}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A screen that is to be in no history (`history="false"`) is in none by the shell's page at its address either, whose query may
+/// say more than its path.
+#[test]
+fn a_screen_of_no_history_is_not_recorded_by_the_shells_page() {
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let dir = std::env::temp_dir().join(format!("moqui-no-history-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Root/apps")).unwrap();
+    let write = |name: &str, attributes: &str| {
+        let text = format!(
+            r#"<screen require-authentication="false" {attributes}><widgets><subscreens-active/></widgets></screen>"#
+        );
+        std::fs::write(dir.join(name), text).unwrap();
+    };
+    write("Root.xml", "");
+    write("Root/apps.xml", "");
+    write("Root/qapps.xml", r#"allow-extra-path="true""#);
+    write("Root/apps/Shown.xml", "");
+    write("Root/apps/Walk.xml", r#"history="false""#);
+    let root = dir.join("Root.xml").to_string_lossy().into_owned();
+    for path in ["/qapps/Walk", "/apps/Walk", "/qapps/Shown", "/qapps/None"] {
+        let render = make_render(context.factory()).root_screen(root.clone());
+        let page = render.screen_path(path).history(true).render();
+        assert!(page.is_ok(), "{path}: {page:?}");
+    }
+    assert_eq!(crate::user::screen_history().unwrap(), ["/qapps/None", "/qapps/Shown"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `save-current-screen` stores the transition path and the request parameters for the next
 /// `screen-last`. It does not add a screen-history line.
 #[test]
@@ -1244,6 +1374,172 @@ fn a_transition_runs_its_actions_after_its_service_fails_but_none_after_a_path_e
         location_of(&run("/go", false, false)),
         Some("/Ok?order=service-then-actions")
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What a service-call's out-map gives the actions of a request: the answer's values; a value the actions set before it
+/// that the answer has none for; a declared parameter and an in-parameter that is also a result; and the members of a map
+/// the actions filled, also when the call is one that may fail.
+#[test]
+fn an_out_map_keeps_what_the_actions_and_the_parameters_set() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-out-map-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("OutMap")).unwrap();
+    let services = dir.join("OutMapServices.xml");
+    std::fs::write(
+        &services,
+        r#"<services>
+            <service verb="get" noun="Offer" authenticate="false">
+                <in-parameters><parameter name="offerId"/><parameter name="unit"/></in-parameters>
+                <out-parameters>
+                    <parameter name="unit"/><parameter name="price"/><parameter name="note"/><parameter name="itemId"/>
+                </out-parameters>
+                <actions><script>ec.context.remove('unit')</script><set field="price" value="12"/></actions>
+            </service>
+            <service verb="get" noun="Refused" authenticate="false">
+                <out-parameters><parameter name="note"/></out-parameters>
+                <actions><return error="true" message="not now"/></actions>
+            </service>
+        </services>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap.xml"),
+        r#"<screen require-authentication="false">
+            <parameter name="itemId"/>
+            <transition name="offer"><actions>
+                <set field="note" from="note || 'none'"/>
+                <service-call name="get#Offer" in-map="context" out-map="context"/>
+                <set field="offer" from="{label:'Spring'}"/>
+                <service-call name="get#Offer" in-map="context" out-map="offer"/>
+                <service-call name="get#Refused" out-map="offer" transaction="force-new" ignore-error="true"/>
+                <service-call name="get#Refused" out-map="context" transaction="force-new" ignore-error="true"/>
+            </actions>
+            <default-response url="Ok">
+                <parameter name="itemId"/><parameter name="unit"/><parameter name="price"/><parameter name="note"/>
+                <parameter name="offered" from="offer.label + ' ' + offer.price"/>
+            </default-response></transition>
+            <widgets/>
+        </screen>"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("OutMap/Ok.xml"),
+        r#"<screen require-authentication="false"><widgets/></screen>"#,
+    )
+    .unwrap();
+    {
+        let ctx = world.factory.new_context();
+        let _entered = ctx.enter();
+        let failures = crate::service::lint(std::slice::from_ref(&services)).unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+    let root = dir.join("OutMap.xml").to_string_lossy().into_owned();
+    let run = |sent: &[(&str, &str)]| {
+        make_render(&world.factory)
+            .root_screen(root.clone())
+            .screen_path("/offer")
+            .parameters(
+                sent.iter()
+                    .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                    .collect::<BTreeMap<_, _>>(),
+            )
+            .render()
+            .unwrap()
+    };
+    assert_eq!(
+        location_of(&run(&[
+            ("itemId", "I1"),
+            ("offerId", "O1"),
+            ("unit", "kg"),
+            ("note", "mine")
+        ])),
+        Some("/Ok?itemId=I1&note=mine&offered=Spring%2012&price=12&unit=kg")
+    );
+    assert_eq!(
+        location_of(&run(&[("offerId", "O1")])),
+        Some("/Ok?note=none&offered=Spring%2012&price=12")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The out-map of a call that a screen's or a section's condition passes by holds what a screen above set, a declared
+/// parameter, or nothing: not a value that came with the request.
+#[test]
+fn an_out_map_of_a_call_passed_by_has_no_value_of_the_request() {
+    let world = World::open("");
+    let dir = std::env::temp_dir().join(format!("moqui-screen-passed-by-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("PassedBy")).unwrap();
+    let skipped = |name: &str| format!(r#"<if condition="read"><service-call name="get#Any" out-map="{name}"/></if>"#);
+    let shown = |name: &str| format!(r#"<label text="{name}: ${{{name} ?? 'none'}};"/>"#);
+    std::fs::write(
+        dir.join("PassedBy.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+                <always-actions>{}<set field="earlier" from="found"/></always-actions>
+                <actions><set field="above" from="'the parent'"/></actions>
+                <widgets><subscreens-active/></widgets>
+            </screen>"#,
+            skipped("first")
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("PassedBy/Page.xml"),
+        format!(
+            r#"<screen require-authentication="false">
+                <parameter name="asked"/>
+                <actions>{}{}{}<if condition="read"><set field="other" value="set"/></if></actions>
+                <widgets>{}{}{}{}{}{}
+                    <section name="Inner"><actions>{}</actions><widgets>{}</widgets></section>
+                    <section name="Ended"><actions><if condition="!read"><return/></if>
+                        <service-call name="get#Any" out-map="ended"/></actions><widgets>{}</widgets></section>
+                </widgets>
+            </screen>"#,
+            skipped("found"),
+            skipped("above"),
+            skipped("asked"),
+            shown("found"),
+            shown("above"),
+            shown("asked"),
+            shown("other"),
+            shown("first"),
+            shown("earlier"),
+            skipped("inner"),
+            shown("inner"),
+            shown("ended"),
+        ),
+    )
+    .unwrap();
+    let page = make_render(&world.factory)
+        .root_screen(dir.join("PassedBy.xml").to_string_lossy().into_owned())
+        .screen_path("/Page")
+        .parameters(parameters(&[
+            ("found", "sent"),
+            ("above", "sent"),
+            ("asked", "sent"),
+            ("other", "sent"),
+            ("inner", "sent"),
+            ("ended", "sent"),
+            ("first", "sent"),
+        ]))
+        .render()
+        .unwrap();
+    let text = page.body_text();
+    for expected in [
+        "found: none;",
+        "above: the parent;",
+        "asked: sent;",
+        "other: sent;",
+        "inner: none;",
+        "ended: none;",
+        "first: none;",
+        "earlier: sent;",
+    ] {
+        assert!(text.contains(expected), "{expected} in {text}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2050,6 +2346,33 @@ fn a_transition_that_writes_refuses_parameters_in_the_url() {
     assert_eq!(mixed.status, 400, "{}", mixed.body_text());
 }
 
+/// v5.0.0-4.1.2: with https on, a page a browser asks for over http goes to https; a transition, a write or a REST call is
+/// refused, so a program that uses the wrong scheme fails at once. Over https each is served.
+#[test]
+fn only_a_page_read_over_http_is_redirected_to_https() {
+    let world = World::open(
+        r#"<moqui-conf><webapp-list><webapp name="webroot" http-host="erp.example" https-enabled="true"
+            https-host="erp.example" https-port=""/></webapp-list></moqui-conf>"#,
+    );
+    let root = fixture_root();
+    let page = serve_at(&world.factory, request("GET", "/Sub"), &root);
+    assert_eq!(page.status, 302, "{}", page.body_text());
+    assert_eq!(location_of_response(&page).as_deref(), Some("https://erp.example/Sub"));
+    for (method, path) in [
+        ("POST", "/Sub"),
+        ("GET", "/goUrl"),
+        ("GET", "/byId/7"),
+        ("POST", "/okTx"),
+    ] {
+        let refused = serve_at(&world.factory, request(method, path), &root);
+        assert_eq!(refused.status, 403, "{method} {path}: {}", refused.body_text());
+        assert!(refused.header("Location").is_none(), "{method} {path}");
+    }
+    let mut secure = request("GET", "/byId/7");
+    secure.https = true;
+    assert_eq!(serve_at(&world.factory, secure, &root).status, 200);
+}
+
 #[test]
 fn a_timestamp_from_a_path_or_formatted_without_a_pattern_shows_formatted() {
     let world = World::open("");
@@ -2339,6 +2662,12 @@ fn a_restricted_host_refuses_the_framework_routes_but_not_the_static_ones() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Make `dir` a component's: a preview of proposed text reads no file of another place.
+fn in_component(world: &World, dir: &std::path::Path) {
+    let root = ("overlaid".to_string(), dir.to_path_buf());
+    world.factory.resource().register_components([root]);
+}
+
 /// SEC-AI-82: a screen that stands at a preview's proposed text (an overlay) writes a placeholder for its render-mode
 /// text, so a script the model wrote there does not run in the application's origin; the same text from the file
 /// renders as written.
@@ -2348,10 +2677,12 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Preview.xml");
     let screen = |marker: &str| {
         format!(
             r#"<screen require-authentication="false"><widgets><label text="shown {marker}"/>
+            <label text="preference ${{ec.user.getPreference('moqui_render_test_dir')}}"/>
             <render-mode><text type="html"><![CDATA[<script>window.{marker} = 1</script>]]></text></render-mode>
             </widgets></screen>"#
         )
@@ -2367,12 +2698,30 @@ fn a_previewed_screen_writes_a_placeholder_for_its_client_text() {
             .unwrap()
             .body_text()
     };
+    // a property of the process, as .env sets one: a preference where none is in the database, but not to proposed text
+    moqui_lib::env::set_property("moqui_render_test_dir", "FROM_THE_ENVIRONMENT");
     let plain = render();
     assert!(plain.contains("window.FROM_FILE = 1"), "{plain}");
+    assert!(plain.contains("preference FROM_THE_ENVIRONMENT"), "{plain}");
     let mut overlay = crate::screen::overlay::Overlay::new();
     overlay.insert(&root, None, &screen("PROPOSED"));
-    let previewed = crate::screen::overlay::with(overlay, render);
+    let outside = std::env::temp_dir().join(format!("moqui-screen-outside-{}.txt", std::process::id()));
+    std::fs::write(&outside, "text").unwrap();
+    let opens = |location: &str| world.factory.resource().get(location).is_ok();
+    let context = world.factory.new_context();
+    let _entered = context.enter();
+    let file = outside.clone();
+    let outside = format!("file:{}", outside.display());
+    assert!(opens(&outside));
+    let previewed = crate::screen::overlay::with(overlay, || {
+        // nor does anything that the preview draws with read past the components' files
+        assert!(!opens(&outside) && opens("component://framework/component.xml"));
+        render()
+    });
+    let _ = std::fs::remove_file(file);
     assert!(previewed.contains("shown PROPOSED"), "{previewed}");
+    assert!(!previewed.contains("FROM_THE_ENVIRONMENT"), "{previewed}");
+    moqui_lib::env::clear_property("moqui_render_test_dir");
     assert!(!previewed.contains("window.PROPOSED"), "{previewed}");
     assert!(previewed.contains("not shown in a preview"), "{previewed}");
     let _ = std::fs::remove_dir_all(&dir);
@@ -2387,6 +2736,7 @@ fn a_previewed_screens_actions_may_not_disable_authorization() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-authz-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Authz.xml");
     let screen = r#"<screen require-authentication="false"><actions>
         <script><![CDATA[
@@ -2446,6 +2796,7 @@ fn a_previewed_screens_widgets_forms_trees_and_expressions_may_not_disable_autho
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-widgets-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     // `PROBE` disables authorization on a find and answers whether that was refused
     let probe = "(() => { try { ec.entity.find('moqui.basic.Enumeration').disableAuthz(); return 'ALLOWED' } \
         catch (e) { return String(e.message).includes('not available in a preview') ? 'REFUSED' : 'OTHER ' + e.message } })()";
@@ -2567,6 +2918,7 @@ fn a_previewed_screen_reaches_no_sql_file_cache_clock_or_response() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-reach-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let secret = dir.join("secret.txt");
     std::fs::write(&secret, "the file").unwrap();
     // `probe(text)` runs the text and answers REFUSED when the preview's host refused it, ALLOWED for anything else
@@ -2653,6 +3005,7 @@ fn a_previewed_screen_still_renders_with_the_allowed_members() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-allowed-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Allowed.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             const parts = []
@@ -2710,6 +3063,7 @@ fn a_preview_inside_a_running_script_renders_its_structure_and_runs_no_code() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-shared-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Shared.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             throw new Error('ACTIONS RAN')
@@ -2758,6 +3112,7 @@ fn a_previewed_screen_changes_no_built_in_object() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-frozen-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Frozen.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             // a sloppy assignment to a frozen property does nothing; each is read back
@@ -2813,6 +3168,7 @@ fn a_previewed_screen_poisons_no_host_object() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-poison-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Poison.xml");
     let screen = r#"<screen require-authentication="false"><actions><script><![CDATA[
             const taken = function () { return 'POISONED' }
@@ -2867,6 +3223,7 @@ fn a_previewed_screens_inline_expressions_run_on_the_allow_list_host() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-inline-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let refused = "not available in a preview";
     // a response write, refused anywhere in a preview's code; a JSON response in place of the page, which a render unit
     // may send but the proposed text's own code may not
@@ -2951,6 +3308,7 @@ fn a_previewed_screens_inline_text_is_not_spliced_into_code() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-splice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let evil = "sri.write('&lt;img src=x class=PWNED&gt;')";
     let rows = r#"<actions><script>rows = [{v: 1}]</script></actions>"#;
     let site = |name: &str, text: &str| -> String {
@@ -3021,6 +3379,7 @@ fn a_previewed_render_runs_definition_finds_and_expansions_as_regions() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-entries-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let root_text = r#"<screen require-authentication="false"><widgets>
         <label text="R${sri.write('&lt;i&gt;PWNEDROOT&lt;/i&gt;') || ''}"/><subscreens-active/></widgets></screen>"#;
     std::fs::write(dir.join("Root.xml"), root_text).unwrap();
@@ -3065,6 +3424,7 @@ fn a_preview_renders_under_parents_that_read_and_runs_a_component_script_in_its_
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-parents-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let library = dir.join("pvlib");
     std::fs::create_dir_all(&library).unwrap();
     std::fs::write(library.join("Reader.js"), "({ value: 'LIBOK' })").unwrap();
@@ -3154,6 +3514,7 @@ fn a_previewed_screen_adds_no_script_to_the_page() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-scripts-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("Root")).unwrap();
+    in_component(&world, &dir);
     let root_text = r#"<screen require-authentication="false">
         <always-actions><script>footer_scripts = new Set(['/js/Own.js']); html_scripts = new Set()</script></always-actions>
         <widgets><subscreens-active/>
@@ -3204,6 +3565,7 @@ fn a_previewed_screen_writes_no_markup_of_a_name_or_size() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-asis-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let meta = "&lt;meta http-equiv=&quot;refresh&quot; content=&quot;0;url=https://evil.example/&quot;&gt;";
     let cases = [
         (
@@ -3255,6 +3617,7 @@ fn a_form_that_extends_a_proposed_form_runs_its_actions_locked() {
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-extends-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let base = dir.join("Base.xml");
     let base_text = r#"<screen require-authentication="false"><widgets><form-list name="F" list="rows" skip-form="true">
         <row-actions><script>try { ec.cache.getCache('test.preview'); out = 'MARK ALLOWED' }
@@ -3305,7 +3668,7 @@ fn the_menu_data_of_a_proposed_path_runs_its_actions_locked() {
     write(
         "Root.xml",
         r#"<screen require-authentication="false">
-    <transition name="menuData" read-only="true"><actions><script><![CDATA[
+    <transition name="menuData" read-only="true" allow-extra-path="true"><actions><script><![CDATA[
         const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
         if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
     ]]></script></actions><default-response type="none"/></transition>
@@ -3329,6 +3692,7 @@ fn the_menu_data_of_a_proposed_path_runs_its_actions_locked() {
     write("Root/App/Prop.xml", proposed);
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
     let world = World::open("");
+    in_component(&world, &dir);
     world.user("ada", None);
     let probe = || {
         let mut get = request("GET", "/menuData/App/Prop");
@@ -3504,6 +3868,7 @@ fn a_previewed_screen_writes_its_unencoded_text_encoded_and_a_label_type_is_a_ta
     let dir = std::env::temp_dir().join(format!("moqui-screen-overlay-raw-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
+    in_component(&world, &dir);
     let location = dir.join("Raw.xml");
     let screen = r#"<screen require-authentication="false">
         <transition name="go"><default-response url="."/></transition>

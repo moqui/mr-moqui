@@ -32,8 +32,8 @@ use super::event::{
 use super::session::{ExchangeError, Reply};
 use crate::network::{
     AckModel, AirtimeSource, AuthorPrefix, ChannelRef, DirectSend, Identity, LinkStatus, MeshContact, MeshError,
-    MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeKey, NodeKind, PrivateKey, RadioSettings, RadioState,
-    SenderMatch,
+    MeshEvent, MeshNetwork, NetworkId, NetworkTraits, NodeKey, NodeKind, PacketMark, PrivateKey, RadioSettings,
+    RadioState, SenderMatch,
 };
 
 /// MeshCore's traits (CM0): 160 bytes of text in a direct message (two fewer from the fourth attempt, which carries
@@ -120,7 +120,7 @@ impl MeshCore {
                 // incomplete, for the next check.
                 Merged::Partial => {
                     let mut contacts = contacts;
-                    contacts.retain(|c| cache.contacts.iter().any(|kept| kept.key == c.key));
+                    contacts.retain(|c| cache.contacts.contains_key(&c.key));
                     return Ok(contacts);
                 }
                 Merged::OtherLink | Merged::Forgotten => {}
@@ -196,7 +196,7 @@ impl MeshCore {
     pub fn resolve_prefix(&self, prefix: &[u8; PREFIX_SIZE]) -> Result<PrefixMatch, MeshError> {
         self.sync_contacts()?;
         let cache = self.connection.contact_cache();
-        let mut found = cache.contacts.iter().filter(|c| c.key.0.starts_with(prefix));
+        let mut found = cache.contacts.values().filter(|c| c.key.0.starts_with(prefix));
         Ok(match (found.next(), found.next()) {
             (Some(one), None) => PrefixMatch::One(one.clone()),
             (None, _) => PrefixMatch::None,
@@ -344,6 +344,7 @@ fn mesh_error(error: ExchangeError) -> MeshError {
             len,
             max: super::consts::MAX_FRAME_SIZE,
         },
+        ExchangeError::TooManyContacts => MeshError::Refused(error.to_string()),
     }
 }
 
@@ -398,6 +399,7 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
             // the radios authenticate the sender; its prefix is resolved among the contacts (resolve_sender)
             sender_key: None,
             sent_at: m.sender_timestamp,
+            mark: PacketMark::SenderTime,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
             snr: m.snr,
@@ -424,6 +426,7 @@ pub fn mesh_event(event: LinkEvent) -> Option<MeshEvent> {
             // the sender's name is in the text, as its radio put it
             from: None,
             sent_at: m.sender_timestamp,
+            mark: PacketMark::SenderTime,
             text: m.text,
             hops: super::event::path_hops(m.path_len),
             snr: m.snr,

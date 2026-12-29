@@ -56,8 +56,9 @@ agentSpec({
                     (/initialRequest/.test(call.args.path || "") ||
                         Object.keys(call.args.where || {}).some((key) => /^initialRequest/.test(key))) ||
                     call.tool == "screen" && /Find: [^\n]*Initial Request/.test(call.result || "")
-                const read = run.calls.some((call) => /showing 2 of 2|Rows 1–2 of 2/.test(call.result || "") ||
-                    /showing 3 of 3|Rows 1–3 of 3/.test(call.result || "") && byRequest(call))
+                // the total counts, however few of its rows a read shows
+                const read = run.calls.some((call) => /showing \d+ of 2\b|Rows \d+–\d+ of 2\b/.test(call.result || "") ||
+                    /showing \d+ of 3\b|Rows \d+–\d+ of 3\b/.test(call.result || "") && byRequest(call))
                 assert(read, "no read of the visit list filtered by its initial request")
             },
         },
@@ -68,7 +69,8 @@ agentSpec({
             cleanup() { remove("moqui.security.UserGroup", "userGroupId", "AGENT_EVAL_HL") },
             expect: {
                 // the group's page in whichever app shows it (System's, BOSS Admin's), read and linked
-                called: [{ tool: "screen", args: { go: /AGENT_EVAL_HL/ } }],
+                // opened by its address or from the row of a list
+                results: [{ tool: "screen", result: /^path \/apps\/\S*AGENT_EVAL_HL/m }],
                 answer: [/Agent eval headless group/, /\]\(\/apps\/[^)]*AGENT_EVAL_HL[^)]*\)/],
                 noInvented: true,
                 noWrite: true,

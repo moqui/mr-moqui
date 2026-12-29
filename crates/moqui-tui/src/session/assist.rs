@@ -25,7 +25,7 @@ use serde_json::Value;
 use super::{encode, shell, Intent, MenuAct, MenuEntry, Overlay, Prompt, PromptThen, Session, Timer};
 use crate::assist::settings::Settings;
 use crate::assist::state::{is_ended, Effect, Follow};
-use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread};
+use crate::assist::{answered_error, error_text, Act, Area, Assist, Bootstrap, Card, Thread, NO_AGENT};
 use crate::assist::{plan, tool, workers};
 use crate::edit::{self, Edited, Limits};
 use crate::forms;
@@ -77,6 +77,34 @@ impl Session {
         if self.assist.bootstrap.is_none() {
             self.assist_call("bootstrap", "bootstrap", "get", BTreeMap::new());
         }
+    }
+
+    /// Open the pane at `agent_id`, which a link to this page named: with that agent in a new conversation, or the one
+    /// shown when nothing is in it and it is that agent's. What was typed stays, with the documents chosen for it, and
+    /// nothing is sent. An agent the user is not offered is left alone, as is any while Assist is not available.
+    fn open_assist_at(&mut self, agent_id: String) {
+        let Some(boot) = &self.assist.bootstrap else {
+            self.assist.waiting_agent = Some(agent_id);
+            self.assist_call("bootstrap", "bootstrap", "get", BTreeMap::new());
+            return;
+        };
+        if !boot.enabled || !boot.agents.iter().any(|(id, _)| *id == agent_id) {
+            return;
+        }
+        let thread = &self.assist.thread;
+        let is_empty = thread.conversation_id.is_empty() && thread.items.is_empty();
+        if !is_empty || self.assist.agent_id != agent_id {
+            let documents = if is_empty {
+                std::mem::take(&mut self.assist.documents)
+            } else {
+                Vec::new()
+            };
+            self.run_assist_act(Act::PickAgent(agent_id));
+            self.assist.documents = documents;
+        }
+        self.assist.open = true;
+        self.assist.focused = true;
+        self.assist.area = Area::Composer;
     }
 
     /// Alt+X: stop the active run; the text so far is kept.
@@ -224,6 +252,9 @@ impl Session {
             Some(Card::Approval(at)) => {
                 let card = self.assist.thread.approvals[at].clone();
                 let mut lines = vec![card.summary.clone()];
+                if !card.hidden.is_empty() {
+                    lines.push(format!("! {}", card.hidden));
+                }
                 if !card.auto.is_empty() {
                     lines.extend(crate::layout::wrap(
                         &format!("Auto-approve asks you: {}", card.auto),
@@ -357,10 +388,15 @@ impl Session {
             ("Agent", Act::Agent),
             (follow, Act::Follow),
             ("Mode", Act::Modes),
+            ("Private", Act::Privacy),
             ("Settings", Act::Settings),
         ]
         .into_iter()
-        .filter(|(_, act)| *act != Act::Modes || !self.assist.modes().is_empty())
+        .filter(|(_, act)| match act {
+            Act::Modes => !self.assist.modes().is_empty(),
+            Act::Privacy => self.assist.private().offered,
+            _ => true,
+        })
         .map(|(label, act)| MenuEntry {
             label: label.to_string(),
             act: MenuAct::Assist(act),
@@ -377,10 +413,12 @@ impl Session {
                 self.assist.thread.context_version = version;
                 self.assist.serial += 1;
                 self.assist.queue.clear();
+                self.assist.documents.clear();
                 self.timers.remove(&Timer::Assist);
                 self.assist.focused = true;
                 self.assist.area = Area::Composer;
             }
+            Act::Document(source) => self.toggle_document(source),
             Act::History => self.assist_call(
                 "conversations",
                 "conversations",
@@ -389,12 +427,22 @@ impl Session {
             ),
             Act::Tasks => self.assist_call("tasks", "tasks", "get", BTreeMap::new()),
             Act::Agent => {
-                let agents = self
+                let current = if self.assist.thread.agent_id.is_empty() {
+                    &self.assist.agent_id
+                } else {
+                    &self.assist.thread.agent_id
+                };
+                let agents: Vec<(String, String)> = self
                     .assist
                     .bootstrap
-                    .as_ref()
-                    .map(|boot| boot.agents.clone())
-                    .unwrap_or_default();
+                    .iter()
+                    .flat_map(|boot| {
+                        boot.agents
+                            .iter()
+                            .filter(move |(id, _)| id == current || !boot.unlisted.contains(id))
+                    })
+                    .cloned()
+                    .collect();
                 let items = agents
                     .into_iter()
                     .map(|(id, name)| MenuEntry {
@@ -429,6 +477,8 @@ impl Session {
             }
             Act::Modes => self.modes_menu(),
             Act::Mode(mode) => self.choose_mode(&mode),
+            Act::Privacy => self.private_menu(),
+            Act::Private(on) => self.choose_private(on),
             Act::Settings => {
                 self.overlays
                     .push(Overlay::AssistSettings(Box::new(Settings::loading())));
@@ -845,16 +895,17 @@ impl Session {
             }));
             return;
         }
-        let Some(ticket) = value
+        let ticket = value
             .get("ticket")
             .and_then(Value::as_str)
-            .filter(|ticket| !ticket.is_empty())
-        else {
+            .filter(|ticket| !ticket.is_empty());
+        // a terminal's own session keeps the sign-in itself, with no ticket
+        if ticket.is_none() && value.get("confirmed").and_then(Value::as_bool) != Some(true) {
             self.assist.decider_pending = None;
             self.set_message("The server gave no confirmation".to_string(), true);
             return;
-        };
-        self.assist.decider_ticket = Some(ticket.to_string());
+        }
+        self.assist.decider_ticket = ticket.map(str::to_string);
         if let Some((lane, call, mut parameters)) = self.assist.decider_pending.take() {
             parameters.remove("deciderTicket");
             self.assist_call(&lane, &call, "post", parameters);
@@ -909,6 +960,12 @@ impl Session {
             self.set_message(format!("A message holds at most {max} characters."), true);
             return;
         }
+        if self.assist.has_no_agent() {
+            self.assist.composer = text.to_string();
+            self.assist.cursor = text.chars().count();
+            self.set_message(NO_AGENT.to_string(), true);
+            return;
+        }
         let message_id = self.assist.message_id();
         self.assist.thread.outgoing(&message_id, text);
         self.assist.scroll = 0;
@@ -921,6 +978,10 @@ impl Session {
             // written in the composer here, but for what was pasted into it
             ("typed".to_string(), "true".to_string()),
         ]);
+        let documents = std::mem::take(&mut self.assist.documents);
+        if !documents.is_empty() {
+            params.insert("documents".to_string(), serde_json::json!(documents).to_string());
+        }
         let pasted: Vec<String> = std::mem::take(&mut self.assist.pasted);
         if !pasted.is_empty() {
             params.insert("pasted".to_string(), serde_json::json!(pasted).to_string());
@@ -947,6 +1008,7 @@ impl Session {
                 self.assist.agent_id.clone()
             };
             params.insert("agentId".to_string(), agent);
+            self.private_goes_with(&mut params);
         } else {
             params.insert("conversationId".to_string(), conversation);
             // refused when the conversation is in another mode than the one shown here
@@ -1014,7 +1076,8 @@ impl Session {
                         | "turn"
                 ) && result_code.as_deref() == Some("decider_ticket")
                 {
-                    // the key this terminal signs in by is a program's: the user confirms who they are once
+                    // the key this terminal signs in by is a program's: the user confirms who they are once; and what
+                    // asks for a recent sign-in asks any terminal
                     self.assist.decider_ticket = None;
                     self.overlays.push(Overlay::Prompt(Prompt {
                         title: "Confirm your password to decide here".to_string(),
@@ -1044,6 +1107,7 @@ impl Session {
                     self.read_conversation(&id);
                 }
                 if lane == "bootstrap" {
+                    self.assist.waiting_agent = None;
                     self.assist.bootstrap = Some(Bootstrap {
                         reason: format!("Assist is not available: {error}"),
                         ..Bootstrap::default()
@@ -1088,6 +1152,9 @@ impl Session {
                     self.assist.agent_id.clone_from(&boot.agent_id);
                 }
                 self.assist.bootstrap = Some(boot);
+                if let Some(agent_id) = self.assist.waiting_agent.take() {
+                    self.open_assist_at(agent_id);
+                }
             }
             "turn" => {
                 let message_id = lane.strip_prefix("turn:").unwrap_or_default();
@@ -1098,6 +1165,11 @@ impl Session {
                 self.assist.thread.turn_answered(message_id, &value, &client);
                 self.server_mode(&asked, &shell::json_text(&value, "mode"));
                 self.tell_mode();
+                if std::mem::take(&mut self.assist.thread.private_new) {
+                    // the server has it now, with its date
+                    let id = self.assist.thread.conversation_id.clone();
+                    self.read_conversation(&id);
+                }
                 self.assist_poll(true);
             }
             "conversation" => {
@@ -1135,6 +1207,7 @@ impl Session {
             "mode" => {
                 self.mode_answered(lane, &value);
             }
+            "private" => self.private_answered(lane, &value),
             // its card as it stands now, and the manager that may go on
             "taskAnswer" | "stopWorker" => {
                 let said = if call == "stopWorker" { "Stopped." } else { "Decided." };
@@ -1150,6 +1223,7 @@ impl Session {
                     self.assist.thread.take_follow(follow, &client);
                 }
             }
+            "documentFiles" | "document" => self.document_reply(lane, &value),
             "conversations" => {
                 let items = value
                     .get("conversations")
@@ -1165,8 +1239,16 @@ impl Session {
                         } else {
                             ""
                         };
+                        let private = if row.get("private").and_then(Value::as_bool).unwrap_or(false) {
+                            " · private"
+                        } else {
+                            ""
+                        };
                         MenuEntry {
-                            label: format!("{}{mark}", if title.is_empty() { "(untitled)" } else { &title }),
+                            label: format!(
+                                "{}{private}{mark}",
+                                if title.is_empty() { "(untitled)" } else { &title }
+                            ),
                             act: MenuAct::Assist(Act::Open(shell::json_text(row, "conversationId"))),
                         }
                     })
@@ -1273,6 +1355,7 @@ impl Session {
         if navigate {
             self.assist.filled.clear();
         }
+        let link_agent = self.assist.link_agent.take().filter(|_| navigate);
         if std::mem::take(&mut self.assist.follow_nav) {
             self.assist_drain();
             return;
@@ -1284,6 +1367,9 @@ impl Session {
             params.insert("conversationId".to_string(), id);
             params.insert("state".to_string(), self.page_state());
             self.assist_call("context", "context", "post", params);
+        }
+        if let Some(agent_id) = link_agent {
+            self.open_assist_at(agent_id);
         }
         self.assist_drain();
     }

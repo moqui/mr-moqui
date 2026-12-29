@@ -36,8 +36,8 @@ Outline](/qapps/dev/UiDesign/Outlines) holds a component's outlines, each a file
 the code, and [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) draws the flow from them. The outlines are written for the
 gaps and partial overlaps of [Existing System](/qapps/dev/ExistingSystem), in the site component unless another is
 picked. The functional wireframe is a prototype screen that Create screen makes from the outline, and an image drawn
-elsewhere can be attached instead. The graphic design has no screen in Dev AIDE yet: the style guide it follows is the
-framework's.
+elsewhere can be attached instead. [Graphic Design](/qapps/dev/UiDesign/GraphicDesign) keeps the style rules and the
+mockups; the style guide they start from is the framework's.
 
 ## Screen outline
 
@@ -73,10 +73,11 @@ business activity is changed or clarified.
 **In Dev AIDE.** New outline on [Screen Outline](/qapps/dev/UiDesign/Outlines) takes the screen's title and makes
 `hemp/outline/<Screen>.xml`, named for it; pick an outline in the list to edit it below. Its sections (id `s` and four
 characters) hold its elements (`e`), each a label, link, button, form, table or field with what it shows, the
-interaction and the response; a form's or table's fields (`f`) are listed under it. Each is added, edited, moved up or
-down, deleted (kept in the file marked as deleted, so Restore undoes it) and restored, each change one edit of the file
-given the file as it was read. A shared section, a header or a menu, is an outline of its own, and an element that uses
-it names it as the outline its response goes to or in its text.
+interaction and the response; a form's or table's fields (`f`) are listed under it. Each is added, edited, dragged or
+moved up or down, moved to another section or element (**Move to**), deleted (kept in the file marked as deleted, so
+Restore undoes it) and restored, each change one edit of the file given the file as it was read. A shared section, a
+header or a menu, is an outline of its own, and an element that uses it names it as the outline its response goes to
+or in its text.
 
 An element's Activities picks the activities it is based on from the sentences of the stories: a link of the type
 `designs` written under the element, so the story itself is not edited, and the story's rows show the result anyway. A
@@ -130,16 +131,17 @@ wireframes and may give you a head start on development. One downside to this ap
 may have a hard time using the tools. It is common to go through multiple rounds of design and make many changes to
 wireframes during the process, so the UI designer needs to be able to modify them easily.
 
-**In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by
-role playing before it is finished. Create screen on an outline picks the component to make it in (the site component,
-or another you may write), the screen it goes under, its name and an archetype of the style guide (a list, a detail, a
-task screen), and makes the subscreen from the archetype with a box for each section and a form for each form or table
-element. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few
-rows in the screen's actions or a data file of the component, is added in the screen builder. In one change set it writes the outline's link of the type `prototype` to the screen,
-the screen's tag naming the outline before its root, and for each form it made the element's `implements` link and the
-form's tag; then the screen builder ([Implementation](/qapps/dev/Implementation) ›
-[Screen](/qapps/dev/Implementation/Screens)) opens on it. The outline's row shows the state of its screen: no screen yet,
-prototype, finished, or missing when the file it names is gone.
+**In Dev AIDE.** The functional wireframe is a prototype: a real screen made from the outline and walked through by role
+playing before it is finished. Create screen on an outline picks the component to make it in (the site component, or
+another you may write), the screen it goes under (one of that component, or of another component),
+its name and, where one fits, an archetype of the style guide (a list, a detail, a task screen), and makes the subscreen
+with a box for each section and a form for each form or table element, below the archetype's example page when one was
+picked. The forms and lists it makes are empty: the sample data that makes the prototype worth walking through, a few
+rows in the screen's actions or a data file of the component, is added in the screen builder. In one change set it
+writes the outline's link of the type `prototype` to the screen, the screen's tag naming the outline before its root,
+and for each form it made the element's `implements` link and the form's tag; then the screen builder
+([Implementation](/qapps/dev/Implementation) › [Screen](/qapps/dev/Implementation/Screens)) opens on it. The outline's
+row shows the state of its screen: no screen yet, prototype, finished, or missing when the file it names is gone.
 
 ```xml
 <!-- hemp: my-site:outline/Pack -->
@@ -239,6 +241,18 @@ Once these general graphic design elements are in place and at least some early 
 application of the style guide can be demonstrated with mockups based on both. Mockups show the applied graphic design
 and should be reviewed along with the general style guide to make sure relevant stakeholders understand just how things
 will look once the user interface is implemented.
+
+**In Dev AIDE.** [Graphic Design](/qapps/dev/UiDesign/GraphicDesign) keeps each graphic design in a file of the
+component, `hemp/graphic-design/<Name>.xml`: a style guide for all of its screens, or the look of a few. The theme of the
+framework already has the general elements, so a design says only what this application adds or does differently. Its
+style rules (id `g` and four characters) each say what they are of, such as color, type, spacing or logo, the rule, and
+why. Outlines picks the screen outlines the design is for (`styles`), and the page lists the outlines that no design is
+for.
+
+Attach mockup keeps a picture of a finished screen beside the file, named for it: `<Name>.png`, then `<Name>-2.png`. A
+picture that shows only what is where is a wireframe, and belongs beside its [screen outline](#screen-outline). Built as
+names what a design or a rule became: the data file of the theme (`implements`), or a style sheet (`code`), which gets a
+tag that names the design. So a color in a style sheet leads back to the rule that asked for it, and to why.
 
 ## Design review and testing
 

@@ -59,6 +59,8 @@ fn data(user_key: &PrivateKey) -> String {
     <moqui.security.UserGroupPermission userGroupId="SHELL_ONLY" userPermissionId="SSH_SHELL" fromDate="1265184000000"/>
     <moqui.security.UserAccount userId="NO_SSH" username="no.ssh" userFullName="No SSH"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <!-- A Files user without SSH_SFTP can check their drive's trash through Comms. -->
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="NO_SSH" fromDate="1265184000000"/>
 
     <moqui.service.message.SystemMessageType systemMessageTypeId="SshOut" description="Out by SFTP"
         sendServiceName="org.moqui.sftp.SftpMessageServices.send#SystemMessageSftp"
@@ -121,7 +123,7 @@ fn sync(name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<String, Value>, S
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    let result = moqui_core::service::sync(name, &parameters).unwrap_or_default();
+    let result = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors = moqui_core::context::ExecutionContext::with_current(|ctx| {
         let text = ctx.message().errors().join("\n");
         ctx.message().clear();
@@ -340,18 +342,23 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     assert!(drives.ls_files("/My files/Reports").unwrap().is_empty());
     drives.close();
     moqui_core::user::internal_login_user("no.ssh").unwrap();
-    let (drives_out, _) = sync("org.moqui.resource.FileServices.get#UserDrives", &[]);
-    let drive_id = to_plain_string(drives_out.get("personalDriveId").unwrap());
-    let (trash, errors) = sync(
-        "org.moqui.resource.FileServices.list#Trash",
-        &[("driveId", Value::string(drive_id))],
-    );
+    let (trash, errors) = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        let (drives_out, _) = sync("org.moqui.resource.FileServices.get#UserDrives", &[]);
+        let drive_id = to_plain_string(drives_out.get("personalDriveId").unwrap());
+        sync(
+            "org.moqui.resource.FileServices.list#Trash",
+            &[("driveId", Value::string(drive_id))],
+        )
+    });
     moqui_core::user::internal_login_user("john.doe").unwrap();
     assert!(errors.is_empty(), "{errors}");
     assert!(format!("{trash:?}").contains("q.csv"), "{trash:?}");
 
     // The moqui-sftp services: a queued message goes out by SFTP, and the poll brings it back in.
-    let (_, errors) = sync(
+    let call = |name: &str, parameters: &[(&str, Value)]| {
+        crate::common::through_screen("component://tools/screen/System.xml", || sync(name, parameters))
+    };
+    let (_, errors) = call(
         "store#moqui.service.message.SystemMessageRemote",
         &[
             ("systemMessageRemoteId", Value::string("SshSelf")),
@@ -363,7 +370,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
         ],
     );
     assert_eq!(errors, "");
-    let (queued, errors) = sync(
+    let (queued, errors) = call(
         "org.moqui.impl.SystemMessageServices.queue#SystemMessage",
         &[
             ("systemMessageTypeId", Value::string("SshOut")),
@@ -374,7 +381,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     );
     assert_eq!(errors, "");
     let sent_id = to_plain_string(queued.get("systemMessageId").unwrap());
-    let (_, errors) = sync(
+    let (_, errors) = call(
         "org.moqui.impl.SystemMessageServices.send#ProducedSystemMessage",
         &[("systemMessageId", Value::string(&sent_id))],
     );
@@ -413,7 +420,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
         .unwrap()
         .is_some());
 
-    let (polled, errors) = sync(
+    let (polled, errors) = call(
         "org.moqui.sftp.SftpMessageServices.poll#SystemMessageSftp",
         &[
             ("systemMessageTypeId", Value::string("SshIn")),
@@ -850,7 +857,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     .unwrap();
     assert!(first.is_ok(), "{first:?}");
     // the check at each request reads the account and changes nothing: the failed-login count a web password guess
-    // is held to stays as it is
+    // is held to stays as it is, and a sign-out in a browser (hasLoggedOut) leaves the connection
     let failed_logins = |set: Option<i64>| {
         let mut account = entity
             .find("moqui.security.UserAccount")
@@ -862,6 +869,7 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
             .unwrap();
         if let Some(count) = set {
             account.set("successiveFailedLogins", Value::I64(count));
+            account.set("hasLoggedOut", Value::string("Y"));
             account.update(&entity).unwrap();
         }
         account
@@ -893,21 +901,29 @@ fn sftp_and_the_admin_shell_run_on_the_built_in_server() {
     set_disabled("Y");
     let disabled = moqui_host::edge::block_on(async move { run(&handle, "help").await }).unwrap();
     set_disabled("N");
-    assert_eq!(disabled, Err("channel request refused".to_string()));
+    // the connection of an account that may no longer sign in opens no new channel
+    assert_eq!(
+        disabled,
+        Err("Failed to open channel (AdministrativelyProhibited)".to_string())
+    );
 
     drop(authz);
     drop(_entered);
     drop(context);
 }
 
-/// Users of the `apps` tests: one with no SSH permission, and one with `SSH_SHELL` alone. john.doe (ADMIN) has the
-/// shell too.
+/// Users of the `apps` tests: one with no SSH permission, one with `SSH_SHELL` alone, and one in no group, whose account is
+/// one from outside. john.doe (ADMIN) has the shell too.
 #[cfg(feature = "tui")]
 const APPS_DATA: &str = r#"<entity-facade-xml type="seed">
     <!-- password=moqui, as john.doe -->
     <moqui.security.UserAccount userId="APPS_ONLY" username="apps.only" userFullName="Apps Only"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserAccount userId="SHELL_ONLY" username="shell.only" userFullName="Shell Only"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroup userGroupId="APPS_ONLY" description="A group with no grants"/>
+    <moqui.security.UserGroupMember userGroupId="APPS_ONLY" userId="APPS_ONLY" fromDate="1265184000000"/>
+    <moqui.security.UserAccount userId="OUTSIDE_USER" username="outside.user" userFullName="In No Group"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
     <moqui.security.UserGroup userGroupId="SHELL_ONLY" description="SSH shell only"/>
     <moqui.security.UserGroupMember userGroupId="SHELL_ONLY" userId="SHELL_ONLY" fromDate="1265184000000"/>
@@ -1115,11 +1131,11 @@ fn apps_runs_the_terminal_client_over_ssh() {
         send(&channel, b"apps\r").await;
         read_until(&mut channel, &mut seen, "\x1b[?1049h", true).await.unwrap();
         read_until(&mut channel, &mut seen, "shell.only", false).await.unwrap();
+        // the prompt after the client, not the one it was started at: what is typed before it goes to the client
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        let mark = seen.len();
-        let mut prompt = seen.split_off(mark);
-        read_until(&mut channel, &mut prompt, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
 
@@ -1144,11 +1160,22 @@ fn apps_runs_the_terminal_client_over_ssh() {
         read_until(&mut channel, &mut seen, "Log · Alt+L closes", false)
             .await
             .unwrap();
+        let mut quit = Vec::new();
         send(&channel, b"\x11").await;
-        read_until(&mut channel, &mut seen, "\x1b[?1049l", true).await.unwrap();
-        read_until(&mut channel, &mut seen, "moqui> ", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "\x1b[?1049l", true).await.unwrap();
+        read_until(&mut channel, &mut quit, "moqui> ", true).await.unwrap();
         send(&channel, b"exit\r").await;
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
+
+        // An account from outside logs in, for what else it may do, and gets no terminal.
+        let outside = connect(address, "outside.user", "moqui")
+            .await
+            .expect("outside.user logs in");
+        let mut channel = pty(&outside, 100, 40).await;
+        channel.exec(true, "apps").await.unwrap();
+        let mut seen = Vec::new();
+        assert_eq!(exit_status(&mut channel, &mut seen).await, Some(1));
+        assert!(text(&seen).contains("not open to this account"), "{}", text(&seen));
 
         // Without a pty, apps says to ask for one.
         let mut channel = handle.channel_open_session().await.unwrap();
@@ -1261,6 +1288,13 @@ fn agent_apps_answers_one_command_per_exec() {
     let (out, status) = run("shell.only", &format!("agent-apps {other} close"));
     assert_eq!(status, 0, "{out}");
 
+    // An account from outside gets none, and no line mode.
+    for command in ["agent-apps open", "agent-apps"] {
+        let (out, status) = run("outside.user", command);
+        assert_eq!(status, 2, "{command}: {out}");
+        assert!(out.contains("not open to this account"), "{command}: {out}");
+    }
+
     // close frees the slot.
     let (out, status) = run("john.doe", &format!("agent-apps {id} close"));
     assert_eq!(status, 0, "{out}");
@@ -1278,6 +1312,44 @@ fn agent_apps_answers_one_command_per_exec() {
     assert_eq!(out.matches("--- ok").count(), 4, "{out}");
     assert!(out.contains("focus dialog"), "{out}");
     assert!(out.trim_end().ends_with("closed\n--- ok"), "{out}");
+
+    // One whose account is from outside by its next line gets no more answers.
+    let (handle, mut channel, mut seen) = moqui_host::edge::block_on(async move {
+        let handle = apps::connect(address, "shell.only", "moqui").await.expect("logs in");
+        let mut channel = handle.channel_open_session().await.unwrap();
+        channel.exec(true, "agent-apps").await.unwrap();
+        let mut seen = Vec::new();
+        apps::read_until(&mut channel, &mut seen, "--- ok", false)
+            .await
+            .unwrap();
+        (handle, channel, seen)
+    })
+    .unwrap();
+    {
+        let context = gate.server.factory().new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = gate.server.factory().entity().unwrap();
+        let mut member = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string("SHELL_ONLY"))
+            .one()
+            .unwrap()
+            .expect("shell.only is in a group");
+        member.set("thruDate", moqui_core::user::now_value());
+        member.update(&facade).unwrap();
+    }
+    let (out, status) = moqui_host::edge::block_on(async move {
+        apps::send(&channel, b"look\nclose\n").await;
+        let status = apps::exit_status(&mut channel, &mut seen).await;
+        drop(handle);
+        (String::from_utf8_lossy(&seen).into_owned(), status)
+    })
+    .unwrap();
+    assert_eq!(status, Some(2), "{out}");
+    assert_eq!(out.matches("--- ok").count(), 1, "{out}");
+    assert!(out.contains("not open to this account"), "{out}");
 }
 
 /// The login dialog over SSH: a client with no key is let in with no user (keyboard-interactive, no questions), gets
@@ -1365,9 +1437,13 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         read_until(&mut channel, &mut seen, "john.doe", false).await.unwrap();
         send(&channel, b"wrong\r").await;
         read_until(&mut channel, &mut seen, "not valid", false).await.unwrap();
+        // Logged in once the app list is drawn: keys sent while the login runs go to the dialog, so go to the user list
+        // as john.doe after it.
+        let mark = seen.len();
         send(&channel, b"moqui\r").await;
-        // Logged in: go to the user list as john.doe.
-        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let mut home = seen.split_off(mark);
+        read_until(&mut channel, &mut home, "App List", false).await.unwrap();
+        seen.extend(home);
         let mark = seen.len();
         send(&channel, b"g").await;
         send(&channel, b"/apps/system/Security/UserAccount/UserAccountList").await;
@@ -1390,6 +1466,21 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         assert_eq!(exit_status(&mut channel, &mut seen).await, Some(0));
         assert!(!text(&seen).contains("moqui> "), "{}", text(&seen));
 
+        // An account from outside is told so once its password is right, and is not logged in: the dialog stays.
+        let outside = connect_for_dialog(address, "outside.user")
+            .await
+            .expect("keyboard-interactive lets the client in");
+        let mut channel = pty(&outside, 120, 40).await;
+        channel.request_shell(true).await.unwrap();
+        let mut seen = Vec::new();
+        read_until(&mut channel, &mut seen, "Log in", false).await.unwrap();
+        send(&channel, b"moqui\r").await;
+        read_until(&mut channel, &mut seen, "the terminal is not open", false)
+            .await
+            .unwrap();
+        assert!(!text(&seen).contains("App List"), "{}", text(&seen));
+        drop(outside);
+
         // Five refused logins close the session.
         let handle = connect_for_dialog(address, "nobody.here")
             .await
@@ -1398,10 +1489,18 @@ fn the_login_dialog_lets_in_a_client_with_no_key() {
         channel.request_shell(true).await.unwrap();
         let mut seen = Vec::new();
         read_until(&mut channel, &mut seen, "Log in", false).await.unwrap();
-        for _ in 0..5 {
+        // A login sent while one runs is dropped, so each waits for the refusal before it: Enter clears the dialog's
+        // error, and the refusal writes it again. The fifth closes the session.
+        for _ in 0..4 {
+            let mark = seen.len();
             send(&channel, b"x\r").await;
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            let mut refusal = seen.split_off(mark);
+            read_until(&mut channel, &mut refusal, "not valid", false)
+                .await
+                .unwrap();
+            seen.extend(refusal);
         }
+        send(&channel, b"x\r").await;
         let status = exit_status(&mut channel, &mut seen).await;
         assert_eq!(status, Some(0), "{}", text(&seen));
         assert!(text(&seen).contains("5 refused logins"), "{}", text(&seen));
@@ -1420,6 +1519,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
     }
     use apps::{connect, read_until, send, text};
 
+    moqui_host::set_recheck_for_tests(std::time::Duration::from_millis(500));
     let seed = base64::engine::general_purpose::STANDARD.encode(HOST_SEED);
     let helper = crate::termws::helper_property();
     let gate = crate::common::start_with_conf_properties(
@@ -1435,6 +1535,7 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         ],
     );
     let address = gate.server.ssh_address().expect("the SSH server listens");
+    let factory = Arc::clone(gate.server.factory());
     moqui_host::edge::block_on(async move {
         let handle = connect(address, "john.doe", "moqui").await.expect("john.doe logs in");
         let mut channel = apps::pty(&handle, 100, 40).await;
@@ -1450,6 +1551,23 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
         // raw: the title the prompt sets again is an OSC that text() does not read past
         read_until(&mut channel, &mut after, "moqui> ", true).await.unwrap();
 
+        // a program that runs goes on over several checks, and ends at the next one once its permission is taken away,
+        // with nothing typed (ASVS 8.3.2); the prompt, of another permission, is there again
+        send(&channel, b"sh plain\r").await;
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        send(&channel, b"echo y-$((2*4))\r").await;
+        let mut running = Vec::new();
+        read_until(&mut channel, &mut running, "y-8", false).await.unwrap();
+        let grants = Arc::clone(&factory);
+        tokio::task::spawn_blocking(move || crate::common::end_grants(&grants, "TERMINAL_HOST"))
+            .await
+            .unwrap();
+        let mut ended = Vec::new();
+        read_until(&mut channel, &mut ended, "not available here", false)
+            .await
+            .unwrap();
+        read_until(&mut channel, &mut ended, "moqui> ", true).await.unwrap();
+
         let handle = connect(address, "shell.only", "moqui")
             .await
             .expect("shell.only logs in");
@@ -1462,6 +1580,30 @@ fn sh_at_the_ssh_prompt_runs_a_host_program() {
             .await
             .unwrap();
         assert!(!text(&seen).contains("x-6"));
+
+        // a prompt is asked for its permission again at each command, so an open one is no use once it ended
+        let mut seen = Vec::new();
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "MR-Moqui", true).await.unwrap();
+        let ended = tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            moqui_core::user::internal_login_user("john.doe").unwrap();
+            let _authz = context.disable_authz();
+            let entities = factory.entity().unwrap();
+            let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+            entities
+                .find("moqui.security.UserGroupPermission")
+                .unwrap()
+                .eq("userGroupId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), past)])
+                .unwrap()
+        });
+        assert_eq!(ended.await.unwrap(), 1);
+        send(&channel, b"status\r").await;
+        read_until(&mut channel, &mut seen, "not available to you any more", true)
+            .await
+            .unwrap();
     })
     .unwrap();
 }
@@ -1491,6 +1633,8 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             (helper.0, &helper.1),
         ],
     );
+    moqui_host::set_recheck_for_tests(std::time::Duration::from_millis(500));
+    let grants = gate.server.factory().clone();
     // a shell opened in the browser, with something on its screen
     let page = crate::termws::Page::signed_in(gate.server.address(), "john.doe");
     let opened = page.call(
@@ -1538,6 +1682,17 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
         read_until(&mut channel, &mut listed, "running", true).await.unwrap();
         let listed = String::from_utf8_lossy(&listed).to_string();
 
+        // attached again, the window is asked for the permission of a shell while it is open: taken away, it is let go
+        let mut again = Vec::new();
+        send(&channel, format!("attach {prefix}\r").as_bytes()).await;
+        read_until(&mut channel, &mut again, "y-9", true).await.unwrap();
+        tokio::task::spawn_blocking(move || crate::common::end_grants(&grants, "TERMINAL_HOST"))
+            .await
+            .unwrap();
+        read_until(&mut channel, &mut again, "not available here", true)
+            .await
+            .unwrap();
+
         // another user's id is one that does not exist
         let handle = connect(address, "shell.only", "moqui")
             .await
@@ -1568,6 +1723,51 @@ fn attach_at_the_ssh_prompt_takes_a_kept_session() {
             .any(|text| text.contains(r#""type":"role""#) && text.contains(r#""viewer":true"#)),
         "{texts:?}"
     );
+
+    // shared with a user, who watches it over SSH: out of their last group, their account is one from outside, and the
+    // window is let go though watching needs no permission
+    let shared = page.call(
+        "share",
+        Some(serde_json::json!({"sessionId": id, "username": "shell.only"})),
+    );
+    assert_eq!(shared["session"]["shares"][0]["username"], "shell.only", "{shared}");
+    let (whole, factory) = (id.clone(), gate.server.factory().clone());
+    moqui_host::edge::block_on(async move {
+        let handle = connect(address, "shell.only", "moqui")
+            .await
+            .expect("shell.only logs in");
+        let mut channel = apps::pty(&handle, 100, 40).await;
+        channel.request_shell(true).await.unwrap();
+        let mut seen = Vec::new();
+        read_until(&mut channel, &mut seen, "moqui> ", false).await.unwrap();
+        send(&channel, format!("attach {whole}\r").as_bytes()).await;
+        read_until(&mut channel, &mut seen, "y-9", true).await.unwrap();
+        tokio::task::spawn_blocking(move || {
+            let context = factory.new_context();
+            let _entered = context.enter();
+            let _authz = context.disable_authz();
+            let ended = factory
+                .entity()
+                .unwrap()
+                .find("moqui.security.UserGroupMember")
+                .unwrap()
+                .eq("userId", Value::string("SHELL_ONLY"))
+                .update_all([("thruDate".to_string(), moqui_core::user::now_value())])
+                .unwrap();
+            assert_eq!(ended, 1);
+        })
+        .await
+        .unwrap();
+        read_until(
+            &mut channel,
+            &mut seen,
+            "the terminal is not open to this account",
+            true,
+        )
+        .await
+        .unwrap();
+    })
+    .unwrap();
     page.call("close", Some(serde_json::json!({"sessionId": id})));
 }
 
@@ -1758,6 +1958,13 @@ fn ssh_is_switched_off_and_on_and_moves_its_port_while_the_server_runs() {
     let gate = crate::common::start_with_properties("ssh_switched", Some(&data(&key(USER_SEED))), &ssh_on(&seed));
     let factory = gate.server.factory();
     let first = gate.server.ssh_address().expect("the SSH server listens");
+    // v5.0.0-13.4.6: what anyone who connects reads names neither the SSH library nor a version of it or of Moqui
+    let mut line = String::new();
+    let stream = std::net::TcpStream::connect(first).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(&stream), &mut line).unwrap();
+    assert_eq!(line, "SSH-2.0-Moqui\r\n");
+    drop(stream);
     let session = by_password(first, "john.doe", "moqui").expect("john.doe logs in");
     // the row counts the bind's sessions as of the last pass
     let control = moqui_core::listeners::control(factory).unwrap();

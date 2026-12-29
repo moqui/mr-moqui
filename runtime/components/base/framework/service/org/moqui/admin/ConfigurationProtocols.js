@@ -85,6 +85,23 @@ function serverFacts() {
         conf: attribute => text(conf[attribute])
     }
 }
+// The same facts as the server reads them for itself (ServiceStatus.js), where there is no caller whom get#ProtocolFacts could
+// ask for a permission: the startup report and the conf, which only a server script reads.
+function ownFacts() {
+    const report = ec.factory.getStartupReport() || {}
+    const entries = new Map()
+    for (const row of [...Array.from(report.listeners || []), ...Array.from(report.integrations || [])])
+        entries.set(String(row.name), {state: String(row.state), detail: text(row.detail)})
+    for (const name of Array.from(report.notBuilt || [])) entries.set(String(name), {state: "notBuilt", detail: ""})
+    return {
+        features: {has: name => !!ec.factory.hasFeature(name)},
+        entries,
+        serverStarted: entries.has("HTTP"),
+        packageName: text(report.package),
+        prop: name => text(name.includes("@") ? ec.factory.getConfValue(name) : System.getProperty(name)),
+        conf: attribute => text(ec.factory.getConfValue(attribute.replace("/@", "@")))
+    }
+}
 
 // ===== SMTP trust =====
 // An entry of smtp-server@allowed-addresses: an address or a range (CIDR). {ok, every: a range of every address, loopback: it holds
@@ -116,9 +133,11 @@ const loopbackHost = host => ["", "localhost", "::1", "[::1]"].includes(host) ||
 // Whether SMTP reception may be called trusted, from what it is configured with: {trusted, state (trusted, direct: it takes
 // internet mail and trusts no gateway, mismatch, off), problems: each in words}. Trusted only with no problem at all.
 function smtpTrust(configured) {
-    const allowed = text(configured.allowedAddresses)
-        .split(/[,\s]+/)
-        .filter(Boolean)
+    const entries = list =>
+        text(list)
+            .split(/[,\s]+/)
+            .filter(Boolean)
+    const allowed = entries(configured.allowedAddresses)
     const problems = []
     if (configured.internet)
         return {
@@ -135,8 +154,14 @@ function smtpTrust(configured) {
             problems.push(
                 "smtp-server@allowed-addresses allows every address, or a range too wide to be a gateway's: anyone in it who connects could write the gateway's verdict"
             )
-        // with the PROXY protocol too: the proxy itself connects from an address that must be allowed
-        if (loopbackHost(text(configured.listenHost)) && !nets.some(net => net.loopback))
+        // with the PROXY protocol the proxy is what connects, from its own list or, while that is empty, this one
+        const proxies = configured.proxyProtocol ? entries(configured.proxyAddresses).map(allowedNet) : []
+        if (proxies.some(net => !net.ok)) problems.push("smtp-server@proxy-addresses has an entry that is no address or range")
+        else if (proxies.some(net => net.every))
+            problems.push(
+                "smtp-server@proxy-addresses holds every address, or a range too wide to be a proxy's: anyone in it who connects could name the gateway as the client"
+            )
+        else if (loopbackHost(text(configured.listenHost)) && !(proxies.length ? proxies : nets).some(net => net.loopback))
             problems.push(
                 ec.l10n.localize("The listener is bound to this machine only (smtp-server@listen-host) and no allowed address is on it: the gateway cannot connect")
             )
@@ -161,6 +186,7 @@ const smtpConfigured = (facts, listening) => ({
     authservId: facts.conf("smtp-server/@authserv-id"),
     listenHost: facts.conf("smtp-server/@listen-host"),
     proxyProtocol: yes(facts.conf("smtp-server/@proxy-protocol")),
+    proxyAddresses: facts.conf("smtp-server/@proxy-addresses"),
     internet: yes(facts.conf("smtp-server/@internet")),
     edgeNode: ["front", "front_edge", "edge"].includes(text(ec.factory.getConfValue("instance@node-role")).toLowerCase())
 })
@@ -614,6 +640,16 @@ const operations = {getProtocolReadiness, testProtocol}
             new Map(),
             false
         ),
+    // the state of each protocol named, for the server itself (ServiceStatus.js), with no caller check: {protocolKey: state}
+    statesOf: protocolKeys => {
+        const facts = ownFacts()
+        const stored = storedChecks()
+        return Object.fromEntries(
+            protocols
+                .filter(definition => protocolKeys.includes(definition.protocolKey))
+                .map(definition => [definition.protocolKey, described(definition, facts, stored, false).state])
+        )
+    },
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown configuration protocols operation " + op)
         return operations[op](parameters)

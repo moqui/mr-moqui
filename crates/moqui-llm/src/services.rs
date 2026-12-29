@@ -50,6 +50,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_dashboard_totals)?;
     rust_service!(map, get_call_content)?;
     rust_service!(map, check_conversation_closed)?;
+    rust_service!(map, get_build_revision)?;
     rust_service!(map, get_prompt_preview)?;
     rust_service!(map, start_agent_run)?;
     rust_service!(map, cancel_agent_run)?;
@@ -70,10 +71,13 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     super::ai_task::register(map)?;
     super::remote::register(map)?;
     super::remote_member::register(map)?;
+    super::agent_watch::endpoint::register(map)?;
     super::constitution::services::register(map)?;
     super::approval::steps::register(map)?;
     super::local::readiness::register(map)?;
+    super::helpers::register(map)?;
     super::local::admin::register(map)?;
+    super::outside::register(map)?;
     super::skills::services::register(map)
 }
 
@@ -406,7 +410,7 @@ fn target_of(parameters: &Parameters, facade: &EntityFacade) -> Option<registry:
 const ADMIN_CALL_SECONDS: u64 = 90;
 
 /// The options of an admin call: the current user, a deadline, no re-ask at the output limit, and the call log.
-fn admin_options<'a>(
+pub(crate) fn admin_options<'a>(
     llm: &'a super::LlmFacade,
     facade: &'a EntityFacade,
     source: usage::CallSource,
@@ -1013,6 +1017,10 @@ fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !internal_or_admin() {
         return Ok(BTreeMap::new());
     }
+    // first, as what follows can fail or use up the time, and the people who asked were told how long their words are kept
+    if let Err(error) = super::outside::clean(facade, now_millis()) {
+        tracing::error!("the old questions of people from outside were not deleted: {error}");
+    }
     let days = |key: &str, conf: u32| {
         text(parameters, key)
             .and_then(|days| days.parse::<u32>().ok())
@@ -1022,6 +1030,7 @@ fn clean_agent_data(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let retention = super::retention::Retention {
         run_days: days("runDays", conf.run_days),
         conversation_days: days("conversationDays", conf.conversation_days),
+        private_days: days("privateDays", conf.private_days),
     };
     let seconds = text(parameters, "maxSeconds")
         .and_then(|seconds| seconds.parse::<u64>().ok())
@@ -1151,10 +1160,36 @@ fn get_dashboard_totals(_parameters: &Parameters, facade: &EntityFacade) -> Out 
 pub(crate) const CLOSED: &str = "This conversation keeps to local models, and the agent that asks does not.";
 
 /// `check#ConversationClosed`: whether a conversation is closed to the agent run this is called for
-/// ([`super::run::wall::closed`]); never to a person.
+/// ([`super::run::wall::closed`]); never to a person. And whether it, or its run `agentRunId`, keeps to local models.
 fn check_conversation_closed(parameters: &Parameters, facade: &EntityFacade) -> Out {
-    let closed = text(parameters, "conversationId").is_some_and(|id| super::run::wall::closed(facade, &id));
-    Ok(out([("closed", Value::Bool(closed))]))
+    let conversation_id = text(parameters, "conversationId");
+    let closed = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::run::wall::closed(facade, id));
+    let private = conversation_id
+        .as_deref()
+        .is_some_and(|id| super::private::is_private(facade, id));
+    let keeps_local = factory().is_none_or(|factory| {
+        let registry = crate::facade(&factory).registry(facade);
+        match (text(parameters, "agentRunId"), &conversation_id) {
+            (Some(run_id), _) => super::run::model::run_keeps_local(&registry, facade, &run_id),
+            (None, Some(id)) => super::run::model::conversation_held(&registry, facade, id),
+            (None, None) => false,
+        }
+    });
+    Ok(out([
+        ("closed", Value::Bool(closed)),
+        ("isPrivate", Value::Bool(private)),
+        ("keepsLocal", Value::Bool(keeps_local)),
+    ]))
+}
+
+/// `get#BuildRevision`: the commit of this build, for the report of a self audit.
+fn get_build_revision(_parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    Ok(out([(
+        "gitRevision",
+        Value::string(moqui_core::build_info::git_revision()),
+    )]))
 }
 
 /// `get#LlmCallContent`: the request and response of a call for its own user, or for a user with AgentAudit, whose
@@ -1193,6 +1228,18 @@ fn get_call_content(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ]));
     }
     let own = viewer.is_some() && owner == viewer;
+    let private =
+        super::text_of(&row, "agentRunId").is_some_and(|run_id| super::private::run_is_private(facade, &run_id));
+    if private && !own {
+        return Ok(out([
+            ("contentShown", Value::Bool(false)),
+            ("audited", Value::Bool(false)),
+            (
+                "reason",
+                Value::string("The conversation is private, so the content of its calls is not kept."),
+            ),
+        ]));
+    }
     let audit = !own && viewer.is_some() && moqui_core::user::has_permission("AgentAudit").unwrap_or(false);
     if !own && !audit {
         return Ok(out([
@@ -1546,6 +1593,7 @@ fn start_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 .map(str::to_string)
                 .collect()
         }),
+        keep_local: text(parameters, "localOnly").as_deref() == Some("true"),
         ..super::run::StartRequest::default()
     };
     match super::run::start_run(&factory, &request) {
@@ -1574,6 +1622,20 @@ fn cancel_agent_run(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             moqui_core::service::util::add_caught(&error);
             Ok(BTreeMap::new())
         }
+    }
+}
+
+/// The usage of a turn an external harness reports, by its fields' `tokens`: `cacheWrite1hTokens` is the part of
+/// `cacheWriteTokens` written for an hour (Anthropic's `ephemeral_1h_input_tokens`), costed at twice the input price.
+fn step_usage(tokens: impl Fn(&str) -> u64) -> usage::Usage {
+    usage::Usage {
+        input: tokens("inputTokens"),
+        cached_input: tokens("cachedInputTokens"),
+        cache_write: tokens("cacheWriteTokens"),
+        cache_write_1h: tokens("cacheWrite1hTokens"),
+        cache_write_12h: 0,
+        output: tokens("outputTokens"),
+        reasoning: tokens("reasoningTokens"),
     }
 }
 
@@ -1630,13 +1692,7 @@ fn record_agent_run_usage(parameters: &Parameters, facade: &EntityFacade) -> Out
             steps.push(super::run::external::ExternalStep {
                 seq: field(step, "stepSeq").and_then(|seq| seq.parse().ok()).unwrap_or(0),
                 model: field(step, "modelId"),
-                usage: usage::Usage {
-                    input: tokens(step, "inputTokens"),
-                    cached_input: tokens(step, "cachedInputTokens"),
-                    cache_write: tokens(step, "cacheWriteTokens"),
-                    output: tokens(step, "outputTokens"),
-                    reasoning: tokens(step, "reasoningTokens"),
-                },
+                usage: step_usage(|key| tokens(step, key)),
                 finish_reason: field(step, "finishReason"),
                 started: date(step, "startedDate"),
                 ended: date(step, "endedDate"),
@@ -2064,6 +2120,29 @@ mod tests {
     use super::*;
     use crate::conf::{EndpointConf, ModelConf, ProtocolId};
     use crate::provider::fake;
+
+    /// A harness's turn reads its 1-hour cache writes apart, which its cost counts at twice the input price.
+    #[test]
+    fn a_harness_turn_reads_its_one_hour_cache_writes() {
+        let fields = [
+            ("inputTokens", 9000),
+            ("cachedInputTokens", 4000),
+            ("cacheWriteTokens", 3000),
+            ("cacheWrite1hTokens", 2000),
+            ("outputTokens", 50),
+        ];
+        let usage = step_usage(|key| fields.iter().find(|(name, _)| *name == key).map_or(0, |(_, n)| *n));
+        assert_eq!(
+            (
+                usage.input,
+                usage.cached_input,
+                usage.cache_write,
+                usage.cache_write_1h,
+                usage.output
+            ),
+            (9000, 4000, 3000, 2000, 50)
+        );
+    }
 
     fn target(id: &str) -> registry::Target {
         fake::clear(id);

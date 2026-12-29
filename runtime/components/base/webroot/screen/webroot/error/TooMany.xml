@@ -12,13 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/Shell -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false">
     <widgets>
         <render-mode><text type="html"><![CDATA[
             <main class="error-page">
-                <h1><i class="fa fa-clock-o text-danger"></i> Too Many Requests (${errorCode})</h1>
+                <h1><i class="fa fa-clock-o text-danger"></i> Too Many Requests (${html(errorCode)})</h1>
                 <p class="text-danger">${html(errorMessage)}</p>
                 <p class="actions">
                 <a data-btn="primary" data-size="lg" href="${sri.buildUrl("/").url}">Go Home</a>

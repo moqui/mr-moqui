@@ -53,6 +53,8 @@ fn the_bridge_defines_the_adapter_on_the_apps_two_origins_only() {
         .and_then(|rest| rest.split("return;\n    }").next())
         .unwrap();
     assert!(!app_part.contains("client_sign_in") && !app_part.contains("client_state"));
+    // but the ask for its account's sign-in, which the host shows
+    assert!(app_part.contains("requireSignIn: signInAsk(ask)"));
     // the main frame only, and the shell's commands carry the load's nonce
     assert!(super::BRIDGE.contains("window.top !== window.self) return;"));
     assert!(!super::BRIDGE.contains(" ask(\"client_state\""));
@@ -92,14 +94,33 @@ fn every_command_of_the_handler_is_in_the_manifest_and_allowed() {
     let lib = include_str!("lib.rs");
     let build = include_str!("../build.rs");
     let capability = include_str!("../capabilities/main.json");
-    let handled: Vec<&str> = lib
-        .split("            commands::")
-        .skip(1)
-        .filter_map(|rest| rest.split([',', ']', '\n']).next())
-        .map(str::trim)
-        .filter(|name| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_'))
+    let handler = lib
+        .split("generate_handler![")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .unwrap();
+    let handled: Vec<&str> = handler
+        .split(',')
+        .filter_map(|path| path.trim().rsplit("::").next())
+        .filter(|name| !name.is_empty())
         .collect();
-    assert!(handled.contains(&"secure_screen"), "{handled:?}");
+    assert!(
+        handled.contains(&"secure_screen") && handled.contains(&"client_state"),
+        "{handled:?}"
+    );
+    // and none that the bridge asks for is missing (client_require_sign_in was, at first)
+    let asked: Vec<&str> = ["ask(\"", "Ask(\"", "send(\"", "invoke(\""]
+        .iter()
+        .flat_map(|call| super::BRIDGE.split(call).skip(1))
+        .filter_map(|rest| rest.split('"').next())
+        .collect();
+    assert!(asked.contains(&"client_require_sign_in"), "{asked:?}");
+    for name in asked {
+        assert!(
+            handled.contains(&name),
+            "the bridge asks for {name}, which the app does not have"
+        );
+    }
     for name in handled {
         assert!(
             build.contains(&format!("\"{name}\"")),

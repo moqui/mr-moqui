@@ -253,6 +253,7 @@ work_parents = """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_PARTY" partyTypeEnumId="PtyPerson"/>
 <mantle.party.contact.ContactMech contactMechId="PROOF_EMAIL" contactMechTypeEnumId="CmtEmailAddress" infoString="proof@example.org"/>
 <mantle.product.Product productId="PROOF_PRODUCT" productName="Test item"/>
+<mantle.product.maintenance.ProductMeter productMeterId="PROOF_METER" productId="PROOF_PRODUCT"/>
 <mantle.product.asset.Asset assetId="PROOF_ASSET" productId="PROOF_PRODUCT"/>
 <mantle.product.asset.AssetPool assetPoolId="PROOF_POOL" description="Test pool"/>
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" storeName="Test store"/>
@@ -308,6 +309,8 @@ price_parents = """<entity-facade-xml type="install">
 <mantle.party.Party partyId="PROOF_SUPPLIER" partyTypeEnumId="PtyOrganization"/>
 <mantle.party.Party partyId="PROOF_CUSTOMER" partyTypeEnumId="PtyPerson"/>
 <mantle.product.Product productId="PROOF_PRODUCT" productName="Priced item"/>
+<mantle.party.agreement.Agreement agreementId="PROOF_AGR" organizationPartyId="PROOF_ORG" otherPartyId="PROOF_CUSTOMER"/>
+<mantle.party.agreement.AgreementItem agreementId="PROOF_AGR" agreementItemSeqId="01" productId="PROOF_PRODUCT"/>
 <mantle.product.store.ProductStore productStoreId="PROOF_STORE" organizationPartyId="PROOF_ORG" storeName="Proof"/>
 <moqui.service.ServiceRegister serviceRegisterId="PROOF_REGISTER" serviceTypeEnumId="ProductPriceModify"/>
 </entity-facade-xml>"""
@@ -551,7 +554,7 @@ def load(name):
                 UNION ALL SELECT n.resource_id, t.path || '/' || n.filename FROM db_resource n JOIN tree t ON n.parent_resource_id=t.id)
             SELECT json_object_agg(path, encode(f.file_data,'hex')) FROM tree JOIN db_resource_file f ON resource_id=id
             WHERE path LIKE 'proof/%' OR path LIKE '%PROOF_FACE%'"""), report("""SELECT json_agg(json_build_array(
-                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp) ORDER BY h.version_name)
+                h.version_name, encode(h.file_data,'hex'), h.last_updated_stamp AT TIME ZONE 'UTC') ORDER BY h.version_name)
             FROM db_resource_file_history h JOIN db_resource n USING(resource_id) WHERE n.filename='logo'""")],
             database="moqui_content")
         face = "mantle/content/party/PROOF_ORG/content_PROOF_FACE/face.png"
@@ -639,6 +642,9 @@ def load(name):
         own = {r["product_price_id"]: r for r in rows}
         assert {key: row["price"] for key, row in own.items()} == {
             "PROOF_FIRST": 10.5, "PROOF_NEXT": 11, "PROOF_TIER": 9.25, "PROOF_OWN": 8, "PROOF_BOUGHT": 4}
+        customer = own["PROOF_OWN"]
+        assert (customer["vendor_party_id"], customer["customer_party_id"]) == ("PROOF_ORG", "PROOF_CUSTOMER")
+        assert (customer["agreement_id"], customer["agreement_item_seq_id"]) == ("PROOF_AGR", "01")
         assert own["PROOF_FIRST"]["thru_date"] == own["PROOF_NEXT"]["from_date"]
         return values
     if store:
@@ -673,6 +679,7 @@ def load(name):
     assert saved["work_effort_asset_assign"][0]["asset_id"] == "PROOF_ASSET"
     assert saved["asset_party_assignment"][0]["role_type_id"] == "Custodian"
     assert saved["asset_meter"][0]["meter_value"] == 2
+    assert saved["asset_meter"][0]["product_meter_id"] == "PROOF_METER"
     for pool in ("asset_pool_party", "asset_pool_store"):
         entry = saved[pool][0]
         assert entry["asset_pool_id"] == "PROOF_POOL" and entry["from_date"] is None and entry["thru_date"] is None
@@ -918,7 +925,12 @@ def check_payments(values):
 
 def check_roles(rows):
     assert [r["amount_percentage"] for r in rows["gl_account_category_member"]] == [25]
-    assert [r["party_tax_id"] for r in rows["tax_authority_party"]] == ["SYNTHETIC"]
+    # plain in the Java database, ciphertext here (TaxAuthorityParty.partyTaxId is encrypted)
+    registration, = rows["tax_authority_party"]
+    tax_id = registration["party_tax_id"]
+    assert tax_id.startswith("v2:") and "SYNTHETIC" not in tax_id
+    # the ciphertext is random on each target, its length is not: the two targets are compared by that
+    registration["party_tax_id"] = f"sealed, {len(tax_id)} characters"
     assert [r["role_type_id"] for r in rows["requirement_party"]] == ["OrgInternal"]
     assert len(rows["request_party"]) == 4
     for table, role in [("request_party", "Assignee"), ("sales_opportunity_party", "SalesRepresentative")]:
@@ -944,6 +956,7 @@ def check_people(runtime):
         del row["last_updated_stamp"]
     header = saved["employment_pay_history"][0]
     detail = saved["employment_pay_detail"][0]
+    assert detail["adj_calc_service_id"] == "PROOF_ADJ"
     assert detail["employment_pay_history_id"] == header["employment_pay_history_id"]
     assert header["pay_amount"] == detail["amount"] == 22
     assert saved["empl_position_class_skill"][0]["from_date"] is None

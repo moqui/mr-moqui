@@ -20,11 +20,13 @@ use std::io::Read;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
+use super::demo::takes_type;
 use super::loader::{
-    call_data_file_service, complete_csv_pk, data_service_name, decode_base64, entity_defined, shape_of, skip_type,
-    store_value, Record,
+    call_data_file_service, complete_csv_pk, data_service_name, decode_base64, entity_defined, shape_of, store_value,
+    Record,
 };
 use super::pull::MAX_UNIT;
+use super::restore;
 use super::{DataFileService, LoadOptions};
 use crate::entity::facade::EntityFacade;
 
@@ -136,7 +138,7 @@ pub(super) fn load_csv_reader(
     if entity_name.is_empty() {
         return Err(Error::new(format!("csv {location} has no entity name")));
     }
-    if skip_type(file_type.as_deref(), &options.data_types) {
+    if !takes_type(location, file_type.as_deref(), options)? {
         return Ok(0);
     }
     let names: Vec<String> = if options.csv_field_names.is_empty() {
@@ -239,16 +241,24 @@ pub(super) fn load_csv_reader(
                 }
                 fields.insert(shape.name(name), Value::string(text));
             }
-            complete_csv_pk(facade, &shape.full_name, &mut fields)?;
-            let stored = store_value(
-                facade,
-                options,
-                Record {
-                    entity: shape.full_name.clone(),
-                    fields,
-                    children: Vec::new(),
-                },
-            )?;
+            let stored = complete_csv_pk(facade, &shape.full_name, &mut fields).and_then(|()| {
+                store_value(
+                    facade,
+                    options,
+                    Record {
+                        entity: shape.full_name.clone(),
+                        fields,
+                        children: Vec::new(),
+                    },
+                )
+            });
+            let stored = match stored {
+                Err(err) if restore::restoring() => {
+                    restore::not_a_record(&err);
+                    0
+                }
+                stored => stored?,
+            };
             total = total.saturating_add(stored);
         } else {
             let mut parameters = BTreeMap::new();

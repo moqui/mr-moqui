@@ -2,7 +2,7 @@
 spec({server:false})
 feature("markup normalizes to image bounds, paints a copy, and exports independently editable snapshot shapes", {
     expect(){
-        const p=browser.newPage()
+        const p=browser.newPage({ settleAfterAction: false })
         p.setContent(`<!doctype html><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><body><div id="app"></div>
             <script src="/libs/vue/vue.global.prod.js"></script><script src="/js/MoquiLib.js"></script>
             <script src="/js/WebrootInk.js"></script><script>
@@ -28,7 +28,7 @@ feature("markup normalizes to image bounds, paints a copy, and exports independe
 
 feature("a late join keeps the stroke's remaining lifetime and rejects an old presentation epoch", {
     expect() {
-        const page=browser.newPage()
+        const page=browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><body><script src="/js/MoquiLib.js"></script><script src="/js/WebrootCall.js"></script></body>`)
         page.evaluate(()=>{
             const call=moqui.call, state=call.state
@@ -47,7 +47,7 @@ feature("a late join keeps the stroke's remaining lifetime and rejects an old pr
 
 feature("embedded ink uses video frame coordinates after capture clipping, scrolling and resizing", {
     expect() {
-        const page=browser.newPage()
+        const page=browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><body style="margin:0">
             <div id="clip" style="position:absolute;top:15px;left:10px;width:540px;height:340px;overflow:auto">
                 <div id="target" style="position:relative;width:530px;height:460px"></div></div>

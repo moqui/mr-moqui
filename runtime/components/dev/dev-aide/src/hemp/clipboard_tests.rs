@@ -33,7 +33,7 @@ fn rows(text: &str) -> Vec<(String, String, String)> {
     story_rows(&outline_of(text).unwrap(), "x", &|token| token.to_string())
         .into_iter()
         .filter(|row| row.kind == "activity")
-        .map(|row| (row.id, row.actors, row.was))
+        .map(|row| (row.read.id, row.read.actors, row.read.was))
         .collect()
 }
 

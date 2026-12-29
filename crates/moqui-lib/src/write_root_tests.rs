@@ -19,9 +19,26 @@ use super::name_under;
 #[test]
 fn a_name_is_joined_under_its_root_and_a_path_that_leaves_it_is_refused() {
     let root = Path::new("/srv/moqui/export");
-    assert_eq!(name_under(root, "monthly").unwrap(), PathBuf::from("/srv/moqui/export/monthly"));
-    assert_eq!(name_under(root, " a/b.zip ").unwrap(), PathBuf::from("/srv/moqui/export/a/b.zip"));
-    for refused in ["", "  ", "/etc", "../x", "a/../../x", "./a", "a/./b", "a\\b", "a\0b", "a/.."] {
+    assert_eq!(
+        name_under(root, "monthly").unwrap(),
+        PathBuf::from("/srv/moqui/export/monthly")
+    );
+    assert_eq!(
+        name_under(root, " a/b.zip ").unwrap(),
+        PathBuf::from("/srv/moqui/export/a/b.zip")
+    );
+    for refused in [
+        "",
+        "  ",
+        "/etc",
+        "../x",
+        "a/../../x",
+        "./a",
+        "a/./b",
+        "a\\b",
+        "a\0b",
+        "a/..",
+    ] {
         assert!(name_under(root, refused).is_err(), "{refused:?} is refused");
     }
 }

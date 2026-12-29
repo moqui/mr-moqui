@@ -33,12 +33,11 @@ mail-parser = { workspace = true, optional = true }
 webpki-roots = { workspace = true, optional = true }
 # Mail authentication (src/auth.rs, src/dns.rs, src/mx.rs): SPF, DKIM, DMARC and ARC, DKIM signing, the resolver for MX
 # delivery; Tokio runs the resolver, on a runtime of the crate's own (the crate stays blocking). aws-lc-rs makes the
-# DKIM key. reqwest (blocking) fetches MTA-STS policies.
+# DKIM key.
 mail-auth = { workspace = true, optional = true }
 hickory-resolver = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-util"] }
 aws-lc-rs = { workspace = true, optional = true }
-reqwest = { workspace = true, optional = true }
 
 # The host's smtp feature links the crate without imap (default-features off in the workspace entry); its imap and
 # inbound-smtp features turn imap on.
@@ -56,7 +55,6 @@ imap = [
     "dep:hickory-resolver",
     "dep:tokio",
     "dep:aws-lc-rs",
-    "dep:reqwest",
     "moqui-core/http",
     "moqui-lib/http",
 ]

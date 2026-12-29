@@ -19,7 +19,7 @@ pub(crate) const INCIDENT: &str = "moqui.monitor.MonitorIncident";
 const EVIDENCE: &str = "moqui.monitor.MonitorIncidentEvidence";
 const CAUSE: &str = "moqui.monitor.MonitorIncidentCause";
 /// The statuses of an incident not yet resolved.
-pub const OPEN: [&str; 4] = ["Open", "Mitigating", "Monitoring", "Reopened"];
+pub const OPEN: [&str; 4] = ["MicOpen", "MicMitigating", "MicMonitoring", "MicReopened"];
 
 pub fn register(registry: &mut moqui_core::native::NativeRegistry) -> Result<(), moqui_core::context::Error> {
     for (name, function) in [
@@ -34,8 +34,21 @@ pub fn register(registry: &mut moqui_core::native::NativeRegistry) -> Result<(),
     Ok(())
 }
 
-/// The open incident of a service, if there is one.
+/// The source of an incident opened from a client regression (docs/tools/Monitoring.md, Regressions and incidents).
+pub const CLIENT: &str = "client";
+
+/// The open incident of a service, if there is one: its server incident, apart from the client one.
 pub(crate) fn open_incident(entity: &EntityFacade, service: &str) -> Result<Option<EntityValue>, Error> {
+    open_incident_of(entity, service, false)
+}
+
+/// The open incident of a service, the client one (source `client`) or the other: a page's or an app's regressions
+/// keep an incident of their own, so they neither hold a server incident open nor join it.
+pub(crate) fn open_incident_of(
+    entity: &EntityFacade,
+    service: &str,
+    client: bool,
+) -> Result<Option<EntityValue>, Error> {
     let rows = entity
         .find(INCIDENT)?
         .eq("serviceName", Value::string(service))
@@ -45,7 +58,7 @@ pub(crate) fn open_incident(entity: &EntityFacade, service: &str) -> Result<Opti
     Ok(rows
         .values()
         .iter()
-        .find(|row| OPEN.contains(&field(row, "statusId").as_str()))
+        .find(|row| OPEN.contains(&field(row, "statusId").as_str()) && (field(row, "source") == CLIENT) == client)
         .cloned())
 }
 
@@ -81,16 +94,30 @@ fn percent(value: f64) -> String {
 
 /// How a verdict reads on a timeline.
 fn describe(service: &str, version: &str, baseline: &str, verdict: &compare::Verdict) -> String {
+    use compare::Metric;
     let (from, to) = match verdict.metric {
-        compare::Metric::LatencyP95 => (
+        Metric::LatencyP95 => (
             format!("{:.3} s", verdict.baseline_value),
             format!("{:.3} s", verdict.candidate_value),
+        ),
+        Metric::CostP50 => (
+            format!("{:.0} ms", verdict.baseline_value),
+            format!("{:.0} ms", verdict.candidate_value),
+        ),
+        Metric::CrashRate | Metric::FrustrationRate => (
+            format!("{:.3} per sender-day", verdict.baseline_value),
+            format!("{:.3} per sender-day", verdict.candidate_value),
         ),
         _ => (percent(verdict.baseline_value), percent(verdict.candidate_value)),
     };
     format!(
-        "{} of {service} {version} rose from {from} to {to} ({:.1}x, confidence {:.1}%) against {baseline}{}",
+        "{} of {service} {version} {} from {from} to {to} ({:.1}x, confidence {:.1}%) against {baseline}{}",
         verdict.metric.as_str(),
+        if verdict.metric == Metric::Completion {
+            "fell"
+        } else {
+            "rose"
+        },
         verdict.magnitude,
         verdict.confidence * 100.0,
         match &verdict.quality {
@@ -116,9 +143,14 @@ pub(crate) fn open_for_regression(
     let service = &scope.service;
     let regression_id = field(regression, "monitorRegressionId");
     let baseline = field(regression, "baselineVersion");
-    let summary = describe(service, &scope.candidate_version, &baseline, verdict);
+    let subject = field(regression, "subject");
+    let mut summary = describe(service, &scope.candidate_version, &baseline, verdict);
+    if !subject.is_empty() {
+        summary = format!("{subject}: {summary}");
+    }
     let severity = verdict.severity.map_or("major", compare::Severity::as_str);
-    let (mut incident, opened) = match open_incident(entity, service)? {
+    let client = verdict.metric.is_client();
+    let (mut incident, opened) = match open_incident_of(entity, service, client)? {
         Some(incident) => (incident, false),
         None => {
             let resource = moqui_core::telemetry::for_factory(ec.factory()).resource();
@@ -127,14 +159,19 @@ pub(crate) fn open_for_regression(
             incident.set(
                 "title",
                 Value::String(format!(
-                    "{service} {}: {} regressed",
+                    "{service} {}: {} regressed{}",
                     scope.candidate_version,
-                    verdict.metric.as_str()
+                    verdict.metric.as_str(),
+                    if subject.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" for {subject}")
+                    }
                 )),
             );
             incident.set("severity", Value::string(severity));
-            incident.set("statusId", Value::string("Open"));
-            incident.set("source", Value::string("regression"));
+            incident.set("statusId", Value::string("MicOpen"));
+            incident.set("source", Value::string(if client { CLIENT } else { "regression" }));
             incident.set("serviceName", Value::string(service));
             incident.set("version", Value::string(&scope.candidate_version));
             if scope.locality == compare::Locality::Instance {
@@ -164,8 +201,8 @@ pub(crate) fn open_for_regression(
         if severity == "critical" && field(&incident, "severity") != "critical" {
             incident.set("severity", Value::string("critical"));
         }
-        if field(&incident, "statusId") == "Monitoring" {
-            incident.set("statusId", Value::string("Reopened"));
+        if field(&incident, "statusId") == "MicMonitoring" {
+            incident.set("statusId", Value::string("MicReopened"));
             incident.set("recoveredDate", Value::Null);
             add_evidence(
                 entity,
@@ -211,7 +248,7 @@ pub(crate) fn open_for_regression(
             add_evidence(entity, &incident_id, at, kind, &cause.reference, &cause.title, None)?;
         }
     }
-    for (trace, at, text) in failing_traces(search, scope)? {
+    for (trace, at, text) in failing_traces(search, scope, client)? {
         if !has_evidence(entity, &incident_id, "trace", &trace)? {
             add_evidence(entity, &incident_id, at, "trace", &trace, &text, None)?;
         }
@@ -238,15 +275,31 @@ fn has_evidence(entity: &EntityFacade, incident: &str, kind: &str, reference: &s
         .is_some())
 }
 
-/// A few failing requests of the version since the onset: (trace id, start, name and error).
-fn failing_traces(search: &SearchFacade, scope: &causes::Scope) -> Result<Vec<(String, i64, String)>, Error> {
-    let mut request = SearchRequest::new(Query::all(vec![
+/// A few failing requests of the version since the onset, or a client's attempts that did not end ok: (trace id,
+/// start, name and error).
+fn failing_traces(
+    search: &SearchFacade,
+    scope: &causes::Scope,
+    client: bool,
+) -> Result<Vec<(String, i64, String)>, Error> {
+    let failing = if client {
+        vec![
+            Query::eq("name", Value::string(moqui_core::telemetry::client::ATTEMPT)),
+            Query::exclude(Query::eq("moqui.attempt.outcome", Value::string("ok"))),
+        ]
+    } else {
+        vec![
+            Query::eq("status_code", Value::string("ERROR")),
+            Query::eq("kind", Value::string("SERVER")),
+        ]
+    };
+    let mut all = vec![
         Query::eq("service.name", Value::string(&scope.service)),
         Query::eq("service.version", Value::string(&scope.candidate_version)),
-        Query::eq("status_code", Value::string("ERROR")),
-        Query::eq("kind", Value::string("SERVER")),
         Query::range("start", Some(Value::I64(scope.onset)), None),
-    ]));
+    ];
+    all.extend(failing);
+    let mut request = SearchRequest::new(Query::all(all));
     request.sort = vec![SortField {
         field: "start".into(),
         descending: true,
@@ -265,7 +318,19 @@ fn failing_traces(search: &SearchFacade, scope: &causes::Scope) -> Result<Vec<(S
             };
             let trace = text("trace_id");
             (!trace.is_empty()).then(|| {
-                let error = text("exception.type");
+                let error = if client {
+                    [
+                        text("moqui.attempt.task"),
+                        text("moqui.attempt.outcome"),
+                        text("moqui.attempt.reason"),
+                    ]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                } else {
+                    text("exception.type")
+                };
                 (
                     trace,
                     millis(hit.body.get("start")).unwrap_or(scope.onset),
@@ -292,7 +357,7 @@ fn save_causes(entity: &EntityFacade, incident: &str, ranked: &[causes::Ranked])
         .list()?;
     let mut decided = Vec::new();
     for row in existing.values() {
-        if field(row, "statusId") == "hypothesis" {
+        if field(row, "statusId") == "MccHypothesis" {
             row.delete(entity)?;
         } else {
             decided.push((field(row, "kind"), field(row, "refId")));
@@ -320,7 +385,7 @@ fn save_causes(entity: &EntityFacade, incident: &str, ranked: &[causes::Ranked])
             "contradictingJson",
             Value::String(json!(cause.contradicting).to_string()),
         );
-        row.set("statusId", Value::string("hypothesis"));
+        row.set("statusId", Value::string("MccHypothesis"));
         row.create(entity)?;
     }
     Ok(())
@@ -372,8 +437,8 @@ pub(crate) fn open_from_alert(ec: &ExecutionContext, rule: &str, title: &str, se
                 .to_string();
             let incident_id = match open_incident(&entity, &service)? {
                 Some(mut incident) => {
-                    if field(&incident, "statusId") == "Monitoring" {
-                        incident.set("statusId", Value::string("Reopened"));
+                    if field(&incident, "statusId") == "MicMonitoring" {
+                        incident.set("statusId", Value::string("MicReopened"));
                     }
                     incident.set("lastUpdated", stamp(now));
                     incident.update(&entity)?;
@@ -384,7 +449,7 @@ pub(crate) fn open_from_alert(ec: &ExecutionContext, rule: &str, title: &str, se
                     incident.set_sequenced_id_primary(&entity)?;
                     incident.set("title", Value::String(format!("{title} is firing")));
                     incident.set("severity", Value::string(severity_of(labels)));
-                    incident.set("statusId", Value::string("Open"));
+                    incident.set("statusId", Value::string("MicOpen"));
                     incident.set("source", Value::string("alert"));
                     incident.set("serviceName", Value::string(&service));
                     incident.set("onsetDate", stamp(now));
@@ -420,11 +485,12 @@ pub(crate) fn settle(
     ec: &ExecutionContext,
     entity: &EntityFacade,
     service: &str,
+    client: bool,
     now: i64,
     resolve_after: i64,
 ) -> Result<(), Error> {
     let _authz = ec.disable_authz();
-    let Some(mut incident) = open_incident(entity, service)? else {
+    let Some(mut incident) = open_incident_of(entity, service, client)? else {
         return Ok(());
     };
     let id = field(&incident, "monitorIncidentId");
@@ -432,18 +498,23 @@ pub(crate) fn settle(
         .find(regression::REGRESSION)?
         .eq("monitorIncidentId", Value::string(&id))
         .list()?;
-    let open = regressions.values().iter().any(|row| field(row, "statusId") == "Open");
+    let open = regressions
+        .values()
+        .iter()
+        .any(|row| field(row, "statusId") == "MrgOpen");
     let status = field(&incident, "statusId");
     // An alert's or an operator's incident has no regression to go by: only a recovery's verification moves it to
     // Monitoring, and from there it resolves after the same wait.
-    if field(&incident, "source") != "regression" && status != "Monitoring" {
+    if !matches!(field(&incident, "source").as_str(), "regression" | CLIENT) && status != "MicMonitoring" {
         return Ok(());
     }
     let next = match (status.as_str(), open) {
-        ("Open" | "Mitigating" | "Reopened", false) => Some("Monitoring"),
-        ("Monitoring", true) => Some("Reopened"),
-        ("Monitoring", false) if millis(incident.get("recoveredDate")).is_some_and(|at| now - at >= resolve_after) => {
-            Some("Resolved")
+        ("MicOpen" | "MicMitigating" | "MicReopened", false) => Some("MicMonitoring"),
+        ("MicMonitoring", true) => Some("MicReopened"),
+        ("MicMonitoring", false)
+            if millis(incident.get("recoveredDate")).is_some_and(|at| now - at >= resolve_after) =>
+        {
+            Some("MicResolved")
         }
         _ => None,
     };
@@ -452,15 +523,15 @@ pub(crate) fn settle(
     };
     incident.set("statusId", Value::string(next));
     match next {
-        "Monitoring" => incident.set("recoveredDate", stamp(now)),
-        "Resolved" => incident.set("resolvedDate", stamp(now)),
+        "MicMonitoring" => incident.set("recoveredDate", stamp(now)),
+        "MicResolved" => incident.set("resolvedDate", stamp(now)),
         _ => incident.set("recoveredDate", Value::Null),
     }
     incident.set("lastUpdated", stamp(now));
     incident.update(entity)?;
     let text = match next {
-        "Monitoring" => "Every regression has resolved: watching before resolving",
-        "Resolved" => "No regression came back: resolved",
+        "MicMonitoring" => "Every regression has resolved: watching before resolving",
+        "MicResolved" => "No regression came back: resolved",
         _ => "A regression is back: reopened",
     };
     add_evidence(entity, &id, now, "verification", "", text, None)?;
@@ -564,7 +635,7 @@ fn create_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
     incident.set_sequenced_id_primary(&entity)?;
     incident.set("title", Value::string(title));
     incident.set("severity", Value::string(severity));
-    incident.set("statusId", Value::string("Open"));
+    incident.set("statusId", Value::string("MicOpen"));
     incident.set("source", Value::string("user"));
     for name in ["serviceName", "instanceId", "version"] {
         if let Some(value) = options[name].as_str().filter(|value| !value.is_empty()) {
@@ -603,16 +674,19 @@ fn update_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
         .ok_or_else(|| fail(format!("no incident {id}")))?;
     let mut notes = Vec::new();
     if let Some(status) = options["statusId"].as_str().filter(|value| !value.is_empty()) {
-        if !OPEN.contains(&status) && status != "Resolved" {
-            return Err(fail("status is Open, Mitigating, Monitoring, Reopened or Resolved"));
+        if !OPEN.contains(&status) && status != "MicResolved" {
+            return Err(fail(
+                "statusId is MicOpen, MicMitigating, MicMonitoring, MicReopened or MicResolved",
+            ));
         }
         incident.set("statusId", Value::string(status));
+        let word = status.trim_start_matches("Mic");
         match status {
-            "Resolved" => incident.set("resolvedDate", stamp(now)),
-            "Monitoring" => incident.set("recoveredDate", stamp(now)),
+            "MicResolved" => incident.set("resolvedDate", stamp(now)),
+            "MicMonitoring" => incident.set("recoveredDate", stamp(now)),
             _ => {}
         }
-        notes.push(format!("Status set to {status} by {user}"));
+        notes.push(format!("Status set to {word} by {user}"));
     }
     if let Some(severity) = options["severity"].as_str().filter(|value| !value.is_empty()) {
         if !matches!(severity, "minor" | "major" | "critical") {
@@ -626,7 +700,10 @@ fn update_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
             incident.set(name, Value::string(moqui_core::telemetry::redact_text(value)));
         }
     }
-    for (parameter, status) in [("confirmCauseSeqId", "confirmed"), ("rejectCauseSeqId", "rejected")] {
+    for (parameter, status) in [
+        ("confirmCauseSeqId", "MccConfirmed"),
+        ("rejectCauseSeqId", "MccRejected"),
+    ] {
         let Some(seq) = options[parameter].as_str().filter(|value| !value.is_empty()) else {
             continue;
         };
@@ -638,11 +715,12 @@ fn update_incident(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) -
             .ok_or_else(|| fail(format!("no cause {seq} of incident {id}")))?;
         cause.set("statusId", Value::string(status));
         cause.update(&entity)?;
-        if status == "confirmed" {
+        if status == "MccConfirmed" {
             incident.set("causeStatus", Value::string("confirmed"));
             incident.set("causeConfirmedDate", stamp(now));
         }
-        notes.push(format!("Cause {} {status} by {user}", field(&cause, "title")));
+        let word = status.trim_start_matches("Mcc").to_lowercase();
+        notes.push(format!("Cause {} {word} by {user}", field(&cause, "title")));
     }
     incident.set("lastUpdated", stamp(now));
     incident.update(&entity)?;

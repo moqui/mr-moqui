@@ -831,7 +831,947 @@
       }
     },
     {
+      "id": "z-image-turbo-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q4_K_M)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 8 GB: 1024 by 1024 in about 7 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 7.2 GB for 1536 by 1536, 9.3 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q4_K_M.gguf",
+          "sha256": "4ab6bceb1f0b82c9e725f123848018eac662a6fc1d467c019e13e701afb7b55c",
+          "size": 3850130496
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "z-image-turbo-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "Z-Image-Turbo (Q8_0)",
+      "description": "Images from a prompt, in English or Chinese, also with words written in them, for a GPU of 16 GB: the weights at 8 bits, closest to the original. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/z_image.js",
+      "settings": {
+        "transformer_file": "z-image-turbo-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "gpu_working_mb": 3584
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 0.2 seconds more an image, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 11.5 GB for 1536 by 1536, 12.6 GB for 2048 by 2048."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/Z-Image-Turbo-GGUF",
+      "revision": "b40f712c569ecfff42f2307dcc43399ae1d71318",
+      "files": [
+        {
+          "path": "z-image-turbo-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/Z-Image-Turbo-GGUF/resolve/b40f712c569ecfff42f2307dcc43399ae1d71318/z-image-turbo-Q8_0.gguf",
+          "sha256": "f163d60b0eb427469510b8226243d196574a18139a2e40c017409cfbda95ecfe",
+          "size": 7224707136
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "f5b59a26851551b67ae1fe58d32e76486e1e812def4696a4bea97f16604d40a3",
+          "size": 167666902,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo/resolve/f332072aa78be7aecdf3ee76d5c247082da564a6/vae/config.json",
+          "sha256": "e80af1e64a71883a9d10c3159d2e493e5934508da57852f6a180ae6ae63b14bd",
+          "size": 805
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Z-Image-Turbo by Tongyi-MAI, Alibaba (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 4096
+    },
+    {
+      "id": "flux2-klein-4b-q4_k_m",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q4_K_M)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 8 GB: 1024 by 1024 in about 5 seconds on an RTX 5070 Ti, and a change to one in about 8. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q4_K_M.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "cpu",
+        "vae_tile": 512,
+        "max_side": 1536,
+        "max_images": 2,
+        "gpu_working_mb": 4096
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 5.0 GB for 1024 by 1024, 5.6 GB for 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 9.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q4_K_M.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q4_K_M.gguf",
+          "sha256": "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15",
+          "size": 2604311104
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
+      "id": "flux2-klein-4b-q8_0",
+      "mode": "image",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FLUX.2 klein 4B (Q8_0)",
+      "description": "Images from a prompt in English, and changes to images it is given, faster than Z-Image but less exact with written words and counts, for a GPU of 16 GB: 1024 by 1024 in about 3 seconds on an RTX 5070 Ti, and a change to one in about 6. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/flux2_klein.js",
+      "settings": {
+        "transformer_file": "flux-2-klein-4b-Q8_0.gguf",
+        "encoder_file": "Qwen3-4B-Q4_K_M.gguf",
+        "encoder_device": "gpu",
+        "vae_tile": 1024,
+        "max_side": 1536,
+        "max_images": 4,
+        "gpu_working_mb": 6144
+      },
+      "settings_offered": [
+        {
+          "name": "encoder_device",
+          "title": "Text encoder",
+          "type": "choice",
+          "choices": [
+            "cpu",
+            "gpu"
+          ],
+          "description": "Where the prompt is read. cpu: 1.5 to 8 seconds more an image, by the CPU, and 2.5 GB less of the GPU."
+        },
+        {
+          "name": "max_side",
+          "title": "Largest side",
+          "type": "integer",
+          "min": 1024,
+          "max": 2048,
+          "description": "In pixels. A larger image needs more of the GPU's memory: 10.7 GB for up to 1536 by 1536."
+        },
+        {
+          "name": "max_images",
+          "title": "Most images to change",
+          "type": "integer",
+          "min": 1,
+          "max": 4,
+          "description": "How many images one call may give it. Each more is about 3 seconds and up to 1 GB of the GPU's memory: 13.1 GB for four with an image of 1536 by 1536."
+        },
+        {
+          "name": "vae_tile",
+          "title": "Decoder's tile",
+          "type": "integer",
+          "min": 0,
+          "max": 2048,
+          "description": "In pixels: a larger image is decoded in parts of this size, in less memory and a little slower. 0: always whole."
+        },
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "unsloth/FLUX.2-klein-4B-GGUF",
+      "revision": "a09d5bb51ac4000ccd9643d10e9db3ed14200508",
+      "files": [
+        {
+          "path": "flux-2-klein-4b-Q8_0.gguf",
+          "url": "https://huggingface.co/unsloth/FLUX.2-klein-4B-GGUF/resolve/a09d5bb51ac4000ccd9643d10e9db3ed14200508/flux-2-klein-4b-Q8_0.gguf",
+          "sha256": "24a812e8f9b640e21c784164ea48571d8017ca22873696f4badeeabb006d509c",
+          "size": 4300644928
+        },
+        {
+          "path": "Qwen3-4B-Q4_K_M.gguf",
+          "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf",
+          "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+          "size": 2497280256,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "vae/diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+          "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+          "size": 168120878,
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        },
+        {
+          "path": "vae/config.json",
+          "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/config.json",
+          "sha256": "0d6dfb69ae95a5e2ac9836284bbb63d8b38ce67b25ba2dff380752b2a10ab948",
+          "size": 821
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "FLUX.2 klein 4B by Black Forest Labs (Apache-2.0), as Unsloth's GGUF, with Qwen3-4B by the Qwen team, Alibaba Cloud (Apache-2.0) as its text encoder",
+      "languages": [
+        "en"
+      ],
+      "working_memory_mb": 6144
+    },
+    {
+      "id": "fastwan2.2-5b-q6_k",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q6_K)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 832 by 480, for a GPU of 8 GB: 3.4 seconds in about 9 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q6_k.gguf",
+        "encoder_device": "cpu",
+        "width": 832,
+        "height": 480,
+        "max_pixels": 399360,
+        "max_frames": 121,
+        "gpu_working_mb": 3328
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q6_k.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q6_k.gguf",
+          "sha256": "416a87e30f2328dbefd7666ac90b395ead74f443748ff31c83483ac4ac6121cc",
+          "size": 4210247200
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 3328
+    },
+    {
+      "id": "fastwan2.2-5b-q8_0",
+      "mode": "video",
+      "devices": [
+        "gpu"
+      ],
+      "name": "FastWan2.2 5B (Q8_0)",
+      "description": "Short silent videos from a prompt, up to 5 seconds of 1280 by 704, for a GPU of 16 GB: 5 seconds in about 30 seconds on an RTX 5070 Ti. Nothing filters what it is asked for.",
+      "script": "component://framework/ml/wan_video.js",
+      "settings": {
+        "transformer_file": "FastWan2.2-TI2V-5B-q8_0.gguf",
+        "encoder_device": "cpu",
+        "width": 1280,
+        "height": 704,
+        "max_pixels": 901120,
+        "max_frames": 121,
+        "gpu_working_mb": 6656
+      },
+      "settings_offered": [
+        {
+          "name": "make_room",
+          "title": "When another model needs its memory",
+          "type": "choice",
+          "choices": [
+            "unload",
+            "stay"
+          ],
+          "unset": "unload",
+          "description": "unload: it is unloaded when it is idle. stay: it is kept until its own idle time."
+        }
+      ],
+      "repository": "Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF",
+      "revision": "3e8fe5537b1200654868aa24ea8d0f4012fb3a1e",
+      "files": [
+        {
+          "path": "FastWan2.2-TI2V-5B-q8_0.gguf",
+          "url": "https://huggingface.co/Green-Sky/FastWan2.2-TI2V-5B-FullAttn-GGUF/resolve/3e8fe5537b1200654868aa24ea8d0f4012fb3a1e/FastWan2.2-TI2V-5B-q8_0.gguf",
+          "sha256": "b62f50ff87c4dfa2910c6883d45015e05b709366581698b302e259e7f25c9208",
+          "size": 5412844128
+        },
+        {
+          "path": "umt5-xxl-encoder-Q4_K_M.gguf",
+          "url": "https://huggingface.co/city96/umt5-xxl-encoder-gguf/resolve/b535255bee98c2b0a59ea7c0ae2dcd0c6657b3b7/umt5-xxl-encoder-Q4_K_M.gguf",
+          "sha256": "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40",
+          "size": 3655145312,
+          "device_setting": "encoder_device"
+        },
+        {
+          "path": "tokenizer/tokenizer.json",
+          "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/resolve/3e187042a324f6f5fb68fd22110a78725253de8f/tokenizer/tokenizer.json",
+          "sha256": "20a46ac256746594ed7e1e3ef733b83fbc5a6f0922aa7480eda961743de080ef",
+          "size": 16837459
+        },
+        {
+          "path": "diffusion_pytorch_model.safetensors",
+          "url": "https://huggingface.co/YiYiXu/taew2_2-diffusers/resolve/2b4de064728e915926a856b26a668147525d0ffb/diffusion_pytorch_model.safetensors",
+          "sha256": "a2104c680fc345cf4c7f486144b55e36663d93158654278fc86c318f7e84f356",
+          "size": 45686592,
+          "only": "decoder.",
+          "quantize": false,
+          "dtype_on": {
+            "cuda": "f16",
+            "metal": "f16",
+            "vulkan": "f16",
+            "vulkan-integrated": "f16"
+          }
+        }
+      ],
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0, MIT"
+      },
+      "attribution": "FastWan2.2-TI2V-5B by FastVideo, Hao AI Lab (Apache-2.0), from Wan2.2 by the Wan team, Alibaba (Apache-2.0), as Green-Sky's GGUF, with its UMT5-XXL text encoder by Google (Apache-2.0) as city96's GGUF, and the TAEW2.2 decoder by Ollin Boer Bohan (MIT)",
+      "languages": [
+        "en",
+        "zh"
+      ],
+      "working_memory_mb": 6656
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-int4",
+      "comparison_group": "muse-glimmer-1.5-30b",
+      "mode": "chat",
+      "name": "Muse Glimmer 1.5 30B (INT4 Q4_K)",
+      "description": "Meta's dense 30B model with DFlash-2, ATEM tools, reasoning and optional images. The built-in engine can split the weights across two CUDA or Vulkan GPUs. Global attention uses one layer in four. The others keep a 2048-token window.",
+      "script": "component://framework/ml/glimmer.js",
+      "settings": {
+        "places_itself": true,
+        "max_tokens": 131072,
+        "contexts": 1,
+        "kv_cache": "auto",
+        "second_device": "auto",
+        "layer_split": "primary",
+        "drafts": 15,
+        "top_k": 64,
+        "batches": true
+      },
+      "repository": "meta-models/Muse-Glimmer-1.5-30B-GGUF",
+      "revision": "916bf4e6737f6e99751310a7d4c569f21da516aa",
+      "files": [
+        {
+          "path": "Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "ded20b3bb3e98b9872a53e6e4c59b4b2e4c77d793c9559ac5c534d415addeb91",
+          "size": 15686273440
+        },
+        {
+          "path": "dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/dflash-Muse-Glimmer-1.5-30B-INT4-Q4_K.gguf",
+          "sha256": "f60ab6dee1087d830cea161e8b9aa0190fe4e1dd857a78caa892aa2664f461d2",
+          "size": 1883980192
+        }
+      ],
+      "vision": {
+        "path": "mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+        "url": "https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF/resolve/916bf4e6737f6e99751310a7d4c569f21da516aa/mmproj-Muse-Glimmer-1.5-30B-INT4.gguf",
+        "sha256": "7b7ccaf0d05732d42c6c41add16616086cffdf426c7c55b9460db82429da2827",
+        "size": 1664293760
+      },
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Muse Glimmer 1.5 30B by Meta Superintelligence Labs (Apache-2.0), in Meta's GGUF format",
+      "notice": "Meta intends Muse Glimmer for adults (18+). Its policy prohibits harmful, deceptive, illegal and rights-infringing uses and calls for disclosure of known risks to end users. Before downloading, read the full Muse Glimmer Usage Policy at https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md",
+      "languages": [
+        "en"
+      ],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["cuda"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "contexts", "title": "Concurrent contexts", "type": "integer", "min": 1, "max": 16, "description": "Each conversation has independent global and window caches."},
+        {"name": "kv_cache", "title": "Global cache precision", "type": "choice", "choices": ["auto", "f16", "fp8", "int4"], "description": "Auto uses FP16 on GPUs and FP32 on the CPU. FP8 uses one byte per global key or value on GPUs. Experimental INT4 compresses completed global key and value blocks and may change output."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto places whole decoder layers on another GPU of the same backend if needed."},
+        {"name": "layer_split", "title": "Layer distribution", "type": "choice", "choices": ["primary", "balanced"], "description": "Primary keeps as many layers as fit on the first GPU. Select the faster GPU first. Balanced spreads memory use across both GPUs."},
+        {"name": "drafts", "title": "DFlash-2 proposals per step", "type": "integer", "min": 0, "max": 15, "description": "Zero skips loading the drafter. The target verifies every proposal."},
+        {"name": "vision", "title": "Images", "type": "boolean", "unset": "when the vision file is present", "description": "Load the image tower when its optional file is installed."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for saved conversations. Zero disables reuse."},
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 4096, "description": "Maximum prompt tokens per step. Defaults to 512."},
+        {"name": "reserve_mb", "title": "GPU reserve (MiB)", "type": "integer", "min": 0, "max": 65536, "description": "Space on each GPU left for the driver and other applications. Defaults to 512 MiB."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "medium", "high", "xhigh"], "description": "Default low. The model always supports reasoning."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "medium"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "id": "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs",
+      "comparison_group": "muse-glimmer-1.5-30b",
+      "mode": "chat",
+      "name": "Muse Glimmer 1.5 30B (GSQ-RCO IQ3_XXS)",
+      "description": "ISTA-DASLab's compact GGUF of Meta's dense 30B model with ATEM tools and reasoning. The IQ3_XXS target and Q4_K DFlash-2 drafter take 13.3 GiB on disk. The optional BF16 image projector adds 3.6 GiB. The helper can split the model across two CUDA or Vulkan GPUs.",
+      "script": "component://framework/ml/glimmer.js",
+      "settings": {
+        "places_itself": true,
+        "max_tokens": 131072,
+        "contexts": 1,
+        "kv_cache": "auto",
+        "second_device": "auto",
+        "layer_split": "primary",
+        "drafts": 15,
+        "top_k": 64,
+        "batches": true
+      },
+      "repository": "ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF",
+      "revision": "50d3ef7c9a9df569ab7ada95cb9bd816bb9279e1",
+      "files": [
+        {
+          "path": "Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf",
+          "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/50d3ef7c9a9df569ab7ada95cb9bd816bb9279e1/Muse-Glimmer-1.5-30B-GSQ-RCO-IQ3_XXS.gguf",
+          "sha256": "744d7b43e7b256047920671588dc3e6ad6fb23b99f5cc68e512cfc856c620762",
+          "size": 12627774976
+        },
+        {
+          "path": "dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf",
+          "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/50d3ef7c9a9df569ab7ada95cb9bd816bb9279e1/dflash-Muse-Glimmer-1.5-30B-Q4_K.gguf",
+          "sha256": "c3e5501f312c505bd77debe4094e45a192aa7b06ec0d7e3a7a3ce0492b15d076",
+          "size": 1645665280
+        }
+      ],
+      "vision": {
+        "path": "mmproj-Muse-Glimmer-1.5-30B-BF16.gguf",
+        "url": "https://huggingface.co/ISTA-DASLab/Muse-Glimmer-1.5-30B-GSQ-RCO-GGUF/resolve/50d3ef7c9a9df569ab7ada95cb9bd816bb9279e1/mmproj-Muse-Glimmer-1.5-30B-BF16.gguf",
+        "sha256": "e2d4f01783e217eae84af452d05ffbaf069dedd753752cdf75d47b3f607867a1",
+        "size": 3852786720
+      },
+      "licence": {
+        "code": "Apache-2.0",
+        "weights": "Apache-2.0"
+      },
+      "attribution": "Muse Glimmer 1.5 30B by Meta Superintelligence Labs (Apache-2.0), quantized by ISTA-DASLab (GSQ-RCO IQ3_XXS, Apache-2.0)",
+      "notice": "Meta intends Muse Glimmer for adults (18+). Its policy prohibits harmful, deceptive, illegal and rights-infringing uses and calls for disclosure of known risks to end users. Before downloading, read the full Muse Glimmer Usage Policy at https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md",
+      "languages": [
+        "en"
+      ],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["cuda", "vulkan"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "contexts", "title": "Concurrent contexts", "type": "integer", "min": 1, "max": 16, "description": "Each conversation has independent global and window caches."},
+        {"name": "kv_cache", "title": "Global cache precision", "type": "choice", "choices": ["auto", "f16", "fp8", "int4"], "description": "Auto uses FP16 on GPUs and FP32 on the CPU. FP8 uses one byte per global key or value on GPUs. Experimental INT4 compresses completed global key and value blocks and may change output."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto places whole decoder layers on another GPU of the same backend if needed."},
+        {"name": "layer_split", "title": "Layer distribution", "type": "choice", "choices": ["primary", "balanced"], "description": "Primary keeps as many layers as fit on the first GPU. Select the faster GPU first. Balanced spreads memory use across both GPUs."},
+        {"name": "drafts", "title": "DFlash-2 proposals per step", "type": "integer", "min": 0, "max": 15, "description": "Zero skips loading the drafter. The target verifies every proposal."},
+        {"name": "vision", "title": "Images", "type": "boolean", "unset": "when the vision file is present", "description": "Load the image tower when its optional file is installed."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for saved conversations. Zero disables reuse."},
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 4096, "description": "Maximum prompt tokens per step. Defaults to 512."},
+        {"name": "reserve_mb", "title": "GPU reserve (MiB)", "type": "integer", "min": 0, "max": 65536, "description": "Space on each GPU left for the driver and other applications. Defaults to 512 MiB."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "medium", "high", "xhigh"], "description": "Default low. The model always supports reasoning."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "medium"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "xhigh"
+          }
+        }
+      }
+    },
+    {
+      "id": "nemochonk-nano-95b-a7b-preview-mxfp4_moe",
+      "comparison_group": "nemochonk-nano-95b-a7b-preview",
+      "mode": "chat",
+      "name": "NemoChonk Nano 95B-A7B Preview (MXFP4_MOE, preview)",
+      "description": "Support for this model is a preview: it was measured on Vulkan only, and sees no images. Mistral 5 Nano Preview, a 95B mixture-of-experts model with 6.7B active parameters per token. Text chat, reasoning and tools. Both GGUF shards are required (51.4 GiB). One active context. Vulkan can run experts on the primary GPU and an optional second GPU. Other backends run experts on the CPU.",
+      "script": "component://framework/ml/nemochonk.js",
+      "settings": {
+        "places_itself": true,
+        "max_tokens": 65536,
+        "contexts": 1,
+        "prefill_chunk": 512,
+        "mtp_drafts": 0,
+        "parked_mb": 2048,
+        "second_device": "none",
+        "reasoning_effort": "high",
+        "temperature": 1.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "min_p": 0.005
+      },
+      "repository": "lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF",
+      "revision": "57dea295ebb07c8b4c0c60aaf1503f641a84a5f1",
+      "files": [
+        {
+          "path": "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00001-of-00002.gguf",
+          "url": "https://huggingface.co/lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/57dea295ebb07c8b4c0c60aaf1503f641a84a5f1/NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00001-of-00002.gguf",
+          "sha256": "564e768f1240b52ad3583981a81d21eb7f2cfb89baeb01457e471941b622436b",
+          "size": 39453921216
+        },
+        {
+          "path": "NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00002-of-00002.gguf",
+          "url": "https://huggingface.co/lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF/resolve/57dea295ebb07c8b4c0c60aaf1503f641a84a5f1/NemoChonk-Nano-95B-A7B-Preview-MXFP4_MOE-00002-of-00002.gguf",
+          "sha256": "a2079b76a0ed75eff702ccd087ff4d628caae7e82d11099c2ca0e32a46e9fbdd",
+          "size": 15728618464
+        }
+      ],
+      "licence": {
+        "code": "CC0-1.0",
+        "weights": "Mistral 5 Ecosystem Open-Weight License"
+      },
+      "attribution": "Mistral 5 Nano Preview (NemoChonk) by Mistral AI, pretrained with NVIDIA. GGUF by LM Studio.",
+      "notice": "Review the Mistral 5 Ecosystem Open-Weight License before downloading or using the weights: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md",
+      "languages": ["en", "fr", "de", "es", "pt", "it", "ja", "ko", "ru", "zh", "ar", "fa", "id", "ms", "ne", "pl", "ro", "sr", "sv", "tr", "uk", "vi", "hi", "bn", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "ga", "lv", "lt", "mt", "sk", "sl", "th", "he", "ta", "te", "kn", "ml", "mr", "gu", "ur", "or"],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["vulkan"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 512, "description": "Maximum prompt tokens per step. Defaults to 512."},
+        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Otherwise the most a step proposes for the main model to verify: fewer while it accepts few. Loading the block uses about 1.9 GiB extra at 65,536 tokens."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."},
+        {"name": "min_p", "title": "Minimum relative probability", "type": "number", "min": 0, "max": 1, "description": "Discard tokens below this fraction of the most likely token’s probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "high"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "max"
+          }
+        }
+      }
+    },
+    {
+      "id": "nemochonk-nano-95b-a7b-concise-v2-q3_k",
+      "comparison_group": "nemochonk-nano-95b-a7b-preview",
+      "mode": "chat",
+      "name": "Mistral 5 Nano Concise v2 95B-A7B (Q3_K, preview)",
+      "description": "Support for this model is a preview: it was measured on Vulkan only, and sees no images. Mistral 5 Nano Concise v2 for text chat. Two GGUF shards (42.6 GiB) with Q3_K experts and Q8_0 projections. Select a second Vulkan GPU to place more experts on the cards. Remaining experts run on CPU.",
+      "script": "component://framework/ml/nemochonk.js",
+      "settings": {
+        "places_itself": true,
+        "expert_quant": "Q3_K",
+        "max_tokens": 65536,
+        "contexts": 1,
+        "prefill_chunk": 512,
+        "mtp_drafts": 0,
+        "parked_mb": 2048,
+        "second_device": "none",
+        "reasoning_effort": "high",
+        "temperature": 1.0,
+        "top_k": 0,
+        "top_p": 1.0,
+        "min_p": 0.005
+      },
+      "repository": "detectivevoke/Mistral-5-Nano-Concise-GGUF",
+      "revision": "818bfdbd400589072e14399a4ad783f265e6fe3f",
+      "files": [
+        {
+          "path": "Mistral-5-Nano-Concise-v2-Q3_K-00001-of-00002.gguf",
+          "url": "https://huggingface.co/detectivevoke/Mistral-5-Nano-Concise-GGUF/resolve/818bfdbd400589072e14399a4ad783f265e6fe3f/Q3_K/Mistral-5-Nano-Concise-v2-Q3_K-00001-of-00002.gguf",
+          "sha256": "859f33a0f94acc8ab163a1ba01dda333e22019808e0ba41538ef09f47b4ae0d6",
+          "size": 44967374912
+        },
+        {
+          "path": "Mistral-5-Nano-Concise-v2-Q3_K-00002-of-00002.gguf",
+          "url": "https://huggingface.co/detectivevoke/Mistral-5-Nano-Concise-GGUF/resolve/818bfdbd400589072e14399a4ad783f265e6fe3f/Q3_K/Mistral-5-Nano-Concise-v2-Q3_K-00002-of-00002.gguf",
+          "sha256": "6929c4729c808c1a94476eeae679844f88525e7310a09e06d630df53cd0d7797",
+          "size": 727649216
+        }
+      ],
+      "licence": {
+        "code": "CC0-1.0",
+        "weights": "Mistral 5 Ecosystem Open-Weight License"
+      },
+      "attribution": "Mistral 5 Nano Preview (NemoChonk) by Mistral AI, pretrained with NVIDIA. Concise v2 and GGUF by detectivevoke.",
+      "notice": "Review the Mistral 5 Ecosystem Open-Weight License before downloading or using the weights: https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview/blob/main/LICENSE.md",
+      "languages": ["en", "fr", "de", "es", "pt", "it", "ja", "ko", "ru", "zh", "ar", "fa", "id", "ms", "ne", "pl", "ro", "sr", "sv", "tr", "uk", "vi", "hi", "bn", "bg", "hr", "cs", "da", "nl", "et", "fi", "el", "hu", "ga", "lv", "lt", "mt", "sk", "sl", "th", "he", "ta", "te", "kn", "ml", "mr", "gu", "ur", "or"],
+      "devices": [
+        "gpu",
+        "cpu"
+      ],
+      "keeps_up_on": ["vulkan"],
+      "working_memory_mb": 4096,
+      "settings_offered": [
+        {"name": "prefill_chunk", "title": "Prompt chunk (tokens)", "type": "integer", "min": 16, "max": 512, "description": "Maximum prompt tokens per step. Defaults to 512."},
+        {"name": "mtp_drafts", "title": "MTP proposals per step", "type": "integer", "min": 0, "max": 3, "description": "Zero skips the prediction block. Otherwise the most a step proposes for the main model to verify: fewer while it accepts few. Loading the block uses about 1.6 GiB extra at 65,536 tokens."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["none", "vulkan:1"], "description": "With Vulkan 0 as primary, also place experts on Vulkan 1. Disabled by default."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "Host and device memory for saved conversations. Zero disables reuse."},
+        {"name": "reasoning_effort", "title": "Reasoning effort", "type": "choice", "choices": ["low", "high", "max"], "description": "High by default. Low reduces time spent thinking."},
+        {"name": "temperature", "type": "number", "min": 0, "max": 2, "description": "Default 1. Set 0 for greedy sampling."},
+        {"name": "top_k", "title": "Sampling candidates", "type": "integer", "min": 0, "max": 1000, "description": "Limits sampling to the most likely tokens. Zero disables the limit."},
+        {"name": "top_p", "type": "number", "min": 0, "max": 1, "description": "Sample from the tokens covering this much probability."},
+        {"name": "min_p", "title": "Minimum relative probability", "type": "number", "min": 0, "max": 1, "description": "Discard tokens below this fraction of the most likely token’s probability."}
+      ],
+      "agent": {
+        "tier": "balanced",
+        "max_output": 16000,
+        "reasoning": {
+          "none": {
+            "reasoning_effort": "low"
+          },
+          "low": {
+            "reasoning_effort": "low"
+          },
+          "medium": {
+            "reasoning_effort": "high"
+          },
+          "high": {
+            "reasoning_effort": "high"
+          },
+          "max": {
+            "reasoning_effort": "max"
+          }
+        }
+      }
+    },
+    {
       "id": "qwen4-35b-a3b-ud-q4_k_xl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q4_K_XL)",
       "description": "A large mixture-of-experts chat model (35B weights, about 3B active a token) at about 4.5 bits, for tool use, coding and long documents: on one or two CUDA GPUs of 16 GB, the experts that do not fit in RAM, its multi-token prediction drafting 2 tokens a step. 131072 tokens of context by default; 262144 with the fp8 cache (kv_cache) on two GPUs. As many conversations as the GPUs hold beside the weights stay there (contexts), and those past them are parked in RAM (parked_mb) and resumed when they go on. Sampling at the model card's settings, by thinking or not.",
@@ -842,9 +1782,8 @@
         "max_tokens": 131072,
         "kv_cache": "auto",
         "second_device": "auto",
-        "mtp_drafts": 2,
+        "mtp_drafts": 3,
         "top_k": 20,
-        "parked_mb": 8192,
         "batches": true
       },
       "repository": "unsloth/Qwen4-35B-A3B-GGUF",
@@ -902,10 +1841,10 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPUs", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPUs hold beside the weights, 1 to 8", "description": "Conversations held on the GPUs at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on a GPU and f32 on the CPU; fp8 takes half of f16's memory, for 262144 tokens of context on two GPUs."},
-        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3"], "description": "A second GPU that holds the first layers whole: auto takes another CUDA GPU when the first lacks room; none keeps those layers' experts in RAM."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
-        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
+        {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "unset": "the server's ml@parked-mb (8192)", "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
         {"name": "cpu_expert_layers", "title": "Layers with experts in RAM", "type": "integer", "min": 0, "max": 64, "unset": "as many on the GPU as fit", "description": "The layers, from the first, whose experts stay in RAM."},
         {"name": "prefill_chunk", "title": "Prompt piece (tokens)", "type": "integer", "min": 16, "max": 16384, "unset": "512", "description": "The longest piece a prompt runs in on the GPU; it bounds the GPU's working area, and how long the other callers' replies wait for a step while a prompt runs."},
@@ -936,6 +1875,7 @@
     },
     {
       "id": "qwen4-35b-a3b-ud-iq4_nl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-IQ4_NL)",
       "description": "Qwen4-35B-A3B at about 4 bits, for a Mac with 32 GB of memory: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache. It drafts no tokens (mtp_drafts), which on an M1 Pro gains a tenth on reasoning and loses a third on prose. A larger machine or a pair of CUDA GPUs runs the UD-Q4_K_XL variant, with more context. Sampling at the model card's settings, by thinking or not.",
@@ -1007,7 +1947,7 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
@@ -1039,6 +1979,7 @@
     },
     {
       "id": "qwen4-35b-a3b-ud-q3_k_xl",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (UD-Q3_K_XL)",
       "description": "Qwen4-35B-A3B at 3 to 4 bits, for a Mac with 32 GB of memory: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 2 GB less than the UD-IQ4_NL variant at about its speed (the GSQ-RCO IQ3_S variant takes 3 GB less again). It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",
@@ -1110,7 +2051,7 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},
@@ -1142,6 +2083,7 @@
     },
     {
       "id": "qwen4-35b-a3b-gsq-rco-iq3_s",
+      "comparison_group": "qwen4-35b-a3b",
       "mode": "chat",
       "name": "Qwen4 35B-A3B (GSQ-RCO IQ3_S)",
       "description": "Qwen4-35B-A3B at about 3.5 bits, ISTA-DASLab's GSQ-RCO quantization, for a Mac with 32 GB of memory that runs other things beside it: whole on its GPU (Metal), 65536 tokens of context with the fp8 cache, in 5 GB less than the UD-IQ4_NL variant, and a little slower. On a CUDA or Vulkan GPU of 16 GB (tested on NVIDIA cards) all but a few layers' experts fit on the card, where UD-Q4_K_XL keeps about 20 in RAM. It drafts no tokens (mtp_drafts). Sampling at the model card's settings, by thinking or not.",
@@ -1214,7 +2156,8 @@
       "settings_offered": [
         {"name": "contexts", "title": "Contexts on the GPU", "type": "integer", "min": 1, "max": 16, "unset": "as many as the GPU holds beside the weights, 1 to 8", "description": "Conversations held on the GPU at once, each with its caches for the whole context; the model steps that many callers together, and a conversation past them is parked in RAM."},
         {"name": "kv_cache", "title": "Cache type", "type": "choice", "choices": ["auto", "f32", "f16", "fp8"], "description": "The attention cache's element type: auto is f16 on the GPU; fp8, its own, takes half of f16's memory, for 65536 tokens of context on a Mac of 32 GB or a GPU of 16 GB."},
-        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "Tokens the multi-token prediction block drafts a step; 0 loads no block (less memory, slower replies)."},
+        {"name": "second_device", "title": "Second GPU", "type": "choice", "choices": ["auto", "none", "cuda:0", "cuda:1", "cuda:2", "cuda:3", "vulkan:0", "vulkan:1", "vulkan:2", "vulkan:3"], "description": "Auto tries another CUDA or discrete Vulkan GPU for the first layers when the primary GPU lacks room. Choose none to keep their experts in RAM."},
+        {"name": "mtp_drafts", "title": "Drafted tokens", "type": "integer", "min": 0, "max": 4, "description": "The most tokens the multi-token prediction block drafts a step: fewer, or none, while the model keeps few of them. 0 loads no block (less memory, slower replies)."},
         {"name": "vision", "title": "Images", "type": "boolean", "unset": "yes, once its vision file is downloaded", "description": "Whether the model sees images, with its vision file downloaded beside it. Its tower takes 1.6 GiB of a GPU where the model leaves that much free; else it waits in RAM, and the first image may move some of the model's experts there."},
         {"name": "parked_mb", "title": "Parked conversations (MiB)", "type": "integer", "min": 0, "max": 1048576, "description": "RAM for the conversations parked off the GPUs; past it the one used longest ago goes, and its next call starts over. 0 parks none."},
         {"name": "prefixes", "title": "Shared openings", "type": "integer", "min": 0, "max": 64, "unset": "8", "description": "How many of its users' openings (the tools and instructions their conversations start with) are kept in the parked conversations' RAM, for a new conversation to go on from. 0 keeps none."},

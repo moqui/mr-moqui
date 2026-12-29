@@ -215,6 +215,9 @@ impl GitProvider {
                 received
                     .check_closure(&HashSet::new())
                     .map_err(|err| Error::new(format!("fetching from {shown}: {}", err.message())))?;
+                received
+                    .scan(&format!("git fetch from {shown} into {repository_id}"))
+                    .map_err(|err| Error::new(format!("fetching from {shown}: {}", err.message())))?;
                 if checked {
                     if let Some(foreign) = self.foreign_in_pack(&repo, received)? {
                         tracing::warn!(
@@ -331,7 +334,7 @@ impl GitProvider {
             }
             let head_ref = ops::branch_ref(&repo.definition.branch);
             if let Some(change) = changes.iter().find(|change| change.name == head_ref) {
-                self.remember_head(repository_id, change.new, None);
+                self.remember_head(repository_id, change.new);
             }
             self.record_update(repository_id, &origin, store, &prior, &changes);
             Ok(())

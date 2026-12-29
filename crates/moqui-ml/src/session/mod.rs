@@ -49,11 +49,11 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 pub use crate::catalog::Mode;
-pub use moqui_ml_proto::types::{Aside, GpuHeld};
 pub use engine::{
     DeviceMemory, DownloadPolicy, Engine, EngineConfig, EngineHooks, Fit, FitReport, Isolation, LoadedModel, ModelSpec,
     OnGpu, OpenBounds, Pending, Refusal, Session,
 };
+pub use moqui_ml_proto::types::{Aside, GpuHeld};
 
 /// PCM samples into a model: 16 kHz mono for speech to text and voice activity.
 #[derive(Debug, Clone, PartialEq)]
@@ -125,6 +125,16 @@ pub enum Request {
         options: serde_json::Value,
         images: Vec<Vec<u8>>,
     },
+    /// `image`: `generate_image(model, prompt, {width, height, steps, seed}, onStep)`; each step comes back as a
+    /// [`Chunk::Step`]. The files of the images to edit are the script's `options.images`, as a chat's.
+    GenerateImage {
+        prompt: String,
+        options: serde_json::Value,
+        images: Vec<Vec<u8>>,
+    },
+    /// `video`: `generate_video(model, prompt, {width, height, frames, seed}, onPart)`; each part comes back as a
+    /// [`Chunk::Step`] or [`Chunk::Pictures`].
+    GenerateVideo { prompt: String, options: serde_json::Value },
 }
 
 impl Request {
@@ -137,6 +147,8 @@ impl Request {
             Request::OpenStream { .. } | Request::Push { .. } => &[Mode::Stt, Mode::Vad],
             Request::Voices | Request::Speak { .. } => &[Mode::Tts],
             Request::Info | Request::Generate { .. } => &[Mode::Chat],
+            Request::GenerateImage { .. } => &[Mode::Image],
+            Request::GenerateVideo { .. } => &[Mode::Video],
         }
     }
 
@@ -154,17 +166,28 @@ impl Request {
             Request::Speak { .. } => "speak",
             Request::Info => "info",
             Request::Generate { .. } => "generate",
+            Request::GenerateImage { .. } => "generate_image",
+            Request::GenerateVideo { .. } => "generate_video",
         }
     }
 }
 
-/// A part of a response that streams: a frame of speech, a token.
+/// A part of a response that streams: a frame of speech, a token, a step of an image or a video, a video's frames.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Chunk {
     /// `onFrame(pcm24k, timings)`: about 80 ms of 24 kHz speech, and the script's timings (words, visemes) as given.
     Frame { pcm: Vec<f32>, timings: serde_json::Value },
     /// `onToken(token)`: the text of a token, or whatever the script passed (a tool call, logprobs), as given.
     Token { token: serde_json::Value },
+    /// `onStep({step, steps, stage})`: how far an image or a video is, as given.
+    Step { step: serde_json::Value },
+    /// `onPart({pixels, frames, width, height})`: the next frames of a video, their RGB bytes frame by frame.
+    Pictures {
+        pixels: Vec<u8>,
+        frames: u32,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// What a request answers.
@@ -191,6 +214,40 @@ pub enum Response {
         stopped: bool,
         result: serde_json::Value,
     },
+    /// `generate_image` returned: the RGB bytes row by row (none where it was stopped), and the rest of what it gave (the
+    /// seed, the steps, its times).
+    Image {
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        stopped: bool,
+        result: serde_json::Value,
+    },
+    /// `generate_video` returned, its frames sent before.
+    Video {
+        stopped: bool,
+        result: serde_json::Value,
+    },
+}
+
+impl Response {
+    /// Which answer it is, with none of what it holds: for an error or the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Embeddings(_) => "embeddings",
+            Response::Classification(_) => "a classification",
+            Response::Labels(_) => "labels",
+            Response::Transcript(_) => "a transcript",
+            Response::StreamOpened => "a stream",
+            Response::Speech(_) => "speech events",
+            Response::Voices(_) => "voices",
+            Response::Spoken { .. } => "speech",
+            Response::Info(_) => "its info",
+            Response::Generated { .. } => "a text",
+            Response::Image { .. } => "an image",
+            Response::Video { .. } => "a video",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -303,6 +360,23 @@ impl SessionError {
             mode,
             kind,
         }
+    }
+
+    /// The line in which the model or its script refuses what it was asked, as
+    /// [`moqui_ml_proto::types::SessionError::refusal_line`] of this error.
+    #[must_use]
+    pub fn refusal_line(&self) -> Option<&str> {
+        let (ErrorKind::Script(said) | ErrorKind::Load(said) | ErrorKind::Contract(said)) = &self.kind else {
+            return None;
+        };
+        moqui_ml_proto::types::refusal_in(said)
+    }
+
+    /// Why the script refuses the request, where that is what [`SessionError::refusal_line`] is.
+    #[must_use]
+    pub fn request_refusal(&self) -> Option<&str> {
+        self.refusal_line()?
+            .strip_prefix(moqui_ml_proto::types::REQUEST_REFUSED)
     }
 }
 

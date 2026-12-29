@@ -29,7 +29,7 @@ use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder};
 
 use super::cookies::Jar;
 use crate::scheme::{
-    document_request, has_script_policy, page_policies, plain, run, upgraded_page, PAGE_PERMISSIONS_POLICY,
+    document_request, header_policy, page_policies, plain, run, upgraded_page, PAGE_PERMISSIONS_POLICY,
 };
 
 /// The node's scheme, and its origin on Chromium.
@@ -206,7 +206,7 @@ fn answer(app: &AppHandle, request: tauri::http::Request<Vec<u8>>) -> Response<V
     let mut response = Response::builder().status(status);
     let mut dropped: Vec<&str> = Vec::new();
     for (name, value) in &shown {
-        if html && name.eq_ignore_ascii_case("content-security-policy") && !has_script_policy(value) {
+        if html && name.eq_ignore_ascii_case("content-security-policy") && !header_policy(value) {
             dropped.push(value);
             continue;
         }

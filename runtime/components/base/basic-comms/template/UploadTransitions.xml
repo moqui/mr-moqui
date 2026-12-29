@@ -15,15 +15,19 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The transitions of a file sent in chunks (org.moqui.edge.ClientSyncServices, plans/archive/Mobile-Desktop.md MD5), which Compose
     and Chat each include by name: uploadChunk takes one chunk (a multipart post of uploadId, offset, total, fileName,
     contentType and the bytes as the file part chunk) and answers {uploadId, received, total, accepted, complete}; a chunk
-    at another offset than the bytes held is not taken and received says where to go on. uploadStatus answers {found,
+    at another offset than the bytes held is not taken and received says where to go on; 503 is a file held whole that the
+    malware scanner has not answered for, to be sent again later. uploadStatus answers {found,
     received, total, complete} of an upload, for a client that starts again after a restart. Once complete, the screen's
     upload takes the file by its uploadId. Only the user's own uploads are reached. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="uploadChunk">
+    <!-- no transaction here: the service has its own around each step, and none while the malware scanner reads the file -->
+    <transition name="uploadChunk" method="post" begin-transaction="false">
         <actions><script><![CDATA[
             const number = (value) => value == null || value === '' ? null : Number(value)
             const out = ec.service.sync().name('org.moqui.edge.ClientSyncServices.upload#Chunk').parameters({uploadId: uploadId || '',
                 offset: number(offset), total: number(total), fileName: fileName || null, contentType: contentType || null, chunk: chunk || null}).call()
+            // held whole, but the malware scanner does not answer: to be sent again later
+            if (out?.unscanned) { ec.web.sendJsonError(503, out.unscanned); return }
             ec.web.sendJsonResponse(ec.message.hasError() ? {} : {uploadId: out.uploadId, received: out.received, total: out.total,
                 accepted: out.accepted === true, complete: out.complete === true})
         ]]></script></actions>

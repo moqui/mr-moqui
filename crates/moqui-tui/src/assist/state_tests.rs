@@ -80,6 +80,15 @@ fn steps_cards_and_the_done_line() {
         ME,
     );
     assert_eq!(thread.status(), "Working: screen");
+    for (loading, status) in [
+        (true, "Loading the model that judges"),
+        (false, "Working: screen"),
+        (true, "Loading the model that judges"),
+    ] {
+        let told = json!({"toolCallId": "t1", "loading": loading});
+        thread.apply("r1", &json!({"seq": null, "type": "auto.loading", "payload": told}), ME);
+        assert_eq!(thread.status(), status);
+    }
     thread.apply(
         "r1",
         &event(2, "tool.result", json!({"toolCallId": "t1", "status": "done"})),

@@ -1,0 +1,19 @@
+{
+    "trade": "shed",
+    "back": "Yard floor",
+    "stations": [
+        {
+            "id": "bench",
+            "title": "Saw bench",
+            "build": "bench",
+            "screens": ["Work"],
+            "wide": 3.4,
+            "on": ["vice"],
+            "readings": [{"reading": "open", "kind": "stack", "look": "example-yard.planks", "size": [1.4, 0.7, 0.6]}]
+        },
+        {"id": "rack", "title": "Offcut shelf", "build": "shelf", "screens": ["Work"], "on": ["cloth"]}
+    ],
+    "home": {"title": "Yard table", "build": "table", "screens": ["Work"], "on": ["square"]},
+    "character": {"id": "folding-rule", "title": "Folding Rule", "build": "example-yard.rule", "station": "home"},
+    "settings": false
+}

@@ -68,6 +68,19 @@ fn verify(url: Option<&str>) {
         })
         .collect();
     assert_eq!(facade.index_entries("otel_metrics", documents).unwrap(), 1005);
+    // a client rollup of a later hour, which the server's hours do not go on from
+    let client = Document::from_iter([
+        ("_id".into(), Value::string("rollup-client-later")),
+        ("name".into(), Value::string(maintenance::CLIENT_EVENTS)),
+        ("series_fingerprint".into(), Value::string("rollup-client-series")),
+        ("bucket_start".into(), Value::I64(hour + 10 * HOUR)),
+        ("bucket_end".into(), Value::I64(hour + 11 * HOUR)),
+        ("granularity".into(), Value::string("hour")),
+        ("aggregation".into(), Value::string("sum")),
+        ("count".into(), Value::I64(1)),
+        ("sum".into(), Value::F64(1.0)),
+    ]);
+    assert_eq!(facade.index_entries("otel_metrics", vec![client]).unwrap(), 1);
     // Real normalized OTLP populations exercise the same exponential hour/day
     // persistence path on PostgreSQL and OpenSearch, across differing scales.
     let decoder = moqui_core::telemetry::ingest::Decoder::default();

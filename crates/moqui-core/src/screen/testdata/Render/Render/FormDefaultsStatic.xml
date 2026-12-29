@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The form defaults Big-Reviews1 4.3 changes, each left unset, rendered under the old answers and the new
+     (moqui_lib::form_defaults, screen/tests/form_defaults.rs). FormDefaults.xml as a server-static screen. -->
+<screen require-authentication="false" server-static="qvt">
+    <transition name="save"><default-response url="."/></transition>
+    <transition name="kinds" read-only="true">
+        <actions><script>ec.web.sendJsonResponse([{value: 'K1', label: 'Kind One'}, {value: 'K2', label: 'Kind Two'}])</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <actions>
+        <set field="rows" from="[{rowId: 'R1', amount: 1234.5, status: 'S1', hours: 7.5}]"/>
+    </actions>
+    <widgets>
+        <!-- no transition, no skip-form: a row form with the old answers, none with the new -->
+        <form-list name="Plain" list="rows">
+            <field name="rowId"><default-field><display/></default-field></field>
+        </form-list>
+        <!-- header-dialog, a find drop-down's allow-empty and a number column's align, unset -->
+        <form-list name="Finds" list="rows" transition="save">
+            <field name="rowId"><header-field><text-find/></header-field><default-field><display/></default-field></field>
+            <field name="status"><header-field><drop-down><option key="S1" text="Status One"/><option key="S2" text="Status Two"/></drop-down></header-field>
+                <default-field><display/></default-field></field>
+            <field name="amount"><default-field><display format="#,##0.00"/></default-field></field>
+            <!-- a number only in a conditional-field: not a number column, so neither its cells nor its display go right -->
+            <field name="hours"><conditional-field condition="true"><display format="#,##0.0"/></conditional-field>
+                <default-field><display/></default-field></field>
+        </form-list>
+        <!-- dynamic-options with server-search and min-length unset -->
+        <form-single name="Pick" transition="save">
+            <field name="kind"><default-field><drop-down allow-empty="true"><dynamic-options transition="kinds"/></drop-down></default-field></field>
+        </form-single>
+    </widgets>
+</screen>

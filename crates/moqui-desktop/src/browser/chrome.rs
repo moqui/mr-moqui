@@ -18,6 +18,8 @@
 //! does not depend on code a server sent. Its `browser_*` commands are its webview's alone, on its own page.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::ipc::CapabilityBuilder;
@@ -29,8 +31,11 @@ use super::{guard, store};
 /// The chrome's webview label.
 pub(crate) const CHROME: &str = "chrome";
 
+/// How long [`tell_soon`] waits for more.
+const TELL_AFTER: Duration = Duration::from_millis(80);
+
 /// The chrome's commands, each granted to its webview alone.
-pub(crate) const PERMISSIONS: [&str; 40] = [
+pub(crate) const PERMISSIONS: [&str; 41] = [
     "allow-browser-state",
     "allow-browser-open",
     "allow-browser-close",
@@ -71,6 +76,7 @@ pub(crate) const PERMISSIONS: [&str; 40] = [
     "allow-browser-share",
     "allow-browser-assist",
     "allow-browser-passkey",
+    "allow-browser-link",
 ];
 
 /// What a page's actions in the chrome do to the tab in front.
@@ -116,7 +122,7 @@ pub(crate) fn stays(url: &Url, base: &Url) -> bool {
     url.origin() == base.origin() && url.path() == "/chrome.html"
 }
 
-/// The chrome's webview in `window`, made the first time a web tab opens; never on the main thread.
+/// The chrome's webview in `window`, made for the first web tab or its menu. Never on the main thread.
 pub(crate) fn ensure(app: &AppHandle, window: &Window) -> Result<(), String> {
     if app.get_webview(CHROME).is_some() {
         return Ok(());
@@ -155,6 +161,20 @@ pub(crate) fn tell(app: &AppHandle) {
         let script = format!("window.browserChanged && window.browserChanged({})", state(app));
         let _ = chrome.eval(script);
     }
+}
+
+/// [`tell`] in a moment, once for all that changes until then: what a page changes by itself (its title, its address,
+/// its loading) as often as it likes.
+pub(crate) fn tell_soon(app: &AppHandle) {
+    if super::browser(app).telling.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(TELL_AFTER).await;
+        super::browser(&app).telling.store(false, Ordering::Release);
+        tell(&app);
+    });
 }
 
 /// Only the chrome's own page calls these: its label and its document.
@@ -212,7 +232,7 @@ pub(crate) async fn browser_select(app: AppHandle, webview: Webview, id: Option<
 pub(crate) async fn browser_navigate(app: AppHandle, webview: Webview, id: u32, address: String) -> Result<(), String> {
     caller(&webview)?;
     let url = guard::address(&address).ok_or("Enter a web address, as example.com")?;
-    if guard::tab_goes(&url, super::node_port(&app)) != guard::TabGoes::Here {
+    if guard::tab_goes(&url, &super::node_ports(&app)) != guard::TabGoes::Here {
         return Err("A tab does not open that address".to_string());
     }
     let tab = super::webview_of(&app, id).ok_or("No such tab")?;
@@ -256,7 +276,9 @@ pub(crate) async fn browser_go(app: AppHandle, webview: Webview, id: u32, action
     done.map_err(|err| err.to_string())
 }
 
-/// The side panel beside the tab in front, or not; with `tab`, the shell's tray opens on that tab (a count's badge).
+/// The side panel beside the tab in front, or not; with `tab` (a count's badge) the shell opens what that counts: its
+/// tray's tab, or its screen. Where the window has no room for the panel a badge brings the app in front as it is: its page
+/// is told of a tab only as a column, as it is told when that ends and goes back to where it was.
 #[tauri::command]
 pub(crate) async fn browser_panel(
     app: AppHandle,
@@ -268,12 +290,14 @@ pub(crate) async fn browser_panel(
     if on && front(&app).is_none() {
         return Ok(());
     }
-    super::set_panel(&app, on);
+    let column = super::set_panel(&app, on);
     if let (true, Some(tab)) = (
         on,
         tab.filter(|tab| tab.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')),
     ) {
-        if let Some(main) = app.get_webview("main") {
+        if !column {
+            super::select(&app, None);
+        } else if let Some(main) = app.get_webview("main") {
             let _ = main.eval(super::tray_script(&tab));
         }
     }
@@ -311,6 +335,7 @@ pub(crate) async fn browser_bookmarks(app: AppHandle, webview: Webview) -> Resul
 pub(crate) async fn browser_history(app: AppHandle, webview: Webview, query: Option<String>) -> Result<Value, String> {
     caller(&webview)?;
     let root = super::root(&app).ok_or("No config folder")?;
+    super::keep_visits(&app);
     Ok(Value::Array(store::history(
         &root,
         &super::profile(&app),
@@ -322,9 +347,7 @@ pub(crate) async fn browser_history(app: AppHandle, webview: Webview, query: Opt
 #[tauri::command]
 pub(crate) async fn browser_clear_history(app: AppHandle, webview: Webview) -> Result<(), String> {
     caller(&webview)?;
-    let root = super::root(&app).ok_or("No config folder")?;
-    store::clear_history(&root, &super::profile(&app));
-    Ok(())
+    super::clear_history(&app)
 }
 
 /// The browser's settings: links in tabs or the system browser, and web tabs off. Turned off, every tab closes.
@@ -637,6 +660,13 @@ pub(crate) async fn browser_permission(
 ) -> Result<(), String> {
     caller(&webview)?;
     super::site::answer_permission(&app, id, &answer)
+}
+
+/// The user's answer to a link of a page that opens in the app (a mail address, a number): open it, or not.
+#[tauri::command]
+pub(crate) async fn browser_link(app: AppHandle, webview: Webview, id: u64, open: bool) -> Result<(), String> {
+    caller(&webview)?;
+    super::site::answer_link(&app, id, open)
 }
 
 /// The answers kept for the sites in the profile now (the settings' "Site permissions").

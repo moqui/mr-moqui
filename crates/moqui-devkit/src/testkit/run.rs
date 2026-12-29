@@ -277,6 +277,9 @@ struct BlockResult {
     data_errors: Vec<String>,
 }
 
+/// The reason of a feature that did not run since its spec's `setupSpec` failed, whose own failure is the spec's.
+pub const SETUP_FAILED: &str = "setupSpec failed";
+
 /// Run a spec in the execution context entered on this thread, or under `options.host` with none. `on_case` hears
 /// each feature as it finishes.
 ///
@@ -340,7 +343,7 @@ pub fn run_spec(spec: &SpecFile, options: &RunOptions, on_case: &mut dyn FnMut(&
             Some(reason) => skip_rest = Some(reason),
             None => {
                 result.setup_failure = Some(*failure);
-                skip_rest = Some("setupSpec failed".to_string());
+                skip_rest = Some(SETUP_FAILED.to_string());
             }
         },
     }
@@ -1120,7 +1123,7 @@ fn run_thread(
     args: &str,
     transaction: bool,
 ) -> Result<String, String> {
-    let context = factory.new_context();
+    let context = factory.new_spec_context();
     let _entered = context.enter();
     moqui_core::script::clear_context_stack();
     let body = || -> Result<String, moqui_lib::error::Error> {

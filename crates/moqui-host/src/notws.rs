@@ -48,11 +48,17 @@ pub(crate) mod calc;
 #[path = "notws/calc_off.rs"]
 pub(crate) mod calc;
 pub(crate) mod collab;
+mod form;
+pub(crate) mod link;
+mod room;
+#[cfg(feature = "rtc")]
+pub(crate) use room::voice_line;
 #[cfg(feature = "rtc")]
 pub(crate) mod rtc;
 #[cfg(not(feature = "rtc"))]
 #[path = "notws/rtc_off.rs"]
 pub(crate) mod rtc;
+pub(crate) mod watch;
 
 type CoreError = moqui_core::context::Error;
 
@@ -111,16 +117,18 @@ fn sockets() -> &'static Mutex<Registry> {
 const SOCKET_QUEUE: usize = 256;
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
-/// While the socket carries a call, this often instead: a mobile network's NAT that drops a quiet TCP mapping sooner
-/// keeps it, and a dead socket is noticed in time for the leg's reconnect (plans/archive/Comms-Messaging.md §8.3 item 13).
+/// While the socket carries a call, or its page has a line for a voice in its place, this often instead: a mobile network's
+/// NAT that drops a quiet TCP mapping sooner keeps it, and a dead socket is noticed in time for the leg's reconnect
+/// (plans/archive/Comms-Messaging.md §8.3 item 13).
 const PING_IN_CALL: std::time::Duration = std::time::Duration::from_secs(10);
-const SESSION_CHECK: std::time::Duration = std::time::Duration::from_secs(60);
 /// A send to a socket whose client takes nothing for this long fails, and the socket closes, so a blocked write does
 /// not hold up the loop's own timeouts (`plans/archive/High-Level-Review.md` HL-027). The connection's write timeout does the
 /// same under HTTP/1.1; this covers a socket over HTTP/2, where one stream's window does not block the connection.
 pub(crate) const SEND_STALL: std::time::Duration = std::time::Duration::from_secs(60);
 /// Topics one socket may follow; a subscribe past it is ignored, so one socket cannot grow its set without end.
 const MAX_TOPICS: usize = 256;
+/// The bytes of one topic command, room for every topic a socket may follow; a longer one is ignored.
+const MAX_TOPIC_COMMAND: usize = 64 * 1024;
 
 /// Send `message` on `socket` within [`SEND_STALL`]. False when the socket is gone or the client took nothing.
 pub(crate) async fn send_within(socket: &mut WebSocket, message: Message) -> bool {
@@ -134,25 +142,34 @@ enum Credential {
 }
 
 impl Credential {
-    /// The user the credential is for now, from a request worker, awaited without a waiting thread.
-    async fn user(&self, factory: &Arc<ExecutionContextFactory>) -> Result<Option<String>, CoreError> {
+    /// The credential as Entity Watch keeps it, whose end ends the watches.
+    fn watched(&self) -> moqui_core::watch::Credential {
         match self {
-            // the session's user, while the account is not disabled for good or past its end date (impl-admin F42): a
-            // live socket of an account disabled since it opened closes at the next check, as a revoked login key does
+            Self::Session(id) => moqui_core::watch::Credential::Session(Arc::from(id.as_str())),
+            Self::LoginKeyHash(hash) => moqui_core::watch::Credential::LoginKey(Arc::from(hash.as_str())),
+        }
+    }
+
+    /// Stand on the id the session has now, when a re-authentication gave it a new one
+    /// ([`moqui_core::user::session::current_id`]).
+    fn follow(&mut self, factory: &ExecutionContextFactory) {
+        if let Self::Session(id) = self {
+            *id = moqui_core::user::session::current_id(factory, id);
+        }
+    }
+
+    /// The user the credential is for now, from the client at `client`, by a request worker, awaited without a waiting
+    /// thread.
+    async fn user(&self, factory: &Arc<ExecutionContextFactory>, client: &str) -> Result<Option<String>, CoreError> {
+        let client = client.to_string();
+        match self {
             Self::Session(id) => {
                 let (looked, id) = (Arc::clone(factory), id.clone());
-                on_pool(factory, move || {
-                    let user = user_of(&looked, &id)?;
-                    match user {
-                        Some(user_id) if !moqui_core::user::user_account_closed(&user_id)? => Ok(Some(user_id)),
-                        _ => Ok(None),
-                    }
-                })
-                .await
+                on_pool(factory, move || user_of(&looked, &id, &client)).await
             }
             Self::LoginKeyHash(hash) => {
                 let hash = hash.clone();
-                on_pool(factory, move || moqui_core::user::login_key_user_by_hash(&hash)).await
+                on_pool(factory, move || key_user_of(&hash, &client)).await
             }
         }
     }
@@ -172,10 +189,13 @@ struct Slot {
     id: u64,
     user_id: String,
     session_id: String,
-    topics: Mutex<HashSet<String>>,
+    topics: Mutex<Topics>,
     tx: tokio::sync::mpsc::Sender<Push>,
     /// Set when the queue overflowed, so the socket loop closes the socket.
     overflow: tokio::sync::Notify,
+    /// What it is to be sent of the people in its place, the newest alone and never in the queue ([`room`]).
+    latest: room::Latest,
+    voice: room::OfSlot,
 }
 
 struct Push {
@@ -183,9 +203,18 @@ struct Push {
     message_id: String,
 }
 
+/// The topics a socket follows.
+#[derive(Default)]
+struct Topics {
+    names: HashSet<String>,
+    /// Whether the log was told that the socket asked for more than it may follow: once a socket.
+    warned: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum TopicCommand {
-    Subscribe(Vec<String>),
-    Unsubscribe(Vec<String>),
+    Subscribe,
+    Unsubscribe,
 }
 
 /// What one socket may hold of presence (SEC-TLS-113), from the webroot webapp: the clients it keeps in one CalcGrid
@@ -234,7 +263,11 @@ pub(crate) struct Bucket {
 
 /// Take one from the bucket of `key` in `buckets`; false when it is empty. The map keeps at most 4,096 keys: past that
 /// the full ones (unused for a minute) go.
-pub(crate) fn take<K: std::hash::Hash + Eq + Clone>(buckets: &Mutex<HashMap<K, Bucket>>, key: &K, capacity: u32) -> bool {
+pub(crate) fn take<K: std::hash::Hash + Eq + Clone>(
+    buckets: &Mutex<HashMap<K, Bucket>>,
+    key: &K,
+    capacity: u32,
+) -> bool {
     let capacity = f64::from(capacity.max(1));
     let now = std::time::Instant::now();
     let mut buckets = lock(buckets);
@@ -305,6 +338,9 @@ fn reserve(slot_id: u64, room: &str, members: usize, max: usize) -> Option<Reser
     Some(Reserved(key))
 }
 
+/// The session id of a socket that a login key opened: it has no web session.
+const LOGIN_KEY: &str = "login-key";
+
 /// Subscribe once to `notification-message`. A second boot keeps the first listener.
 pub(crate) fn install_push() -> Result<(), CoreError> {
     if PUSH.get().is_some() {
@@ -327,6 +363,7 @@ pub(crate) async fn upgrade(
     }
     // A browser has its session cookie; the terminal client (`moqui tui --server`) has its login key, and no session.
     let factory = Arc::clone(&state.factory);
+    let client = site.client_text();
     let (session_id, credential, loaded) = match session_cookie(&headers, site.https()) {
         Some(cookie) => {
             let session_id = match verify_session_cookie(&cookie) {
@@ -334,8 +371,11 @@ pub(crate) async fn upgrade(
                 Ok(_) | Err(_) => return plain(401, "unauthorized"),
             };
             let lookup_id = session_id.clone();
-            let looked = Arc::clone(&factory);
-            let found = on_pool(&factory, move || user_of(&looked, &lookup_id).map(|user| (user, false))).await;
+            let (looked, from) = (Arc::clone(&factory), client.clone());
+            let found = on_pool(&factory, move || {
+                user_of(&looked, &lookup_id, &from).map(|user| (user, false))
+            })
+            .await;
             (
                 session_id.clone(),
                 Credential::Session(session_id),
@@ -355,11 +395,11 @@ pub(crate) async fn upgrade(
                 Ok(hash) => hash,
                 Err(_) => return plain(401, "unauthorized"),
             };
-            let client = site.client_text();
+            let from = client.clone();
             (
-                "login-key".to_string(),
+                LOGIN_KEY.to_string(),
                 Credential::LoginKeyHash(hashed),
-                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &client)).await),
+                Ok::<_, tokio::task::JoinError>(on_pool(&factory, move || key_login(&key, &from)).await),
             )
         }
     };
@@ -382,7 +422,7 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     ws.max_message_size(moqui_core::cluster::MAX_CLUSTER_BODY)
         .max_frame_size(moqui_core::cluster::MAX_CLUSTER_BODY)
-        .on_upgrade(move |socket| run_socket(socket, factory, session_id, user_id, credential, closing))
+        .on_upgrade(move |socket| run_socket(socket, factory, session_id, user_id, (credential, client), closing))
 }
 
 /// The origin a request was made to (scheme, host and port), as the screens' CORS check works it out
@@ -481,19 +521,21 @@ pub(crate) fn session_cookie(headers: &HeaderMap, https: bool) -> Option<String>
         .iter()
         .filter_map(|value| value.to_str().ok())
         .collect();
-    cookie_value(&cookies.join("; "), session_cookie_name(https)).filter(|value| !value.is_empty())
+    cookie_value(&cookies.join("; "), &session_cookie_name(https)).filter(|value| !value.is_empty())
 }
 
-/// The userId of an HTTP session, or none when no one is logged in to it. Blocks on the request pool.
+/// The userId of an HTTP session used from `client`, or none when no one is logged in to it ([`user_of`]). Blocks on the
+/// request pool.
 pub(crate) fn session_user(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
+    client: String,
 ) -> Result<Option<String>, CoreError> {
     let owner = Arc::clone(&factory);
     let looked = Arc::clone(&factory);
     let rx = factory
         .request_pool()
-        .try_submit(owner, move || user_of(&looked, &session_id))?;
+        .try_submit(owner, move || user_of(&looked, &session_id, &client))?;
     match rx.recv() {
         Ok(result) => result,
         Err(_) => Err(CoreError::new("request worker stopped")),
@@ -508,7 +550,9 @@ pub(crate) fn key_user(
     client: String,
 ) -> Result<(Option<String>, bool), CoreError> {
     let owner = Arc::clone(&factory);
-    let rx = factory.request_pool().try_submit(owner, move || key_login(&key, &client))?;
+    let rx = factory
+        .request_pool()
+        .try_submit(owner, move || key_login(&key, &client))?;
     match rx.recv() {
         Ok(result) => result,
         Err(_) => Err(CoreError::new("request worker stopped")),
@@ -529,7 +573,31 @@ pub(crate) fn key_login(key: &str, client: &str) -> Result<(Option<String>, bool
     Ok((user, failed))
 }
 
-pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
+/// The user logged in to an HTTP session now, on a request worker: none when no one is, or when the account is disabled
+/// for good or past its end date (impl-admin F42), as a login key's user is ([`moqui_core::user::login_key_user_by_hash`]).
+/// Every upgrade and recheck of a socket or stream by a session cookie asks here, so an open one of an account closed
+/// since then ends at its next check. None too when the account's or its groups' `ipAllowed` leaves out `client`, the
+/// address the request came from (empty when it had none).
+pub(crate) fn user_of(
+    factory: &ExecutionContextFactory,
+    session_id: &str,
+    client: &str,
+) -> Result<Option<String>, CoreError> {
+    let stands =
+        |user_id: &str| moqui_core::user::with_client_ip(client, || moqui_core::user::session_user_stands(user_id));
+    match session_user_id(factory, session_id)? {
+        Some(user_id) if stands(&user_id)? => Ok(Some(user_id)),
+        _ => Ok(None),
+    }
+}
+
+/// [`user_of`] for a socket or stream opened with a login key, by the key's stored hash.
+pub(crate) fn key_user_of(hash: &str, client: &str) -> Result<Option<String>, CoreError> {
+    moqui_core::user::with_client_ip(client, || moqui_core::user::login_key_user_by_hash(hash))
+}
+
+/// The userId of an HTTP session, whatever the state of its account.
+fn session_user_id(factory: &ExecutionContextFactory, session_id: &str) -> Result<Option<String>, CoreError> {
     // a presenter's content tab only reads (plans/archive/Assist-Presenter.md §2.3): its screen requests run in the
     // read fence, and the sockets and streams that check the cookie here (notifications, terminals, agents, run
     // events, uploads) are refused it, as no user; so is the browser that takes a picture of a page as its user
@@ -538,25 +606,7 @@ pub(crate) fn user_of(factory: &ExecutionContextFactory, session_id: &str) -> Re
     {
         return Ok(None);
     }
-    // a login the eventual flush has not written yet is in the live session of this node
-    if let Some(user_id) = moqui_core::user::live_session_user_id(factory, session_id) {
-        return Ok(user_id);
-    }
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz)
-        .ok_or_else(|| CoreError::new("no execution context is entered"))?;
-    let facade = factory
-        .entity()
-        .ok_or_else(|| CoreError::new("the entity facade is not installed"))?;
-    let row = facade
-        .find("moqui.server.HttpSession")?
-        .eq("sessionId", Value::string(session_id))
-        .one()?;
-    Ok(row.and_then(|row| {
-        row.get("userId")
-            .and_then(Value::as_str)
-            .filter(|user_id| !user_id.is_empty())
-            .map(str::to_string)
-    }))
+    moqui_core::user::session::session_user_id(factory, session_id)
 }
 
 async fn run_socket(
@@ -564,7 +614,7 @@ async fn run_socket(
     factory: Arc<ExecutionContextFactory>,
     session_id: String,
     user_id: String,
-    credential: Credential,
+    (mut credential, client): (Credential, String),
     mut shutdown: tokio::sync::watch::Receiver<bool>,
 ) {
     let (tx, mut rx) = tokio::sync::mpsc::channel(SOCKET_QUEUE);
@@ -573,9 +623,11 @@ async fn run_socket(
         id,
         user_id,
         session_id,
-        topics: Mutex::new(HashSet::new()),
+        topics: Mutex::default(),
         tx,
         overflow: tokio::sync::Notify::new(),
+        latest: room::Latest::default(),
+        voice: room::OfSlot::default(),
     });
     register(&slot);
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket open");
@@ -588,7 +640,8 @@ async fn run_socket(
     let mut ping = tokio::time::interval(PING_IN_CALL);
     ping.tick().await;
     let mut pinged = tokio::time::Instant::now();
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
+    let mut signed_out = false;
     loop {
         tokio::select! {
             biased;
@@ -607,12 +660,14 @@ async fn run_socket(
                 break;
             }
             _ = check.tick() => {
-                let current = credential.user(&factory).await;
+                credential.follow(&factory);
+                let current = credential.user(&factory, &client).await;
                 if !matches!(current, Ok(Some(ref user)) if user == &slot.user_id) {
                     let _ = send_within(&mut socket, Message::Close(Some(axum::extract::ws::CloseFrame {
                         code: 1008,
                         reason: "authentication is no longer valid".into(),
                     }))).await;
+                    signed_out = current.is_ok();
                     break;
                 }
             }
@@ -620,7 +675,7 @@ async fn run_socket(
                 if matches!(incoming, Some(Ok(Message::Text(_) | Message::Binary(_)))) {
                     last_heard = tokio::time::Instant::now();
                 }
-                if !handle_incoming(&mut socket, &factory, &slot, incoming).await {
+                if !handle_incoming(&mut socket, &factory, &slot, &mut credential, incoming).await {
                     break;
                 }
             }
@@ -635,12 +690,22 @@ async fn run_socket(
                 // Marking it sent is a database write; it does not hold up the next notification.
                 mark_after_send(&factory, &slot.user_id, push.message_id);
             }
+            // after the queue: where people are waits for what is not to be lost
+            () = slot.latest.ready() => {
+                let mut open = true;
+                for frame in slot.latest.take(std::time::Instant::now()) {
+                    open = open && send_within(&mut socket, frame).await;
+                }
+                if !open {
+                    break;
+                }
+            }
             _ = ping.tick() => {
                 if last_heard.elapsed() >= idle {
                     tracing::debug!(session_id = %slot.session_id, "notification socket idle, closed");
                     break;
                 }
-                if pinged.elapsed() + PING_IN_CALL / 2 < PING_EVERY && !rtc::in_call(id) {
+                if pinged.elapsed() + PING_IN_CALL / 2 < PING_EVERY && !rtc::in_call(id) && !slot.voice.has_line() {
                     continue;
                 }
                 pinged = tokio::time::Instant::now();
@@ -652,6 +717,8 @@ async fn run_socket(
     }
     tracing::debug!(session_id = %slot.session_id, user_id = %slot.user_id, "notification socket closed");
     end_socket(&factory, id, &mut rx);
+    watch::socket_closed(&factory, id, signed_out);
+    form::socket_closed(&factory, id);
     offline_when_gone(&factory, &slot.user_id);
 }
 
@@ -664,6 +731,7 @@ fn end_socket(factory: &Arc<ExecutionContextFactory>, id: u64, rx: &mut tokio::s
     collab::socket_closed(factory, id);
     calc::socket_closed(factory, id);
     rtc::socket_closed(factory, id);
+    room::socket_closed(factory, id);
 }
 
 /// The `webroot` webapp's `/notws` `endpoint` `timeout` in milliseconds, else an hour.
@@ -680,10 +748,15 @@ async fn handle_incoming(
     socket: &mut WebSocket,
     factory: &Arc<ExecutionContextFactory>,
     slot: &Arc<Slot>,
+    credential: &mut Credential,
     incoming: Option<Result<Message, axum::Error>>,
 ) -> bool {
     match incoming {
         Some(Ok(Message::Text(text))) => {
+            // where the page's user is among others (JSON with `room` first), ten times a second
+            if room::handle(factory, slot, &text) {
+                return true;
+            }
             // a co-editing frame (JSON with `collab`)
             if collab::handle(factory, slot, &text, None).await {
                 return true;
@@ -696,10 +769,22 @@ async fn handle_incoming(
             if rtc::handle(factory, slot, &text) {
                 return true;
             }
-            // A topic change is a set update on this socket; it needs no execution context or worker.
-            if let Some(command) = parse_command(&text) {
-                apply_command(slot, command);
+            // what the page of this tab shows (JSON with `watch`)
+            if watch::handle(factory, slot, credential, &text) {
+                return true;
             }
+            // what is typed into a form others fill in too (JSON with `form`)
+            if form::handle(factory, slot, &text) {
+                return true;
+            }
+            // A topic change is a set update on this socket; it needs no execution context or worker.
+            if let Some((command, names)) = parse_command(&text) {
+                apply_command(slot, command, names);
+            }
+            true
+        }
+        Some(Ok(Message::Pong(payload))) => {
+            slot.latest.heard(&payload);
             true
         }
         Some(Ok(Message::Ping(payload))) => send_within(socket, Message::Pong(payload)).await,
@@ -708,42 +793,40 @@ async fn handle_incoming(
     }
 }
 
-fn parse_command(text: &str) -> Option<TopicCommand> {
+/// A topic command, `subscribe:` or `unsubscribe:`, and its comma separated names.
+fn parse_command(text: &str) -> Option<(TopicCommand, &str)> {
     let text = text.trim();
-    let (subscribe, names) = if let Some(rest) = text.strip_prefix("subscribe:") {
-        (true, rest)
-    } else {
-        (false, text.strip_prefix("unsubscribe:")?)
-    };
-    let names = names
-        .split(',')
-        .map(|name| name.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .collect();
-    if subscribe {
-        Some(TopicCommand::Subscribe(names))
-    } else {
-        Some(TopicCommand::Unsubscribe(names))
+    if let Some(names) = text.strip_prefix("subscribe:") {
+        return Some((TopicCommand::Subscribe, names));
     }
+    text.strip_prefix("unsubscribe:")
+        .map(|names| (TopicCommand::Unsubscribe, names))
 }
 
-fn apply_command(slot: &Slot, command: TopicCommand) {
+/// Change the topics `slot` follows by the comma separated `names`. What is past [`MAX_TOPICS`] or
+/// [`MAX_TOPIC_COMMAND`] is left out, and the log says so once a socket, with no name: a client writes those.
+fn apply_command(slot: &Slot, command: TopicCommand, names: &str) {
     let mut topics = lock(&slot.topics);
-    match command {
-        TopicCommand::Subscribe(names) => {
-            for name in names {
-                if topics.len() >= MAX_TOPICS && !topics.contains(&name) {
-                    tracing::warn!(session_id = %slot.session_id, "notification socket over {MAX_TOPICS} topics; {name} not followed");
-                    continue;
-                }
-                topics.insert(name);
+    let mut left_out = names.len() > MAX_TOPIC_COMMAND;
+    if !left_out {
+        let mut names = names.split(',').map(str::trim).filter(|name| !name.is_empty());
+        for name in names.by_ref().take(MAX_TOPICS) {
+            if command == TopicCommand::Unsubscribe {
+                topics.names.remove(name);
+            } else if topics.names.len() < MAX_TOPICS {
+                topics.names.insert(name.to_string());
+            } else {
+                left_out |= !topics.names.contains(name);
             }
         }
-        TopicCommand::Unsubscribe(names) => {
-            for name in names {
-                topics.remove(&name);
-            }
-        }
+        left_out |= names.next().is_some();
+    }
+    if left_out && !topics.warned {
+        topics.warned = true;
+        tracing::warn!(
+            session_id = %slot.session_id,
+            "a notification socket asked for more topics than the {MAX_TOPICS} it may follow; the rest are not followed"
+        );
     }
 }
 
@@ -789,11 +872,11 @@ fn offline_when_gone(factory: &Arc<ExecutionContextFactory>, user_id: &str) {
 }
 
 #[cfg_attr(not(feature = "rtc"), allow(dead_code))]
-/// Sends `text` to the socket `slot_id` of this server, when it is open; false when it is not, or its queue is full
-/// (a call frame is dropped then, and the client renegotiates).
+/// Sends `text` to the socket `slot_id` of this server, or to the terminal in this process with that id ([`link`]), when it
+/// is open; false when it is not, or its queue is full (a call frame is dropped then, and the client renegotiates).
 pub(crate) fn push_to_socket(slot_id: u64, text: String) -> bool {
     let Some(slot) = lock(sockets()).by_id.get(&slot_id).cloned() else {
-        return false;
+        return link::push(slot_id, &text);
     };
     slot.tx
         .try_send(Push {
@@ -801,6 +884,11 @@ pub(crate) fn push_to_socket(slot_id: u64, text: String) -> bool {
             message_id: String::new(),
         })
         .is_ok()
+}
+
+#[cfg(feature = "rtc")]
+fn slots_of(user_id: &str) -> Vec<u64> {
+    lock(sockets()).by_user.get(user_id).cloned().unwrap_or_default()
 }
 
 fn has_socket(user_id: &str) -> bool {
@@ -873,7 +961,7 @@ fn fan_out_notice(message: &TopicMessage) -> usize {
     let visited = slots.len();
     for slot in slots {
         let wanted = {
-            let topics = lock(&slot.topics);
+            let topics = &lock(&slot.topics).names;
             topics.contains("ALL") || (!topic.is_empty() && topics.contains(&topic))
         };
         if !wanted {

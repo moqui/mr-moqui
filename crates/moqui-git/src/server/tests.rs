@@ -69,6 +69,27 @@ pub(crate) fn user(entity: &EntityFacade, username: &str) {
     row.create(entity).unwrap();
 }
 
+/// `username`'s account as failed sign-ins leave it: locked for a while, not closed.
+pub(crate) fn lock_for_a_while(fixture: &Fixture, username: &str) {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut row = fixture
+        .entity
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .eq("userId", Value::string(username))
+        .one()
+        .unwrap()
+        .unwrap();
+    let now = Value::I64(moqui_core::user::now_millis());
+    row.set("disabled", Value::string("Y"));
+    row.set(
+        "disabledDateTime",
+        moqui_lib::object::basic_convert(&now, "Timestamp").value,
+    );
+    row.update(&fixture.entity).unwrap();
+}
+
 /// Two users: the writer has every action on every repository, the reader only `view`.
 pub(crate) fn fixture(name: &str) -> Fixture {
     fixture_in(name, std::path::PathBuf::from("."))
@@ -925,6 +946,8 @@ fn a_db_repository_keeps_pushed_deltas_and_sends_them_back() {
     git_ok(&source, &home, &["reset", "--hard", "HEAD~1"]);
     git_ok(&source, &home, &["push", "--force", "origin", "main"]);
     git_ok(&source, &home, &["push", "origin", "--delete", "copy"]);
+    // the collection keeps what an update still running may read
+    settled(&fixture);
     {
         let _entered = fixture.context.enter();
         let provider = crate::provider(fixture.context.factory()).unwrap();
@@ -932,15 +955,7 @@ fn a_db_repository_keeps_pushed_deltas_and_sends_them_back() {
         store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
         let mut options = crate::gc::GcOptions::from_conf(false, std::time::Duration::from_secs(120));
         options.reflog_millis = 0;
-        // the updates of the pushes are older than the window, and done
         let _authz = fixture.context.disable_authz();
-        fixture
-            .entity
-            .find("moqui.resource.GitUpdate")
-            .unwrap()
-            .eq("repositoryId", Value::string(id))
-            .update_all([("ecaStatus".to_string(), Value::string("done"))])
-            .unwrap();
         let outcome = provider.gc(Some(id), &options).unwrap();
         let report = outcome[0].1.as_ref().unwrap();
         assert!(report.deleted >= 3, "the commit, tree and blob of round 12: {report:?}");
@@ -1238,9 +1253,19 @@ fn lfs_objects_are_uploaded_downloaded_and_locked_over_the_batch_api() {
     assert_eq!(body, content[1000..2000]);
     let (status, _, _) = batch("art", &reader, "upload");
     assert_eq!(status, 403);
-    // a download token does not upload
-    let (status, _, _) = http(&base, "PUT", &path_of(&upload), &[("Authorization", &token)], &content);
-    assert_eq!(status, 403);
+    // a download token does not upload, not even the writer's, who may upload (v5.0.0-9.2.2)
+    let (_, _, body) = batch("art", &writer, "download");
+    let writers = json_of(&body)["objects"][0]["actions"]["download"]["header"]["Authorization"].clone();
+    for download_token in [token.as_str(), writers.as_str().unwrap()] {
+        let (status, _, _) = http(
+            &base,
+            "PUT",
+            &path_of(&upload),
+            &[("Authorization", download_token)],
+            &content,
+        );
+        assert_eq!(status, 403);
+    }
 
     // another repository does not have the object until it is uploaded there; then it is stored once
     let (_, _, body) = batch("other", &writer, "download");
@@ -1808,6 +1833,7 @@ fn a_fetch_unshallows_only_commits_its_readers_read() {
             peeled: None,
         }],
         review: Vec::new(),
+        shallow: Vec::new(),
     };
     let readable: HashSet<gix::ObjectId> = [visible, tip].into_iter().collect();
     let wanted = |ids: &[gix::ObjectId]| -> Result<HashSet<gix::ObjectId>, moqui_core::context::Error> {
@@ -1907,6 +1933,7 @@ fn a_v0_negotiation_walks_history_once_for_haves_that_add_nothing() {
             })
             .collect(),
         review: Vec::new(),
+        shallow: Vec::new(),
     };
     let wanted = |ids: &[gix::ObjectId]| -> Result<HashSet<gix::ObjectId>, moqui_core::context::Error> {
         Ok(ids.iter().copied().collect())
@@ -2298,6 +2325,81 @@ fn an_updates_events_run_as_its_pusher_or_no_one_never_as_the_caller() {
     assert!(rows.contains_key("UBY_GONE-none"), "{:?}", rows.keys());
     assert!(
         !rows.keys().any(|key| key.ends_with(&format!("-{WRITER}"))),
+        "{:?}",
+        rows.keys()
+    );
+}
+
+/// The events of a push by a narrow credential (an app password, an access token) run with what that credential may; those
+/// of a whole sign-in's with all its user may.
+#[test]
+fn a_pushs_events_have_the_scope_of_its_credential() {
+    let fixture = fixture("eca-scope");
+    moqui_core::service::git_eca::install(
+        fixture.context.factory(),
+        r#"<gitecas>
+            <giteca rule-name="May" event="post-receive"><actions>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="row"
+                    map="{testId: updateId + '-' + ec.user.hasPermission('CONF_EDIT')}"/>
+                <entity-create value-field="row"/></actions></giteca>
+        </gitecas>"#,
+    );
+    define(&fixture, "scoped", "db");
+    let _entered = fixture.context.enter();
+    {
+        let _authz = fixture.context.disable_authz();
+        for (entity, fields) in [
+            ("moqui.security.UserGroup", vec![("userGroupId", "GIT_CONF")]),
+            (
+                "moqui.security.UserGroupMember",
+                vec![("userGroupId", "GIT_CONF"), ("userId", WRITER)],
+            ),
+            (
+                "moqui.security.UserGroupPermission",
+                vec![("userGroupId", "GIT_CONF"), ("userPermissionId", "CONF_EDIT")],
+            ),
+            (
+                crate::events::GIT_UPDATE,
+                vec![
+                    ("updateId", "WHOLE"),
+                    ("repositoryId", "scoped"),
+                    ("source", "push"),
+                    ("ecaStatus", "pending"),
+                    ("userId", WRITER),
+                ],
+            ),
+            (
+                crate::events::GIT_UPDATE,
+                vec![
+                    ("updateId", "NARROW"),
+                    ("repositoryId", "scoped"),
+                    ("source", "push"),
+                    ("ecaStatus", "pending"),
+                    ("userId", WRITER),
+                    ("narrowScope", "git"),
+                ],
+            ),
+        ] {
+            let mut row = EntityValue::make(&fixture.entity, entity).unwrap();
+            for (name, value) in fields {
+                row.set(name, Value::string(value));
+            }
+            if entity.ends_with("Member") || entity.ends_with("Permission") {
+                row.set("fromDate", Value::I64(0));
+            }
+            row.create(&fixture.entity).unwrap();
+        }
+    }
+    moqui_core::user::internal_login_user(WRITER).unwrap();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    for id in ["WHOLE", "NARROW"] {
+        provider.process_update(id).unwrap();
+    }
+    assert_eq!(moqui_core::user::withhold::floor_scope(), None, "the caller is whole");
+    drop(_entered);
+    let rows = test_rows(&fixture);
+    assert!(
+        rows.contains_key("WHOLE-true") && rows.contains_key("NARROW-false"),
         "{:?}",
         rows.keys()
     );

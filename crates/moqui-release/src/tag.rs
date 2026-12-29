@@ -39,18 +39,24 @@ pub struct Target {
     pub version: String,
 }
 
-/// The repositories at the version: the root when the framework is at it, each helper and each component that is a
-/// repository of its own when it is; the others listed with their own versions.
+/// The repositories at the version: the root when the framework is at it, each helper and each component of the release
+/// (`versions::in_release`) that is a repository of its own when it is; the others listed with their own versions.
 pub fn targets(root: &Path, version: &str) -> (Vec<Target>, Vec<String>) {
     let framework = versions::workspace_version(root).unwrap_or_default();
     let (components, _) = versions::components(root);
+    let listed = versions::listed_addons(root);
     let helpers = versions::helper_crates(root);
     let mut chosen = Vec::new();
     let mut others = Vec::new();
     for repo in repos::discover(root) {
+        let component = components.iter().find(|c| c.dir == repo.path);
+        if component.is_some_and(|c| !versions::in_release(c, listed.as_deref())) {
+            others.push(format!("{} (not in addons.xml)", repo.rel));
+            continue;
+        }
         let own = if repo.rel == "." {
             Some(framework.clone())
-        } else if let Some(c) = components.iter().find(|c| c.dir == repo.path) {
+        } else if let Some(c) = component {
             c.version.clone()
         } else {
             helpers
@@ -206,7 +212,7 @@ pub fn run(root: &Path, opts: &Options) -> Result<String, String> {
         let _ = writeln!(out, "  {} ({})", target.repo.rel, target.repo.name);
     }
     if !others.is_empty() {
-        let _ = writeln!(out, "Not tagged, at other versions: {}", others.join(", "));
+        let _ = writeln!(out, "Not tagged: {}", others.join(", "));
     }
     if opts.push {
         let mut failed = Vec::new();

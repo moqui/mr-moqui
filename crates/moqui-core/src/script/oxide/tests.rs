@@ -262,6 +262,30 @@ fn values_convert_back_as_on_quickjs() -> Result<(), Error> {
     Ok(())
 }
 
+/// SEC-SCR-201: an array's length is only what the script says it is, so one of holes is refused before room is made
+/// for it. An array with elements, or a short one with holes, is a list as before.
+#[test]
+fn an_array_that_is_nearly_all_holes_is_refused() -> Result<(), Error> {
+    for script in [
+        "(() => { const a = []; a.length = 4294967295; return a; })()",
+        "(() => { const a = [1]; a[100000] = 2; return {rows: a}; })()",
+    ] {
+        let err = value(script).unwrap_err();
+        assert!(err.message().contains("mostly empty"), "{script}: {}", err.message());
+    }
+    let Value::List(short) = value("(() => { const a = [1]; a[5] = 2; return a; })()")? else {
+        panic!("a list");
+    };
+    assert_eq!(short.len(), 6);
+    let Value::List(long) =
+        value("(() => { const a = Array.from({length: 70000}, (_, i) => i); a.name = 'x'; return a; })()")?
+    else {
+        panic!("a list");
+    };
+    assert_eq!((long.len(), long.last()), (70_000, Some(&Value::I32(69_999))));
+    Ok(())
+}
+
 #[test]
 fn an_integer_past_the_safe_range_is_an_error() -> Result<(), Error> {
     clear_context_stack();
@@ -828,6 +852,28 @@ fn the_deadline_does_not_stop_the_runtimes_start() {
     crate::script::run::DEADLINE.with(|deadline| deadline.set(None));
     let nested = started.unwrap_or_else(|err| panic!("the start: {}", err.message()));
     assert!(nested.is_err(), "the nested script ran past its deadline: {nested:?}");
+}
+
+/// OWASP ASVS v5.0.0-1.3.12: a match that backtracks without end stops with an error that the script catches and goes on
+/// after, with no deadline set, and one that reads a long text through does not.
+#[test]
+fn a_pattern_that_backtracks_without_end_is_stopped() -> Result<(), Error> {
+    clear_context_stack();
+    push_context_frame();
+    // the back-reference keeps it from the engine's automaton, which answers `(a+)+$` at once
+    let stopped = value(
+        "(() => { try { return /^(a+)+\\1$/.test('a'.repeat(60) + '!') } catch (e) { return e.name + ': ' + e.message } })()",
+    )?;
+    assert_eq!(
+        stopped,
+        Value::string("InternalError: regular expression takes too many steps")
+    );
+    // the control: the same script after it, and scans of 8 MB that find nothing, or what is at the end
+    let long = "(() => { const text = 'one two, <b>three</b> '.repeat(400000); \
+                return [/\\bfour\\b/.test(text), /<[^>]*>[^<]*!$/.test(text), /two.*three<\\/b> $/.test(text), \
+                    text.replace(/<[^>]*>/g, '').length].join() })()";
+    assert_eq!(value(long)?, Value::string("false,false,true,6000000"));
+    Ok(())
 }
 
 /// The globals the host shims make on oxide are read-only, as QuickJS makes them: an assignment throws, in sloppy code

@@ -34,14 +34,18 @@ pub mod apps;
 pub mod ask;
 pub mod browser;
 pub mod call_screen;
+pub mod cancel_video;
 pub mod catalog;
 pub mod data;
 pub mod dates;
 pub mod delegate;
 pub mod discover;
+pub(crate) mod documents;
 pub mod format;
 pub mod lazy;
 pub mod live;
+pub mod make_image;
+pub mod make_video;
 pub mod mcp_client;
 pub mod page;
 pub mod page_looks;
@@ -63,6 +67,7 @@ pub mod suggest;
 pub mod tasks;
 pub mod title;
 pub mod ui;
+pub mod watch;
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
@@ -307,6 +312,9 @@ pub struct ToolSpec {
     /// repositories. Neither offered to nor run by a worker whose words may not leave this server
     /// ([`crate::run::wall::refuse_out`]).
     pub goes_out: bool,
+    /// What goes out goes to the model bound to a feature here, and to no other system: a private conversation holds it as
+    /// its other model calls, to a local endpoint or the one its user was told of, and does not ask ([`crate::private`]).
+    pub to_model: bool,
 }
 
 impl ToolSpec {
@@ -325,6 +333,7 @@ impl ToolSpec {
             lazy: false,
             mcp: false,
             goes_out: false,
+            to_model: false,
         }
     }
 
@@ -405,10 +414,12 @@ pub enum PauseKind {
     Wait,
     /// The tab the user works in, asked for something of its page ([`page`]): a few seconds at most.
     Page,
+    /// A change of something the conversation watches ([`crate::agent_watch`]), until the time `pauseRef` says.
+    Watch,
 }
 
 impl PauseKind {
-    pub const ALL: [PauseKind; 9] = [
+    pub const ALL: [PauseKind; 10] = [
         PauseKind::Approval,
         PauseKind::Question,
         PauseKind::Handoff,
@@ -418,6 +429,7 @@ impl PauseKind {
         PauseKind::Worker,
         PauseKind::Wait,
         PauseKind::Page,
+        PauseKind::Watch,
     ];
 
     pub fn enum_id(self) -> &'static str {
@@ -431,6 +443,7 @@ impl PauseKind {
             PauseKind::Worker => "AgpsWorker",
             PauseKind::Wait => "AgpsWait",
             PauseKind::Page => "AgpsPage",
+            PauseKind::Watch => "AgpsWatch",
         }
     }
 
@@ -441,7 +454,10 @@ impl PauseKind {
     /// Whether the run goes on by itself, with no one to decide or answer: its watcher ends the pause
     /// ([`crate::run::waits`]).
     pub fn goes_on_alone(self) -> bool {
-        matches!(self, PauseKind::Wait | PauseKind::Page | PauseKind::Worker)
+        matches!(
+            self,
+            PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch
+        )
     }
 
     /// An authentication need is AuthRequired; the rest are InputRequired.
@@ -490,6 +506,22 @@ pub struct ToolInput {
 /// context logged in as the user, a READ under the read fence.
 pub trait AgentTool: Send + Sync {
     fn spec(&self) -> &ToolSpec;
+
+    /// The Dev Assist source tool alone can open a workspace selection in this session's tree.
+    fn workspace_document(
+        &self,
+        _user: &str,
+        _conversation: &str,
+        _selection: &Json,
+    ) -> Option<moqui_core::document::Source> {
+        None
+    }
+
+    /// The name an agent's policy rules know it by: its own, or that of a part of a tool which a rule offers alone
+    /// ([`data::RESULTS`]).
+    fn policy_name(&self) -> &str {
+        &self.spec().name
+    }
 
     fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome;
 
@@ -679,6 +711,13 @@ pub struct ToolPolicy {
 }
 
 impl ToolPolicy {
+    /// Agents opt in to Dev AIDE by pinning at least one development tool.
+    pub(crate) fn dev_agent(&self) -> bool {
+        ["artifact", "source", "check", "propose_edit"]
+            .iter()
+            .any(|tool| self.pins(tool))
+    }
+
     /// Whether nothing the agent does under these rules changes anything: each rule allows no more than a read, up to one
     /// that fits every tool. Without that last one, a tool no rule names is offered whatever it does.
     pub fn only_reads(&self) -> bool {
@@ -817,14 +856,16 @@ pub fn offered(
     extra: &[Arc<dyn AgentTool>],
 ) -> Vec<Offered> {
     let mut out: Vec<Offered> = Vec::new();
-    let replaced = |name: &str| extra.iter().any(|tool| tool.spec().name == name);
+    let results = data::results_only(policy);
+    let extra = || extra.iter().chain(&results);
+    let replaced = |name: &str| extra().any(|tool| tool.spec().name == name);
     let known = registered().iter().filter(|tool| !replaced(&tool.spec().name));
-    for tool in known.chain(extra) {
+    for tool in known.chain(extra()) {
         let spec = tool.spec();
         if !spec.fits(caps, variant) || (spec.lazy && !policy.pins(&spec.name)) {
             continue;
         }
-        let rule = policy.rule_for(spec);
+        let rule = policy.rule_as(tool.policy_name(), spec.classification);
         if !rule.offered {
             continue;
         }

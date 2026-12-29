@@ -19,6 +19,7 @@
 mod condition;
 mod view;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -28,9 +29,10 @@ use moqui_lib::node::MNode;
 pub use condition::{ConditionGroup, ConditionItem, DateFilter, ECondition, EntityConditionDef};
 pub use view::{
     prefixed_name, AliasAll, AliasExpr, CaseAlias, ComplexAlias, ComplexField, ComplexPart, FieldAlias, MemberEntity,
-    PqAlias, SubSelect, AGGREGATE_FUNCTIONS,
+    MemberKey, PqAlias, SubSelect, AGGREGATE_FUNCTIONS,
 };
 
+use crate::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
 use view::SourceField;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +40,84 @@ pub struct DictionaryType {
     pub type_name: String,
     pub java_type: String,
     pub default_sql_type: String,
+}
+
+/// The attribute of [`GenericUse`].
+const GENERIC_ACCESS: &str = "generic-access";
+
+/// What the generic tools (entity REST, Service REST entity resources, the data pages and grid, data loads and entity
+/// sync of a request, ETL, generic and nested entity-auto calls) may do with an entity: its `generic-access`. The
+/// entity's own services and screens, and component, command line and full backup loads, are not held to it. Ordered
+/// from open to closed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum GenericUse {
+    /// Read and written: `any`, the default.
+    #[default]
+    Any,
+    /// Read, and written only by its own services: `read`.
+    Read,
+    /// Neither: `none`.
+    Closed,
+}
+
+impl GenericUse {
+    /// The attribute's value.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Any => "any",
+            Self::Read => "read",
+            Self::Closed => "none",
+        }
+    }
+
+    /// What `node` says, `None` when it does not. A value that is none of the three is logged and closes the entity.
+    fn said(node: &MNode) -> Option<Self> {
+        let text = optional_attr(node, GENERIC_ACCESS)?;
+        Some(match text.as_str() {
+            "any" => Self::Any,
+            "read" => Self::Read,
+            "none" => Self::Closed,
+            _ => {
+                tracing::error!(
+                    "Entity {} has {GENERIC_ACCESS} {text}, which is not any, read or none: taken as none",
+                    optional_attr(node, "entity-name").unwrap_or_default()
+                );
+                Self::Closed
+            }
+        })
+    }
+}
+
+/// What the open screens that show an entity's records are told of them (`watch` on the entity, docs/logic/Entity-Watch.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchUse {
+    /// Nothing: its records are not watched.
+    Off,
+    /// That they changed, and never who else has one open.
+    Changes,
+    /// That they changed, and who else has one open.
+    Full,
+}
+
+impl WatchUse {
+    /// What `node` says, `None` when it does not. A value that is none of the three is logged and taken as `changes`, which
+    /// shows nobody.
+    fn said(node: &MNode) -> Option<Self> {
+        let text = optional_attr(node, "watch")?;
+        Some(match text.as_str() {
+            "true" => Self::Full,
+            "changes" => Self::Changes,
+            "false" => Self::Off,
+            _ => {
+                tracing::error!(
+                    "Entity {} has watch {text}, which is not true, changes or false: taken as changes",
+                    optional_attr(node, "entity-name").unwrap_or_default()
+                );
+                Self::Changes
+            }
+        })
+    }
 }
 
 /// How a decrypt of an encrypted field is logged (`audit` on the field, plans/archive/Sealed-Secrets.md §3.10).
@@ -97,6 +177,36 @@ pub struct FieldDefinition {
     pub deprecated: bool,
 }
 
+/// The dictionary type of a vector field ([`VectorField`]).
+pub const VECTOR_TYPE: &str = "vector";
+
+/// A `type="vector"` field (docs/data/Vector-Search.md): an embedding of the row, kept in a column the framework adds
+/// beside the table where the database has `pgvector`, and found with a nearest find. It is not among
+/// [`EntityDefinition::fields`], so no select, write, cache, form, export or service parameter carries it. Its size and
+/// model come from the embedding profile it names, in the conf.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct VectorField {
+    pub name: String,
+    /// `column-name`, or the upper-case underscored field name (before database folding). Its three companion columns
+    /// are this name with `_MODEL`, `_AT` and `_HASH`.
+    pub column_name: String,
+    /// `embed-profile`: the conf's `embedding-profile` of that name; `default` when the field names none.
+    pub profile: String,
+    /// `embed-from`: the text fields of the entity the framework embeds, in this order. Empty: the application sets
+    /// the vector.
+    pub embed_from: Vec<String>,
+    /// `vector-index`: false only for `none`, which leaves out the nearest-neighbor index (an exact scan).
+    pub index: bool,
+}
+
+impl VectorField {
+    /// Whether the framework fills the vector (the field names source fields).
+    #[must_use]
+    pub fn framework_filled(&self) -> bool {
+        !self.embed_from.is_empty()
+    }
+}
+
 impl FieldDefinition {
     /// Provenance on a stored row. A similarly named key or business field of another type is unaffected.
     pub fn is_creation_stamp(&self) -> bool {
@@ -110,6 +220,11 @@ impl FieldDefinition {
     /// True when the Java type is a string, which is when Java applies `UPPER()` for ignore-case.
     pub fn is_text(&self) -> bool {
         is_text_java_type(&self.java_type)
+    }
+
+    /// A `type="json"` field, whose value is a map ([`crate::json_field`]).
+    pub fn is_json(&self) -> bool {
+        self.field_type == JSON_TYPE
     }
 }
 
@@ -147,13 +262,109 @@ pub struct Relationship {
     /// `getRelationshipExpandedKeyMapInternal` does. Filled at load.
     pub key_pairs: Vec<(String, String)>,
     pub key_values: Vec<KeyValue>,
+    /// `filter-through`, as written: the entity filters hold a row of this entity as they hold the related record. What a
+    /// find goes by is [`EntityDefinition::filter_parents`].
+    pub filter_through: Option<FilterThrough>,
+    pub filter_empty: FilterEmpty,
 }
 
+/// How much the record of a marked relationship says of who may see a row (`relationship@filter-through`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilterThrough {
+    /// The row is seen by those who may see the related record, and the record of each other relationship marked so.
+    All,
+    /// The record of one of the relationships marked so is enough.
+    Any,
+    /// Another text than the attribute takes.
+    Invalid,
+}
+
+impl FilterThrough {
+    fn parse(text: Option<&str>) -> Option<Self> {
+        Some(match text.filter(|text| !text.is_empty())? {
+            "all" => Self::All,
+            "any" => Self::Any,
+            _ => Self::Invalid,
+        })
+    }
+}
+
+/// Who finds a row that names no record by a marked relationship (`relationship@filter-empty`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FilterEmpty {
+    /// Nobody a filter set holds.
+    #[default]
+    Nobody,
+    /// All; one a filter set holds does not write it.
+    Shared,
+}
+
+/// The records whose entity filters hold the rows of an entity, by its marked relationships ([`FilterThrough`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum FilterParents {
+    /// No relationship is marked.
+    #[default]
+    None,
+    Held(Vec<FilterParent>),
+    /// A mark does not lead to one record of another entity ([`EntityModel::problems`]): who may see a row is not known, so
+    /// under a filter set nobody does.
+    Invalid,
+}
+
+/// One entity whose filters hold the rows of another ([`FilterParents`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilterParent {
+    /// The full name.
+    pub entity_name: String,
+    /// Field of the held entity to primary key field of this one, for the whole key.
+    pub key_pairs: Vec<(String, String)>,
+    pub through: FilterThrough,
+    pub empty: FilterEmpty,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct IndexDefinition {
     pub name: String,
     pub unique: bool,
+    /// The key fields, in order.
     pub fields: Vec<String>,
+    /// The fields of `fields` kept in descending order (`index-field@descending`).
+    pub descending: Vec<String>,
+    /// `include-field`: fields stored in the index but not part of its key.
+    pub include: Vec<String>,
+    /// `nulls-equal` on a unique index: two rows with the same values and an empty field are the same key.
+    pub nulls_equal: bool,
+    pub method: IndexMethod,
+    /// `econdition` elements, all of which a row in the index meets: a partial index.
+    pub conditions: Vec<IndexCondition>,
+}
+
+/// How an index is kept (`index@method`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IndexMethod {
+    #[default]
+    Btree,
+    /// A small summary of each range of pages, for a column whose values follow the order rows are written in.
+    Brin,
+    /// Every key and value of a json field, for an equality on any of its keys. Postgres only: no index elsewhere.
+    Gin,
+}
+
+/// One condition of a partial index: a field against nothing or a literal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IndexCondition {
+    pub field_name: String,
+    pub operator: IndexOperator,
+    /// Empty for the null tests.
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexOperator {
+    IsNull,
+    IsNotNull,
+    Equals,
+    NotEquals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,8 +389,14 @@ pub struct EntityDefinition {
     pub table_name: String,
     pub group: Option<String>,
     pub entity_use: String,
+    /// `use` is written on it, and not the default of an entity that says none.
+    pub entity_use_said: bool,
     pub cache: String,
     pub authorize_skip: String,
+    /// `generic-access`, `None` when the definition does not say.
+    pub generic_access: Option<GenericUse>,
+    /// `watch`, `None` when the definition does not say: [`EntityDefinition::watch_use`].
+    pub watch: Option<WatchUse>,
     pub create_only: bool,
     pub enable_audit_log: Option<String>,
     pub sequence_bank_size: u64,
@@ -201,7 +418,11 @@ pub struct EntityDefinition {
     pub is_view: bool,
     pub short_alias: Option<String>,
     pub fields: Vec<FieldDefinition>,
+    /// The `type="vector"` fields, which are not among `fields` ([`VectorField`]).
+    pub vectors: Vec<VectorField>,
     pub relationships: Vec<Relationship>,
+    /// The entities whose filters hold this one's rows. Filled at load.
+    pub filter_parents: FilterParents,
     pub indexes: Vec<IndexDefinition>,
     pub masters: Vec<MasterDefinition>,
     /// `member-entity` and `member-relationship` in document order. Complete after
@@ -230,6 +451,20 @@ impl std::fmt::Debug for EntityDefinition {
 }
 
 impl EntityDefinition {
+    /// Whether the entity's records are watched: as `watch` says, else all but those of an entity that is cached or whose
+    /// `use` is configuration or logging.
+    #[must_use]
+    pub fn watch_use(&self) -> WatchUse {
+        self.watch.unwrap_or_else(|| {
+            let quiet = self.cache == "true" || matches!(self.entity_use.as_str(), "configuration" | "logging");
+            if quiet {
+                WatchUse::Off
+            } else {
+                WatchUse::Full
+            }
+        })
+    }
+
     /// An empty view-entity to fill in code, then pass to [`EntityModel::complete_view`].
     pub fn new_view(entity_name: impl Into<String>, package_name: impl Into<String>) -> Self {
         let entity_name = entity_name.into();
@@ -248,6 +483,11 @@ impl EntityDefinition {
 
     pub fn field(&self, name: &str) -> Option<&FieldDefinition> {
         self.fields.iter().find(|field| field.name == name)
+    }
+
+    /// The `type="vector"` field of this name ([`VectorField`]).
+    pub fn vector(&self, name: &str) -> Option<&VectorField> {
+        self.vectors.iter().find(|vector| vector.name == name)
     }
 
     /// Primary key field names. For a view, the aliases of member primary keys.
@@ -285,6 +525,64 @@ impl EntityDefinition {
         }
     }
 
+    /// The key of a json field `name` names (`customFields.severity`, `customFields.weight:number-decimal`); `None` for
+    /// any other name. A name whose field is a json field but whose key is not one is an error, so it is in no SQL.
+    pub fn json_key(&self, name: &str) -> Result<Option<JsonKey>, Error> {
+        let Some((field, rest)) = JsonKey::split(name) else {
+            return Ok(None);
+        };
+        if !self.is_json_field(field) {
+            return Ok(None);
+        }
+        JsonKey::of(field, rest).map(Some)
+    }
+
+    /// Whether `name` is a json field, or a view's alias of one: a map, which no condition compares as a whole.
+    pub fn is_json_field(&self, name: &str) -> bool {
+        if self.is_view {
+            self.alias(name).is_some_and(FieldAlias::is_json)
+        } else {
+            self.field(name).is_some_and(FieldDefinition::is_json)
+        }
+    }
+
+    /// Whether `name` is one a find can compare, order by and select: a field, an alias of a view, or a key of a json
+    /// one. A name of a json field that is not a key of it is no more one than any unknown name.
+    pub fn can_read(&self, name: &str) -> bool {
+        self.has_field(name) || matches!(self.json_key(name), Ok(Some(_)))
+    }
+
+    /// The Java type a find reads `name` as: [`Self::java_type_of`], or a json key's.
+    pub fn read_type_of(&self, name: &str) -> Result<Option<&str>, Error> {
+        if let Some(java_type) = self.java_type_of(name) {
+            return Ok(Some(java_type));
+        }
+        Ok(self.json_key(name)?.map(|key| key.java_type()))
+    }
+
+    /// The alias of a view `name` reads: the one it names, or for a key of a json alias one that reads the key of the
+    /// field that alias reads.
+    pub(crate) fn alias_read(&self, name: &str) -> Result<Option<Cow<'_, FieldAlias>>, Error> {
+        if let Some(alias) = self.alias(name) {
+            return Ok(Some(Cow::Borrowed(alias)));
+        }
+        let Some(key) = self.json_key(name)? else {
+            return Ok(None);
+        };
+        let Some(alias) = self.alias(key.field()) else {
+            return Ok(None);
+        };
+        let member_field = format!("{}.{}:{}", alias.field_name(), key.key(), key.type_name());
+        Ok(Some(Cow::Owned(FieldAlias {
+            name: key.name(),
+            field: Some(member_field),
+            field_type: Some(key.type_name().to_string()),
+            java_type: key.java_type().to_string(),
+            is_pk: false,
+            ..alias.clone()
+        })))
+    }
+
     /// Java type of a field, or of an alias for a view. Empty when the alias has no type.
     pub fn java_type_of(&self, name: &str) -> Option<&str> {
         if self.is_view {
@@ -294,8 +592,14 @@ impl EntityDefinition {
         }
     }
 
-    fn view_field(&self, name: &str) -> Option<SourceField> {
-        if self.is_view {
+    fn view_field(&self, name: &str) -> Result<Option<SourceField>, Error> {
+        if let Some(key) = self.json_key(name)? {
+            return Ok(self.view_field(key.field())?.map(|source| SourceField {
+                field_type: Some(key.type_name().to_string()),
+                ..source
+            }));
+        }
+        Ok(if self.is_view {
             self.alias(name).map(|alias| SourceField {
                 field_type: alias.field_type.clone(),
                 is_pk: alias.is_pk,
@@ -317,7 +621,7 @@ impl EntityDefinition {
                 ai_opt_out: field.ai_opt_out,
                 enable_localization: field.enable_localization,
             })
-        }
+        })
     }
 
     /// Full relationship name, `short-alias`, or the related entity name when there is no title.
@@ -331,6 +635,21 @@ impl EntityDefinition {
         self.member_entities
             .iter()
             .find(|member| member.entity_alias == entity_alias)
+    }
+
+    /// Whether a row of the view may be there without one of `member`: the member, or one it is joined through, is
+    /// optional.
+    pub fn may_be_missing(&self, member: &MemberEntity) -> bool {
+        let mut at = Some(member);
+        // no more steps than there are members, for a view whose joins go round
+        for _ in 0..self.member_entities.len() {
+            match at {
+                Some(member) if member.join_optional => return true,
+                Some(member) => at = member.join_from_alias.as_deref().and_then(|alias| self.member(alias)),
+                None => return false,
+            }
+        }
+        false
     }
 
     pub fn alias(&self, name: &str) -> Option<&FieldAlias> {
@@ -358,6 +677,7 @@ pub struct EntityModel {
     by_name: HashMap<String, Vec<usize>>,
     by_short_alias: HashMap<String, usize>,
     problems: Vec<String>,
+    encrypted_names: std::sync::OnceLock<std::collections::HashSet<String>>,
 }
 
 impl EntityModel {
@@ -488,10 +808,12 @@ impl EntityModel {
             by_name,
             by_short_alias,
             problems,
+            encrypted_names: std::sync::OnceLock::new(),
         };
         model.complete_views();
         // A relationship to a view expands against the view's primary key aliases, which exist now.
         expand_key_pairs(&mut model.entities, &model.by_full);
+        link_filter_parents(&mut model.entities, &model.by_full, &mut model.problems);
         Ok(model)
     }
 
@@ -540,6 +862,19 @@ impl EntityModel {
 
     pub fn entities(&self) -> &[EntityDefinition] {
         &self.entities
+    }
+
+    /// Whether an entity of the model has an encrypted field called `name`: what a form's field of that name most likely is,
+    /// when it is none of the form's own record.
+    pub fn is_encrypted_name(&self, name: &str) -> bool {
+        let names = self.encrypted_names.get_or_init(|| {
+            let fields = self.entities.iter().flat_map(|entity| entity.fields.iter());
+            fields
+                .filter(|field| field.encrypt)
+                .map(|field| field.name.clone())
+                .collect()
+        });
+        names.contains(name)
     }
 
     pub fn full_names(&self) -> Vec<&str> {
@@ -598,11 +933,18 @@ impl EntityModel {
         }
         self.entities.retain(|entity| !failed.contains(&entity.full_name));
         for entity in &mut self.entities {
-            entity
-                .relationships
-                .retain(|relationship| !failed.contains(&relationship.related));
+            let mut unheld = false;
+            entity.relationships.retain(|relationship| {
+                let keep = !failed.contains(&relationship.related);
+                unheld |= !keep && relationship.filter_through.is_some();
+                keep
+            });
+            if unheld {
+                entity.filter_parents = FilterParents::Invalid;
+            }
         }
         (self.by_full, self.by_name, self.by_short_alias) = indexes_of(&self.entities);
+        self.encrypted_names = std::sync::OnceLock::new();
     }
 
     /// Complete the view at `index` (its member views first); whether it completed.
@@ -841,7 +1183,17 @@ fn extended_copy(node: &MNode, full_name: &str, extends: &[MNode]) -> MNode {
 
 /// Apply an `extend-entity` to the entity node it names, a copy of the one its document holds.
 fn extend_into(entity_node: &MNode, extend_node: &MNode) -> Result<(), Error> {
+    let own_access = GenericUse::said(entity_node);
     entity_node.copy_attributes_from(extend_node);
+    // an extension may keep more from the generic tools than the entity says, never less
+    if let Some(own) = own_access.filter(|own| GenericUse::said(extend_node).is_some_and(|said| said < *own)) {
+        tracing::error!(
+            "extend-entity {} opens generic-access further than the entity does: it stays {}",
+            optional_attr(entity_node, "entity-name").unwrap_or_default(),
+            own.as_str()
+        );
+        entity_node.set_attribute(GENERIC_ACCESS, own.as_str());
+    }
     for field in extend_node.children_named("field") {
         let name = require_attr(&field, "name")?;
         if let Some(existing) = entity_node.first_named_attrs("field", &[("name", name.as_str())]) {
@@ -923,8 +1275,8 @@ fn parse_entity(
     let create_only = is_true(node, "create-only");
     let enable_audit_log = optional_attr(node, "enable-audit-log");
     let no_update_stamp = is_true(node, "no-update-stamp");
-    let mut fields = if is_view {
-        Vec::new()
+    let (mut fields, vectors) = if is_view {
+        (Vec::new(), Vec::new())
     } else {
         parse_fields(
             node,
@@ -934,6 +1286,26 @@ fn parse_entity(
             legacy_names,
         )?
     };
+    let custom_fields = is_true(node, "custom-fields");
+    if custom_fields {
+        if is_view || !dictionary_names.contains(JSON_TYPE) || fields.iter().any(|field| field.name == CUSTOM_FIELDS) {
+            return Err(located(
+                node,
+                format!(
+                    "entity {full_name} has custom-fields, which needs an entity with a table, no field named \
+                     {CUSTOM_FIELDS} and dictionary type {JSON_TYPE}"
+                ),
+            ));
+        }
+        fields.push(FieldDefinition {
+            name: CUSTOM_FIELDS.to_string(),
+            column_name: default_sql_name(CUSTOM_FIELDS, legacy_names),
+            field_type: JSON_TYPE.to_string(),
+            enable_audit_log: Some("true".to_string()),
+            create_only,
+            ..FieldDefinition::default()
+        });
+    }
     if !is_view && !no_update_stamp && !fields.iter().any(|field| field.name == "lastUpdatedStamp") {
         if !dictionary_names.contains("date-time") {
             return Err(located(
@@ -954,6 +1326,7 @@ fn parse_entity(
     for field in &mut fields {
         field.java_type = java_of(&field.field_type);
     }
+    check_vectors(node, &full_name, &fields, &vectors, no_update_stamp)?;
     let relationships = node
         .children_named("relationship")
         .iter()
@@ -964,6 +1337,10 @@ fn parse_entity(
         .iter()
         .map(parse_index)
         .collect::<Result<Vec<_>, _>>()?;
+    if custom_fields {
+        indexes.push(custom_fields_index(&table_name));
+    }
+    check_json_indexes(node, &fields, &indexes)?;
     // an index on a field found by value is on its blind index column: its own values are random (§3.2)
     for index in &mut indexes {
         for name in &mut index.fields {
@@ -1039,8 +1416,11 @@ fn parse_entity(
         table_name,
         group: optional_attr(node, "group").or_else(|| optional_attr(node, "group-name")),
         entity_use: optional_attr(node, "use").unwrap_or_else(|| "transactional".to_string()),
+        entity_use_said: optional_attr(node, "use").is_some(),
         cache: optional_attr(node, "cache").unwrap_or_else(|| "false".to_string()),
         authorize_skip: optional_attr(node, "authorize-skip").unwrap_or_else(|| "false".to_string()),
+        generic_access: GenericUse::said(node),
+        watch: WatchUse::said(node),
         create_only,
         enable_audit_log,
         sequence_bank_size: parse_u64(node, "sequence-bank-size", 50)?,
@@ -1057,7 +1437,9 @@ fn parse_entity(
         is_view,
         short_alias: optional_attr(node, "short-alias"),
         fields,
+        vectors,
         relationships,
+        filter_parents: FilterParents::None,
         indexes,
         masters,
         member_entities,
@@ -1066,6 +1448,40 @@ fn parse_entity(
         alias_alls,
         entity_condition,
     })
+}
+
+/// The index of the field `custom-fields="true"` adds. Partial, so a row with no custom field costs it nothing, not even
+/// an entry for its null: any equality on a key implies the condition.
+fn custom_fields_index(table_name: &str) -> IndexDefinition {
+    IndexDefinition {
+        name: format!("CF_{table_name}").chars().take(60).collect(),
+        fields: vec![CUSTOM_FIELDS.to_string()],
+        method: IndexMethod::Gin,
+        conditions: vec![IndexCondition {
+            field_name: CUSTOM_FIELDS.to_string(),
+            operator: IndexOperator::IsNotNull,
+            value: String::new(),
+        }],
+        ..IndexDefinition::default()
+    }
+}
+
+/// A gin index is of one json field, and no other index has a json field: a btree over a document answers no find.
+fn check_json_indexes(node: &MNode, fields: &[FieldDefinition], indexes: &[IndexDefinition]) -> Result<(), Error> {
+    let is_json = |name: &String| fields.iter().any(|field| field.name == *name && field.is_json());
+    for index in indexes {
+        let problem = match index.method {
+            IndexMethod::Gin if index.fields.len() != 1 || !index.fields.iter().all(is_json) => {
+                "is gin, which is for one json field"
+            }
+            IndexMethod::Btree | IndexMethod::Brin if index.fields.iter().chain(&index.include).any(is_json) => {
+                "has a json field, which only a gin index of that field alone can have"
+            }
+            _ => continue,
+        };
+        return Err(located(node, format!("index {} {problem}", index.name)));
+    }
+    Ok(())
 }
 
 /// The name of the column that holds the blind index of the field `field` (plans/archive/Sealed-Secrets.md §3.2, Blind index):
@@ -1150,8 +1566,9 @@ fn parse_fields(
     entity_audit: Option<&str>,
     dictionary: &HashSet<&str>,
     legacy_names: bool,
-) -> Result<Vec<FieldDefinition>, Error> {
+) -> Result<(Vec<FieldDefinition>, Vec<VectorField>), Error> {
     let mut fields = Vec::new();
+    let mut vectors = Vec::new();
     for child in node.named_iter("field") {
         let name = require_attr(&child, "name")?;
         let field_type = require_attr(&child, "type")?;
@@ -1161,9 +1578,38 @@ fn parse_fields(
                 format!("field {name} type {field_type} is not a dictionary type"),
             ));
         }
+        if field_type == VECTOR_TYPE {
+            vectors.push(parse_vector_field(&child, name, legacy_names)?);
+            continue;
+        }
+        for attribute in ["embed-from", "embed-profile", "vector-index"] {
+            if child.attribute(attribute).is_some() {
+                return Err(located(
+                    &child,
+                    format!("field {name} has {attribute}, which is for a field of type vector"),
+                ));
+            }
+        }
+        if field_type == JSON_TYPE {
+            let flags = ["is-pk", "encrypt", "enable-localization", "audit-identity", "not-null"];
+            let refused = flags.iter().find(|name| is_true(&child, name)).or_else(|| {
+                ["default", "index"]
+                    .iter()
+                    .find(|name| optional_attr(&child, name).is_some())
+            });
+            if let Some(attribute) = refused {
+                return Err(located(
+                    &child,
+                    format!("field {name} has {attribute}, which a field of type json cannot have"),
+                ));
+            }
+        }
         let audit_identity = is_true(&child, "audit-identity");
         if audit_identity && is_true(&child, "encrypt") {
-            return Err(located(&child, format!("encrypted field {name} cannot be an audit-identity")));
+            return Err(located(
+                &child,
+                format!("encrypted field {name} cannot be an audit-identity"),
+            ));
         }
         fields.push(FieldDefinition {
             column_name: optional_attr(&child, "column-name").unwrap_or_else(|| default_sql_name(&name, legacy_names)),
@@ -1188,7 +1634,113 @@ fn parse_fields(
             deprecated: is_true(&child, "deprecated"),
         });
     }
-    Ok(fields)
+    Ok((fields, vectors))
+}
+
+/// A `type="vector"` field. It holds a derived value in a column of its own kind, so what makes a field a key, a
+/// secret, a logged or a required value is refused on it.
+fn parse_vector_field(child: &MNode, name: String, legacy_names: bool) -> Result<VectorField, Error> {
+    for attribute in ["is-pk", "encrypt", "not-null", "enable-localization", "audit-identity"] {
+        if is_true(child, attribute) {
+            return Err(located(child, format!("vector field {name} cannot have {attribute}")));
+        }
+    }
+    if child.attribute_is("enable-audit-log", "true") || child.attribute_is("enable-audit-log", "update") {
+        return Err(located(
+            child,
+            format!("vector field {name} cannot have enable-audit-log"),
+        ));
+    }
+    for attribute in ["default", "index"] {
+        if child.attribute(attribute).is_some() {
+            return Err(located(child, format!("vector field {name} cannot have {attribute}")));
+        }
+    }
+    let index = match optional_attr(child, "vector-index").as_deref() {
+        None | Some("hnsw") => true,
+        Some("none") => false,
+        Some(other) => {
+            return Err(located(
+                child,
+                format!("vector field {name} has vector-index {other}; it is hnsw or none"),
+            ))
+        }
+    };
+    let embed_from: Vec<String> = optional_attr(child, "embed-from")
+        .unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|field| !field.is_empty())
+        .map(str::to_string)
+        .collect();
+    let profile = optional_attr(child, "embed-profile").unwrap_or_else(|| "default".to_string());
+    if profile.is_empty()
+        || !profile
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(located(
+            child,
+            format!("vector field {name} has embed-profile {profile:?}; a profile name is letters, digits, - and _"),
+        ));
+    }
+    Ok(VectorField {
+        column_name: optional_attr(child, "column-name").unwrap_or_else(|| default_sql_name(&name, legacy_names)),
+        name,
+        profile,
+        embed_from,
+        index,
+    })
+}
+
+/// A vector field's name is no other field's, and each field it is embedded from is a plain text field of the entity:
+/// not a key's only meaning, not encrypted, and not one whose text reaches no model (`ai-opt-out`). A field the
+/// framework fills needs the entity's `lastUpdatedStamp`, which says when a row's text changed.
+fn check_vectors(
+    node: &MNode,
+    full_name: &str,
+    fields: &[FieldDefinition],
+    vectors: &[VectorField],
+    no_update_stamp: bool,
+) -> Result<(), Error> {
+    for (index, vector) in vectors.iter().enumerate() {
+        let name = &vector.name;
+        if fields.iter().any(|field| field.name == *name) || vectors[..index].iter().any(|other| other.name == *name) {
+            return Err(located(node, format!("entity {full_name} has two fields named {name}")));
+        }
+        if vector.framework_filled() && no_update_stamp {
+            return Err(located(
+                node,
+                format!(
+                    "vector field {name} of {full_name} has embed-from, which needs lastUpdatedStamp, and the entity has                      no-update-stamp"
+                ),
+            ));
+        }
+        for source in &vector.embed_from {
+            let Some(field) = fields.iter().find(|field| field.name == *source) else {
+                return Err(located(
+                    node,
+                    format!("vector field {name} of {full_name} is embedded from {source}, which is no field of it"),
+                ));
+            };
+            let why = if field.encrypt {
+                Some("is encrypted")
+            } else if field.ai_opt_out {
+                Some("is ai-opt-out")
+            } else if field.java_type != "String" {
+                Some("is not text")
+            } else {
+                None
+            };
+            if let Some(why) = why {
+                return Err(located(
+                    node,
+                    format!("vector field {name} of {full_name} cannot be embedded from {source}, which {why}"),
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Java `EntityJavaUtil.camelCaseToUnderscored`: split before *each* upper-case
@@ -1245,6 +1797,12 @@ fn parse_relationship(node: &MNode) -> Result<Relationship, Error> {
         key_map: parse_key_maps(node)?,
         key_pairs: Vec::new(),
         key_values: parse_key_values(node)?,
+        filter_through: node.with_attribute("filter-through", FilterThrough::parse),
+        filter_empty: if node.attribute_is("filter-empty", "shared") {
+            FilterEmpty::Shared
+        } else {
+            FilterEmpty::Nobody
+        },
     })
 }
 
@@ -1270,20 +1828,98 @@ fn parse_key_values(node: &MNode) -> Result<Vec<KeyValue>, Error> {
     Ok(values)
 }
 
-fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
+pub(crate) fn parse_index(node: &MNode) -> Result<IndexDefinition, Error> {
     let name = require_attr(node, "name")?;
     let mut fields = Vec::new();
+    let mut descending = Vec::new();
     for child in node.named_iter("index-field") {
-        fields.push(require_attr(&child, "name")?);
+        let field = require_attr(&child, "name")?;
+        if is_true(&child, "descending") {
+            descending.push(field.clone());
+        }
+        fields.push(field);
     }
     if fields.is_empty() {
         return Err(located(node, format!("index {name} has no index-field")));
     }
+    let include = node
+        .named_iter("include-field")
+        .map(|child| require_attr(&child, "name"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let method = match optional_attr(node, "method").as_deref() {
+        None | Some("btree") => IndexMethod::Btree,
+        Some("brin") => IndexMethod::Brin,
+        Some("gin") => IndexMethod::Gin,
+        Some(other) => {
+            return Err(located(
+                node,
+                format!("index {name} method must be btree, brin or gin, found {other}"),
+            ))
+        }
+    };
+    let unique = is_true(node, "unique");
+    let nulls_equal = is_true(node, "nulls-equal");
+    if nulls_equal && !unique {
+        return Err(located(node, format!("index {name} has nulls-equal and is not unique")));
+    }
+    if method != IndexMethod::Btree && (unique || !include.is_empty() || !descending.is_empty()) {
+        return Err(located(
+            node,
+            format!("index {name} is brin or gin, which has no unique, descending or include-field"),
+        ));
+    }
     Ok(IndexDefinition {
+        conditions: parse_index_conditions(node, &name)?,
         name,
-        unique: is_true(node, "unique"),
+        unique,
         fields,
+        descending,
+        include,
+        nulls_equal,
+        method,
     })
+}
+
+fn parse_index_conditions(node: &MNode, index: &str) -> Result<Vec<IndexCondition>, Error> {
+    let mut conditions = Vec::new();
+    for child in node.named_iter("econdition") {
+        let field_name = require_attr(&child, "field-name")?;
+        let value = child.attribute("value").unwrap_or_default();
+        let operator = match optional_attr(&child, "operator").as_deref() {
+            Some("is-null") => IndexOperator::IsNull,
+            Some("is-not-null") => IndexOperator::IsNotNull,
+            None | Some("equals") => IndexOperator::Equals,
+            Some("not-equals") => IndexOperator::NotEquals,
+            Some(other) => {
+                return Err(located(
+                    &child,
+                    format!(
+                        "index {index} condition operator must be is-null, is-not-null, equals or not-equals, found {other}"
+                    ),
+                ))
+            }
+        };
+        let null_test = matches!(operator, IndexOperator::IsNull | IndexOperator::IsNotNull);
+        if null_test != value.is_empty() {
+            return Err(located(
+                &child,
+                format!("index {index} condition on {field_name} needs a value for equals or not-equals only"),
+            ));
+        }
+        // the value is written into the statement, which takes no parameters
+        if value.chars().any(|ch| ch.is_control() || ch == '\\') || value.contains("${") {
+            return Err(located(
+                &child,
+                format!("index {index} condition on {field_name} has a value that is not a plain literal"),
+            ));
+        }
+        conditions.push(IndexCondition {
+            field_name,
+            operator,
+            value,
+        });
+    }
+    Ok(conditions)
 }
 
 fn parse_master(node: &MNode) -> Result<MasterDefinition, Error> {
@@ -1334,6 +1970,7 @@ fn resolve_relationships(
         .collect();
     for entity in entities.iter_mut() {
         let source = entity.full_name.clone();
+        let mut unheld = false;
         entity.relationships.retain_mut(|relationship| {
             let raw = relationship.related.clone();
             let found = names
@@ -1344,6 +1981,7 @@ fn resolve_relationships(
                     problems,
                     format!("Left out entity {source} relationship to {raw}: no entity is named {raw}"),
                 );
+                unheld |= relationship.filter_through.is_some();
                 return false;
             };
             relationship.name = relationship_name(relationship.title.as_deref(), &full_name);
@@ -1351,6 +1989,9 @@ fn resolve_relationships(
             relationship.related_entity_name = related_entity_name;
             true
         });
+        if unheld {
+            entity.filter_parents = FilterParents::Invalid;
+        }
     }
 }
 
@@ -1471,6 +2112,121 @@ fn expand_key_pairs(entities: &mut [EntityDefinition], by_full: &HashMap<String,
             relationship.key_pairs = pairs;
         }
     }
+}
+
+/// Fill `filter_parents` from the marked relationships. A mark that does not lead to one record of another entity by its
+/// whole key, or leads back to the entity, is logged and closes the entity ([`FilterParents::Invalid`]).
+fn link_filter_parents(
+    entities: &mut [EntityDefinition],
+    by_full: &HashMap<String, usize>,
+    problems: &mut Vec<String>,
+) {
+    let marked: Vec<usize> = (0..entities.len())
+        .filter(|&index| {
+            entities[index].filter_parents == FilterParents::None
+                && entities[index]
+                    .relationships
+                    .iter()
+                    .any(|relationship| relationship.filter_through.is_some())
+        })
+        .collect();
+    let mut refuse = |entity: &mut EntityDefinition, why: &str| {
+        entity.filter_parents = FilterParents::Invalid;
+        left_out(
+            problems,
+            format!(
+                "Entity {} is not held as its marked relationship says, so nobody a filter set holds finds a record of \
+                 it: {why}",
+                entity.full_name
+            ),
+        );
+    };
+    for &index in &marked {
+        let parents: Result<Vec<FilterParent>, String> = entities[index]
+            .relationships
+            .iter()
+            .filter_map(|relationship| Some((relationship, relationship.filter_through?)))
+            .map(|(relationship, through)| {
+                let parent = by_full.get(&relationship.related).map(|&parent| &entities[parent]);
+                filter_parent(&entities[index], relationship, through, parent)
+                    .map_err(|why| format!("relationship {} {why}", relationship.name))
+            })
+            .collect();
+        match parents {
+            Ok(parents) => entities[index].filter_parents = FilterParents::Held(parents),
+            Err(why) => refuse(&mut entities[index], &why),
+        }
+    }
+    let circles: Vec<usize> = marked
+        .into_iter()
+        .filter(|&index| is_held_by_itself(entities, by_full, index))
+        .collect();
+    for index in circles {
+        refuse(&mut entities[index], "the marks lead back to the entity");
+    }
+}
+
+/// The parent a relationship marked `through` names, or why it cannot be one.
+fn filter_parent(
+    entity: &EntityDefinition,
+    relationship: &Relationship,
+    through: FilterThrough,
+    parent: Option<&EntityDefinition>,
+) -> Result<FilterParent, &'static str> {
+    if through == FilterThrough::Invalid {
+        return Err("has a filter-through other than all or any");
+    }
+    if entity.is_view {
+        return Err("is of a view, which is held by its members");
+    }
+    if !relationship.relationship_type.starts_with("one") {
+        return Err("does not lead to one record");
+    }
+    let Some(parent) = parent.filter(|parent| !parent.is_view) else {
+        return Err("leads to a view");
+    };
+    if parent.group != entity.group {
+        return Err("leads to an entity of another group");
+    }
+    let key = parent.pk_field_names();
+    let whole = !key.is_empty()
+        && key.len() == relationship.key_pairs.len()
+        && key
+            .iter()
+            .all(|name| relationship.key_pairs.iter().any(|(_, related)| related == name))
+        && relationship
+            .key_pairs
+            .iter()
+            .all(|(field, _)| entity.field(field).is_some());
+    if !whole {
+        return Err("does not name the whole primary key");
+    }
+    Ok(FilterParent {
+        entity_name: parent.full_name.clone(),
+        key_pairs: relationship.key_pairs.clone(),
+        through,
+        empty: relationship.filter_empty,
+    })
+}
+
+/// Whether the parents of the entity at `start`, and theirs, come back to it.
+fn is_held_by_itself(entities: &[EntityDefinition], by_full: &HashMap<String, usize>, start: usize) -> bool {
+    let parents = |index: usize| match &entities[index].filter_parents {
+        FilterParents::Held(parents) => parents.as_slice(),
+        FilterParents::None | FilterParents::Invalid => &[],
+    };
+    let mut seen = HashSet::new();
+    let mut next = vec![start];
+    while let Some(index) = next.pop() {
+        for parent in parents(index) {
+            match by_full.get(&parent.entity_name) {
+                Some(&found) if found == start => return true,
+                Some(&found) if seen.insert(found) => next.push(found),
+                _ => {}
+            }
+        }
+    }
+    false
 }
 
 fn pk_strings(entity: &EntityDefinition) -> Vec<String> {

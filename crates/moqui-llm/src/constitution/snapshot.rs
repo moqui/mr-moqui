@@ -213,7 +213,9 @@ pub fn conversation_domains(facade: &EntityFacade, agent_domains: &[String], pat
     let Some(path) = path.map(|path| path.split(['?', '#']).next().unwrap_or(path).trim_end_matches('/')) else {
         return out;
     };
-    let path = path.strip_prefix("/qapps").map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
+    let path = path
+        .strip_prefix("/qapps")
+        .map_or_else(|| path.to_string(), |rest| format!("/apps{rest}"));
     let rows = crate::run::quietly(|| {
         facade
             .find("moqui.agent.AgentScreenDomain")?
@@ -258,12 +260,22 @@ pub fn kept_domains(facade: &EntityFacade, conversation_id: &str) -> Option<Vec<
 
 /// The prompt section of a run's Constitution, from its snapshot, with the application notes of the agent's
 /// `domains`; `None` when it has none or it cannot be read.
-/// `compact` (a small model, AS32) writes the rules' ids, titles and levels only ([`render::compact_section`]).
-pub fn section(facade: &EntityFacade, picked: &RunConstitution, domains: &[String], compact: bool) -> Option<String> {
+/// `compact` (a small model, AS32) writes the rules' ids, titles and levels only ([`render::compact_section`]). An agent with
+/// no tools to look a rule or a reference up (`looks_up` false) has the rules whole and no word of those tools.
+pub fn section(
+    facade: &EntityFacade,
+    picked: &RunConstitution,
+    domains: &[String],
+    compact: bool,
+    looks_up: bool,
+) -> Option<String> {
     let hash = picked.hash.as_deref()?;
     match load(facade, hash) {
-        Ok(Some(document)) if compact => Some(render::compact_section(&document, &picked.locale)),
-        Ok(Some(document)) => Some(render::prompt_section(&document, &picked.locale, domains).text),
+        Ok(Some(document)) if compact && looks_up => Some(render::compact_section(&document, &picked.locale)),
+        Ok(Some(document)) => {
+            let text = render::prompt_section(&document, &picked.locale, domains).text;
+            Some(if looks_up { text } else { render::without_hint(&text) })
+        }
         Ok(None) => {
             tracing::error!("the Constitution snapshot {hash} is missing, so the prompt has no Constitution");
             None

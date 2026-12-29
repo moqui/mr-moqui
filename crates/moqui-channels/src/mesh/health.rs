@@ -118,7 +118,7 @@ pub fn heard_within(last_heard: impl IntoIterator<Item = Option<u32>>, now_secs:
 pub fn queue_oldest(facade: &EntityFacade, bridge_id: &str) -> Option<i64> {
     let row = facade.find(DELIVERY).and_then(|find| {
         find.eq("chatBridgeId", Value::string(bridge_id))
-            .eq("statusEnumId", Value::string("CdsPending"))
+            .eq("statusId", Value::string("CdsPending"))
             .select_field("createdDate")
             .order_by("createdDate", false)
             .limit(1)

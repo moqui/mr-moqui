@@ -2,7 +2,7 @@
 
 OpenAI's API for the built-in engine's models, implemented once for the server's gateway
 ([Gateway](../../docs/ai/Gateway.md), `crates/moqui-llm/src/gateway`) and the helper's serve mode
-([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6): requests read into engine-neutral structs, the engine's events
+([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6): requests read into engine-neutral structs, the engine's events
 written back as the API's answers, and tool calls read out of a model's text. No candle or gemm, no framework
 crate and no transport: the caller parses HTTP, keeps its own keys, quotas and logs, and runs the engine.
 

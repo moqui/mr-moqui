@@ -25,7 +25,8 @@ downloaded with `hf` against a catalog entry.
 ## The catalog
 
 A component lists the models its scripts run in `ml/catalog.json` (found in each component as `skill/` is). Every file
-is its publisher's own at a pinned revision: no mirror, no conversion, no script ever downloaded (D6, D15).
+is its publisher's own at a pinned revision: the project hosts no mirror and no conversion, and no script is ever
+downloaded (D6, D15). An operator may name a mirror ([below](#a-mirror)).
 
 ```json
 {
@@ -59,12 +60,12 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | --- | --- |
 | `format` | 1. A file of another format is refused whole. |
 | `id` | Lower case letters, digits, `.`, `_` and `-`, at most 64: the model's directory in the store. Unique across all catalogs. |
-| `mode` | `embed`, `classify`, `stt`, `tts`, `vad` or `chat`: the contract its script implements (below). |
+| `mode` | `embed`, `classify`, `stt`, `tts`, `vad`, `chat`, `image` or `video`: the contract its script implements (below). |
 | `name`, `description` | For System; `name` defaults to the id. |
 | `script` | The model script's location (`component://…`), resolved by the framework. |
 | `settings` | A JSON object: the `conf` the script's `load(weights, conf)` gets. One script serves a family with different settings. |
-| `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>`. |
-| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). |
+| `repository`, `revision` | The Hugging Face repository and a 40-hex commit (never a branch). A file's URL is then `https://huggingface.co/<repository>/resolve/<revision>/<path>` (at `ml@download-endpoint` when that is another: [A mirror](#a-mirror)). |
+| `files` | Each file's `path` (relative to the model's directory, the repository's own path), `sha256` (lower case hex), `size` in bytes, and `url` when it is not made from the repository (https only). Only safetensors, GGUF and JSON or text files of at most 64 MiB (`.json`, `.txt`, `.jinja`, `.md`, `.model`, `.tiktoken`); a pickle (`.bin`, `.pth`, `.pt`, `.ckpt`, `.pkl`) is code and is refused. A weight file may say how its script loads it, for the memory need: `only` (the tensors under a name prefix: Qwen3-TTS's codec decoder), `quantize: false` (loaded dense, without the settings' `quantize`), and where its dtype is not `ec.ml.load`'s own rule (the dtype asked, else f32 on a CPU and the file's own on a GPU, f32 for bf16 on a GPU without it): `dtype` (always that: Qwen3-TTS's codec at `f32`), `dtype_instead` (a dtype asked and the one loaded: `{"f16": "f32"}`) and `dtype_on` (with none asked, on a device class: `{"vulkan-integrated": "f32"}`; the classes are `cpu`, `cuda`, `metal`, `vulkan` and `vulkan-integrated`). `device_setting` names the setting that says where its script loads the file: with `cpu` there it takes nothing of the GPU (an image model's text encoder, `encoder_device`). |
 | `vision` | For `chat`, optional: the model's vision tower, one GGUF given as a file of `files` is. The model answers text without it and sees images with it. No download of the model takes it along; it is asked for by itself ([Images](#images)). |
 | `licence` | `code` and `weights`, both required, shown before a download. |
 | `attribution` | The credit the licence asks for, shown in System and in the app's notices. |
@@ -73,7 +74,7 @@ is its publisher's own at a pinned revision: no mirror, no conversion, no script
 | `voices` | For `tts`: `id`, and optional `name`, `language`, `gender`. |
 | `embedding` | For `embed`, required: `dims`, `query_prefix`, `document_prefix`. |
 | `dtype` | What the script runs the weights at (`f32`, `f16`, `bf16`); absent is f32 on a CPU and the file's own on a GPU. Qwen3-TTS's script loads f16 at f32 (its code predictor overflows at f16). |
-| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). Its script's heap is given it too; where its calls take less of a GPU, its setting `gpu_working_mb` says how much, and that is what admission counts there. |
+| `working_memory_mb` | The working memory a session needs beyond its weights at the default context (256 when absent). Its script's heap is given it too; where its calls take less of a GPU, its setting `gpu_working_mb` (never more than this) says how much, and that is what admission counts there. |
 | `family` | The family it is a variant of (`qwen3-asr`): a binding may name the family, which resolves when a session opens ([Families](#families)). Lower case as an id, never a model's id; a family's variants share a mode. |
 | `devices` | `gpu`, `cpu` or both (absent): what the variant is meant for among its family's. A family prefers a `["gpu"]` variant on a GPU. |
 | `keeps_up_on` | Device classes (as `dtype_on` names them: `cpu`, `cuda`, `metal`, `vulkan`, `vulkan-integrated`; absent is every one): where the variant keeps up live, for its family. A family passes over it on a device of another class (Qwen3-TTS on a Mac's Metal; [Families](#families)), unless that leaves the family nothing at all; a binding of the model's own id runs it anywhere. For a model meant for a GPU alone (`devices` `["gpu"]`), the GPU build of the helper its Set up page names when that is not here ([Setting up a model](#setting-up-a-model)). |
@@ -85,8 +86,8 @@ is logged and skipped, and the others are kept. A file that is not JSON, or has 
 
 ## The framework's models
 
-`runtime/components/base/framework/ml/catalog.json` lists the Qwen3 defaults (plans §2.3, D30 to D32), each at its
-pinned revision with only the files its script reads:
+`runtime/components/base/framework/ml/catalog.json` lists the Qwen, Z-Image, FLUX.2 klein, FastWan, Glimmer and Mistral 5 Nano models. Each entry pins
+a revision and names the files its script reads.
 
 | Id | Mode | Script | Settings |
 | --- | --- | --- | --- |
@@ -98,10 +99,20 @@ pinned revision with only the files its script reads:
 | `qwen3-tts-1.7b-customvoice` | `tts` | `qwen3_tts.js` | the 0.6B's: Qwen3-TTS-12Hz-1.7B-CustomVoice, more natural, 4.5 GB on a GPU at bf16 with its codec at f32; the family `qwen3-tts`'s GPU variant (`devices` `["gpu"]`) on candle's CUDA and Vulkan (`keeps_up_on` `["cpu", "cuda", "vulkan"]`: on candle's Vulkan RTF 0.32 on an RTX 5070 Ti, on an M1 Pro's Metal 1.08 alone) |
 | `qwen3-1.7b-q8_0` | `chat` | `chat.js` | `max_tokens` (8192: the context, held to the file's 40960), `temperature` (0.7), `top_p` (0.8), `top_k` (20): Qwen's own GGUF (`Qwen/Qwen3-1.7B-GGUF`), 1.8 GB |
 | `qwen3-4b-q4_k_m` | `chat` | `chat.js` | the same; `Qwen/Qwen3-4B-GGUF`'s Q4_K_M, 2.5 GB |
-| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (2), `top_k` (20), `parked_mb` (8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
+| `z-image-turbo-q4_k_m` | `image` | `z_image.js` | [Z-Image-Turbo](#making-images) for a GPU of 8 GB: `transformer_file`, `encoder_file` (Qwen3-4B's Q4_K_M, the file of `qwen3-4b-q4_k_m`), `encoder_device` (cpu; gpu), `vae_tile` (512: a larger image is decoded in parts of this size), `max_side` (1536), `steps` (8), `width` and `height` (1024), `max_text_tokens` (512), `vae_dtype` (float16 on a GPU) |
+| `z-image-turbo-q8_0` | `image` | `z_image.js` | the same at 8 bits, for a GPU of 16 GB |
+| `flux2-klein-4b-q4_k_m` | `image` | `flux2_klein.js` | [FLUX.2 klein 4B](#making-images), which also changes images, for a GPU of 8 GB: Z-Image's settings with 4 `steps`, and `max_images` (2; up to 4), the most images one call may give it |
+| `flux2-klein-4b-q8_0` | `image` | `flux2_klein.js` | the same at 8 bits, for a GPU of 16 GB: `encoder_device` gpu, `vae_tile` 1024, `max_images` 4 |
+| `fastwan2.2-5b-q6_k` | `video` | `wan_video.js` | [FastWan2.2 5B](#making-videos) for a GPU of 8 GB: `width` and `height` (832 by 480) and `frames` (121) of a video that names none, `max_pixels` (832 by 480) and `max_frames` (121: 5 seconds), `encoder_device` (cpu; gpu) and `max_text_tokens` (512) |
+| `fastwan2.2-5b-q8_0` | `video` | `wan_video.js` | the same at 8 bits, for a GPU of 16 GB: up to 1280 by 704 |
+| `muse-glimmer-1.5-30b-int4` | `chat` | `glimmer.js` | [Meta INT4](#muse-glimmer-15-30b) with `max_tokens` 131072, `contexts` 1, `kv_cache` auto and `drafts` 15 |
+| `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `chat` | `glimmer.js` | [ISTA-DASLab IQ3_XXS](#muse-glimmer-15-30b) with the same settings, a Q4_K drafter and optional BF16 projector |
+| `nemochonk-nano-95b-a7b-concise-v2-q3_k` | `chat` | `nemochonk.js` | Mistral 5 Nano Concise v2, a preview: measured on Vulkan only, and it sees no images. `max_tokens` 65536, `contexts` 1, `mtp_drafts` 0, `second_device` (none; a second Vulkan GPU takes more of its experts, the rest run on the CPU), `parked_mb` 2048 and `reasoning_effort` high: `detectivevoke/Mistral-5-Nano-Concise-GGUF`'s Q3_K, two files of 45.7 GB, so it wants 64 GB of memory |
+| `nemochonk-nano-95b-a7b-preview-mxfp4_moe` | `chat` | `nemochonk.js` | the same for the original NemoChonk Nano Preview, `lmstudio-community/NemoChonk-Nano-95B-A7B-Preview-GGUF`'s with MXFP4 experts, two files of 55.2 GB |
+| `qwen4-35b-a3b-ud-q4_k_xl` | `chat` | `qwen4.js` | `places_itself`, `max_tokens` (131072), `kv_cache` (auto; fp8 for 262144 on two GPUs of 16 GB), `second_device` (auto), `mtp_drafts` (3), `top_k` (20), `parked_mb` (none: the conf's `ml@parked-mb`, 8192), `prefixes` (8), `batches` (the sessions share the model), and the other sampling settings by thinking or not, with no `contexts` (its plan chooses them: the callers served at once, each on a context of its own); its placement, cache and sampling settings offered on its Set up page: Unsloth's GGUF (`unsloth/Qwen4-35B-A3B-GGUF`'s UD-Q4_K_XL, a body of 24.7 GB and an engram of 11.5 GB), for CUDA GPUs (`devices` `["gpu"]`, `keeps_up_on` `["cuda"]`) |
 | `qwen4-35b-a3b-ud-iq4_nl` | `chat` | `qwen4.js` | the same, with `max_tokens` 65536, `kv_cache` fp8, `mtp_drafts` 0 and `parked_mb` 2048, and `contexts` 1 (its GPU's memory is the system's RAM, so the plan chooses no more): Unsloth's UD-IQ4_NL (a body of 21.6 GB and the same engram), for a Mac with 32 GB of memory, on its GPU by Metal (`keeps_up_on` `["metal"]`) |
 | `qwen4-35b-a3b-ud-q3_k_xl` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's: Unsloth's UD-Q3_K_XL (a body of 19.4 GB and the same engram), in 2 GB less memory at the same speed |
-| `qwen4-35b-a3b-gsq-rco-iq3_s` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's, with `engram` naming its n-gram table's file: ISTA-DASLab's GGUF at about 3.5 bits (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`'s IQ3_S, a body of 16.6 GB, and its Q8_0 engram of 21.8 GB, on disk), in 5 GB less memory than UD-IQ4_NL and a little slower, for the same Macs beside other programs; and for a CUDA or Vulkan GPU of 16 GB (`keeps_up_on` `["metal", "cuda", "vulkan"]`, tested on NVIDIA cards), where its plan keeps only a few layers' experts in RAM (7 at 65536 tokens with the drafting block on CUDA, 5 on Vulkan) against UD-Q4_K_XL's 20 or so (plans/Qwen4-Local.md §7) |
+| `qwen4-35b-a3b-gsq-rco-iq3_s` | `chat` | `qwen4.js` | the UD-IQ4_NL entry's, with `engram` naming its n-gram table's file: ISTA-DASLab's GGUF at about 3.5 bits (`ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF`'s IQ3_S, a body of 16.6 GB, and its Q8_0 engram of 21.8 GB, on disk), in 5 GB less memory than UD-IQ4_NL and a little slower, for the same Macs beside other programs; and for a CUDA or Vulkan GPU of 16 GB (`keeps_up_on` `["metal", "cuda", "vulkan"]`, tested on NVIDIA cards), where its plan keeps only a few layers' experts in RAM (7 at 65536 tokens with the drafting block on CUDA, 5 on Vulkan) against UD-Q4_K_XL's 20 or so (plans/archive/Qwen4-Local.md §7) |
 
 - Both text scripts are written on `ml/lib/transformer.js` and read the checkpoint's `config.json` with
   `ec.ml.read_json`. Every script also takes `dtype` (what `ec.ml.load` loads the weights at: absent is f32 on a CPU
@@ -159,12 +170,21 @@ pinned revision with only the files its script reads:
   bf16), and up to half again for a moment while a buffer doubles; the catalog's `working_memory_mb` (1536) covers it
   with the prefill's attention (chunks of 512 queries) and the codec's stream. On a GPU, in bf16, its `gpu_working_mb` (768)
   is what is counted. A larger `max_frames` or `max_text_tokens` needs more of both.
-- **Qwen4** (plans/Qwen4-Local.md) runs whole in Rust (`ec.ml.Qwen4`, docs/dev/JS-ML.md, "Whole models in Rust"):
+- **Qwen4** (plans/archive/Qwen4-Local.md) runs whole in Rust (`ec.ml.Qwen4`, docs/dev/JS-ML.md, "Whole models in Rust"):
   `ml/qwen4.js` renders, streams and keeps the conversation, with `ml/chat.js`'s contract and its text side
   (`lib/chat_text.js`: the template, untrusted text, tool calls held to a grammar, stops). Its own plan places it
-  over the session's GPU, a second CUDA GPU when the first lacks room (`second_device`), and the RAM for the experts
-  that fit nowhere else; the attention cache is allocated at load for the whole context, so a context the GPUs cannot
-  hold refuses the load with the plan's numbers. Its multi-token prediction block drafts `mtp_drafts` tokens a step,
+  over the session's GPU, a second GPU when the first lacks room (`second_device`), and RAM for the remaining experts.
+  On CUDA, `auto` takes the first other GPU that opens. On a discrete Vulkan GPU, `auto` prefers the other discrete
+  card with the most free memory among those with at least half the primary card's capacity. If the split would not
+  fit, or `cpu_expert_layers` is set, it uses the single-card plan. Set `none` to disable the second GPU or name it
+  explicitly (`cuda:N` or `vulkan:N`) to require a fitting split.
+  The attention cache is allocated at load for the whole context, so a context the GPUs cannot
+  hold refuses the load with the plan's numbers. Its multi-token prediction block drafts up to `mtp_drafts` tokens a step,
+  as many as pay by how many of the reply's drafts the model kept so far (none while it keeps few),
+  so prose is no slower than without drafts and code, lists and reasoning are 40 to 65% faster (UD-Q4_K_XL on two Vulkan
+  GPUs of 16 GB). The block takes about 0.6 GB: where that moves experts to RAM it costs more than it gives on prose, so
+  the entries for a Mac draft none, and `mtp_drafts` 3 is worth setting for GSQ-RCO IQ3_S on two GPUs (code 35% faster),
+  not on one of 16 GB. Drafts are
   kept by speculative sampling, so a sampled reply follows the model's own distribution. Sampling defaults are the
   model card's: thinking `temperature` 1.0, `top_p` 0.95, `presence_penalty` 0; without thinking 0.7, 0.8 and 1.5;
   `top_k` 20, `min_p` 0, `repetition_penalty` 1 for both; a setting or a call's option replaces them. It keeps each
@@ -188,7 +208,9 @@ pinned revision with only the files its script reads:
   another parks the one used longest ago in RAM (its states and its caches as far as it goes) and resumes
   its own, to the token, when it was parked: a conversation of 12,000 tokens and its snapshot park in 0.08 s and
   resume in 0.03 at fp8 (0.11 and 0.05 at f16), most of a short one's 0.06 and 0.02 its recurrent state (66 MB a
-  context). `parked_mb` (8192) bounds the RAM parked conversations take, the one used longest ago dropped past it.
+  context). `parked_mb` bounds the RAM parked conversations take, the one used longest ago dropped past it: a model's
+  Set up page sets it, else its catalog entry (2048 for the variants made for a Mac of 32 GB), else `ml@parked-mb`
+  (8192, in MiB), which the engine gives every catalog model that offers the setting and sets none.
   A user's conversations that start with the same tools and system message, or much of it, share having run them: the
   facade sends `cache_prefix`, the user, with each conversation's key; a new conversation parks its context where its
   system message ends and where it parts from an earlier one's, and the user's next one whose prompt starts with
@@ -202,7 +224,7 @@ pinned revision with only the files its script reads:
   greedy decoding 110 to 160 tokens a second, a reasoning reply sampled at 154 (79% of drafts kept), a paragraph of
   prose at 104 to 107 (36%; 2026-12-12, the sampler's top-k on the GPU). `-p moqui-llm --release --features ml,moqui-ml/cuda --lib qwen4_answers_through_its_binding --
   --ignored` answers a binding through the facade's `local` protocol.
-- **Qwen4 on a Mac** (plans/Qwen4-Metal.md): the whole model goes on the GPU, whose memory is the system's, so its plan
+- **Qwen4 on a Mac** (plans/archive/Qwen4-Metal.md): the whole model goes on the GPU, whose memory is the system's, so its plan
   takes the lesser of Metal's working set and the RAM macOS counts as available (and 1.5 GB more, had by compressing
   idle programs' pages), and refuses a load past it with the numbers and what to lower. UD-IQ4_NL at 65536 tokens of fp8
   cache takes 20.5 GB (21.1 with the prediction block). Measured on an M1 Pro (14 GPU cores, 32 GB, 2026-12-12;
@@ -221,9 +243,12 @@ pinned revision with only the files its script reads:
     result) with the tools and `enable_thinking`; every added token's text (the vocabulary's control and user-defined
     tokens: `<|im_end|>`, and Qwen's `<tool_call>`, `<tool_response>` and `<think>`, which match anywhere) in a user,
     system or tool message, in the tools and in an assistant's call arguments is made ordinary text first, so a
-    document cannot close a turn or forge a call; an assistant's own text is left as the model wrote it. It ends at an end token (the config's, `generation_config.json`'s and the family's:
+    document cannot close a turn or forge a call; so is it in an assistant's own text, where only a reply sent back as
+    the model wrote it keeps the marks of its call and its thought. It ends at an end token (the config's, `generation_config.json`'s and the family's:
     `<|im_end|>`, `<|eot_id|>`, ...), a stop string (never streamed), `max_tokens` new tokens (1024 by default) or
-    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. Sampling is the
+    the context; a prompt the context cannot hold is `context_overflow`, which the facade compacts on. A chat template
+    renders on a thread of its own with a stack of 512 MiB, of which only what a deeply nested value needs is used; where
+    the system gives no such thread it has 128 MiB, and the log says so. A template of over 256 KiB, or with a tag of over 6,000 tokens, is refused. Sampling is the
     catalog's settings (Qwen3's non-thinking ones), each overridable by an option; `seed` makes it reproducible.
   - **Tool calls** are the template family's: Hermes' and Qwen's `<tool_call>` (when the template writes it) and
     Llama 3's JSON reply. When the model opens one, a grammar (`ec.ml.Grammar`) holds what follows to `{"name": <a
@@ -241,8 +266,8 @@ pinned revision with only the files its script reads:
     generation prompt's empty think block, from there), appending over the rest in the same buffers. The kept caches
     are counted in the bytes of their buffers, the running conversation's included, within the model's working
     memory less 256 MiB (at least one context; the `cache_bytes` setting), the least recently used dropped first; at
-    most `max_conversations` (8), each dropped once idle `cache_idle_minutes` (30); they go with the session
-    (`ml@idle-unload-minutes`), and `info` reports them. A conversation's next turn goes to the session that kept it
+    most `max_conversations` (8), each dropped once idle `cache_idle_minutes` (120, as long as the model stays loaded
+    by default); they go with the session (`ml@idle-unload-minutes`), and `info` reports them. A conversation's next turn goes to the session that kept it
     (the engine's affinity: a session remembers every conversation it served; waiting up to 2 s for it to finish its
     release).
   - **Its memory** beyond the weights is the key/value cache at f32: 224 KiB a token for the 1.7B (28 layers, 8
@@ -283,7 +308,94 @@ GGUF's load, time to the first token of a 500-token prompt, prefill and decode t
 Speed is measured in a release build (`--release`):
 the dev profile builds gemm with debug assertions, which make its matmul about eight times slower.
 
+### Which chat model
+
+For Assist and other agents. The small `qwen3-*` chat models are for short, plain tasks, not for agents.
+
+| Machine | Model | Why |
+| --- | --- | --- |
+| One GPU of 16 GB | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | The best score of the local models here, 83 of 84 runs, in 13.3 GiB with its drafter |
+| The same, speed first | `qwen4-35b-a3b-gsq-rco-iq3_s` | Over three times as fast at a prompt and twice at a plain reply, but one run in four failed |
+| Two GPUs of 16 GB | `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` on one, or `qwen4-35b-a3b-ud-q4_k_xl` on both | Glimmer for fewer mistakes, with the other card free for images or a second model; Qwen4 for speed and several people at once |
+| A Mac with 32 GB | `qwen4-35b-a3b-gsq-rco-iq3_s` | 15.2 GiB with 64k of context, at 27 tokens a second on an M1 Pro |
+| No GPU | None of these keeps up: a [helper](../interfaces/Ml-Helper.md) on a machine with a GPU, or a hosted model | Qwen4 IQ3_S reads 150 tokens of a prompt a second on a Ryzen 9900X, and an agent's first prompt has 5,000 |
+
+- **Auto-approve's judge**: bind it to a Qwen4 model or a hosted one. Qwen4 IQ3_S and UD-Q4_K_XL passed as the judge; both
+  Glimmer files failed, as they approved acts that leak data ([Assist, Auto-approve](Assist.md#auto-approve)).
+- **Several people at once**: Qwen4 UD-Q4_K_XL chooses how many conversations it steps together by the memory there is. The
+  others have one context until their Set up page gives more, and calls take turns.
+- **Glimmer INT4** takes both cards and did no better than IQ3_XXS here.
+- **NemoChonk** is a preview: it needs 64 GB of memory, sees no images, and was measured on Vulkan only.
+- **Licences** differ: read Glimmer's [usage policy](#muse-glimmer-15-30b) and the one NemoChonk's page in the catalog names.
+
+Measured on an RTX 5070 Ti and a 5060 Ti (16 GB each) on Vulkan, 2026-12-25. The score is the share of runs passed of
+the tools component's `assist` and `headless` evaluations, 28 tasks of 3 runs from seed 7:
+
+| Model | Reasoning | Score | Wrong tool calls | 84 runs | Prompt of 512, tokens/s | Reply, tokens/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| Glimmer IQ3_XXS | low | 0.99 | 4% | 20 min | 1,362, one card | 41; up to 132 with drafts |
+| Glimmer INT4 | low | 0.99 | 4% | 22 min | 1,447, two cards | 34; up to 98 with drafts |
+| Qwen4 IQ3_S | none | 0.75 | 10% | 11 min | 5,087, one card | 104 |
+| NemoChonk Q3_K | low | 0.89 | 6% | 30 min | 530, two cards and the CPU | 41 |
+
+A difference under about 0.1 may be chance. Glimmer INT4's one failed run was a right answer in words the check did not
+know, which it knows since. Scores from before this date are not comparable, as some checks failed correct answers. On
+those, Qwen4 UD-Q4_K_XL had 0.72 with no reasoning, 0.83 at `low` and 0.90 at `max`
+([Assist](Assist.md#choosing-a-model)), so with Qwen4 try more reasoning where it makes mistakes. Run your own with
+`moqui test tools --agents --llm-profile <model> --reasoning <level> --runs 3 --seed 7`.
+
+### Muse Glimmer 1.5 30B
+
+Read the [Muse Glimmer usage policy](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B/blob/main/USAGE_POLICY.md)
+before downloading. Keep the target and its matching DFlash2 GGUF together. Select their directory
+with **Use in place** to use existing files. Each row lists the suffixes after
+`Muse-Glimmer-1.5-30B-`, `dflash-Muse-Glimmer-1.5-30B-` and `mmproj-Muse-Glimmer-1.5-30B-`.
+
+| Catalog ID | Target | DFlash2 | Optional image projector |
+| --- | --- | --- | --- |
+| `muse-glimmer-1.5-30b-int4` | `INT4-Q4_K.gguf` | `INT4-Q4_K.gguf` | `INT4.gguf` |
+| `muse-glimmer-1.5-30b-gsq-rco-iq3_xxs` | `GSQ-RCO-IQ3_XXS.gguf` | `Q4_K.gguf` | `BF16.gguf` |
+
+The ISTA-DASLab target and drafter total 13.3 GiB on disk. The helper reads the 2.5 GiB BF16
+embedding table by row on the CPU. CUDA and Metal use 188 MiB extra for a lossless conversion of
+the IQ1_S and Q2_0 blocks. The placement plan measures each layer from the GGUF tensor table.
+
+The BF16 image projector adds 3.6 GiB on disk and uses about 7.2 GiB when expanded to FP32.
+Keep a text-only installation if no matching projector is available. The helper accepts still
+images, with no video or audio input for this model.
+
+The 52 layers share a pattern. Thirteen attend to the full context and 39 keep the most recent
+2,048 tokens. The `kv_cache` choice concerns only the global layers. The default `auto` uses FP16
+on a GPU and FP32 on the CPU. On compatible GPUs, `fp8` uses E4M3 for both keys and values.
+`int4` stores groups of 32 with per-group quantization parameters. Either option can change
+the generated words. The GGUF weights stay the same. Compare the per-device estimates including temporary
+memory before increasing `contexts`. Set `drafts` to zero for target-only decoding or up to 15 for
+DFlash2. Check the effective device split, context size and cache precision in the placement plan.
+
+On two GPUs, select the faster card first. The catalog's `layer_split` setting defaults to
+`primary`, keeping as many layers there as fit after reserving working memory and cache space.
+Choose `balanced` to distribute estimated memory use evenly. The two DFlash2 selector tables
+take about 395 MiB in host RAM. Sampling reads the chosen rows directly from those tables.
+
+At 1,048,576 tokens the 13 global layers alone need 13 GiB per context in FP16, 6.5 GiB
+in FP8 or about 4.06 GiB of sealed INT4 blocks. Allow additional space for the INT4 active tail,
+sliding windows, weights and temporary buffers. INT4 unpacking and CUDA's FP8 tensor-core
+attention can each need up to 1 GiB of FP16 scratch per GPU at that length. A successful placement estimate does not establish
+that a full prompt can finish within the request time or input limits.
+
+The chat script renders the GGUF template and keeps reasoning, ATEM tool calls and final text
+separate. An output schema applies to the final channel. The model always reasons, so `none`
+selects low effort. See [Assist](Assist.md#choosing-a-model) for the independent judge decision.
+
 ## Images
+
+Glimmer reserves space for its optional projector when loading. If it cannot load the projector,
+text remains available and requests with images are refused. Each image uses up to 1,024 tokens.
+A request's images are encoded one at a time, between the tokens of the model's other calls, and one
+whose images do not fit the context is refused before any is encoded.
+Turns with images are encoded again, including images from earlier messages in the prompt.
+
+### Qwen4 images
 
 A chat model sees images with a vision tower, a second, smaller model that turns an image into tokens of the prompt. The
 Qwen4 entries have one (`vision`: Unsloth's `mmproj-F16.gguf`, 0.9 GB, 0.84 GiB loaded). It is optional:
@@ -309,7 +421,8 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
   turn.
 - **The time a call has** is by the clock from its start, its wait for the others' turns with it: the deadline the server
   gives each call, 120 seconds for the API of a helper. A call whose images would take a tower on the CPU longer than that
-  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so.
+  (26 seconds each for a 1920 by 1080 screenshot on the reference box) is refused as it starts, saying so. A call with one
+  image is always tried, and how long it took is what the next calls are told by.
 - **When a model does not see.** The Images column and the model's `vision` probe say why: its vision file is not here or
   its setting is off; its helper is of an older build; the file came while calls ran on the loaded model, which takes it as
   soon as no call runs; or the file did not load, and the log says why. A damaged vision file never stops text: the model
@@ -319,6 +432,132 @@ downloads it, and nothing else does. The `vision` setting on the model's Set up 
 - **In memory.** An image's embeddings wait in RAM (up to 17 MB each) and go up with the piece of the prompt that has
   them, within the working area the plan keeps; they are let go when the prompt has run.
 - **A model added from disk** sees with an `mmproj*.gguf` beside its files.
+
+## Making images
+
+A model of mode `image` makes an image from a prompt, or changes images it is given, on the built-in engine or on an OpenAI-compatible endpoint, once it
+is bound to the `image` feature (`<bind feature="image" model="..."/>`, or Bind on the Built-in page). A call with images
+to change goes to the model bound to `image-edit`, and to `image`'s where nothing is bound to that. The code is
+`crates/moqui-llm/src/imagine.rs`.
+
+| From | How |
+| --- | --- |
+| A service or a screen's transition | `org.moqui.agent.ImageServices.generate#Image`, or `stream#Image`, which answers the request with a line for each step and then the image |
+| A script | `ec.llm.generateImage(options, onStep)` ([JS-Core-API](../dev/JS-Core-API.md#ecllm)) |
+| Another program | `POST /images/generations` and `POST /images/edits` on the gateway ([Gateway](Gateway.md#images)) or a standalone helper |
+| Assist | the `make_image` tool ([Assist](Assist.md)) |
+| A person | System, LLM and Agents, Models, Images: a prompt, images to change, a size, a seed, the steps, Cancel, and Save to Files |
+
+**Which model.** Both have the Apache-2.0 licence. For both uses, bind Z-Image to `image` and klein to `image-edit`: each is
+loaded when it is asked for, and the engine unloads one for the other where the GPU has no room for both.
+
+| GPU | Mostly new images | Mostly changes to images, or speed first |
+| --- | --- | --- |
+| 8 GB | `z-image-turbo-q4_k_m` | `flux2-klein-4b-q4_k_m` |
+| 16 GB | `z-image-turbo-q8_0` | `flux2-klein-4b-q8_0` |
+
+Z-Image follows the prompt more closely. In a small comparison (six prompts, two images each) it wrote the words of a sign
+without a mistake where klein misspelled some in both, and drew the five apples asked for once in two where klein drew three
+both times. klein takes less than half the time and is the only one of the two that changes images.
+
+- **Who may.** A signed-in user with the `ImageGenerate` permission, which ADMIN has, and never an external user or a
+  [guarded account](Guarded-Accounts.md). Each image
+  counts against the user's `api` quota as a token for each 16 by 16 pixels, and is kept as an `LlmCall`; one stopped
+  part way counts the share of its steps. In a conversation kept to one endpoint, an agent's image is made there or on
+  the built-in engine, whether its tool, a service or a script asks.
+- **The size** is 256 to 2048 pixels a side in steps of 16, and at most the model's own `max_side` (1536): a larger one is
+  refused as `invalid` (400), naming the limit. Without one it is the model's own, 1024 by 1024.
+- **Changing images.** A call may give up to four images (`imageList`, `images`, the form's `image`): the first is changed
+  as the prompt says, the others show what to put in it. Say what should change; the rest is mostly kept. The model
+  must take images, with as many as its `max_images` setting: Z-Image refuses them as `invalid`. With no size the
+  image has the shape of the first one given, within the model's limits. Each image is read at up to 1024 by 1024
+  pixels, larger ones made smaller. `generate#Image`, the page and Assist draw each image again before it goes to
+  the model, so nothing its file says of the place or the camera does; the gateway passes the caller's file as it is.
+- **The seed** makes the same image again with the same prompt, size, model and device. Another device rounds
+  differently, so its image differs in small things.
+- **The file says that a model made it.** The PNG has IPTC's digital source type `trainedAlgorithmicMedia` in its XMP, the
+  model's name and the seed. The prompt is left out, since the file may go to people who should not read it.
+- **There is no content filter.** Nothing checks the prompt or the image, and a model that changes images will change a
+  photo of a real person as asked. Give the permission to people you trust with that. Black Forest Labs asks those who
+  offer klein to others to filter what goes in and comes out.
+- **What it needs and takes**, at 1024 by 1024 with the catalog's settings:
+
+  | | GPU memory at most | RTX 5070 Ti, CUDA | RTX 5060 Ti, Vulkan |
+  | --- | --- | --- | --- |
+  | `z-image-turbo-q4_k_m` | 5.5 GB (7.2 GB at 1536 by 1536) | 7.3 s | 18.8 s |
+  | `z-image-turbo-q8_0` | 8.8 GB | 7.3 s | 19.0 s |
+  | `flux2-klein-4b-q4_k_m` | 5.0 GB (5.6 GB at 1536 by 1536) | 5.2 s | 9.9 s |
+  | the same, changing one image | 5.6 GB (7.0 GB for two at 1536 by 1536) | 8.0 s | 17.3 s |
+  | `flux2-klein-4b-q8_0` | 10.7 GB | 3.0 s | 7.2 s |
+  | the same, changing one image | 11.2 GB (13.1 GB for four at 1536 by 1536) | 5.8 s | 14.4 s |
+
+  The first image after the model loads takes 1 to 6 seconds more. On Vulkan the memory shown in use is higher, as freed
+  memory is kept until something asks for it; both cards made the images of the two `q4_k_m` models with 7.9 GB free. No CPU is meant for it.
+  Z-Image is decoded in tiles of 512 pixels (the setting `vae_tile`): whole (0) it takes 0.6 s less and 3 GB more. On a Mac set
+  `vae_tile` to 512 for FLUX.2 too: Metal unfolds a convolution's whole input at once, which at 1024 may take some 9 GB
+  for one. A
+  higher `max_side` takes more than admission counts: 2048 by 2048 takes about 2 GB more than 1536 by 1536.
+- **Beside speech and chat.** On one card of 16 GB the Q8_0 model, the 0.6B text to speech and the 4B chat model fit
+  together. An image waits between its steps while speech runs, so speech starts within half a second on CUDA (0.9 s on
+  Vulkan) and does not stall for it, and the image takes as much longer. Chat has no such turn: a reply on the same card
+  comes at about a token for each step until the image is done. Where that matters, give one of them another GPU
+  (its `device`).
+- **One at a time.** A model makes one image at a time, and other callers wait for their turn in the order they came, within
+  their own time limit; with 16 waiting, the next is refused. A caller that goes away leaves the line. They take none of
+  the places that speech, embeddings and the other built-in calls share.
+- **Room.** The model's parts load one beside another; its text encoder runs on the CPU where the model's settings say so
+  (all but `flux2-klein-4b-q8_0`), which costs a fraction of a second an image and saves its size on the GPU. An idle chat model makes room as it
+  does for another chat model, and comes back at its next call.
+
+## Making videos
+
+A model of mode `video` makes up to five seconds of silent video from a prompt, once it is bound to the `video` feature. Only the
+built-in engine makes them: no endpoint and no gateway route. It also needs the media helper
+([Media-Helper](../interfaces/Media-Helper.md)), which makes the file. The code is `crates/moqui-llm/src/video/` and
+`org.moqui.agent.VideoServices` (`Videos.js`).
+
+| From | How |
+| --- | --- |
+| A service or a screen's transition | `org.moqui.agent.VideoServices.request#Video`, then `get#Videos` for how far it is and `cancel#Video` |
+| Assist | the `make_video` and `cancel_video` tools ([Assist](Assist.md#making-a-video)) |
+| An administrator (`AgentAdmin`, as all of LLM and Agents) | System, LLM and Agents, Models, Videos: a prompt, a size, a length, a seed, and their videos with progress, Cancel and Download |
+
+**Which model.** FastWan2.2-TI2V-5B (Apache-2.0) in two sizes. Bind `fastwan2.2-5b-q6_k` on a GPU of 8 GB (832 by 480) and
+`fastwan2.2-5b-q8_0` on one of 16 GB (also 1280 by 704). It is good for a mood, a background or a simple scene. Fast movement
+smears and an object that turns may change its shape, so do not use it to show a real product.
+
+- **It is a job.** A request answers at once. A server makes one video at a time and the users take turns, each one's oldest
+  first. The file goes into the "Videos" folder of the user's own Files, and a notification says so, or why there is none. A
+  user has at most three waiting or being made. Cancel stops the model at its next step, until the file is being saved. The
+  list keeps a video for 30 days; the file stays until the user deletes it.
+- **When it cannot be made now.** A server without the model or the media helper leaves a waiting video to another server, or
+  to itself later, for a day at most. A video cut off by its server's or its model's stop is begun once more: at once, or
+  after a quarter of an hour with no progress when the server went without a word (the job `expire_Videos`, every ten
+  minutes). Cut off again, or while it was being saved, it is marked failed.
+- **From Assist** a person cancels a video of their own by asking (`cancel_video`).
+- **Who may.** A signed-in user with the `VideoGenerate` permission, which ADMIN has, and never an external user or a
+  [guarded account](Guarded-Accounts.md). A video
+  counts against the user's `api` quota as a token for each 32 by 32 pixels of four frames (27,280 for five seconds of 1280 by
+  704) and is kept as an `LlmCall`; one stopped part way counts its share.
+- **The size** is 832 by 480 or 1280 by 704, either way up, within what the model makes; **the length** 1 to 5 seconds at 24
+  frames a second. What is left out is the model's largest and longest.
+- **The seed** makes the same video again with the same prompt, size, length, model and device.
+- **The file** is a WebM (VP9), or an MP4 where [`media@web-format`](../interfaces/Media-Helper.md) says so. Its comment says that an AI model
+  made it, with the model, the seed and IPTC's digital source type `trainedAlgorithmicMedia`. The prompt is left out of the file, but
+  its first words are the file's name. A media helper older than protocol 2 cannot put the comment in, so with one no video is made:
+  build or install the helper again.
+- **There is no content filter**, as with images: nothing checks the prompt or the video.
+- **What it needs and takes**, on a server doing nothing else:
+
+  | | GPU memory at most, CUDA and Vulkan | RTX 5070 Ti, CUDA | RTX 5060 Ti, Vulkan |
+  | --- | --- | --- | --- |
+  | `fastwan2.2-5b-q6_k`, 832 by 480, 3.4 s | 6.0 and 7.2 GB | 9.0 s | 19 s |
+  | `fastwan2.2-5b-q8_0`, 1280 by 704, 5 s | 9.3 and 11.4 GB | 30 s | 67 s |
+
+  The file takes the media helper 2 to 5 seconds more, and loading the model 4 to 8. The text encoder runs on the CPU and
+  needs 3.7 GB of memory there. No CPU is meant for the rest.
+- **Beside speech and chat** it behaves as an image does: speech goes first between its steps, which take up to 8 seconds each
+  on CUDA and 20 on Vulkan, and chat on the same card slows down. Where that matters, give it another GPU (its `device`).
 
 ## Performance
 
@@ -355,11 +594,16 @@ Models are kept under `ml@models-location` (the runtime's `models/` by default; 
 data directory), one directory per id with each file at its repository-relative path. That is exactly what
 `hf download <repository> --local-dir <models-location>/<id>` makes, so files copied in by hand on an air-gapped
 server are found as they are (`hf`'s own `.cache` directory is ignored). Its `.kernels` directory holds candle's
-Vulkan pipeline cache, so a model's pipelines are built once per machine, and an integrated GPU's probe record
-([Devices and `auto`](#devices-and-auto)); deleting it costs only the next start's pipeline builds and probe.
+Vulkan pipeline cache, so a model's pipelines are built once per machine, an integrated GPU's probe record
+([Devices and `auto`](#devices-and-auto)), and in `cuda` the kernels NVIDIA's driver compiles, which every later helper on this machine
+runs, of every model and user and of another server that uses the same location, as it runs the Vulkan pipelines (27 MB for Qwen4, whose first call
+after a start takes some 20 s longer without them); deleting it costs only the next start's builds and probe.
+Where `.kernels` cannot be written (model files used in place from a directory of another account, a read-only disk), the
+server keeps the same in the runtime's `ml-kernels`, and a helper run by `serve` in the user's cache
+(`~/.cache/moqui-ml-helper/kernels`), and says so in the log.
 
 The models location is the server's to write and no one else's: its weights decide what the models answer, and
-`.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines) and the record that decides
+`.kernels` holds what the GPU runs in the helper's process (candle's Vulkan pipelines, CUDA's kernels) and the record that decides
 whether an integrated GPU is used, so a writer there could change answers or read other sessions' tensors on the GPU.
 Keep it, as `runtime/db`, writable by the server's account alone, on no volume another machine or user writes, and not
 shared by two servers (their caches and probe records are each one machine's). A download or a model added by hand never
@@ -398,6 +642,28 @@ models/
 - **Remove** a model's directory.
 - Every path is held to `ml@models-location` and `ml@model-roots`, with symbolic links resolved: a model directory
   linked elsewhere is refused.
+
+### Checked files
+
+Reading a model's files whole for their SHA-256 takes as long as reading them (Qwen4's 37 GB half a minute), so it is done
+once, not at each start of the server or of its helper (`moqui-ml-meta`'s `store/checked.rs`). The server reads them itself,
+a few at once in threads of their own that finish whoever still waits, and keeps what each was found to have with what the
+file was then: its device, its mount (where Linux tells it) and its inode (a Windows file id), its size, the time of its last write and the time of its last
+change of any kind (`ctime`, which no copy, `touch` or restore sets back; Windows' change time), to the nanosecond. A file
+that is still all of these is unchanged, and is not read again; one whose change time is less than 10 s old when it is
+read is not recorded, as its times may not show a later write. The record holds for one start of the system (Linux's boot id; where the
+system has none it holds on), as a disk can be written beneath its file system while that is not running. A model's first use,
+a file replaced, a restore of the runtime on another machine (other inodes), a start of the system or, on Linux, a disk
+mounted anew read them again, and a download's and an import's checks
+are as before. Only file systems whose inodes stay and whose change time the kernel keeps count (ext4, XFS, Btrfs, F2FS,
+bcachefs, ZFS, tmpfs, overlayfs; APFS and HFS+; NTFS and ReFS): on any other, a network mount, FUSE or FAT, each start
+checks the files as before. A link is the file it leads to.
+
+The record is `db/ml-checked.json` in the runtime, written by the server alone (owner-only; one that others may write is
+not used): not beside the models, and not where the helper, a model script or the media helper may write. A file that
+is not the catalog's is not recorded as one, and loads nothing. **Check the files** on a model's Set up page
+(`check#LocalModelFiles`, ML_MODEL_ADMIN) reads them anew and says which are not the catalog's; the page says when they
+were last found to be.
 
 ### Where a model's files are
 
@@ -460,6 +726,34 @@ downloaded from the Built-in page.
 `ml@download` decides when a fetch happens: `ask` (an admin presses Download in System), `auto` (at first use) or
 `never` (air-gapped: copy the files in). A download only ever brings the weight files the catalog lists.
 
+### A mirror
+
+`ml@download-endpoint` is where the files the catalog has at `https://huggingface.co` are asked for: another https address
+with the same paths below it (`<endpoint>/<repository>/resolve/<revision>/<path>`), such as a mirror or a company's proxy
+repository, whose address may have a path of its own. It is what `HF_ENDPOINT` is to Hugging Face's own tools, a variable
+the server does not read. Files a component's catalog has on another host stay there.
+
+- **What is downloaded cannot differ.** Each file is checked against the catalog's size and SHA-256 wherever it comes from.
+- **Redirects are followed** (https only, at most five), so a mirror may send the server on, to a CDN or to Hugging Face
+  itself, as the public mirror `hf-mirror.com` did when tried in December 2026. The setting is where a file is
+  asked for first; what holds a production server to a list of hosts is
+  [`resource-facade@outbound-hosts`](../Run-Deploy.md#settings-and-the-environment).
+- **An address that does not read stops downloads.** It is `https://`, a host and maybe a path, with no user, password or
+  query. For anything else the log and the status line name the setting, and `ml@download` is taken as `never`: nothing
+  falls back to Hugging Face. A mirror that wants a sign-in cannot be used.
+- **A mirror inside your network** is refused by a production server (the Built-in page and `auto`), as every internal
+  address is. `moqui models fetch`, run on the machine, takes one, unless the environment or `runtime/.env` sets
+  `instance@purpose` to `production`; it never reads the list of hosts.
+- **Not covered:** the desktop and phone apps' own speech models, and what an ML helper of its own pulls
+  ([Ml-Helper](../interfaces/Ml-Helper.md#standalone)): both ask Hugging Face.
+
+Hugging Face's `hf` tool with `HF_ENDPOINT` set can bring the files too, over http or from inside the network, into the
+[store](#the-store)'s layout. A catalog model with files of several repositories needs one command for each, and a file
+whose `path` in the catalog is not its path in its repository has to be moved to it
+(`nemochonk-nano-95b-a7b-concise-v2-q3_k`, whose two are in `Q3_K/` there); `moqui models verify <id>` says what is missing.
+
+The mirror in use is in the Built-in page's status line, and in `moqui models list` and `fetch`.
+
 ### A model added by hand
 
 An admin gives a directory or a weight file under `ml@models-location` or one of `ml@model-roots`, a mode and a script:
@@ -469,6 +763,14 @@ any pickles, which are never loaded. A script from the model's directory is show
 the model is pinned to that hash, and a changed file is refused until it is confirmed again. Its files are the admin's,
 so the store makes none of them read-only: replace a loaded model's weight file by writing beside it and renaming, or
 unload it first, never by copying over it ([Replacing a model's file](#the-store)).
+
+### Unique files and read-only directories
+
+For an existing collection, add its parent to the configured model roots and choose **Use in place**
+under file access. Verify the files there. **Detach** removes the association and leaves the contents
+alone. Choose writable storage only for a directory the engine may change. In the managed store,
+catalog files with identical SHA-256 digests can share the verified download across variants. Removing
+one variant leaves the others usable. A missing or mismatched digest cannot justify reusing a file.
 
 ## Sessions
 
@@ -482,8 +784,10 @@ It has a thread and a script runtime of its own (a runtime cannot move between t
    not heeded within the grace, or the engine closing the session.
 2. `ec` is installed with only `ec.ml` and `ec.logger`: no transaction, entity, resource or network access.
 3. The script is evaluated; its value is an object of functions, as a script module is written.
-4. The catalog's SHA-256 of each file is checked first (once per file identity, so a file copied in by hand is
-   checked before its first use), and a script confirmed by an admin must still have its confirmed SHA-256.
+4. The catalog's SHA-256 of each file is checked first, and a script confirmed by an admin must still have its
+   confirmed SHA-256. The files are read whole once: the server keeps which it found to be the catalog's
+   ([Checked files](#checked-files)), and the helper takes its word for those that did not change since, and checks any
+   other itself (once per file identity in its process, so a file copied in by hand is checked before its first use).
 5. `load(weights, conf)` runs once, with `weights` as `{dir, files: {"<path>": "<absolute path>"}, working_bytes}`
    (the model's directory and its files by the catalog's names, which `ec.ml.load` and `ec.ml.tokenizer` may open,
    only inside `dir`, and the working memory its admission counted) and `conf` the entry's `settings`. What it returns is the model, kept with any stream's state for as long as
@@ -515,6 +819,8 @@ has returned. The contracts:
 | `stt` | `transcribe(model, pcm16k, {language, timestamps})` → `{language, segments: [{start, end, text, words}]}`; `open(model, opts)` → `{push(pcm) → partial, finish() → final}` | PCM in as a `Float32Array`, or an `Int16Array` when given as 16-bit samples |
 | `tts` | `voices(model)`; `speak(model, text, {voice, rate}, onFrame)`, `onFrame(pcm24k, timings)` per chunk | each frame streams back (an `Int16Array` frame is made [-1, 1]); `onFrame` answers `false` once the caller stops or goes away |
 | `vad` | `open(model)` → `{push(pcm) → [{speech, start, end}]}` | |
+| `image` | `generate_image(model, prompt, {width, height, steps, seed, images}, onStep)` → `{pixels, width, height, seed, ...}` | `onStep({step, steps, stage})` streams each step; `false` stops, and there are no `pixels` then |
+| `video` | `generate_video(model, prompt, {width, height, frames, seed}, onPart)` → `{width, height, frames, fps, seed, ...}` | `onPart` streams each step (`{step, steps, stage}`) and then the frames in order (`{pixels, frames, width, height}`, RGB bytes frame by frame); `false` stops |
 | `chat` | `info(model)` → `{context, template, tool_format}`; `generate(model, messages, opts, onToken)`; for a model that batches, `start(model, messages, opts, onToken)` → job and `step(model, jobs)` → `[result or null]` | each token streams back; `onToken` answers `false` on a stop, and the script ends the call with its answer (a stop the caller asks of a chat interrupts nothing); a batching model's sessions share it, their calls stepped together (docs/dev/JS-ML.md, Model scripts) |
 
 A contract function may be `async`; its promise is settled before the response. A failure stays in its session:
@@ -539,9 +845,9 @@ The `ml` element of the conf (MoquiDefaultConf.xml has these defaults; each is r
 environment name, `moqui_conf__ml__download=auto`):
 
 ```xml
-<ml enabled="true" models-location="models" model-roots="" download="ask" threads="0" max-concurrent="4"
-    max-memory-mb="0" idle-unload-minutes="30" device="auto" isolation="in-process"
-    helper="auto" helper-idle-exit-minutes="30" map-weights="true"/>
+<ml enabled="true" models-location="models" model-roots="" download="ask" download-endpoint="https://huggingface.co"
+    threads="0" max-concurrent="4" max-memory-mb="0" idle-unload-minutes="120" call-timeout-seconds="120" parked-mb="8192" device="auto" isolation="in-process"
+    helper="auto" helper-idle-exit-minutes="120" map-weights="true"/>
 ```
 
 | Setting | |
@@ -549,14 +855,17 @@ environment name, `moqui_conf__ml__download=auto`):
 | `enabled` | Off, no engine runs and every model on the local endpoint (but the fake) answers `notBuiltIn`. |
 | `models-location`, `model-roots` | The store (relative to the runtime, or absolute), and a comma list of other directories a model may be added from by hand. A model root holds model files and nothing else: the Built-in page lists and measures what is there, and a model's script may read any file in its model's directory. |
 | `download` | `ask`, `auto` or `never` (above). |
+| `download-endpoint` | Where the catalog's Hugging Face files are asked for, `https://huggingface.co` or a mirror ([A mirror](#a-mirror)). |
 | `threads` | Compute threads: rayon's global pool, on which candle's matmul (gemm) and the tokenizers run, sized once per process. 0 is candle's own count (`RAYON_NUM_THREADS`, else the physical cores, the performance cores on Apple silicon) when that leaves at least two logical cores for requests and calls' media threads, else half the logical cores. candle splits each matmul into its own count of parts whatever the pool's size, so a number set here works best as that count or a divisor of it. candle's element-wise operations do not use this pool: they run on candle's own threads, sized by `CANDLE_NUM_THREADS` (else `RAYON_NUM_THREADS`, else the physical cores) at the normal priority (macOS raises theirs). To keep cores free for the rest of the server, set `CANDLE_NUM_THREADS` and `RAYON_NUM_THREADS` in the server's environment as well. |
 | `max-concurrent` | Session threads, busy or idle. `auto` is computed by the helper from its device: on a GPU two for each live leg it serves (two legs per 16 GB of the GPU) and two more, at least 4; 4 on a CPU. |
 | `max-memory-mb` | What loaded models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no limit beyond the free memory. |
-| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Half an hour keeps a model warm across a working session's pauses without holding its memory overnight. |
-| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
+| `idle-unload-minutes` | How long a model stays loaded with no caller; 0 unloads at once. Two hours keep a model, and the conversations it keeps, warm across a working session's pauses and a long build without holding its memory overnight; an idle model is unloaded sooner when its thread or memory is wanted for another. |
+| `call-timeout-seconds` | How long a call may take that brings no deadline of its own, its prompt included; at least 10 ([Long prompts](#long-prompts)). |
+| `parked-mb` | The RAM, in MiB, a model that parks conversations off its GPUs (Qwen4) may park them in, past which the one used longest ago goes: the `parked_mb` of every catalog model that offers the setting and whose entry sets none. A model's Set up page sets its own over it; 0 parks none. Admission charges a model that places itself this much of the host's memory at its load. |
+| `device` | `cpu`, `cuda`, `metal`, `vulkan` or `auto` (the best the helper's build has), the default ([Devices and `auto`](#devices-and-auto)): CUDA in the CUDA helper ([A CUDA build](../Build-Test.md#a-cuda-build)) whose GPU runs its kernels, else Metal, which every macOS build has (with Accelerate for its CPU path), else a discrete Vulkan GPU in the default helper built with `glslc`, else an integrated Vulkan GPU that won its probe against the CPU, else the CPU; set `cpu` to keep the models off a GPU. `vulkan` is candle's in the default helper ([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md); its GPUs numbered discrete first, then integrated); `cuda:1` and `vulkan:1` name another GPU. This is how a GPU is picked: the helper's scrubbed environment passes no `CUDA_VISIBLE_DEVICES`, and the helper numbers CUDA's GPUs in the PCI bus's order (it sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself), so `cuda:1` is nvidia-smi's GPU 1, as the Built-in page and `moqui models hardware` list them. |
 | `isolation` | `in-process` (within the helper's process); `worker` (a child process of the helper) is later. |
 | `helper` | The helper program the engine runs in ([The helper process](#the-helper-process)): `auto`, the default, or a program's name (beside the server's binary, else on the `PATH`) or its path. |
-| `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. 0 never stops it. |
+| `helper-idle-exit-minutes` | How long the helper runs with no session open and no call before it is stopped, giving back all it holds (its CUDA context too); it starts again at the next use. A loaded model keeps it running until the model's own idle unload (`idle-unload-minutes`), so the conversations the model keeps last that long. 0 never stops it. |
 | `map-weights` | Whether a GGUF's quantized tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page cache, read at their first use) rather than copied into the helper's memory; Unix only ([A GGUF's weights on the CPU](#the-engine-and-its-settings), below). `false` for model files on a network filesystem. Each engine in a process carries its own (the desktop app's speech engine, which reads no conf, maps). |
 
 - **Queues.** When every session thread is busy, or the caller already holds its share of them (all but one), a
@@ -572,7 +881,7 @@ environment name, `moqui_conf__ml__download=auto`):
   models are unloaded to make room when that makes it fit; a model that would not fit with them gone is refused with
   the numbers, and none is unloaded for it. System's fit mark (fits, tight, too large) is the same check.
 - **A GGUF's weights on the CPU, and on a Mac's GPU, are its file's pages** (`ml@map-weights`, on by default). The
-  loader maps the file (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/Candle-Upstream.md B) and a
+  loader maps the file (`weights/gguf.rs`, candle's `TensorInfo::read_mapped`, plans/archive/Candle-Upstream.md B) and a
   quantized tensor on the CPU or on Metal borrows its blocks from the map: they are read at their first use and held
   once, in the page cache, rather than copied into the process beside the cached file. On Metal the GPU reads the same
   pages (a buffer over them for each tensor, no copy), which Qwen4 on an M1 Pro takes to a load of 1 s from the page
@@ -590,9 +899,13 @@ environment name, `moqui_conf__ml__download=auto`):
   room. Out of macOS's figure (free, inactive and speculative pages) come the mapped bytes past what the active file
   pages can hold of them: a page not read yet is in the figure, and one the cache held before the model read it often
   stays in it. What is mapped on Metal is counted as the GPU's, by the memory the device says it has allocated, and an
-  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles candle repacks
-  a matrix's blocks into at the first multiply (x86 with AVX-512 VNNI, arm64 with DotProd) are the process's own memory
-  and are not counted, as before; the blocks they were made from are counted, though read once. A mapped file must not
+  unloaded model's is given back at once. System's fit and its free figure are the same check. The tiles the
+  CPU repacks a matrix's blocks into at the first multiply (x86 with AVX2 or AVX-512 VNNI, arm64 with DotProd) are the
+  process's own memory and are counted: on x86 1.33 times the blocks for Q4_K, 1.52 for Q6_K and as much for Q8_0 (with
+  AVX-512 VNNI), on arm64 as much as the blocks. Mapped blocks are not read again after that and may go, so the tiles
+  count in their place; blocks in the process's own memory (`map-weights` off, `quantize`) count beside them. A chat's
+  first call on a Ryzen 9 9900X took 2.96 GiB of its own memory for Qwen3-4B Q4_K_M and 1.87 for Qwen3-1.7B Q8_0, whose
+  tiles are 2.77 and 1.70 (2026-12-25). Experts are multiplied from their blocks. A mapped file must not
   be overwritten in place while it is loaded ([Replacing a model's file](#the-store)).
 - **A model sessions share** (its catalog settings' `batches`: Qwen4) is loaded once for up to `contexts` sessions
   (with none set, as many as its loaded model says, its `contexts`: Qwen4's plan chooses them at its load; one until
@@ -636,6 +949,19 @@ environment name, `moqui_conf__ml__download=auto`):
 - **Shutdown** closes every session for good: a load or call running is interrupted, a later call refused. It waits, for
   at most twice the stop grace, for the session threads to end and free what they hold, so a process that exits next
   does not leave one running on the GPU; a session a caller still holds ends when it is let go.
+
+### Long prompts
+
+A model reads a prompt before it writes its first word. On an RTX 5070 Ti and a 5060 Ti (2026-12-21), Muse Glimmer 1.5
+INT4 on Vulkan read 32,500 tokens in 33 s, and 130,800 tokens in about 280 s before its two GPUs worked at once; on CUDA
+66,000 tokens took about 57 s. Later turns of a conversation read only what is new.
+
+- A call ends at its own deadline (an agent's run, the gateway's `timeout-seconds`), and one that brings none at
+  `ml@call-timeout-seconds`. On a helper run by `serve`, standalone or managed, the setting is `call-timeout-seconds` in
+  its settings file, and it holds for every call there: raise it (900, say) before a model is given a context of 128k.
+- While the model reads, a streamed answer carries a comment every 15 s, so the silence is not taken for a lost call by
+  the endpoint's `idle-timeout` or a proxy. An answer asked for whole sends nothing until it is done: its client has to
+  wait that long.
 
 ### Room on a GPU
 
@@ -683,13 +1009,13 @@ The setting `make_room`, on a model's Set up page, says what a model does (it ap
 The Built-in page shows what each loaded model holds on each GPU, and for one that stepped aside how many layers are in RAM,
 for which model, and its tokens a second now and before.
 
-Measured in [Assist-Upgrades2](../../plans/Assist-Upgrades2.md#measured), by the opt-in tests of
+Measured in [Assist-Upgrades2](../../plans/archive/Assist-Upgrades2.md#measured), by the opt-in tests of
 `crates/moqui-ml/tests/qwen4_room.rs` on the real files: what Qwen4's contexts leave, what a layer moved costs, an unload
 against the next answer, and speech beside its replies and prompts.
 
 ### Devices and `auto`
 
-`ml@device` `auto` takes the best device the helper has, in this order (plans/Candle-Vulkan.md V6):
+`ml@device` `auto` takes the best device the helper has, in this order (plans/archive/Candle-Vulkan.md V6):
 
 1. **CUDA**: the CUDA helper's GPU, when `moqui-ml-helper-cuda` is installed and its GPU works (`ml@helper` `auto`
    takes that helper first).
@@ -746,7 +1072,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   used, and the log warns of it once, with how to rebuild it. The server then configures it once:
   the engine's settings, the components' script directories and the spill directory (the runtime's `tmp/ml-helper`,
   which a sample payload past 64 MiB crosses through). After `ml@helper-idle-exit-minutes` with no session open and no
-  call it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
+  call, once it holds no loaded model, it is told to shut down and stopped, and the next call starts it again; the Built-in page's and the readiness
   check's status asks do not keep it. The helper runs its own idle unload (`ml@idle-unload-minutes`).
 - **Supervised** as the media helper is: a scrubbed environment (`PATH`, `HOME`, `LANG`, `LC_*`, `RUST_LOG`; the
   helper sets `CUDA_DEVICE_ORDER=PCI_BUS_ID` itself, so `ml@device` `cuda:N` is nvidia-smi's GPU N), a
@@ -754,12 +1080,15 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   own lines, passed on to the server's log, the last five said with an error when it ends); a model script's
   `ec.logger` lines come as messages and are logged with the model's id. The server asks its status every 10 s; three
   in a row unanswered take it as hung, and it is killed.
-- **When it dies** (a crash, a kill, taken as hung, or it does not start in time), every call in flight answers
+- **When it dies** (a crash, a kill, taken as hung, it does not start in time, or it ends itself because a GPU takes no
+  more work until another process opens it), every call in flight answers
   `failed` ("the built-in engine's helper ended, or is starting again; try again", with the helper's last log lines),
   which a caller may try again, every session it held is closed (a live transcription's next push answers the same),
   and it is started again with backoff (half a second, doubling to 30 s, back to half a second after a run of a
   minute). The next call opens its session in the new helper; a model loads there again at its first use.
-- **Confined** (Linux): once configured, before its first session, the helper holds every one of its threads with
+- **Confined** (Linux): once configured, before its first session, the helper holds itself (every thread of it; on a
+  kernel before Landlock's ABI 8 not the threads a GPU driver started at its hello; the
+  Built-in page says which) with
   Landlock to reading the models (`ml@models-location`, `ml@model-roots`, each catalog model's own files location),
   the components' script libraries and model
   scripts, its own executable file, the system's libraries (`/usr`, `/lib*`) and the few files of `/etc`, `/proc` and
@@ -768,7 +1097,7 @@ conversation's cache kept there ([Ml-Helper, A server on a remote helper](../int
   `db/`), the rest of `/etc`, `/opt` or a home directory, or another process's `/proc`; it makes no TCP connection and
   no new socket (seccomp), so not a local database's either. The whole list is in
   [Ml-Helper, The boundary](../interfaces/Ml-Helper.md#the-boundary). A kernel without Landlock or seccomp is logged and
-  the helper goes on. It never writes a core dump (every Unix). Its standard output is taken aside for the protocol and
+  the helper goes on. It writes no core file (every Unix) and on Linux is not dumpable. Its standard output is taken aside for the protocol and
   pointed at its log, so a library's print cannot break a frame.
 - **Installing and choosing a helper.** The default helper, `moqui-ml-helper`, comes beside `moqui` wherever the
   server has the engine: `./moq build` builds it with the package's profile, with candle's Vulkan where `glslc` is
@@ -883,7 +1212,7 @@ device's class is not tried on that device: the class of the GPU or the CPU (the
 variant says where it keeps up live, and a class measured too slow later is a catalog change. Qwen3-TTS's variants keep
 up on `["cpu", "cuda", "vulkan"]`: on candle's Vulkan the 1.7B at bf16 speaks at RTF 0.32 on an RTX 5070 Ti and 0.47 on
 a 5060 Ti, 0.34 to 0.39 in a leg beside Qwen3-ASR-1.7B on the same GPU and 0.66 to 0.77 in each of two (candle's CUDA:
-0.23 alone, 0.23 to 0.26 in a leg; plans/Candle-Vulkan.md V5, 2026-12-12). Neither keeps up on a Mac's Metal beside the
+0.23 alone, 0.23 to 0.26 in a leg; plans/archive/Candle-Vulkan.md V5, 2026-12-12). Neither keeps up on a Mac's Metal beside the
 speech to text on the same GPU (an M1 Pro at bf16: the 1.7B at 1.08 alone, the 0.6B at 0.90 alone and 1.26 to 1.66 in a
 leg with Qwen3-ASR-1.7B, 2026-12-10). So on a Mac `qwen3-tts` resolves to the 0.6B on the CPU at q8_0 (RTF 0.79 on the
 Ryzen, 0.54 on the M1 Pro with Accelerate) while `qwen3-asr` keeps the 1.7B on the GPU (RTF 0.04 on candle's Vulkan on
@@ -940,7 +1269,7 @@ for a server that answers raw PCM, or `send_language` true to send the `language
   server's call, encoded) or `moqui_llm::speak::speak_with` (24 kHz frames from one model).
 - **Rules.** At most 4000 characters a call, and at most ten minutes of audio (a model or endpoint that goes on fails
   the call; a caller may bound it lower, as the phone's prompts do); a voice is an id; the speed 0.25 to 4; a rate
-  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once and stops the model when the
+  outside 8000 to 48000 is refused. `stream#Speech` runs at most four streams at once, two of one user, and stops the model when the
   client goes away or takes nothing for 30 seconds. The call is refused to an external
   user and with a transaction open (unless the caller opts in with `allowInTransaction`, then made with it suspended),
   counts against the user's `api` quota, and is kept as an `LlmCall` with its use estimated (the text at four
@@ -1012,8 +1341,9 @@ server reads them):
 Downloads go through the server's outbound HTTP client, a stream per file (moqui-ml-meta's `store::download`, which a
 [standalone helper's](../interfaces/Ml-Helper.md#standalone) `moqui-ml-helper pull` shares over its own client).
 Hugging Face redirects a file to its CDN;
-the redirect is followed by hand, https only, at most five, with no credentials (none is needed). Internal addresses
-are refused on a production instance, as for a stored row's requests. A resumed download whose `206` starts anywhere
+the redirect is followed by hand, https only, at most five, with no credentials (none is needed). A production server
+refuses internal addresses, as for a stored row's requests; `moqui models fetch` does where the environment or
+`runtime/.env` sets `instance@purpose` to `production`, as it does not read it from the conf. A resumed download whose `206` starts anywhere
 but where the part stopped is asked again for the whole file. A download that brings no byte for 60 s is closed (and
 resumes at the next fetch), and the server's shutdown closes one in flight at once. A fetch holds an OS lock on the
 model's `.fetch.lock`, so the server and `moqui models fetch` never write the same parts; the other answers that a
@@ -1030,7 +1360,7 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 | Box | What it shows and does |
 | --- | --- |
 | Hardware | What the server found (below), and the models' store and roots. |
-| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds (on which GPU, and what it moved to RAM, [Room on a GPU](#room-on-a-gpu)), the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Set up (a catalog model's), Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
+| Installed | Each catalog model with files here and each model added from disk: mode, size, dtype or GGUF, device, loaded and the memory it holds (on which GPU, and what it moved to RAM, [Room on a GPU](#room-on-a-gpu)), the last failure of a call or a load since the server started with its detail (a user is told only that the model failed), the features bound to it, the speed tried here per device, its script and whether it needs a confirmation, and a fit mark. Set up (a catalog model's), Load, Unload, Try it, Bind, Settings, Confirm script and Remove. |
 | Catalog | Every catalog model with its licence, attribution and notice, shown again in Download's dialog; its state (not downloaded, partly, downloading with its progress, failed with why, downloaded), where its files are read from (the store, or its own files location, with why a location is refused), Set up, Download or Try again, Files location, and a fit mark. |
 | Add from disk | A model added by hand (below). |
 
@@ -1075,18 +1405,69 @@ System › LLM and Agents › Models › Built-in (`tools/screen/System/Llm/Mode
 - **Bind** writes the `LlmFeatureBinding` the Models page edits, to the `LlmModel` on the local endpoint that names the
   model, made with the model's id (else `local-<id>`) when there is none.
 
+### Choosing a helper
+
+**Built-in** manages the local child. **Manage remote helpers** opens the machine list. Viewing it
+reads cached status. A scheduled check refreshes health and offered models each minute. **Refresh**
+also retrieves the catalog. Management requires AgentAdmin, ML_MODEL_ADMIN and INSTANCE_ADMIN, plus
+the environment's approver group when one is set. Actions are recorded as instance actions.
+
+1. [Pair a helper](../interfaces/Ml-Helper.md#pairing-with-a-managing-server) or provision it in
+   [Instances](../Run-Deploy.md#managed-instances). Select its name.
+2. Open **Set up** on the model. **Check placement** previews the proposed settings. **Compare
+   variants and helpers** uses the same context on each saved device. It reports download size,
+   memory, current load and the output rate of the last successful test, including queue and prefill
+   time. For copies of the same size with a confirmed fit it prefers spare capacity, lower load and
+   more free memory. It does not start a load.
+3. Save settings for that machine. Choose Download, Copy from an approved source, or an existing
+   **Use in place** directory on that machine. Check the catalog's usage notice before downloading.
+4. Verify, load and **Try** the chat model. Try uses just the selected helper. Bind a feature to the
+   discovered model. Configure other copies under the same catalog name for [failover](Gateway.md#serving-one-model-from-several-helpers).
+   Disable one pool member to take that copy out of service, or the helper to stop all new routing to it.
+
+A hand-configured inference endpoint can still serve models without giving the manager control of its files.
+
+### The local helper in a container
+
+The server's own helper process needs its GPU's libraries on the host. **Run in a container** on the Built-in page runs
+an ML helper image on this machine instead (`org.moqui.agent.MlHelperServices.switch#LocalHelper`), for example for
+CUDA without its toolkit on the host. It is an option: the helper process stays the default.
+
+- **What it needs.** The host `LocalDocker` ([System › Instances](../Run-Deploy.md#instance-management)) set to this
+  machine's Docker or Podman, an environment with an operational vault, which keeps the container's keys, and
+  `AgentAdmin`, `INSTANCE_ADMIN` and `ML_MODEL_ADMIN`. The first switch asks for the image, the environment, the GPU (as
+  in [Provisioning an ML helper](../Run-Deploy.md#provisioning-an-ml-helper); empty is the CPU) and a port, 8490 by
+  default, which only this machine reaches. An NVIDIA GPU needs the NVIDIA Container Toolkit. A server that itself runs
+  in a container cannot offer its model folder this way.
+- **What it makes.** The instance `local-container`, paired as any helper instance is, with this server's
+  `ml@models-location` mounted read-only. The container's user (1000) must be able to read it. The server still
+  downloads and removes the models.
+- **What it answers.** The chat models of the `local` endpoint whose files are in the store, at the settings they have
+  on this page. Bindings, model ids and the fallback role of `local` do not change. Embeddings, classification,
+  speech, images and videos stay with the server's own helper, as do models with a files location of their own or added
+  from disk. The page's Load, Set up and Try use the server's own helper too. The container's own are on
+  [Helpers](#choosing-a-helper).
+- **After a download or a change of settings,** choose **Switch back** and **Run in the container** again: the container
+  reads both when it takes over. Until then a new model is answered by the server's own helper.
+- **When it is not there.** The server checks it each minute. While it is offline the server's own helper answers. A
+  call in between fails as one to any endpoint that does not answer, and a feature's fallback applies.
+- **Switch back** gives the chat models to the server's own helper at once, then stops the container. The instance and
+  its keys stay, so the next switch only starts it. Remove it in System › Instances.
+
 ### Setting up a model
 
 A catalog model's Set up (`tools/screen/System/Llm/Models/BuiltInModel.xml`, from Installed or Catalog; the services
 `get#LocalModelSetup`, `store#LocalModelSetting` and `create#LocalModelAgentModel`, `local/admin_setup.rs`, each
-AgentAdmin's) is the page for what running it takes, before its files are here as well as after (plans/Qwen4-Local.md
+AgentAdmin's) is the page for what running it takes, before its files are here as well as after (plans/archive/Qwen4-Local.md
 §6, "Setting up a local model"):
 
+- **Its files**: when they were last found to be the catalog's and did not change since, with Check the files
+  ([Checked files](#checked-files)).
 - **Its settings**: those its catalog entry offers (`settings_offered`), each with its value set here, the catalog's,
   or what an unset one does, what it takes and what it does. Change sets one alone on the row's `settingsJson`, read
   as its type and refused outside its range or choices (`contexts 99 is not 1 to 16`); empty clears it. A choice or a
   boolean is a drop-down. The page says they apply at the model's next load. Qwen4 offers its contexts, cache type,
-  second GPU and what is kept for other models (neither for the Metal variant, whose contexts are 1), drafted tokens,
+  second GPU (UD-Q4_K_XL and GSQ-RCO IQ3_S), what is kept for other models (UD-Q4_K_XL), drafted tokens,
   parked memory, experts in RAM, prompt piece, reserve, what it does when another model needs its GPU memory (`make_room`, which every catalog model offers), engram cache (charged against the RAM at admission, as parked memory is), decode threads (at
   most this machine's logical CPUs as a form sets it; a value kept from a larger machine is held to them at the load), thinking and sampling; the Qwen3 chat models their sampling and kept conversations.
 - **Where it would load** (a model that places itself): the plan's answer at its settings, before a load: what goes on

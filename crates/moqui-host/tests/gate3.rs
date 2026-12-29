@@ -379,7 +379,7 @@ fn a_form_post_runs_the_transition_and_returns_its_response() {
                 ("Accept", "application/json"),
                 ("X-CSRF-Token", &token),
             ],
-            "artifactGroupId=SYSTEM_APP&description=Changed+by+fetch",
+            "artifactGroupId=SYSTEM_APP&description=Changed+by+fetch&hookToken=pine42&clientSecret=pine42",
         ),
     );
     assert_eq!(status, 200, "{body}");
@@ -393,6 +393,7 @@ fn a_form_post_runs_the_transition_and_returns_its_response() {
     assert_eq!(json["screenParameters"]["artifactGroupId"], "SYSTEM_APP", "{body}");
     assert_eq!(json["currentParameters"]["description"], "Changed by fetch", "{body}");
     assert!(json["currentParameters"].get("moquiSessionToken").is_none(), "{body}");
+    assert!(!body.contains("pine42"), "a secret is not sent back: {body}");
 
     // an error page under the html theme loads the client and the style sheet once, though both the theme and error.xml name them
     let (status, _, error) = exchange(
@@ -617,7 +618,11 @@ fn the_login_page_and_the_root_render_as_html_and_a_failed_login_comes_back_with
     assert!(apps.contains("<ul id=\"header-menus\"></ul>"), "{apps}");
     assert!(apps.contains("data-theme-toggle"), "{apps}");
     assert!(apps.contains("<a href=\"/apps/System\" data-app-tile>"), "{apps}");
-    assert!(apps.contains("<div id=\"apps-footer-content\">"), "{apps}");
+    // the attribution is in the account menu: a page has no footer
+    assert!(
+        apps.contains("<li class=\"built-on\"><a href=\"https://www.moqui.org/\""),
+        "{apps}"
+    );
 }
 
 #[test]
@@ -1102,11 +1107,11 @@ fn the_qapps_shell_and_its_menu_data_work_for_a_signed_in_user() {
     assert_eq!(config["qvt"]["handles"][0], "merged-fragment");
     assert_eq!(config["qvt"]["handles"][1], "static-template");
     assert_eq!(config["qvt"]["build"], "compiler");
-    // what the shell shows that the server knows: the theme's footer and the logout URL, and its labels in the user's language
+    // what the shell shows that the server knows: the account attribution and logout URL, and its labels in the user's language
     assert!(
-        config["shell"]["footerHtml"]
+        config["shell"]["builtOn"]
             .as_str()
-            .is_some_and(|html| html.contains("Moqui")),
+            .is_some_and(|label| label.contains("Moqui")),
         "{config}"
     );
     assert_eq!(config["shell"]["logoutUrl"], "/Login/logout");

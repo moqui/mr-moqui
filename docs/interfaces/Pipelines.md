@@ -35,7 +35,6 @@ Contents: [the file](#the-file) · [events](#events) · [jobs](#jobs) · [the bu
 ```xml
 <ci>
     <pipeline name="check" on="push merge-request" branches="main release/*">
-        <env name="CARGO_BUILD_JOBS" value="4"/>
         <job name="framework" image="moqui-build" pool="linux" timeout-minutes="30">
             <cache key="cargo-${hash:Cargo.lock}" path="target"/>
             <step run="cargo lint"/>
@@ -114,20 +113,30 @@ not.
 
 - **`env`** on the pipeline and on a job. Every job also has `CI`, `MOQUI_CI`, `MOQUI_CI_COMMIT`, `MOQUI_CI_REF`,
   `MOQUI_CI_EVENT`, `MOQUI_CI_PIPELINE`, `MOQUI_CI_JOB`, `MOQUI_CI_RUN_NUM`, `MOQUI_CI_REPOSITORY` and
-  `MOQUI_CI_MERGE_REQUEST`.
+  `MOQUI_CI_MERGE_REQUEST`, and these for change detection and a gate job:
+
+  | Variable | Value |
+  | --- | --- |
+  | `MOQUI_CI_MERGE_BASE` | The merge base of the commit with the branch the run is compared with: a merge request's target, or for a push to another branch the default branch. Empty for the default branch, a tag, a schedule or a manual run. |
+  | `MOQUI_CI_CHANGED_FILES` | A file with one path a line: the files changed from the merge base to the commit. Not set when `MOQUI_CI_MERGE_BASE` is empty or the base cannot be read; a job then runs everything. A job cannot fetch the target itself (its checkout is one commit and its token reads no other ref), so the server works it out. |
+  | `MOQUI_CI_REPOSITORY_COMPONENT` | The `name` of the root `component.xml` at the commit; empty with none. |
+  | `MOQUI_CI_NEEDS` | A directory beside the checkout. The artifacts of the jobs this one `needs` are unpacked in it as `<job>/<artifact name>/`, each with its paths as uploaded (`$MOQUI_CI_NEEDS/journeys/journey-results-phone/journey-results/...`); of a matrix job, every entry's. A gate job reads the other jobs' reports there. |
 - **`matrix`**: the job runs once for each combination of its axes' values, each a job of its own.
   `${matrix.NAME}` is expanded in the image, env values, step commands, cache keys, artifact names and service
   images, and the job has `MATRIX_NAME`. A job that needs a matrix job waits for all of them.
 - **`cache`**: a directory kept between runs by key. `${hash:FILE}` in the key is the SHA-256 of a file of the
-  checkout. It is restored before the first step (at most `git-ci` `max-unpack-bytes`, 16 GiB, and a million entries;
-  regular files, directories and
-  links that stay in the workspace, resolved through the links already restored; past a limit it stops and the log says
-  it was not restored), and saved after the last when the job succeeded and nothing is
-  stored under the key. Caches are per repository and apart for protected refs: a run for a protected ref reads only
-  caches such a run wrote, an untrusted run never reads them (a build with secrets may have filled one), and another
-  trusted run reads both. A cache of a job that was given secrets (an environment whose `allowedRefs` names a branch
-  no rule protects) is of the protected class too. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each
-  hash is its 16 digits, is an error of the file.
+  checkout. It is restored before the first step, into its `path` alone (at most `git-ci` `max-unpack-bytes`, 16 GiB,
+  and a million entries; regular files, directories and links that stay in the workspace, resolved through the links
+  already restored; past a limit it stops and the log says it was not restored), and saved after the last when the job
+  succeeded and nothing is stored under the key. Caches are per repository, each with two marks. `protectedRef`: a run for a protected ref wrote
+  it; such a run reads only these, since its steps work on what they restore. `mayHoldSecrets`: a run for a protected
+  ref wrote it, or a job on a branch no rule protects that was given secrets (an environment whose `allowedRefs` names
+  it) or restored such a cache; an untrusted run never reads these. Any other trusted run reads all, one marked to hold no
+  secrets first. A run that finds a cache it may read stores none; an untrusted run stores none and has one only when a job
+  on an unprotected branch stored it that had no secrets and restored no marked cache. So in a repository with a protected
+  `main`, whose caches the branches' runs restore, untrusted runs mostly build without caches. No run reads a cache stored
+  before there were two marks. A key with a `/` outside its `${hash:...}` parts, or longer than 200 characters once each hash is its 16 digits,
+  is an error of the file.
 - **`artifact`**: files uploaded when the steps have run, also of a failed job, as one tar.gz download with a size, a
   checksum and an expiry (`retention-days`).
 - **`report`**: JUnit XML files. Each is a download, and each failed test becomes a row with its suite, name, file,
@@ -176,7 +185,10 @@ contexts a merge request's run writes are those its **head's** `ci.xml` defines,
 head: a merge request can drop or rename a job, and then its context is never written, so the merge waits, but it can
 also write a context the target branch's pipeline does not have. Name in `requiredStatusContexts` the contexts the
 target branch's pipeline defines (the engine does not read the target's file to decide which are required; the
-branch rule's list is what decides). The
+branch rule's list is what decides). A merge request could also edit `ci.xml` to remove a gate job, or edit the
+files a job compares with: list them in the rule's `protectedPaths` (`test/journeys/*,test/surface/*,ci.xml`), and a
+change of one then needs an approval of the head by the rule's `pathApproverGroupId`, or with none by a maintainer
+([Git-Hosting, Branch rules](Git-Hosting.md#branch-rules)). The
 status's target is the run's page: what `git-ci` `run-url-service` answers
 (`org.moqui.git.GitCiServices.get#PipelineRunUrl`), else (no service, no `url` from it for a repository whose page is
 not the application's, or a service that failed) the `run-url` template with `{repositoryId}`, `{repositoryPath}`,
@@ -212,7 +224,7 @@ right. An untrusted run:
 
 A run with a job whose `environment` has `approvalRequired` waits for approval when it is queued, whatever its trust
 (its `statusMessage` names the environment). Such a run is approved only by a user with the delete right on the
-repository (a maintainer) who did not trigger it (the pusher), and `approvedByUserId` records who did.
+repository (a maintainer) who did not trigger it (the pusher), and `decidedByUserId` records who did.
 
 A run refused by the check (`approvalState` `refused`) or never approved is not run again: `retry#JobRun` refuses
 it, and for any other ended run asks the check again (with the run's event, ref, commit and the caller), so a run
@@ -237,6 +249,11 @@ may lower `trusted` and never raise it, and may name the `ownerId` the run's sec
 repository is a trusted run (it has the update right there), so the application decides whether a public account's
 own repository runs without approval, and names each run's owner.
 
+**A drive's and a wiki space's own repository runs no pipelines** (`DRIVE_<driveId>`, `WIKI_<wikiSpaceId>`): whoever may
+edit its files has the update right there, which in a repository of code is what makes a run trusted. A holder of
+`GIT_CI_ADMIN` who may also delete the repository turns them on with `update#GitRepository` `pipelinesEnabled` Y; N turns them off in any
+repository. A space that keeps its pages in a project's repository changes nothing for that project's pipelines.
+
 A scheduled pipeline runs at most once in `git-ci` `schedule-min-minutes` (15), whatever its cron says.
 
 The engine never runs a step on the server.
@@ -258,7 +275,7 @@ only when its run is trusted and the secret's scope is met:
 
 | Scope | Given when |
 | --- | --- |
-| `protected` | The run's ref is protected: a branch rule that names it keeps direct pushes to a push group (`pushUserGroupId`) or to merge requests with at least one approval (`requireMergeRequest` and `requiredApprovals` 1 or more; with none, a Developer merges their own). A rule that only forbids a force push or a delete protects nothing. Never for a merge request's run. |
+| `protected` | The run's ref is protected: a branch rule that names it keeps changes to a push group (`pushUserGroupId`: its members push, and merge where no approval is asked) or to merge requests with at least one approval (`requireMergeRequest` and `requiredApprovals` 1 or more; with none, a Developer merges their own). A rule that only forbids a force push or a delete protects nothing. Never for a merge request's run. |
 | `tags` | The run's ref is a protected tag. |
 | `environment` | The job's `environment` is the secret's environment, and the environment allows the run: never a merge request's run; a run of a protected ref, or of a branch its `allowedRefs` names; with `approvalRequired`, only an approved run. |
 
@@ -316,8 +333,8 @@ the image's own `/etc/passwd` may make uid 0) is refused before it starts), a re
 root with a sized tmpfs at `/tmp` (`container-tmp-mb`) and the working directory (`container-workdir`, `/workspace`)
 on a tmpfs of `container-workspace-mb` (4096; it counts toward `memoryMb`), or, when the pool sets `diskMb`, on the
 root filesystem `diskMb` sizes, which is then writable: the working directory is never unbounded. Then the pool's
-limits and network mode, the name `moqui-ci-<server id>-<jobRunId>` and the labels `moqui.ci.job`, `moqui.ci.run`
-and `moqui.ci.server`. Its environment is the server's URL, the job token and the job run's id; the job's own
+limits and network mode, the name `moqui-ci-<server id>-<jobRunId>` and the labels `moqui.ci.job`, `moqui.ci.run`,
+`moqui.ci.server` and `moqui.ci.runtime`. Its environment is the server's URL, the job token and the job run's id; the job's own
 variables and its secrets are asked for by the runner with the token, and are never in the container's definition.
 
 An image the host does not have is pulled for a trusted pool, one pull at a time a host (others go on), for at most
@@ -339,7 +356,9 @@ engine gave a volume anyway, are refused before it starts, and so is an image wi
 `memoryMb`, where nothing would bound the tmpfs.
 
 The names carry this server's id (`git-ci` `server-id`, else the public URL's host), and a removal or a cleanup
-touches only containers with this server's label, so two servers can share a host. The cleanup leaves a container
+touches only containers with this server's label, so two servers can share a host. The cleanup, which names no container, goes by the
+label of its runtime too (of the runtime directory's path, the same on every node of a cluster that has it at one place), so a second
+server with the same id on a machine loses none; and a test run cleans up nothing. The cleanup leaves a container
 made after it read which jobs run (a job that just started). The image must have a directory at the working directory
 that the user can write when `diskMb` is set, as `moqui-build` has.
 
@@ -403,10 +422,12 @@ the oldest queued job of the pool with a job token, runs it in a directory of it
 one job at a time, and nothing but `--step-user` isolates a job from the machine: use such a pool for trusted runs,
 of one owner, or for untrusted runs with runners started with `--step-user`. Each
 step's process group is killed when the step ends (before the step's process is reaped, so a reused group id is
-never hit), and after each job `poll` kills the processes of the runner's user that started since the job began, but
-itself and what it runs under (never as root; `--keep-processes` leaves them), so what a job left running, in a group
-or session of its own, does not see the next job, and a process started before it (a `tee` of the runner's output)
-is left alone: run the runner as a user of its own.
+never hit). A step past its time, or stopped, ends within five seconds, also when a process it started in a group or
+session of its own still holds its output: what that process writes after is not kept. After each job `poll` kills the
+processes of the runner's user that started since the job began, but itself and what it runs under (never as root;
+`--keep-processes` leaves them), so what a job left running, in a group or session of its own, does not see the next
+job, and a process started before it (a `tee` of the runner's output) is left alone: run the runner as a user of its
+own.
 
 A pool token registers runners for `git-ci` `pool-token-days` (7), or the `validDays` of `create#RunnerPoolToken`;
 one with no expiry (made before tokens expired) registers nothing: make a new one. A new token replaces it, and with
@@ -416,7 +437,7 @@ the reservation gives the runner back, and under the pool's lease a runner reser
 claim that stopped between the two) is freed at its next claim; a pool with no `ownerId` on
 a server with `run-check-service` gives its runners no job (as `store#RunnerPool` refuses it), and a runner's claim
 takes the pool's lease only when a job is queued.
-`revoke#Runner` revokes one runner (`GitRunner.statusId` `revoked`): its token is refused from then on, and the job it
+`revoke#Runner` revokes one runner (`GitRunner.statusCode` `revoked`): its token is refused from then on, and the job it
 runs ends as an error.
 
 ## Images
@@ -474,11 +495,12 @@ runner cannot call meets the engine's check of a silent runner (`lost-seconds`) 
 
 | Request | Token | |
 | --- | --- | --- |
-| `GET jobs/{jobRunId}/job` | job | The job: `spec` (steps, env, caches, artifacts, reports, services), `commitId`, `refName`, `cloneUrl`, `ciEnv`, `timeoutMinutes`, `trusted`, and for a trusted run `secrets` |
+| `GET jobs/{jobRunId}/job` | job | The job: `spec` (steps, env, caches, artifacts, reports, services), `commitId`, `refName`, `cloneUrl`, `ciEnv`, `timeoutMinutes`, `trusted`, `changedFiles` (null when the run is compared with nothing), `needs` (`job`, `name`, `artifactId` of each artifact of the jobs it needs), and for a trusted run `secrets` |
 | `POST jobs/{jobRunId}/log` | job | `{stepSeq, text}`: whole lines, appended to the log |
 | `POST jobs/{jobRunId}/steps/{seq}` | job | `{status: running, success, failure or skipped, exitCode}` |
 | `PUT jobs/{jobRunId}/artifacts?kind=&name=&path=&key=&retentionDays=` | job | The body is the content: an `artifact`, a `report`, or a `cache` (with `key`), streamed to a content blob |
 | `GET jobs/{jobRunId}/caches?key=` | job | The cache archive, or 404 |
+| `GET jobs/{jobRunId}/needs/{artifactId}` | job | An artifact of a job this one needs, as the job's `needs` list names it, or 404 for any other |
 | `POST jobs/{jobRunId}/result` | job | `{status: success, failure or error, exitCode, message}`. The job ends and the token is dead. |
 | `POST register` | pool | `{name, platform}`: a new runner, `{runnerId, token}` |
 | `POST claim` | runner | A queued job of the runner's pool, `{jobRunId, token}`, or `{}`; with `rotateAfter` (epoch milliseconds) when the token expires. The body says `{"stepUser": true}` for a runner started with `--step-user`; a pool that takes untrusted runs gives a job to no other, and answers it a `notice` |
@@ -516,7 +538,7 @@ as without REST, and the writes ask the application that keeps the repository fi
 | `jobs/{jobRunId}` | GET | `get#JobRun`: the steps, the failed tests with their files and lines, the artifacts |
 | `jobs/{jobRunId}/log` | GET | `get#JobLog`: `afterChunkSeq` while it runs, `offset` once ended, as a page tails it |
 | `jobs/{jobRunId}/retry` | POST | `GitRestServices.retry#JobRun`, of a job of this repository's runs |
-| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs a maintainer's only |
+| `environments` | GET | `find#CiEnvironments`: the repository's environments; the target and clone URLs and the approver group a maintainer's only, `approverGroupSet` everybody's |
 | `deployments` | GET, POST | `find#GitDeployments`; `GitRestServices.request#Deployment` (`deployment.request`) |
 | `deployments/{deploymentId}` | GET | `GitRestServices.get#Deployment`, of a deployment of this repository (one of another is not found) |
 | `deployments/{deploymentId}/decide` | POST | `GitRestServices.decide#Deployment` (`deployment.decide`): `decision`, `reason`, `leaseApproval` |
@@ -535,8 +557,9 @@ the engine starts it, it:
 2. checks the commit out with the system `git` (`git init`, a shallow `fetch` of the commit with the token as a
    bearer header given in git's environment, `checkout --detach`), into `src` in the working directory;
 3. restores each cache whose key is stored;
-4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own,
-   until it ends or its time limit; a step past its time is killed with what it started;
+4. runs each step with `sh -c` in the checkout, with the job's variables and secrets, in a process group of its own
+   (on Windows a job object, which also holds what leaves the group), until it ends or its time limit; what it left
+   running ends with it, and a step past its time is killed with what it started;
 5. sends the log lines as they are written, in batches, at least once a second;
 6. uploads the reports and the artifacts, also of a failed job, and for a trusted job that succeeded the caches that
    were not there;
@@ -558,14 +581,33 @@ and `attest.rs`; the target's side is Component-Deploy's ([the gate](../tools/Co
 | Field | |
 | --- | --- |
 | `instanceEnvironmentId` | The `InstanceEnvironment` of managed instances it deploys to ([Deploys to managed instances](#deploys-to-managed-instances)); named by an `INSTANCE_ADMIN` only. Then no target, token or attestation: the deploy goes over the manager link. |
-| `targetUrl` | A target not managed here: the instance's base URL, `https`, or `http` to a loopback IP literal only (the instance and itself). Its address follows the webhooks' rules: a loopback, private or link-local one (written out or resolved) is refused unless `git-ci` `deploy-private-network="true"`. It is the attestation's `audience`, which the target compares with its own `public-urls`. `find#CiEnvironments` answers it to a maintainer only. |
+| `targetUrl` | A target not managed here: the instance's base URL, `https`, or `http` to a loopback IP literal only (the instance and itself). Its address follows the webhooks' rules: a loopback or private one (written out or resolved) is refused unless `git-ci` `deploy-private-network="true"`, and a link-local one always. It is the attestation's `audience`, which the target compares with its own `public-urls`. `find#CiEnvironments` answers it to a maintainer only. |
 | `vaultId` | The operational vault holding the secret the target issued (its `component-deploy` `attestation-secret`, at least 32 characters): the item bound to `GitCiEnvironment:<environmentId>:targetToken`, an API key whose `secret` field holds it, which a vault member makes in their client (System › Vaults). It is named by a current member of that vault (any role) or a `VAULT_ADMIN`; a vault the caller is not in is refused as one that does not exist. No row holds the token, no service takes it (`token` is refused) and it is never sent: it signs, read under the deployment's lease or the environment's machine access ([deploy secrets as vault items](#deploy-secrets-as-vault-items)). `hasToken` says whether the vault holds the item. |
 | `machineAccess` | Y: the deploy step signs under the vault's machine access for the environment `git-ci-<environmentId>` (given in System › Vaults), with no lease to approve, for unattended deploys such as a demo's after each green merge; turned on by a `VAULT_ADMIN` only, and off again when `targetUrl` or `vaultId` changes. |
 | `requiredPipeline` | The pipeline that must pass for the commit. It must have the `deploy` event (`on="deploy"`, beside others if it likes). |
-| `approvalRequired`, `approverGroupId` | Whether an approver approves once the pipeline passed, and who: the members of the group who view the repository, else a maintainer (the delete right). Never the requester. |
+| `approvalRequired`, `approverGroupId` | Whether an approver approves once the pipeline passed, and who: the members of the group who view the repository, else a maintainer (the delete right). Never the requester. The group is for deployments: a run with a job in the environment is approved by a maintainer (`approve#PipelineRun`). Which group it is, is told to who maintains the repository only (below). |
 | `allowedRefs` | The branches that deploy besides protected ones (as for the environment's secrets). A deployment of a branch no branch rule protects waits for an approver whatever `approvalRequired` says: whoever pushes to it chose the commit and the pipeline file that tests it. |
 | `cloneUrl` | The URL the target fetches from (https or ssh, with no user or password in it); the repository's public clone URL when empty. To a maintainer only, as `targetUrl`. The target's `allow` entry names this URL. |
 | `dataTypes` | The data types the target loads of the component's data files, comma separated, signed in each attestation; empty for the target's defaults (those of Deploy and Update). |
+
+Which group approves is told to who maintains the repository (the delete right) and to a call with authorization
+disabled, as the groups of a [branch rule](Git-Hosting.md#branch-rules) are: `approverGroupId` in `find#CiEnvironments`.
+Anyone else who may view the repository gets it empty and is told by `approverGroupSet` that a group is set, so a page
+says "a member of the group the environment names". The refusal of a decision names no group, whoever is refused, nor
+the approver group of a managed instances' environment. `store#CiEnvironment` leaves the group as it is when a call does
+not name it, or passes it empty; another group takes its place. A group a call names must exist; the stored one is not
+looked up again, so an environment whose group was deleted can still be changed; its deployments have no approver until
+another group is named.
+
+An application that offers the decision asks `find#GitDeploymentDeciders` (`deploymentId`, `userIds`; authorization
+disabled only) which of those accounts decide a deployment: the rule `decide#GitDeployment` holds its caller to and the
+opening of a lease its approver, each account asked as itself, whatever state the deployment is in. Smithy does, as it
+passes the decision on with authorization disabled.
+
+The application that keeps the repository has a say in it: an approver, a maintainer or a member of the group, decides
+only when [`rest-write-check-service`](Git-Hosting.md#rest) allows `deployment.approver` for that account (Smithy: a
+confirmed address, and no suspension on its site). It is asked of who decides, of who approved the lease and of who is
+told that the deployment waits, so the three are the same accounts.
 
 **The steps.** `request#GitDeployment` (the update right; a repository the caller does not view is not found) takes a
 branch (`refName`, the default branch when empty), protected or named by `allowedRefs`, and deploys its head, or
@@ -614,8 +656,9 @@ the deployment: `decide#GitDeployment` is the one approval step (as approving op
    target stores the token nowhere;
 4. records the answer: `deployed` with `deployResult` (`status` deployed or up-to-date, `component`, `commitId`,
    `problems`), the environment's `lastCommitId`, `lastDeploymentId` and `lastDeployDate`; or `failed` with the
-   target's errors in `errorText`, which `get#` and `find#GitDeployment(s)` answer to a maintainer (the delete right)
-   only.
+   target's errors in `errorText`. `get#` and `find#GitDeployment(s)` answer `errorText` and all of `deployResult` to a
+   maintainer (the delete right) only; whoever else views the repository reads the `status`, `component` and `commitId` of
+   `deployResult`. `leaseId` is for a maintainer and who may approve the deployment.
 
 **The attestation** (version 2) is the JSON text of `{kind: "moqui-deploy-attestation", v: 2, audience, repositoryUrl,
 refName, commitId, component, pipeline, pipelineRunId, runNum, runStatus: "success", environment, deploymentId,
@@ -629,15 +672,16 @@ that commit only, while the branch it fetches is still there ([the gate](../tool
 
 **What a passed run attests.** The pipeline that ran is read from `ci.xml` at the deployed commit, as for any run: a
 person who may push to the branch chooses both the change and the tests that pass it. A protected branch takes a
-change only by its rule (a merge request with its approvals, or its push group); a branch only `allowedRefs` names has
-no such rule, which is why its deployment always waits for an approver.
+change only by its rule (a merge request with its approvals, or a push or merge by its push group); a branch only
+`allowedRefs` names has no such rule, which is why its deployment always waits for an approver.
 
 **Events.** Each move writes the commit status `deploy/<environment>`: `pending` (requested, waiting for its pipeline
 or approval, deploying), then `success` (deployed), `failure` (failed) or `error` (refused, cancelled), with the run's
 page as its target. Whoever views the repository reads a status, so an ended one says only how it ended (`Deployed`,
 `Deploy failed`, `Deploy refused`, `Deploy cancelled`); why is in `errorText`. Keep users from posting it as for
 `ci/`: `git-server` `reserved-status-contexts="ci/,deploy/"`.
-The requester is told each end, and the approver group when one is awaited or decided, on the notification topic
+The requester is told each end, and those of the approver group who decide the deployment (they view the repository, did
+not ask for it, and the application that keeps it takes their decision) when one is awaited or decided, on the notification topic
 `GitDeployment` (sub-topic the repository; `{deploymentId, repositoryId, environment, commitId, statusId}`).
 
 On moqui.org: a demo instance's environment for the protected main with no approval, which a rule or a person asks
@@ -686,7 +730,7 @@ instances over the manager link ([Vault-Instances](../../plans/archive/Vault-Ins
    Component-Deploy's update as the link's caller, waited for until healthy and unsealed, undrained), each change an
    `InstanceAction` with its versions before and after and an annotation in Monitor; no attestation is posted and the
    instances hold no attestation secret;
-3. its `deployResult` names the instances and actions; a failure names the instance that failed and leaves the rest
+3. its `deployResult` names the instances and actions, for a maintainer to read; a failure names the instance that failed and leaves the rest
    unchanged.
 
 A deploy by hand (a new image, a component's commit, or a rollback to the versions an action recorded, refused across
@@ -698,18 +742,18 @@ In `moqui.resource` (`framework/entity/GitCiEntities.xml`). States are plain cod
 
 | Entity | |
 | --- | --- |
-| `GitPipelineRun` | A run: `repositoryId`, `runNum` (per repository), `pipelineName`, `definitionSource` (file, builtin), `event`, `refName`, `commitId`, `mergeRequestId`, `sourceRepositoryId`, `triggeredByUserId`, `ownerId`, `trusted`, `protectedRef`, `hidden`, `approvalState` (none, waiting, approved), `approvedByUserId`, `statusId` (waiting, queued, running, success, failure, error, cancelled), `statusMessage`, `environmentId`, `retryOfRunId`, dates |
-| `GitJobRun` | A job of a run: `jobName`, `matrixKey`, `attempt`, `superseded`, `needs`, `poolName`, `runnerPoolId`, `runnerId`, `image`, `statusId` (waiting, queued, running, success, failure, error, cancelled, skipped), `statusMessage`, `exitCode`, `timeoutMinutes`, `jobSpecJson`, `instanceHostId`, `instanceRef`, `tokenHash`, `tokenExpireDate`, `logBlobId`, `logBytes`, `nextChunkSeq`, `minutesUsed`, `testCount`, `testFailedCount`, `commitStatusId`, dates |
-| `GitJobStep` | A step: `stepSeq`, `stepName`, `command`, `statusId` (pending, running, success, failure, skipped), `exitCode`, `firstChunkSeq`, dates |
+| `GitPipelineRun` | A run: `repositoryId`, `runNum` (per repository), `pipelineName`, `definitionSource` (file, builtin), `event`, `refName`, `commitId`, `mergeRequestId`, `sourceRepositoryId`, `triggeredByUserId`, `ownerId`, `trusted`, `protectedRef`, `outsideRef` (a run made again that gets no secrets, below), `hidden`, `approvalState` (none, waiting, approved), `decidedByUserId`, `decidedDate`, `statusId` (`GitPipelineRun` statuses: waiting, queued, running, success, failure, error, cancelled), `statusMessage`, `environmentId`, `retryOfRunId`, dates |
+| `GitJobRun` | A job of a run: `jobName`, `matrixKey`, `attempt`, `superseded`, `needs`, `poolName`, `runnerPoolId`, `runnerId`, `image`, `statusId` (waiting, queued, running, success, failure, error, cancelled, skipped), `statusMessage`, `exitCode`, `timeoutMinutes`, `jobSpecJson`, `mayHoldSecrets`, `instanceHostId`, `instanceRef`, `tokenHash`, `tokenExpireDate`, `logBlobId`, `logBytes`, `nextChunkSeq`, `minutesUsed`, `testCount`, `testFailedCount`, `commitStatusId`, dates |
+| `GitJobStep` | A step: `stepSeq`, `stepName`, `command`, `statusCode` (pending, running, success, failure, skipped), `exitCode`, `firstChunkSeq`, dates |
 | `GitRunLogChunk` | Log lines of a running job: `chunkSeq`, `stepSeq`, `byteOffset`, `chunkText`. Removed when the job ends and the log becomes one content blob. |
-| `GitRunArtifact` | An upload: `artifactKind` (artifact, report, cache), `name`, `path`, `blobId`, `sizeBytes`, `sha256`, `cacheKey`, `protectedRef`, `keep`, `expireDate`, `lastUsedDate` |
+| `GitRunArtifact` | An upload: `artifactKind` (artifact, report, cache), `name`, `path`, `blobId`, `sizeBytes`, `contentHash`, `cacheKey`, `protectedRef` and `mayHoldSecrets` (a cache's), `keep`, `expireDate`, `lastUsedDate` |
 | `GitRunTestFailure` | A failed test: `suiteName`, `testName`, `filePath`, `lineNumber`, `message`, `durationMillis` |
 | `GitCiSecret` | `repositoryId` or `ownerId`, `name`, `secretValue` (encrypted), `scope`, `environmentId`; its last use is `GitCiSecretUse.lastUsedDate` |
 | `GitCiEnvironment` | `repositoryId` or `ownerId`, `name`, `allowedRefs`, and for deployments `instanceEnvironmentId`, or `targetUrl`, `vaultId` (the vault of the target's token item) and `machineAccess`; `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `dataTypes`, `lastCommitId`, `lastDeploymentId`, `lastDeployDate` |
 | `GitRunnerPool`, `GitRunner` | Pools and their registered runners |
 | `GitRunnerUsage` | The time of one job run, written when it ends: `repositoryId`, `ownerId`, `runnerPoolId`, `trusted`, `periodKey` (yyyy-MM), `secondsUsed`, `minutesUsed` (started minutes) |
 | `GitPipelineSchedule` | The schedule pipelines of a repository's default branch |
-| `GitDeployment` | A deployment ([deployments](#deployments)): `repositoryId`, `environmentId`, `environmentName`, `commitId`, `refName`, `componentName`, `pipelineRunId`, `statusId` (requested, waiting-pipeline, waiting-approval, deploying, deployed, failed, refused, cancelled), `requestedByUserId`, `approvalRequired`, `approvedByUserId`, `approvedDate`, `refusedByUserId`, `leaseId` (the lease its approval opens), `deployResult`, `errorText` (a maintainer's only; never a secret), `createdDate`, `startedDate`, `finishedDate` |
+| `GitDeployment` | A deployment ([deployments](#deployments)): `repositoryId`, `environmentId`, `environmentName`, `commitId`, `refName`, `componentName`, `pipelineRunId`, `statusId` (requested, waiting-pipeline, waiting-approval, deploying, deployed, failed, refused, cancelled), `requestedByUserId`, `approvalRequired`, `decidedByUserId`, `decidedDate`, `decisionNote` (who approved or refused it, when and why; the status says which), `leaseId` (the lease its approval opens), `deployResult`, `errorText` (a maintainer's only; never a secret), `createdDate`, `startedDate`, `finishedDate` |
 
 Logs and uploads are content blobs ([Git-Hosting](Git-Hosting.md)): the rows refer to them, and `gc#ContentBlobs`
 deletes a blob once no row does. `delete#GitRepository` removes a repository's rows of these entities with it, in
@@ -741,15 +785,16 @@ run's do once approved, and their token is the only thing that fetches the hidde
 | `set#RunArtifactKeep` | update, or authorization disabled | Keep an artifact or report past its expiry (`keep`: a release's, which the daily retention then leaves), or let it expire again; it still counts toward the storage caps. A cache is not found. |
 | `get#PipelineDefinitions` | view | The pipelines a commit (`revision`: branch, tag, ref or commit; the default branch when empty) defines, as the engine reads them: `source` (`file`, `builtin`, `none`, `invalid` with `errorMessage`) and `pipelineList` (`pipelineName`, `events`, `manual`, `branches`, `tags`, `cron`, `jobNames`), so an application need not parse `ci.xml`. |
 | `run#Pipeline` | update | A pipeline with the manual event, for a branch or tag |
-| `rerun#PipelineRun` | update | A new run for the same commit and event; one that was untrusted for where its commits came from stays so |
+| `rerun#PipelineRun` | update | A new run for the same commit and event. A merge request's run that was untrusted for where its commits came from stays so; any other is decided again by the caller's update right. For a ref that is protected now it has the ref's secrets and caches only when the run it repeats was a protected one and the ref still has the commit; else it is given no secrets (`outsideRef`) and a message says so: use `run#Pipeline` for the branch or tag as it is now |
 | `cancel#PipelineRun` | update, or the user who asked for the run | A run that has ended is an error |
-| `retry#JobRun` | update | A new attempt of an ended job in its run, in the pool the old one ran in; the old one is `superseded`, the jobs skipped for it wait again. Not of a refused or never approved run, nor one the run check would now refuse, hold or trust less |
+| `retry#JobRun` | update | A new attempt of an ended job in its run, in the pool the old one ran in; the old one is `superseded`, the jobs skipped for it wait again. Not of a refused or never approved run, nor one the run check would now refuse, hold or trust less, nor of a protected run whose ref no longer has the commit (use `run#Pipeline`) |
 | `approve#PipelineRun` | update, or authorization disabled; delete for a run with a job in an `approvalRequired` environment, never by who triggered it | A run that does not wait is an error |
 | `find#CiSecrets`, `store#CiSecret`, `delete#CiSecret` | delete (a maintainer) for a repository's; authorization disabled for an owner's | Values are written and never read; a move to another scope or environment needs a new value |
-| `find#CiEnvironments` | view (a repository's) | Without the target's token (`hasToken`) |
+| `find#CiEnvironments` | view (a repository's) | Without the target's token (`hasToken`); `targetUrl`, `cloneUrl` and `approverGroupId` to a maintainer only, `approverGroupSet` to everybody |
 | `store#CiEnvironment`, `delete#CiEnvironment` | as secrets | `allowedRefs`, `approvalRequired`, and for deployments `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approverGroupId`; delete is refused while a secret is scoped to it |
 | `request#GitDeployment` | update | `repositoryId`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message` |
 | `decide#GitDeployment` | an approver (the approver group, else delete), never the requester; or authorization disabled | `deploymentId`, `decision` (approve, refuse), `reason` → `statusId` |
+| `find#GitDeploymentDeciders` | authorization disabled only | Which of `userIds` decide a deployment, by the same rule, for an application that offers the decision |
 | `cancel#GitDeployment` | update, or the requester | `deploymentId` → `statusId` |
 | `find#GitDeployments`, `get#GitDeployment` | view | `repositoryId`, `environment`, `statusId`, `commitId`, paged → `deploymentList`, `deploymentCount`; `deploymentId` → `deployment`, `canDecide`, `canCancel` |
 | `find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken`, `revoke#Runner` | `GIT_CI_ADMIN`, or authorization disabled | A token's `validDays` and `revokeRunners` |
@@ -789,7 +834,9 @@ deploy step left waiting), `expire#RunData`.
   job's pool name that takes the run's trust, the owner's before a shared one), checks the image against
   `allowedImages`, makes the job token and calls the host type's start service. A job with no pool, an image that is
   not allowed, a runner URL that would be plain HTTP ([set it up](#set-it-up)), or a host that does not start it is
-  an `error`.
+  an `error`. Of runs without an owner a pool runs at most `max-unowned-jobs-per-pool` jobs at once:
+  by default half of `maxConcurrent` and one at least, so in a pool with `maxConcurrent` 1 such a run still holds the one
+  place while it runs. Give a pool that owners share two places or more.
 - **Claims are atomic across cluster members.** A job moves from one state to the next by one conditional `UPDATE`
   (`... WHERE jobRunId = ? AND statusId = ?`) whose row count says whether it applied, so of two members (or two
   threads) that start, claim, end or skip the same job only one does; the `statusId` audit log is written as an
@@ -864,8 +911,9 @@ the client's address arrives).
 | `lost-seconds`, `queue-timeout-minutes` | 180, 1440 | |
 | `runner-max-requests-per-minute`, `runner-command`, `start-inline` | 1200, `moqui ci-run`, true | |
 | `runner-max-registrations-per-minute`, `max-runners-per-pool` | 10, 50 | Registrations of one pool in a minute (429 past it); active runners a pool holds (a registration past it is 409 until one is revoked), so a leaked pool token mints only so many runner tokens. The minute count is each cluster member's own (n members allow n times it); the runner cap is counted under the pool's lease across the cluster, 0 no cap |
+| `max-unowned-jobs-per-pool` | | The most jobs of runs without an owner that a pool runs at once; the others stay queued. Empty: half the pool's `maxConcurrent`, one at least, with a `run-check-service` (it names the owners), and no limit without one; 0: no limit |
 | `container-user`, `container-read-only-root`, `container-workdir`, `container-tmp-mb`, `container-workspace-mb` | 1000:1000, true, `/workspace`, 1024, 4096 | A job's container and its services |
-| `deploy-timeout-seconds`, `deploy-private-network` | 600, false | How long a deployment's target is given; whether a target may be at a loopback, private or link-local address |
+| `deploy-timeout-seconds`, `deploy-private-network` | 600, false | How long a deployment's target is given; whether a target may be at a loopback or private address |
 
 ## Tests
 

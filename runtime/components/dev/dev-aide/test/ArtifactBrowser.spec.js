@@ -1,9 +1,9 @@
 // The Artifact Browser in the terminal (plans/archive/design-dev-aide.md 7.3, D14): the BrowseTui twin with the
 // artifact-browser component and the find below it, and the browse transition's answer, the references grouped and
 // filtered on the server (get#ArtifactBrowse), by the links' flow for a HEMP item with Designed by for any other, and
-// the Trace list (get#ArtifactTrace, plans/Dev-HEMP.md H9, P6). The component's keys are the moqui-tui crate's tests
-// (src/components/artifact_browser_tests.rs, tests/artifact_browser.rs); the grouping's cases are the dev-aide crate's
-// (src/browser_tests.rs).
+// the Trace list (get#ArtifactTrace, plans/archive/Dev-HEMP.md H9, P6). The component's keys are the moqui-tui crate's
+// tests (src/components/artifact_browser_tests.rs, tests/artifact_browser.rs); the grouping's cases are the dev-aide
+// crate's (src/browser_tests.rs).
 // Run: ./moq test dev-aide --spec ArtifactBrowser
 const dev = () => ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml")
 const nodeById = (node, id) => {
@@ -48,7 +48,8 @@ feature("browse answers the center with its links and both sides in sections by 
         const keys = answer.center.links.map((link) => link.key).join(",")
         answer.center.id == "entity:moqui.example.Example"
         answer.center.lines[0] == "moqui.example.Example"
-        keys == "t,d,r,D"
+        // Trace too: the example's deployment plan maps this entity
+        keys == "t,d,r,D,T"
         answer.center.links[0].url.startsWith("/qapps/dev/Workspace?rootId=")
         answer.usedBy.some((section) => section.kind == "screen")
         sides.every((section) => section.count == section.rows.length && section.rows.every((row) => row.kind == section.kind))
@@ -69,9 +70,9 @@ feature("browse answers the center with its links and both sides in sections by 
     }
 })
 
-// The trace in the Browser (plans/Dev-HEMP.md H9, §6, P6) on the example component's HEMP set: an activity's sides by the
-// links' flow, the prototype screen's Designed by group, an element's boards, the HEMP kinds in the filter, and the whole
-// trace both ways as a list by step (Artifacts/Trace, rendered once).
+// The trace in the Browser (plans/archive/Dev-HEMP.md H9, §6, P6) on the example component's HEMP set: an activity's
+// sides by the links' flow, the prototype screen's Designed by group, an element's boards, the HEMP kinds in the
+// filter, and the whole trace both ways as a list by step (Artifacts/Trace, rendered once).
 const ACTIVITY = "activity:example:story/GroupManagerReviewsGroupTasks#a3wcn"
 const SCREEN = "screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"
 const OUTLINE = "outline:example:outline/GroupTasksByMilestone"

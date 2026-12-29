@@ -708,7 +708,11 @@ fn a_slow_model_s_backlog_of_pushes_goes_as_one() {
         35 * 320,
         "the turn from its start to 200 ms into the pause; the rest of the pause is held back"
     );
-    assert_eq!(pushes.last(), Some(&0), "then the text asked for at the pause: {pushes:?}");
+    assert_eq!(
+        pushes.last(),
+        Some(&0),
+        "then the text asked for at the pause: {pushes:?}"
+    );
     assert!(
         pushes.len() < 11,
         "11 pushes of 100 ms joined while the model was busy: {pushes:?}"
@@ -737,7 +741,11 @@ fn a_pause_asks_for_the_text_and_holds_back_the_quiet_until_the_speaker_goes_on(
         (25 + 15 + 10 + 10) * 320,
         "the first pause whole (the speaker went on), the second to 200 ms: {pushes:?}"
     );
-    assert_eq!(pushes.iter().filter(|n| **n == 0).count(), 2, "asked at each pause: {pushes:?}");
+    assert_eq!(
+        pushes.iter().filter(|n| **n == 0).count(),
+        2,
+        "asked at each pause: {pushes:?}"
+    );
     assert_eq!(pushes.last(), Some(&0));
 }
 
@@ -911,4 +919,45 @@ fn a_clear_drops_the_frames_held_for_the_lead() {
     let done = events.iter().find(|e| e["type"] == "say.done").expect("say.done");
     assert_eq!(done["interrupted"], true);
     assert_eq!(done["audio_ms"], 0);
+}
+
+/// A leg's rows are written in the scope of its call's owner, on the pool's thread, and the next job there has none.
+#[test]
+fn a_leg_s_calls_are_kept_for_the_owner_of_its_room() {
+    use moqui_core::edge::{media::room_owner, owner};
+
+    static WRITTEN: std::sync::Mutex<Vec<(String, Option<owner::Owner>)>> = std::sync::Mutex::new(Vec::new());
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let factory = context.factory();
+    for room in ["CALL1", "local-a\u{1f}CALL2", "CALL3"] {
+        let meter = super::speech::FactoryMeter {
+            factory: Arc::clone(factory),
+            user: None,
+            owner: room_owner(room),
+            client: room.to_string(),
+            write: |_, call| {
+                WRITTEN
+                    .lock()
+                    .unwrap()
+                    .push((call.client_id.to_string(), owner::scoped()));
+            },
+        };
+        let used = SpeechUse::Heard {
+            audio_ms: 100,
+            chars: 5,
+        };
+        meter.record(&fake_target("fake:stt", json!({})), used, Duration::ZERO, Ok(()));
+    }
+    let until = Instant::now() + Duration::from_secs(10);
+    while WRITTEN.lock().unwrap().len() < 3 {
+        assert!(Instant::now() < until, "the rows are written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut written = WRITTEN.lock().unwrap().clone();
+    written.sort_by(|a, b| a.0.cmp(&b.0));
+    let owners: Vec<_> = written.into_iter().map(|(_, owner)| owner.unwrap()).collect();
+    assert_eq!(
+        owners,
+        [owner::Owner::Own, owner::Owner::Own, owner::Owner::paired("local-a")]
+    );
 }

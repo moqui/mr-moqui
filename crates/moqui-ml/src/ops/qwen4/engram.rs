@@ -16,9 +16,9 @@
 //! 11.5 GB at IQ4_NL), read a row at a time from its file and never loaded whole.
 //!
 //! Each token reads 16 rows ([`super::ngram`]), so a step reads a few kilobytes. The rows are read with positioned reads
-//! of the file, through a RAM cache of rows when one is set ([`RowCache`]), dequantized on the host by candle's block
-//! types and moved to the device asked for. Basalt reads them the same way (O_DIRECT, with its own row cache);
-//! llama.cpp maps the file.
+//! of the file, through a RAM cache of rows when one is set ([`RowCache`]). Large Vulkan gathers can expand the
+//! stored rows on the device to save host transfers. Other gathers dequantize on the host. Basalt reads them the same way
+//! (O_DIRECT, with its own row cache). llama.cpp maps the file.
 
 use std::borrow::Cow;
 use std::fs::File;
@@ -166,17 +166,49 @@ impl EngramTable {
             None => (0..ids.len()).collect(),
         };
         let (unique, repeats) = first_of_each(ids, &missing);
+        // The token table has wide rows and no cache. On long prompts upload repeated rows only once.
+        // Restore the original order on the GPU, including every repeated position for image patches.
+        let packed = matches!(self.dtype, GgmlDType::BF16 | GgmlDType::F16 | GgmlDType::Q8_0);
+        let on = device
+            .as_candle()
+            .filter(|gpu| gpu.is_vulkan() && packed && ids.len() >= 32)
+            .unwrap_or(&candle_core::Device::Cpu);
+        if on.is_vulkan()
+            && self.cache.is_none()
+            && self.row_elems >= 1024
+            && repeats.len() >= ids.len() / 8
+            && u32::try_from(ids.len()).is_ok()
+        {
+            let mut index = vec![0u32; ids.len()];
+            let mut compact = Vec::with_capacity(unique.len());
+            for (row, &i) in unique.iter().enumerate() {
+                index[i] = row as u32;
+                compact.push(ids[i]);
+            }
+            for (i, first) in repeats {
+                index[i] = index[first];
+            }
+            bytes.truncate(compact.len() * row_bytes);
+            self.read_rows(&compact, &(0..compact.len()).collect::<Vec<_>>(), &mut bytes)?;
+            let rows = self.expand(bytes, compact.len(), on)?;
+            let index = Tensor::from_vec(index, ids.len(), device).map_err(|e| Error::format(&self.path, e))?;
+            return rows.index_select(&index, 0).map_err(|e| Error::format(&self.path, e));
+        }
         self.read_rows(ids, &unique, &mut bytes)?;
         copy_repeats(&mut bytes, row_bytes, &repeats);
         if let Some(cache) = &self.cache {
             cache.insert(ids, &bytes, &unique);
         }
+        self.expand(bytes, ids.len(), on)?
+            .to_device(device)
+            .map_err(|e| Error::format(&self.path, e))
+    }
+
+    fn expand(&self, bytes: Vec<u8>, count: usize, on: &candle_core::Device) -> Result<Tensor> {
         let fail = |e: candle_core::Error| Error::format(&self.path, e);
-        let storage = QStorage::from_data(Cow::Owned(bytes), &candle_core::Device::Cpu, self.dtype).map_err(fail)?;
-        let q = QTensor::new(storage, (ids.len(), self.row_elems)).map_err(fail)?;
-        let rows = Tensor::from_candle(q.dequantize(&candle_core::Device::Cpu).map_err(fail)?)
-            .map_err(|e| Error::format(&self.path, e))?;
-        rows.to_device(device).map_err(|e| Error::format(&self.path, e))
+        let storage = QStorage::from_data(Cow::Owned(bytes), on, self.dtype).map_err(fail)?;
+        let q = QTensor::new(storage, (count, self.row_elems)).map_err(fail)?;
+        Tensor::from_candle(q.dequantize(on).map_err(fail)?).map_err(|e| Error::format(&self.path, e))
     }
 
     /// Reads the rows at `positions` of `ids` into their places in `out`, several at once: a row the page cache does

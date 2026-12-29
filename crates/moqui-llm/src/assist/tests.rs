@@ -19,7 +19,9 @@ use serde_json::json;
 
 use super::state::{session_path, week_start, DrawerState, FollowStamp};
 use super::{DrawerError, Params};
+use crate::conf::{LlmConf, ReasoningLevel};
 use crate::prompt::build_tail;
+use crate::registry::Registry;
 
 /// The page state reads leniently: `/qapps` is `/apps`, secret-named values never come in, a value of the wrong type
 /// is left out, and the dirty values are the ones the session takes.
@@ -140,6 +142,63 @@ fn errors_carry_their_status_and_code() {
         json!({"errorCode": 404, "errors": "there is no run R1", "code": "not_found"})
     );
     assert_eq!(DrawerError::not_available("attachments", "13.14").status, 501);
+}
+
+/// A model a caller names that is not there is a 404 and one turned off a 409, refusals by their kind as a service
+/// makes them, not a 500 the client tries again; a model left incomplete in the configuration, and any other failure,
+/// stays a fault.
+#[test]
+fn a_model_the_caller_named_that_cannot_be_used_is_refused_by_its_kind_and_a_fault_stays_a_500() {
+    let conf = r#"<moqui-conf><llm-facade><endpoint id="far" protocol="fake"/>
+            <model id="far-off" endpoint="far" name="o" disabled="true"/>
+            <model id="astray" endpoint="nowhere" name="a"/>
+        </llm-facade></moqui-conf>"#;
+    let registry = Registry::from_conf(&LlmConf::from_conf_text(conf).unwrap());
+    let answered = |model: &str| {
+        let error = DrawerError::of(&registry.resolve_model(model, ReasoningLevel::None).unwrap_err());
+        (error.status, error.code, error.message)
+    };
+    assert_eq!(
+        answered("nope"),
+        (404, "not_found", "model nope is not configured".to_string())
+    );
+    assert_eq!(
+        answered("far-off"),
+        (409, "conflict", "model far-off is disabled".to_string())
+    );
+    let astray = answered("astray");
+    assert_eq!((astray.0, astray.1), (500, "failed"), "{}", astray.2);
+    let fault = DrawerError::of(&moqui_lib::error::Error::new("the database did not answer"));
+    assert_eq!((fault.status, fault.code), (500, "failed"));
+    // a sign-in or an authorization refusal keeps its own status
+    let denied: moqui_lib::error::Error =
+        moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::Unauthorized, "not allowed").into();
+    assert_eq!(DrawerError::of(&denied).status, 403);
+}
+
+/// A refusal by its kind is answered as the documented table has it: a thing not there 404 `not_found`, one not in a
+/// state that takes this 409 `conflict`, any other refusal 400 `invalid`; and the caller reads the message alone, never
+/// a script's stack or the other indented diagnostic lines below it, as a service's client text leaves them out.
+#[test]
+fn a_refusal_is_answered_by_its_kind_without_its_diagnostic_lines() {
+    use moqui_core::context::{Error as KindError, ErrorKind};
+    let answered = |kind: ErrorKind| {
+        let error: moqui_lib::error::Error = KindError::of_kind(
+            kind,
+            "the run r1 is not here\n    at refuse (Runs.js:12:5)\n    Rust: run.rs:40",
+        )
+        .into();
+        let error = DrawerError::of(&error);
+        (error.status, error.code, error.message)
+    };
+    let text = "the run r1 is not here".to_string();
+    assert_eq!(answered(ErrorKind::NotFound), (404, "not_found", text.clone()));
+    assert_eq!(answered(ErrorKind::Conflict), (409, "conflict", text.clone()));
+    assert_eq!(answered(ErrorKind::BadRequest), (400, "invalid", text.clone()));
+    assert_eq!(answered(ErrorKind::Validation), (400, "invalid", text.clone()));
+    // a fault's text is the client text too
+    let fault = DrawerError::of(&moqui_lib::error::Error::new("it broke\n    at work (Runs.js:3:1)"));
+    assert_eq!((fault.status, fault.message.as_str()), (500, "it broke"));
 }
 
 #[test]

@@ -28,6 +28,8 @@ mod access_tests;
 #[cfg(test)]
 mod ci_tests;
 #[cfg(test)]
+mod disk_tests;
+#[cfg(test)]
 pub(crate) mod hosting_tests;
 mod job_fetch;
 pub mod lfs;
@@ -44,6 +46,11 @@ pub(crate) mod receive;
 #[cfg(test)]
 mod repository_tests;
 pub(crate) mod review;
+pub(crate) mod scan;
+#[cfg(test)]
+mod scan_tests;
+#[cfg(test)]
+mod shallow_tests;
 pub(crate) mod smart_http;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -61,7 +68,7 @@ use gix::ObjectId;
 use super::store::{GitStore, RefEdit, RefOutcome};
 use super::{GitProvider, Repo, RepositoryKind, GIT_ARTIFACT_TYPE};
 use crate::{events, revwalk};
-use moqui_core::context::{Error, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{AgentOrigin, Error, ExecutionContext, ExecutionContextFactory};
 use moqui_core::service::RequestPool;
 use moqui_lib::object::Value;
 
@@ -70,9 +77,10 @@ pub(crate) fn io_error(err: std::io::Error) -> Error {
     Error::new(format!("git connection: {err}"))
 }
 
-/// The `agent` capability: no spaces.
+/// The `agent` capability and the `User-Agent` of a push: the program's name alone, which is all a client logs of it. No
+/// version, since anyone who can reach a repository reads it (OWASP ASVS 13.4.6).
 pub(crate) fn agent() -> String {
-    format!("moqui/{}", env!("CARGO_PKG_VERSION"))
+    "moqui".to_string()
 }
 
 /// A ref name without `refs/heads/` or `refs/tags/`.
@@ -113,6 +121,8 @@ pub(crate) struct Advertised {
     /// The heads of the merge requests that are not hidden (`refs/merge-requests/<n>/head`): never advertised,
     /// listed by protocol v2 for a prefix that names them, and fetched by id.
     pub review: Vec<AdvertisedRef>,
+    /// Where the repository's own history was cut ([`GitStore::shallow_commits`]): a mirror with a depth.
+    pub shallow: Vec<ObjectId>,
 }
 
 fn peel_tag(store: &dyn GitStore, id: &ObjectId) -> Result<Option<ObjectId>, Error> {
@@ -160,6 +170,7 @@ pub(crate) fn advertised(
             .map(|reference| reference.id),
         branch_ref,
         refs,
+        shallow: store.shallow_commits()?,
     })
 }
 
@@ -421,6 +432,9 @@ enum Refusal {
 /// not there from one the request may not view, or from a push.
 const LOG_IN: &str = "log in to reach this repository";
 
+/// The push option of a push that an agent made in its user's name: what its rules do is then an agent's work.
+pub const AGENT_OPTION: &str = "moqui-agent";
+
 /// The `Retry-After` seconds of a [`Refusal::Busy`].
 const BUSY_RETRY_SECONDS: u64 = 5;
 
@@ -441,21 +455,23 @@ impl Drop for AnonymousSlot {
     }
 }
 
+/// `git-server` `anonymous-max-concurrent`: half of `max-concurrent` when it is not set, at least one.
+pub(crate) fn anonymous_share(factory: &ExecutionContextFactory) -> usize {
+    let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
+        .filter(|n| *n > 0)
+        .unwrap_or(4);
+    Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
+        .filter(|n| *n > 0)
+        .unwrap_or((workers / 2).max(1))
+}
+
 /// A slot for a request with no credentials that is about to be served, or [`Refusal::Busy`] when they are all taken.
 /// Asked only once the request may view its repository: a request that is answered 401 (every signed-in client's first
 /// one) takes none.
 fn anonymous_slot() -> Result<AnonymousSlot, Refusal> {
-    let jobs = factory()?.extension(|factory| {
-        let workers = Some(factory.conf_number("git-server", "max-concurrent", 4))
-            .filter(|n| *n > 0)
-            .unwrap_or(4);
-        let max = Some(factory.conf_number("git-server", "anonymous-max-concurrent", 0))
-            .filter(|n| *n > 0)
-            .unwrap_or((workers / 2).max(1));
-        AnonymousJobs {
-            running: std::sync::atomic::AtomicUsize::new(0),
-            max,
-        }
+    let jobs = factory()?.extension(|factory| AnonymousJobs {
+        running: std::sync::atomic::AtomicUsize::new(0),
+        max: anonymous_share(factory),
     });
     if jobs.running.fetch_add(1, Ordering::AcqRel) >= jobs.max {
         jobs.running.fetch_sub(1, Ordering::AcqRel);
@@ -682,10 +698,20 @@ fn may_push(id: &str) -> bool {
 /// `authzServiceName` of one is called with an empty `userId`, so it can let anyone view a public repository. Such a
 /// refusal records no `ArtifactAuthzFailure`: a git client's first request has no credentials.
 pub(crate) fn permitted(id: &str, action: &str) -> bool {
+    permitted_by(id, action, moqui_core::user::authorize_own)
+}
+
+/// [`permitted`], asked and not used: the same decision, and a refusal records no `ArtifactAuthzFailure`. For what is
+/// told to a caller by their rights, a list of what they may do or see, or whether an approval of theirs counts.
+pub(crate) fn permitted_unrecorded(id: &str, action: &str) -> bool {
+    permitted_by(id, action, moqui_core::user::authorize_own_unrecorded)
+}
+
+fn permitted_by(id: &str, action: &str, authorize: fn(&str, &str, &str) -> Result<(), Error>) -> bool {
     let Some(user) = current_user() else {
         return moqui_core::user::authorize_own_unrecorded(GIT_ARTIFACT_TYPE, id, action).is_ok();
     };
-    if moqui_core::user::authorize_own(GIT_ARTIFACT_TYPE, id, action).is_ok() {
+    if authorize(GIT_ARTIFACT_TYPE, id, action).is_ok() {
         return true;
     }
     // a user id holds no space, so the key cannot be another user's and repository's
@@ -1246,6 +1272,20 @@ impl Session<'_> {
                 return Err(err);
             }
         };
+        // an agent's push says so (Dev AIDE's do): it can only take from what the user's own push may do
+        if request.options.iter().any(|option| option == AGENT_OPTION) {
+            ExecutionContext::with_current(|ec| {
+                if ec.agent_origin().is_none() {
+                    ec.set_agent_origin(Some(AgentOrigin {
+                        agent_id: "_NA_".to_string(),
+                        run_id: None,
+                        withheld: None,
+                        floor_scope: None,
+                        mesh_session: None,
+                    }));
+                }
+            });
+        }
         if let Some(reason) = Some(viewer)
             .filter(|viewer| *viewer)
             .and_then(|_| self.provider.review_refusals_over())
@@ -1349,6 +1389,13 @@ impl Session<'_> {
                 }
             }
         }
+        // the files the push brings, scanned for malware before a lock is taken or anybody can read one
+        if let Some(received) = quarantine.as_ref().filter(|_| results.iter().any(Result::is_ok)) {
+            if let Err(err) = received.scan(&format!("git push to {}", definition.id)) {
+                receive::message(out, &request, err.message())?;
+                results.fill(Err("a file was refused by the check for malware".into()));
+            }
+        }
         let for_review = |index: usize| request.commands[index].name.starts_with(crate::reach::REVIEW_REFS);
         let pack_bytes = quarantine.as_ref().map_or(0, pack_in::Quarantine::pack_bytes);
         // a user with no push right sends objects only for review, within the server's caps, which count what the
@@ -1373,6 +1420,7 @@ impl Session<'_> {
             pack_bytes,
             review_push: false,
             merge: None,
+            no_events: false,
         };
         let refs: Vec<events::RefUpdate> = {
             let view: &dyn GitStore = match &quarantine {
@@ -1617,7 +1665,7 @@ impl Session<'_> {
             }
         }
         match head {
-            Some(head) => self.provider.remember_head(&definition.id, head, None),
+            Some(head) => self.provider.remember_head(&definition.id, head),
             None => self.provider.remember_update(&definition.id),
         }
         if definition.kind != RepositoryKind::Db {

@@ -24,6 +24,15 @@
 use moqui_dav as _;
 use moqui_report as _;
 
+// The framework's macro modules, from the preloaded package (build.rs). Natively, in the tests, there is none and core
+// reads the source tree.
+moqui_core::built_in::submit! {
+    moqui_core::built_in::BuiltIn {
+        framework_file: |path| std::fs::read_to_string(std::path::Path::new("/moqui/framework").join(path)).ok(),
+        revision: || None,
+    }
+}
+
 pub mod api;
 pub mod fetch;
 pub mod host;

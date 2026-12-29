@@ -61,6 +61,7 @@ use moqui_lib::object::Value;
 
 use super::implementation::{find_one, force_cache, force_new};
 use super::inbound::{run_stored_ecas, stamp_millis, StoredMessage};
+use super::scan;
 use super::store::{self, header_value, parse_message, Placement, MESSAGE};
 use super::sync::{
     account_info, account_users, after_new_mail, load_folders, property_number, publish_counts, run_rules,
@@ -732,12 +733,19 @@ pub fn deliver(
     recipients: &[Recipients],
     options: &Options,
 ) -> Result<Report, String> {
-    let (head, body) = split_head(raw);
-    let fields = header_fields(head);
-    if fields.is_empty() {
+    if header_fields(split_head(raw).0).is_empty() {
         return Err("the message has no header fields".to_string());
     }
     parse_message(raw)?;
+    // its files scanned for malware before a transaction; with no answer of the scanner no account stores it, and the
+    // sender's server tries again
+    let account_id = recipients.first().map_or("", |recipient| &recipient.email_account_id);
+    let (scanned, not_scanned) = match scan::without_refused(raw, account_id) {
+        Ok(scanned) => (scanned, None),
+        Err(text) => (std::borrow::Cow::Borrowed(raw), Some(text)),
+    };
+    let (head, body) = split_head(&scanned);
+    let fields = header_fields(head);
     let head_text = String::from_utf8_lossy(head);
     let spam = options
         .spam_headers
@@ -787,7 +795,10 @@ pub fn deliver(
         if !seen.insert(recipient.email_account_id.clone()) {
             continue;
         }
-        let result = deliver_one(facade, &kept, body, envelope, recipient, spam);
+        let result = match &not_scanned {
+            Some(text) => Err(text.clone()),
+            None => deliver_one(facade, &kept, body, envelope, recipient, spam),
+        };
         if let Err(text) = &result {
             tracing::error!(
                 account = %recipient.email_account_id,

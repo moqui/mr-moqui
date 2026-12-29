@@ -1,0 +1,39 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Copies a saved report of a self audit (CopyReport.xml): its query names the audit (selfAuditId) and the report (reportName).
+    The text goes to the clipboard alone: the person pastes it where they file it. -->
+<template><q-btn outline no-caps color="primary" icon="sym_o_content_copy" :label="t('Copy the saved text')" :loading="busy" @click="copy" class="q-mb-sm"></q-btn></template>
+
+<script>
+module.exports = {
+    name: 'SelfAuditCopyReport',
+    inject: { mScreen: { default: null } },
+    data() { return { busy: false }; },
+    methods: {
+        t: (text) => moqui.t(text),
+        async copy() {
+            this.busy = true;
+            try {
+                const query = this.mScreen ? this.mScreen.parameters : {};
+                const response = await fetch(this.$root.appRootPath + '/apps/system/SelfAudit/AuditDetail/reportFile?' + new URLSearchParams({ selfAuditId: query.selfAuditId, reportName: query.reportName }), { credentials: 'same-origin' });
+                if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+                await navigator.clipboard.writeText(await response.text());
+                moqui.notifyMessages([{ type: 'success', message: moqui.t('Copied') }], null);
+            } catch (err) {
+                moqui.notifyMessages([{ type: 'danger', message: moqui.t('It was not copied') + ': ' + (err.message || err) }], null);
+            } finally { this.busy = false; }
+        }
+    }
+};
+</script>

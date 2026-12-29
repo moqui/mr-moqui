@@ -120,8 +120,13 @@ fn a_transcription_form_is_read_with_its_limits() {
     let (_, body) =
         error_of(read_transcription(&text_fields(&[("model", "stt"), ("prompt", &long)]), vec![1], "").unwrap_err());
     assert_eq!(body["error"]["param"], "prompt", "{body}");
-    assert!(check_form_type(Some("multipart/form-data; boundary=x")).is_ok());
-    assert_eq!(check_form_type(Some("application/json")).unwrap_err().status, 400);
+    assert!(check_form_type(Kind::Transcriptions, Some("multipart/form-data; boundary=x")).is_ok());
+    assert_eq!(
+        check_form_type(Kind::Transcriptions, Some("application/json"))
+            .unwrap_err()
+            .status,
+        400
+    );
 }
 
 /// A form of many tiny parts is refused by its count of parts, before it is parsed.

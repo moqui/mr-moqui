@@ -1,0 +1,10 @@
+<#-- The way for a lost second factor (docs/security/Factor-Recovery.md). It says the same for every account. -->
+<details class="form-signin">
+<summary>${ec.l10n.localize("I lost my second factor")}</summary>
+<p>${ec.l10n.localize("Ask an administrator, in person or by a call. Once they verified you, they give you a recovery code to enter here. Then you set up a new authenticator app.")}</p>
+<form method="post" action="${sri.buildUrl("/SecondFactor/useRecoveryCode").url}">
+<input name="moquiSessionToken" type="hidden" value="${ec.web.sessionToken}">
+<input name="code" type="text" inputmode="numeric" autocomplete="off" required placeholder="${ec.l10n.localize("Recovery code")}" aria-label="${ec.l10n.localize("Recovery code")}">
+<button data-btn="primary" type="submit">${ec.l10n.localize("Set up a new authenticator app")}</button>
+</form>
+</details>

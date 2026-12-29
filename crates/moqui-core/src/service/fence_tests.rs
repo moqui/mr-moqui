@@ -17,8 +17,9 @@
 //! entities are written. The mail send's refusal is tested in moqui-mail.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
-use moqui_lib::object::Value;
+use moqui_lib::object::{HostObject, Value};
 
 use super::pool::ServicePools;
 use crate::context::{ExecutionContext, ExecutionContextFactory};
@@ -193,10 +194,10 @@ fn async_remote_and_print_calls_are_refused_under_the_fence() {
     );
 
     // printing
-    let print_job: moqui_lib::object::ValueMap = [("printJobId".to_string(), Value::string("FENCED_JOB"))]
-        .into_iter()
-        .collect();
-    let job = BTreeMap::from([("printJob".to_string(), Value::Map(print_job))]);
+    let mut print_job = facade.make_value("moqui.basic.print.PrintJob").unwrap();
+    print_job.set("printJobId", Value::string("FENCED_JOB"));
+    let print_job = Value::Object(HostObject(Arc::new(Mutex::new(print_job))));
+    let job = BTreeMap::from([("printJob".to_string(), print_job)]);
     let _ = super::sync("org.moqui.impl.PrintServices.send#PrintJobInternal", &job);
     let errors = take_errors(&ctx);
     assert!(errors.contains(FENCE_ERROR) && errors.contains("printing"), "{errors}");

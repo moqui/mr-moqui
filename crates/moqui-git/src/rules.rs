@@ -18,6 +18,10 @@
 //! full ref name, any other against a branch's name; `*` stands for any run of characters. Every rule that matches a
 //! ref applies: a change is refused when any of them refuses it. Writes through `git://` (a wiki save, release notes)
 //! by users with the update right pass and are logged.
+//!
+//! A refusal names no user group, whoever is refused: the push log keeps its text, which more people read than maintain
+//! the repository, and applications pass it on. The services name the groups to who maintains it
+//! (`service::hosting::tells_groups`).
 
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -36,11 +40,18 @@ pub(crate) struct BranchRule {
     pub require_merge_request: bool,
     pub required_approvals: u32,
     pub dismiss_stale_approvals: bool,
+    /// The approval of who pushed commits that no other approval covers does not count.
+    pub exclude_pusher_approvals: bool,
     pub required_contexts: Vec<String>,
     /// Merge method enumIds (`GmmMerge`, ...); any when empty.
     pub allowed_methods: Vec<String>,
-    /// Only members of this group push directly, when set.
+    /// Only members of this group push directly, when set, and merge where no rule asks for an approval
+    /// ([`check_merger`]).
     pub push_group: Option<String>,
+    /// Path patterns ([`glob`]) whose change needs an approval of the current head by a member of `path_group`.
+    pub protected_paths: Vec<String>,
+    /// Who approves a change of `protected_paths`; none: who maintains the repository (the delete right on it).
+    pub path_group: Option<String>,
 }
 
 /// How a ref changes.
@@ -96,9 +107,18 @@ impl BranchRule {
                 .and_then(|text| text.split('.').next().and_then(|whole| whole.parse().ok()))
                 .unwrap_or(0),
             dismiss_stale_approvals: flag(row, "dismissStaleApprovals"),
+            exclude_pusher_approvals: flag(row, "excludePusherApprovals"),
             required_contexts: list(field(row, "requiredStatusContexts")),
             allowed_methods: list(field(row, "allowedMergeMethods")),
             push_group: field(row, "pushUserGroupId"),
+            protected_paths: field(row, "protectedPaths")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(str::to_string)
+                .collect(),
+            path_group: field(row, "pathApproverGroupId"),
         }
     }
 
@@ -172,7 +192,7 @@ pub(crate) fn check_direct(
                     return Err(if rule.require_merge_request {
                         format!("protected branch: {short} changes through a merge request")
                     } else {
-                        format!("protected branch: only {group} may push to {short}")
+                        format!("protected branch: only members of the group the branch rule names may push to {short}")
                     });
                 }
                 Some(_) => {}
@@ -186,14 +206,125 @@ pub(crate) fn check_direct(
     Ok(())
 }
 
+/// What a merge request changes and who approved which head, for the protected paths of its rules.
+pub(crate) struct PathReview<'a> {
+    /// The files the merge request changes from its merge base to its head.
+    pub changed_paths: &'a [String],
+    /// The head that would merge.
+    pub head: &'a str,
+    /// The counted approvals: each approver and the commit the approval was given on.
+    pub approvals: &'a [(String, String)],
+    /// Whether a user is in a group.
+    pub in_group: &'a dyn Fn(&str, &str) -> bool,
+    /// Of the approvers, those who maintain the repository: they approve for a rule that names no group.
+    pub maintainers: &'a [String],
+}
+
+#[cfg(test)]
+impl PathReview<'_> {
+    /// No path changed and no approval: for a target whose rules protect no path.
+    pub(crate) const NONE: PathReview<'static> = PathReview {
+        changed_paths: &[],
+        head: "",
+        approvals: &[],
+        in_group: &no_group,
+        maintainers: &[],
+    };
+}
+
+#[cfg(test)]
+fn no_group(_: &str, _: &str) -> bool {
+    false
+}
+
+/// The changed `paths` for [`check_paths`] when they are all there are. A comparison that was `cut` lists only some of
+/// them, so what it leaves out is not known to be free: such a merge request does not merge where a path is protected.
+pub(crate) fn every_path(paths: Vec<String>, cut: bool, target: &str) -> Result<Vec<String>, String> {
+    if cut {
+        return Err(format!(
+            "GitProtectedPath: too many files changed to compare them all with the protected paths of {target}"
+        ));
+    }
+    Ok(paths)
+}
+
+/// The changed paths a rule protects, in the order given.
+pub(crate) fn protected_changes<'a>(rule: &BranchRule, changed: &'a [String]) -> Vec<&'a str> {
+    changed
+        .iter()
+        .filter(|path| rule.protected_paths.iter().any(|pattern| glob(pattern, path)))
+        .map(String::as_str)
+        .collect()
+}
+
+/// Protected paths that wait for an approval, and the group that gives it, when the rule names one.
+pub(crate) struct Locked<'a> {
+    pub paths: Vec<&'a str>,
+    pub group: Option<&'a str>,
+}
+
+/// Whether one of `rules` leaves the approval of its protected paths to who maintains the repository: it names no
+/// approver group.
+pub(crate) fn maintainers_approve(rules: &[BranchRule]) -> bool {
+    rules
+        .iter()
+        .any(|rule| !rule.protected_paths.is_empty() && rule.path_group.is_none())
+}
+
+/// The first rule whose protected paths `paths` changes with no approval of the current head by a member of the
+/// rule's approver group, or with no group by who maintains the repository: an older head's never counts, whatever
+/// `dismissStaleApprovals` says (docs/interfaces/Git-Hosting.md, "Branch rules").
+pub(crate) fn locked_paths<'a>(rules: &'a [BranchRule], paths: &PathReview<'a>) -> Option<Locked<'a>> {
+    for rule in rules {
+        let locked = protected_changes(rule, paths.changed_paths);
+        if locked.is_empty() {
+            continue;
+        }
+        let may_approve = |user: &String| match rule.path_group.as_deref() {
+            Some(group) => (paths.in_group)(user, group),
+            None => paths.maintainers.contains(user),
+        };
+        let approved = paths
+            .approvals
+            .iter()
+            .any(|(user, commit)| commit.eq_ignore_ascii_case(paths.head) && may_approve(user));
+        if !approved {
+            return Some(Locked {
+                paths: locked,
+                group: rule.path_group.as_deref(),
+            });
+        }
+    }
+    None
+}
+
+/// Whether the protected paths that `paths` changes are approved ([`locked_paths`]). Why not, naming the paths and not
+/// the group.
+pub(crate) fn check_paths(rules: &[BranchRule], paths: &PathReview) -> Result<(), String> {
+    match locked_paths(rules, paths) {
+        Some(locked) => Err(format!(
+            "GitProtectedPath: {} needs an approval of the head from {}",
+            locked.paths.join(", "),
+            if locked.group.is_some() {
+                "a member of the group the branch rule names"
+            } else {
+                "a maintainer of the repository"
+            }
+        )),
+        None => Ok(()),
+    }
+}
+
 /// What a merge request must have before it merges into a ref with `rules`: the approvals, the commit statuses by
-/// context, and the methods allowed. Why it may not merge yet.
+/// context, the methods allowed, and the protected paths' approvals ([`check_paths`]). Why it may not merge yet.
 pub(crate) fn check_merge(
     rules: &[BranchRule],
     method: &str,
     approvals: u32,
     successful_contexts: &[String],
+    paths: &PathReview,
 ) -> Result<(), String> {
+    check_paths(rules, paths)?;
     for rule in rules {
         if !rule.allowed_methods.is_empty() && !rule.allowed_methods.iter().any(|allowed| allowed == method) {
             return Err(format!(
@@ -217,6 +348,30 @@ pub(crate) fn check_merge(
     Ok(())
 }
 
+/// Whether the current user may merge into a ref with `rules`, whatever the merge request has; why not. A push group
+/// keeps the ref to its members, so where no rule asks for an approval, which another person gives, only they merge: any
+/// other's merge would bring in what neither a member nor a reviewer passed.
+pub(crate) fn check_merger(
+    rules: &[BranchRule],
+    ref_name: &str,
+    in_group: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if rules.iter().any(|rule| rule.required_approvals >= 1) {
+        return Ok(());
+    }
+    let kept_out = rules
+        .iter()
+        .filter_map(|rule| rule.push_group.as_deref())
+        .any(|group| !in_group(group));
+    if kept_out {
+        return Err(format!(
+            "protected branch: only members of the group the branch rule names may merge into {}, as its rules ask for no approval",
+            super::browse::short_name(ref_name)
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the current user is in `group`; a failure to read the memberships reads as no.
 pub(crate) fn current_user_in(group: &str) -> bool {
     moqui_core::user::is_in_group(group).unwrap_or_else(|err| {
@@ -226,62 +381,5 @@ pub(crate) fn current_user_in(group: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn patterns_match_branches_or_full_refs() {
-        assert!(glob("main", "main"));
-        assert!(!glob("main", "mainline"));
-        assert!(glob("release/*", "release/1.0"));
-        assert!(glob("*-stable", "2-stable"));
-        assert!(glob("*", "any/thing"));
-        assert!(!glob("release/*", "feature/x"));
-        let rule = BranchRule {
-            pattern: "main".into(),
-            ..Default::default()
-        };
-        assert!(rule.matches("refs/heads/main"));
-        assert!(!rule.matches("refs/tags/main"));
-        let tags = BranchRule {
-            pattern: "refs/tags/v*".into(),
-            ..Default::default()
-        };
-        assert!(tags.matches("refs/tags/v1.0"));
-    }
-
-    #[test]
-    fn a_protected_branch_takes_changes_by_its_rule() {
-        let rule = BranchRule {
-            pattern: "main".into(),
-            require_merge_request: true,
-            ..Default::default()
-        };
-        let none = |_: &str| false;
-        let rules = vec![rule.clone()];
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Update, &none)
-            .unwrap_err()
-            .contains("merge request"));
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Force, &none).is_err());
-        assert!(check_direct(&rules, "refs/heads/main", RefChangeKind::Delete, &none).is_err());
-        let pushers = vec![BranchRule {
-            push_group: Some("RELEASERS".into()),
-            ..rule
-        }];
-        let releaser = |group: &str| group == "RELEASERS";
-        assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &releaser).is_ok());
-        assert!(check_direct(&pushers, "refs/heads/main", RefChangeKind::Update, &none).is_err());
-        assert!(check_direct(&[], "refs/heads/main", RefChangeKind::Force, &none).is_ok());
-
-        let merge_rules = vec![BranchRule {
-            required_approvals: 2,
-            required_contexts: vec!["ci/build".into()],
-            allowed_methods: vec!["GmmSquash".into()],
-            ..Default::default()
-        }];
-        assert!(check_merge(&merge_rules, "GmmMerge", 2, &["ci/build".into()]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 1, &["ci/build".into()]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 2, &[]).is_err());
-        assert!(check_merge(&merge_rules, "GmmSquash", 2, &["ci/build".into()]).is_ok());
-    }
-}
+#[path = "rules_tests.rs"]
+mod tests;

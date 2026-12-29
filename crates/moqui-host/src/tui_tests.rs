@@ -101,7 +101,7 @@ fn quick_create_keeps_record_required_kinds_marked() {
         "paletteActions": [{"label": "Find", "url": "/qapps/Commons/Find", "requiresRecord": true}]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let choices: Vec<(&str, bool)> = shell
         .quick_create
         .iter()
@@ -112,6 +112,44 @@ fn quick_create_keeps_record_required_kinds_marked() {
         !shell.actions[0].requires_record,
         "only a quick create kind needs a record"
     );
+}
+
+/// The shell of a screen is its suite's (docs/ui/Qvt-Client.md, "Suites"): its apps and those of none, and its own tray and
+/// counts. An app of none is in the suite the user came from; without one, in their only one.
+#[test]
+fn the_shell_is_that_of_the_suite_of_the_screen_shown() {
+    let app = |name: &str, suite: Option<&str>| {
+        serde_json::json!({"name": name, "title": name, "path": format!("/qapps/{name}"), "suite": suite, "providers": {
+            "quickCreate": [{"label": name, "url": format!("/qapps/{name}/New")}],
+            "keymaps": [{"scope": "", "keys": [{"keys": "g x", "label": name, "url": format!("/qapps/{name}")}]}]}})
+    };
+    let data = serde_json::json!({
+        "apps": [app("Work", Some("business")), app("House", Some("home")), app("Maps", None)],
+        "shell": {"trayToday": "/qapps/Work/Today", "trayChat": "/qapps/Work/Chat"}, "counts": {"today": 3},
+        "suites": {"home": {"shell": {"trayToday": "/qapps/House/Today", "trayChat": null}, "counts": {"today": 1}}}
+    });
+    assert_eq!(suite_at(&data, "/apps/House/List?a=1", "business"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", "home"), "home");
+    assert_eq!(suite_at(&data, "/apps/Maps", ""), "");
+    let one = serde_json::json!({"apps": [app("House", Some("home")), app("Maps", None)]});
+    assert_eq!(suite_at(&one, "/", "business"), "home");
+    let shown = |suite: &str| {
+        let mut shell = ShellInfo::default();
+        shell_values(&data, suite, &mut shell);
+        let creates: Vec<String> = shell.quick_create.iter().map(|action| action.label.clone()).collect();
+        assert_eq!(shell.keymap.len(), creates.len());
+        (
+            creates.join(","),
+            shell.other_apps.join(","),
+            shell.tray.len(),
+            shell.counts["today"],
+            shell.suite,
+        )
+    };
+    let text = |text: &str| text.to_string();
+    assert_eq!(shown("home"), (text("House,Maps"), text("Work"), 1, 1, text("home")));
+    assert_eq!(shown("business"), (text("Work,Maps"), text("House"), 2, 3, text("")));
+    assert_eq!(shown(""), (text("Work,House,Maps"), text(""), 2, 3, text("")));
 }
 
 /// F4: the go-to chords of the apps' keymaps (`g o`) with their app and scope; a key of another form, or with no screen
@@ -130,7 +168,7 @@ fn the_shell_data_brings_the_apps_go_to_chords() {
         ]
     }}]});
     let mut shell = ShellInfo::default();
-    shell_values(&data, &mut shell);
+    shell_values(&data, "", &mut shell);
     let keys: Vec<(char, &str, &str, &str, &str)> = shell
         .keymap
         .iter()
@@ -189,7 +227,8 @@ fn a_relative_url_drops_the_last_segment_before_dot_dot() {
 
 #[test]
 fn a_failed_request_shows_its_message_without_the_script_location() {
-    let thrown = "Error: Picklist not found\n    at requirePicklists (component://app/Picklists.js:56:73)\n    at <eval>";
+    let thrown =
+        "Error: Picklist not found\n    at requirePicklists (component://app/Picklists.js:56:73)\n    at <eval>";
     assert_eq!(
         link_error(Error::new(thrown)),
         LinkError::Remote("Error: Picklist not found".into())
@@ -326,6 +365,101 @@ fn a_parent_level_names_its_page_and_leaves_the_base_at_the_leaf() {
     );
 }
 
+/// What a screen's answer says it was opened for goes with what is asked from there, but for what the request names
+/// itself (docs/ui/Qvt-Client.md, "Page parameters"), and with nothing asked by the next user.
+#[test]
+fn a_screens_page_parameters_go_with_what_is_asked_from_it() {
+    struct Opened(Arc<Mutex<Vec<(String, String)>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let body = serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] });
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            if ask.path.starts_with("/apps/house") {
+                let told = "houseId=H%202&roomId=".to_string();
+                headers.push((moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(), told));
+            }
+            lock(&self.0).push((ask.path, ask.page_parameters));
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let none = BTreeMap::new();
+    let own = BTreeMap::from([("houseId".to_string(), "H1".to_string())]);
+    link.navigation("/apps/house/Find", &none);
+    link.transition("save", "", &none).unwrap();
+    link.transition("save", "", &own).unwrap();
+    link.navigation("/apps/other", &none);
+    link.login("bob", "secret", "").unwrap();
+    link.navigation("/apps/other", &none);
+    let sent: Vec<String> = lock(&asked).iter().map(|(_, sent)| sent.clone()).collect();
+    assert_eq!(sent, ["", "houseId=H+2", "", "houseId=H+2", ""]);
+}
+
+/// Where an app's offers follow what a screen is opened for, the shell data is asked for that, and a screen opened for something else
+/// says that it is to be asked again.
+#[test]
+fn the_shell_data_is_asked_again_for_a_screen_opened_for_something_else() {
+    struct Opened(Arc<Mutex<Vec<String>>>);
+    impl Transport for Opened {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            let body = if ask.path == "/shellData" {
+                lock(&self.0).push(ask.page_parameters);
+                serde_json::json!({ "apps": [{ "name": "house", "followsPage": true }] })
+            } else if ask.path.starts_with("/menuData") {
+                serde_json::json!([])
+            } else {
+                headers.push((
+                    moqui_core::screen::PAGE_PARAMETERS_HEADER.to_string(),
+                    format!("houseId={}", ask.parameters["houseId"]),
+                ));
+                serde_json::json!({ "v": 1, "screen": { "path": ask.path, "pathList": [] }, "c": [] })
+            };
+            Ok(RenderOutput {
+                status: 200,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Opened(Arc::clone(&asked)));
+    let open = |house: &str| {
+        let parameters = BTreeMap::from([("houseId".to_string(), house.to_string())]);
+        link.level("/apps/house", &parameters).unwrap().shell_again
+    };
+    assert!(!open("H1"), "not asked yet");
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H1"));
+    assert!(open("H2"));
+    link.shell("/apps/house").unwrap();
+    assert!(!open("H2"));
+    assert_eq!(*lock(&asked), ["houseId=H1", "houseId=H2"]);
+}
+
 /// One request a [`Transport`] got: its path, method, parameters and whether it asked for JSON.
 type Asked = (String, String, BTreeMap<String, String>, bool);
 
@@ -428,5 +562,131 @@ fn the_first_administrator_is_posted_with_the_token_initial_admin_needed_hands_o
             .iter()
             .all(|(path, ..)| path == "/Login/initialAdminNeeded"),
         "nothing is posted"
+    );
+}
+
+/// A call made for a session names its tab with each of its requests and brings what the server says of the answer; a look
+/// at a part asks the same way as its load did, follows its redirect, and brings no model.
+#[test]
+fn a_call_of_a_session_names_its_tab_and_a_look_brings_what_is_shown() {
+    type Seen = Vec<(String, String, Option<TabAsk>)>;
+    struct Watching(Arc<Mutex<Seen>>);
+    impl Transport for Watching {
+        fn send(&self, ask: Ask) -> Result<RenderOutput, LinkError> {
+            let path = ask.path.trim_end_matches(".tui").to_string();
+            lock(&self.0).push((path.clone(), ask.page, tab_ask()));
+            let (status, mark) = match path.rsplit('/').next() {
+                Some("Moved") => (302, None),
+                Some("Writes") => (200, Some("refused")),
+                Some("Once") => (200, Some("once")),
+                _ => (200, Some("1")),
+            };
+            let mut headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+            headers.extend(mark.map(|mark| (moqui_core::watch::WATCHED_HEADER.to_string(), mark.to_string())));
+            if status == 302 {
+                headers.push(("Location".to_string(), "/apps/x/List".to_string()));
+            }
+            let body = serde_json::json!({ "v": 1, "screen": { "path": path, "pathList": [] },
+                "c": [{ "t": "text", "id": "a", "text": "Fence" }] });
+            Ok(RenderOutput {
+                status,
+                headers,
+                body: body.to_string().into_bytes(),
+            })
+        }
+
+        fn login(&self, _username: &str, _password: &str, _code: &str) -> Result<(), LinkError> {
+            Ok(())
+        }
+
+        fn user(&self) -> Option<String> {
+            Some("fixture".into())
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let link = Link::over(Watching(Arc::clone(&seen)));
+    let tab = |check: bool| TabAsk {
+        live: false,
+        header: "tab1;;s1;1".to_string(),
+        check,
+    };
+    let level = |path: &str| LinkCall::Level {
+        path: path.to_string(),
+        parameters: BTreeMap::new(),
+    };
+    let Reply::Level(Ok(model)) = link.call_at(&level("/apps/x/List"), &tab(false)) else {
+        panic!("a level");
+    };
+    let shown = model.watched.expect("what the server says of it");
+    assert_eq!(shown.mark, Mark::Watched);
+    let look = |call: &LinkCall| match link.call_at(call, &tab(true)) {
+        Reply::Looked(Ok(watched)) => watched,
+        other => panic!("{other:?}"),
+    };
+    let again = look(&level("/apps/x/Moved"));
+    assert!(
+        again.look.unwrap().alike(shown.look.as_ref().unwrap()),
+        "the same screen"
+    );
+    let parent = LinkCall::Parent {
+        path: "/apps/x".to_string(),
+        page: "/apps/x/List".to_string(),
+        parameters: BTreeMap::new(),
+    };
+    assert_eq!(look(&parent).mark, Mark::Watched);
+    assert_eq!(look(&level("/apps/x/Writes")).mark, Mark::Refused);
+    let once = look(&level("/apps/x/Once"));
+    assert!(once.mark == Mark::Once && once.look.is_none());
+    let asked = lock(&seen).drain(..).collect::<Seen>();
+    let paths: Vec<&str> = asked.iter().map(|(path, _, _)| path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/apps/x/List",
+            "/apps/x/Moved",
+            "/apps/x/List",
+            "/apps/x",
+            "/apps/x/Writes",
+            "/apps/x/Once"
+        ]
+    );
+    assert_eq!(asked[3].1, "/apps/x/List");
+    assert!(asked
+        .iter()
+        .all(|(_, _, tab)| tab.as_ref().is_some_and(|tab| tab.header == "tab1;;s1;1")));
+    // of a body whose text others write it brings the body too, but of one that cannot be looked at
+    let body = |path: &str| {
+        let (url, parameters) = (path.to_string(), BTreeMap::new());
+        let live = TabAsk {
+            live: true,
+            ..tab(true)
+        };
+        match link.call_at(&LinkCall::Fragment { url, parameters }, &live) {
+            Reply::Fragment(Ok(model)) => (model.c.len(), model.watched.map(|watched| watched.mark)),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(body("/apps/x/Moved"), (1, Some(Mark::Watched)));
+    assert_eq!(body("/apps/x/Writes"), (0, Some(Mark::Refused)));
+    lock(&seen).clear();
+    // a call of no session says nothing, and asks for nothing
+    let Reply::Level(Ok(model)) = link.call(&level("/apps/x/List")) else {
+        panic!("a level");
+    };
+    assert!(model.watched.is_none() && lock(&seen)[0].2.is_none());
+}
+
+/// What comes on a socket: a message of Entity Watch is the session's own, never a notification.
+#[test]
+fn a_word_of_entity_watch_is_no_notification() {
+    let push = socket_push(&serde_json::json!({ "watch": "news", "tab": "t", "scopes": [] }));
+    assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
+    let push = socket_push(&serde_json::json!({ "form": "set", "tab": "t", "key": "k", "field": "topic" }));
+    assert_eq!((push.topic.as_str(), push.frame), (WATCH_TOPIC, true));
+    let note = socket_push(&serde_json::json!({ "topic": "Note", "watch": "x", "message": {}, "title": "Hello" }));
+    assert_eq!(
+        (note.topic.as_str(), note.title.as_str(), note.frame),
+        ("Note", "Hello", false)
     );
 }

@@ -79,18 +79,76 @@ test("a resolver decides a link: a new href, a missing page in the negative colo
     assert.match(safe.html, /<a href="\/p\/b" data-md-link>a<\/a>/);
 });
 
-test("a table is in a scrolling q-table container, code keeps its language, and raw HTML waits for DOMPurify", () => {
-    const out = md.render(marked, "| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet x = 1 < 2\n```\n\n<script>alert(1)</script>", {});
+test("a table is in a scrolling q-table container and code keeps its language, and they stay when cleaned", () => {
+    const out = md.render(marked, "| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nlet x = 1 < 2\n```", {});
     assert.match(out.html, /<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">/);
     assert.match(out.html, /<\/table><\/div>/);
     assert.match(out.html, /<pre><code class="language-js">let x = 1 &lt; 2/);
-    let options = null;
-    const cleaned = md.sanitize({ sanitize: (html, given) => { options = given; return html.replace(/<script>.*<\/script>/, ""); } }, out.html);
-    assert.ok(cleaned.indexOf("<script") < 0);
-    assert.deepEqual(options.ADD_ATTR, ["target"]);
-    assert.ok(options.FORBID_TAGS.includes("style") && options.FORBID_TAGS.includes("form"));
-    assert.deepEqual(options.FORBID_ATTR, ["style"]);
-    assert.deepEqual(md.render(marked, "", {}), { html: "", outline: [] });
+    const cleaned = md.sanitize(globalThis.DOMPurify, out.html);
+    assert.match(cleaned, /<div class="m-md-table q-table__container q-table--flat q-table--bordered q-table--dense"><table class="q-table">/);
+    assert.match(cleaned, /<pre><code class="language-js">let x = 1 &lt; 2/);
+    assert.deepEqual(md.render(marked, "", {}), { html: "", outline: [], linkClasses: [] });
+});
+
+test("cleaned, a heading keeps its id and a link its attributes and class, and a link finds an anchor of the text's own HTML", () => {
+    const resolveLink = (href) => (href === "gone" ? { href: "/x", missing: true } : href === "near" ? { href: "/y", className: "app-near" } : null);
+    const text = "## Setup now\n\n[to](#setup-now) [gone](gone) [near](near) [out](https://example.com)\n\n<a id=\"part-two\"></a>**Part two.** [there](#part-two)\n\n```mermaid\ngraph TD\n```";
+    const out = md.render(marked, text, { resolveLink, headingPrefix: "k-" });
+    const box = document.createElement("div");
+    box.innerHTML = md.sanitize(globalThis.DOMPurify, out.html, { headingPrefix: "k-", linkClasses: out.linkClasses });
+    assert.equal(box.querySelector("h2").id, "k-setup-now");
+    const links = Array.from(box.querySelectorAll("a[href]"));
+    assert.deepEqual(links.map((a) => a.getAttribute("data-md-anchor")), ["k-setup-now", null, null, null, "k-part-two"]);
+    assert.deepEqual(links.map((a) => a.className), ["", "text-negative", "app-near", "", ""]);
+    assert.ok(links[1].hasAttribute("data-md-link") && links[2].hasAttribute("data-md-link"));
+    assert.equal(links[3].target, "_blank");
+    assert.equal(links[3].rel, "noopener noreferrer");
+    assert.ok(box.querySelector('[id="k-part-two"]'));
+    assert.ok(box.querySelector("pre.m-md-mermaid"));
+});
+
+// v5.0.0-3.2.3, with the DOMPurify the page has
+test("an id or a name in the text names nothing of the page, and a heading is found by its id", () => {
+    const out = md.render(marked, '# Intro\n\n<a id="moqui-config" name="moqui">x</a>\n\n<img name="moqui" alt="y">', {});
+    const box = document.createElement("div");
+    document.body.appendChild(box);
+    try {
+        const mine = window.moqui;
+        box.innerHTML = md.sanitize(DOMPurify, out.html);
+        assert.equal(box.querySelectorAll("a, img, h1").length, 3);
+        assert.equal(box.querySelectorAll("[name]").length, 0);
+        assert.deepEqual(Array.from(box.querySelectorAll("[id]")).map((el) => el.id), ["md-intro", "md-moqui-config", "md-moqui"]);
+        assert.ok(window.moqui === mine && document.getElementById("moqui-config") === null);
+        const scrollTo = moqui.qvt.components["m-markdown"].methods.scrollTo;
+        assert.equal(scrollTo.call({ $el: box }, out.outline[0].id), true);
+        assert.equal(scrollTo.call({ $el: box }, "md-none"), false);
+    } finally { box.remove(); }
+});
+
+test("an image, a video or a sound of another host is a link to it, and one of this site is shown", () => {
+    const mine = "/files/component/webroot/screen/webroot/images";
+    const show = (text, options) => {
+        const box = document.createElement("div");
+        box.innerHTML = md.sanitize(DOMPurify, md.render(marked, text, options || {}).html);
+        return box;
+    };
+    const far = show("![a chart](https://far.example/a.png?u=1) ![](//far.example/b.png) [![badge](https://far.example/c.svg)](https://ci.example/run)");
+    assert.equal(far.querySelectorAll("img").length, 0);
+    const links = Array.from(far.querySelectorAll("a"));
+    assert.deepEqual(links.map((a) => [a.getAttribute("href"), a.textContent]),
+        [["https://far.example/a.png?u=1", "[a chart]"], ["//far.example/b.png", "[image]"], ["https://ci.example/run", "[badge]"]]);
+    assert.ok(links.every((a) => a.target === "_blank" && a.rel === "noopener noreferrer"));
+    const raw = show('<img src="' + mine + '/pwa-icon-192.png" srcset="' + mine + '/pwa-icon-192.png 1x, https://far.example/a.png 2x" alt="mine">\n\n' +
+        '<video poster="https://far.example/p.png"><source src="https://far.example/v.mp4"></video>\n\n<audio src="https://far.example/s.mp3"></audio>\n\n' +
+        '<table background="https://far.example/t.png"><tr><td background="' + mine + '/pwa-icon-192.png">x</td></tr></table>\n\n' +
+        '<svg><image href="https://far.example/i.png"></image></svg>\n\n<picture><source srcset="https://far.example/q.png"><img src="' + mine + '/pwa-icon-512.png" alt="q"></picture>');
+    assert.deepEqual(Array.from(raw.querySelectorAll("img")).map((el) => [el.getAttribute("src"), el.getAttribute("srcset")]), [[mine + "/pwa-icon-192.png", null], [mine + "/pwa-icon-512.png", null]]);
+    assert.deepEqual(Array.from(raw.querySelectorAll("a")).map((el) => el.textContent), ["[video]", "[audio]"]);
+    assert.equal(raw.querySelectorAll("video, audio, svg, image, [poster], [background*='far.example'], [srcset]").length, 0);
+    // this site's own: a path, one from the base path, one of its whole address, and one in the text
+    const own = show("![p](" + mine + "/pwa-icon-192.png) ![r](pwa-icon.svg) ![w](" + location.origin + mine + "/pwa-icon-512.png) ![d](data:image/gif;base64,R0lGODlhAQABAAAAACw=)", { basePath: mine });
+    assert.deepEqual(Array.from(own.querySelectorAll("img")).map((el) => el.alt), ["p", "r", "w", "d"]);
+    assert.equal(own.querySelectorAll("a").length, 0);
 });
 
 test("the markdown component's template compiles and takes its props", () => {
@@ -198,7 +256,8 @@ test("every Autodoc diagram golden parses with the vendored Mermaid", async () =
 test("the page's #hash scrolls to its heading: by the id as rendered, or by its words from another page's link", () => {
     const methods = moqui.qvt.components["m-markdown"].methods;
     const host = document.createElement("div");
-    host.innerHTML = md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html;
+    // cleaned as the component cleans it, which gives each id its prefix
+    host.innerHTML = md.sanitize(DOMPurify, md.render(marked, "# Book\n\n## Business case\n\n## Writing and reviewing: the how", {}).html);
     const scrolled = [];
     host.querySelectorAll("h1, h2").forEach((el) => { el.scrollIntoView = () => scrolled.push(el.id); });
     const vm = { $el: host, headingPrefix: "md-" };

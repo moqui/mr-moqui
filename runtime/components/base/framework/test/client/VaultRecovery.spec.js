@@ -11,9 +11,9 @@
 const RUN = String(Date.now())
 // test/ClientFixtures.spec.js makes them, each with a second factor and one single-use code: a strong, recent sign-in
 const USERS = [
-    ["r1", "sec.vault.r1", "SecVaultR1!!", "70318011"],
-    ["r2", "sec.vault.r2", "SecVaultR2!!", "70318012"],
-    ["m", "sec.vault.m", "SecVaultM1!!", "70318013"],
+    ["r1", "sec.vault.r1", "Fern-ridge-81!", "70318011"],
+    ["r2", "sec.vault.r2", "Gorse-ridge-82!", "70318012"],
+    ["m", "sec.vault.m", "Elm-ridge-80!", "70318013"],
 ]
 const BODY = { v: 1, type: "note", name: "Safe combination", fields: { text: "12-34-56" } }
 let users = {}
@@ -79,7 +79,7 @@ feature("two of two holders recover a member's vault to the member's new key, wh
         const wrap = m.c.call("vault_key_wrap_member", { vault_id: vaultId, key_version: 1, member_user_id: m.userId,
             member_key_id: m.keyId, member_public: m.public })
         ok(api(m, "POST", "/vaults", { vaultId, vaultKindEnumId: "VkPersonal", lockEnumId: "VlSharedKey", entry, memberWraps: [wrap] }), "create#Vault")
-        const sealed = m.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, body: JSON.stringify(BODY) })
+        const sealed = m.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 1, body: JSON.stringify(BODY) })
         ok(api(m, "POST", `/vaults/${vaultId}/items`, { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key,
             bodyCipher: sealed.sealed_body }), "create#VaultItem")
         check(m, r1)

@@ -24,7 +24,8 @@
 //!   the same round trip; stream management resumes inside SASL2 too.
 //!
 //! A failed exchange is counted against the source address ([`crate::conn::note_failure`]); enough of them block the
-//! address for a while. The account is never locked by them.
+//! address for a while. An exchange given up for another one, or by a connection that ends, counts for a tenth of a
+//! failure ([`crate::conn::note_unfinished`]). The account is never locked by them.
 //!
 //! The session remembers the app password it signed in with (a FAST token keeps the one it was issued under), and
 //! [`Session::tick`] checks it now and then (`check#Credential`): revoking that app password, or disabling the
@@ -49,6 +50,13 @@ pub(crate) struct AuthState {
     pending: Option<Pending>,
     /// A detached session this connection resumed; the connection carries on with it.
     pub(crate) swap: Option<Box<Session>>,
+}
+
+impl AuthState {
+    /// Whether an exchange was started and is not finished.
+    pub(crate) fn under_way(&self) -> bool {
+        self.pending.is_some()
+    }
 }
 
 struct Pending {
@@ -217,6 +225,13 @@ impl Session {
             Ok(first) => first,
             Err(_) => return self.sasl_failure(sasl2, "not-authorized").await,
         };
+        // a client may start over with another mechanism; the exchange it leaves is counted, before the next one is looked up
+        if self.auth.pending.take().is_some() && crate::conn::note_unfinished(&self.server, self.peer) {
+            return self.fail(
+                "policy-violation",
+                Some("too many unfinished sign-ins from this address"),
+            );
+        }
         let (credentials, credential_ids) = match self.credentials(&first).await {
             Some((credentials, ids)) => (Some(credentials), ids),
             None => (None, Vec::new()),
@@ -447,6 +462,7 @@ impl Session {
         request: Option<Sasl2Request>,
     ) {
         tracing::info!("XMPP sign-in of {} from {}", account.username, self.peer);
+        self.auth.pending = None;
         self.account = Some(account);
         self.credential = credential;
         if !sasl2 {

@@ -452,11 +452,7 @@ fn a_try_is_committed_when_its_report_cannot_be_queued_and_is_not_tried_again() 
     ];
     finish(ctx.factory(), &facade, &rows[0], 0, &answers).unwrap();
     let a = row(&facade, "a.test");
-    assert_eq!(
-        field_text(&a, "statusEnumId"),
-        BOUNCED,
-        "done, not to be delivered again"
-    );
+    assert_eq!(field_text(&a, "statusId"), BOUNCED, "done, not to be delivered again");
     assert_eq!(
         field_text(&a, "reportPending"),
         "Y",
@@ -548,7 +544,7 @@ fn the_servers_own_accounts_refused_are_reported_with_the_rest() {
     )
     .unwrap();
     let local = row(&facade, LOCAL_DOMAIN);
-    assert_eq!(field_text(&local, "statusEnumId"), BOUNCED);
+    assert_eq!(field_text(&local, "statusId"), BOUNCED);
     assert_eq!((number(&local, "sentCount"), number(&local, "bouncedCount")), (2, 1));
     assert_eq!(field_text(&local, "reportPending"), "Y");
     report(ctx.factory(), &facade, &field_text(&local, "mailDeliveryId")).unwrap();
@@ -611,7 +607,7 @@ fn a_round_reads_only_the_rows_of_nodes_no_longer_paired() {
     assert!(ctx.factory().resource().location_bytes(&location).unwrap().is_some());
     assert_eq!(fail_unpaired(ctx.factory(), &facade).unwrap(), 1);
     let gone = row(&facade, "b.test");
-    assert_eq!(field_text(&gone, "statusEnumId"), BOUNCED);
+    assert_eq!(field_text(&gone, "statusId"), BOUNCED);
     assert_eq!(field_text(&gone, "lastReplyText"), "the local node is not paired");
     assert!(ctx.factory().resource().location_bytes(&location).unwrap().is_none());
     // node2 is revoked: its rows bounce, node1's stay pending
@@ -624,9 +620,31 @@ fn a_round_reads_only_the_rows_of_nodes_no_longer_paired() {
     let pending = facade
         .find(DELIVERY)
         .unwrap()
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .disable_authz()
         .count()
         .unwrap();
     assert_eq!(pending, 20);
+}
+
+/// A domain's MTA-STS policy is fetched whatever the deployer's list of hosts, as its mail is delivered whatever the list:
+/// without it the mail would go without the TLS the domain enforces. Never from an internal address (SEC-MAIL-66).
+#[test]
+fn a_policy_is_fetched_off_the_outbound_list_and_never_from_an_internal_address() {
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+        r#"<moqui-conf><resource-facade outbound-hosts="mail.example.com"/></moqui-conf>"#,
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let _entered = context.enter();
+    // the list is on: the full guard refuses the host by it
+    let guarded = moqui_lib::http::RestClient::new().deny_internal_addresses(true);
+    let listed = guarded.get("https://mta-sts.localhost/").send(false).unwrap_err();
+    assert!(listed.to_string().contains("outbound-hosts"), "{listed}");
+    // localhost is this machine, where nothing is fetched from either, but it is the resolver that says so
+    let fetched = sts::fetch("localhost").unwrap_err();
+    assert!(!fetched.contains("outbound-hosts"), "{fetched}");
+    let internal = sts::client().get("https://127.0.0.1/").send(false).unwrap_err();
+    assert!(internal.to_string().contains("is an internal address"), "{internal}");
 }

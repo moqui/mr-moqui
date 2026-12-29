@@ -136,3 +136,28 @@ fn a_deployed_components_directory_is_its_own_under_components() {
     assert!(component_location("../conf", &format!("{runtime}/components/../conf"), None).is_err());
     assert!(component_location("", &format!("{runtime}/components/addon"), None).is_err());
 }
+
+/// MD5-5: a name the caller sent that no deploy takes is a refusal; a row that names a directory not the component's
+/// own is this server's record gone wrong, a fault.
+#[test]
+fn a_bad_name_is_a_refusal_and_a_row_of_another_directory_a_fault() {
+    use super::{check_name, component_location};
+    use crate::deploy::ErrorKind;
+    assert_eq!(check_name("../conf").unwrap_err().kind(), ErrorKind::BadRequest);
+    let err = component_location("", "/srv/runtime/components/addon", None).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::BadRequest, "{err}");
+    let err = component_location("shop", "/srv/runtime/conf", None).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::General, "{err}");
+}
+
+/// A report keeps the kind of what failed it for the service that records its problems, and out of its JSON.
+#[test]
+fn a_report_keeps_the_kind_of_what_failed_it_out_of_its_json() {
+    use crate::deploy::ErrorKind;
+    let mut report = super::LoadReport::default();
+    report.fail(ErrorKind::Conflict, "shop is loaded already");
+    assert_eq!(report.failure, ErrorKind::Conflict);
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(json["problems"], serde_json::json!(["shop is loaded already"]));
+    assert!(json.get("failure").is_none(), "{json}");
+}

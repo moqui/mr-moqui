@@ -11,7 +11,7 @@
 // link: the relay path is shaped on each page's link to the media server, the direct path once each way between the pages.
 // Run: sudo scripts/call-network.sh --spec CallNetwork
 const CALLEE = "calls.client.b"
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 let caller = null
 let callee = null
 let control = null

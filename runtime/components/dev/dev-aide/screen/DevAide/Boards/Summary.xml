@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Boards' page (plans/Dev-HEMP.md 4, 7.6, H23 to H26): what a board is in a HEMP set, the drawings kept with the
+<!-- Boards' page (plans/archive/Dev-HEMP.md 4, 7.6, H23 to H26): what a board is in a HEMP set, the drawings kept with the
     designs, and its kinds. The component's boards are the list beside it (List.xml), and a board opens in the editor
     (Board.xml). Plain labels and a list, so the terminal shows it. -->
 <!-- hemp: dev-aide:outline/BoardsPage -->

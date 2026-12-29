@@ -4,6 +4,7 @@
     agent (as an AgentRun) or a service, then scores each output with the scorers attached to the dataset. Live scoring
     scores a sample of an agent's finished runs. Services: org.moqui.agent.AgentEvalServices; screens: System › LLM and Agents › Evals. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentScorer" package="moqui.agent" use="configuration" cache="never">
         <description>A way to score an output from 0 to 1. A service scorer calls serviceName with input, output,
             groundTruth, runId and config (configJson) and reads score and reason. A judge scorer asks a model (the
@@ -37,6 +38,8 @@
         <relationship type="one" related="moqui.agent.AgentScorer" short-alias="scorer"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDataset" short-alias="dataset"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+        <relationship type="one-nofk" title="AttachedBy" related="moqui.security.UserAccount">
+            <key-map field-name="attachedByUserId" related="userId"/></relationship>
         <index name="AGENT_SCATT_DS"><index-field name="agentDatasetId"/></index>
         <index name="AGENT_SCATT_AGENT"><index-field name="agentId"/></index>
     </entity>
@@ -81,11 +84,16 @@
         <field name="recordId" type="text-medium"><description>The ID of the record that the case is about</description></field>
         <field name="humanPassed" type="text-indicator"><description>The newest HUMAN_REVIEW score of the case: passed</description></field>
         <field name="humanScore" type="number-decimal"><description>The newest HUMAN_REVIEW score of the case. Its date is the item's createdDate</description></field>
+        <field name="localOnly" type="text-indicator"><description>Y: saved from a conversation that keeps to local models, so
+            its experiments' runs and judges do</description></field>
         <relationship type="one" related="moqui.agent.AgentDataset" short-alias="dataset"/>
+        <relationship type="one-nofk" title="SourceRun" related="moqui.agent.AgentRun">
+            <key-map field-name="sourceRunId" related="agentRunId"/></relationship>
         <index name="AGENT_DSITEM_DS"><index-field name="agentDatasetId"/></index>
         <index name="AGENT_DSITEM_CASE"><index-field name="agentDatasetId"/><index-field name="caseKey"/><index-field name="thruVersion"/></index>
         <index name="AGENT_DSITEM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentExperiment" package="moqui.agent" use="transactional" cache="never">
         <description>One run of a dataset version through a target: an agent (each item and trial an AgentRun on the job
             surface, as startedByUserId) or a service (called with input and metadata, its output parameter read).
@@ -108,7 +116,7 @@
         <field name="meanScore" type="number-decimal"/>
         <field name="passRate" type="number-decimal"/>
         <field name="cost" type="number-decimal"/>
-        <field name="notes" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="skillId" type="id"><description>The skill that ran</description></field>
         <field name="skillVersion" type="number-integer"><description>The skill version that ran (as datasetVersion)</description></field>
         <field name="skillContentHash" type="text-medium"><description>The SHA-256 of the body that ran. It names a candidate, which has no version yet</description></field>
@@ -121,13 +129,16 @@
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" title="Base" related="moqui.agent.AgentExperiment" short-alias="baseExperiment">
             <key-map field-name="baseExperimentId" related="experimentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
+        <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount">
+            <key-map field-name="startedByUserId" related="userId"/></relationship>
         <index name="AGENT_EXP_DS"><index-field name="agentDatasetId"/><index-field name="startedDate"/></index>
         <index name="AGENT_EXP_STATUS"><index-field name="statusId"/></index>
         <index name="AGENT_EXP_SKILL"><index-field name="skillId"/><index-field name="skillVersion"/></index>
     </entity>
     <entity entity-name="AgentExperimentResult" package="moqui.agent" use="transactional" cache="never">
         <description>One item and trial of an experiment: the run it started (agent targets), the output, and its state:
-            EvrPending, EvrRunning, EvrScored or EvrFailed.</description>
+            AerPending, AerRunning, AerScored or AerFailed.</description>
         <field name="resultId" type="id" is-pk="true"/>
         <field name="experimentId" type="id"/>
         <field name="itemId" type="id"/>
@@ -148,6 +159,7 @@
         <index name="AGENT_EXPRES_EXP"><index-field name="experimentId"/><index-field name="statusId"/></index>
         <index name="AGENT_EXPRES_ITEM"><index-field name="experimentId"/><index-field name="itemId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/AgentRunRecord#dulwk -->
     <entity entity-name="AgentScore" package="moqui.agent" use="transactional" cache="never">
         <description>A score a scorer gave an output, 0 to 1, and why. sourceEnumId is where it came from: AgssExperiment
             (an experiment result), AgssLive (a sampled run of an attached agent), AgssTrace (someone scored a run from
@@ -169,6 +181,12 @@
         <relationship type="one" related="moqui.agent.AgentScorer" short-alias="scorer"/>
         <relationship type="one" title="AgentScoreSource" related="moqui.basic.Enumeration" short-alias="source">
             <key-map field-name="sourceEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentExperiment"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentExperimentResult"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDatasetItem"/>
+        <relationship type="one-nofk" title="ScoredBy" related="moqui.security.UserAccount">
+            <key-map field-name="scoredByUserId" related="userId"/></relationship>
         <index name="AGENT_SCORE_EXP"><index-field name="experimentId"/></index>
         <index name="AGENT_SCORE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SCORE_SCORER"><index-field name="scorerId"/><index-field name="scoredDate"/></index>

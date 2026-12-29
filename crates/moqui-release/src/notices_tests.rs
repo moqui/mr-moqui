@@ -208,6 +208,14 @@ fn the_tree_command_names_the_features_and_target_and_stays_offline() {
 }
 
 #[test]
+fn a_binary_with_moqui_core_carries_the_password_lists_notice() {
+    let with = render("T", "tree", &["moqui-core".to_string()], &[]);
+    assert!(with.contains("Data in moqui-core: the common and breached passwords"), "{with}");
+    assert!(with.contains("Copyright (c) 2018 Daniel Miessler"), "{with}");
+    assert!(!render("T", "tree", &["moqui-lib".to_string()], &[]).contains("Miessler"));
+}
+
+#[test]
 fn candles_cuda_and_metal_kernels_get_ggmls_notice_which_vulkans_carries() {
     let added = ported_notices("candle-kernels", &[]);
     assert_eq!(added.len(), 1);

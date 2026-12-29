@@ -37,6 +37,8 @@ const DYN_JSON: &str = r#"{
           "w": { "kind": "display", "text": "", "value": "", "valueUrl": "/dyn/countryName", "dependsOn": { "geoId": "countryGeoId" } } },
         { "t": "field", "id": "F.currency", "name": "currency", "title": "Currency",
           "w": { "kind": "textLine", "value": "", "defaultUrl": "/dyn/currency", "dependsOn": { "geoId": "countryGeoId" } } },
+        { "t": "field", "id": "F.about", "name": "about", "title": "About",
+          "w": { "kind": "textArea", "value": "", "defaultUrl": "/dyn/about", "dependsOn": { "geoId": "countryGeoId" } } },
         { "t": "field", "id": "F.note", "name": "note", "title": "Note",
           "w": { "kind": "editable", "text": "Old note", "url": "/dyn/note", "parameters": { "noteId": "N1" },
                  "parameterName": "value", "widgetType": "text" } }
@@ -252,6 +254,26 @@ fn a_changed_field_asks_for_the_values_that_depend_on_it() {
 }
 
 #[test]
+fn a_text_area_takes_its_default_until_it_is_typed_in() {
+    let (mut session, link) = started("/dyn", &[DYN_JSON, PART_JSON, VIEW_JSON]);
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!("First\nSecond"));
+    focus(&mut session, &link, "F.country");
+    typed(&mut session, &link, "U");
+    assert_eq!(session.buffer("F.about"), "First\nSecond");
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!(""));
+    typed(&mut session, &link, "S");
+    assert_eq!(
+        session.buffer("F.about"),
+        "",
+        "one with no text takes the one before out"
+    );
+    session.set_buffer("F.about", "Typed".to_string());
+    link.answer_json("/dyn/about", BTreeMap::new(), serde_json::json!("Other"));
+    typed(&mut session, &link, "A");
+    assert_eq!(session.buffer("F.about"), "Typed");
+}
+
+#[test]
 fn click_to_edit_posts_the_value_to_its_transition() {
     let (mut session, link) = started("/dyn", &[DYN_JSON, PART_JSON, VIEW_JSON]);
     focus(&mut session, &link, "F.note");
@@ -292,6 +314,51 @@ fn a_row_form_posts_its_row_and_the_editor_closes() {
     assert!(calls(&link)
         .iter()
         .any(|call| matches!(call, LinkCall::Level { path, .. } if path == "/item")));
+}
+
+/// A row's text area of one line that grows saves the row with Enter as in the browser, and Shift+Enter breaks its line;
+/// any other takes Enter as a new line, and the row editor's title says how to save there.
+#[test]
+fn enter_in_a_rows_text_area_of_one_line_saves_the_row() {
+    let area = |rows: u32, autogrow: bool| {
+        LISTS_JSON.replacen(
+            r#"{ "kind": "textLine", "value": "1" }"#,
+            &format!(r#"{{ "kind": "textArea", "value": "1", "rows": {rows}, "autogrow": {autogrow} }}"#),
+            1,
+        )
+    };
+    let one = area(1, true);
+    let (mut session, link) = started("/lists", &[&one]);
+    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    focus(&mut session, &link, "Rows");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "Rows.qty.R1");
+    assert!(!session.enter_breaks_line());
+    session.press(
+        &KeyPress {
+            shift: true,
+            ..KeyPress::plain(Key::Enter)
+        },
+        &link,
+    );
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(
+        transitions(&link).last().map(|(_, sent)| sent["qty"].as_str()),
+        Some("1\n5")
+    );
+    assert!(session.row_editing().is_none());
+
+    let breaking = area(1, false);
+    let (mut session, link) = started("/lists", &[&breaking]);
+    session.set_key_scheme_override(Some(KeyScheme::Classic));
+    focus(&mut session, &link, "Rows");
+    press(&mut session, &link, Key::Enter);
+    assert!(session.enter_breaks_line());
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("Rows.qty.R1"), "1\n");
+    assert!(session.row_editing().is_some());
+    assert!(transitions(&link).is_empty());
 }
 
 /// A list that posts nowhere, with click-to-edit values in its rows (Marble's Find Task): `e` opens the row's values,
@@ -590,6 +657,36 @@ fn a_search_of_min_length_zero_asks_as_it_opens_and_one_without_waits_for_a_lett
     assert_eq!(options(&link).len(), 1);
 }
 
+/// Big-Reviews1 4.4 (Q14): opening a search drop-down that may not be empty chooses nothing, whether its answer has
+/// several rows or one, and neither does typing and leaving; the browser's chooses so once the form defaults change.
+#[test]
+fn opening_a_search_drop_down_chooses_nothing() {
+    let empty = DYN_JSON
+        .replace(
+            r#""value": "P1", "options": [{ "value": "P1", "label": "Acme" }]"#,
+            r#""value": "", "options": []"#,
+        )
+        .replace(r#""minLength": 2, "allowEmpty": true"#, r#""minLength": 0"#);
+    for rows in [2, 1] {
+        let (mut session, link) = started("/dyn", &[&empty, PART_JSON, VIEW_JSON]);
+        let choices = [("P2", "Beta"), ("P3", "Gamma")][..rows]
+            .iter()
+            .map(|(value, label)| Choice {
+                value: (*value).to_string(),
+                label: (*label).to_string(),
+            })
+            .collect();
+        link.answer_options("/dyn/parties", map(&[("term", ""), ("pageIndex", "0")]), choices);
+        focus(&mut session, &link, "F.party");
+        press(&mut session, &link, Key::Enter);
+        session.run_now(&link);
+        assert!(session.dropdown_choices().iter().any(|choice| choice.label == "Beta"));
+        assert_eq!(session.buffer("F.party"), "", "{rows} row(s): opening chooses nothing");
+        press(&mut session, &link, Key::Escape);
+        assert_eq!(session.buffer("F.party"), "", "{rows} row(s): leaving chooses nothing");
+    }
+}
+
 const ENTRY_JSON: &str = r#"{
   "v": 1,
   "screen": { "path": "/lines", "title": "Lines" },
@@ -797,6 +894,30 @@ fn a_dialog_named_by_open_dialog_opens_when_its_screen_is_gone_to() {
     assert_eq!(session.focus_id(), "RF.post");
 }
 
+/// The dialog a link names may be in the record's header, a level that comes after the page (a landing page's review, from its
+/// notification): it opens as the header comes, once, and a page whose header has none opens none.
+#[test]
+fn a_dialog_of_a_parent_level_named_by_open_dialog_opens_as_that_level_comes() {
+    let header = r#"{"v":1,"screen":{"path":"/apps/app/Page","pathList":["apps","app","Page"]},"c":[
+        {"t":"dynamicDialog","id":"Review","url":"/view","button":"See the change","title":"Review"}]}"#;
+    let page = r#"{"v":1,"screen":{"path":"/apps/app/Page/Text","pathList":["apps","app","Page","Text"]},"c":[]}"#;
+    let bare = r#"{"v":1,"screen":{"path":"/apps/app/Bare","pathList":["apps","app","Bare"]},"c":[]}"#;
+    let bare_page = r#"{"v":1,"screen":{"path":"/apps/app/Bare/Text","pathList":["apps","app","Bare","Text"]},"c":[]}"#;
+    let link = FakeLink::from_json(&[header, page, bare, bare_page, VIEW_JSON]).unwrap();
+    let mut session = Session::start("/apps/app/Page/Text?id=P1&_openDialog=Review");
+    session.run_now(&link);
+    assert_eq!(session.paths(), ["/apps/app/Page", "/apps/app/Page/Text"]);
+    assert_eq!(session.dialogs_open(), ["Review"]);
+    // closed, a reload of the page and its header leaves it closed
+    press(&mut session, &link, Key::Escape);
+    session.reload();
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+    session.navigate("/apps/app/Bare/Text?_openDialog=Review", true);
+    session.run_now(&link);
+    assert!(session.dialogs_open().is_empty());
+}
+
 const FIRST_CHOICE_JSON: &str = r#"{
   "v": 1,
   "screen": { "path": "/first", "title": "First" },
@@ -867,7 +988,7 @@ fn a_search_drop_down_shows_its_values_label_before_a_search() {
     let link = FakeLink::from_json(&[SEARCH_LABEL_JSON]).unwrap();
     link.answer_options(
         "/label/parties",
-        map(&[("orgId", "O1"), ("term", "P2"), ("pageIndex", "0")]),
+        map(&[("orgId", "O1"), ("term", "P2"), ("selected", "P2"), ("pageIndex", "0")]),
         vec![Choice {
             value: "P2".into(),
             label: "Beta Company".into(),
@@ -949,4 +1070,125 @@ fn a_start_load_that_drops_a_value_leaves_the_screen_unchanged() {
     session.run_now(&link);
     assert_eq!(session.buffer("O.account"), "400000");
     assert!(!session.any_dirty());
+}
+
+const STAY_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/settings", "title": "Settings" },
+  "c": [
+    { "t": "form", "id": "S", "name": "S", "transitionUrl": "/settings/save", "backgroundSubmit": true,
+      "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
+    { "t": "form", "id": "O", "name": "O", "transitionUrl": "/settings/other",
+      "c": [ { "t": "field", "id": "O.note", "name": "note", "title": "Note", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dynamicContainer", "id": "Part", "url": "/part" }
+  ]
+}"#;
+
+fn levels(link: &FakeLink) -> usize {
+    let level = |call: &&LinkCall| matches!(call, LinkCall::Level { .. });
+    calls(link).iter().filter(level).count()
+}
+
+/// `background-submit`: an answer that is this screen again leaves the screen, its other edits and the cursor as they are,
+/// and the form goes on from what was saved, also when another part of the screen loads again.
+#[test]
+fn a_background_submit_leaves_the_screen_as_it_is() {
+    let (mut session, link) = started("/settings", &[STAY_JSON, PART_JSON]);
+    let mut saved = TransitionOutcome::saved("Settings saved");
+    saved.screen_url = "/settings".to_string();
+    link.answer_transition("/settings/save", saved);
+    let before = levels(&link);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    let sent = |link: &FakeLink| transitions(link).last().and_then(|sent| sent.1.get("size").cloned());
+    assert_eq!(sent(&link).as_deref(), Some("105"));
+    assert_eq!(levels(&link), before, "the screen is not asked for again");
+    assert_eq!(session.focus_id(), "S.size");
+    assert_eq!(session.message(), "Settings saved");
+    assert_eq!(session.buffer("S.size"), "105");
+    assert!(!session.is_dirty("S.size"));
+    assert_eq!(session.buffer("O.note"), "draft");
+
+    // a container's own save loads that container, over a model that has the first value of the form
+    focus(&mut session, &link, "Part/PF.qty");
+    typed(&mut session, &link, "2");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("S.size"), "105");
+    assert!(!session.is_dirty("S.size"));
+
+    // the next save goes on from there; a refused one keeps what was typed as an edit
+    let mut refused = TransitionOutcome::saved("");
+    refused.messages.errors = vec!["Too large".to_string()];
+    link.answer_transition("/settings/save", refused);
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "7");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(sent(&link).as_deref(), Some("1057"));
+    assert!(session.is_dirty("S.size"));
+}
+
+/// An answer that is another screen is gone to, with `background-submit` too.
+#[test]
+fn a_background_submit_answered_with_another_screen_goes_there() {
+    let (mut session, link) = started("/settings", &[STAY_JSON, PART_JSON]);
+    let mut elsewhere = TransitionOutcome::saved("Made");
+    elsewhere.screen_url = "/part".to_string();
+    link.answer_transition("/settings/save", elsewhere);
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.path(), "/part");
+}
+
+const IN_PLACE_JSON: &str = r#"{
+  "v": 1,
+  "screen": { "path": "/task", "title": "Task", "updateInPlace": true },
+  "c": [
+    { "t": "form", "id": "S", "name": "S", "transitionUrl": "/task/save",
+      "c": [ { "t": "field", "id": "S.size", "name": "size", "title": "Size", "w": { "kind": "textLine", "value": "10" } } ] },
+    { "t": "form", "id": "O", "name": "O", "transitionUrl": "/task/other",
+      "c": [ { "t": "field", "id": "O.note", "name": "note", "title": "Note", "w": { "kind": "textLine", "value": "" } } ] },
+    { "t": "dialog", "id": "D", "title": "More",
+      "c": [ { "t": "form", "id": "D.F", "name": "F", "transitionUrl": "/task/more",
+        "c": [ { "t": "field", "id": "D.F.x", "name": "x", "title": "X", "w": { "kind": "textLine", "value": "" } } ] } ] }
+  ]
+}"#;
+
+/// `update-in-place`: a save answered with this record again reads the screen once and keeps what is typed elsewhere in it; one
+/// answered with another record goes there, as any does.
+#[test]
+fn a_screen_updated_in_place_keeps_the_other_edits() {
+    let (mut session, link) = started("/task?id=1", &[IN_PLACE_JSON]);
+    let answer = |url: &str| {
+        let mut saved = TransitionOutcome::saved("Task saved");
+        saved.screen_url = url.to_string();
+        link.answer_transition("/task/save", saved);
+    };
+    answer("/task?id=1&list=");
+    let before = levels(&link);
+    focus(&mut session, &link, "O.note");
+    typed(&mut session, &link, "draft");
+    focus(&mut session, &link, "S.size");
+    typed(&mut session, &link, "5");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(levels(&link), before + 1, "the screen is read again, once");
+    assert_eq!(session.message(), "Task saved");
+    assert_eq!(session.focus_id(), "S.size");
+    assert_eq!(session.buffer("S.size"), "10", "what the screen says now");
+    assert_eq!(session.buffer("O.note"), "draft");
+    assert!(session.is_dirty("O.note"));
+
+    // the dialog the answer asks for opens, over the same edits
+    answer("/task?id=1&_openDialog=D");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.focus_id(), "D.F.x");
+    assert_eq!(session.buffer("O.note"), "draft");
+    press(&mut session, &link, Key::Escape);
+
+    answer("/task?id=2");
+    focus(&mut session, &link, "S.size");
+    press(&mut session, &link, Key::Enter);
+    assert_eq!(session.buffer("O.note"), "", "another record");
 }

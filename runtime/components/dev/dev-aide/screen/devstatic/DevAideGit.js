@@ -499,7 +499,7 @@
             },
             submitReview() {
                 const review = this.review;
-                this.ws.post("submitReview", { rootId: this.ws.rootId, mergeRequestNum: review.item.mergeRequestNum, decision: review.decision, body: review.body }).then(() => {
+                this.ws.post("submitReview", { rootId: this.ws.rootId, mergeRequestNum: review.item.mergeRequestNum, headCommitId: review.head, decision: review.decision, body: review.body }).then(() => {
                     review.body = ""; this.ws.note("Review sent: " + review.decision.replace("_", " ")); this.load();
                 }, this.ws.fail);
             },
@@ -511,11 +511,17 @@
             },
             // a link from the server only when it is http(s); the server's answer is filtered too (review.rs page_url)
             pageUrl: (url) => (typeof url === "string" && /^https?:\/\//i.test(url) ? url : null),
+            // the commit to check out is the one its open review shows, else its head now; the server takes no other
             checkout(item) {
+                const review = this.review;
+                if (review && review.item.mergeRequestNum === item.mergeRequestNum && review.head) return this.checkoutHead(item, review.head);
+                this.ws.get("mergeRequestChanges", { rootId: this.ws.rootId, mergeRequestNum: item.mergeRequestNum }).then((answer) => this.checkoutHead(item, answer.headCommitId || ""), this.ws.fail);
+            },
+            checkoutHead(item, head) {
                 // its code runs here once checked out (hot reload): said before, and again after
-                if (!window.confirm("Check out !" + item.mergeRequestNum + "? This is someone else's code: the file watcher reloads it into this instance, where it runs with your rights. Read the changes first.")) return;
-                this.ws.post("checkoutMergeRequest", { rootId: this.ws.rootId, mergeRequestNum: item.mergeRequestNum }).then((answer) => {
-                    this.ws.note("On " + answer.branch + (answer.warning ? ": " + answer.warning : ""), "warning"); this.ws.refreshStatus(); this.ws.reloadTabs();
+                if (!window.confirm("Check out !" + item.mergeRequestNum + (head ? " at commit " + head.slice(0, 10) : "") + "? This is someone else's code: the file watcher reloads it into this instance, where it runs with your rights. Read the changes first.")) return;
+                this.ws.post("checkoutMergeRequest", { rootId: this.ws.rootId, mergeRequestNum: item.mergeRequestNum, headCommitId: head }).then((answer) => {
+                    this.ws.note("On " + answer.branch + " at " + String(answer.headCommitId || "").slice(0, 10) + (answer.warning ? ": " + answer.warning : ""), "warning"); this.ws.refreshStatus(); this.ws.reloadTabs();
                 }, this.ws.fail);
             },
             create() {
@@ -543,7 +549,8 @@
   </q-item></q-list>
   <div v-if="!items.length && !loading && !error" class="m-muted q-pa-md">No merge requests here.</div>
   <div v-if="review" class="column no-wrap q-mt-md" id="DevReview">
-    <div class="row items-center"><span class="text-subtitle2">Review !{{review.item.mergeRequestNum}} {{review.item.title}}</span><q-space></q-space>
+    <div class="row items-center"><span class="text-subtitle2">Review !{{review.item.mergeRequestNum}} {{review.item.title}}</span>
+      <span v-if="review.head" class="text-caption m-muted q-ml-sm">at {{review.head.slice(0, 10)}}</span><q-space></q-space>
       <q-btn dense flat no-caps size="sm" label="Close" @click="review = null"></q-btn></div>
     <div v-if="review.error" class="text-negative">{{review.error}}</div>
     <div v-if="!review.available" class="text-caption m-muted">This server keeps no review threads.</div>
@@ -572,7 +579,8 @@
       <q-select dense outlined emit-value map-options style="width: 12rem" v-model="review.decision"
           :options="[{ label: 'Comment', value: 'comment' }, { label: 'Approve', value: 'approve' }, { label: 'Request changes', value: 'request_changes' }]"></q-select>
       <q-input dense outlined class="col" v-model="review.body" label="Review"></q-input>
-      <q-btn dense unelevated no-caps color="primary" label="Send review" @click="submitReview" id="DevSubmitReview"></q-btn></div>
+      <!-- an approval is of the commit shown, so it waits until the page has it -->
+      <q-btn dense unelevated no-caps color="primary" label="Send review" :disable="review.decision === 'approve' && !review.head" @click="submitReview" id="DevSubmitReview"></q-btn></div>
     <div class="text-caption m-muted">Merging is on the server's page.</div>
   </div>
 </div>`

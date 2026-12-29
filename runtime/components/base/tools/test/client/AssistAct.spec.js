@@ -13,7 +13,7 @@ const DECLARED = `<div id="aa">
     </m-container-dialog>
     <m-container-dialog id="aa-other" button-text="Another branch" title="B"><p v-if="$q">Plain</p><m-chatter v-else></m-chatter></m-container-dialog>
     <q-btn label="Set by a script" id="aa-set"></q-btn>
-    <m-dynamic-dialog id="aa-writes" button-text="Opens what writes" title="It" url="/apps/tools/Database/SpeedTest"></m-dynamic-dialog>
+    <m-dynamic-dialog id="aa-writes" button-text="Opens what writes" title="It" url="/apps/tools/Data/Grid?entityName=moqui.basic.LocalizedEntityField"></m-dynamic-dialog>
     <m-form id="aa-form" name="EditThing" action="/apps/setPreference" :fields-initial="{preferenceKey: 'AA_FORM', preferenceValue: '', done: 'N', mine: '', auto: 'A', color: 'R', asked: '', asks: ''}" v-slot:default="formProps">
         <m-text-line name="preferenceValue" label="Thing name" v-model="formProps.fields.preferenceValue" :fields="formProps.fields"></m-text-line>
         <m-text-line name="mine" label="The user's" v-model="formProps.fields.mine" :fields="formProps.fields"></m-text-line>
@@ -55,13 +55,11 @@ const SCRIPTED = `<div id="ab">
 
 spec({
     setupSpec() {
-        login("john.doe", "moqui")
         page = browser.newPage({ user: "john.doe", password: "moqui", viewport: { width: 1280, height: 900 }, reducedMotion: "reduce", timeout: 30 })
         // what may only read is refused with an error answer
         page.allowProblems(/userPhoto\?userId=|setPreference|read fence|nothing\.png/)
         page.goto("/qapps/gallery/List?pageSize=6")
         page.waitFor(() => !!(window.moqui && moqui.assist && moqui.assist.vm && moqui.assist.state.bootstrap) && document.querySelectorAll("#m-canvas .tbody .tr").length > 4)
-        page.settle()
         page.evaluate(({ declared, scripted }) => {
             const assist = moqui.assist
             window.wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -69,9 +67,9 @@ spec({
             window.wrote = []
             window.stopped = []
             window.post = (value) => moqui.request("/apps/setPreference", { method: "POST", params: { preferenceKey: "AA_NET", preferenceValue: value } }).then(() => { wrote.push(value) }, () => { stopped.push(value) })
-            // no one watches here: no ripples, and no time to see an act
+            // Skip the presentation pauses. Each act still waits for requests and two stable frames.
             assist.vm.$q.config.ripple = false
-            Object.assign(assist.page.pace, { shown: 10, drawn: 90 })
+            Object.assign(assist.page.pace, { shown: 0, drawn: 0 })
             const kid = { props: { kind: String }, template: "<div>A part of its own</div>", mounted() { if (this.kind !== "user") setTimeout(() => post("kid"), 50) }, beforeUnmount() { post("kid goes") } }
             const fixtures = {
                 declared: Vue.markRaw({ template: declared }),
@@ -180,8 +178,7 @@ feature("the user's own save goes through in the middle of an act, and their key
         page.evaluate(() => { screen_.open = ""; return until(() => !document.querySelector(".q-dialog")).then(() => until(() => stopped.concat(wrote).length === 1)).then(() => { wrote.length = 0; return true }) })
         page.press("Escape")
         page.getByLabel("User draft").click()
-        page.press("a")
-        page.press("b")
+        page.keyboard.type("ab")
         // the act comes within the moment before the draft's save
         page.evaluate(() => {
             const page = moqui.assist.page, own = page.workedAt
@@ -196,14 +193,20 @@ feature("the user's own save goes through in the middle of an act, and their key
             const act = moqui.assist.page.belt(() => { post("at once"); Promise.resolve().then(() => 1).then(() => post("a promise later")) })
             return until(() => wrote.length + stopped.length === 4).then(() => [stopped.sort(), wrote.slice(1), act.refused, window.fetch === fetch])
         }) == [["a promise later", "at once"], ["later"], true, true]
-        // a screen that writes as it loads, whatever the telling took it for: what an act loads is fenced on the server. The user's own
-        // navigation after it has no mark
+        // whatever the telling took a screen for, what an act loads is fenced on the server: the screen it goes to is asked with the mark, and one
+        // that writes as it is rendered (the terminal's grid keeps its entity as the user's latest) is refused that. The user's own navigation
+        // after it has no mark
         page.evaluate(() => {
             const page = moqui.assist.page, vm = moqui.assist.vm
-            const load = page.belt(() => vm.setUrl("/qapps/tools/Database/SpeedTest?baseCalls=1"))
-            return page.ready(8000).then(() => until(() => !load.pending)).then(() => { asked.length = 0; vm.setUrl("/qapps/gallery/List"); return page.ready(8000) })
-                .then(() => [load.refused, asked.some((one) => /gallery\/List/.test(one[0])), asked.some((one) => one[1])])
-        }) == [true, true, false]
+            asked.length = 0
+            const goes = page.belt(() => vm.setUrl("/qapps/tools/Database/SpeedTest"))
+            return page.ready(8000).then(() => until(() => !goes.pending)).then(() => {
+                const marked = asked.some((one) => /SpeedTest/.test(one[0]) && one[1])
+                const load = page.belt(() => { moqui.request("/apps/tools/Data/Grid.tui", { params: { entityName: "moqui.basic.LocalizedEntityField" } }).catch(() => null) })
+                return until(() => load.pending).then(() => until(() => !load.pending)).then(() => { asked.length = 0; vm.setUrl("/qapps/gallery/List"); return page.ready(8000) })
+                    .then(() => [marked, goes.refused, load.refused, asked.some((one) => /gallery\/List/.test(one[0])), asked.some((one) => one[1])])
+            })
+        }) == [true, false, true, true, false]
         page.evaluate(() => { window.held = show("declared").then(() => { moqui.assist.lastInputAt = 0; const own = moqui.assist.page.workedAt, at = Date.now(); moqui.assist.page.workedAt = () => (own() > at ? own() : 0); moqui.assist.page.pace.drawn = 900 }).then(() => act("Color", "select", "green")); return true })
         page.waitFor(() => Array.from(document.querySelectorAll(".q-menu .q-item")).some((one) => /Red/.test(one.textContent)))
         page.press("Escape")

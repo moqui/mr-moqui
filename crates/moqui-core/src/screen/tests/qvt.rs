@@ -105,7 +105,7 @@ fn containers_links_and_labels() {
     // background-* attributes are the m-form's submit-* properties, as a form-single's
     for expected in [
         r#"<m-container-dialog id="TipDlg" color="primary" button-text="" button-icon="sym_o_add" title="" tooltip="Add for Ada">"#,
-        r#"<m-form action="/save" class="m-link-form" read-only submit-message="Saved Ada" submit-reload-id="Dyn" submit-hide-id="Dlg"><q-btn dense no-caps type="submit" flat class="m-link m-link-left text-primary">Mark done</q-btn></m-form>"#,
+        r#"<m-form action="/save" class="m-link-form" read-only submit-stay submit-message="Saved Ada" submit-reload-id="Dyn" submit-hide-id="Dlg"><q-btn dense no-caps type="submit" flat class="m-link m-link-left text-primary">Mark done</q-btn></m-form>"#,
     ] {
         assert!(out.contains(expected), "{expected} in {out}");
     }
@@ -919,6 +919,13 @@ fn row_selection_multi_forms_find_dialogs_and_the_options_of_a_drop_down() {
         assert!(out.contains(wrapper), "{wrapper} in {out}");
     }
     assert!(out.contains("editor-type=\"md\""), "{out}");
+    // a text line and a text area ask for their default text with the field it depends on
+    assert_eq!(
+        out.matches(r#"/treeItems" default-load-init :depends-on="{'pick':'pick'}""#)
+            .count(),
+        2,
+        "{out}"
+    );
     // the checkbox of each row points at the state of the set
     assert!(out.contains(":model-value=\"formProps.checkboxStates[0]\""), "{out}");
     assert!(out.contains(":checkbox-values=\"['I1','I2']\""), "{out}");
@@ -1374,10 +1381,13 @@ fn client_components_are_precompiled() {
             &read("js/WebrootChat.js"),
             &read("js/WebrootChatJoin.js"),
             &read("js/WebrootFloats.js"),
+            &read("js/WebrootLayouts.js"),
+            &read("js/WebrootWatch.js"),
             &read("js/WebrootAssist.js"),
             &read("js/WebrootAssistModes.js"),
             &read("js/WebrootAssistAuto.js"),
             &read("js/WebrootAssistWorkers.js"),
+            &read("js/WebrootAssistPrivate.js"),
             &read("js/WebrootPush.js"),
             &read("js/WebrootExt.js"),
             &read("js/WebrootEmoji.js"),
@@ -2095,12 +2105,25 @@ fn form_list_views_and_the_markdown_view() {
         out.contains("class=\"m-link-text\" data-browser-navigation>Write &#123;&#123;spec}}</a>"),
         "{out}"
     );
-    // a list without a transition: no moves, its key the title field; a card per row, outside any row form
+    // a list without a transition: no moves, its key the title field; a card per row, outside any row form, in the one list
+    // that opens at its board: the others open at the list, and their cards are read when the board is picked
     assert!(
         out.contains(r#"<m-list-views id="Plain_views" form-name="Plain""#),
         "{out}"
     );
-    assert_eq!(out.matches("<template v-slot:card_").count(), 9, "{out}");
+    assert_eq!(out.matches("<template v-slot:card_").count(), 3, "{out}");
+    for (name, shown) in [
+        ("Tasks", "board"),
+        ("Plain", "list"),
+        ("Grouped", "list"),
+        ("Outline", "tree"),
+    ] {
+        let views = part_of(&out, &format!(r#"<m-list-views id="{name}_views""#), ">\n");
+        assert!(
+            views.contains(&format!(r#"shown="{shown}" rows-url="/" rows-form="{name}""#)),
+            "{views}"
+        );
+    }
     // group-fields: the first the default, a Group by choice of each with its title; all-rows asks the form request for up to
     // max-rows; peek-url: the detail's path and the key field, and a list row says its index
     for expected in [
@@ -2162,6 +2185,103 @@ fn form_list_views_and_the_markdown_view() {
     );
     let text = render_mode("views", "", "text", &[]);
     assert!(text.contains("See [the spec](spec/One)"), "{text}");
+}
+
+/// The lanes of a form-list (`view-lanes`): its settings, the arrows of a row as one list of `{id, label, style}` however they
+/// are given, and a `lane_{index}` slot for each row that is a step (it has a key and is no divider). With a false
+/// `move-condition` nothing changes there. `view-tree max-level` is the tree's deepest level.
+#[test]
+fn form_list_lanes_are_the_rows_as_steps_with_their_arrows() {
+    let out = check("lanes", &[]);
+    let story = part_of(&out, r#"<m-list-views id="Story_views""#, ">\n");
+    for expected in [
+        r#":views="['lanes','list']""#,
+        "'laneField':'actor','titleField':'name','keyFields':['stepId'],'nextField':'next','previousField':'before','dividerField':'period','numberField':'stepId'",
+        "'laneOrder':['Buyer','Seller','Bank']",
+        "'parameterName':'toActor'",
+        "'transition':'/move','parameters':{'storyId':'ST'}",
+        "'linkTransition':'/link'",
+        "'linkLabelName':'linkName'",
+        "'linkScreen':'/add','linkScreenParameters':{'storyId':'ST'}",
+        "'createTransition':'/add'",
+        "'createTitle':'Add a status'",
+        "'laneLabels':{'Bank':'The bank'}",
+        "'next':[{'id':'S2'},{'id':'S3','label':'Or','style':'dotted'}]",
+        "'next':[{'id':'S3'},{'id':'S1'}]",
+        "'before':[{'id':'S1'}]",
+        r#"shown="lanes""#,
+    ] {
+        assert!(story.contains(expected), "{expected} in {story}");
+    }
+    let steps = part_of(
+        &out,
+        r#"<m-list-views id="Story_views""#,
+        r#"<m-list-views id="Fixed_views""#,
+    );
+    let slots: Vec<usize> = (0..5)
+        .filter(|index| steps.contains(&format!("<template v-slot:lane_{index}>")))
+        .collect();
+    assert_eq!(slots, [0, 3, 4], "{out}");
+    let fixed = part_of(&out, r#"<m-list-views id="Fixed_views""#, ">\n");
+    for gone in ["/move", "/link", "/add"] {
+        assert!(!fixed.contains(gone), "{gone} in {fixed}");
+    }
+    let flat = part_of(&out, r#"<m-list-views id="Flat_views""#, ">\n");
+    assert!(flat.contains("'maxLevel':1"), "{flat}");
+    // a view's rows alone, and html, which shows the list
+    let rows = render_path("lanes", "", &[("moquiListRows", "Fixed.lanes")]);
+    assert!(
+        rows.starts_with(r#"<m-list-view-rows view="lanes""#) && rows.matches("<template v-slot:lane_").count() == 4,
+        "{rows}"
+    );
+    let html = render_mode("lanes", "", "html", &[]);
+    assert!(
+        html.contains("a row that adds one") && !html.contains("m-list-views"),
+        "{html}"
+    );
+}
+
+/// A request for the rows of one view of a list answers those alone: its values and settings and a slot for each row, with the
+/// forms of the rows' links, and nothing else of the page. A view the list does not have, or a form the page does not, is an error.
+#[test]
+fn the_rows_of_a_view_are_answered_alone() {
+    let rows = |asked: &str| render_path("views", "", &[("moquiListRows", asked)]);
+    let board = rows("Grouped.board");
+    assert!(
+        board.starts_with(r#"<m-list-view-rows view="board" :rows="[{'taskId':'T1'"#)
+            && board.trim_end().ends_with("</m-list-view-rows>")
+            && board.contains(r#":board="{'groupField':'owner'"#),
+        "{board}"
+    );
+    assert_eq!(board.matches("<template v-slot:card_").count(), 3, "{board}");
+    for other in ["m-list-views", "m-markdown", "tree_0", r#"role="grid""#] {
+        assert!(!board.contains(other), "{other} in {board}");
+    }
+    let tree = rows("Outline.tree");
+    assert_eq!(tree.matches("<template v-slot:tree_").count(), 2, "{tree}");
+    assert!(
+        tree.starts_with(r#"<m-list-view-rows view="tree""#) && !tree.contains("card_0"),
+        "{tree}"
+    );
+    // the calendar's are the board's cards; the page's view is the one the view parameter names, when the list has it
+    let calendar = rows("Tasks.calendar");
+    assert_eq!(calendar.matches("<template v-slot:card_").count(), 3, "{calendar}");
+    assert_compiles(
+        &["board".to_string(), "tree".to_string(), "calendar".to_string()],
+        &[board, tree, calendar],
+    );
+    for (asked, view) in [("Plain.tree", "tree"), ("Nothing.board", "board")] {
+        let context = ExecutionContextFactory::test_context();
+        let output = make_render(context.factory())
+            .root_screen(render_dir().join("views.xml").to_string_lossy().into_owned())
+            .screen_path("")
+            .render_mode("qvt")
+            .parameters(BTreeMap::from([("moquiListRows".to_string(), Value::string(asked))]))
+            .render()
+            .unwrap_or_else(|err| panic!("{view}: {err}"));
+        assert_eq!(output.status, 404, "{asked}: {}", output.body_text());
+        assert!(!output.body_text().contains("m-list"), "{}", output.body_text());
+    }
 }
 
 /// The part of the output from `start` to the first `end` after it.
@@ -2434,6 +2554,78 @@ fn an_action_disabled_for_a_reason_shows_it_and_does_nothing() {
     assert!(!text.contains(r#""reason":"Not yours""#), "{text}");
 }
 
+/// Two links of a list cell that post to one transition (Up and Down) are each the button of a form of its own, in the qvt and
+/// html modes: a button finds its form by the id. A first one that is shown disabled has no form, and leaves the second its own.
+#[test]
+fn two_links_of_a_cell_to_one_transition_post_what_each_says() {
+    for mode in ["qvt", "html"] {
+        let out = render_mode("cell-links", "", mode, &[]);
+        let tags = |attribute: &str| -> Vec<&str> { out.split('<').filter(|tag| tag.contains(attribute)).collect() };
+        for (id, text, to) in [
+            ("Order_actions_0_move_2", "Down", "down"),
+            ("Order_actions_1_move", "Up", "up"),
+            ("Order_actions_1_move_2", "Down", "down"),
+        ] {
+            let button = tags(&format!(r#" form="{id}""#));
+            assert_eq!(button.len(), 1, "{mode}: the button of {id} in {out}");
+            assert!(button[0].ends_with(&format!(">{text}")), "{mode} {id}: {}", button[0]);
+            let named = tags(&format!(r#" id="{id}""#));
+            assert_eq!(named.len(), 1, "{mode}: one element is {id} in {out}");
+            let form = part_of(&out, named[0], "</");
+            assert!(
+                form.contains(&format!(r#"name="to" value="{to}""#)),
+                "{mode} {id}: {form}"
+            );
+        }
+        let disabled = tags(r#" id="Order_actions_0_move""#);
+        assert_eq!(disabled.len(), 1, "{mode}: {out}");
+        assert!(disabled[0].contains("disabled"), "{mode}: {}", disabled[0]);
+        // the ids are the same in the next render of the engine
+        let ids = |text: &str| -> Vec<String> {
+            text.split(" id=\"").skip(1).filter_map(|rest| rest.split('"').next()).map(str::to_string).collect()
+        };
+        assert_eq!(ids(&render_mode("cell-links", "", mode, &[])), ids(&out), "{mode}");
+    }
+}
+
+/// `link` `recent-auth`: the browser asks for a recent sign-in before it follows a download, or sends the form of a link that
+/// posts, in the qvt and html modes. A link to a screen has nothing to ask. A form's, and that of each row of a list, says so
+/// by an expression too, which is the row's own; and a list's says it of its files, not of its print.
+#[test]
+fn a_link_that_needs_a_recent_sign_in_says_so_to_the_browser() {
+    let out = check("recent-auth", &[]);
+    assert!(
+        out.contains(r#"<a href="/fetch?name=a.zip" data-browser-navigation data-recent-auth>"#),
+        "{out}"
+    );
+    assert!(
+        part_of(&out, r#"<m-form action="/save""#, ">").ends_with(" recent-auth"),
+        "{out}"
+    );
+    for (form, asks) in [("Asks", true), ("Rows_0", false), ("Rows_1", true)] {
+        let open = part_of(&out, &format!(r#"<m-form name="{form}""#), ">");
+        assert_eq!(open.contains(" recent-auth"), asks, "{open}");
+    }
+    let file = part_of(&out, r#"href="/?renderMode=csv"#, ">");
+    assert!(file.contains(" data-recent-auth"), "{file}");
+    assert_eq!(out.matches("recent-auth").count(), 5, "{out}");
+
+    let html = render_mode("recent-auth", "", "html", &[]);
+    let download = part_of(&html, r#"<a href="/fetch?name=a.zip""#, ">");
+    assert!(download.contains(" data-recent-auth"), "{html}");
+    assert!(
+        html.contains(r#"<form method="post" action="/save" data-recent-auth>"#),
+        "{html}"
+    );
+    for (form, asks) in [("Asks", true), ("Rows_0", false), ("Rows_1", true)] {
+        let open = part_of(&html, &format!(r#"<form name="{form}""#), ">");
+        assert_eq!(open.contains(" data-recent-auth"), asks, "{open}");
+    }
+    let file = part_of(&html, r#"href="/?renderMode=csv"#, ">");
+    assert!(file.contains(" data-recent-auth"), "{file}");
+    assert_eq!(html.matches("data-recent-auth").count(), 5, "{html}");
+}
+
 /// A qvue-only screen asked for in html under Standard's `/apps` (its menu, a link, a bookmark) opens at the same path
 /// under `/qapps`, with its query, where Material renders it; elsewhere an html request is still a 404
 /// (plans/ui-review-dev-aide-workspace.md DEVW-UI-002).
@@ -2645,14 +2837,16 @@ fn a_url_built_in_a_peek_render_does_not_carry_peek() {
 
 /// `status-chip` (Big-Reviews1 5.1) writes every mode from one element: in qvt the tonal q-chip of its color, dense unless
 /// md, the text encoded (braces as references), with its id, icon, tooltip and class; a color that is not a color name is
-/// grey-7, so a row's value cannot break out of the class; a chip with no text or a false condition writes nothing. html is
-/// a span.status-chip with the color in data-color, html-print, text, csv and xml the text alone (csv and xml in the list's
-/// cells only), xlsx the text as the cell's value.
+/// grey-7, so a row's value cannot break out of the class; a filled chip (a record's key) is the q-chip with no tonal class or
+/// color; a chip with no text or a false condition writes nothing. html is a span.status-chip with the color in data-color
+/// (data-look for a filled one), html-print, text, csv and xml the text alone (csv and xml in the list's cells only), xlsx
+/// the text as the cell's value.
 #[test]
 fn a_status_chip_writes_its_text_and_color_in_every_mode() {
     let out = render_mode("StatusChips", "", "qvt", &[]);
     for expected in [
         r#"<q-chip id="Headline" square class="q-ma-none m-tonal text-primary q-ml-sm" icon="sym_o_rocket_launch">Released<q-tooltip>Since Monday</q-tooltip></q-chip>"#,
+        r#"<q-chip id="RecordKey" dense square class="q-ma-none q-mr-sm text-mono">RK-100</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-negative">Overdue</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-positive">Approved</q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-grey-7">On &#123;&#123;hold}} &amp; &lt;b&gt;</q-chip>"#,
@@ -2667,6 +2861,7 @@ fn a_status_chip_writes_its_text_and_color_in_every_mode() {
     let html = render_mode("StatusChips", "", "html", &[]);
     for expected in [
         r#"<span id="Headline" class="status-chip q-ml-sm" data-color="primary" title="Since Monday">Released</span>"#,
+        r#"<span id="RecordKey" class="status-chip q-mr-sm text-mono" data-look="filled">RK-100</span>"#,
         r#"<span class="status-chip" data-color="negative">Overdue</span>"#,
         r#"<span class="status-chip" data-color="positive">Approved</span>"#,
         r#"<span class="status-chip" data-color="grey-7">On {{hold}} &amp; &lt;b&gt;</span>"#,
@@ -2685,7 +2880,7 @@ fn a_status_chip_writes_its_text_and_color_in_every_mode() {
         "{print}"
     );
     let text = render_mode("StatusChips", "", "text", &[]);
-    for expected in ["Released", "Overdue", "Approved", "On {{hold}} & <b>"] {
+    for expected in ["Released", "RK-100", "Overdue", "Approved", "On {{hold}} & <b>"] {
         assert!(text.contains(expected), "{expected} in {text}");
     }
     assert!(!text.contains("Hidden chip") && !text.contains("positive"), "{text}");

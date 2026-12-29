@@ -101,7 +101,8 @@ async fn browser(
         .ok_or((401_u16, "unauthorized"))?;
     let factory = Arc::clone(&state.factory);
     let id = session.clone();
-    let user = tokio::task::spawn_blocking(move || session_user(factory, id))
+    let client = site.client_text();
+    let user = tokio::task::spawn_blocking(move || session_user(factory, id, client))
         .await
         .ok()
         .and_then(Result::ok)
@@ -281,12 +282,13 @@ async fn upgrade(
     let split = form_urlencoded::parse(query.as_deref().unwrap_or_default().as_bytes())
         .any(|(key, value)| key == "frameParts" && value == "1");
     let session = Session::browser(who.user, site.https());
+    let client = site.client_text();
     ws.max_message_size(MAX_FRAME).on_upgrade(move |socket| {
         run_socket(
             socket,
             factory,
             session,
-            Credential::Session(who.session),
+            (Credential::Session(who.session), client),
             slot,
             split,
             shutdown,

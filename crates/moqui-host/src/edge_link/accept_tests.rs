@@ -91,51 +91,6 @@ async fn a_client_hello_that_never_ends_is_refused() {
     drop(writer.await);
 }
 
-/// Pair attempts count by /64 and start again after the window; sources whose window ended are swept once a window,
-/// so the table does not keep them (HL-032).
-#[test]
-fn pair_attempts_count_by_source_in_a_window() {
-    let mut attempts = PairAttempts::default();
-    let window = Duration::from_secs(600);
-    let t0 = Instant::now();
-    let a: IpAddr = "2001:db8:7:7::1".parse().unwrap();
-    let a2: IpAddr = "2001:db8:7:7::2".parse().unwrap();
-    assert!(attempts.allowed(a, t0, window, 2));
-    assert!(attempts.allowed(a2, t0, window, 2));
-    assert!(!attempts.allowed(a, t0, window, 2), "the third from the /64");
-    let v4: IpAddr = "198.51.100.9".parse().unwrap();
-    let mapped: IpAddr = "::ffff:198.51.100.9".parse().unwrap();
-    assert!(attempts.allowed(v4, t0, window, 1));
-    assert!(
-        !attempts.allowed(mapped, t0, window, 1),
-        "an IPv4-mapped address is its IPv4 one"
-    );
-    assert_eq!(attempts.sources(), 2);
-    let later = t0 + window + Duration::from_secs(1);
-    assert!(attempts.allowed(a, later, window, 2), "a new window");
-    assert_eq!(attempts.sources(), 1, "the expired source was swept");
-}
-
-/// SEC-CLU-84: refused up connections are counted by source, and a source that reached the limit in the window is
-/// refused before its key is looked up; asking does not count, and the next window starts again.
-#[test]
-fn refused_up_connections_are_counted_by_source() {
-    let mut refused = PairAttempts::default();
-    let window = Duration::from_secs(600);
-    let t0 = Instant::now();
-    let ip: IpAddr = "203.0.113.84".parse().unwrap();
-    assert!(!refused.reached(ip, t0, window, 2));
-    assert_eq!(refused.charge(ip, t0, window), 1);
-    assert!(!refused.reached(ip, t0, window, 2), "asking does not count");
-    assert_eq!(refused.charge(ip, t0, window), 2);
-    assert!(refused.reached(ip, t0, window, 2));
-    assert!(
-        !refused.reached("203.0.113.85".parse().unwrap(), t0, window, 2),
-        "another source"
-    );
-    assert!(!refused.reached(ip, t0 + window, window, 2), "a new window");
-}
-
 /// A Ping answer tells this node's Hello again only when it changed since the connection was told, or TURN restarted
 /// with its URLs the same (a new `auth-secret`), and not for the pairing's realm, which is put on after
 /// (plans/archive/Runtime-Config.md RC11-b). With nothing changed the answer has no Hello and no secret; a local node from

@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     is never recorded in it; what a session shows is recorded only in a TerminalRecording (opt-in or forced by the conf,
     always shown, its owner's to play). clean#TerminalSessions removes rows older than 90 days, each day. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalSession" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -50,12 +51,14 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_SESS_CONV"><index-field name="conversationId"/></index>
         <index name="TERM_SESS_FROM"><index-field name="fromDate"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
     </entity>
     <!-- A session its owner shared with another user (plans/archive/Terminal-Fancy2.md §4.4): to watch it (permissionEnumId TspView), or with
         TspWrite (only for a user who holds the kind's own permission) to type in it too. Revoked or ended, thruDate is set; shared
         again, the row is changed; a held session taken back after a restart reads its open rows again. By the user's id,
         never the username, which an administrator may change and give to another account (plans/archive/Data-Model-Review.md,
         fault S1). -->
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalSessionShare" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalSessionId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -91,6 +94,7 @@ along with this software (see the LICENSE.md file). If not, see
         at location under runtime/terminal/recordings/<userId>/. Only its owner (userId) plays it (get#TerminalRecording); an
         administrator lists and deletes recordings. forced Y when the conf's recording="always" made it. Removed, file and
         row, after terminal@recording-days. -->
+    <!-- hemp: framework:data-statement/TerminalRecord#d9klq -->
     <entity entity-name="TerminalRecording" package="moqui.terminal" use="transactional" cache="never">
         <field name="terminalRecordingId" type="id" is-pk="true"/>
         <field name="terminalSessionId" type="id"/>
@@ -104,5 +108,6 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="TERM_REC_SESSION"><index-field name="terminalSessionId"/></index>
         <index name="TERM_REC_USER"><index-field name="userId"/></index>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.terminal.TerminalSession"/>
     </entity>
 </entities>

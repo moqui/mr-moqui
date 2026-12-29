@@ -10,8 +10,8 @@
         UserServices.get#TestLoginOffered): a visitor signs in as the shared login with one click. -->
     <demo shared-user-ids="EX_JOHN_DOE" test-login="true"/>
 
-    <!-- The sharp tools, replaced and left out of the menus. VIEW-only authorization does not stop SpeedTest or the
-        Data Load check, which run as the screen renders; the others are stubbed as well so no one tries them.
+    <!-- The sharp tools, replaced and left out of the menus. VIEW-only authorization stops what
+        they run and write; they are stubbed as well so no one tries them.
         Connections (external databases) is stubbed before it is built, as the other sharp tools are; Activity and Queries show
         the statements of every session and client of the database. The other database writes (plans, jobs, maintenance, resets) are
         transitions that VIEW-only authorization and the missing DATABASE_ADMIN refuse. -->
@@ -53,4 +53,12 @@
     <email-client allowed-hosts="localhost,127.0.0.1"/>
     <ssh-server enabled="false"/>
     <dav-server enabled="false"/>
+    <!-- No row of who came, with their browser and address, which the next visitor would read in System, and no cookie to
+        know a browser again (entity/Demo.eecas.xml takes the address off the other records that have one). -->
+    <server-stats visit-enabled="false" visitor-enabled="false" visit-ip-info-on-login="false"/>
+    <!-- A stored request trace has what its visitor did and with which browser, which the next visitor would read in
+        Monitor. -->
+    <telemetry enabled="false"/>
+    <!-- Nor does the log, or a trace, have an address, whichever line would name it. -->
+    <logging client-address="false"/>
 </moqui-conf>

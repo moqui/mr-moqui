@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! `moqui-ml-helper pull` and `list` (plans/Candle-Vulkan.md §6, RH3), the standalone helper's `moqui models fetch` and
+//! `moqui-ml-helper pull` and `list` (plans/archive/Candle-Vulkan.md §6, RH3), the standalone helper's `moqui models fetch` and
 //! `list`:
 //!
 //! ```text

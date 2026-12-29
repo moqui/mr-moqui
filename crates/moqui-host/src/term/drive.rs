@@ -32,8 +32,8 @@ use moqui_lib::sync::lock;
 use super::access::{self, Facts};
 use super::registry::Registry;
 use super::screen::{Read, Scope};
-use super::services::{answer, factory, permitted, refuse, text, username};
-use super::session::{Kind, Session};
+use super::services::{account, answer, factory, permitted, refuse, text};
+use super::session::{Account, Kind, Session};
 pub(crate) use super::waiting::{Until, Watch};
 
 pub(super) type Out = Result<BTreeMap<String, Value>, moqui_lib::error::Error>;
@@ -60,21 +60,24 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
 
 /// Who drives: the signed-in user from where the request says, or a program in one of the user's sessions.
 enum Caller {
-    User { username: String, facts: Facts },
+    User { user: Account, facts: Facts },
     Token { from: Arc<Session> },
+}
+
+/// The request's header `name`; empty for none, and with no request.
+fn request_header(name: &str) -> String {
+    moqui_core::web::current_request()
+        .and_then(|request| request.header(name).map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// The request's caller: a session's token when the request carries one, else the signed-in user.
 fn caller(registry: &Registry) -> Result<Caller, Out> {
     let request = moqui_core::web::current_request();
-    let header = |name: &str| {
-        request
-            .as_ref()
-            .and_then(|request| request.header(name))
-            .unwrap_or_default()
-            .to_string()
-    };
-    let (session_id, token) = (header(super::token::SESSION_HEADER), header(super::token::TOKEN_HEADER));
+    let (session_id, token) = (
+        request_header(super::token::SESSION_HEADER),
+        request_header(super::token::TOKEN_HEADER),
+    );
     if token.is_empty() {
         // with no request, the server's own code calls (an agent's tool, behind its approval): this machine; a GET, which
         // only reads and which a page of another site cannot read the answer of, carries no Origin of its own and is
@@ -87,8 +90,8 @@ fn caller(registry: &Registry) -> Result<Caller, Out> {
                 ..Facts::default()
             },
         };
-        return match username() {
-            Ok(username) => Ok(Caller::User { username, facts }),
+        return match account() {
+            Ok(user) => Ok(Caller::User { user, facts }),
             Err(refused) => Err(refused),
         };
     }
@@ -97,23 +100,32 @@ fn caller(registry: &Registry) -> Result<Caller, Out> {
     let from = registry
         .find_any(&session_id)
         .filter(|from| from.info().ended.is_none());
-    match from {
-        Some(from) if local && super::token::holds(&session_id, &token) => Ok(Caller::Token { from }),
-        _ => Err(refuse("notSignedIn", "That terminal token is not good here")),
+    let not_good = || refuse("notSignedIn", "That terminal token is not good here");
+    let Some(from) = from.filter(|_| local && super::token::holds(&session_id, &token)) else {
+        return Err(not_good());
+    };
+    // what it may do is its session's user's, asked at each call: their account, and the permission of the session's kind
+    match access::still_open_to(&*factory().map_err(Err)?, from.kind, &from.user_id) {
+        Ok(true) => Ok(Caller::Token { from }),
+        Ok(false) => {
+            tracing::info!("terminal session {session_id}: its token refused, its user may no longer open it");
+            Err(not_good())
+        }
+        Err(err) => Err(Err(err.into())),
     }
 }
 
 /// The session `id` the caller may drive: its own command line or shell, checked as an attach is (the kind's
 /// permission and switch, the place, a recent sign-in from another machine), or one its token reaches.
-fn target(registry: &Registry, caller: &Caller, id: &str, ticket: &str, write: bool) -> Result<Arc<Session>, Out> {
+fn target(registry: &Registry, caller: &Caller, id: &str, write: bool) -> Result<Arc<Session>, Out> {
     let not_found = || refuse("notFound", "No such terminal session");
     let session = match caller {
         Caller::Token { from } => registry
             .find_any(id)
             .filter(|to| super::token::reaches(from, to))
             .ok_or_else(not_found)?,
-        Caller::User { username, facts } => {
-            let (session, may_type) = registry.find_for(id, username).ok_or_else(not_found)?;
+        Caller::User { user, facts } => {
+            let (session, may_type) = registry.find_for(id, &user.id).ok_or_else(not_found)?;
             if session.kind == Kind::Apps {
                 return Err(not_found());
             }
@@ -124,14 +136,19 @@ fn target(registry: &Registry, caller: &Caller, id: &str, ticket: &str, write: b
                 ));
             }
             let factory = factory().map_err(Err)?;
+            let ticket = request_header(super::token::TICKET_HEADER);
             let recent =
-                |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(ticket, username, millis);
+                |millis: i64| moqui_core::user::recent_auth(millis) || registry.ticket_holds(&ticket, &user.id, millis);
             // another's session shared to read needs the place's rules alone; typing needs the kind's permission (D3)
-            let watching = !write && session.username != *username;
+            let watching = !write && !session.is_of(&user.id);
             let allowed = |permission: &str| watching || permitted(permission);
-            if let Err(refusal) = access::check(access::Switches::of(&factory), session.kind, facts, &allowed, &recent)
-            {
-                tracing::info!("terminal session {id}: driving refused for {username}: {refusal:?}");
+            let checked = access::check(access::Switches::of(&factory), session.kind, facts, &allowed, &recent);
+            let checked = match watching {
+                true => checked,
+                false => checked.and_then(|()| access::check_opened(session.kind, facts, &recent)),
+            };
+            if let Err(refusal) = checked {
+                tracing::info!("terminal session {id}: driving refused for {}: {refusal:?}", user.name);
                 return Err(refuse(refusal.code(), refusal.message()));
             }
             session
@@ -152,13 +169,7 @@ pub(super) fn caller_and_target(
     super::services::adopt_held(&factory);
     let registry = Registry::of(&factory);
     let caller = caller(&registry)?;
-    let session = target(
-        &registry,
-        &caller,
-        &text(parameters, "sessionId"),
-        &text(parameters, "ticket"),
-        write,
-    )?;
+    let session = target(&registry, &caller, &text(parameters, "sessionId"), write)?;
     Ok((registry, session))
 }
 
@@ -297,9 +308,9 @@ pub fn find_drivable_terminal_sessions(_parameters: &BTreeMap<String, Value>, _f
     super::services::adopt_held(&factory);
     let registry = Registry::of(&factory);
     let listed: Vec<Arc<Session>> = match caller(&registry) {
-        Ok(Caller::User { username, .. }) => registry.list(&username),
+        Ok(Caller::User { user, .. }) => registry.list(&user.id),
         Ok(Caller::Token { from }) => registry
-            .list(&from.username)
+            .list(&from.user_id)
             .into_iter()
             .filter(|to| super::token::reaches(&from, to))
             .collect(),

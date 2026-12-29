@@ -88,19 +88,26 @@ fn uint(data: &[u8]) -> u64 {
     data.iter().fold(0, |value, byte| (value << 8) | u64::from(*byte))
 }
 
-/// The children of a master element of known size, `data` its bytes: each (id, its data).
-fn children(data: &[u8]) -> Result<Vec<(u32, &[u8])>, String> {
-    let mut out = Vec::new();
+/// The children of a master element of known size, `data` its bytes: each (id, its data), read one at a time. Ends after
+/// the first error.
+fn children(data: &[u8]) -> impl Iterator<Item = Result<(u32, &[u8]), String>> {
     let mut at = 0;
-    while at < data.len() {
-        let child = header(data, at).ok_or("a malformed WebM element")?;
-        let size = child.size.ok_or("an element of unknown size inside the Tracks")?;
-        let end = end_of(child.data, size)?;
-        let body = data.get(child.data..end).ok_or("a short WebM element")?;
-        out.push((child.id, body));
-        at = end;
-    }
-    Ok(out)
+    std::iter::from_fn(move || {
+        (at < data.len()).then(|| {
+            let child = child_at(data, at);
+            at = child.as_ref().map_or(data.len(), |(_, _, end)| *end);
+            child.map(|(id, body, _)| (id, body))
+        })
+    })
+}
+
+/// The element at `at` in a master element's `data`: its id, its data, and where it ends.
+fn child_at(data: &[u8], at: usize) -> Result<(u32, &[u8], usize), String> {
+    let child = header(data, at).ok_or("a malformed WebM element")?;
+    let size = child.size.ok_or("an element of unknown size inside the Tracks")?;
+    let end = end_of(child.data, size)?;
+    let body = data.get(child.data..end).ok_or("a short WebM element")?;
+    Ok((child.id, body, end))
 }
 
 /// The end of an element whose data starts at `data` and is `size` long, when it fits in memory's numbers.
@@ -124,12 +131,14 @@ fn valid_head(head: &[u8]) -> bool {
 
 /// The first `A_OPUS` track of the Tracks element `data`: its number and its `OpusHead`.
 fn opus_entry(data: &[u8]) -> Result<Option<(u64, &[u8])>, String> {
-    for (id, entry) in children(data)? {
+    for child in children(data) {
+        let (id, entry) = child?;
         if id != TRACK_ENTRY {
             continue;
         }
         let (mut number, mut codec, mut head) = (None, None, None);
-        for (field, value) in children(entry)? {
+        for child in children(entry) {
+            let (field, value) = child?;
             match field {
                 TRACK_NUMBER => number = Some(uint(value)),
                 CODEC_ID => codec = Some(value),
@@ -232,9 +241,9 @@ fn scan(bytes: &[u8], sink: &mut dyn FnMut(Part<'_>) -> Result<(), String>) -> R
     let ebml_size = ebml.size.ok_or("not a WebM file")?;
     let ebml_end = end_of(ebml.data, ebml_size)?;
     let ebml_data = bytes.get(ebml.data..ebml_end).ok_or("a short WebM header")?;
-    let doc_type = children(ebml_data)?
-        .into_iter()
-        .find(|(id, _)| *id == DOC_TYPE)
+    let doc_type = children(ebml_data)
+        .find(|child| !matches!(child, Ok((id, _)) if *id != DOC_TYPE))
+        .transpose()?
         .map(|(_, value)| value.strip_suffix(&[0]).unwrap_or(value));
     if !matches!(doc_type, Some(b"webm") | Some(b"matroska")) {
         return Err("not a WebM file".to_string());

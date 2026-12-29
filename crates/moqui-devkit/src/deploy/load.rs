@@ -25,7 +25,9 @@ use std::sync::Arc;
 
 use moqui_core::context::conf_reload::{self, ConfReport};
 use moqui_core::context::{ComponentInfo, ExecutionContext, ExecutionContextFactory};
-use moqui_core::entity::load_feed::{component_data_locations, data_types_of, load_entity_data, LoadOptions};
+use moqui_core::entity::load_feed::{
+    component_data_locations, data_types_of, demo_data_to_confirm, load_entity_data, ConfirmedLoads, LoadOptions,
+};
 use moqui_core::entity::{RelinkPreview, RelinkReport};
 use moqui_db::model::entity_definition_paths;
 use moqui_db::sql::Condition;
@@ -33,6 +35,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 use serde::Serialize;
 
+use super::{caught, refused, Error, ErrorKind};
 use crate::reload::{self, ReloadReport};
 
 /// The data types loaded when none are asked for.
@@ -127,6 +130,19 @@ pub struct LoadReport {
     pub records: u64,
     pub problems: Vec<String>,
     pub millis: u64,
+    /// The kind of what failed it (`status` `failed`): a refusal's (it is loaded already, a refusal of its preview,
+    /// the gate), or `General` for a fault (its entities, the conf, a file that could not be moved), so the service
+    /// that records its problems tells the two apart (MD5-5). Not in its JSON.
+    #[serde(skip)]
+    pub failure: ErrorKind,
+}
+
+impl LoadReport {
+    /// A problem that fails it, with its kind ([`Self::failure`]).
+    pub(crate) fn fail(&mut self, kind: ErrorKind, problem: impl Into<String>) {
+        self.failure = kind;
+        self.problems.push(problem.into());
+    }
 }
 
 /// What a load needs besides its preview: the components with it, and the conf they make (`None` when it does not
@@ -143,9 +159,9 @@ struct Plan {
 /// # Errors
 ///
 /// When the conf does not merge or a `component.xml` does not parse.
-pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, String> {
+pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, Error> {
     let loaded = factory.components();
-    let found = moqui_core::context::discover_again(factory).map_err(|err| err.to_string())?;
+    let found = moqui_core::context::discover_again(factory).map_err(caught)?;
     Ok(found
         .into_iter()
         .filter(|info| !loaded.iter().any(|have| have.name == info.name))
@@ -163,17 +179,17 @@ pub fn scan(factory: &ExecutionContextFactory) -> Result<Vec<Found>, String> {
 /// # Errors
 ///
 /// When it is not found, or the conf does not merge.
-pub fn preview(factory: &ExecutionContextFactory, name: &str) -> Result<LoadPreview, String> {
+pub fn preview(factory: &ExecutionContextFactory, name: &str) -> Result<LoadPreview, Error> {
     plan(factory, name, None, false).map(|plan| plan.preview)
 }
 
 /// [`preview`] of `staged`, a component fetched for a deploy into a directory that is not a component directory
-/// (`.staging-<name>`): it goes after the loaded components, where its directory will be.
+/// (`.staging-<name>-<random>`): it goes after the loaded components, where its directory will be.
 ///
 /// # Errors
 ///
 /// As [`preview`].
-pub fn preview_staged(factory: &ExecutionContextFactory, staged: ComponentInfo) -> Result<LoadPreview, String> {
+pub fn preview_staged(factory: &ExecutionContextFactory, staged: ComponentInfo) -> Result<LoadPreview, Error> {
     preview_staged_shared(factory, staged, false)
 }
 
@@ -182,7 +198,7 @@ pub(crate) fn preview_staged_shared(
     factory: &ExecutionContextFactory,
     staged: ComponentInfo,
     cluster_ok: bool,
-) -> Result<LoadPreview, String> {
+) -> Result<LoadPreview, Error> {
     let name = staged.name.clone();
     plan(factory, &name, Some(staged), cluster_ok).map(|plan| plan.preview)
 }
@@ -192,10 +208,10 @@ fn plan(
     name: &str,
     staged: Option<ComponentInfo>,
     cluster_ok: bool,
-) -> Result<Plan, String> {
+) -> Result<Plan, Error> {
     let loaded = factory.components();
     if loaded.iter().any(|info| info.name == name) {
-        return Err(format!("{name} is loaded already"));
+        return Err(refused(ErrorKind::Conflict, format!("{name} is loaded already")));
     }
     let (component, components) = match staged {
         Some(component) => {
@@ -204,11 +220,14 @@ fn plan(
             (component, components)
         }
         None => {
-            let found = moqui_core::context::discover_again(factory).map_err(|err| err.to_string())?;
+            let found = moqui_core::context::discover_again(factory).map_err(caught)?;
             let Some(component) = found.iter().find(|info| info.name == name).cloned() else {
-                return Err(format!(
-                    "{name} is not found: it is not in a component directory, it is disabled or not for this \
-                     instance's purpose, or a component it depends on is missing"
+                return Err(refused(
+                    ErrorKind::NotFound,
+                    format!(
+                        "{name} is not found: it is not in a component directory, it is disabled or not for this \
+                         instance's purpose, or a component it depends on is missing"
+                    ),
                 ));
             };
             let components: Vec<ComponentInfo> = found
@@ -355,12 +374,13 @@ fn load_held(
     let plan = match plan(factory, name, None, shared.cluster_ok) {
         Ok(plan) => plan,
         Err(err) => {
-            report.problems.push(err);
+            report.fail(err.kind(), err.to_string());
             return report;
         }
     };
     report.preview = plan.preview.clone();
     if !plan.preview.refusals.is_empty() {
+        report.failure = ErrorKind::Conflict;
         report.problems.extend(plan.preview.refusals.iter().cloned());
         return report;
     }
@@ -369,7 +389,7 @@ fn load_held(
         return report;
     }
     if plan.conf.is_none() {
-        report.problems.push("the conf does not merge with it".to_string());
+        report.fail(ErrorKind::Conflict, "the conf does not merge with it");
         return report;
     }
     let previous = factory.components();
@@ -381,7 +401,7 @@ fn load_held(
             match facade.relink_components(Some(dirs), &entity_files) {
                 Ok(relinked) => report.entities = Some(relinked),
                 Err(err) => {
-                    report.problems.push(format!("its entities: {err}"));
+                    report.fail(ErrorKind::of(&err), format!("its entities: {err}"));
                     return report;
                 }
             }
@@ -397,7 +417,7 @@ fn load_held(
             report.conf = Some(applied);
         }
         Err(err) => {
-            report.problems.push(format!("the conf: {err}"));
+            report.fail(ErrorKind::of(&err), format!("the conf: {err}"));
             roll_back(factory, &previous);
             return report;
         }
@@ -525,7 +545,7 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
         facade
             .find(DEPLOYED)
             .and_then(|find| {
-                find.condition(Condition::equals("status", Value::string("pending-restart")))
+                find.condition(Condition::equals("statusId", status_id("pending-restart")))
                     .disable_authz()
                     .list()
             })
@@ -551,6 +571,8 @@ pub fn load_pending(factory: &Arc<ExecutionContextFactory>) {
             .filter(|kind| !kind.is_empty())
             .map(str::to_string)
             .collect();
+        // a load that recorded demo data here had it confirmed (`demo_data_warning`)
+        let _confirmed = ConfirmedLoads::enter();
         let (data, records) = load_data(factory, component, &types);
         let failed = data.iter().filter(|file| file.error.is_some()).count();
         tracing::info!("Component {name}: loaded its data at this start, {records} records, {failed} files failed");
@@ -627,6 +649,34 @@ pub fn seed_present(factory: &Arc<ExecutionContextFactory>, component: &Componen
     })
 }
 
+/// The warning that has to be confirmed before data of `data_types` of the component `name` loads into a production
+/// instance: it has demo data, whose accounts are named. `None` when there is nothing to confirm. The files of a
+/// component that a deploy only staged are not read: its demo data then fails to load, file by file, until a load of it
+/// is confirmed.
+pub fn demo_data_warning(factory: &Arc<ExecutionContextFactory>, name: &str, data_types: &[String]) -> Option<String> {
+    if !data_types.iter().any(|kind| kind == "demo") {
+        return None;
+    }
+    let facade = factory.entity()?;
+    let loaded = factory.components();
+    let component = loaded.iter().find(|info| info.name == name).cloned().or_else(|| {
+        let found = moqui_core::context::discover_again(factory).ok()?;
+        found.into_iter().find(|info| info.name == name)
+    })?;
+    let options = LoadOptions {
+        data_types: data_types.to_vec(),
+        ..LoadOptions::default()
+    };
+    let survey = demo_data_to_confirm(&options, || {
+        for location in component_data_locations(name, &component.location, true) {
+            // a file that does not read is reported by the load
+            let _ = load_entity_data(&facade, &file_of(&component, &location).display().to_string(), &options);
+        }
+        Ok(())
+    });
+    survey.ok().flatten().map(|survey| survey.warning())
+}
+
 /// Load the data files of `data_types` (seed, seed-initial and install when empty) of the loaded component `name`
 /// again, each file on its own; a rerun is safe. A component a deploy loaded gets a `data` history row.
 ///
@@ -637,13 +687,13 @@ pub fn load_component_data(
     factory: &Arc<ExecutionContextFactory>,
     name: &str,
     data_types: &[String],
-) -> Result<LoadReport, String> {
+) -> Result<LoadReport, Error> {
     let started = std::time::Instant::now();
     let loaded = factory.components();
     let component = loaded
         .iter()
         .find(|info| info.name == name)
-        .ok_or_else(|| format!("{name} is not loaded"))?;
+        .ok_or_else(|| refused(ErrorKind::NotFound, format!("{name} is not loaded")))?;
     let types: Vec<String> = if data_types.is_empty() {
         DEFAULT_DATA_TYPES.iter().map(|kind| (*kind).to_string()).collect()
     } else {
@@ -691,6 +741,23 @@ fn deployed(factory: &Arc<ExecutionContextFactory>, name: &str) -> bool {
     .is_ok_and(|row| row.is_some())
 }
 
+/// The `statusId` of a deployed component for the word a report says it by: `pending-restart` is `DcpPendingRestart`.
+pub(crate) fn status_id(word: &str) -> Value {
+    let name: String = word
+        .split('-')
+        .map(|part| {
+            let mut letters = part.chars();
+            let first: String = letters
+                .next()
+                .map(|letter| letter.to_ascii_uppercase())
+                .into_iter()
+                .collect();
+            first + letters.as_str()
+        })
+        .collect();
+    Value::string(format!("Dcp{name}"))
+}
+
 /// The changes of the working clone at `location` that a remove would set aside: `git status --porcelain` lines and
 /// commits not on its upstream. Empty for a clean clone, or when `git` cannot tell.
 fn clone_changes(location: &Path) -> Vec<String> {
@@ -723,7 +790,7 @@ fn clone_changes(location: &Path) -> Vec<String> {
 /// # Errors
 ///
 /// When it is empty, longer than 100, starts with `.` or has a character other than a letter, digit, `-`, `_` or `.`.
-pub(crate) fn check_name(name: &str) -> Result<(), String> {
+pub(crate) fn check_name(name: &str) -> Result<(), Error> {
     let good = !name.is_empty()
         && name.len() <= 100
         && !name.starts_with('.')
@@ -733,7 +800,10 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
     if good {
         Ok(())
     } else {
-        Err(format!("{name:?} is not a component name a deploy takes"))
+        Err(refused(
+            ErrorKind::BadRequest,
+            format!("{name:?} is not a component name a deploy takes"),
+        ))
     }
 }
 
@@ -746,7 +816,7 @@ pub(crate) fn check_name(name: &str) -> Result<(), String> {
 /// # Errors
 ///
 /// When `name` is not a component name or `location` is not such a directory.
-pub(crate) fn component_location(name: &str, location: &str, known: Option<&Path>) -> Result<PathBuf, String> {
+pub(crate) fn component_location(name: &str, location: &str, known: Option<&Path>) -> Result<PathBuf, Error> {
     check_name(name)?;
     let path = PathBuf::from(location);
     let named = path.file_name().is_some_and(|file| file == std::ffi::OsStr::new(name))
@@ -765,10 +835,11 @@ pub(crate) fn component_location(name: &str, location: &str, known: Option<&Path
     if named && normal && under_components {
         Ok(path)
     } else {
-        Err(format!(
+        // the row is this server's own record, not what the caller sent: a fault
+        Err(Error::new(format!(
             "the deployed component {name} names the directory {location:?}, which is not its own under a components \
              directory"
-        ))
+        )))
     }
 }
 
@@ -782,7 +853,7 @@ pub(crate) fn deployed_location(
     factory: &Arc<ExecutionContextFactory>,
     name: &str,
     location: &str,
-) -> Result<PathBuf, String> {
+) -> Result<PathBuf, Error> {
     let known = factory
         .components()
         .iter()
@@ -809,15 +880,19 @@ pub enum Removed {
 
 /// Mark the component `name` loaded by a deploy as removed and move its directory aside (`.removed/` beside it), so
 /// the next start leaves it out. What it loaded stays until then; its tables and data stay after. A working clone with
-/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them.
+/// changes is left as it is unless `confirm_dirty`: [`Removed::Dirty`] names them. Files of it that are still staged are
+/// deleted.
 ///
 /// # Errors
 ///
 /// When it was not loaded by a deploy, or its directory cannot be moved.
-pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty: bool) -> Result<Removed, String> {
+pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty: bool) -> Result<Removed, Error> {
     let Some(facade) = factory.entity() else {
-        return Err("no entity facade".to_string());
+        return Err(Error::new("no entity facade"));
     };
+    // no deploy or update of it comes between
+    #[cfg(feature = "git")]
+    let _lock = super::git::component_lock(factory, name)?;
     let row = in_context(factory, || {
         facade.find(DEPLOYED).and_then(|find| {
             find.condition(Condition::equals("componentName", Value::string(name)))
@@ -825,22 +900,44 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
                 .one()
         })
     })
-    .map_err(|err| err.to_string())?
-    .ok_or_else(|| format!("{name} was not loaded by a deploy; take it out of its component directory instead"))?;
+    .map_err(caught)?
+    .ok_or_else(|| {
+        refused(
+            ErrorKind::NotFound,
+            format!("{name} was not loaded by a deploy; take it out of its component directory instead"),
+        )
+    })?;
+    let status = text(&row, "statusId");
+    if status == "DcpRemoved" {
+        return Err(refused(
+            ErrorKind::Conflict,
+            format!("{name} is removed already: take what stands in its component directory out of there yourself"),
+        ));
+    }
     let location = deployed_location(factory, name, &text(&row, "location"))?;
-    if text(&row, "storage") == "clone" && location.is_dir() && !confirm_dirty {
+    // one that was only staged, or whose files are back there after a deploy that failed, has nothing in place: what
+    // stands there is not its own
+    #[cfg(feature = "git")]
+    let staged_files = super::git::staged_of(&row, name, &location).is_some_and(|staged| staged.is_dir());
+    #[cfg(not(feature = "git"))]
+    let staged_files = false;
+    let staged = status == "DcpStaged" || (status == "DcpFailed" && staged_files);
+    if text(&row, "storage") == "clone" && !staged && location.is_dir() && !confirm_dirty {
         let changes = clone_changes(&location);
         if !changes.is_empty() {
             return Ok(Removed::Dirty(changes));
         }
     }
-    let moved = if location.is_dir() {
+    #[cfg(feature = "git")]
+    super::git::drop_staged(&row, name, &location);
+    let moved = if location.is_dir() && !staged {
         let parent = location.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         let aside = parent
             .join(".removed")
             .join(format!("{name}-{}", moqui_core::service::util::now_millis()));
-        std::fs::create_dir_all(aside.parent().unwrap_or(&parent)).map_err(|err| err.to_string())?;
-        std::fs::rename(&location, &aside).map_err(|err| format!("could not move {}: {err}", location.display()))?;
+        std::fs::create_dir_all(aside.parent().unwrap_or(&parent)).map_err(caught)?;
+        std::fs::rename(&location, &aside)
+            .map_err(|err| Error::new(format!("could not move {}: {err}", location.display())))?;
         aside.display().to_string()
     } else {
         String::new()
@@ -851,8 +948,37 @@ pub fn remove(factory: &Arc<ExecutionContextFactory>, name: &str, confirm_dirty:
         ..LoadReport::default()
     };
     record(factory, &report, "remove", &[]);
+    forget_token(factory, &facade, name, &text(&row, "gitRepositoryId"));
     tracing::warn!(target: moqui_core::live_settings::AUDIT, "Component {name} removed; it is left out at the next start");
     Ok(Removed::MovedTo(moved))
+}
+
+/// Delete the access token kept for the fetches of the component `name`, on its row and on that of its repository: nothing
+/// fetches it any more. One that is not deleted is logged by the row it is on.
+pub(super) fn forget_token(
+    factory: &Arc<ExecutionContextFactory>,
+    facade: &moqui_core::entity::EntityFacade,
+    name: &str,
+    repository_id: &str,
+) {
+    let rows = [
+        (DEPLOYED, "componentName", name),
+        ("moqui.resource.GitRepository", "repositoryId", repository_id),
+    ];
+    for (entity, key, value) in rows.into_iter().filter(|(_, _, value)| !value.is_empty()) {
+        let cleared = in_context(factory, || {
+            facade
+                .find(entity)?
+                .condition(Condition::equals(key, Value::string(value)))
+                .disable_authz()
+                .update_all([("accessToken".to_string(), Value::Null)])
+        });
+        if let Err(err) = cleared {
+            tracing::error!(
+                "The access token of the removed component {name} was not deleted from {entity} {value}: {err}"
+            );
+        }
+    }
 }
 
 /// Keep what a load did: the component's row and a history row. A failure is logged.
@@ -892,7 +1018,10 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         if action != "data" && action != "remove" {
             row.set("dataTypes", Value::string(data_types.join(",")));
         }
-        row.set("status", Value::string(report.status.as_str()));
+        if action == "remove" {
+            row.set("stagedDirectory", Value::Null);
+        }
+        row.set("statusId", status_id(&report.status));
         row.set("lastReport", Value::string(text.as_str()));
         row.set("changedDate", now.clone());
         row.set("changedByUserId", Value::string(user.as_str()));
@@ -901,7 +1030,7 @@ fn record(factory: &Arc<ExecutionContextFactory>, report: &LoadReport, action: &
         history.set("componentName", Value::string(report.component.as_str()));
         history.set("historyDate", now.clone());
         history.set("action", Value::string(action));
-        history.set("status", Value::string(report.status.as_str()));
+        history.set("statusId", status_id(&report.status));
         history.set("userId", Value::string(user.as_str()));
         history.set("report", Value::string(text.as_str()));
         history.create(&facade)?;

@@ -92,6 +92,22 @@ impl Credential {
         matches!(self, Self::Password | Self::FactorCode)
     }
 
+    /// The credential's name in a sign-in's log line ([`crate::security_events::note_sign_in`]).
+    #[must_use]
+    pub fn method(self) -> &'static str {
+        match self {
+            Self::Password | Self::FactorFinish => "password",
+            Self::FactorCode => "code",
+            Self::Key => "login key",
+            Self::AppPassword => "app password",
+            Self::SshKey => "SSH key",
+            Self::Sso => "identity provider",
+            Self::SipDevice => "SIP digest",
+            Self::Session => "session",
+            Self::Internal => "internal",
+        }
+    }
+
     /// Whether a sign-in that passed with this credential ends a lock window and resets the count: only one that
     /// proved the account's password (with its code when it has a second factor). A key, an app password, an SSH key or
     /// an identity provider that works during a lock leaves it as it is (§3.6).
@@ -368,12 +384,15 @@ pub fn sealed_permission_allowed(permission: &str) -> bool {
     narrow_allows(&super::session::narrow_scope().unwrap_or_default(), permission)
 }
 
-/// Whether a narrow credential of `scope` holds the sealed permission `permission` ([`NARROW_ALLOWED`]).
+/// Whether a narrow credential of `scope` holds the sealed permission `permission` ([`NARROW_ALLOWED`]). Several scopes,
+/// separated by commas (an agent run that took messages under more than one credential), hold what each of them does.
 #[must_use]
 pub fn narrow_allows(scope: &str, permission: &str) -> bool {
-    NARROW_ALLOWED
-        .iter()
-        .any(|(allowed, allowed_scope, _)| *allowed == permission && *allowed_scope == scope)
+    scope.split(',').all(|scope| {
+        NARROW_ALLOWED
+            .iter()
+            .any(|(allowed, allowed_scope, _)| *allowed == permission && *allowed_scope == scope)
+    })
 }
 
 fn text(row: &EntityValue, name: &str) -> String {

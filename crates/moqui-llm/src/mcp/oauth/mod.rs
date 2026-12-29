@@ -35,6 +35,9 @@
 //!   for `oauth-access-minutes`, and a refresh token, stored hashed, that rotates on each use until the grant's hard
 //!   end (`oauth-refresh-days` after the code's exchange). A code used twice, or a refresh token used after its
 //!   successor was issued, revokes the grant and ends its access token.
+//! - **Keys of a client** (`keys.rs`, `proof.rs`), for a client that asks, or every one by `oauth-require-dpop` and
+//!   `oauth-require-client-key`: tokens bound to its key by DPoP (RFC 9449), which are then taken with a proof alone, and
+//!   token requests it signs (`private_key_jwt`, RFC 7523).
 //! - **The resource side** ([`grant_of_key`]): an `mcp` key signs in at `/mcp` only while its grant is live, and its
 //!   access level travels with the call (read only: no tool that may change data is listed or runs).
 //!
@@ -58,12 +61,17 @@ use moqui_core::rust_service;
 
 mod clients;
 mod consent;
+mod keys;
+mod proof;
 mod token;
 
 pub use clients::{check_cimd_url, check_redirect, cimd_client, client_of, register, Client};
 pub use consent::{
     challenge_of, check_authorize, issue_code, refusal_location, Authorize, AuthorizeParams, Refusal, AUTHORIZE_PATH,
 };
+pub use keys::ClientAuth;
+pub(crate) use proof::dpop;
+pub use proof::ALGORITHMS;
 pub use token::{exchange, revoke_grant, token, Tokens};
 
 pub const CLIENT: &str = "moqui.agent.AgentMcpOAuthClient";
@@ -106,6 +114,10 @@ pub struct Settings {
     pub registration: Registration,
     /// The hosts a redirect URI may name; empty for any https host and http to loopback.
     pub redirect_hosts: Vec<String>,
+    /// Only tokens bound to a client's key are given and taken (`oauth-require-dpop`).
+    pub require_dpop: bool,
+    /// Only clients that sign their token requests are taken (`oauth-require-client-key`).
+    pub require_client_key: bool,
 }
 
 impl Settings {
@@ -143,6 +155,8 @@ impl Settings {
                 .map(|host| host.trim().to_ascii_lowercase())
                 .filter(|host| !host.is_empty())
                 .collect(),
+            require_dpop: factory.conf_flag(CONF, "oauth-require-dpop", false),
+            require_client_key: factory.conf_flag(CONF, "oauth-require-client-key", false),
         }
     }
 }
@@ -192,34 +206,52 @@ pub fn resource_url(base: &str) -> String {
     format!("{base}/mcp")
 }
 
+/// The token endpoint's URL, which a proof made for it names.
+pub fn token_url(base: &str) -> String {
+    format!("{base}/oauth/mcp/token")
+}
+
 /// The URL of the endpoint's protected resource metadata, which a 401 names.
 pub fn resource_metadata_url(base: &str) -> String {
     format!("{base}/.well-known/oauth-protected-resource/mcp")
 }
 
 /// The protected resource metadata of `/mcp` (RFC 9728).
-pub fn protected_resource(base: &str) -> Json {
-    json!({
+pub fn protected_resource(base: &str, settings: &Settings) -> Json {
+    let mut metadata = json!({
         "resource": resource_url(base),
         "authorization_servers": [base],
         "scopes_supported": [SCOPE],
         "bearer_methods_supported": ["header"],
+        "dpop_signing_alg_values_supported": proof::ALGORITHMS,
         "resource_name": "Moqui",
-    })
+    });
+    if settings.require_dpop {
+        metadata["dpop_bound_access_tokens_required"] = json!(true);
+    }
+    metadata
 }
 
 /// The authorization server metadata (RFC 8414): no registration endpoint and no metadata documents when
 /// registration is off.
-pub fn authorization_server(base: &str, registration: Registration) -> Json {
+pub fn authorization_server(base: &str, settings: &Settings) -> Json {
+    let registration = settings.registration;
+    let methods: &[&str] = if settings.require_client_key {
+        &[keys::PRIVATE_KEY_JWT]
+    } else {
+        &["none", keys::PRIVATE_KEY_JWT]
+    };
     let mut metadata = json!({
         "issuer": base,
         "authorization_endpoint": format!("{base}{AUTHORIZE_PATH}"),
-        "token_endpoint": format!("{base}/oauth/mcp/token"),
+        "token_endpoint": token_url(base),
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
+        "token_endpoint_auth_methods_supported": methods,
+        "token_endpoint_auth_signing_alg_values_supported": proof::ALGORITHMS,
+        "dpop_signing_alg_values_supported": proof::ALGORITHMS,
         "scopes_supported": [SCOPE],
         "authorization_response_iss_parameter_supported": true,
     });
@@ -242,9 +274,9 @@ pub fn document(factory: &ExecutionContextFactory, path: &str, origin: &Origin) 
     let base = super::base_url(factory, origin);
     let body = match path.trim_end_matches('/') {
         "/.well-known/oauth-protected-resource" | "/.well-known/oauth-protected-resource/mcp" => {
-            protected_resource(&base)
+            protected_resource(&base, &Settings::of(factory))
         }
-        "/.well-known/oauth-authorization-server" => authorization_server(&base, Settings::of(factory).registration),
+        "/.well-known/oauth-authorization-server" => authorization_server(&base, &Settings::of(factory)),
         _ => return not_found(),
     };
     super::server::public_reply(body.to_string(), "application/json")
@@ -315,7 +347,7 @@ pub fn preflight() -> Reply {
             ("access-control-allow-methods".to_string(), "POST, OPTIONS".to_string()),
             (
                 "access-control-allow-headers".to_string(),
-                "Content-Type, Authorization, MCP-Protocol-Version".to_string(),
+                "Content-Type, Authorization, DPoP, MCP-Protocol-Version".to_string(),
             ),
             ("access-control-max-age".to_string(), "3600".to_string()),
         ],
@@ -355,6 +387,8 @@ pub struct Access {
     pub grant_id: String,
     /// `AgoaRead`: no tool that may change data is listed or runs.
     pub read_only: bool,
+    /// The thumbprint of the client's key its tokens are bound to (RFC 9449): the token is good with a proof alone.
+    pub bound_to: Option<String>,
 }
 
 /// The live grant whose current access token is the key of `hash` (an `mcp` key's): none when it is revoked, past its
@@ -390,8 +424,76 @@ pub fn grant_of_key(facade: &EntityFacade, hash: &str) -> Result<Option<Access>,
     }
     Ok(Some(Access {
         read_only: text_of(&grant, "accessLevelEnumId").as_deref() != Some(ASK),
+        bound_to: text_of(&grant, "dpopThumbprint"),
         grant_id,
     }))
+}
+
+/// The grant whose current access token is the key of `hash`, whether or not it is live.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn grant_with_key(facade: &EntityFacade, hash: &str) -> Result<Option<String>, Error> {
+    let grant = facade
+        .find(GRANT)?
+        .eq("loginKey", Value::string(hash))
+        .use_cache(false)
+        .disable_authz()
+        .one()?;
+    Ok(grant.and_then(|grant| text_of(&grant, "mcpOAuthGrantId")))
+}
+
+/// Whether the grant `grant_id` is `user_id`'s and live: not revoked, nor past its end.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn grant_stands(facade: &EntityFacade, grant_id: &str, user_id: &str) -> Result<bool, Error> {
+    let grant = facade
+        .find(GRANT)?
+        .eq("mcpOAuthGrantId", Value::string(grant_id))
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("revokedDate"))
+        .use_cache(false)
+        .disable_authz()
+        .one()?;
+    Ok(grant.is_some_and(|grant| millis(&grant, "refreshExpireDate").is_some_and(|end| now() <= end)))
+}
+
+/// The live grants of `user_id` ([`grant_stands`]), the newest first: the id, what the client is called and when it was let in.
+///
+/// # Errors
+///
+/// When the rows cannot be read.
+pub(crate) fn live_grants(facade: &EntityFacade, user_id: &str) -> Result<Vec<(String, String, Option<Value>)>, Error> {
+    let _authz = authz_off();
+    let grants = facade
+        .find(GRANT)?
+        .eq("userId", Value::string(user_id))
+        .condition(Condition::is_null("revokedDate"))
+        .condition(Condition::greater("refreshExpireDate", stamp(now())))
+        .order_by("approvedDate", true)
+        .use_cache(false)
+        .list()?;
+    let mut live = Vec::new();
+    for grant in grants.values() {
+        let client = facade
+            .find(CLIENT)?
+            .eq(
+                "mcpOAuthClientId",
+                Value::string(text_of(grant, "mcpOAuthClientId").unwrap_or_default()),
+            )
+            .one()?;
+        live.push((
+            text_of(grant, "mcpOAuthGrantId").unwrap_or_default(),
+            client
+                .map(|row| Client::of_row(&row).display_name())
+                .unwrap_or_default(),
+            grant.get("approvedDate").cloned(),
+        ));
+    }
+    Ok(live)
 }
 
 // ---- upkeep and administration ----

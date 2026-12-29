@@ -1118,7 +1118,7 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
         .write_bytes("git://report-sync/dash/broken.json", b"not json")
         .unwrap();
     let factory = context.factory().clone();
-    let pulled = report::git_sync::pull(&factory, &sync).unwrap();
+    let pulled = report::git_sync::pull(&factory, &sync, false).unwrap();
     assert_eq!(pulled["saved"], json!(["synced-dash"]), "{pulled}");
     assert_eq!(
         pulled["failed"][0]["file"], "git://report-sync/dash/broken.json",
@@ -1127,7 +1127,7 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
     let definition = report::definitions::read(context, "synced-dash").unwrap();
     assert_eq!(definition["title"], "Synced from git");
     assert_eq!(versions(file), 2, "the pulled save wrote nothing back");
-    let again = report::git_sync::pull(&factory, &sync).unwrap();
+    let again = report::git_sync::pull(&factory, &sync, false).unwrap();
     assert_eq!(
         (again["saved"].clone(), again["unchanged"].clone()),
         (json!([]), json!(1)),
@@ -1171,7 +1171,7 @@ fn verify_git_sync(context: &moqui_core::context::ExecutionContext, entity: &Ent
         }
         untracked.create(entity).unwrap();
     }
-    let gone = report::git_sync::pull(&factory, &sync).unwrap();
+    let gone = report::git_sync::pull(&factory, &sync, false).unwrap();
     assert_eq!(gone["deleted"], json!(["synced-dash"]), "{gone}");
     assert_eq!(gone["missing"], json!(["untracked-dash"]), "{gone}");
     assert!(

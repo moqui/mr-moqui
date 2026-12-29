@@ -32,7 +32,7 @@
 //    holds: name_display, and mqOpt_{form}_{field}_{sub}_{widget} for the options of a widget;
 //  - a link that the user may not use is still written (the server refuses the request), and no icon comes from the theme;
 //  - include-screen is written inline. A form-list writes the find dialog, saved finds, the exports, a multi form, the column picker,
-//    row-selection, the first/second/last rows, aggregated sub-rows, the board and calendar views (a card slot over the row's scope),
+//    row-selection, the first/second/last rows, aggregated sub-rows, the board, calendar and lanes views (a card or lane slot over the row's scope),
 //    the tree view (a tree slot over the row's scope) and the peek pane; their data comes with the form request.
 (function (T, S) {
     "use strict";
@@ -74,8 +74,9 @@
         return `{${parts.join(",")}}`;
     };
 
-    // The runtime. Its source is run once for each script engine, and every unit reads it as $s.
-    const runtimeFunction = function (renderModes, statusChipFn) {
+    // The runtime. Its source is run once for each script engine, and every unit reads it as $s. $F is the form defaults in
+    // force (S.formDefaults), given as source.
+    const runtimeFunction = function (renderModes, statusChipFn, $F) {
         "use strict";
 
         const ENT = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
@@ -131,9 +132,10 @@
         // ---- expressions ----
 
         // An expression the template will evaluate. The host parses it and reports what a browser cannot do. The text is
-        // written in parentheses so it is one operand wherever it lands.
+        // written in parentheses so it is one operand wherever it lands. The render mode is known here, so a part for the
+        // terminal or for print, which a screen includes from a shared file, does not keep the screen from being static.
         const X = (expr, n, attrName) => {
-            const text = String(expr).trim();
+            const text = String(expr).trim().replace(/\bsri\.getRenderMode\(\)/g, "'qvt'");
             sri.staticCheck(JSON.stringify([{ expr: text, element: n ? n.name : "", attr: attrName || "" }]));
             return "(" + text + ")";
         };
@@ -169,10 +171,11 @@
         // An expression of a text whose element has text-map: Java expands the text with the map's entries over the context, so a name or a path
         // that starts at a key of the map reads the map. Any other expression reads the scope. The map expression is evaluated on each read.
         const PATH = /^([A-Za-z_$][A-Za-z0-9_$]*)((?:\.[A-Za-z_$][A-Za-z0-9_$]*)*)$/;
-        const textMapped = (key, n, attrName) => {
+        const textMapped = (key, n, attrName, shown) => {
             const map = attrName === "text" && n && n.attrs ? n.attrs["text-map"] : "";
             const found = map ? PATH.exec(key) : null;
-            if (!found) return X(key, n, attrName);
+            // the words a localized text shows in an expression are localized each on their own, as the server does
+            if (!found) return X(shown ? sri.staticShownWords(key, shown) : key, n, attrName);
             const mapExpr = X(map, n, "text-map");
             const rest = found[2] ? found[2].split(".").slice(1).map((part) => "?." + part).join("") : "";
             return "($mq.inMap(" + mapExpr + "," + sq(found[1]) + ")?$mq.inMap(" + mapExpr + "," + sq(found[1]) + ",true)" + rest + ":" + X(key, n, attrName) + ")";
@@ -200,7 +203,7 @@
                 const key = part.expr.trim();
                 if (seen[key]) return;
                 seen[key] = true;
-                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName));
+                entries.push(sq(key) + ":()=>" + textMapped(key, n, attrName, localize ? pattern : null));
             });
             return "ec.resource." + (localize ? "expand" : "expandNoL10n") + "(" + sq(text) + ",{" + entries.join(",") + "})";
         };
@@ -420,7 +423,7 @@
             const rules = [];
             if (at(n, "rules")) rules.push(at(n, "rules"));
             const sub = n.parent;
-            const js = at(sub, "validate-service") || at(sub, "validate-entity") ? sri.getFieldValidationJsRules(hostLit(sub)) : [];
+            const js = at(sub, "validate-service") || at(sub, "validate-entity") ? sri.getFieldValidationJsRules(hostLit(sub), n.name === "text-line" && at(n, "input-type") === "number") : [];
             (js || []).forEach((rule) => { if (rule.expr !== "!!value") rules.push("value => (" + rule.expr + ") || " + sq(rule.message)); });
             return rules.length ? "[" + rules.join(",") + "]" : null;
         };
@@ -433,7 +436,7 @@
             const subIndex = field.children.indexOf(sub);
             return "mqOpt_" + at(field.parent, "name") + "_" + at(field, "name") + "_" + subIndex + "_" + sub.children.indexOf(n);
         };
-        const hasLookup = (n) => kids(n, "entity-options").length > 0 || kids(n, "list-options").length > 0 || (first(n, "dynamic-options") && at(first(n, "dynamic-options"), "server-search") !== "true");
+        const hasLookup = (n) => kids(n, "entity-options").length > 0 || kids(n, "list-options").length > 0 || (first(n, "dynamic-options") && !$F.serverSearch(at(first(n, "dynamic-options"), "server-search")));
         const optionsExpr = (n) => {
             const fixed = kids(n, "option").map((o) => {
                 const key = at(o, "key");
@@ -465,6 +468,7 @@
             return "$mq.cur(" + baseValue(field, "") + ",true," + none + ").filter((value) => (" + optionsExpr(widget) + ").some((item) => item.value === value))";
         };
 
+        // The text the server makes of a value (statics.rs widget_text) where the page cannot: it gets a decimal as text, and a date.
         const plainValue = (widget, field, fallback) => {
             const key = sri.staticDisableKey(hostLit(widget)).replace("mqDisable_", "mqPlain_");
             return "$mq.dflt(" + scopeRef(key) + ",$mq.str(" + baseValue(field, fallback) + "))";
@@ -491,6 +495,8 @@
                 if (multiple) out.push([name + "_op", "'in'"]);
                 if (at(widget, "show-not") === "true") out.push([name + "_not", "(" + scopeRef(name + "_not") + "||'N')"]);
             } else if (kind === "hidden") {
+                out.push([name, plainValue(widget, field, at(widget, "default-value"))]);
+            } else if ((kind === "text-line" || kind === "lookup") && !at(widget, "ac-transition")) {
                 out.push([name, plainValue(widget, field, at(widget, "default-value"))]);
             } else if (kind === "text-line" || kind === "text-area" || kind === "lookup") {
                 out.push([name, "$mq.str(" + base + ")"]);
@@ -581,7 +587,9 @@
             if (at(n, "ac-transition")) {
                 const info = remote(n, at(n, "ac-transition"));
                 Object.assign(out, {
-                    name, form: owner(), "allow-empty": true, "server-search": true, "server-min-length": at(n, "ac-min-length") || null,
+                    name, form: owner(), "allow-empty": true, "server-search": true,
+                    // ac-min-length unset is 1, as the XSD, html and tui have it; the browser's own default is the dynamic-options rule
+                    ":server-min-length": /^\s*\d+\s*$/.test(at(n, "ac-min-length")) ? at(n, "ac-min-length").trim() : "1",
                     "server-delay": at(n, "ac-delay") || null, combo: at(n, "ac-use-actual") === "true" ? true : null, "options-url": info.url,
                     "options-method": info.method, ":options-parameters": info.params, ":depends-on": info.dependsOn, "depends-optional": at(n, "depends-optional") === "true" ? true : null
                 });
@@ -599,7 +607,7 @@
                 type: at(n, "input-type") || (check.email ? "email" : check.url ? "url" : "text"), name, size: at(n, "size") || null,
                 style: at(n, "size") ? null : "width:100%;", maxlength: at(n, "maxlength") || null,
                 class: cls(check.v.classes || null, align === "center" ? "text-center" : align === "right" ? "text-right" : null),
-                ...requiredAttrs(n, check), ":rules": ruleList(n, check), form: owner()
+                ...requiredAttrs(n, check), ":rules": ruleList(n, check), form: owner(), inputmode: at(n, "input-mode") || null
             });
             labelAttr(n, out);
             if (at(n, "prefix")) textAttr(out, "prefix", at(n, "prefix"), n, true);
@@ -610,15 +618,18 @@
             }
             if (at(n, "disabled")) out[":disable"] = X(at(n, "disabled"), n, "disabled");
             tipOf(n, out);
-            if (at(n, "default-transition")) {
-                const info = remote(n, at(n, "default-transition"));
-                Object.assign(out, {
-                    "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
-                    ":depends-on": info.dependsOn, ":default-parameters": info.params
-                });
-            }
-            Object.assign(out, bindAttrs(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            Object.assign(out, defaultAttrs(n), bindAttrs(n, field, plainValue(n, field, at(n, "default-value"))));
             w("<m-text-line" + A(out) + "></m-text-line>");
+        };
+
+        // The default-transition of a text line or a text area.
+        const defaultAttrs = (n) => {
+            if (!at(n, "default-transition")) return {};
+            const info = remote(n, at(n, "default-transition"));
+            return {
+                "default-url": info.url, "default-load-init": true, "depends-optional": at(n, "depends-optional") === "true" ? true : null,
+                ":depends-on": info.dependsOn, ":default-parameters": info.params
+            };
         };
 
         // A scan field (scan-input), as ScreenQvt.js writes it: the scanResolve transition with the form and field names and the
@@ -668,7 +679,8 @@
                 } else note("record-transition", n, at(n, "record-transition"));
             }
             tipOf(n, out);
-            Object.assign(out, bindOnly(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
+            const bound = at(n, "default-transition") ? bindAttrs : bindOnly;
+            Object.assign(out, defaultAttrs(n), bound(n, field, "$mq.str(" + baseValue(field, at(n, "default-value")) + ")"));
             w("<m-text-area" + A(out) + "></m-text-area>");
         };
 
@@ -842,7 +854,7 @@
             const field = fieldOf(n);
             const name = nameOf(n);
             const [multiple, multipleExpr] = flagOf(n, "allow-multiple", false);
-            const [allowEmpty, allowEmptyExpr] = flagOf(n, "allow-empty", false);
+            const [allowEmpty, allowEmptyExpr] = flagOf(n, "allow-empty", $F.allowEmpty("", !!n.parent && n.parent.name === "header-field"));
             const dyn = first(n, "dynamic-options");
             const check = validate(n.parent);
             const [style, boundStyle] = styleOf(n);
@@ -850,7 +862,8 @@
                 name, form: owner(), size: at(n, "size") || null, class: cls(dyn ? "dynamic-options" : null, style, check.v.classes || null), ":class": boundStyle,
                 multiple: multiple || null, ":multiple": multiple === null ? multipleExpr : null,
                 "allow-empty": allowEmpty || null, ":allow-empty": allowEmpty === null ? allowEmptyExpr : null, combo: at(n, "combo-box") === "true" ? true : null,
-                "required-manual-select": at(n, "required-manual-select") === "true" ? true : null, "submit-on-select": at(n, "submit-on-select") === "true" ? true : null
+                "required-manual-select": at(n, "required-manual-select") === "true" ? true : null, "submit-on-select": at(n, "submit-on-select") === "true" ? true : null,
+                ...requiredAttrs(n, check)
             }, idAttrs(n));
             labelAttr(n, out);
             tipOf(n, out);
@@ -866,10 +879,13 @@
             }
             if (dyn) {
                 const info = remote(dyn, at(dyn, "transition"));
+                const serverSearch = $F.serverSearch(at(dyn, "server-search"));
                 Object.assign(out, {
                     "options-url": info.url, "options-method": info.method, "value-field": at(dyn, "value-field") || "value", "label-field": at(dyn, "label-field") || "label",
                     "depends-optional": at(dyn, "depends-optional") === "true" ? true : null, ":depends-on": info.dependsOn, ":options-parameters": info.params,
-                    "server-search": at(dyn, "server-search") === "true" ? true : null, ":server-delay": at(dyn, "delay") || null, ":server-min-length": at(dyn, "min-length") || null,
+                    "server-search": serverSearch || null, ":server-delay": at(dyn, "delay") || null,
+                    // with the new answers the resolved length, always (min-length unset is 0, as the browser's own default); with the old, as written
+                    ":server-min-length": $F.v2 && serverSearch ? String($F.minLength(at(dyn, "min-length"))) : at(dyn, "min-length") || null,
                     "options-load-init": dyn.children.length > 1 || undefined
                 });
                 if (!out["options-load-init"]) delete out["options-load-init"];
@@ -919,7 +935,7 @@
         const displayWidget = (n) => {
             const field = fieldOf(n);
             const name = nameOf(n);
-            const align = at(field, "align");
+            const align = columnAlign(field);
             const labelWrapper = field.parent && field.parent.name === "form-single";
             const dyn = !!at(n, "dynamic-transition");
             const [style, boundStyle] = styleOf(n);
@@ -949,7 +965,7 @@
                 w("<m-display" + A(out) + '><span v-text="' + e(text) + '"></span></m-display>');
             }
             if ((!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !dyn && !st.inCard) {
-                w("<input" + A({ type: "hidden", name, ":value": "$mq.str(" + baseValue(field, "") + ")", form: owner() }) + ">");
+                w("<input" + A({ type: "hidden", name, ":value": plainValue(n, field, ""), form: owner() }) + ">");
             }
         };
 
@@ -979,7 +995,7 @@
                 w("<m-display" + A(out) + "></m-display>");
             } else w("<m-display" + A(out) + '><span v-text="' + e(text) + '"></span></m-display>');
             if ((!at(n, "also-hidden") || at(n, "also-hidden") === "true") && !st.inCard) {
-                w("<input" + A({ type: "hidden", name, ":value": "$mq.str(" + baseValue(field, "") + ")", form: owner() }) + ">");
+                w("<input" + A({ type: "hidden", name, ":value": plainValue(n, field, ""), form: owner() }) + ">");
             }
         };
 
@@ -1088,7 +1104,10 @@
                 const attrs = Object.assign({ ":href": href, ":disable": disable, ":aria-label": accessibleLabel, target: at(n, "target-window") || null, "load-id": at(n, "dynamic-load-id") || null, class: textLink ? cls("m-link-text", style) : null }, confirmAttr);
                 if (!toScreen) {
                     // a transition (a download) is the browser's to follow, as in ScreenQvt
-                    if (found && found.isTransition) attrs["data-browser-navigation"] = true;
+                    if (found && found.isTransition) {
+                        attrs["data-browser-navigation"] = true;
+                        if (at(n, "recent-auth") === "true") attrs["data-recent-auth"] = true;
+                    }
                     attrs[":href"] = "(" + disable + ")?undefined:(" + href + ")";
                     attrs[":aria-disabled"] = disable;
                     attrs[":tabindex"] = "(" + disable + ")?-1:undefined";
@@ -1107,7 +1126,8 @@
                     "<input" + A({ type: "image", ":disabled": disable, ":src": exp(at(img, "url"), img, "url", false), ":alt": exp(at(img, "alt") || "image", img, "alt", true) }) + ">" :
                     "<q-btn" + A(Object.assign({ dense: true, "no-caps": true, type: "submit", ":disable": disable, ":aria-label": accessibleLabel, flat: hiddenLink ? true : null, unelevated: hiddenLink ? null : true },
                         hiddenLink ? btnTextOf(n, "m-link", "m-link-left", style) : btnKindOf(n, "m-link", style), confirmAttr, keyAttrs(keyOf(n)))) + ">" + tooltip + body + keyHint(keyOf(n)) + "</q-btn>";
-                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null };
+                const attrs = { ":disable": disable, action: found && !dynamic ? found.path : at(n, "url"), ":fields-initial": fieldsInitial, "v-slot:default": "formProps", "read-only": isForm && found && found.readOnly ? true : null, target: at(n, "target-window") || null,
+                    "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null };
                 if (dynamic) {
                     delete attrs.action;
                     attrs[":action"] = dynamicPath(n, "url");
@@ -1115,6 +1135,7 @@
                 if (isForm && found && found.method === "get") attrs.method = "GET";
                 // the background-* attributes of a form-single, as the m-form's submit-* properties (ScreenQvt.js linkBackground)
                 if (isForm) {
+                    if (at(n, "background-submit") === "true") attrs["submit-stay"] = true;
                     if (at(n, "background-message")) textAttr(attrs, "submit-message", at(n, "background-message"), n, true);
                     plainAttr(attrs, "submit-reload-id", at(n, "background-reload-id"), n);
                     plainAttr(attrs, "submit-hide-id", at(n, "background-hide-id"), n);
@@ -1227,6 +1248,7 @@
             textAttr(out, "button-text", at(n, "button-text"), n, true);
             if (at(n, "title")) textAttr(out, "title", at(n, "title"), n, true);
             else if (at(n, "button-text")) textAttr(out, "title", at(n, "button-text"), n, true);
+            if (at(n, "tooltip")) textAttr(out, "tooltip", at(n, "tooltip"), n, true);
             w(withCondition(n, "<m-dynamic-dialog" + A(out) + "></m-dynamic-dialog>"));
         };
 
@@ -1322,9 +1344,12 @@
             const initial = layeredInitial([targetOf(n, withInline(found, [])), passThroughOf(n), hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(at(n, "name"))]])]);
             const attrs = {
                 name: at(n, "name"), id: at(n, "name"), action: found.path, ":disable": disableOf(n, found), method: isForm && found.method === "get" ? "GET" : null, "read-only": isForm && found.readOnly ? true : null,
-                "focus-field": at(n, "focus-field") || null, "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                [isDynamic(at(n, "focus-field")) ? ":focus-field" : "focus-field"]: at(n, "focus-field") ? isDynamic(at(n, "focus-field")) ? exp(at(n, "focus-field"), n, "focus-field", false) : at(n, "focus-field") : null,
+                "exclude-empty-fields": at(n, "exclude-empty-fields") === "true" ? true : null,
+                "submit-stay": isForm && at(n, "background-submit") === "true" ? true : null,
                 "submit-message": isForm && at(n, "background-message") ? at(n, "background-message") : null,
                 "submit-reload-id": isForm ? at(n, "background-reload-id") || null : null, "submit-hide-id": isForm ? at(n, "background-hide-id") || null : null,
+                "recent-auth": isForm && at(n, "recent-auth") === "true" ? true : null,
                 ":fields-initial": initial, "v-slot:default": "formProps"
             };
             if (at(n, "body-parameters")) attrs[":body-parameter-names"] = js_(at(n, "body-parameters").split(",").map((item) => item.trim()).filter((item) => item));
@@ -1346,12 +1371,13 @@
             const operator = at(when, "operator");
             return value + "," + target + (operator && operator !== "equals" ? "," + sq(operator) : "");
         };
-        // The required prop of a widget: by its validation, else bound to its require-when while its visible-when holds.
+        // The required prop of a widget: by its validation or its required attribute, else bound to its require-when; each while its
+        // visible-when, if any, holds (a hidden field is not required).
         const requiredAttrs = (n, check) => {
-            if (check.required) return { required: true };
+            const shown = n.parent ? first(n.parent, "visible-when") : null;
+            if (check.required) return shown ? { ":required": "$mq.holds(" + whenArgs(shown) + ")" } : { required: true };
             const requireWhen = n.parent ? first(n.parent, "require-when") : null;
             if (!requireWhen) return {};
-            const shown = first(n.parent, "visible-when");
             return { ":required": "$mq.holds(" + whenArgs(requireWhen) + ")" + (shown ? "&&$mq.holds(" + whenArgs(shown) + ")" : "") };
         };
         // A field sub whose widgets only show a value, as TemplateSupport's showsOnly: this code builds the template when it is first
@@ -1370,12 +1396,18 @@
             if (containerStyle && isDynamic(containerStyle)) { delete attrs.class; attrs[":class"] = "'q-ma-sm " + (shows ? "m-field-ro " : "") + "'+" + exp(containerStyle, null, "container-style", false); }
             w("<div" + A(attrs) + ">");
         };
-        const rowOpen = (kind, style) => w("<div" + A({ class: cls(kind, style || null) }) + ">");
+        const rowOpen = (kind, style, n) => {
+            const out = {};
+            if (n) plainAttr(out, "id", at(n, "id"), n);
+            w("<div" + A(Object.assign(out, { class: cls(kind, style || null) })) + ">");
+        };
         const colOpen = (n, plain) => {
+            const id = {};
+            plainAttr(id, "id", at(n, "id"), n);
             // a size that is an expression (lg="${wide}") is bound: $mq.cols makes the classes in the browser
             if (["lg", "md", "sm", "xs"].some((key) => isDynamic(at(n, key)))) {
                 const size = (key) => (!at(n, key) ? "''" : isDynamic(at(n, key)) ? exp(at(n, key), n, key, false) : sq(at(n, key)));
-                w("<div" + A({ class: at(n, "style") || null, ":class": "$mq.cols(" + ["lg", "md", "sm", "xs"].map(size).join(",") + "," + !!plain + ")" }) + ">");
+                w("<div" + A({ ...id, class: at(n, "style") || null, ":class": "$mq.cols(" + ["lg", "md", "sm", "xs"].map(size).join(",") + "," + !!plain + ")" }) + ">");
                 return;
             }
             const hasLg = !!at(n, "lg");
@@ -1386,7 +1418,7 @@
                 hasSm ? "col-sm-" + at(n, "sm") : (hasLg || hasMd) && !plain ? "col-sm-12" : null,
                 at(n, "xs") ? "col-xs-" + at(n, "xs") : (hasLg || hasMd || hasSm) && !plain ? "col-xs-12" : null, at(n, "style") || null
             ];
-            w("<div" + A({ class: cls(...classes) }) + ">");
+            w("<div" + A({ ...id, class: cls(...classes) }) + ">");
         };
         const fieldGroup = (n) => {
             const title = at(n, "title");
@@ -1440,7 +1472,7 @@
         const formListOpen = (n, cols, cfg) => {
             push();
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             const found = sri.staticUrl(at(n, "transition"), "transition");
             st.formName = name;
             st.fieldForm = name;
@@ -1470,7 +1502,7 @@
                 if (cfg.subFields && cfg.subFields.length) attrs[":sub-fields"] = js_(cfg.subFields);
                 attrs["form-location"] = name;
                 const headerFields = kids(n, "field").filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
-                if (headerFields.length && at(n, "header-dialog") !== "true") attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
+                if (headerFields.length && !$F.headerDialog(at(n, "header-dialog"))) attrs[":header-initial"] = "(_ctx, hs) => (" + layeredInitial([hidden, initialOf(headerFields, "header-field", [["orderByField", "hs.orderByField"]])]) + ")";
             }
             // the priorities the fields declare for the columns chosen by width (moqui.listColumns): by field for a list whose columns the
             // component lays out (the user's or the template's), else for each column, the smallest of its fields'
@@ -1505,7 +1537,7 @@
                 attrs["form-location"] = name;
                 attrs["find-action"] = sri.staticUrl("formSaveFind", "transition").path;
             }
-            // the board and calendar views over the rows the list fetches
+            // the views over the rows the list fetches
             const views = viewsOf(n, cols);
             if (views) Object.assign(attrs, views.attrs);
             w("<m-static-form-list" + A(attrs) + ">");
@@ -1514,7 +1546,7 @@
 
         const rowFormOpen = (n, cfg, fields, opened) => {
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             if (skipForm) { st.inForm = false; st.owner = ""; return false; }
             st.inForm = true;
             st.owner = "";
@@ -1522,14 +1554,21 @@
             if (st.multi) return false;
             const initial = layeredInitial([hiddenEntries(n), initialOf(fields, "r", [["moquiFormName", sq(name)], ["pageIndex", "$mq.str(" + scopeRef("pageIndex") + "||0)"]])]);
             w("<m-form" + A({ ":name": sq(name + "_") + "+rowIndex", ":id": sq(name + "_") + "+rowIndex", action: opened.found.path, ":disable": disableOf(n, opened.found), ":fields-initial": initial,
-                ":focus-field": cfg.focus ? "rowFocusField" : null, "v-slot:default": "formProps" }) + ">");
+                ":focus-field": cfg.focus ? "rowFocusField" : null, "recent-auth": at(n, "recent-auth") === "true" ? true : null,
+                "v-slot:default": "formProps" }) + ">");
             return true;
         };
 
+        // a form-list field's column alignment, its head and its cells (ScreenSupport's columnAlign)
+        const columnAlign = (field) => $F.align(at(field, "align"), !!field.parent && field.parent.name === "form-list" && $F.numberField(field));
+        // a field with anything in its header-field, as the server-merged renderer's headerForm counts one
+        const hasHeaderForm = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.length > 0; };
+        // a field with find widgets in its header-field
+        const hasHeaderWidgets = (f) => { const sub = first(f, "header-field"); return !!sub && sub.children.filter((x) => x.name !== "set").length > 0; };
         const cellStyle = (style, align) => cls("form-group", style || null, align === "right" ? "text-right" : align === "center" ? "text-center" : null);
         // a list cell's attributes: its classes, and data-ai-opt-out="field" for an ai-opt-out field (ScreenQvt.js rowCellOpen)
         // and data-row-open for the list's row-open-field, whose link Enter on the row follows (moqui.listKeys)
-        const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), at(field, "align")) },
+        const cellAttrs = (sub, field) => Object.assign({ class: cellStyle(at(sub, "container-style"), columnAlign(field)) },
             at(field, "ai-opt-out") === "true" ? { "data-ai-opt-out": "field", "data-ai-field": at(field, "name") || "field" } : {},
             field.parent && field.parent.name === "form-list" && at(field.parent, "row-open-field") && at(field.parent, "row-open-field") === at(field, "name") ? { "data-row-open": true } : {});
 
@@ -1801,7 +1840,7 @@
             // one the user fills in to find, as ScreenSupport's headerFindField
             const findField = !!finds && !kids(headerField, "submit").length && headerField.children.some((x) => !NOT_FIND_WIDGETS.has(x.name));
             return {
-                name: at(field, "name"), align: at(field, "align"), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
+                name: at(field, "name"), align: columnAlign(field), headerStyle: headerField ? at(headerField, "container-style") : "", orderBy,
                 submit: !!(header && kids(header, "submit").length), findField, title: titleExpr(header), field,
                 aiOff: at(field, "ai-opt-out") === "true",
                 find: finds ? () => { fieldBoxHeader(headerField); } : null
@@ -1840,7 +1879,7 @@
                 w("</m-container-dialog>");
             }
             // the exports in one menu: csv, xlsx, the text dialog (its button is the item), and print
-            const exportItem = (href, text, target) => '<q-item clickable v-close-popup tag="a"' + (target ? "" : " download") + A({ ":href": href, ":disable": disable, target: target || null }) + '><q-item-section><span v-text="' + e(loc(text)) + '"></span></q-item-section></q-item>';
+            const exportItem = (href, text, target) => '<q-item clickable v-close-popup tag="a"' + (target ? "" : " download") + A({ ":href": href, ":disable": disable, target: target || null, "data-recent-auth": flags.asks && !target ? true : null }) + '><q-item-section><span v-text="' + e(loc(text)) + '"></span></q-item-section></q-item>';
             if (flags.csv || flags.xlsx || flags.text || flags.pdf) {
                 w('<q-btn-dropdown dense flat no-caps icon="download"' + A({ ":label": loc("Export") }) + "><q-list dense>");
                 if (flags.csv) w(exportItem("nv.exportUrl('csv')", "CSV"));
@@ -1887,7 +1926,11 @@
             const orderOptions = [];
             columnOf(n, headerFields).filter((f) => f.orderBy).forEach((f) => {
                 const ci = f.orderBy === "case-insensitive" ? "^" : "";
-                orderOptions.push("{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}");
+                const pair = ["{value:" + sq(ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Asc)") + "}", "{value:" + sq("-" + ci + f.name) + ",label:" + f.title + "+' '+" + loc("(Desc)") + "}"];
+                // a field its hide condition hides is not offered to order by either
+                const hide = at(f.field, "hide");
+                if (hide) orderOptions.push("...(" + X(hide, f.field, "hide") + "?[]:[" + pair.join(",") + "])");
+                else orderOptions.push(...pair);
             });
             push();
             st.owner = name + "_header";
@@ -1898,9 +1941,13 @@
             const fields = columnOf(n, headerFields);
             fields.forEach((f) => {
                 if (!f.find || f.submit) return;
+                // nor to find by
+                const hide = at(f.field, "hide");
+                if (hide) w('<template v-if="!' + e(X(hide, f.field, "hide")) + '">');
                 w('<div class="q-ma-sm">');
                 f.find();
                 w("</div>");
+                if (hide) w("</template>");
             });
             w('</div><div class="m-find-sort"><m-drop-down' + A({ name: "orderByField", id: name + "_header_orderByField", ":label": loc("Order By"), multiple: true, "allow-empty": true, ":options": "[" + orderOptions.join(",") + "]", "v-model": "formProps.fields.orderByField" }) + '></m-drop-down></div><div class="m-dialog-actions">');
             w('<q-btn dense flat no-caps class="m-find-clear" type="button" name="clearParameters" @click.prevent="formProps.clearForm"' + A({ ":label": loc("Clear Parameters") }) + "></q-btn>");
@@ -1927,7 +1974,7 @@
         // the row's scope, whose formProps is the row form the component makes.
         const columnSlots = (n, cols, headerFields, flags, cfg) => {
             const name = at(n, "name");
-            const skipForm = at(n, "skip-form") === "true";
+            const skipForm = $F.skipForm(at(n, "skip-form"), !!at(n, "transition"));
             const headerForm = headerFields.length && !flags.headerDialog;
             if (at(n, "skip-header") !== "true") {
                 cols.flat().forEach((f) => {
@@ -1983,7 +2030,7 @@
         // The actions of the selected rows, in the menu of the head: each action's form-single, in a dialog when it has one, posting the
         // selected ids through the checkbox set (Java's formListSelectedRowCard).
         const selectionSlot = (selection) => {
-            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section horizontal class="q-pa-sm">');
+            w('<template v-slot:selection="mqSelSet"><q-card flat><q-card-section class="row q-pa-sm">');
             kids(selection.node, "action").forEach((action) => {
                 const dialog = first(action, "dialog");
                 const form = first(action, "form-single");
@@ -2040,16 +2087,17 @@
 
         // ---- form-list views ----
 
-        // The views of a form-list, as ScreenQvt.js writes them, for m-static-form-list: the board's, calendar's and tree's settings (the
+        // The views of a form-list, as ScreenQvt.js writes them, for m-static-form-list: the board's, calendar's, tree's and lanes' settings (the
         // transitions as paths of this screen, the key fields, color-map), the peek pane's, and a card slot over the row's scope with the
         // title, badge and card fields written as the row slot writes their cells. The rows are the ones the list fetches; the columns of a
-        // status board and the colors of a status calendar are asked of the root screen's listViewColumns transition by the browser. null
-        // without a view element or a peek-url.
+        // status board and the colors of a status calendar are asked of the root screen's listViewColumns transition by the browser; a lane
+        // takes its title from lane-labels or its rows. null without a view element or a peek-url.
         const viewsOf = (n, cols) => {
             const board = first(n, "view-board");
             const calendar = first(n, "view-calendar");
             const tree = first(n, "view-tree");
-            if (!board && !calendar && !tree && !at(n, "peek-url")) return null;
+            const lanes = first(n, "view-lanes");
+            if (!board && !calendar && !tree && !lanes && !at(n, "peek-url")) return null;
             const of = (el, name) => (el ? at(el, name) : "");
             const names = (text) => String(text || "").split(",").map((name) => name.trim()).filter((name) => name);
             const literal = (el, name) => {
@@ -2094,25 +2142,28 @@
             };
             const withTitles = (literal) => literal.replace(/'@@(\d+)@@'/g, (whole, index) => exprs[Number(index)]);
             // a view's transition: with move-condition an expression the template evaluates over the scope, the path when it holds, else null
-            const movePath = (el) => {
-                const found = path(of(el, "transition"));
+            const movePath = (el, name = "transition") => {
+                const found = path(of(el, name));
                 if (!found || !of(el, "move-condition")) return found;
                 exprs.push("(" + held(of(el, "move-condition"), el, "move-condition") + " ? " + sq(found) + " : null)");
+                return "@@" + (exprs.length - 1) + "@@";
+            };
+            // an attribute that is one ${} expression, which the template evaluates over the scope (null when it fails); null for another text
+            const wholeExpression = (el, name) => {
+                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(of(el, name));
+                if (!whole) return null;
+                exprs.push("(() => { try { return " + X(whole[1], el, name) + "; } catch { return null; } })()");
                 return "@@" + (exprs.length - 1) + "@@";
             };
             // a board's column-labels: value:title pairs with each title localized, or one ${} expression (of what the client's
             // moqui.listViews.labels reads) the template evaluates over the scope, no titles when it fails; pairs with a ${} in them
             // are not expanded (noted, as column-order's are); null when not given
-            const columnLabels = (el) => {
-                const text = of(el, "column-labels");
-                if (!text) return null;
-                const whole = /^\s*\$\{([\s\S]*)\}\s*$/.exec(text);
-                if (whole) {
-                    exprs.push("(() => { try { return " + X(whole[1], el, "column-labels") + "; } catch { return null; } })()");
-                    return "@@" + (exprs.length - 1) + "@@";
-                }
+            const columnLabels = (el, name = "column-labels") => {
+                if (!of(el, name)) return null;
+                const whole = wholeExpression(el, name);
+                if (whole) return whole;
                 const out = {};
-                names(literal(el, "column-labels")).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
+                names(literal(el, name)).filter((pair) => pair.indexOf(":") > 0).forEach((pair) => {
                     const title = pair.slice(pair.indexOf(":") + 1).trim();
                     if (!title) return;
                     exprs.push("ec.l10n.localize(" + sq(title) + ")");
@@ -2138,10 +2189,19 @@
                 createTransition: path(of(calendar, "create-transition")), createParameters: {}, createScreen: path(of(calendar, "create-screen")),
                 colors: Object.keys(colors).length ? colors : null
             } : null;
-            if (((board && of(board, "transition")) || (calendar && (of(calendar, "transition") || of(calendar, "create-transition"))) || (tree && of(tree, "transition"))) &&
-                    first(n, "hidden-parameters")) {
-                note("view-hidden-parameters", n, "the hidden-parameters of form-list " + at(n, "name") + " are not posted by its board, calendar or tree in a server-static screen");
+            if (((board && of(board, "transition")) || (calendar && (of(calendar, "transition") || of(calendar, "create-transition")))) && first(n, "hidden-parameters")) {
+                note("view-hidden-parameters", n, "the hidden-parameters of form-list " + at(n, "name") + " are not posted by its board or calendar in a server-static screen");
             }
+            // what a change of the lanes or the tree posts too, over the scope: the parameters of its transition (or of its screen) that have
+            // a value, and the list's hidden-parameters
+            const hidden = lanes || tree ? hiddenEntries(n) : null;
+            const posts = (el, name) => {
+                const found = of(el, name) ? sri.staticUrl(of(el, name), "transition") : null;
+                const given = found ? targetOf(el, withInline(found, found.parameters)) : null;
+                if (!given && !hidden) return {};
+                exprs.push(layeredInitial([given ? "$mq.given(" + given + ")" : null, hidden]));
+                return "@@" + (exprs.length - 1) + "@@";
+            };
             // range-find: the rows of the dates shown, from the screen's form request with the range added (no paging)
             if (calendarCfg && of(calendar, "range-find") === "true" && formRequest) {
                 Object.assign(calendarCfg, { rangeFind: true, rangeUrl: formRequest, listName: at(n, "list") || null });
@@ -2160,18 +2220,35 @@
             const treeCfg = tree ? {
                 parentField: at(tree, "parent-field"), keyFields: keyFields(tree), childCountField: of(tree, "child-count-field") || null,
                 rollups: rollupNames.map((name) => ({ name, label: titleOf(name) })),
-                columns: treeLists.map((fields) => ({ fields: fields.map((field) => at(field, "name")), label: titleOf(at(fields[0], "name")), align: at(fields[0], "align") })),
+                columns: treeLists.map((fields) => ({ fields: fields.map((field) => at(field, "name")), label: titleOf(at(fields[0], "name")), align: columnAlign(fields[0]) })),
                 childrenUrl: path(of(tree, "children-transition")) || formRequest, childrenParameters: {}, ancestorUrl: path(of(tree, "ancestor-transition")),
-                listName: at(n, "list") || null, transition: movePath(tree), parameters: {}
+                listName: at(n, "list") || null, transition: movePath(tree), parameters: of(tree, "transition") ? posts(tree, "transition") : {}
             } : null;
             if (treeCfg && of(tree, "confirm-move") === "true") treeCfg.confirmMove = true;
-            const peekKeys = keyFields(tree || board || calendar || n);
+            if (treeCfg && Number(of(tree, "max-level")) > 0) treeCfg.maxLevel = Number(of(tree, "max-level"));
+            const stepTitle = of(lanes, "card-title-field") || titleName;
+            const text = (name) => { if (!of(lanes, name)) return null; exprs.push(textOf(lanes, name)); return "@@" + (exprs.length - 1) + "@@"; };
+            const lanesCfg = lanes ? {
+                laneField: of(lanes, "lane-field") || null, titleField: stepTitle, keyFields: keyFields(lanes), nextField: of(lanes, "next-field") || null,
+                previousField: of(lanes, "previous-field") || null, dividerField: of(lanes, "divider-field") || null, numberField: of(lanes, "number-field") || null,
+                laneOrder: wholeExpression(lanes, "lane-order") || names(literal(lanes, "lane-order")),
+                parameterName: of(lanes, "parameter-name") || null, transition: movePath(lanes), parameters: posts(lanes, "transition"),
+                linkTransition: movePath(lanes, "link-transition"), linkParameters: posts(lanes, "link-transition"), linkParameterName: of(lanes, "link-parameter-name") || null, linkLabelName: of(lanes, "link-label-name") || null,
+                linkScreen: movePath(lanes, "link-screen"), linkScreenParameters: of(lanes, "link-screen") ? posts(lanes, "link-screen") : null,
+                createTransition: movePath(lanes, "create-transition"), createScreen: movePath(lanes, "create-screen"),
+                createParameters: posts(lanes, of(lanes, "create-screen") ? "create-screen" : "create-transition"), createTitle: text("create-title")
+            } : null;
+            if (lanesCfg && of(lanes, "lane-labels")) lanesCfg.laneLabels = columnLabels(lanes, "lane-labels");
+            const stepNames = names(of(lanes, "card-fields")).length ? names(of(lanes, "card-fields")) : cardNames;
+            const peekKeys = keyFields(tree || board || calendar || lanes || n);
             const peekCfg = at(n, "peek-url") && peekKeys.length ? { url: path(at(n, "peek-url")), parameters: {}, keyField: peekKeys[0] } : null;
             return {
                 attrs: { ":views": js_(names(of(n, "views"))), ":board": boardCfg ? withTitles(js_(boardCfg)) : null, ":calendar": calendarCfg ? js_(calendarCfg) : null,
-                    ":tree": treeCfg ? withTitles(js_(treeCfg)) : null, ":peek": peekCfg ? js_(peekCfg) : null,
+                    ":tree": treeCfg ? withTitles(js_(treeCfg)) : null, ":lanes": lanesCfg ? withTitles(js_(lanesCfg)) : null, ":peek": peekCfg ? js_(peekCfg) : null,
                     "views-location": String(base === "#" ? "" : base).replace(/^\/(apps|qapps)(?=\/|$)/, "") + "#" + at(n, "name") },
-                titleName, badgeName: of(board, "badge-field"), cardNames: cardNames.filter((name) => byName[name]), byName, board, calendar, treeLists: tree ? treeLists : null
+                card: board || calendar ? { titleName, badgeName: of(board, "badge-field"), cardNames: cardNames.filter((name) => byName[name]) } : null,
+                step: lanes ? { titleName: stepTitle, badgeName: of(lanes, "badge-field") || of(board, "badge-field"), cardNames: stepNames.filter((name) => byName[name]) } : null,
+                byName, treeLists: tree ? treeLists : null
             };
         };
         // the tree slot (view-tree) over a row's scope, which holds mqTree, the tree's props: the row's cells as the row slot writes them, in
@@ -2201,9 +2278,14 @@
             pop();
             w("</template>");
         };
-        // the card slot: each part the field's cell (as the row slot writes it, outside a form), else its value
-        const cardSlot = (n, v) => {
-            w('<template v-slot:card="_ctx">');
+        // the card slot, and the lane slot of a view-lanes: each part of v the field's cell (as the row slot writes it, outside a form), else
+        // its value
+        const cardSlots = (n, views) => {
+            if (views && views.card) cardSlot(n, "card", Object.assign({ byName: views.byName }, views.card));
+            if (views && views.step) cardSlot(n, "lane", Object.assign({ byName: views.byName }, views.step));
+        };
+        const cardSlot = (n, slot, v) => {
+            w("<template v-slot:" + slot + '="_ctx">');
             push();
             Object.assign(st, { inRow: true, inForm: false, inCard: true, fieldForm: at(n, "name") + "_card", owner: "" });
             const cell = (name) => {
@@ -2260,9 +2342,12 @@
             cfg.selection = selection ? { idField: at(selection, "id-field"), parameter: at(selection, "parameter"), listMode: at(selection, "list-mode") === "true", node: selection,
                 condition: at(selection, "condition") } : null;
             const flags = {
-                headerDialog: at(n, "header-dialog") === "true", savedFinds: at(n, "saved-finds") === "true",
+                // with the new answers (header-dialog unset is true) only for a list with find widgets in its header fields, as in
+                // the server-merged renderer (needHeaderForm), or a list with none would get an empty dialog
+                headerDialog: $F.headerDialog(at(n, "header-dialog")) && (!$F.v2 || allFields.some(hasHeaderForm)), savedFinds: at(n, "saved-finds") === "true",
                 csv: at(n, "show-csv-button") === "true", xlsx: at(n, "show-xlsx-button") === "true" && ec.screen.isRenderModeValid("xlsx"),
-                text: at(n, "show-text-button") === "true", pdf: at(n, "show-pdf-button") === "true", columns: at(n, "select-columns") === "true"
+                text: at(n, "show-text-button") === "true", pdf: at(n, "show-pdf-button") === "true", columns: at(n, "select-columns") === "true",
+                asks: at(n, "recent-auth") === "true"
             };
             cfg.headerDialog = flags.headerDialog;
             // An aggregated list's sub-list fields are not main columns: they are the columns of the sub-rows under each row (Java's subColInfo).
@@ -2273,12 +2358,12 @@
             const opened = formListOpen(n, columnFieldLists, cfg);
             const cols = columnFieldLists.map((fields) => columnOf(n, fields));
             const skipHeader = at(n, "skip-header") === "true";
-            const headerFields = allFields.filter((f) => { const sub = first(f, "header-field"); return sub && sub.children.filter((x) => x.name !== "set").length; });
+            const headerFields = allFields.filter(hasHeaderWidgets);
             if (!skipHeader) navSlot(n, cols, headerFields, flags);
             if (flags.columns) {
                 columnSlots(n, cols, headerFields, flags, cfg);
                 if (cfg.selection) selectionSlot(cfg.selection);
-                if (opened.views && (opened.views.board || opened.views.calendar)) cardSlot(n, opened.views);
+                cardSlots(n, opened.views);
                 w("</m-static-form-list>\n");
                 pop();
                 return;
@@ -2349,7 +2434,7 @@
             });
             if (subLists.length) subSlots(subLists);
             if (cfg.selection) selectionSlot(cfg.selection);
-            if (opened.views && (opened.views.board || opened.views.calendar)) cardSlot(n, opened.views);
+            cardSlots(n, opened.views);
             if (opened.views && opened.views.treeLists) treeSlot(n, cfg, opened);
             w("</m-static-form-list>\n");
             pop();
@@ -2528,7 +2613,7 @@
         };
         // A status-chip as ScreenQvt.js writes it (Big-Reviews1 5.1), bound over the scope: the text as the q-chip's label, localized
         // as a label's text, the color a bound class beside the chip's own, checked against the color-name pattern in the browser
-        // as the server checks it (grey-7 for anything else), the status id as data-status, an icon only when it is an icon name;
+        // as the server checks it (grey-7 for anything else; a filled chip has none), the status id as data-status, an icon only when it is an icon name;
         // nothing when the text is empty. A literal status-id with no text or color is read as the template is made (StatusItem
         // is configuration, statusChipFn); a status-id expression with no text shows the id, and with no color is grey-7, as the
         // browser holds no StatusItem (noted).
@@ -2536,10 +2621,11 @@
         const ICON_NAME = /^[a-z0-9_-]+$/;
         const statusChip = (n) => {
             const [style, boundStyle] = styleOf(n);
+            const filled = at(n, "look") === "filled";
             const color = at(n, "color");
             const id = at(n, "status-id");
             let resolved = null;
-            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || blank(color))) {
+            if (!blank(id) && !isDynamic(id) && (blank(at(n, "text")) || (blank(color) && !filled))) {
                 try {
                     resolved = statusChipFn(ec, null, null, id);
                 } catch (err) {
@@ -2548,10 +2634,12 @@
             }
             let colorClass = null;
             let boundColor = null;
-            if (!blank(color) && isDynamic(color)) {
+            if (filled) {
+                // Quasar's own grey
+            } else if (!blank(color) && isDynamic(color)) {
                 boundColor = "((c)=>'text-'+(" + COLOR_NAME + ".test(c)?c:'grey-7'))(String(" + exp(color, n, "color", false) + "??'').trim())";
             } else colorClass = "text-" + (!blank(color) ? (COLOR_NAME.test(color) ? color : "grey-7") : resolved ? resolved.color : "grey-7");
-            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls("q-ma-none m-tonal", colorClass, style),
+            const out = { dense: at(n, "size") !== "md" || null, square: true, class: cls(filled ? "q-ma-none" : "q-ma-none m-tonal", colorClass, style),
                 ":class": boundStyle && boundColor ? "[" + boundStyle + "," + boundColor + "]" : boundStyle || boundColor };
             plainAttr(out, "id", at(n, "id"), n);
             plainAttr(out, "data-status", id, n);
@@ -2565,7 +2653,7 @@
                 note("status-chip-status", n, "status-chip with a status-id expression and no text shows the id");
                 text = exp(id, n, "status-id", false);
             } else return;
-            if (!blank(id) && isDynamic(id) && blank(color)) {
+            if (!blank(id) && isDynamic(id) && blank(color) && !filled) {
                 note("status-chip-status", n, "status-chip with a status-id expression and no color is grey-7");
             }
             out[":label"] = text;
@@ -2685,7 +2773,7 @@
         Object.defineProperty(globalThis, "$mqQvtS", { value: h, configurable: true });
     };
 
-    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ");";
+    const runtime = "(" + runtimeFunction.toString() + ")((" + S.renderModeHelpers.toString() + ")(), " + S.statusChipFn + ", " + S.formDefaultsSource() + ");";
     // a unit keeps the render state of the unit around it and gives it back when it ends, as ScreenQvt.js
     const prelude = "const $s = globalThis.$mqQvtS;\n$s.enter($depth);\ntry {\n";
     const epilogue = "} finally {\n$s.leave($depth);\n}\n";
@@ -2705,7 +2793,15 @@
         return `$s.xmlCondition(${wlit(element)}, ${wlit(node, false)})`;
     };
 
-    const widgetsMacro = stmt((node, children) => children);
+    // Whether widgets are those of a section or loop in a button-menu: each of them is an item of the menu then.
+    const menuWidgets = (node) => {
+        let at = node.parent;
+        while (at && ["section", "section-iterate", "widgets", "fail-widgets"].includes(at.name)) at = at.parent;
+        return !!at && at.name === "button-menu";
+    };
+    const menuItems = (kids) => kids.map((kid) => S.menuSectionNames.includes(kid.name) ? kid.source || ""
+        : `sri.write($s.buttonMenuItem(${wlit(kid, false)}));\n${kid.source || ""}sri.write("</q-item-section></q-item>");\n`).join("");
+    const widgetsMacro = stmt((node, children) => (menuWidgets(node) ? menuItems(node.children) : children));
 
     const sectionMacro = stmt((node) => {
         const widgets = child(node, "widgets");
@@ -2764,7 +2860,7 @@
     // m-row-gutter cancels the columns' q-px-xs on the outside (the Quasar gutter pattern; this build's q-gutter-x-*
     // rules are left-only, so the row margin is the one rule in the style sheet), keeping the boxes flush with the
     // full-width boxes above and below.
-    const containerRowMacro = stmt((node, children) => `$s.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))});\n${children}sri.write("</div>\\n");\n`);
+    const containerRowMacro = stmt((node, children) => `$s.rowOpen("row m-row-gutter", ${lit(attr(node, "style"))}${attr(node, "id") ? ", " + wlit(node, false) : ""});\n${children}sri.write("</div>\\n");\n`);
     const rowColMacro = stmt((node, children) => `$s.colOpen(${wlit(node, false)}, false);\n${children}sri.write("</div>");\n`);
 
     const containerSplitMacro = stmt((node) => {
@@ -2794,7 +2890,7 @@
         const image = child(node, "image");
         const items = node.children.filter((kid) => kid.name !== "image" && kid.name !== "parameter");
         return `{\nconst $bm = $s.buttonMenuOpen(${wlit(node, false)}, ${image ? wlit(image) : "null"});\nif ($bm) {\nsri.write($bm);\n` +
-            items.map((kid) => `sri.write($s.buttonMenuItem(${wlit(kid, false)}));\n${kid.source || ""}sri.write("</q-item-section></q-item>");\n`).join("") +
+            menuItems(items) +
             `sri.write($s.buttonMenuClose(${wlit(node, false)}));\n}\n}\n`;
     });
 
@@ -2860,7 +2956,7 @@
         "render-mode": renderModeMacro,
         "text": textMacro,
         "render-dynamic-form": noteMacro("dynamic-form", "form"),
-        "form-list-user-columns": stmt((node, children) => children),
+        "form-for-user": stmt((node, children) => children),
 
         "container": containerMacro,
         "container-box": containerBoxMacro,

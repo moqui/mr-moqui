@@ -104,6 +104,43 @@ fn the_root_key_buffer_and_the_crypt_pass_are_cleared() {
     assert!(config.pass.is_empty());
 }
 
+/// A command that asked for it makes no core dump from the seal it comes to on, and is as it was before that.
+#[cfg(unix)]
+#[test]
+fn a_command_is_hardened_as_it_comes_to_a_seal() {
+    const CHILD: &str = "MOQUI_TEST_AT_OPEN";
+    if std::env::var_os(CHILD).is_some() {
+        let core = || rustix::process::getrlimit(rustix::process::Resource::Core).current;
+        super::before_seal(false);
+        println!("before {:?}", core());
+        super::harden_at_open();
+        println!("asked {:?}", core());
+        super::before_seal(false);
+        println!("at the seal {:?}", core());
+        return;
+    }
+    // a core limit of its own, above none, whatever this process has
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell
+        .args(["-c", "ulimit -S -c \"$(ulimit -H -c)\"; exec \"$0\" \"$@\""])
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "seal::memory::tests::a_command_is_hardened_as_it_comes_to_a_seal",
+            "--nocapture",
+        ])
+        .env(CHILD, "1");
+    let said = String::from_utf8(shell.output().unwrap().stdout).unwrap();
+    assert!(said.contains("at the seal Some(0)"), "{said}");
+    // a host that allows no core dump at all has none to turn off
+    let line = |name: &str| {
+        said.lines()
+            .find_map(|line| line.split_once(name))
+            .map(|(_, value)| value.to_string())
+    };
+    assert_eq!(line("before "), line("asked "), "{said}");
+}
+
 /// A server shuts its memory and its open files to its user's other processes, but for one in an agent's run, whose files are
 /// measured, and which is no production server. Asked of processes of their own, since it is the process that changes.
 #[cfg(target_os = "linux")]

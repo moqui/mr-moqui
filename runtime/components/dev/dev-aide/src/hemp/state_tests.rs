@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The derived state's rules (plans/Dev-HEMP.md §3.6) on two sets written to a scratch directory and read as the
-//! Overview and the story rows read them (`crate::overview::read_set`): a site with an analysis, and an upstream
+//! The derived state's rules (plans/archive/Dev-HEMP.md §3.6) on two sets written to a scratch directory and read as
+//! the Overview and the story rows read them (`crate::overview::read_set`): a site with an analysis, and an upstream
 //! component with none, whose story a high-level activity of the site details.
 
 use std::collections::BTreeSet;
@@ -319,9 +319,11 @@ fn built(component: &str, stories: &[StorySpec<'_>], overlaps: &[&str]) -> HempS
                             reference: format!("{reference}#{id}"),
                             actors: Vec::new(),
                             detail: detail.map(str::to_string),
+                            ..Activity::default()
                         })
                         .collect(),
                     reference,
+                    ..Story::default()
                 }
             })
             .collect(),
@@ -341,12 +343,13 @@ fn a_story_read_from_its_rows_is_the_story_the_set_reads() {
     let (_scratch, sets) = sets("rows-story");
     let outline = super::super::outline_of(&format!("{HEAD}\n{MAIN}\n")).unwrap();
     let rows = super::super::read::story_rows(&outline, "st-site", &|token| token.to_string());
-    let from_rows = story_of_rows("st-site", "story/Main.xml", &rows);
+    let from_rows = story_of_rows("st-site", "story/Main.xml", "", &rows);
     let read = sets[0]
         .stories
         .iter()
         .find(|story| story.reference == "st-site:story/Main")
         .unwrap();
+    assert_eq!(from_rows.known, read.known, "the deleted one too");
     let shape = |story: &Story| -> Vec<(String, Vec<String>, Option<String>)> {
         story
             .activities

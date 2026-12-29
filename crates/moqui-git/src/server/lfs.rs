@@ -43,7 +43,8 @@ use crate::{GitProvider, Repo, RepositoryKind};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::entity::EntityValue;
 use moqui_core::resource::blob::{is_blob_id, BlobStore, Expected};
-use moqui_core::resource::source::READ_WINDOW;
+use moqui_core::resource::malware;
+use moqui_core::resource::source::{SourceReader, READ_WINDOW};
 
 pub const GIT_LFS_OBJECT: &str = "moqui.resource.GitLfsObject";
 pub const GIT_LFS_LOCK: &str = "moqui.resource.GitLfsLock";
@@ -193,6 +194,8 @@ struct Token {
     username: String,
     repository: String,
     operation: Operation,
+    /// The scope of the narrow credential (an app password, an access token) whose request the token was made in.
+    scope: Option<String>,
 }
 
 fn now_seconds() -> i64 {
@@ -231,7 +234,9 @@ fn token_keys() -> Result<moqui_core::seal::keyring::SigningKeys, Error> {
 /// The `Authorization` header value of a token for `username` to `operation` on `repository`, for `seconds`.
 fn issue(username: &str, repository: &str, operation: Operation, seconds: i64) -> Result<String, Error> {
     let keys = token_keys()?;
-    issue_with(keys.signing_key(), username, repository, operation, seconds)
+    let scope = moqui_core::user::withhold::floor_scope();
+    let scope = scope.as_deref();
+    issue_with(keys.signing_key(), username, repository, operation, seconds, scope)
 }
 
 fn issue_with(
@@ -240,6 +245,7 @@ fn issue_with(
     repository: &str,
     operation: Operation,
     seconds: i64,
+    scope: Option<&str>,
 ) -> Result<String, Error> {
     let mut nonce = [0u8; 9];
     getrandom::fill(&mut nonce).map_err(|err| Error::new(format!("could not read random bytes: {err}")))?;
@@ -249,6 +255,7 @@ fn issue_with(
         "o": operation.code(),
         "e": now_seconds() + seconds,
         "n": URL_SAFE_NO_PAD.encode(nonce),
+        "s": scope,
     })
     .to_string();
     let encoded = URL_SAFE_NO_PAD.encode(payload.as_bytes());
@@ -324,6 +331,7 @@ fn read_token_with<K: AsRef<[u8]>>(keys: &[K], header: &str) -> Option<Result<To
         username: payload["u"].as_str().unwrap_or_default().to_string(),
         repository: payload["r"].as_str().unwrap_or_default().to_string(),
         operation,
+        scope: payload["s"].as_str().map(str::to_string),
     }))
 }
 
@@ -431,7 +439,7 @@ pub fn serve_lfs(request: &LfsHttpRequest, body: &mut dyn Read, out: &mut dyn Ht
                         "the LFS token is for another repository".into(),
                     ));
                 }
-                moqui_core::user::internal_login_user(&token.username)
+                moqui_core::user::internal_login_scoped(&token.username, token.scope.as_deref())
                     .map_err(|err| Refusal::Unauthenticated(err.message().to_string()))?;
                 (Some(token.operation), true)
             }
@@ -798,6 +806,18 @@ impl Lfs {
             size: request.content_length,
         };
         let info = writer.finish(&expected).map_err(|err| message(422, err.message()))?;
+        // the content is in its blob, which nobody can read until a repository's row names it: one the malware scan
+        // refuses gets none, and gc#ContentBlobs lets the blob go
+        if malware::is_on() {
+            let place = format!("git LFS {}", self.repository);
+            let file = malware::Incoming {
+                name: oid,
+                place: &place,
+                giver: malware::Giver::Caller,
+            };
+            malware::take(&file, info.size, &mut SourceReader::new(blobs.source(&info)))
+                .map_err(|err| message(if err.retry_after().is_some() { 503 } else { 422 }, err.message()))?;
+        }
         self.writing(|| self.keep_object(oid, info.size))
     }
 
@@ -1149,13 +1169,20 @@ mod tests {
     #[test]
     fn tokens_are_signed_and_expire() {
         let key = "a key for the test of LFS tokens".to_string();
-        let header = issue_with(&key, "john.doe", "repo", Operation::Upload, 60).unwrap();
+        let header = issue_with(&key, "john.doe", "repo", Operation::Upload, 60, Some("git")).unwrap();
         let keys = [key.clone()];
         let token = read_token_with(&keys, &header).unwrap().ok().unwrap();
         assert_eq!(
             (token.username.as_str(), token.repository.as_str(), token.operation),
             ("john.doe", "repo", Operation::Upload)
         );
+        assert_eq!(
+            token.scope.as_deref(),
+            Some("git"),
+            "of the credential it was made with"
+        );
+        let whole = issue_with(&key, "john.doe", "repo", Operation::Upload, 60, None).unwrap();
+        assert_eq!(read_token_with(&keys, &whole).unwrap().ok().unwrap().scope, None);
         assert!(read_token_with(&keys, "Basic abc").is_none(), "another kind of header");
         // a changed signature, and an expired token, are refused
         let (payload, signature) = header.rsplit_once('.').unwrap();
@@ -1163,7 +1190,7 @@ mod tests {
         forged[0] = if forged[0] == b'A' { b'B' } else { b'A' };
         let forged = format!("{payload}.{}", String::from_utf8(forged).unwrap());
         assert!(read_token_with(&keys, &forged).unwrap().is_err());
-        let expired = issue_with(&key, "john.doe", "repo", Operation::Download, -1).unwrap();
+        let expired = issue_with(&key, "john.doe", "repo", Operation::Download, -1, None).unwrap();
         assert!(read_token_with(&keys, &expired).unwrap().is_err());
         // a key rotated out still reads while it is the previous one
         let rotated = ["the new key".to_string(), key];

@@ -107,6 +107,7 @@ spec({
         provider("refusing", {requiredPermission: null})
         provider("scoped", {scopeParameters: "specScope"})
         provider("disabled", {disabled: "Y"})
+        provider("extended", {expensive: "Y", requiredPermission: RUN, scopeParameters: "specScope"})
         // refreshes: a harmless read of the framework's stands for an owner's service; one whose service fails
         const refresh = (name, fields) =>
             make(
@@ -204,6 +205,30 @@ spec({
     }
 })
 
+feature("only an explicit extended check invokes a costly provider, with the same permission and scope filters", {
+    when() {
+        const ask = {providerKey: key("extended")}
+        const run = {...ask, expensiveOnly: true}
+        return {
+            light: readiness(users.operator, ask),
+            extended: own(readiness(users.operator, run)),
+            denied: readiness(users.reader, run),
+            outside: own(readiness(users.operator, {...run, scopeParameters: {other: "x"}})),
+            mixed: own(readiness(users.operator, {expensiveOnly: true}))
+        }
+    },
+    then({light, extended, denied, outside, mixed}) {
+        light.hasExpensive == true
+        light.checks.length == 0
+        light.failedProviders.length == 0
+        extended == [key("extended")]
+        denied.hasExpensive == false
+        denied.checks.length == 0
+        outside.length == 0
+        mixed == [key("extended")]
+    }
+})
+
 feature(
     "readiness names a failing provider while the others answer and leaves out one the caller cannot read, one that refuses and one naming no service",
     {
@@ -228,6 +253,7 @@ feature(
                 // the instance's own: a provider whose registration names a scope is left out
                 instance: own(readiness(users.reader, {instanceOnly: true})).sort(),
                 narrowed: keysOf(readiness(users.reader, {providerKey: key("failing"), state: "unavailable"})),
+                notReady: keysOf(readiness(users.reader, {state: "notReady"})),
                 ready: keysOf(readiness(users.reader, {providerKey: key("failing"), state: "ready"}))
             }
         },
@@ -243,6 +269,7 @@ feature(
             scoped,
             instance,
             narrowed,
+            notReady,
             ready
         }) {
             reader.error == ""
@@ -274,6 +301,9 @@ feature(
             scoped == [key("scoped")]
             instance == [key("failing"), key("refusing")]
             narrowed == [key("failing")]
+            // every state but ready
+            notReady == Array.from(reader.checks).filter(row => row.state !== "ready").map(row => row.providerKey)
+            notReady.length < Array.from(reader.checks).length
             ready.length == 0
         }
     }
@@ -410,6 +440,8 @@ feature("the overview and the support summary are a reader's; the summary's JSON
         refusedCards.error.includes("ADMIN_OVERVIEW_VIEW")
         attention.length > 0 && attention.length <= 10
         attention.every(row => row.state != "ready")
+        // all of them are counted, not only the ten shown
+        overview.notReadyCount == redacted.readiness.checks.filter(row => row.state !== "ready").length
         overview.failedProviders.includes("Spec failing check")
         refusedOverview.error.includes("ADMIN_OVERVIEW_VIEW")
         redacted.redacted == true
@@ -472,7 +504,9 @@ feature("a refusal of the readiness services and of their providers is a 403, an
             clock: provider("org.moqui.chat.MeshClockServices.check#ClockReadiness", "chat.meshClock"),
             presenter: provider("org.moqui.agent.PresenterServices.check#PresenterReadiness", "agent.presenterWorkers"),
             localModels: provider("org.moqui.agent.AgentAdminServices.check#LocalModelReadiness", "llm.localModels"),
-            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper")
+            media: provider("org.moqui.media.MediaServices.check#MediaReadiness", "media.helper"),
+            malwareScan: provider("org.moqui.resource.MalwareServices.check#ScannerReadiness", "admin.malwareScan"),
+            keyAges: provider("org.moqui.admin.OperationServices.check#KeyAges", "admin.keyAges")
         }
     },
     then({
@@ -489,7 +523,9 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         clock,
         presenter,
         localModels,
-        media
+        media,
+        malwareScan,
+        keyAges
     }) {
         overview == 403
         instanceSetup == 403
@@ -505,6 +541,61 @@ feature("a refusal of the readiness services and of their providers is a 403, an
         presenter == 403
         localModels == 403
         media == 403
+        malwareScan == 403
+        keyAges == 403
+    }
+})
+
+// v5.0.0-13.1.4 (docs/security/proofs/V13-Configuration.md): what warns of a key past its age. That one past it is named is
+// `a_kept_secret_is_past_its_age_by_its_class` (service/key_age_tests.rs); the keys of a test runtime are of today.
+feature("the age of the server's keys is a check, ready while none is past it, and the daily rotation is off as shipped", {
+    when() {
+        const check = days =>
+            withConf("seal@key-rotation-days", days, () =>
+                call("org.moqui.admin.OperationServices.check#KeyAges", {providerKey: "admin.keyAges"})
+            ).checks[0]
+        return {
+            year: check("365"),
+            none: check("0"),
+            setting: ec.factory.getConfValue("seal@rotate-due-keys"),
+            job: call("org.moqui.admin.OperationServices.rotate#DueKeys"),
+            refused: as(users.reader, () => invoke("org.moqui.admin.OperationServices.rotate#DueKeys"))
+        }
+    },
+    then({year, none, setting, job, refused}) {
+        year.state == "ready" && year.checkKey == "admin.keyAges"
+        none.state == "ready" && none.message.startsWith("No age is set")
+        setting == "false"
+        job.rotatedList.length == 0 && job.failedList.length == 0
+        refused.error.length > 0
+    }
+})
+
+feature("a malware scanner that is set and does not answer is a failed check; with none set it is ready", {
+    when() {
+        const scanner = ec.factory.getTool("MalwareScanner")
+        const check = address =>
+            withConf(
+                "resource-facade/malware-scan@address",
+                address,
+                () =>
+                    as(users.reader, () =>
+                        call("org.moqui.resource.MalwareServices.check#ScannerReadiness", {providerKey: "admin.malwareScan"})
+                    ).checks[0]
+            )
+        const off = check("")
+        const up = check(scanner.start())
+        // nothing listens there
+        const down = check("127.0.0.1:1")
+        return {off, up, down}
+    },
+    then({off, up, down}) {
+        off.state == "ready" && off.message.startsWith("Off")
+        up.state == "ready" && up.message == "The scanner answers"
+        down.state == "failed"
+        down.reasonCode == "SCANNER_UNAVAILABLE"
+        // no address and no reason of the system's in what the page shows
+        !down.message.includes("127.0.0.1")
     }
 })
 
@@ -526,4 +617,106 @@ feature("telemetry readiness summarizes each configured exporter without publish
         assert.equal(telemetryCheck({local: "ready", remote: "waiting"}).state, "unavailable")
         assert.equal(telemetryCheck({local: "ready", remote: "ready"}).state, "ready")
     },
+})
+
+feature("the mails of the account notices are checked: a From address and a relay, unless the notices are off", {
+    when() {
+        const set = fields => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        }
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.accountNoticeMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        const off = withConf("user-facade/account-notices@enabled", "false", state)
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_NOTICE_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_NOTICE_RELAY"})
+        const whole = state()
+        set({fromAddress: ""})
+        return {loaded, off, whole, noFrom: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.accountNoticeMail")}
+    },
+    then({loaded, off, whole, noFrom, registered}) {
+        loaded == "ACCOUNT_NOTICE_MAIL"
+        off == "ready"
+        whole == "ready"
+        noFrom == "ACCOUNT_NOTICE_MAIL"
+        registered == true
+    },
+    cleanup() {
+        const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "ACCOUNT_NOTICE"}).one()
+        template.setAll({fromAddress: "", emailServerId: "SYSTEM"})
+        template.update()
+    }
+})
+
+feature("the mails of a second factor's recovery are checked: a From address and a relay for each, and an address for the Cancel link", {
+    when() {
+        const set = fields => ["LINK", "NOTICE", "CODE", "DONE"].forEach(kind => {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setFields(fields, true, null, null)
+            template.update()
+        })
+        const state = () => {
+            const [row] = Array.from(as(users.reader, () => invoke(CHECK, {providerKey: "admin.recoveryMail"})).checks || [])
+            return row.reasonCode || row.state
+        }
+        ec.artifactExecution.disableAuthz()
+        const loaded = state()
+        make("moqui.basic.email.EmailServer", {emailServerId: "SPEC_READINESS_RELAY", smtpHost: "relay.example.com"})
+        set({fromAddress: "accounts@example.com", emailServerId: "SPEC_READINESS_RELAY", webHostName: "erp.example.com"})
+        const whole = state()
+        set({webHostName: "localhost"})
+        return {loaded, whole, here: state(), registered: keysOf(readiness(users.reader, {})).includes("admin.recoveryMail")}
+    },
+    then({loaded, whole, here, registered}) {
+        loaded == "RECOVERY_MAIL"
+        whole == "ready"
+        here == "RECOVERY_LINK"
+        registered == true
+    },
+    cleanup() {
+        for (const kind of ["LINK", "NOTICE", "CODE", "DONE"]) {
+            const template = find("moqui.basic.email.EmailTemplate", {emailTemplateId: "FACTOR_RECOVERY_" + kind}).one()
+            template.setAll({fromAddress: "", emailServerId: "SYSTEM", webHostName: ""})
+            template.update()
+        }
+    }
+})
+
+feature("documents that wait for an embedding model of the server's own, while there is a guarded account, are a warning", {
+    when() {
+        const check = enabled =>
+            withConf("search-facade/semantic@enabled", enabled, () =>
+                as(users.reader, () => call(CHECK, {providerKey: "admin.guardedEmbedding"}))
+            ).checks[0]
+        const account = "SPEC_RD_GUARDED"
+        const group = {userGroupId: account}
+        const before = check("true")
+        make("moqui.security.UserAccount", {userId: account, username: "spec.rd.guarded"})
+        make("moqui.security.UserGroup", {...group, description: "Spec readiness, guarded"})
+        make("moqui.security.UserGroupPermission", {...group, userGroupPermissionId: account, userPermissionId: "GUARDED_ACCOUNT", fromDate: 0})
+        make("moqui.security.UserGroupMember", {...group, userGroupMemberId: account, userId: account, fromDate: 0})
+        const open = check("true")
+        const off = check("false")
+        call("update#moqui.security.UserAccount", {userId: account, disabled: "Y"})
+        const closed = check("true")
+        call("delete#moqui.security.UserGroupMember", {userGroupMemberId: account})
+        call("delete#moqui.security.UserGroupPermission", {userGroupPermissionId: account})
+        call("delete#moqui.security.UserGroup", group)
+        call("delete#moqui.security.UserAccount", {userId: account})
+        return {before, open, off, closed, embedder: ec.search.hasEmbedder()}
+    },
+    then({before, open, off, closed, embedder}) {
+        embedder == false
+        before.state == "ready"
+        open.state == "warning"
+        open.reasonCode == "GUARDED_EMBEDDING_WAITS"
+        off.state == "ready" && off.message.startsWith("Off")
+        // closed for good, not locked for a while
+        closed.state == "ready"
+    }
 })

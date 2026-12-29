@@ -13,10 +13,11 @@ const EVENT = 'moqui.chat.ChatEvent'
 const LIMITS = { labelMax: 100, addressMax: 300, accuracyMax: 100000 }
 const SOURCES = ['here', 'typed', 'network']
 
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const words = (value) => String(value ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
 const localize = (text) => ec.l10n.localize(text)
 const expand = (text, values) => ec.resource.expand(localize(text), '', values)
+const comms = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 const escape = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 // a number as a JSON number or text comes in, or a decimal (a service call's JSON map gives decimals)
@@ -105,8 +106,7 @@ function send(p) {
   const checked = clean(p.location)
   if (checked.error) return Object.assign(out, refuse('badLocation', checked.error))
   const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId, body: fallbackHtml(checked.location),
-    replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null,
-    roomUrl: p.roomUrl || null }).call()
+    replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event
@@ -182,9 +182,13 @@ function durationText(thru) {
 
 /**
  * The words of a live location message: whose, for how long (a time from now, so a bridge's reader or a member in another
- * zone reads it right), and that live updates are in the app (with its link). No position.
+ * zone reads it right), and that live updates are in the app (with its link, where everybody of the room may open one Comms app). No position.
  */
-function liveText(name, thru, roomUrl) {
+function liveText(name, thru, chatRoomId) {
+  // one text for all of the room, also for who does not get the location, so its link is of a Comms app that each of them may open
+  const userIds = Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition({ chatRoomId, leftDate: null }).selectField('userId,roleEnumId')
+    .disableAuthz().list()).filter((row) => row.userId && row.roleEnumId !== 'CmrAgent').map((row) => row.userId)
+  const roomUrl = comms.linkForAll(comms.roomPath(chatRoomId), chatRoomId, userIds)
   let link = ''
   if (roomUrl) {
     try { link = ec.web && typeof ec.web.getWebappRootUrl === 'function' ? String(ec.web.getWebappRootUrl(true, null) || '') + roomUrl : '' } catch (err) { link = '' }
@@ -233,9 +237,8 @@ function sendLive(p) {
   const given = words(p.label).slice(0, LIMITS.labelMax)
   const name = given || words(owner && owner.userFullName).slice(0, LIMITS.labelMax) || localize('A member of the room')
   const sent = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({ chatRoomId: p.chatRoomId,
-    body: '<p>' + liveText(name, thru, p.roomUrl).split('\n').map(escape).join('<br>') + '</p>',
-    replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null,
-    roomUrl: p.roomUrl || null }).call()
+    body: '<p>' + liveText(name, thru, p.chatRoomId).split('\n').map(escape).join('<br>') + '</p>',
+    replyToEventSeq: p.replyToEventSeq ?? null, threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event

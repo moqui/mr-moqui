@@ -128,7 +128,7 @@ let queueId = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         for (const userId of [A1, A2, OUT]) makeUser(userId)
         clean()
         upsert("moqui.call.VoiceTrunk", {voiceTrunkId: TRUNK}, {name: "CQ spec trunk", host: "sip.example.invalid", transportEnumId: "VtrTls",
@@ -248,14 +248,21 @@ feature("an agent in wrap-up is skipped; all at once rings every free agent and 
         tick(call, now + 16000)
         const pastWrapUp = tick(call, now + 40000)
         const both = offeredTo(call.callSessionId)
-        const won = as(A2, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId})
+        const won = as(A2, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId, tab: "a3f200000001"})
         const lost = as(A1, "org.moqui.call.CallServices.answer#Call", {callSessionId: call.callSessionId})
         const a1Log = log(call.callSessionId, A1)
-        as(A2, "org.moqui.call.CallServices.leave#Call", {callSessionId: call.callSessionId})
+        // A2 in the call with a second tab: the wrap-up is once the last of the two left
+        const beside = as(A2, "org.moqui.call.CallServices.join#Call", {callSessionId: call.callSessionId, tab: "9b7e00000002"})
+        const wrapUps = [won, beside].map((leg) => {
+            as(A2, "org.moqui.call.CallServices.leave#Call", {callSessionId: call.callSessionId, callLegId: leg.callLegId})
+            return ms(agent(A2).wrapUpUntilDate) > Date.now() && entryOf(call).endedDate != null
+        })
         as(ADMIN, "store#CallQueue", {callQueueId: queueId, strategyEnumId: "CqsLongestIdle"})
-        return {nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, entry: entryOf(call)}
+        return {nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, beside, wrapUps, entry: entryOf(call)}
     },
-    then({nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, entry}) {
+    then({nobody, stats, whileWrapping, pastWrapUp, both, won, lost, a1Log, beside, wrapUps, entry}) {
+        beside.callLegId != won.callLegId
+        wrapUps == [false, true]
         nobody.length == 0
         stats.waitingCount == 1
         stats.agentsAvailable == 0
@@ -341,6 +348,38 @@ feature("an agent who declines an offer ends it: the call waits on and the next 
         second.join(",") == A1
         callAfter.statusId != "CssEnded"
         phoneLeg.statusId == "ClsAnswered"
+    }
+})
+
+feature("an agent in the short lock of a password gets the queue's calls; one past their account's end date is not rung", {
+    when() {
+        endAll()
+        sys(() => ec.entity.find(AGENT).condition("callQueueId", queueId).updateAll({wrapUpUntilDate: null}))
+        for (const userId of [A1, A2]) as(userId, "set#QueueAgentStatus", {status: "in"})
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsAllAtOnce"})
+        const account = (userId, fields) => upsert("moqui.security.UserAccount", {userId}, fields)
+        const rung = () => {
+            const call = receive()
+            const out = offeredTo(call.callSessionId)
+            hangUp(call)
+            endAll()
+            return out.join(",")
+        }
+        const both = rung()
+        account(A1, {disabled: "Y", disabledDateTime: new Date()})
+        account(A2, {terminateDate: new Date(Date.now() - 86400000)})
+        const open = rung()
+        const added = [A1, A2].map(userId => as(ADMIN, "store#CallQueueAgent", {callQueueId: queueId, userId}).reasonCode)
+        account(A1, {disabled: "N", disabledDateTime: null})
+        account(A2, {terminateDate: null})
+        upsert("moqui.call.CallQueue", {callQueueId: queueId}, {strategyEnumId: "CqsLongestIdle"})
+        return {both, open, added}
+    },
+    then({both, open, added}) {
+        both == A1 + "," + A2
+        open == A1
+        added[0] == null
+        added[1] == "notFound"
     }
 })
 

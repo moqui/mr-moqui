@@ -867,6 +867,38 @@ test("a package's map is drawn from its files alone: no outside request, its att
     }
 });
 
+test("a layer's file is asked for again while the server is busy, a few times and only while the layer is wanted", async () => {
+    const realFetch = window.fetch;
+    const pauses = map.busyPauses;
+    const answers = (statuses) => {
+        const left = statuses.slice();
+        window.fetch = () => Promise.resolve(new Response("{}", { status: left.length ? left.shift() : 200 }));
+    };
+    map.busyPauses = [1, 2];
+    try {
+        let waits = 0;
+        const read = (wanted) => map.readLayerFile("/overlay", () => wanted, () => { waits++; });
+        answers([]);
+        assert.equal(await read(true), "{}");
+        assert.equal(waits, 0);
+        answers([503, 503]);
+        assert.equal(await read(true), "{}", "the third time");
+        assert.equal(waits, 2);
+        answers([503, 503, 503]);
+        await assert.rejects(read(true), (err) => err.busy === true);
+        assert.equal(waits, 4, "no pause after the last");
+        answers([503]);
+        await assert.rejects(read(false), /503/);
+        assert.equal(waits, 4);
+        answers([404]);
+        await assert.rejects(read(true), (err) => !err.busy && /404/.test(err.message));
+        assert.equal(waits, 4);
+    } finally {
+        window.fetch = realFetch;
+        map.busyPauses = pauses;
+    }
+});
+
 test("a package file's slice that does not say the whole length is an error, never a file cut short", async () => {
     const realFetch = window.fetch;
     window.fetch = () => Promise.resolve(new Response('{"rows":', { status: 206 }));

@@ -68,7 +68,7 @@ fn fixture(name: &str) -> Fixture {
                 <description>What is on
                     the board.</description>
                 <in-parameters><parameter name="wikiPageId" required="true"/></in-parameters>
-                <actions><script>return {page: wikiPageId, owner: ownerId}</script></actions>
+                <actions><script>return {page: wikiPageId, owner: ownerId, ...(ec.user.context.board ? {board: ec.user.context.board} : {})}</script></actions>
             </agent-tool>
             <agent-tool name="board_draw" title="Draw" authz-action="update" document="wikiPageId">
                 <description>Add shapes.</description>
@@ -83,6 +83,7 @@ fn fixture(name: &str) -> Fixture {
             <agent-tool name="old_tool"><actions><script>return 'base'</script></actions></agent-tool>
             <always-actions>
                 <set field="ownerId" value="the-owner"/>
+                <script>ec.user.context.board = 'open'</script>
                 <if condition="wikiPageId == 'SECRET'"><return error="true" message="BOARD_UNAVAILABLE"/></if>
             </always-actions>
             <widgets><label text="board"/></widgets></screen>"#,
@@ -127,6 +128,9 @@ fn fixture(name: &str) -> Fixture {
             <agent-tool name="party" authz-action="view"><in-parameters><parameter name="partyId"/><parameter name="storeId"/>
                 <parameter name="kind"/></in-parameters>
                 <actions><script>return {partyId, storeId, kind}</script></actions></agent-tool>
+            <agent-tool name="offer" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <actions><service-call name="agenttools.Tools.get#Offer" in-map="context" out-map="context"/>
+                    <script>return {partyId, price, note: ec.context.get('note')}</script></actions></agent-tool>
             <widgets><label text="guarded"/></widgets></screen>"#,
     );
     // a parent that refuses a record, over a screen whose own always-actions clear the errors
@@ -214,7 +218,10 @@ fn fixture(name: &str) -> Fixture {
             <in-parameters><parameter name="id" required="true"/><parameter name="description"/></in-parameters>
             <out-parameters><parameter name="made"/><parameter name="as"/></out-parameters>
             <actions><set field="as" from="description"/><service-call name="create#moqui.basic.EnumerationType" in-map="{enumTypeId: id}"/><set field="made" from="id"/></actions>
-            </service></services>"#,
+            </service>
+            <service verb="get" noun="Offer" authz-action="view"><in-parameters><parameter name="partyId"/></in-parameters>
+                <out-parameters><parameter name="price"/><parameter name="note"/></out-parameters>
+                <actions><set field="price" value="12"/></actions></service></services>"#,
     );
     write(
         "screen-extend/agenttools/screen/Root/Board.xml",
@@ -447,6 +454,13 @@ fn what_the_screen_sets_is_not_the_calls_to_give() {
             json!({"drew": 3, "on": "P1", "owner": "the-owner", "title": "Plan"}),
             "converted, with the page's and the screen's values"
         );
+        // what the screen sets for the user is the tool's alone: the caller's own is as it was
+        let set_for_user = || ExecutionContext::with_current(|ec| ec.user_context().get("board").cloned()).flatten();
+        ExecutionContext::with_current(|ec| ec.user_context().insert("board".to_string(), Value::string("mine")));
+        let read = fixture.run("/Board", "board_read", &page, &json!({})).unwrap();
+        assert_eq!(read["board"], "open");
+        assert_eq!(set_for_user(), Some(Value::string("mine")));
+
         let tail = fixture.run("/Board?wikiPageId=P7", "board_draw", &json!({}), &json!({"count": 1}));
         assert_eq!(tail.unwrap()["on"], "P7");
         // a name the screen sets is not the call's to give, and the call is told so
@@ -636,6 +650,19 @@ fn a_guard_sees_what_a_call_gives_and_the_screens_own_values_stand() {
     });
 }
 
+/// What a service's answer leaves out is empty in a tool's actions, as in a transition's, whatever the page has under that
+/// name; what the call gives and the service takes stays.
+#[test]
+fn a_services_answer_stands_for_the_pages_value_of_its_name() {
+    let fixture = fixture("answer");
+    fixture.grant("DRAW", "drawer", "component://agenttools/.*", "AUTHZA_ALL");
+    fixture.as_user("drawer", |fixture| {
+        let page = json!({"price": "1", "note": "the page's"});
+        let answer = fixture.run("/Guarded", "offer", &page, &json!({"partyId": "MINE"}));
+        assert_eq!(answer.unwrap(), json!({"partyId": "MINE", "price": "12", "note": null}));
+    });
+}
+
 /// A tool is held to what it may change until its transaction has committed, its commit hooks with it; and a change of
 /// an open document, which no rollback takes back, is said with the error.
 #[test]
@@ -784,6 +811,9 @@ fn includes_take_from_each_other_and_are_read_again_once_fixed() {
     let mut overlaid = overlay::Overlay::new();
     let text = std::fs::read_to_string(fixture.dir.join("screen/Root/B.xml")).unwrap();
     overlaid.insert("component://agenttools/screen/Root/B.xml", None, &text);
+    // as a preview has: what proposed text may read is asked of it
+    let context = factory.new_context();
+    let _entered = context.enter();
     overlay::with(overlaid, || {
         let def = def();
         assert!(def.proposed, "what it includes is proposed text");

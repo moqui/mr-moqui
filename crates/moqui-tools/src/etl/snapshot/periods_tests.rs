@@ -570,13 +570,18 @@ fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_h
     set.mappings.retain(|m| {
         matches!(
             m.name.as_str(),
-            "employment_pay_history" | "employment_pay_detail" | "empl_position_class_skill" | "employment_leave"
+            "employment_pay_history"
+                | "employment_pay_history_social"
+                | "employment_pay_history_medical"
+                | "employment_pay_detail"
+                | "empl_position_class_skill"
+                | "employment_leave"
         )
     });
     let day = |d| Value::Date(jiff::civil::date(2024, 1, d));
     let emp = Value::string("staff");
     let mut tables = Vec::new();
-    for m in &set.mappings {
+    for m in set.mappings.iter().filter(|m| m.role == "primary") {
         let mut rows = Vec::new();
         for d in 1..=3 {
             let mut row: ValueMap = m.table.columns.iter().cloned().map(|key| (key, Value::Null)).collect();
@@ -588,6 +593,10 @@ fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_h
                     }
                     row.insert("party_relationship_id".into(), emp.clone());
                     row.insert("pay_date".into(), day(d));
+                    if m.name == "employment_pay_history" && d == 1 {
+                        row.insert("social_taxable_pay_amount".into(), Value::I64(700));
+                        row.insert("social_taxable_ytd_income".into(), Value::I64(900));
+                    }
                 }
                 "employment_leave" => {
                     row.insert("party_relationship_id".into(), emp.clone());
@@ -622,6 +631,15 @@ fn java_pay_details_resolve_the_exact_day_after_interruption_and_block_missing_h
         let row = &sink.rows[&encode(&[Value::string(format!("D{d}"))]).unwrap()];
         assert_eq!(row["employmentPayHistoryId"], key[0]);
         assert!(!row.contains_key("payDate") && !row.contains_key("partyRelationshipId"));
+        assert!(!sink.rows[&encode(&key).unwrap()].contains_key("socialTaxablePayAmount"));
+        // a tax basis is a row only where Java has an amount of it
+        let basis = |id: &str| sink.rows.get(&encode(&[key[0].clone(), Value::string(id)]).unwrap());
+        assert_eq!(basis("PrbsSocial").is_some(), d == 1);
+        assert!(basis("PrbsMedical").is_none());
+        if let Some(row) = basis("PrbsSocial") {
+            assert_eq!(row["taxablePayAmount"], Value::I64(700));
+            assert_eq!(row["taxableYtdIncome"], Value::I64(900));
+        }
     }
     let skill = sink
         .rows

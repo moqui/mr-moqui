@@ -155,16 +155,27 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
   // MR Moqui patch: the orientation of the fullscreen view that shows: the page's ([fullscreenOrientation]), or landscape
   private fun orientFull() {
     if (fullView == null) return
+    // USER_*: the side follows the sensor only when the user's auto-rotate is on (Android's rotation lock holds)
     activity.requestedOrientation = when (fullOrientation) {
-      "portrait" -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+      "portrait" -> ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
       "auto" -> orientationBefore
-      else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+      else -> ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
     }
-    if (isLandscape(activity.requestedOrientation)) watchTurns() else if (releaseTo == null) stopTurns()
+    if (isLandscape(activity.requestedOrientation) && !rotationLocked()) watchTurns() else if (releaseTo == null) stopTurns()
   }
+
+  // MR Moqui patch: whether the user turned auto-rotate off (Settings, rotation lock). Then the phone's turns do not
+  // end a fullscreen, and the app takes its own orientation again at once when one ends.
+  private fun rotationLocked(): Boolean =
+    try {
+      android.provider.Settings.System.getInt(activity.contentResolver, android.provider.Settings.System.ACCELEROMETER_ROTATION, 1) == 0
+    } catch (_: Exception) {
+      false
+    }
 
   private fun isLandscape(orientation: Int): Boolean =
     orientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE ||
+      orientation == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE ||
       orientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE ||
       orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
 
@@ -190,6 +201,13 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
    * ends it; after one, a turn upright gives the app its own orientation again.
    */
   private fun turned(turn: Int) {
+    // auto-rotate went off while the turns were watched: the turns count no more
+    if (rotationLocked()) {
+      if (fullView == null) releaseTo?.let { activity.requestedOrientation = it }
+      releaseTo = null
+      stopTurns()
+      return
+    }
     if (fullView != null) {
       if (!isLandscape(activity.requestedOrientation)) return
       if (turn == TURN_LANDSCAPE) landscapeSeen = true
@@ -218,7 +236,7 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
     (view.parent as? ViewGroup)?.removeView(view)
     // out of a landscape fullscreen the app is in portrait at once, while the phone may still be held sideways: it takes
     // its own orientation again when the phone is upright ([turned]). A portrait lock of its own is taken at once.
-    if (isLandscape(activity.requestedOrientation) && turns != null && !isPortrait(orientationBefore)) {
+    if (isLandscape(activity.requestedOrientation) && turns != null && !isPortrait(orientationBefore) && !rotationLocked()) {
       releaseTo = orientationBefore
       activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     } else {
@@ -648,10 +666,8 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
       var res: Array<Uri?>? = null
       if (result?.resultCode == Activity.RESULT_OK) {
         // a camera app that ignores EXTRA_OUTPUT leaves the file empty and says where its video went, if anywhere
-        val taken: Uri? = if (videoFile.length() > 0) videoFileUri else result.data?.data
-        if (taken != null) {
-          res = arrayOf(taken)
-        }
+        // MR Moqui patch: the app's own file goes as it is, another one only as any picked file does ([picked])
+        res = if (videoFile.length() > 0) arrayOf(videoFileUri) else picked(arrayOf(result.data?.data))
       }
       if (res == null || res[0] != videoFileUri) {
         // cancelled, or the video is elsewhere: the file goes now
@@ -693,11 +709,23 @@ class RustWebChromeClient(private val activity: WryActivity, private val webView
             resultIntent
           )
         }
-        filePathCallback.onReceiveValue(res)
+        filePathCallback.onReceiveValue(picked(res))
       }
     } catch (e: ActivityNotFoundException) {
       filePathCallback.onReceiveValue(null)
     }
+  }
+
+  /**
+   * MR Moqui patch (crates/moqui-mobile/patches/README.md): of the files another app answered with, those the app lets
+   * the page have ([WryActivity.takesPicked]; [WryActivity.pickedRefused] once when some are not); null for none, as
+   * when the person picked nothing.
+   */
+  private fun picked(answer: Array<Uri?>?): Array<Uri?>? {
+    val given = answer?.filterNotNull() ?: return null
+    val taken = given.filter { activity.takesPicked(it) }
+    if (taken.size < given.size) activity.pickedRefused()
+    return if (taken.isEmpty()) null else taken.toTypedArray<Uri?>()
   }
 
   private fun getValidTypes(currentTypes: Array<String>): Array<String> {

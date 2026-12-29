@@ -517,19 +517,22 @@ fn an_edge_node_queues_an_unverified_webhook_without_checking_it() {
         (full.status, full.body.as_slice()),
         (429, b"too many requests wait; try again later".as_slice())
     );
-    // a disabled bridge is answered as one that does not exist, before any rate (SEC-COM-89)
-    let disabled =
-        serde_json::json!({"typeEnumId": "CbtSms", "adapterName": "core-edge-test", "statusId": "CbsDisabled"});
-    let answer = paired_webhook_within(
-        ctx.factory(),
-        &facade,
-        "TW1",
-        &deferred_request(Some("forged"), "ev-3", now),
-        &node,
-        &disabled,
-        &limits(10),
-    );
-    assert_eq!(answer, WebhookResponse::not_signed());
+    // a disabled bridge, or one held while its person's account is closed, is answered as one that does not exist, before
+    // any rate (SEC-COM-89)
+    for (status, held) in [("CbsDisabled", "N"), ("CbsNotConnected", "Y")] {
+        let stopped = serde_json::json!({"typeEnumId": "CbtSms", "adapterName": "core-edge-test", "statusId": status,
+            "held": held});
+        let answer = paired_webhook_within(
+            ctx.factory(),
+            &facade,
+            "TW1",
+            &deferred_request(Some("forged"), "ev-3", now),
+            &node,
+            &stopped,
+            &limits(10),
+        );
+        assert_eq!(answer, WebhookResponse::not_signed());
+    }
 }
 
 /// A network that posts its secret in the URL's query (BlueBubbles, `CoreQuery`): the edge node checks only that the

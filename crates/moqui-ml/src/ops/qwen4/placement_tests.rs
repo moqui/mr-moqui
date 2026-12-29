@@ -117,6 +117,25 @@ fn a_second_gpu_takes_the_first_layers_whole_and_the_device_as_many_as_it_can() 
 }
 
 #[test]
+fn a_busy_vulkan_peer_only_falls_back_to_ram_for_an_automatic_split() {
+    let mut two = PlacementConfig {
+        device: "vulkan:0".into(),
+        second_device: Some("vulkan:1".into()),
+        auto_vulkan_second: true,
+        ..config(GIB * 7 / 2 + RUNTIME)
+    };
+    let mut sizes = sizes();
+    sizes.cpu_prompts.fill(true);
+    let split = Plan::split(&two, &sizes, None, Some(4 * GIB)).unwrap();
+    assert_eq!((split.second_layers, split.cpu_expert_layers), (2, 0));
+    let single = Plan::split(&two, &sizes, None, Some(GIB)).unwrap();
+    assert_eq!((single.second_layers, single.cpu_expert_layers), (0, 3));
+    assert_eq!(single.second_budget, 0);
+    two.auto_vulkan_second = false;
+    assert!(Plan::split(&two, &sizes, None, Some(GIB)).is_err());
+}
+
+#[test]
 fn a_layers_cache_and_state_go_where_the_layer_does() {
     // The first layer's state, and the last's cache for the context (1 GB): the budget that holds the last two layers
     // without the cache holds only the last with it, and the second GPU takes the state with the first three.
@@ -475,6 +494,29 @@ fn seeing(config: PlacementConfig) -> PlacementConfig {
 
 fn vision_place(plan: &Plan) -> &VisionPlace {
     &plan.vision.as_ref().expect("a tower").0
+}
+
+#[test]
+fn a_vulkan_peer_keeps_the_tower_only_when_it_holds_decoder_layers() {
+    let place = |budget, auto_vulkan_second| {
+        let gpu = seeing(PlacementConfig {
+            device: "vulkan:0".into(),
+            second_device: Some("vulkan:1".into()),
+            auto_vulkan_second,
+            ..config(budget)
+        });
+        Plan::split(&gpu, &sizes(), None, Some(16 * GIB))
+            .unwrap()
+            .with_vision(&gpu, &sizes(), false)
+    };
+    for auto in [true, false] {
+        let single = place(16 * GIB, auto);
+        assert_eq!(single.second_layers, 0);
+        assert_eq!(*vision_place(&single), VisionPlace::Kept("vulkan:0".into()));
+        let split = place(GIB * 7 / 2 + RUNTIME, auto);
+        assert_eq!(split.second_layers, 2);
+        assert_eq!(*vision_place(&split), VisionPlace::Kept("vulkan:1".into()));
+    }
 }
 
 #[test]

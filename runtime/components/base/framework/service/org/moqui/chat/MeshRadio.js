@@ -40,17 +40,9 @@ const FEATURE_CAP = 1000
 /** The sealed permission that keeps, gives and deletes a radio's key, besides ChatBridgeAdmin. */
 const KEY_PERMISSION = "MESH_RADIO_KEY"
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = value => value == null || String(value).trim() === ""
+const {blank, find, one, toMillis, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const L = text => ec.l10n.localize(text)
 const say = (text, values) => ec.resource.expand(L(text), "", values || {})
-const toMillis = value => {
-    if (value == null || value === "") return null
-    const number = Number(value)
-    return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => toMillis(ec.user.nowTimestamp)
 const numberOf = value => (value == null || value === "" ? null : typeof value === "object" ? value.toNumber() : Number(value))
 const fingerprintOf = key =>
     String(key || "")
@@ -271,7 +263,12 @@ function linkSafe(row) {
 /** Whether the caller may act on a radio's key: ChatBridgeAdmin, the sealed MESH_RADIO_KEY and a recent sign-in. */
 function keyCaller() {
     if (!admin()) return {reasonCode: "notAllowed"}
-    if (!ec.user.hasPermission(KEY_PERMISSION)) return refuse("notAllowed", "A radio's key needs the Mesh radio key permission")
+    return sealedCaller(KEY_PERMISSION, "A radio's key needs the Mesh radio key permission")
+}
+
+/** Why the caller may not do what needs the sealed `permission` (`text`, when they lack it) and a recent sign-in. */
+function sealedCaller(permission, text) {
+    if (!ec.user.hasPermission(permission)) return refuse("notAllowed", text)
     // require#RecentAuth, with authorization on (this file's operations run with it off, which that service would take
     // as a job's call and pass): refused, it adds its error and the X-Moqui-Reauth header, so a browser form asks the
     // user to confirm who they are and sends again
@@ -476,4 +473,4 @@ function execute(op, parameters) {
     }
 }
 
-;({execute})
+;({execute, sealedCaller})

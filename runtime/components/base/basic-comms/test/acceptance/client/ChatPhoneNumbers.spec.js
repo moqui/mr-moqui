@@ -8,7 +8,7 @@
 // room, with the SMS banner and Text message in its composer. The user and the number are ChatWalkFixtures'. An acceptance
 // test (a walk against the suite's server):
 // ./moq accept basic-comms --spec ChatPhoneNumbers
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 const OURS = "+15550007000"
 const MEMBER = "+15552227100"
 const TEXTED = "+15552227200"

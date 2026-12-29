@@ -11,8 +11,8 @@ What an outside reviewer of MR Moqui's stored-secret protection reads, in order,
    ([Attack-Surface-Data](Attack-Surface-Data.md#threat-model-stored-secrets)), with the secret inventory beside it.
 2. **The seal** (`crates/moqui-core/src/seal/`): the root key and its keeper (`mod.rs`), `seal.json` (`file.rs`), the
    bootstrap secrets and the `SecretValue` data key (`bootstrap.rs`), the `SecretValue` rows (`secrets.rs`), recovery
-   shares (`recovery.rs`), `rekey` and `rotate-root` (`rotate.rs`), the recovery bundle (`export.rs`), and the unseal
-   methods (`methods/`: `passphrase`, `shamir`, `tpm`, `kms`, `transit`, `dev`). The operator socket and its peer
+   shares (`recovery.rs`), `rekey` and `rotate-root` (`rotate.rs`) and the move of the rows to a new root key's keys
+   (`settle.rs`), the recovery bundle (`export.rs`), and the unseal methods (`methods/`: `passphrase`, `shamir`, `tpm`, `kms`, `transit`, `dev`). The operator socket and its peer
    check are `crates/moqui-host/src/operator/`.
 3. **The primitives** (`crates/moqui-vault/src/`): AES-256-GCM with length-prefixed associated data (`aead.rs`), HKDF
    and Argon2id (`kdf.rs`), key types that zero on drop (`keys.rs`). The seal uses these; the vaults use them too

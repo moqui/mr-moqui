@@ -107,9 +107,9 @@ along with this software (see the LICENSE.md file). If not, see
             from its sent state: the status and sendOutcome stay what the transport left, the message is never marked
             Sent, and it is then listed as settled, out of what needs attention. One settled as notDelivered may be sent
             again (retry#MailOutcome). A settled message is not settled again (ALREADY_SETTLED). abandon closes a failed
-            or uncertain message of the mail service's own (Cancelled: not offered again). Nothing is sent. A registered
-            owner's message is reconciled by that owner's own service first, which checks the owner's permission
-            (OWNER_RECONCILES when it offers none), and the settlement is then recorded here the same way; a mail
+            or uncertain message of the mail service's own, or one whose registered owner answers abandonEligible
+            (Cancelled: not offered again). Nothing is sent. A registered owner's message is otherwise reconciled by that
+            owner's own service first, which checks the owner's permission (OWNER_RECONCILES when it offers none), and the settlement is then recorded here the same way; a mail
             account's message is its sender's (OWNER_ONLY). Refused too for a message that is not uncertain
             (NOT_UNCERTAIN, for delivered and notDelivered), one sent or cancelled (NOT_FAILED), a stale revision and an
             owner that could not be asked. With an operationKey a repeat answers the first result. Needs
@@ -137,9 +137,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationMail.js').execute('reconcileMailOutcome', context))</script></actions>
     </service>
     <service verb="claim" noun="MailOutcomeRetry" allow-remote="false">
-        <description>Internal to retry#MailOutcome (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): in a
-            transaction of its own, the message locked and, while it is still at the revision read and still known not
-            sent, marked uncertain with the claim's time, so a second request and a server that stops part way both find
+        <description>Internal to retry#MailOutcome, and to a registered owner that sends the stored message itself, which has
+            checked who asks (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): in a transaction of its own (an
+            owner's, in the one that prepares the message), the message locked and, while it is still at the revision read
+            and still known not sent, marked uncertain with the claim's time, so a second request and a server that stops part way both find
             it held; a settlement as not delivered is cleared by the mail service when the send begins, not here. With
             release the claim's time is cleared.</description>
         <in-parameters>
@@ -155,8 +156,10 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a registered owner of mail send outcomes answers (moqui.server.MailOutcomeOwner ownerService):
             which of the given EmailMessages are its own (ownerList: emailMessageId, ownerRef the owner's own record,
             ownerStateText its state there in words, retryEligible and reconcileEligible when its recover service would
-            take that action now, selfRetrying when it tries the message again on its own). A message it does not answer
-            is not its own. It reads its own records only and returns no address, subject or body.</description>
+            take that action now, abandonEligible when the mail queue may close the message, which it does itself without
+            asking recover (not answered, it may not), selfRetrying when it tries the message again on its own). Only true
+            counts as yes. A message it does not answer is not its own. It reads its own records only and returns no
+            address, subject or body.</description>
         <in-parameters><parameter name="emailMessageIdList" type="List" required="true"/></in-parameters>
         <out-parameters><parameter name="ownerList" type="List"/></out-parameters>
     </service>
@@ -169,6 +172,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="emailMessageId" required="true"/>
             <parameter name="ownerRef"/>
             <parameter name="action" required="true"><description>retry, sent or notSent</description></parameter>
+            <parameter name="expectedRevision"><description>The message's revision that the person read, for an owner that sends the
+                stored message itself: claim#MailOutcomeRetry takes it</description></parameter>
             <parameter name="reason"/>
             <parameter name="operationKey"/>
         </in-parameters>
@@ -270,6 +275,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Recovery (OperationRecovery.js; impl-admin P13) ========== -->
 
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="preview" noun="Recovery" allow-remote="false">
         <description>What may be done now to each of up to 25 operational records of one kind (targetKind: SystemMessage, or
             ServiceJob, a scheduled job by its jobName, whose one action is retry: a run outside its schedule),
@@ -295,6 +301,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationRecovery.js').execute('previewRecovery', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="execute" noun="Recovery" allow-remote="false" transaction-timeout="1800">
         <description>The registered action (retry, requeue, reconcile with a resolution done or notDone, cancel) on each of
             up to 25 records of one kind, with the reason (required, kept in the audit log), each named with the revision
@@ -351,6 +358,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationRecovery.js').execute('callOwnerService', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/RecoverWork -->
     <service verb="find" noun="RecoveryTargets" type="interface">
         <description>What the owner of a registered recovery answers about its records (moqui.server.RecoveryDescriptor
             describeService): for those of the given ids that are its own (targetList: targetId, ownerRef the owner's own
@@ -446,6 +454,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('getJob', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="store" noun="Job" allow-remote="false">
         <description>Change what a job's owner registered as changed here (moqui.server.JobRegistration), at the revision
             read; every change is checked before any is written. cronExpression: only where the schedule is registered
@@ -490,6 +499,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('storeJob', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="find" noun="JobRuns" allow-remote="false">
         <description>Job runs (moqui.service.job.ServiceJobRun), newest first, a page at a time (runList, runCount),
             within a bounded range: from fromDate (by default defaultDays days back, at most rangeDays) to thruDate.
@@ -565,6 +575,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/OperationJobs.js').execute('getJobRunItems', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RunJob -->
     <service verb="apply" noun="JobRecovery" allow-remote="false">
         <description>Internal to execute#Recovery (in no group's grant; it checks ADMIN_OPERATION_MANAGE itself): one step
             on a job in a transaction of its own, its lock row locked, the job still as it was read and no run holding
@@ -770,7 +781,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Rotate a purpose of the keyring, or all of them, as moqui operator rotate does (plans/archive/Sealed-Secrets.md
             §3.11): a new version is active at once; the version before only decrypts (an encryption key, until the rewrap
             moves its values) or verifies for the purpose's lifetime (a signing key). With emergency the versions before
-            verify nothing from now on, every session ends (sessionsEnded) and externalList names the credentials to change
+            verify nothing from now on, every session ends (sessionsEnded), with the SSH connections signed in by a password,
+            and externalList names the credentials to change
             at their providers. Needs the sealed KEY_ROTATE and a sign-in in the last five minutes (reasonCode
             reauthRequired when not); writes an audit row for each purpose rotated, with no value.</description>
         <in-parameters>
@@ -783,7 +795,35 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="externalList" type="List"/>
             <parameter name="sessionsEnded" type="Long"/>
             <parameter name="accountsEnded" type="Long"/>
+            <parameter name="accountsNotEnded" type="Long"><description>The accounts of which a session, or an SSH connection
+                signed in by a password, was not ended: each is in the log</description></parameter>
+            <parameter name="sessionsNotEnded" type="Boolean"><description>True when the sessions, or the accounts that have
+                them, could not be read, so any may go on</description></parameter>
             <parameter name="reasonCode"/>
         </out-parameters>
+    </service>
+    <service verb="rotate" noun="DueKeys" type="rust" location="moqui_core::service::key_age::rotate_due_keys"
+            allow-remote="false" transaction="ignore" outside-effect="process">
+        <description>The daily job rotate_DueKeys_daily: while seal@rotate-due-keys is on, rotate each key of the keyring whose
+            active version is older than seal@key-rotation-days or, of an encryption key, has sealed a quarter of the values one
+            may, as rotate#Key does and never in an emergency; a purpose whose rotation waits for the members of a cluster is
+            left alone, and a rotation that had stopped after its version was written is finished. Each writes an audit row; the administrators are told
+            (topic KeyRotation) which were rotated and which failed, to be tried the next day. With the setting off, nothing.
+            A signed-in caller needs the sealed KEY_ROTATE.</description>
+        <out-parameters>
+            <parameter name="rotatedList" type="List"/>
+            <parameter name="failedList" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="check" noun="KeyAges" type="rust" location="moqui_core::service::key_age::check_key_ages"
+            allow-remote="false" transaction="ignore">
+        <description>The readiness provider admin.keyAges, answering the readiness contract's checks and changing nothing: a
+            warning KEYS_OVERDUE naming each key of the keyring and each secret in the server's store past its age by the key
+            policy (docs/security/Key-Policy.md), with its days, and each encryption key that has sealed a quarter of the values
+            one may, never a value. One given by the conf, the environment or
+            seal.json has no date and is not named. Refuses (PERMISSION_DENIED) a caller with no
+            ADMIN_OPERATION_VIEW.</description>
+        <in-parameters><parameter name="providerKey" required="true"/></in-parameters>
+        <out-parameters><parameter name="checks" type="List"/></out-parameters>
     </service>
 </services>

@@ -177,11 +177,11 @@ function schema_labels(schema) {
         if (!labels.length) labels = schema_labels(schema)
         if (!labels.length && schema && schema.type === "boolean") {
             const query = o.instruction || schema.description
-            if (!query) throw new Error("qwen3_rerank: a yes or no question needs an instruction")
+            if (!query) throw new Error("request refused: a yes or no question needs an instruction")
             const p = score(model, [prompt(model, o.task || model.task || YES_NO_TASK, query, text)])[0]
             return {label: p >= 0.5 ? "yes" : "no", scores: {yes: p, no: 1 - p}}
         }
-        if (!labels.length) throw new Error("qwen3_rerank: classify needs labels, or a schema with values or a boolean")
+        if (!labels.length) throw new Error("request refused: classify needs labels, or a schema with values or a boolean")
         const instruct = o.instruction || o.task || model.task || LABEL_TASK
         const p = score(
             model,
@@ -200,7 +200,7 @@ function schema_labels(schema) {
         } else if (mode === "p_yes") {
             labels.forEach((label, i) => (scores[label] = p[i]))
         } else {
-            throw new Error(`qwen3_rerank: scores_mode '${mode}' is not p_yes or softmax`)
+            throw new Error(`request refused: scores_mode '${mode}' is not p_yes or softmax`)
         }
         return {label: labels[best], scores}
     }

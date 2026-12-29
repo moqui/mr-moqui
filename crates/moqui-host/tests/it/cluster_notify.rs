@@ -173,9 +173,9 @@ fn a_notify_that_arrives_while_the_request_queue_is_full_is_applied_once_there_i
 
 fn raw_connection(gate: &crate::common::Gate) -> PostgresConn {
     let data = std::fs::canonicalize(gate.cluster_dir.join("data")).unwrap();
-    let password = std::fs::read_to_string(gate.cluster_dir.join("pgpass")).unwrap();
-    PostgresDriver::unix_socket("postgres", "moqui", data)
-        .password(password.trim())
+    let (user, password) = crate::common::app_login(gate);
+    PostgresDriver::unix_socket(user, "moqui", data)
+        .password(password)
         .connect_postgres()
         .unwrap()
 }

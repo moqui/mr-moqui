@@ -17,7 +17,7 @@
         <set field="fv" from="{pick: 'B', when: 'yes', other: 'x'}"/>
     </actions>
     <widgets>
-        <form-list name="Selectable" list="rowList" transition="save" select-columns="true" saved-finds="true" show-text-button="true" show-pdf-button="true" show-page-size="true">
+        <form-list name="Selectable" list="rowList" transition="save" select-columns="true" saved-finds="true" show-text-button="true" show-pdf-button="true" show-page-size="true" header-dialog="false">
             <row-selection id-field="id" parameter="ids">
                 <action>
                     <dialog button-text="Update All" title="Update Selected"/>
@@ -34,7 +34,7 @@
         <form-list name="Everyone" list="rowList" multi="true" transition="saveAll" paginate="false">
             <field name="id"><default-field><hidden/></default-field></field>
             <field name="title"><default-field><text-line/></default-field></field>
-            <field name="part"><default-field><drop-down><dynamic-options transition="treeItems"><depends-on field="title"/></dynamic-options></drop-down></default-field></field>
+            <field name="part"><default-field><drop-down><dynamic-options transition="treeItems" server-search="false"><depends-on field="title"/></dynamic-options></drop-down></default-field></field>
             <field name="go"><default-field title="Save All"><submit/></default-field></field>
         </form-list>
         <form-single name="Choices" map="fv" transition="save">
@@ -45,7 +45,7 @@
             <field name="serial"><default-field><text-line/><visible-when field="pick" operator="not-empty"/><require-when field="pick" value="B"/></default-field></field>
             <field name="watch"><default-field><display dynamic-transition="treeItems"><depends-on field="pick" parameter="p"/></display></default-field></field>
             <field name="between"><default-field><date-find type="time"/></default-field></field>
-            <field name="note"><default-field><text-area editor-type="md" rows="5"/></default-field></field>
+            <field name="note"><default-field><text-area editor-type="md" rows="5" default-transition="treeItems"><depends-on field="pick"/></text-area></default-field></field>
         </form-single>
         <section-iterate name="Rows" list="entries" entry="entry" paginate="true"><widgets><label text="entry ${entry.n}"/></widgets></section-iterate>
         <container-box initial="closed"><box-header title="Closed"/><box-body><label text="inside"/></box-body></container-box>

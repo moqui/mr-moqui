@@ -16,7 +16,7 @@ use super::*;
 use moqui_lib::object::to_plain_string;
 
 use crate::entity::crypto::CryptConfig;
-use crate::entity::field_rw::DECRYPT_FAILED;
+use crate::entity::field_rw::decrypt_failed;
 
 const AUDITED: &str = "moqui.test.TestAuditedSecret";
 
@@ -151,7 +151,7 @@ fn a_hot_path_field_and_a_handle_are_counted() {
 fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     let (facade, log) = logged();
     log.fail_writes(true);
-    assert_eq!(read(&facade, "requiredText"), DECRYPT_FAILED);
+    assert_eq!(read(&facade, "requiredText"), decrypt_failed());
     assert_eq!(read(&facade, "loggedText"), "logged");
     assert_eq!(read(&facade, "loggedText"), "logged");
     for _ in 0..MAX_ATTEMPTS {
@@ -165,14 +165,14 @@ fn with_the_store_down_a_required_read_fails_and_others_leave_a_gap() {
     assert_eq!(rows(&facade, "decrypt").len(), 1, "the required read's own line");
 }
 
-/// A write that fails once keeps its lines for the next: nothing is lost and no gap is written.
+/// A write that fails once keeps its lines for the next: nothing is lost and no gap is written. One write is told to fail, and
+/// not all for a while: the writer writes every log when the test beside this one flushes its own.
 #[test]
 fn a_failed_write_keeps_its_lines_for_the_next() {
     let (facade, log) = logged();
     assert_eq!(read(&facade, "loggedText"), "logged");
-    log.fail_writes(true);
+    log.fail_one_write();
     log.flush();
-    log.fail_writes(false);
     log.flush();
     assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert!(rows(&facade, "gap").is_empty());
@@ -248,6 +248,11 @@ fn the_purge_deletes_rows_past_the_retention() {
     assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert_eq!(purge(&facade, now_millis()).unwrap(), 0, "a row of today is kept");
     let later = now_millis() + i64::try_from(retention_days() + 1).unwrap() * 86_400_000;
+    {
+        let _failing = crate::testing::FailTable::new("secret_access_log");
+        assert!(purge(&facade, later).is_err(), "a purge that could not delete says so");
+    }
+    assert_eq!(rows(&facade, "decrypt").len(), 1);
     assert_eq!(purge(&facade, later).unwrap(), 1);
     assert!(rows(&facade, "decrypt").is_empty());
 }

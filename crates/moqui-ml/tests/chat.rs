@@ -389,9 +389,15 @@ fn a_gguf_of_each_architecture_runs_to_transformers_logits() {
     let dir = scratch("logits");
     let script = logits_script(&dir);
     let engine = engine(common::tiny_device());
+    // Vulkan's cooperative matrices (NVIDIA's) multiply f32 matrices at f16 and add up in f32: 0.0022 off here
+    let f32_tol = if matches!(common::tiny_device(), DeviceKind::Vulkan(_)) {
+        5e-3
+    } else {
+        2e-4
+    };
     for arch in ["qwen3", "qwen2", "llama"] {
         let model = &tiny["models"][arch];
-        for (quant, tol) in [(GgmlDType::F32, 2e-4), (GgmlDType::Q8_0, 0.15)] {
+        for (quant, tol) in [(GgmlDType::F32, f32_tol), (GgmlDType::Q8_0, 0.15)] {
             let file = format!("{arch}-{quant:?}.gguf");
             write_gguf(&dir.join(&file), model, Vec::new(), quant, &|_, _| {});
             let spec = spec(
@@ -575,6 +581,21 @@ fn the_chat_script_streams_ends_and_reports_its_settings() {
 
     // a prompt the context cannot hold
     let long = "word ".repeat(300);
+    let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
+    assert_eq!(overflow["finish"], "context_overflow");
+    // one that is longer still than the text a template may give, which it writes as JSON
+    drop(session);
+    let session = engine
+        .open(
+            &chat_spec(
+                &dir,
+                json!({"max_tokens": 256, "chat_template": "{{ messages | tojson }}"}),
+            ),
+            "test",
+            json!({}),
+        )
+        .expect("open");
+    let long = "word ".repeat(1_000_000);
     let (_, overflow) = generate(&session, json!([user(&long)]), json!({"max_tokens": 4}));
     assert_eq!(overflow["finish"], "context_overflow");
 }
@@ -1143,6 +1164,17 @@ fn untrusted_text_carries_no_added_token() {
         tools("pays"),
     );
     assert_eq!(count(&own, &[tool_call]), count(&none, &[tool_call]) + 1);
+    // where it writes about a turn's token, or its calls are apart from its text, a token's text is text
+    for reply in [
+        json!({"role": "assistant", "content": "A turn ends with <|im_end|>, a result with </tool_response>."}),
+        json!({"role": "assistant", "content": "A call starts with <tool_call>.", "neutral_assistant": true}),
+    ] {
+        let mut said = reply.clone();
+        said["content"] = json!("A turn ends.");
+        let (text, about) = prompt(json!([user("how"), reply, user("again")]), tools("pays"));
+        let (_, plain) = prompt(json!([user("how"), said, user("again")]), tools("pays"));
+        assert_eq!(count(&about, &added), count(&plain, &added), "{text}");
+    }
     // with `neutral_assistant` (the LLM gateway's, whose caller wrote the assistant's text too) it is ordinary text
     let (_, result) = generate(
         &session,
@@ -1545,4 +1577,584 @@ fn timings_of_the_real_ggufs() {
         drop(session);
         engine.shutdown();
     }
+}
+
+/// The model writes one recipient at a time. Grammar masks may start only *after* the final header.
+#[test]
+fn glimmer_waits_for_the_user_channel_before_constraining_json() {
+    let dir = scratch("atem");
+    let script = dir.join("atem.js");
+    std::fs::write(&script, r#";(() => {
+        const C = ec.ml.require("lib/chat_text.js")
+        const pieces = [" to=self", "<|message|>", "thinking", "<|eom|>", "<|start|>assistant", " to=user", "{}", "<|eot|>"]
+        const tok = {added_tokens: [], token_to_id: t => pieces.includes(t) ? pieces.indexOf(t) : null,
+            decode: ids => ids.map(i => pieces[i]).join("")}
+        ec.ml.Grammar = function() {return {accept: id => id === 6}}
+        function load() {return C.chat_model(tok, "<atem:invoke<|message|>", {}, {eos: new Set([3])})}
+        function generate(model, messages, options, onToken) {
+            const r = C.reply(model, {schema:{type:"object"}}, [], [], Date.now(), onToken)
+            const ids = options.implicit ? [0,1,2,3,4,1] : [0,1,2,3,4,5,1]
+            for (const id of ids) {
+                if (!r.schema_waits || r.grammar || !r.take(id)) throw Error("early grammar or stop")
+            }
+            if (r.schema_waits || !r.grammar || !r.take(6) || r.take(7)) throw Error("missed user reply")
+            const result = r.end()
+            return {text:result.text, finish:result.finish, usage:{input:1,output:result.output,reasoning:result.reasoning}}
+        }
+        return {load,generate,info:()=>({context:128}),reset:()=>{}}
+    })()"#).unwrap();
+    let spec = spec("atem", Mode::Chat, script, &dir, &[], json!({}));
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let (stream, result) = generate(&session, json!([user("test")]), json!({}));
+    assert_eq!(stream.concat(), result["text"]);
+    assert!(stream.concat().ends_with(" to=user<|message|>{}"));
+    assert_eq!(result["finish"], "stop");
+    assert_eq!(result["usage"]["reasoning"], 1);
+    let (stream, result) = generate(&session, json!([user("test")]), json!({"implicit":true}));
+    assert!(stream.concat().ends_with("assistant<|message|>{}"));
+    assert_eq!(result["finish"], "stop");
+}
+
+#[test]
+fn glimmer_places_images_and_keeps_a_text_only_prompt_without_a_projector() {
+    let dir = scratch("glimmer-images");
+    let script = dir.join("glimmer-images.js");
+    std::fs::write(&script, r#";(() => {
+        const C = ec.ml.require("lib/chat_text.js")
+        const V = ec.ml.require("lib/glimmer_vision.js")
+        const tok = {added_tokens: [], token_to_id: t => V.media.indexOf(t),
+            encode: t => t.split("<|patch|>").flatMap((_, i) => i ? [0, 8] : [8])}
+        const template = "{# <atem:invoke <|message|> #}{% for p in messages[0].content %}{% if p.type == 'image' %}<|patch|>{% else %}{{ p.text }}{% endif %}{% endfor %}"
+        function load() {
+            const q = {vision:false, image_tokens:n => n, encode:n => ({shape:[n,6656]})}
+            return C.chat_model(tok, template, {}, {q, media: V.media})
+        }
+        function generate(m, messages, options, onToken) {
+            const parts = [{type:"text", text:"Literal <|patch|>"}]
+            const read = () => V.prompt(m, [{role:"user",content:parts}], {images:[2,1]}, [], "low")
+            if (read().ids.join() !== "8") throw Error("text created an image")
+            parts.push({type:"image",image:0}, {type:"image",image:1})
+            let refused = false
+            try { read() } catch (e) { refused = String(e).includes("image refused") }
+            if (!refused) throw Error("image accepted without projector")
+            m.q.vision = true
+            const p = read()
+            if (p.ids.join() !== "8,1,0,0,2,8,1,0,2,8" || p.images.map(i => i.start).join() !== "2,7")
+                throw Error("incorrect image positions")
+            // what does not fit is told from the images' sizes, before one is encoded
+            m.context = 10
+            refused = false
+            try { read() } catch (e) { refused = String(e).includes("exceed the model context") }
+            if (!refused || p.images.some(i => i.embeds)) throw Error("an image was encoded with the prompt")
+            // more than one image that the projector has no time for is told as the call starts
+            const told = (images, seconds, time_ms, spent) => {
+                m.q.vision_seconds = seconds
+                try { V.in_time(m, images, time_ms, spent); return "" } catch (e) { return String(e.message) }
+            }
+            const late = told(p.images, n => n * 4, 10000, 1000)
+            if (late !== "image refused: 2 images take about 12 s here, where the vision projector runs on the CPU, and the call has 9 s left: send fewer or smaller ones")
+                throw Error("in time: " + late)
+            for (const [images, seconds, time_ms] of [
+                [p.images, n => n * 4, 14000],
+                [p.images, () => null, 1],
+                [p.images, n => n * 4, undefined],
+                [p.images.slice(0, 1), n => n * 4, 1],
+                [[], n => n * 4, 1]
+            ]) {
+                const why = told(images, seconds, time_ms, 1000)
+                if (why) throw Error("refused: " + why)
+            }
+            for (const image of p.images) V.encode(m, image)
+            if (p.images.map(i => i.embeds.shape[0]).join() !== "2,1") throw Error("rows")
+            onToken("ok")
+            return {text:"ok",finish:"stop",usage:{input:p.ids.length,output:1}}
+        }
+        return {load, generate, info:()=>({context:128}), reset:()=>{}}
+    })()"#).unwrap();
+    let spec = spec("glimmer-images", Mode::Chat, script, &dir, &[], json!({}));
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let (_, result) = generate(&session, json!([user("test")]), json!({}));
+    assert_eq!(result["text"], "ok");
+}
+
+/// Exercise the native script with Meta's template on the actual target and drafter from the catalog.
+#[test]
+#[ignore = "acceptance: GLIMMER_GGUF, optional GLIMMER_DRAFT and MOQUI_ML_TEST_DEVICE"]
+fn real_glimmer_chat() {
+    let path = PathBuf::from(std::env::var("GLIMMER_GGUF").unwrap());
+    let dir = path.parent().unwrap();
+    let draft = std::env::var_os("GLIMMER_DRAFT").map(PathBuf::from);
+    let projector = std::env::var_os("GLIMMER_PROJECTOR").map(PathBuf::from);
+    let files: Vec<&str> = std::iter::once(&path)
+        .chain(draft.iter())
+        .chain(projector.iter())
+        .map(|p| p.file_name().unwrap().to_str().unwrap())
+        .collect();
+    let kv = if std::env::var_os("GLIMMER_FP8").is_some() {
+        "fp8"
+    } else if std::env::var_os("GLIMMER_INT4").is_some() {
+        "int4"
+    } else {
+        "auto"
+    };
+    let spec = spec(
+        "real-glimmer",
+        Mode::Chat,
+        ml_dir().join("glimmer.js"),
+        dir,
+        &files,
+        json!({"places_itself":true,"max_tokens":131072,"kv_cache":kv,"layer_split":"primary","contexts":2,"batches":true}),
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    eprintln!("Glimmer {info}");
+    assert_eq!(info["tool_format"], "atem");
+    let question = json!([user("What is the capital of France? Answer in one word.")]);
+    let ask = |messages: Value, opts: Value| {
+        let (pieces, result) = generate(&session, messages, opts);
+        assert_eq!(pieces.concat(), result["text"]);
+        eprintln!("answer {result}");
+        result
+    };
+    let opts = json!({"temperature":0,"reasoning_effort":"none","max_tokens":128,"echo":true});
+    let first = ask(question.clone(), opts.clone());
+    // llama.cpp 08c00f2 /apply-template and /tokenize with the same GGUF. Exactly one BOS,
+    // followed by the system header and the invariant first line of the Meta template.
+    assert_eq!(
+        &first["prompt"]["ids"].as_array().unwrap()[..20],
+        [
+            200000, 200022, 15651, 200023, 4662, 583, 315, 3224, 4263, 4625, 7475, 1565, 29328, 618, 24227, 101712,
+            17553, 71234, 368, 111198
+        ]
+        .map(Value::from)
+    );
+    assert!(first["prompt"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Reasoning strength: 8."));
+    assert!(first["text"].as_str().unwrap().contains("Paris"));
+    if draft.is_some() {
+        let mut opts = opts.clone();
+        opts["drafts"] = json!(0);
+        let plain = ask(question.clone(), opts);
+        assert_eq!(first["text"], plain["text"]);
+    }
+    let schema = json!({"type":"object","properties":{"capital":{"type":"string"}},"required":["capital"],"additionalProperties":false});
+    let answer = ask(
+        question.clone(),
+        json!({"schema":schema,"temperature":0,"max_tokens":128}),
+    );
+    let text = answer["text"].as_str().unwrap();
+    let content = text.split(" to=user<|message|>").last().unwrap();
+    let parsed: Value = serde_json::from_str(content).unwrap();
+    assert!(parsed["capital"].is_string());
+    let tools = json!([{"type":"function","function":{"name":"get_weather","description":"Find a city's weather","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}]);
+    let weather = ask(
+        json!([user("Use the get_weather tool to look up the temperature in Paris.")]),
+        json!({"tools":tools,"seed":22,"temperature":0.2,"max_tokens":128}),
+    );
+    assert!(weather["text"].as_str().unwrap().contains("<atem:invoke"));
+    // Chat Completions replay after a tool call. The self message and commentary remain
+    // separate and precede the invocation. The template looks up the tool's name from its ID.
+    let replay = ask(
+        json!([{"role":"system","content":"Help."},user("Ask."),
+            {"role":"assistant","content":"Checking","reasoning_content":"plan","tool_calls":[
+                {"id":"a","type":"function","function":{"name":"find","arguments":{"code":"021"}}}]},
+            {"role":"tool","tool_call_id":"a","content":"result"}]),
+        json!({"temperature":0,"max_tokens":1,"echo":true,"reasoning_effort":"low",
+            "tools":[{"type":"function","function":{"name":"find","description":"Search.",
+                "parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}]}),
+    );
+    let rendered = replay["prompt"]["text"].as_str().unwrap();
+    assert!(rendered.contains(r#""additionalProperties": false}"#));
+    assert!(
+        rendered.ends_with(concat!(
+            "<|start|>user<|message|>Ask.<|eot|><|start|>assistant to=self<|message|>plan<|eom|>",
+            "<|start|>assistant to=commentary<|message|>Checking<|eom|><|start|>assistant to=find<|message|>",
+            "<atem:function_calls>\n<atem:invoke name=\"find\">\n<atem:parameter name=\"code\">021</atem:parameter>\n",
+            "</atem:invoke>\n</atem:function_calls><|eot|><|start|>tool find<|message|>",
+            "<tool_output name=\"find\">\nresult\n</tool_output><|eot|><|start|>assistant"
+        )),
+        "{rendered}"
+    );
+    let second = engine.open(&spec, "second", json!({})).unwrap();
+    let options = json!({"temperature":0,"max_tokens":64,"cache":"conversation"});
+    let start = Instant::now();
+    let (a, b) = std::thread::scope(|scope| {
+        let next = scope.spawn(|| {
+            generate(
+                &second,
+                json!([user("What is 5 + 4? Answer in digits.")]),
+                json!({"temperature":0,"max_tokens":64}),
+            )
+        });
+        let mine = generate(&session, question.clone(), options.clone());
+        (mine.1, next.join().unwrap().1)
+    });
+    eprintln!("two slots in {:?}: {a} / {b}", start.elapsed());
+    assert_eq!(first["text"], a["text"]);
+    assert!(b["text"].as_str().unwrap().contains('9'));
+    let text = a["text"].as_str().unwrap();
+    let (thought, content) = text.split_once("<|eom|><|start|>assistant to=user<|message|>").unwrap();
+    let reasoning = thought.trim_start_matches(" to=self<|message|>");
+    let follow = ask(
+        json!([question[0],{"role":"assistant","content":content,"reasoning_content":reasoning},user("What country is it in?")]),
+        options,
+    );
+    assert!(follow["usage"]["cached"].as_u64().unwrap() > 0);
+    assert!(follow["text"].as_str().unwrap().contains("France"));
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if projector.is_some() {
+        use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&[255, 0, 0].repeat(112 * 112), 112, 112, ExtendedColorType::Rgb8)
+            .unwrap();
+        let messages = json!([{"role":"user","content":[{"type":"image","image":0},{"type":"text","text":"What single color is this? Answer in one word."}]}]);
+        let reply = session
+            .call(Request::Generate {
+                messages,
+                options: json!({"temperature":0,"max_tokens":128}),
+                images: vec![png],
+            })
+            .unwrap();
+        let Response::Generated { result, .. } = reply else {
+            panic!("image response")
+        };
+        eprintln!("image {result}");
+        assert!(result["text"].as_str().unwrap().to_lowercase().contains("red"));
+    }
+}
+
+/// Two tiny shards stand in for the split GGUF. Check which tokens are supplied to the embedded
+/// template, that the seed is kept across runs, and that only an exact prefix can resume a snapshot.
+#[test]
+fn nemochonk_uses_the_gguf_template_and_resumes_only_the_same_conversation() {
+    let dir = scratch("nemochonk-turns");
+    let script = dir.join("nemochonk-turns.js");
+    std::fs::write(
+        &script,
+        r#";(() => {
+        const pieces = ["", "<s>", "</s>", "[THINK]", "plan", "[/THINK]", "answer", "[INST]"]
+        const tok = {
+            added_tokens: pieces.filter(t => t.startsWith("[") || t.startsWith("<")),
+            token_to_id: t => pieces.includes(t) ? pieces.indexOf(t) : null,
+            id_to_token: i => pieces[i],
+            decode: ids => ids.map(i => pieces[i]).join(""),
+            encode: (t, o) => {
+                if (o.add_special_tokens) throw Error("duplicate BOS")
+                if (t.includes("shared opening")) return Array(1024).fill(8).concat([7, 9])
+                return Array.from(t, c => c.charCodeAt(0))
+            }
+        }
+        const template = "{{ bos_token }}{{ reasoning_effort }}{{ tools[0].function.name }}" +
+            "{% for m in messages %}{{ m.content }}{% if m.role == 'assistant' %}{{ eos_token }}{% endif %}{% endfor %}"
+        ec.ml.Sampler = function(seed) {return {sample: (_, o) => {
+            if (seed !== 7 || o.min_p !== 0.005 || o.top_k !== 0) throw Error("sampling options")
+            return 3
+        }}}
+        ec.ml.NemoChonk = function(first, second) {
+            if (!first || !second || first === second) throw Error("GGUF shards")
+            return {
+                tokenizer: () => tok,
+                meta: key => key === "tokenizer.chat_template" ? template : key.endsWith("bos_token_id") ? 1 : 2,
+                held: () => ({}),
+                context: () => ({
+                    position: 0,
+                    prefill(chunk) {
+                        if (chunk.length > 8 || this.parked) throw Error("bad chunk")
+                        this.position += chunk.length
+                        return {}
+                    },
+                    step(anchor, history, opts) {
+                        if (history[history.length-1] !== anchor || opts.min_p !== 0.005) throw Error("bad step")
+                        if (opts.drafts > 0 && anchor === 3) {
+                            const out = [4, 5, 6, 2].slice(0, opts.drafts + 1)
+                            this.position += out.length
+                            return out
+                        }
+                        this.position++
+                        return [anchor === 6 ? 2 : anchor + 1]
+                    },
+                    snapshot() { return Object.assign({}, this, {parked: true}) },
+                    park() { this.parked = true; return 32 },
+                    resume(seed) { if (seed !== 7) throw Error("seed"); this.parked = false },
+                    dispose() {}
+                })
+            }
+        }
+        return ec.ml.require("nemochonk.js")
+    })()"#,
+    )
+    .unwrap();
+    let files = ["tiny-00002-of-00002.gguf", "tiny-00001-of-00002.gguf"];
+    for file in files {
+        std::fs::write(dir.join(file), b"unused").unwrap();
+    }
+    let spec = spec(
+        "nemochonk-turns",
+        Mode::Chat,
+        script,
+        &dir,
+        &files,
+        json!({"prefill_chunk":8, "mtp_drafts":3}),
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let mut messages = json!([user("[INST]")]);
+    let (_, short) = generate(
+        &session,
+        messages.clone(),
+        json!({
+            "max_tokens":3, "seed":7, "tools":[{"type":"function","function":{"name":"find"}}]
+        }),
+    );
+    assert_eq!(short["text"], "[THINK]plan[/THINK]");
+    assert_eq!(short["timings"]["mtp"], json!({"proposed":1, "accepted":1}));
+    let first = "<s>lowfind[\u{200c}INST]";
+    for (key, expected, cached) in [
+        ("a", first.to_string(), 0),
+        ("a", format!("{first}answer</s>next"), first.chars().count()),
+        ("b", format!("{first}answer</s>next"), 0),
+    ] {
+        let (parts, result) = generate(
+            &session,
+            messages.clone(),
+            json!({
+                "echo":true, "seed":7, "cache":key, "reasoning_effort":"none",
+                "tools":[{"type":"function","function":{"name":"find"}}]
+            }),
+        );
+        assert_eq!(parts.concat(), "[THINK]plan[/THINK]answer");
+        assert_eq!(result["usage"]["reasoning"], 3);
+        assert_eq!(result["usage"]["cached"], cached);
+        assert_eq!(result["prompt"]["text"], expected);
+        messages = json!([user("[INST]"), {"role":"assistant","content":"answer"}, user("next")]);
+    }
+    let messages = json!([{"role":"system","content":"shared opening"},user("question")]);
+    for (key, scope, whole, cached) in [
+        ("one", "A", false, 0),
+        ("two", "A", false, 1024),
+        ("three", "A", false, 1024),
+        ("four", "B", false, 0),
+        ("five", "A", true, 0),
+    ] {
+        let (_, result) = generate(
+            &session,
+            messages.clone(),
+            json!({
+                "seed":7, "cache":key, "cache_prefix":scope, "cache_whole":whole,
+                "tools":[{"type":"function","function":{"name":"find"}}]
+            }),
+        );
+        assert_eq!(result["usage"]["cached"], cached);
+    }
+}
+
+/// A tiny deterministic model that refuses to verify the wrong pending anchor. Only the exact
+/// continuation of the same conversation can reuse a parked prefix, even with an identical key.
+#[test]
+fn glimmer_script_maps_efforts_and_resumes_only_matching_prefixes() {
+    let dir = scratch("glimmer-turns");
+    let script = dir.join("glimmer-turns.js");
+    std::fs::write(
+        &script,
+        r#";(() => {
+        const pieces = [" to=user", "<|message|>", "Paris", "<|eot|>"]
+        const tok = {
+            added_tokens: [], token_to_id: t => pieces.includes(t) ? pieces.indexOf(t) : null,
+            id_to_token: () => "", decode: ids => ids.map(i => pieces[i]).join(""),
+            encode: t => t.includes("shared")
+                ? Array(1024).fill(8).concat(t.includes("ask") ? [9] : [])
+                : t.includes("next") ? [8,9,0,1,2,3,8] : t.includes("edited") ? [8,9,0,1,2,3,8,7] : t.includes("other") ? [4,5] : [8,9]
+        }
+        ec.ml.Sampler = function() {return {sample: () => 0}}
+        ec.ml.Glimmer = function() {
+            return {
+                plan: "test", contexts:2, tokenizer:()=>tok,
+                meta: key => key==="tokenizer.chat_template"
+                    ? "{{ reasoning_effort }} {{ messages[0].content }}{% if messages|length > 1 %} ask{% endif %}" : 3,
+                held: () => ({}),
+                context: () => ({
+                    position:0, parked:false,
+                    forward(chunk) {
+                        if (this.parked) throw Error("used parked cache")
+                        this.position += chunk.length
+                    },
+                    step(anchor,o,history) {
+                        if (anchor !== 0 || history.join() !== "0" || o.drafts !== 3) throw Error("wrong anchor or options")
+                        this.position += 3
+                        return [1,2,3]
+                    },
+                    snapshot(){return Object.assign({},this,{parked:true})},
+                    park(){this.parked=true;return 32},
+                    resume(){this.parked=false},
+                    dispose(){}
+                })
+            }
+        }
+        return ec.ml.require("glimmer.js")
+    })()"#,
+    ).unwrap();
+    let files = ["Muse-Glimmer-tiny.gguf", "dflash-tiny.gguf"];
+    for file in files {
+        std::fs::write(dir.join(file), b"unused").unwrap();
+    }
+    let spec = spec(
+        "glimmer-turns",
+        Mode::Chat,
+        script,
+        &dir,
+        &files,
+        json!({"max_tokens":2048,"drafts":3}),
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    for (text, level, target, cached) in [
+        ("first", "none", "low", 0),
+        ("next", "medium", "medium", 5),
+        ("edited", "high", "high", 7),
+        ("other", "max", "xhigh", 0),
+    ] {
+        let (parts, result) = generate(
+            &session,
+            json!([user(text)]),
+            json!({"echo":true,"reasoning_effort":level,"cache":"key"}),
+        );
+        assert_eq!(parts.concat(), " to=user<|message|>Paris");
+        assert_eq!(result["prompt"]["text"], format!("{target} {text}"));
+        assert_eq!(result["usage"]["cached"], cached);
+    }
+    let messages = json!([{"role":"system","content":"shared"},user("ask")]);
+    for (cache, scope, whole, cached) in [
+        ("a", "one", false, 0),
+        ("b", "one", false, 1024),
+        ("c", "two", false, 0),
+        ("d", "one", true, 0),
+    ] {
+        let (_, result) = generate(
+            &session,
+            messages.clone(),
+            json!({"cache":cache,"cache_prefix":scope,"cache_whole":whole}),
+        );
+        assert_eq!(result["usage"]["cached"], cached);
+    }
+}
+
+#[test]
+fn glimmer_pipelines_only_plain_text_and_stops_at_cache_and_interrupt_boundaries() {
+    let dir = scratch("glimmer-pipeline");
+    let script = dir.join("glimmer-pipeline.js");
+    std::fs::write(
+        &script,
+        r#";(() => {
+        const glimmer = ec.ml.require("glimmer.js")
+        function generate(m, messages, options, onToken) {
+            let polls = 0, disposed = false
+            const ctx = {
+                position: 5,
+                prefill(ids, poll) {
+                    if (ids.length !== 1024) throw Error("crossed a snapshot or image")
+                    if (!poll() || !poll()) return null
+                    this.position += ids.length
+                    return {}
+                },
+                forward(ids, embeds) {
+                    if (this.position === 2053 && embeds !== rows) throw Error("lost the image")
+                    this.position += ids.length
+                },
+                dispose() { disposed = true }
+            }
+            const rows = {shape:[3,6656]}
+            m.q.encode = () => rows
+            const image = {start:2053, count:3, bytes:"image", embeds:null}
+            const job = {ctx, ids:Array(4200).fill(1), stop:1029, cached:5, images:[],
+                started:Date.now(), drafts:3, stats:{steps:0},
+                r:{generated:[], end:()=>({output:0,text:""})}, onToken:()=>++polls < 9}
+            const step = () => glimmer.step(m,[job])[0]
+            if (step() !== null || ctx.position !== 1029) throw Error("snapshot boundary")
+            job.images = [image]
+            if (step() !== null || ctx.position !== 2053) throw Error("text before image")
+            if (step() !== null || ctx.position !== 2056) throw Error("image chunk")
+            m.contexts = 2
+            if (step() !== null || ctx.position !== 2568) throw Error("multi-context fairness")
+            m.contexts = 1
+            delete m.q.pipeline
+            if (step() !== null || ctx.position !== 3080) throw Error("older helper")
+            m.q.pipeline = true
+            job.stop = 4104
+            const result = step()
+            if (!disposed || result.finish !== "stop" || result.usage.cached !== 5 ||
+                result.usage.output !== 0 || result.mtp.steps !== 0) throw Error("interrupt")
+            onToken("ok")
+            return {text:"ok",finish:"stop",usage:{input:1,output:1}}
+        }
+        return {load:()=>({q:{pipeline:true},contexts:1,chunk:512}),generate,info:()=>({context:5000}),reset:()=>{}}
+    })()"#,
+    )
+    .unwrap();
+    let spec = spec("glimmer-pipeline", Mode::Chat, script, &dir, &[], json!({}));
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let (_, result) = generate(&session, json!([user("test")]), json!({}));
+    assert_eq!(result["text"], "ok");
+}
+
+/// Exercise both shards, the embedded Tekken template and the real JavaScript
+/// generate path with the same files as llama-server.
+#[test]
+#[ignore = "acceptance: NEMOCHONK_GGUF, optional MOQUI_ML_TEST_DEVICE and NEMOCHONK_SECOND"]
+fn real_nemochonk_chat() {
+    let path = PathBuf::from(std::env::var("NEMOCHONK_GGUF").unwrap());
+    let name = path.file_name().unwrap().to_str().unwrap();
+    let second = name.replace("-00001-of-00002.", "-00002-of-00002.");
+    let mut settings = json!({"places_itself":true,"max_tokens":65536,"parked_mb":2048,
+        "second_device":std::env::var("NEMOCHONK_SECOND").unwrap_or_else(|_|"none".into())});
+    if let Ok(n) = std::env::var("NEMOCHONK_DRAFTS") {
+        settings["mtp_drafts"] = json!(n.parse::<usize>().unwrap());
+        settings["parked_mb"] = json!(1024);
+    }
+    let mut files = vec![name];
+    if name == second {
+        settings["expert_quant"] = json!("IQ1_M");
+    } else {
+        if name.ends_with("-Q3_K-00001-of-00002.gguf") {
+            settings["expert_quant"] = json!("Q3_K");
+        }
+        files.push(&second);
+    }
+    let spec = spec(
+        "real-nemochonk",
+        Mode::Chat,
+        ml_dir().join("nemochonk.js"),
+        path.parent().unwrap(),
+        &files,
+        settings,
+    );
+    let engine = engine(common::tiny_device());
+    let session = engine.open(&spec, "test", json!({})).unwrap();
+    let Ok(Response::Info(info)) = session.call(Request::Info) else {
+        panic!("info")
+    };
+    eprintln!("NemoChonk {info}");
+    assert_eq!(info["architecture"], "nemochonk");
+    let opts = json!({"temperature":0,"reasoning_effort":"low","max_tokens":256,"echo":true,"seed":7});
+    let (pieces, result) = generate(
+        &session,
+        json!([user("What is the capital of France? Answer in one word.")]),
+        opts,
+    );
+    assert_eq!(pieces.concat(), result["text"]);
+    eprintln!("reply {} timings {}", result["text"], result["timings"]);
+    let text = result["text"].as_str().unwrap();
+    let answer = text.rsplit_once("[/THINK]").map_or(text, |(_, answer)| answer);
+    assert!(answer.contains("Paris") && !answer.contains("[THINK]"), "{text}");
+    assert_eq!(result["finish"], "stop");
+    assert_eq!(result["prompt"]["ids"][0], 1);
+    assert_eq!(result["prompt"]["ids"][1], 36);
 }

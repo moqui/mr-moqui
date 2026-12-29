@@ -545,6 +545,25 @@
             return new root.TextDecoder().decode(joined);
         });
     };
+    // The pauses in milliseconds before a server too busy to read a large file (503) is asked for it again, each made up to
+    // a quarter longer so pages do not ask together; after the last the reader has Retry
+    map.busyPauses = [5000, 10000, 20000, 40000];
+    // A layer's JSON file as text. While the server is busy it is asked again after each pause, `waiting` called before it,
+    // and no more once `wanted` says the layer is gone
+    map.readLayerFile = (url, wanted, waiting) => {
+        const ask = (asked) => root.fetch(url, { credentials: "same-origin" }).then((response) => {
+            if (response.ok) return response.text();
+            if (response.status !== 503) throw new Error("HTTP " + response.status);
+            const busy = Object.assign(new Error("HTTP 503"), { busy: true });
+            if (asked >= map.busyPauses.length || !wanted()) throw busy;
+            waiting();
+            return new Promise((resolve) => { root.setTimeout(resolve, map.busyPauses[asked] * (1 + Math.random() / 4)); }).then(() => {
+                if (!wanted()) throw busy;
+                return ask(asked + 1);
+            });
+        });
+        return ask(0);
+    };
     // What a package was built from, for the offline screen: each source's attribution and licenses as plain text (an
     // archive's own notice is often HTML, never shown as markup)
     map.packageSources = (manifest) => (Array.isArray(manifest && manifest.sources) ? manifest.sources : []).filter((source) => source && typeof source === "object").map((source) => {
@@ -1127,7 +1146,7 @@
                 this.layerStatus = others.concat([{ id, label: label || id, state, error: error || "" }]);
             },
             // a layer whose data did not load: named in the map's list of what is not shown, with Retry
-            layerFailed(entry) { this.status(entry.id, entry.label, "failed", L("Its data did not load")); },
+            layerFailed(entry, why) { this.status(entry.id, entry.label, "failed", why || L("Its data did not load")); },
             build(O, config) {
                 const canvas = this.$refs.canvas;
                 if (!canvas) return;
@@ -1242,7 +1261,7 @@
                 let errors = 0;
                 source.on(kind === "vector" ? "featuresloaderror" : "tileloaderror", () => {
                     errors++;
-                    if (kind === "vector" || this.packageBase() || (!loaded && errors >= 4)) this.layerFailed(entry);
+                    if (kind === "vector" || this.packageBase() || (!loaded && errors >= 4)) this.layerFailed(entry, source.get("failure"));
                 });
             },
             outlineLayer(O, group, basemap, attributions) {
@@ -1534,14 +1553,27 @@
                         this.checkUrl(layer.url, L("The layer"));
                         const format = layer.kind === "gpx" ? new O.GPX() : layer.kind === "kml" ? new O.KML(map.kmlOptions()) :
                             layer.kind === "topojson" ? new O.TopoJSON() : new O.GeoJSON();
-                        // a package's file read here, by range past 16 MiB as the app's scheme answers it; else by url
+                        // a package's file read here, by range past 16 MiB as the app's scheme answers it; a server's JSON file
+                        // (a user's overlay is one) too, asked for again while the server is busy; else by url
                         const url = new URL(layer.url, this.pageOrigin() + "/").href;
-                        const source = this.packageBase() ? new O.VectorSource({ format, attributions, loader: (extent, resolution, projection, success, failure) => {
-                            map.readPackageFile(url).then((body) => {
+                        const olMap = this.olMap;
+                        const wanted = () => this.olMap === olMap && this.overlayGroup.getLayers().getArray().includes(group);
+                        const busy = L("The server is busy with other large files");
+                        const read = this.packageBase() ? () => map.readPackageFile(url) :
+                            layer.kind === "geojson" || layer.kind === "topojson" ? () => map.readLayerFile(url, wanted, () =>
+                                this.status(layer.id, layer.label, "failed", busy + "; " + L("it is asked again shortly"))) : null;
+                        const source = read ? new O.VectorSource({ format, attributions, loader: (extent, resolution, projection, success, failure) => {
+                            read().then((body) => {
+                                if (!wanted()) return;
                                 const features = format.readFeatures(body, { featureProjection: projection });
                                 source.addFeatures(features);
                                 success(features);
-                            }).catch((err) => { console.warn("m-map: the layer " + layer.id + " did not load", err); failure(); });
+                            }).catch((err) => {
+                                if (!wanted()) return;
+                                console.warn("m-map: the layer " + layer.id + " did not load", err);
+                                source.set("failure", err && err.busy ? busy : "");
+                                failure();
+                            });
                         } }) : new O.VectorSource({ url: layer.url, format, attributions });
                         this.watchSource(source, layer, "vector");
                         // its features are selected (a click, or Enter at the center): the layer says whose they are

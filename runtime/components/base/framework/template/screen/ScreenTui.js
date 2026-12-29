@@ -201,6 +201,13 @@ const $addPart = ($parts, $start, $piece) => {
         for (const $part of $piece) $addPart($parts, $start, $part);
         return;
     }
+    // a container that a section of the cell wrote (a line for each row of a section-iterate), or a section in it (a row's
+    // actions, included): its widgets, as those of one that stands in the cell by itself. The client draws no text for the node
+    // and finds no dialog of the row in it.
+    if ($piece.t === "container" || $piece.t === "section") {
+        $addPart($parts, $start, $piece.c);
+        return;
+    }
     if (typeof $piece === "object") {
         $parts.push($piece);
         return;
@@ -398,6 +405,8 @@ $w("]");
     };
     const keyOfNode = (node) => (inFormList(node) ? "" : S.shortcutOf(node));
     const shortcutProp = (node) => (keyOfNode(node) ? `,shortcut:${jsString(keyOfNode(node))}` : "");
+    // a widget's tooltip as code, "" without one: the name of a button that has only an icon
+    const tooltipText = (node) => (attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""');
     // keep-open on a dialog: it stays open after a good submit, its form started again but for the keep-values fields
     // (plans/archive/MR-Upgrade-Framework.md F7)
     const keepProp = (node) => {
@@ -423,7 +432,7 @@ $w("]");
         return `(() => {
             let $text = ${!attr(node, "entity-name") && !attr(node, "text-map") && (attr(node, "text") || "").indexOf("${") < 0 ? `$xc(${jsString(attr(node, "text") || "")})` : S.linkTextExpr(node)};
             if ($text == null || $text === "null") $text = "";${attr(node, "encode") === "false" ? " $text = $htmlPlain($text, true);" : ""}
-            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${attr(node, "tooltip") ? `String(${S.expandExpr(attr(node, "tooltip"))} || "")` : '""'});` : ""}
+            ${attr(node, "icon") ? `if (!String($text).trim()) $text = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
             const $made = sri.makeUrlByType(${jsString(attr(node, "url") || "")}, ${jsString(attr(node, "url-type") || "transition")}, ${S.nodeLit(node, true)}, ${jsString(attr(node, "expand-transition-url") || "true")});
             const $link = {t:"link",id:$uid(${linkIdExpr(node, inList)}),text:String($text),url:$made ? ($made.getUrlWithParams() || "") : ""};
             ${attr(node, "target-window") ? `if (String(${S.expandNoL10nExpr(attr(node, "target-window"))} || "") === "_blank") $link.browser = true;` : ""}
@@ -472,9 +481,13 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         const dynamic = child(widget, "dynamic-options");
         const labelField = attr(dynamic, "label-field") || "label";
         const extra = [];
-        if (attr(dynamic, "server-search") === "true") extra.push("$w.serverSearch = true;");
+        const defaults = S.formDefaults();
+        const serverSearch = defaults.serverSearch(attr(dynamic, "server-search"));
+        if (serverSearch) extra.push("$w.serverSearch = true;");
         if (attr(dynamic, "depends-optional") === "true") extra.push("$w.dependsOptional = true;");
-        if (digits(attr(dynamic, "min-length"))) extra.push(`$w.minLength = ${digits(attr(dynamic, "min-length"))};`);
+        // with the new answers the resolved length, always: the client's own default is 1
+        if (defaults.v2 && serverSearch) extra.push(`$w.minLength = ${defaults.minLength(attr(dynamic, "min-length"))};`);
+        else if (digits(attr(dynamic, "min-length"))) extra.push(`$w.minLength = ${digits(attr(dynamic, "min-length"))};`);
         // the client reads the options by these names (it does not send them)
         const fieldNames = {};
         if (attr(dynamic, "value-field")) fieldNames._valueField = attr(dynamic, "value-field");
@@ -580,7 +593,11 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
                 attr(widget, "mask") ? `mask:${jsString(attr(widget, "mask"))}` : "",
                 /^\d+$/.test(attr(widget, "size")) ? `size:${attr(widget, "size")}` : ""
             ].filter(Boolean).map((part) => "," + part).join("");
-            const base = `{kind:"textLine",value:String(${valueCall(widget)} || "")${extra}}`;
+            // a number input has the plain number, as in ScreenQvt.js, and the client sends it as one
+            const value = attr(widget, "input-type") === "number"
+                ? `sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}).replace(/^(-?\\d+)(?:\\.0+|(\\.\\d*?[1-9])0+)$/, "$1$2")`
+                : `String(${valueCall(widget)} || "")`;
+            const base = `{kind:"textLine",value:${value}${extra}}`;
             const steps = [];
             if (attr(widget, "prefix")) steps.push(`$w.prefix = String(${S.expandExpr(attr(widget, "prefix"))} || "");`);
             // disabled is a condition, as qvt's cond(); written as a ${} text it is that text being "true"
@@ -602,7 +619,9 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const readOnly = flag(widget, "read-only") || rich;
             const rows = /^\d+$/.test(attr(widget, "rows")) ? attr(widget, "rows") : "0";
             const value = rich ? `$htmlPlain(${valueCall(widget)}, false)` : `${valueCall(widget)} || ""`;
-            return `{kind:"textArea",value:String(${value}),rows:${rows},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : ""}}`;
+            const area = `{kind:"textArea",value:String(${value}),rows:${rows}${flag(widget, "autogrow") ? ",autogrow:true" : ""},editorType:${jsString(editor)}${readOnly ? ",readOnly:true" : flag(widget, "merge") ? ",merge:true" : ""}}`;
+            if (readOnly || !attr(widget, "default-transition")) return area;
+            return `$withRemote(${area}, ${remoteExpr(widget, attr(widget, "default-transition"))}, "defaultUrl", "defaultParameters")`;
         }
         if (widget.name === "text-find") {
             const ignoreCase = !attr(widget, "ignore-case") || flag(widget, "ignore-case");
@@ -611,13 +630,15 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
         if (widget.name === "drop-down") {
             const base = child(widget, "dynamic-options") ? dynamicOptions(widget) : inlineOptions(widget, "dropDown");
             // a widget-template-include passes its flags as expressions (allow-multiple="${allowMultiple || 'false'}"), tested at run time
-            const flagStmt = (name, stmt) => {
+            // with dflt true (allow-empty in a find field, S.formDefaults) anything but false holds
+            const flagStmt = (name, stmt, dflt) => {
                 const value = attr(widget, name);
-                if (value === "true") return stmt;
-                return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) === "true") { ${stmt} }` : "";
+                if (dflt ? value !== "false" && !value.includes("${") : value === "true") return stmt;
+                return String(value).includes("${") ? `if (String(${S.expandNoL10nExpr(value)}) ${dflt ? '!== "false"' : '=== "true"'}) { ${stmt} }` : "";
             };
-            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty"], ["required-manual-select", "requiredManualSelect"]]
-                .map(([name, key]) => flagStmt(name, `$w.${key} = true;`))
+            const emptyDefault = S.formDefaults().allowEmpty("", !!widget.parent && widget.parent.name === "header-field");
+            const flags = [["allow-multiple", "multiple"], ["combo-box", "combo"], ["submit-on-select", "submitOnSelect"], ["allow-empty", "allowEmpty", emptyDefault], ["required-manual-select", "requiredManualSelect"]]
+                .map(([name, key, dflt]) => flagStmt(name, `$w.${key} = true;`, dflt))
                 .concat(flagStmt("show-not", `$w.showNot = true; $w.not = ${findValue(field, "_not", '"N"')} === "Y";`))
                 .filter((stmt) => stmt);
             if (!flags.length) return base;
@@ -650,14 +671,14 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
             const text = widget.name === "display" ? S.displayValueExpr(widget) : `sri.getFieldEntityValue(${S.nodeLit(widget, false)})`;
             // also-hidden (the default) posts the plain value with the form, as qvt's display does.
             const alsoHidden = !attr(widget, "also-hidden") || flag(widget, "also-hidden");
-            const base = `{kind:"display",text:String(${text} || "")${alsoHidden ? `,value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, "") || "")` : ""}}`;
+            const base = `{kind:"display",text:String(${text} || "")${alsoHidden ? `,value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, "", true) || "")` : ""}}`;
             // dynamic-transition: the text and value asked for again when a depends-on field changes, as qvt's m-display.
             if (!attr(widget, "dynamic-transition")) return base;
             return `$withRemote(${base}, ${remoteExpr(widget, attr(widget, "dynamic-transition"))}, "valueUrl", "valueParameters")`;
         }
         if (widget.name === "editable") return editableExpr(widget);
         // a hidden value is posted back whole, as html's: a Timestamp key keeps its seconds and milliseconds, which a formatted value loses
-        if (widget.name === "hidden") return `{kind:"hidden",value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")}`;
+        if (widget.name === "hidden") return `{kind:"hidden",value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}, true) || "")}`;
         if (widget.name === "submit" || widget.name === "reset") {
             // a submit's own text wins over the field's title, as html's
             // an icon button whose field says title="" has no text (not the field name), so it is labelled from its icon
@@ -721,6 +742,33 @@ ${kind === "check" ? "" : `        if ($value && !$options.some(($opt) => $opt.v
     const notWidget = (widget) => widget.name === "set" || widget.name === "ignored" || widget.name === "visible-when" || widget.name === "require-when";
     const placeholderEmit = (id, text, url) =>
         `$emit({t:"placeholder",id:$uid(${jsString(id)}),text:${jsString(text)}${url ? `,url:${url}` : ""}});\n`;
+    // A field the user may edit in a form others may fill in with them (sri.coEditForm): how its value is written, the same
+    // as in ScreenQvt.js's together, as those at a browser and those at a terminal share one form. "" for one that is left
+    // out: also a formatted text, which the terminal shows and does not edit.
+    const coEditKind = (field, sub, widget) => {
+        if (!field || attr(field, "co-edit") === "false" || attr(field, "ai-opt-out") === "true" || SECRET.has((attr(field, "name") || "").toLowerCase())) return "";
+        if (widget.name === "text-line" || widget.name === "lookup") {
+            if (attr(widget, "ac-transition")) return '"choice"';
+            if (attr(widget, "input-type") === "password") return "";
+            if (attr(widget, "input-type") === "number") return '"plain"';
+            const validated = attr(sub, "validate-service") || attr(sub, "validate-entity");
+            const text = attr(widget, "mask") ? '"masked"' : '"text"';
+            return validated ? `/\\bnumber\\b/.test(String((sri.getFieldValidation(${S.nodeLit(sub, false)}) || {}).classes || "")) ? "number" : ${text}` : text;
+        }
+        if (widget.name === "text-area") {
+            return flag(widget, "read-only") || ["html", "rich", "rich-light"].includes(attr(widget, "editor-type")) ? "" : '"long"';
+        }
+        if (widget.name === "drop-down") {
+            const multiple = attr(widget, "allow-multiple");
+            return multiple.includes("${") ? `String(${S.expandNoL10nExpr(multiple)}) === "true" ? "choices" : "choice"` : multiple === "true" ? '"choices"' : '"choice"';
+        }
+        if (widget.name === "check") return '"choices"';
+        if (widget.name === "radio") return '"choice"';
+        if (widget.name === "date-time") {
+            return jsString((/^(date|time)$/.test(attr(widget, "type")) ? "date " : "instant ") + S.dateTimeFormat(widget).replace(/a/g, "A").replace(/d/g, "D").replace(/y/g, "Y"));
+        }
+        return "";
+    };
     const emitWidget = (field, sub, widget) => {
         // a link whose field has a title is the field's value: the title goes with it, drawn as its label, as a display's
         // is (MaintenanceRequestParts' "Equipment or facility"); a link in an untitled field stays one of the form's buttons
@@ -748,7 +796,9 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
         if (widget.name === "label" && sub.children.some((other) => other !== widget && !notWidget(other))) {
             return guarded(widget, `$emit(${expr});\n`);
         }
-        return `$emit(${expr});\n`;
+        const kind = coEditKind(field, sub, widget);
+        if (!kind) return `$emit(${expr});\n`;
+        return `{\n    const $node = ${expr};\n    $emit($node);\n    if ($coEdit && !$node.w.disabled) $coEdit.push([${jsString(attr(field, "name"))}, ${kind}]);\n}\n`;
     };
     const emitSub = (field, sub) => {
         let code = S.setCode(sub);
@@ -828,8 +878,10 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
 
     // A status-chip's {text, color, statusId} as an expression, null when its condition fails or it has no text (Big-Reviews1 5.1).
     const chipValue = (widget) => S.statusChipValue(widget);
+    // A status-chip's tone as a property of its text node: its color, none for a filled one (a record's key).
+    const chipTone = (widget, chip) => (S.statusChipFilled(widget) ? "" : `,tone:${chip}.color`);
     // A status-chip as a text node: strong, its color the tone the terminal draws it in (an older terminal ignores the tone).
-    const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong",tone:c.color} : ""))(${chipValue(widget)})`;
+    const chipNode = (widget, idExpr) => `((c) => (c ? {t:"text"${idExpr ? `,id:${idExpr}` : ""},text:c.text,style:"strong"${chipTone(widget, "c")}} : ""))(${chipValue(widget)})`;
 
     const cellText = (widget) => {
         if (widget.name === "password") return '""';
@@ -959,7 +1011,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                 ${condition ? `if (!(${condition})) return "";` : ""}
                 const $made = sri.makeUrlByType(${jsString(attr(widget, "transition") || "")}, "transition", ${S.nodeLit(widget, true)}, "true");
                 let $button = String(${S.expandExpr(attr(widget, "button-text") || "")} || "");${attr(widget, "icon") ? `
-                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, "");` : ""}
+                if (!$button.trim()) $button = $iconLabel(${jsString(attr(widget, "icon"))}, ${tooltipText(widget)});` : ""}
                 return {t:"dynamicDialog",id:$uid(${jsString(idOf(widget) + ".")} + $rowKey),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(widget, "title") ? `String(${S.expandExpr(attr(widget, "title"))} || "") || $button` : "$button"}${keepProp(widget)}};
             })()`;
         }
@@ -1032,7 +1084,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             const kept = sub.children.filter(postsHidden);
             if (!kept.length) return "";
             return S.setCode(sub) + kept.map((widget) =>
-                `$rowHidden.push({name:${nameExpr},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(widget.name === "hidden" ? attr(widget, "default-value") : "")}) || "")});\n`).join("");
+                `$rowHidden.push({name:${nameExpr},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(widget.name === "hidden" ? attr(widget, "default-value") : "")}, true) || "")});\n`).join("");
         });
         return aiOff(field) && code ? `if (!$isAgent()) {\n${code}}\n` : code;
     }).join("");
@@ -1070,7 +1122,9 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
                     : `$headerFields.push({t:"placeholder",id:$uid(${jsString(fieldIdOf(field) + "." + widget.name)}),text:${jsString(widget.name)}});\n`;
             });
             // an agent finds by no ai-opt-out field: its find field is left out of an agent's render
-            code += aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            const finds = aiOff(field) && own ? `if (!$isAgent()) {\n${ownContext(hasSet, own)}}\n` : ownContext(hasSet, own);
+            // a field its hide condition hides is not offered to find by either
+            code += S.hideGuard(field, finds);
         });
         return code;
     };
@@ -1086,7 +1140,7 @@ $emit({t:"field",id:$uid(${jsString(fieldIdOf(field) + "." + scanIdField)}),name
             ? `const $made = sri.makeUrlByType(${jsString(transition)}, "transition", ${S.nodeLit(node, false)}, "true");\n$transitionUrl = $made ? ($made.url || "") : "";\n$formWrites = !!$made && (!$made.isScreenUrl() || $made.isTransition()) && !$made.isReadOnly();\nif ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";\n`
             : "";
         const focusCode = focus
-            ? `const $focusName = ec.resource.expand(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null") sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
+            ? `const $focusName = ec.resource.expandNoL10n(${jsString(focus)}, "");\nif ($focusName && $focusName !== "null") sri.setFocusField(${jsString(name)} + "." + $focusName);\n`
             : "";
         // A form with a file field posts as multipart.
         const multipart = childrenNamed(node, "field").some((field) => field.children.some((sub) => !!child(sub, "file")));
@@ -1136,8 +1190,13 @@ try {
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    ` : ""}${focusCode}$openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""}});
+    ` : ""}${focusCode}// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = ${transition ? "$formMethod" : '""'} === "post" && $made && !$made.getDisableLink() ? sri.coEditForm(${jsString(attr(node, "name") || "")}, ${jsString(attr(node, "co-edit") || "")}) : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid(${jsString(id)}),name:${jsString(name)},kind:"single",excludeEmptyFields:${attr(node, "exclude-empty-fields") === "true"},${multipart ? "multipart:true," : ""}transitionUrl:$transitionUrl,domId:${domIdExpr(node)},writes:$formWrites,method:${transition ? "$formMethod" : '""'},hidden:$hidden,submitMessage:${attr(node, "submit-message") ? S.expandExpr(attr(node, "submit-message")) : '""'},${attr(node, "background-submit") === "true" ? "backgroundSubmit:true," : ""}backgroundReloadId:${exprOf(attr(node, "background-reload-id") || "")},backgroundHideId:${exprOf(attr(node, "background-hide-id") || "")}${focus ? ",focusField:($focusName && $focusName !== \"null\" ? $focusName : \"\")" : ""},...($shared ? {coEdit:$shared} : {})});
     ${body}$closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, ${!attr(node, "co-edit") || attr(node, "co-edit") === "true"}, $coEdit);
 } finally {
     sri.popContext();
 }
@@ -1226,7 +1285,7 @@ try {
             sub.children.forEach((widget) => {
                 if (notWidget(widget)) return;
                 if (widget.name === "hidden") {
-                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}) || "")});\n`;
+                    if (!SECRET.has(name.toLowerCase())) hidden += `$hidden.push({name:${jsString(name)},value:String(sri.getFieldValuePlainString(${S.fieldLit(widget)}, ${jsString(attr(widget, "default-value"))}, true) || "")});\n`;
                     return;
                 }
                 const expr = fieldObject(field, sub, widget, { idExpr: `$uid(${jsString(fieldIdOf(field) + "." + kind)})` });
@@ -1296,7 +1355,7 @@ try {
             ? `(${types.map((type, index) => `$set === ${index + 1} ? ${make(sets[index + 1])} : `).join("")}${make(sets[0])})`
             : make(sets[0]));
         // A row form for each row, or one multi form of every row, when the list has a transition.
-        const hasForm = !!attr(node, "transition") && attr(node, "skip-form") !== "true";
+        const hasForm = !!attr(node, "transition") && !S.formDefaults().skipForm(attr(node, "skip-form"), true);
         const multi = hasForm && attr(node, "multi") === "true";
         const list = { hasForm, multi, openField: attr(node, "row-open-field") };
         // the focus-field's row: a first or second add row that draws it, else the list (its rows are edited in their own
@@ -1343,6 +1402,9 @@ try {
             $list.transitionUrl = $transitionUrl;
             if ($listWrites) $list.writes = true;
             ${multi ? "$list.multi = true;\n            " : ""}if ($listHidden.length) $list.hidden = $listHidden;
+            // what is typed in a row stays with its record, which the client knows by them
+            const $keyFields = Array.from(sri.formListKeyFields($info));
+            if ($keyFields.length) $list.keyFields = $keyFields;
             ${buttons ? `if ($info.count > 0) {
                 const $buttons = [];
                 ${buttons}if ($buttons.length) $list.buttons = $buttons;
@@ -1354,15 +1416,17 @@ try {
             const $saveUrl = sri.buildUrl("formSaveFind");
             if ($saveUrl && !$saveUrl.getDisableLink()) {
                 const $base = sri.getScreenUrlInstance().path;
+                const $pageParams = sri.getScreenUrlInstance().getPageParameterMap();
+                const $pageQuery = Object.keys($pageParams).map(($key) => "&" + encodeURIComponent($key) + "=" + encodeURIComponent($pageParams[$key])).join("");
                 const $active = String(ec.context.get("formListFindId") || "");
                 const $default = String(sri.getUserDefaultFormListFindId() || "");
                 const $finds = [];
                 for (const $find of Array.from(sri.getUserFormListFinds(${jsString(formName)}) || [])) {
                     const $id = String(($find.formListFind && $find.formListFind.formListFindId) || "");
                     if (!$id) continue;
-                    $finds.push({id:$id,name:String($find.description || $id),url:$base + "?formListFindId=" + encodeURIComponent($id),active:$id === $active,default:$id === $default,mine:String($find.isByUserId) === "true"});
+                    $finds.push({id:$id,name:String($find.description || $id),url:$base + "?formListFindId=" + encodeURIComponent($id) + $pageQuery,active:$id === $active,default:$id === $default,mine:String($find.isByUserId) === "true"});
                 }
-                $list.savedFinds = {saveUrl:$saveUrl.path,formLocation:String(sri.getSavedFindFullLocation(${jsString(formName)}) || ""),parameters:$findParameters(),clearUrl:$base + "?formListFindId=_clear",finds:$finds};
+                $list.savedFinds = {saveUrl:$saveUrl.path,formLocation:String(sri.getSavedFindFullLocation(${jsString(formName)}) || ""),parameters:$findParameters(),clearUrl:$base + "?formListFindId=_clear" + $pageQuery,finds:$finds};
             }
         } catch ($err) {
             ${fail("saved finds")}
@@ -1401,7 +1465,7 @@ try {
         const selection = child(node, "row-selection");
         const actionDialogs = selection ? childrenNamed(selection, "action").map((action, index) => {
             const dialog = child(action, "dialog");
-            const form = child(action, "form-single");
+            const form = S.actionForm(action);
             if (!form) return "";
             if (!dialog) {
                 const open = '$openChildren({t:"form",';
@@ -1428,22 +1492,28 @@ try {
                 const sub = S.headerSub(field);
                 // a column of submit buttons has no title, as qvt's header and Java's leave it blank
                 if (sub && child(sub, "submit")) return '""';
-                return fieldTitleExpr(field);
+                // a field its hide condition hides says nothing in the header of a column it shares, as its cell
+                const hide = attr(field, "hide");
+                return column.length > 1 && hide && hide !== "true" && hide !== "false" ? `((${hide}) ? "" : ${fieldTitleExpr(field)})` : fieldTitleExpr(field);
             });
             // orderBy is the orderByField value for the column's first field with show-order-by, as the html header links send it
             const showOrderBy = (field) => {
                 const header = child(field, "header-field");
                 return header ? attr(header, "show-order-by") : "";
             };
-            const sortField = column.find((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
-            const orderBy = sortField ? (showOrderBy(sortField) === "case-insensitive" ? "^" : "") + attr(sortField, "name") : "";
-            const orderCode = orderBy ? `,orderBy:${jsString(orderBy)}` : "";
+            const sortFields = column.filter((field) => showOrderBy(field) === "true" || showOrderBy(field) === "case-insensitive");
+            // a field its hide condition hides is not offered to order by: the next of the column's is, or none
+            const orderExpr = sortFields.reduceRight((rest, field) => {
+                const orderBy = jsString((showOrderBy(field) === "case-insensitive" ? "^" : "") + attr(field, "name"));
+                return attr(field, "hide") ? `((${attr(field, "hide")}) ? ${rest} : ${orderBy})` : orderBy;
+            }, "undefined");
+            const orderCode = sortFields.length ? `,orderBy:${orderExpr}` : "";
             // The client sizes columns from print-width as the text mode does, against the canvas it has.
             const sized = column.find((field) => attr(field, "print-width"));
             const widthCode = sized ? `,printWidth:${jsString(attr(sized, "print-width"))},printWidthType:${jsString(attr(sized, "print-width-type") || "characters")}` : "";
             // align="right" on a field (a money column), else a column of numbers, is drawn right-aligned; an explicit left or
             // center keeps a numeric column where it is
-            const alignCode = column.some((field) => attr(field, "align") === "right" || (!attr(field, "align") && numeric(field))) ? `,align:"right"` : "";
+            const alignCode = column.some((field) => S.columnAlign(field) === "right" || (!attr(field, "align") && numeric(field))) ? `,align:"right"` : "";
             // the names of the fields the column's cell shows, in its parts' order: the keys of a canvas read's rows
             const names = column.filter((field) => attr(field, "hide") !== "true").map((field) => attr(field, "name")).filter((name) => name);
             const fieldsCode = names.length ? `,fields:${JSON.stringify(names)}` : "";
@@ -1460,16 +1530,17 @@ try {
         const selectOn = selectCondition ? `const $selOn = ${S.heldCode(selectCondition, `row-selection of form-list ${formName}`)};
         ` : "";
         const ifSelOn = (code) => (selectCondition && code ? `if ($selOn) {\n${code}}\n` : code);
-        // The list views (views, view-board, view-calendar, view-tree; style-guide §8.2), as qvt's m-list-views reads them: the
-        // client draws the chosen one with its board, calendar or tree component, from the page's rows as props.
+        // The list views (views, view-board, view-calendar, view-tree, view-lanes; style-guide §8.2), as qvt's m-list-views reads them:
+        // the client draws the chosen one with its board, calendar, tree or lanes component, from the page's rows as props.
         const viewBoard = child(node, "view-board");
         const viewCalendar = child(node, "view-calendar");
         const viewTree = child(node, "view-tree");
+        const viewLanes = child(node, "view-lanes");
         const namesOf = (text) => String(text || "").split(",").map((part) => part.trim()).filter((part) => part);
         const viewKinds = (() => {
-            const known = { list: true, board: !!viewBoard, calendar: !!viewCalendar, tree: !!viewTree };
+            const known = { list: true, board: !!viewBoard, calendar: !!viewCalendar, tree: !!viewTree, lanes: !!viewLanes };
             const named = namesOf(attr(node, "views")).filter((kind, index, all) => known[kind] && all.indexOf(kind) === index);
-            return named.length ? named : ["list"].concat(viewBoard ? ["board"] : [], viewCalendar ? ["calendar"] : [], viewTree ? ["tree"] : []);
+            return named.length ? named : ["list"].concat(viewBoard ? ["board"] : [], viewCalendar ? ["calendar"] : [], viewTree ? ["tree"] : [], viewLanes ? ["lanes"] : []);
         })();
         const hasViews = viewKinds.length > 1;
         const vb = (name) => (viewBoard ? attr(viewBoard, name) : "");
@@ -1503,10 +1574,24 @@ try {
             const sub = fieldByName[name] ? S.headerSub(fieldByName[name]) : null;
             return sub ? `String(${S.localizedTitle(sub)} || "")` : jsString(name);
         };
+        // the lanes (view-lanes): the steps with their lane, their own title, badge and fields (the board's when it names none), the keys a move
+        // posts and the steps each leads to; a row with no key is no step
+        const vl = (name) => (viewLanes ? attr(viewLanes, name) : "");
+        // a link that asks first (a Remove) does something and says nothing of the step: it is in the list view
+        const asksFirst = (name) => {
+            const dflt = fieldByName[name] ? child(fieldByName[name], "default-field") : null;
+            const link = dflt ? child(dflt, "link") : null;
+            return !!link && !!attr(link, "confirmation");
+        };
+        const stepFields = (namesOf(vl("card-fields")).length ? namesOf(vl("card-fields")) : boardFields.length ? boardFields : calendarFields).filter((name) => !asksFirst(name));
+        const stepBadge = vl("badge-field") || vb("badge-field");
+        const stepKeys = namesOf(vl("key-fields")).length ? namesOf(vl("key-fields")) : hiddenKeys.length ? hiddenKeys : [selectIdField || viewTitle];
+        const laneField = vl("lane-field");
+        const laneStatus = /^statusId$|StatusId$/.test(laneField);
         const viewRowCode = hasViews ? `{
                     const $value = ($name) => { const $v = ec.context.get($name); return $v == null ? "" : String($v); };
                     const $stamp = ($name) => { const $v = ec.context.get($name); return $v == null || $v === "" ? "" : String(ec.l10n.format($v, "yyyy-MM-dd HH:mm") || ""); };
-                    const $v = {id:$value(${jsString(viewKey(viewBoard || viewCalendar || viewTree))}) || $rowKey,title:${viewText(viewTitle)},_open:$firstLink($cells)};
+                    const $v = {id:$value(${jsString(viewKey(viewBoard || viewCalendar || viewTree || viewLanes))}) || $rowKey,title:${viewText(viewTitle)},_open:$firstLink($cells)};
                     ${viewTree ? `$v.key = $value(${jsString(viewKey(viewTree))});
                     $v.parent = $value(${jsString(vt("parent-field"))});
                     $v.label = ${viewText(treeColumns[0] || viewTitle)};
@@ -1520,6 +1605,24 @@ try {
                     $v.end = $stamp(${jsString(vc("end-field"))});
                     ${calendarFields.map((name, index) => `$v.c${index} = ${viewText(name)};
                     `).join("")}` : ""}$viewRows.push($v);
+                    ${viewLanes ? `if ($value(${jsString(stepKeys[0])})) {
+                        const $s = {id:$value(${jsString(stepKeys[0])}),keys:{},_open:$v._open};
+                        ${vl("divider-field") ? `$s.divider = $value(${jsString(vl("divider-field"))}) && ${viewText(vl("divider-field"))};
+                        ` : ""}if (!$s.divider) {
+                            $s.title = ${viewText(vl("card-title-field") || viewTitle)};
+                            ${vl("number-field") ? `$s.number = ${viewText(vl("number-field"))};
+                            ` : ""}${laneField ? `$s.lane = $value(${jsString(laneField)});
+                            $s.laneText = ${viewText(laneField)};
+                            ` : ""}${stepBadge ? `$s.badge = ${viewText(stepBadge)};
+                            ` : ""}${stepFields.map((name, index) => `$s.f${index} = ${viewText(name)};
+                            `).join("")}for (const $name of ${JSON.stringify(stepKeys)}) $s.keys[$name] = $value($name);
+                            $s.next = $stepLinks(${vl("next-field") ? `ec.context.get(${jsString(vl("next-field"))})` : "null"});
+                            ${vl("previous-field") ? `$s.previous = $stepLinks(ec.context.get(${jsString(vl("previous-field"))}));
+                            ` : ""}
+                        }
+                        $laneRows.push($s);
+                    }
+                    ` : ""}
                 }
             ` : "";
         const boardFieldNames = JSON.stringify(boardFields.map((name, index) => "f" + index).concat(vb("badge-field") ? ["badge"] : []));
@@ -1561,6 +1664,39 @@ try {
                     moveId:${jsString(viewKey(viewBoard))},moveGroup:${jsString((boardGroup === vb("group-field") && vb("parameter-name")) || boardGroup)}};
             }
             ` : ""}${viewCalendar ? `$list.views.calendar = {events:$viewRows.filter(($row) => $row.start),start:"start",end:"end",title:"title"};
+            ` : ""}${viewLanes ? `{
+                const $order = ${vl("lane-order").includes("${") ? `$idList(${jsString(vl("lane-order"))}) || []` : JSON.stringify(namesOf(vl("lane-order")))};
+                const $steps = $laneRows.filter(($s) => !$s.divider);
+                const $lanes = [];
+                ${laneField ? `const $values = $order.concat($steps.map(($s) => $s.lane)).filter(($g, $i, $all) => $g && $all.indexOf($g) === $i);
+                // the descriptions of the lanes in order, a status's or an enumeration's, else a row's text
+                const $known = ${laneStatus} || $order.length ? ((b) => ec.artifactExecution.authzLocked() ? b : b.disableAuthz())(ec.service.sync().name("org.moqui.ui.StatusServices.get#ListViewColumns").parameters({
+                    values:$values,statusTypeId:null,status:${laneStatus},statusFlowId:null
+                })).call() || {} : {};
+                const $lane = ($value, $label) => {
+                    if ($lanes.some(($l) => $l.value === $value)) return;
+                    const $of = $steps.find(($s) => $s.lane === $value);
+                    $lanes.push({value:$value,label:$label && $label !== $value ? $label : ($of && $of.laneText) || $value || String(ec.l10n.localize("None"))});
+                };
+                const $columns = Array.from($known.columns || []);
+                for (const $value of $order.length ? $order : $columns.map(($c) => String($c.value))) {
+                    const $c = $columns.find(($c) => String($c.value) === $value);
+                    $lane($value, $c && $c.label ? String($c.label) : "");
+                }
+                for (const $s of $steps) $lane($s.lane, "");
+                ${vl("lane-labels") ? `const $labels = ${S.columnLabelsCode(vl("lane-labels"), `view-lanes of form-list ${formName}`, "lane-labels", "lanes")};
+                for (const $l of $lanes) if (Object.prototype.hasOwnProperty.call($labels, $l.value)) $l.label = $labels[$l.value];
+                ` : ""}` : ""}// a step that comes after others (previous-field): each of those leads to it
+                for (const $s of $steps) for (const $link of $s.previous || []) {
+                    const $from = $steps.find(($f) => $f.id === $link.id);
+                    if ($from && !$from.next.some(($n) => $n.id === $s.id)) $from.next.push(Object.assign({}, $link, {id:$s.id}));
+                }
+                for (const $s of $steps) delete $s.previous;
+                const $move = ${vl("transition") ? `${vl("move-condition") ? `!${S.heldCode(vl("move-condition"), `moves of the view-lanes of form-list ${formName}`)} ? null : ` : ""}sri.makeUrlByType(${jsString(vl("transition"))}, "transition", null, "false")` : "null"};
+                $list.views.lanes = {rows:$laneRows,lanes:$lanes,fields:${JSON.stringify(stepFields.map((name, index) => "f" + index))},open:"{_open}",
+                    move:$move && !$move.getDisableLink() ? ($move.getUrlWithParams() || "") : "",moveFields:Object.assign({}, sri.getFormHiddenParameters(${listLit(node)}) || {}),
+                    moveLane:${jsString(laneField ? vl("parameter-name") || laneField : "")},moveAfter:"previousSiblingId"};
+            }
             ` : ""}${viewTree ? `$list.views.tree = {rows:$viewRows,columns:[${treeColumns.map(treeTitle).join(", ")}],rollups:[${treeRollups.map(treeTitle).join(", ")}]};
             ` : ""}
         } catch ($err) {
@@ -1575,7 +1711,9 @@ try {
         ${bySet(titles)}const $headerFields = [];
         ${headerFields(node)}const $rows = [];
         ${selectOn}${hasViews ? `const $viewRows = [];
-        // a card opens the link the list names (row-open-field), else its first navigation link to another screen, else its
+        ${viewLanes ? `const $laneRows = [];
+        const $stepLinks = ${S.stepLinks.toString()};
+        ` : ""}        // a card opens the link the list names (row-open-field), else its first navigation link to another screen, else its
         // first back to this one, as the client's row_link_target: a link to the screen shown is often a filter or a toggle
         const $here = String(sri.getScreenUrlInstance().path || "").replace(/\\/+$/, "");
         const $links = ($cells, $out, $opens) => {
@@ -1812,10 +1950,10 @@ ${focusListCode}${specialRows}${actionDialogs ? "        " + ifSelOn(actionDialo
         "widgets": pass,
         "fail-widgets": pass,
         "dynamic-form": pass,
-        // The user's columns form is a nested unit, so it and the form's own code both sit in one fragment's "c".
-        "form-list-user-columns": stmt((node, children) =>
+        // The form with the user's columns or custom fields is a nested unit, so it and the form's own code both sit in one fragment's "c".
+        "form-for-user": stmt((node, children) =>
             `$openRender({t:"fragment",id:$uid(${jsString((attr(node, "name") || "list") + ".columns")})});
-if (!sri.renderUserColumnsForm(${jsString(attr(node, "name") || "list")})) {
+if (!sri.renderFormForUser(${jsString(attr(node, "name") || "list")})) {
     $w("[");
     $stack.push($comma);
     $comma = false;
@@ -1939,7 +2077,7 @@ ${regionCode(node, child(node, "box-toolbar"), "toolbar")}${body}$closeChildren(
             ? `{\n    const $text = $htmlPlain(${S.labelTextExpr(node)}, false);\n    if (!$blank($text)) $emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$text${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n}\n`
             : `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:${S.labelTextExpr(node)}${attr(node, "type") && attr(node, "type") !== "span" ? `,style:${jsString(attr(node, "type"))}` : ""}});\n`)),
         // a status-chip: a strong text in the chip's color as its tone (Big-Reviews1 5.1)
-        "status-chip": stmt((node) => S.statusChipCode(node, `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$chip.text,style:"strong",tone:$chip.color});`)),
+        "status-chip": stmt((node) => S.statusChipCode(node, `$emit({t:"text",id:$uid(${jsString(idOf(node))}),text:$chip.text,style:"strong"${chipTone(node, "$chip")}});`)),
         // a click-to-edit text in a container (Task Summary's status, name and description); in a field it is the field's widget
         "editable": stmt((node) => {
             if (fieldNodeOf(node)) return "";
@@ -1979,7 +2117,7 @@ ${children}$closeChildren();
         "dynamic-dialog": stmt((node) => guarded(node, `{
     const $made = sri.makeUrlByType(${jsString(attr(node, "transition") || "")}, "transition", ${S.nodeLit(node, true)}, "true");
     let $button = String(${S.expandExpr(attr(node, "button-text") || "")} || "");${attr(node, "icon") ? `
-    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, "");` : ""}
+    if (!$button.trim()) $button = $iconLabel(${jsString(attr(node, "icon"))}, ${tooltipText(node)});` : ""}
     $emit({t:"dynamicDialog",id:$uid(${idLit(node)}),url:$made ? ($made.getUrlWithParams() || "") : "",button:$button,title:${attr(node, "title") ? `String(${S.expandExpr(attr(node, "title"))} || "") || $button` : "$button"}${shortcutProp(node)}${keepProp(node)}});
 }
 `)),
@@ -2002,7 +2140,7 @@ $emit({t:"component",id:$uid(${jsString(idOf(node))}),name:"map",props:Object.as
 }
 `)),
         "markdown-view": stmt((node) => guarded(node,
-            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")});\n`)),
+            `$emit({t:"markdown",id:$uid(${jsString(idOf(node))}),text:String(${S.markdownTextExpr(node)} || "")${flag(node, "live") ? ",live:true" : ""}});\n`)),
         "status-bar": stmt((node) => guarded(node, statusBarCode(node))),
         // The HTML when there is some, as blocks that keep its paragraphs and quotes, else the text.
         "html-view": stmt((node) => guarded(node, `{
@@ -2039,10 +2177,10 @@ ${items}$closeChildren();
         "check", "date-find", "date-period", "time-range", "date-time", "display", "display-entity", "drop-down", "dynamic-options",
         "editable", "file", "hidden", "ignored", "lookup", "password", "radio", "range-find", "reset", "submit",
         "text-area", "text-find", "text-line", "scan-input", "entity-options", "list-options", "option", "depends-on", "field-layout",
-        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service",
+        "field-ref", "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "exclude", "entity-find", "entity-find-one", "set",
         "hidden-parameters", "row-selection", "row-actions", "visible-when", "require-when", "editable-load", "action", "first-row",
-        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree"
+        "second-row", "last-row", "parameter", "dialog", "tree-node", "tree-sub-node", "view-board", "view-calendar", "view-tree", "view-lanes"
     ];
     // chatter and record-files (IronStone R5), as the qvt client loads them: the subscreen the theme names
     // (STRT_CHATTER_SCREEN, STRT_RECORD_FILES_SCREEN) under the current app root, with the record, in a dynamic container,
@@ -2081,6 +2219,7 @@ ${items}$closeChildren();
     const $record = $value(${S.expandNoL10nExpr(attr(node, "record-id") || "")});
     const $state = ${attr(node, "state") && !inAiOff(node) ? `Object.entries((${attr(node, "state")}) || {}).filter(([, $one]) => ["string", "number", "boolean"].includes(typeof $one)).slice(0, 20)` : "[]"};
     const $found = !!($entity && $record);
+    if ($found) sri.watchRecord($entity, $record, ${attr(node, "viewers") !== "false"});
     if ($found || $state.length) $emit(Object.assign({t:"context",id:$uid(${jsString(idOf(node))}),entity:$found ? $entity : "",record:$found ? $record : "",title:${attr(node, "title") ? `$found ? $value(${S.expandExpr(attr(node, "title"))}) : ""` : '""'}},
         $state.length ? {state:Object.fromEntries($state.map(([$name, $one]) => [$name, String($one)]))} : {}));
 }

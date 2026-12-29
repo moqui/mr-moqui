@@ -600,7 +600,30 @@ function findSecretAccess(p) {
     return {accessList}
 }
 
-const operations = {findChanges, callChangeSource, findSecretAccess}
+// find#MalwareFindings: the files the malware scan refused, newest first (moqui.security.MalwareFinding).
+function findMalwareFindings(p) {
+    if (!ec.user.hasPermission("ADMIN_ACCESS_VIEW")) throw new Error("ADMIN_ACCESS_VIEW is required")
+    const pageSize = Math.min(500, Math.max(1, Number(p.pageSize) || 100))
+    let found = ec.entity.find("moqui.security.MalwareFinding").disableAuthz()
+    if (p.userId) found = found.condition("userId", p.userId)
+    if (p.fromDate != null) found = found.condition("foundDate", "greater-equals", new Date(Number(p.fromDate)))
+    if (p.thruDate != null) found = found.condition("foundDate", "less", new Date(Number(p.thruDate)))
+    const findingList = Array.from(found.orderBy("-foundDate").limit(pageSize).list()).map(row => ({
+        findingId: row.findingId,
+        foundDate: row.foundDate == null ? null : Number(row.foundDate),
+        lastFoundDate: row.lastFoundDate == null ? null : Number(row.lastFoundDate),
+        findingCount: Number(row.findingCount || 1),
+        foundName: row.foundName,
+        fileName: row.fileName,
+        place: row.place,
+        userId: row.userId,
+        sender: row.sender,
+        clientIpAddress: row.clientIpAddress
+    }))
+    return {findingList}
+}
+
+const operations = {findChanges, callChangeSource, findSecretAccess, findMalwareFindings}
 ;({
     categories,
     maxDepth,

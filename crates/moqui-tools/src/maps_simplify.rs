@@ -19,14 +19,15 @@
 //! ([`moqui_lib::pmtiles::write_archive`], tiles and directories gzipped), answered as bytes for MapOverlays.js to
 //! store beside the file in its drive. It runs in the MapOverlayTiles ServiceJob: each zoom made is written to the
 //! overlay's `MapOverlayTiles` row as its progress (`tilesProgress`, in a transaction of its own) and its `tilesCancel` is read
-//! between zooms, so a cancel stops it. Memory is bounded by the file's size limit and the tiles' limits. It reads
-//! whatever location it is given, so it is no group's and not remote.
+//! then and at most once a second within a zoom, so a cancel stops it. Memory is bounded by the file's size limit and
+//! the tiles' limits, and the time by the positions the file has and may clip. It reads whatever location it is given,
+//! so it is no group's and not remote.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 
 use moqui_lib::error::Error as LibError;
-use moqui_lib::geo::overlay::{convert_overlay_with, OverlayFormat, OverlayLimits};
+use moqui_lib::geo::overlay::{convert_overlay_with, Overlay, OverlayFormat, OverlayLimits};
 use moqui_lib::geo::tiles::{build_tiles, Progress, TileFeature, TilerLimits, LAYER, MAX_ZOOM};
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_lib::pmtiles::{write_archive, ArchiveOptions, Compression, TileType};
@@ -128,7 +129,13 @@ pub(crate) fn generalize_overlay(
         max_bytes: usize::try_from(max_bytes).unwrap_or(usize::MAX),
         max_features: usize::try_from(limit(parameters, "maxFeatures", DEFAULT_MAX_FEATURES)).unwrap_or(usize::MAX),
     };
-    let overlay = match convert_overlay_with(
+    let Overlay {
+        features,
+        rejected,
+        bounds,
+        notes,
+        ..
+    } = match convert_overlay_with(
         &content,
         format,
         &limits,
@@ -138,11 +145,10 @@ pub(crate) fn generalize_overlay(
         Err(err) => return refusal(out, err.code, err.message),
     };
     drop(content);
-    let features: Vec<TileFeature> = overlay
-        .features
-        .iter()
+    let features: Vec<TileFeature> = features
+        .into_iter()
         .enumerate()
-        .filter_map(|(index, feature)| TileFeature::from_geojson(feature, index as u64 + 1))
+        .filter_map(|(index, feature)| TileFeature::of_overlay(feature, index as u64 + 1))
         .collect();
     let standard = TilerLimits::standard();
     let tiler = TilerLimits {
@@ -160,13 +166,13 @@ pub(crate) fn generalize_overlay(
         if overlay_id.is_empty() {
             return true;
         }
-        let zoom_end = at.tiles_done == at.tiles;
+        let zoom_end = at.tiles > 0 && at.tiles_done == at.tiles;
         if !zoom_end && last_report.is_some_and(|last| last.elapsed() < REPORT_EVERY) {
             return true;
         }
         last_report = Some(std::time::Instant::now());
         let share = if at.tiles == 0 {
-            1.0
+            0.0
         } else {
             at.tiles_done as f64 / at.tiles as f64
         };
@@ -187,7 +193,7 @@ pub(crate) fn generalize_overlay(
     if set.tiles.is_empty() {
         return refusal(out, "NO_TILES", "nothing of the file is left to draw");
     }
-    let bounds = overlay.bounds.unwrap_or([-180.0, -85.0, 180.0, 85.0]);
+    let bounds = bounds.unwrap_or([-180.0, -85.0, 180.0, 85.0]);
     let metadata = serde_json::json!({
         "name": "overlay",
         "type": "overlay",
@@ -226,7 +232,7 @@ pub(crate) fn generalize_overlay(
     );
     out.insert(
         "rejectedCount".to_string(),
-        Value::I64(i64::try_from(overlay.rejected).unwrap_or(i64::MAX)),
+        Value::I64(i64::try_from(rejected).unwrap_or(i64::MAX)),
     );
     out.insert(
         "bounds".to_string(),
@@ -234,7 +240,7 @@ pub(crate) fn generalize_overlay(
     );
     out.insert(
         "notes".to_string(),
-        Value::List(overlay.notes.iter().cloned().map(Value::string).collect()),
+        Value::List(notes.into_iter().map(Value::string).collect()),
     );
     // the run ended before its highest zoom by a limit: deeper zooms draw this one's tiles larger
     out.insert("stoppedReason".to_string(), stopped.map_or(Value::Null, Value::string));

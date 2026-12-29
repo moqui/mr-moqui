@@ -18,7 +18,7 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
 ## What is recorded
 
 - **Request spans.** Every HTTP request gets a SERVER root span, whatever the sampling: route, status, user, visitor,
-  visit, client address, redacted query, sizes and time to first byte (for a screen sent as it renders, the moment its head went: [Screen output](../ui/Screen-Output.md)). The Visit screens and the Monitor Traces screen
+  visit, client address (`hidden` with `logging@client-address` `false`), redacted query, sizes and time to first byte (for a screen sent as it renders, the moment its head went: [Screen output](../ui/Screen-Output.md)). The Visit screens and the Monitor Traces screen
   read these. Each request is its own trace; a qvt page sends its own trace id as `X-Moqui-Page-Trace` and the root
   records it as `moqui.page.trace_id`.
 - **Artifact spans.** A span per screen, transition, service, REST path, LLM call and (off by default) entity frame,
@@ -40,7 +40,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   force), `system.linux.memory.available`, `process.thread.count`, `process.unix.file_descriptor.count`,
   `system.filesystem.utilization` and `moqui.system.filesystem.available` (one series per filesystem, by
   `system.filesystem.mountpoint`), `moqui.service.pool.active` and `.queued`, and `moqui.request.pool.busy` beside
-  `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges. A utilization is a share from 0 to 1. The shipped
+  `moqui.request.queue.depth` and the `moqui.db.pool.*` gauges, and of [Entity Watch](../logic/Entity-Watch.md)
+  `moqui.entity.watch.tabs`, `.records` (the watches held) and `.memory` (their bytes). A utilization is a share from 0 to 1. The shipped
   `system-home` dashboard and the `system-db-pool` library panel (folder System) chart them.
 - **Mesh radios** ([Chat-Mesh, Health](../interfaces/Chat-Mesh.md#health)), a series for each radio a node holds
   (attribute `moqui.mesh.radio`, its `meshRadioId`; at most 16 series a gauge, the radios past the first 15 by id as one
@@ -82,7 +83,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   replaces the page's resource with its own (`service.name` is `service-name`, by default the server's with
   `-browser`; `user.id` and `moqui.visit.id` from the session; `source.id` `browser`), drops record attributes that
   name a user, visit, source or service, and keeps only CLIENT and INTERNAL spans, at most 512 records a post, within
-  `body-limit` (256 KiB) and `requests-per-minute` (120) per user and visit. Only URL paths are sent, never queries.
+  `body-limit` (256 KiB) and `requests-per-minute` (120) per user and visit. Only URL paths are sent, never queries. On a
+  [private path](#private-paths) the page sends nothing.
 - **Session replay.** With `replay-enabled="true"` as well, a `replay-sample-ratio` (0.1) of tab sessions records an
   rrweb replay (`libs/rrweb`, loaded only then): every input and all text masked in the browser, except text under
   `replay-unmask-selector`; `[data-moqui-block]`, canvas, video, iframes and `replay-block-selector` recorded as empty
@@ -90,7 +92,8 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
   `replay-max-bytes` (5 MiB), which the server holds each replay to; it keeps them gzipped in `browser_replays` for
   `replay-retention-days` (7). `replay-user-bytes-per-hour` (50 MiB) holds the event bytes one user's replays send in
   an hour on each server, whatever replay ids the page picks. A replay is read and listed as the session of its first
-  chunk sent it; a chunk another session sends under its id is left out. Replays are never a report dataset: Monitor › Replays reads them through services that
+  chunk sent it; a chunk another session sends under its id is left out. A replay stops for the rest of the page load as
+  the page comes to a [private path](#private-paths). Replays are never a report dataset: Monitor › Replays reads them through services that
   need `MONITOR_REPLAY` (ADMIN has it), and each one opened is logged.
   Replay JSON requests have their own `replay-body-limit` (1 MiB by default); an explicitly configured `body-limit`
   remains the replay cap unless `replay-body-limit` overrides it. Trace/log defaults stay at 256 KiB, and the webapp's
@@ -102,6 +105,189 @@ annotations, the scheduled reports in `schedule.rs` and the ingest keys in `moni
 The indexes are `otel_spans`, `otel_logs`, `otel_metrics`, `otel_errors`, `monitor_annotations` and
 `browser_replays`.
 
+### Client events
+
+Browsers, apps and other clients send what users do as OTel log records with an `EventName` (stored as the
+`event_name` keyword of `otel_logs`; a record without the field gives it in its `otel.event.name` attribute). An
+attempt at a task is a span named `moqui.attempt` (`moqui.attempt.task`, `.outcome` and `.reason` are keywords of
+`otel_spans`). The conf element `<telemetry><client>` sets what a client may send. It is read on each batch.
+
+**Levels.** `level` is the instance's ceiling. Each level adds to the one below it.
+
+| Level | Collects |
+|---|---|
+| `off` (default) | Nothing. Every client event and attempt is refused. |
+| `crash` | `app.crash`, `device.anr` |
+| `error` | Errors, failed and timed-out attempts, `app.jank` |
+| `interaction` | Attempts, form, search, frustration, undo and demand events |
+
+A user chooses their own level, up to the ceiling, under **Reports of errors and use** (`get#ClientTelemetryChoice`,
+`set#ClientTelemetryLevel`). The account menu opens it, `/qapps/ReportsOfUse` (`webroot/screen/webroot/apps/ReportsOfUse.xml`), for
+everyone who is signed in, whatever apps they have, and a preferences page of an app may include its form, as the one of BOSS and HOME does.
+The setting is not there while the server collects nothing or with `user-may-lower="false"`. With `telemetry/browser` on and the
+ceiling `off`, the choice is the tracing or nothing. The setting says what the tracing sends beside each level but `off`, and
+that some visits are recorded when `replay-enabled` is on. It is kept as the preference `telemetry.client.level`, which only the person sets
+(`own-preference` of the conf); one given to a user group holds for its members who chose nothing. A choice stays as it
+was made when the ceiling is raised later. The account of a child ([guarded](../ai/Guarded-Accounts.md)) is measured as
+anyone's, and has the same setting.
+
+`off` also ends browser tracing (`telemetry/browser`: page loads, requests, navigation, script errors, replay) for that
+person, in the page and at the server. The server's own spans and logs of their requests go on.
+
+`get#BrowserSettings` answers the session's level as `level`, and the [private paths](#private-paths) as `privatePaths`. A page or an
+app reads them there and cannot raise the level. The
+server holds a browser's records to that level, and an ingest key's to the ceiling. It reads the preference through the entity
+cache, not from the database for each batch: a cached value has no time limit and is dropped when the preference is
+written, at once on this server and on the others of a cluster by the cache's own messages. The server takes nothing of a user
+from the moment they turned it off. A page that is open stops with its next batch, whose answer has the level that holds now (a
+batch goes every 10 seconds while there is something to send), and the other tabs of that browser with it. A higher level holds
+from the next page load.
+
+**Registry.** Each `<event name level attributes enums max-per-minute>` declares one event. The framework declares
+its own in `MoquiDefaultConf.xml`. A component declares its events in its `MoquiConf.xml`, in its own namespace.
+
+```xml
+<telemetry><client level="interaction">
+    <event name="moqui.user_action.frustration" level="interaction"
+           attributes="moqui.frustration.type,moqui.ui.control,moqui.screen.path"
+           enums="moqui.frustration.type=rage|dead|error" max-per-minute="60"/>
+</client></telemetry>
+```
+
+**What is refused.** On `/rum/logs`, `/rum/traces`, `/v1/logs` and `/v1/traces`:
+
+| Rule | Result | Counted on `/metrics` |
+|---|---|---|
+| The event is not declared (a browser's event, or an ingest key's event in the namespace of a declared one) | Record refused | `client_events_refused{reason="undeclared"}` |
+| The event's level is above the sender's level | Record refused | `reason="level"` |
+| More than `max-per-minute` from one sender | Record refused | `reason="rate"` |
+| The record carries a deleted token, its own or on its resource | Record refused | `reason="deleted"` |
+| Anything but a declared event or an attempt, with an ingest key for client events only | Record refused; an annotation or a recovery report is answered with 403 | `reason="undeclared"` |
+| A deletion request whose records could not all be deleted: a statement timed out, an index failed, or there is no search | Request refused, so that the app asks again; later records with its token are refused all the same | `reason="failed"` |
+| The record names a [private path](#private-paths), or is a browser's attempt or `moqui.form.abandon` without its page (`moqui.screen.path`) | Record refused | `reason="private"` |
+| More than 4 deletion requests a minute from one session, or 60 with one ingest key | Request refused | `reason="rate"` |
+| A declared event with a body, an attempt with events or an `exception.*` attribute | The body, events and attributes dropped, the record kept | `client_attributes_dropped` |
+| An attribute that the event does not declare | Attribute dropped | `client_attributes_dropped` |
+| An enum value that is not in the list | Attribute dropped | `client_attributes_dropped` |
+| A text value that looks like an e-mail address, a phone number, a card number (Luhn), an IBAN, an IPv4 or IPv6 address, or a run of 9 or more digits, or that is longer than `max-string` (64) | Attribute dropped | `client_attributes_dropped` |
+
+An attempt span keeps only `moqui.attempt.task`, `.outcome`, `.reason`, `.steps`, `.backtracks`, `.revision`,
+`moqui.input.count`, `.keys`, `.pointer`, `moqui.wait.ms` and `moqui.active.ms` (`session.id` too with
+`session-id="true"`). A browser sends the page of an attempt and of an abandoned form (`moqui.screen.path`) for the server to
+judge by; it is not stored with them. The Prometheus form has the names with `moqui_` and `_total`. The attributes that name a part of an app
+(`moqui.ui.control`, `moqui.attempt.task`, `moqui.form.name`, `moqui.form.field`) keep a value only when it is shaped as a
+name: letters, digits and `_ $ # . : / -`, from a letter or `_`, with fewer than 5 digits.
+
+**What names the sender.** The server writes `user.id` and the visit on a browser's records, as on its spans, and
+its own version as their `service.version`: a page's word for these is left out. An ingest key's records keep the resource
+attributes they are sent with; the key says which source they are of. A key built into an app can be read by whoever has the
+app, so take its records as any client's word: give each app a key of its own, marked **Client events only** (Monitor ›
+Sources, `IngestKey.clientOnly`). The server then takes the declared events and attempts with it, and no other log record,
+span, metric, annotation or report. Any other key works as before.
+
+**Deletion.** A user who turns collection off has what was sent before deleted, in two ways:
+
+- **By the user.** `set#ClientTelemetryLevel` with `off` deletes, before it answers, what every browser the user was signed in
+  with sent: their client events and attempts, browser tracing and session replays, and the server's client events of
+  their work. If that fails or takes too long, the setting is off all the same and the page says to save it again.
+- **By a token.** A client sends a random `moqui.deletion.id` (16 to 64 letters, digits and dashes) with its records, on each or on
+  their resource. One `moqui.telemetry.deletion_request` event with that token, at any level, has the server delete the
+  logs and spans with it from the last 7 days and refuse later ones for 7 days (`client_deletion_requests` counts the
+  requests). A record still in the export queue when the request comes is stored after it. A page keeps its token in the browser's
+  `localStorage`, one for each user who signs in there; the Android shell keeps one for each account. Each sends the request
+  when it learns that the user chose `off`, a page by the answer to its next batch, and collects with a new token if it is turned
+  on again.
+
+The Android shell's records name no user, so only their token deletes them: that happens when the app next comes to the front
+and sees the choice, and again until the server took it. A level that an administrator lowers, or a preference of a
+user group, stops the records and deletes none. What is made of the records stays and names no user: the errors' groups
+(90 days, with a sample of the error), the hourly totals (90 days) and the daily ones made of them (`day-retention-days`, 730), and
+the monitor's baselines and regressions. The server's own spans and logs of the user's requests stay for their retention.
+
+**Rollups.** `rollup_TelemetryMetrics_hourly` writes hour metrics that outlive the events: `moqui.client.events` by
+`service.name`, `service.version` and `event_name`, and `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of
+the attempt's time) and `moqui.attempt.inputs` (of `moqui.input.count`) by service, version, task, outcome and reason. Each
+has `moqui.people` in its `attributes`: the distinct users its records are of, counted then because the records are gone
+later. A record with no user counts as nobody. A day has the highest number of its hours, so the least it can be. No shipped
+dataset leaves out small groups of these totals.
+
+**What each emitter sends.** No emitter reads a field's value, a key or a label. A control is named by its form and
+field names, or by a link's last path step where that is a screen's name under `/apps` or `/qapps` (any
+other link has no name). In a page, nothing is counted in a password or one-time code field, and a vault's pages do not load the script.
+
+| Emitter | Level | Sends |
+|---|---|---|
+| Web page (`WebrootRum.js`) | `error` | The page's JavaScript errors (`exception.type`, `.message`, `.stacktrace`), and failed and timed-out attempts |
+| | `interaction` | A `moqui.attempt` span from the first input in a form, or a click on a link or button, to the settled answer: no request open and no change to the page for 300 ms. A click that changes nothing and asks nothing is no attempt. It also ends on `pagehide`, Back or `attempt-timeout-seconds`. The span counts inputs (`input` and `change`), keys (`keydown`, count only), presses (`pointerdown`), requests (steps) and the wait for them. Requests of the attempt carry its `traceparent`, so the server's spans join its trace. Also `browser.user_action.click`, `moqui.user_action.frustration` and `moqui.form.abandon` (a form with input left by a route change, Back or `pagehide` with no submit) |
+| Server, kept in its own search and not sent to `otlp-endpoint` | `interaction` | `moqui.form.validation` for each validation error when its frame ends: the form (or service), the field and the rule (`required`, `type`, `html`, a check's element name such as `text-length`, or `custom`), never the message. `moqui.search` for each search of a signed-in user's work outside the telemetry indexes: the index, the bucket of the result count (`0`, `1`, `2-10`, `11-100`, `>100`) and `moqui.search.partial` (the count is of bounded candidates), never the query; the bucket and `partial` are also on the span. `moqui.export` for each form-list rendered as a csv or xlsx document, with the format and the screen path |
+| Android shell (`Measure.kt`) | `crash` | `app.crash` (`exception.type` is kept) and `device.anr` (opentelemetry-android) |
+| | `error` | `app.jank` (slow frames) |
+| | `interaction` | Rage taps (4 in 1 s within 50 dp) and dead taps (no draw past the press, window change or request in 3 s) on native views. Text fields, sliders, lists, the WebView (its page measures itself) and `FLAG_SECURE` windows are not measured. `Measure` can send attempts and `moqui.undo` too; no native screen does yet |
+
+A page's level is `clientTelemetry.level` of its config (`optedOut` there: the user chose `off` themselves). With the level below `error` and RUM off, `qapps.xml` does
+not load `WebrootRum.js`, so the page creates nothing and sends nothing. With RUM off and the level `error` or above
+the server takes the page's errors, events and attempts, within the body and rate limits of `<telemetry><browser>`, and
+no other span and no replay. The server writes its events only for a
+signed-in user, at that user's level.
+
+**Errors.** A client's errors are grouped into `otel_errors` as the server's are, by type, message and stack, with the
+client's source: a page's JavaScript errors, `app.crash` by its `exception.type`, and `device.anr` by its event name
+(it has no exception type). Monitor › Errors shows them with the server's.
+
+**Datasets and the dashboard.** Four shipped datasets read the client records, each an alias of a telemetry index with a
+row filter and the instance's `small-group` as its `minGroupCount` ([Small groups](#small-groups)). The Monitor dashboard `monitor-experience` (Client
+experience) shows them: completion and the median time of ok attempts per task, completion by release, the attempts that
+did not end ok by outcome and reason, frustration hotspots, and searches with no result by scope. It has no panel of crashes: the
+Android shell's name no user, so their groups are nobody's and left out. See those in Monitor › Errors and in the regressions.
+`experience-reliability` is for an app of your own that sends `user.id` with an ingest key.
+SYSTEM_APP holds their artifacts (`org.moqui.report.dataset.experience-.*`). The files are in
+`runtime/components/base/tools/report/`.
+
+| Dataset | Reads | Groups by |
+|---|---|---|
+| `experience-attempts` | `otel_spans`, `name` `moqui.attempt` | task, outcome, reason, service, version |
+| `experience-frustration` | `otel_logs`, `moqui.user_action.frustration` | `moqui.screen.path`, `moqui.ui.control`, `moqui.frustration.type` |
+| `experience-search` | `otel_logs`, `moqui.search` | `moqui.search.scope`, `moqui.search.results` |
+| `experience-reliability` | `otel_logs`, `app.crash`, `device.anr`, `app.jank` | version, event, `exception.type` |
+
+### Private paths
+
+A part of the site where nobody's browser is to report anything is named in the conf. The framework names none; a component
+adds its own in its `MoquiConf.xml`, and each is beside the others:
+
+```xml
+<telemetry>
+    <private-path path="/apps/village"/>
+</telemetry>
+```
+
+It means that path and all below it, by whole segments: `/apps/villages` is another place. A path under `/apps` is meant
+under `/qapps` and the other render mounts too, with a render extension (`village.qvt`) or without. The conf is read on each batch
+and for each page.
+
+- **On a private page** `WebrootRum.js` records no event, attempt, task, error, navigation, request or page load, and sends
+  no `traceparent`. As the page comes to one, an open attempt, a form with input and a click that waits for its answer are
+  forgotten, and the navigation that leads there ends without a record. A session replay stops, for the rest of that page
+  load, and none starts on such a page. A page of another address with a private page behind it calls
+  `moqui.rum.endReplay()` before it shows anything of that, which ends the replay in the same way.
+- **On any other page** a request to a private path, a slow resource from one, a click on a link to one and an error whose
+  message or stack names one are left out, as a private page can lie behind another.
+- **The server** drops the same of what a browser sends, as a page's word is not enough: each span and log record with a private path
+  in any text, the other spans of its trace in the same post, and a replay chunk whose address, or one its events give the
+  page, is private. A client event or an attempt from an ingest key that names one is refused too. An attempt or an abandoned
+  form that a browser sends without its page is refused, as nobody can tell where it was. All are counted as
+  `client_events_refused{reason="private"}`. The server's own client events (`moqui.form.validation`, `moqui.search`, `moqui.export`) are
+  not written in a request for a private path.
+- **A visit** has the first address it asked for (`initialRequest`) and the page that led there (`initialReferrer`). Of
+  one that is private it has the path alone, without its query and fragment, as these can name a room or a meeting. Each of the
+  two is judged by its own path.
+- **What stays:** the server's traces, logs and visits have the requests for these pages as they have every request, with the
+  account and the time. A trace has the names of a query's parameters, and their values only with `query-values` `all`. For an id
+  in a path that they should not hold, use a `token-path`
+  ([Revision-Management](../data/Revision-Management.md#token-routes-and-the-public-shell)). Traces go after their
+  retention days; visits are kept until days are set for the job `purge_Visit_daily` (0 at first, which keeps all), and
+  then also as long as another record, such as a sign-in, refers to them.
+
 ## Turning it on and sampling
 
 Telemetry is on by default in builds with the `telemetry` feature (`lite` and `enterprise` have it). The default conf,
@@ -109,6 +295,8 @@ with an `artifact` override and the receiver limits written out:
 
 ```xml
 <telemetry enabled="true" sample-ratio="0" interval-seconds="60"
+        root-sample-ratio="0.01" visit-root-sample-ratio="0.1" kept-trace-interval-seconds="3600"
+        kept-traces-per-hour="4" kept-trace-spans="32" slow-statement-ms="10"
         span-retention-days="7" log-retention-days="7" error-retention-days="90"
         minute-retention-days="7" hour-retention-days="90" day-retention-days="730" annotation-retention-days="730">
     <artifact type="AT_ENTITY" spans="true" metrics="true"/>
@@ -120,10 +308,12 @@ with an `artifact` override and the receiver limits written out:
 
 - **`moqui_conf__telemetry__enabled=false`** turns it all off.
 - **`sample-ratio`** (`telemetry@sample-ratio`, default `0`) is the share of traces whose child spans are all kept.
-  At `0` (roots mode) every request and job root is kept, and the child spans of a trace are kept only when the trace
-  has an error or a slow root (over `slow-root-ms`, default 1000) or slow frame; the rest are dropped. At `1` every span is kept. The decision
-  is made from the trace id, so services with the same ratio agree. The sampled flag of an incoming `traceparent` is
-  not trusted.
+  At `0` (roots mode) request and job roots are kept (as the volume rules below sample them), and the child spans of a
+  trace are kept only when the trace has an error or a slow root (over `slow-root-ms`, default 1000) or slow frame;
+  the rest are dropped. At `1` every span is kept. The decision
+  is made from the trace id and a key derived from the session cookie key, so the members of a cluster with the same ratio
+  agree, and a caller does not choose it: neither the id nor the sampled flag of an incoming `traceparent` turns more
+  tracing on. A service with another cookie key decides for itself.
 - **Cost.** With telemetry on, a small service call costs about half as much again as with it off (about 10 → 14 µs
   after the review pass), and at full sampling a burst of requests can fill the queue on a Postgres store; larger
   screens dilute the fixed cost. Roots mode dropped nothing in the same burst. Raise the ratio for a development server, or for a while when you need full
@@ -159,8 +349,30 @@ with an `artifact` override and the receiver limits written out:
   this trace were dropped when it was recorded". The count is a lower bound: a span of a new trace past
   `tail-traces`, a buffer expired after 120 seconds, a span that ended after its root was decided and a span the queue
   refused before the export are counted only in the dropped counter. A bad value warns and keeps the default.
+- **Volume.** The tail rule alone keeps every span of each failed or slow trace, and a root for every request and job
+  run. A job that fails or is slow on each pass so stores hundreds of statement spans a run. These rules bound it
+  (`telemetry/volume.rs`); `MoquiDevConf.xml` turns them off for development:
+  - **`root-sample-ratio`** (default `0.01`): the share of fast, successful request and job roots stored, and of slow
+    roots past their full trace, decided from the trace id. A failed root is always stored. Request counts read from
+    spans are then a sample; the metrics (`http.server.request.duration`, `moqui.job.runs`) count every one.
+  - **`visit-root-sample-ratio`** (default `0.1`): the same for a request root of a visit, which Visit List counts and
+    Visit Detail lists: below `1` their counts and lists are a sample. Set `1` to store every one. A request that
+    joins a caller's trace (an incoming `traceparent`) is stored, as it links the trace across services: each one of a
+    signed-in user, and up to 120 a minute of others, past which their ratio decides.
+  - **`kept-trace-interval-seconds`** (default `3600`): a failed or slow trace keeps its child spans only when no trace
+    of the same root (kind, name and route with digits ignored, and failed or slow) did within the interval. A later
+    one keeps its root and its failed and slow spans with their parents. **`kept-traces-per-hour`** (default `4`)
+    bounds the traces kept whole in an hour across roots.
+  - **`kept-trace-spans`** (default `32`): the most child spans a kept, unsampled trace stores: its failed spans
+    first, then its slowest, each with its parents.
+  - **`slow-statement-ms`** (default `10`): a kept trace that was not head-sampled leaves out its statement spans that
+    succeeded faster than this. A head-sampled trace keeps every span.
+  - A kept root counts what these rules left out of its trace as `moqui.trace.omitted_spans`. `0` turns the interval
+    and statement rules off, and a ratio of `1` stores every root.
 - **Retention** is per index and per metric granularity, in days; the `clean_TelemetryData_daily` job applies it and
-  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days.
+  `rollup_TelemetryMetrics_hourly` rolls minutes into hours and days. An unpartitioned table's rows are deleted in
+  batches of `retention-batch-rows` (5000), each its own transaction, for at most `retention-max-minutes` (30) an index
+  a run; the next run goes on. One statement over a large table outran the statement timeout and deleted nothing.
 - **Day partitions** (Postgres search backend): `<search-facade><postgres partition-telemetry="true"
   partition-days-ahead="3"/>` makes new `otel_spans`, `otel_logs`, `otel_metrics` and `monitor_annotations` tables
   partitioned by UTC day (`<table>_p<yyyymmdd>`, with a `<table>_default` for rows of a day with no partition);
@@ -191,7 +403,7 @@ The dedicated port uses TLS when the HTTPS listener has certificates, otherwise 
 - Each sender needs an ingest key: Monitor › Sources › Create key, which shows the token once. Send it as
   `Authorization: Bearer <token>` or an `api_key` header (gRPC metadata of the same names). A key names its source, which is recorded on everything it
   sends, and belongs to a user who must keep the `MONITOR_INGEST` permission. Keys expire (90 days by default) and
-  can be revoked. They cannot sign in.
+  can be revoked. They cannot sign in. Give a key that is built into an app **Client events only** ([Client events](#client-events)).
 - Limits per `telemetry/receiver`: body size (4 MiB), requests per minute per key (600) and concurrent requests (8).
   Optional per-key adaptive load shedding (`shed-mode="off|shadow|enforce"`, `shed-cpu-trip`, `shed-cpu-release`,
   `shed-queue-trip`, `shed-queue-release`, `shed-step-seconds`, `shed-retry-after`) protects CPU and the telemetry
@@ -222,9 +434,14 @@ header, and the plain `name value` lines otherwise. The text comes from a cumula
 instruments, plus the pool, statement, guard and telemetry loss totals, and a `target_info` series with the resource.
 After them come the metrics received over OTLP and from scrape targets: sums and histograms added up since start
 (a monotonic sum is a `_total` counter), gauges at their last value, each labelled by its attributes and
-`service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept; a series past that, or a
+`service_name`, `service_instance_id` and `source`. At most 5,000 received series are kept, of about 32 MB in all (33 KB
+one). When they are full, a new series takes the place of one the same sender has not sent for an hour, or, from a sender
+(an ingest key, a scrape target) with fewer than another, of the one updated longest ago of the sender with the most: so
+each sender can have its share, and one alone can use them all. A series there is no room for, or a
 family named like one of this server's own (so scraping this server's own `/metrics` adds nothing), is left out and
-counted in `moqui_telemetry_received_series_dropped_total`. A received exponential histogram is merged at scale 0 and
+counted in `moqui_telemetry_received_series_dropped_total`. Points the queue refuses are not added, as their sender sends
+them again. The last point of each cumulative series, from which the next one's delta is made, is kept under the same
+rule: at most 20,000, of about 128 MB in all (134 KB one); one not sent for an hour is dropped. A received exponential histogram is merged at scale 0 and
 written as a classic histogram, since the text format has no native ones: an `le` at the top of each populated bucket,
 a power of two (`2^(i+1)` for positive bucket `i`, `-2^i` for negative bucket `i`, the zero threshold, `0`, for the
 zeros), so the set only grows while the producer's scale is 0 or finer; past 160 populated buckets the series is
@@ -270,7 +487,8 @@ alert state changes and notes.
 - CI posts JSON to `POST /v1/annotations` with an ingest key: `time` (default now), optional `timeEnd`, `source`
   (`deploy`, `config`, `release` or `user`), `text`, `tags`, and optionally `serviceName`, `instanceId`, `version`,
   `revision`, `dashboardId` and `panelId`. A `release` of this server's own service is refused: the server records its
-  own releases at start. Received telemetry that names this server's own `service.name` is stored as
+  own releases at start. An `instanceId` that is an instance this server manages is taken only with that instance's own
+  key, as its telemetry is. Received telemetry that names this server's own `service.name` is stored as
   `<name> (received)`, another service, so a sender cannot move the local service's regressions or releases.
 - A signed-in user or a script with a login key can post the same to `/rest/s1/moqui/monitor/annotations`.
 - Dashboards › Annotations lists them and adds notes by hand.
@@ -327,6 +545,7 @@ the shipped one.
 | Releases | With `MONITOR_INCIDENT`: each service's versions from its release markers, newest first, with the instances reporting each now, its open regressions and a link to Compare with the version before; ReleaseDetail lists the regressions (baseline and candidate values, change, confidence, severity, data quality, where) and the error groups first seen since the release |
 | Incidents | With `MONITOR_INCIDENT`: open incidents (or all, or of a status or service), New incident; IncidentDetail shows severity, status, onset and the cause's status, the ranked causes with what supports and contradicts each (Confirm, Reject), one timeline (releases and changes, regressions, new errors, failing traces, missing telemetry, alerts, decisions, actions, verifications and notes, with links to traces and error groups), the recovery panel (the next safe action, its blast radius, why automation stopped, Approve and Refuse; actions with Mark done, Mark failed, Cancel and Revert) and the regressions |
 | Media | The media helpers ([Media-Helper](../interfaces/Media-Helper.md#the-servers-side)), from `MediaServices.get#MediaStatus`: whether one answers (or why not: not installed, one without the `media` subcommand, `media@enabled` off, a build without media), the helper's and FFmpeg's versions, its decoders, encoders, presets and hardware video, the workers ready, the jobs running and waiting, done and failed, the last failures (when, why, the rule broken; never a path), the helper's log tail, and the `media` settings. Read only; the readiness check `media.helper` links here |
+| Live location | How many location shares ([Maps, Live location](Maps.md#live-location)) are on now, how many of them have a guest link or a chat link (a share with both is in both counts), and how many end within the hour, from `LocationServices.get#LiveShareCounts`. Counts only: no share's owner, label, audience, link or position is read here, and no row opens a share. Read only |
 | Recovery | The emergency stop, the recovery policies and adapters (changed with `MONITOR_RECOVER_ADMIN`), and the newest actions |
 | Settings | Logging and telemetry settings with their on-disk values, changed for a while with `MONITOR_SETTINGS` ([below](#changing-settings-for-a-while)) |
 | Replays | With `MONITOR_REPLAY`: session replays by user and visit, newest first; ReplayDetail plays one (rrweb's Replayer, with play, pause and seek; the terminal client lists its page and traces) and links the traces its page touched. The Visit screen links a visit's replays |
@@ -595,7 +814,8 @@ Dashboards (menu index 96, `DASHBOARDS_APP`) holds the general tool.
   would only be refused. Their presentation is `tools/template/ReportDelivery.js`, which reads no entity: every read and
   write is a `ReportServices` operation called as the viewer.
 - **The alert screens** (Alerts, with the hidden `AlertRule` and `AlertShared`). Alerts is one list: All (every rule
-  the viewer reads), Mine, Received (the rules that told them, with their own delivery) and Templates (the shipped
+  the viewer reads), Mine, Firing (those firing now, by `find#FiringAlerts`), Received (the rules that told them, with
+  their own delivery) and Templates (the shipped
   rules, each copied to the viewer over a dataset they read), each rule with its kind (an operational rule tells
   contact points, a [business rule](#business-alerts) an audience), its condition, whom it tells and the most severe
   state of its series; pause, activate (which runs the rule's reading as its owner first) and delete, one rule or
@@ -687,6 +907,7 @@ out, but for the features: a mount offers one only when its map says so.
 | `recipientCap` | The most recipients a group delivery is saved and checked with, sent with every save to `store#Schedule`, which refuses a larger audience and holds the cap under the instance ceiling; and written into the audience of an alert rule at every save, which `save#Definition` checks the same way. Added by the area that delivers (`policyWith`), not by the root | the engine's (50, under the ceiling) | Schedules (`createSchedule`), ScheduledReportDetail (`storeSchedule`, `storeAudience`, and the audience shown), Alerts and AlertRule (every save of a rule told to an audience, and the audience shown) |
 | `calendar` | `{timeZone, weekOffset}`: the zone a time grain's buckets are cut in and a week bucket's offset (the engine's `time_zone` and `offset`), in the query Analysis builds, runs and saves. The root's is that of the scope it knows; a screen of the app's own with a scope choice of its own passes its own (Insights' Analysis: the chosen organization's) | the viewer's zone, the instance's week | Analysis (the result and `saveAnalysis`) |
 | `calcProfile` | The access profile CalcGrid reads under here ([CalcGrid and access profiles](Database.md#calcgrid-and-access-profiles)). Naming one gives no right: the engine checks that the viewer holds it | none: the viewer chooses among the profiles they hold, and with no mount the Tools app's own access | CalcGrid |
+| `calcDocuments` | Whether CalcGrid keeps documents here. A mount's `false` leaves opening files and Save to Files: the transitions that list, open, save, share, delete or put a document on a dashboard refuse, and none is offered | true, also for a mount that leaves it out | CalcGrid, Assist's sheet tools |
 
 `tools/template/ReportMount.js` is the one reader of the two maps: `state()` gives `{mounted, links, policy}` in a
 screen's actions, every link key present (null when not offered) and every policy field with its default, and
@@ -803,7 +1024,8 @@ by `crates/moqui-report/src/business.rs` (BOSS impl-insights P3, INS-03):
   `store#BusinessDatasetFields` (plain field paths only, no expression, secret or encrypted entity field; unique names; removing or renaming a field
   any definition over the dataset names is refused with those definitions' names) and `store#BusinessDatasetConditions` (a field of
   the document and an operator of the list, never a post-query expression). A field or condition is revised or removed only
-  by the dataset that added it, never one made with the document or in Tools. Both change the document every dataset over it reads, so they need the
+  by the dataset that added it, never one made with the document or in Tools; a dataset whose definition is saved with
+  another document, or deleted, has added nothing any more. Both change the document every dataset over it reads, so they need the
   steward to steward each other dataset over it too. `index#BusinessDataset` rebuilds the dataset's
   document of its feed only (`index#DataFeedDocuments` with the document), for its steward, recording the time and count. A
   create and a change of fields or conditions need the steward's groups to read the document (`DataDocumentUserGroup`). An
@@ -875,6 +1097,61 @@ A dataset whose definition says `rows: "restricted"` gives its readers aggregate
 query of mode `documents`, a top-hits aggregation, a drill's records) need the artifact `org.moqui.report.rows.<id>` (view),
 and are refused with `ROWS_RESTRICTED` otherwise. The rules are in `crates/moqui-report/src/semantics.rs`; the regression spec
 is `framework/test/ReportDrill.spec.js`.
+
+### Small groups
+
+A dataset definition with `minGroupCount` (a whole number of people, or `telemetry/client@small-group` for that
+setting's) shows groups of the records of at least that many people only (PR-8). The people are the distinct values of its
+`minGroupField` (`user.id` when it names none); a record with no value there is of nobody and does not fill a group. It is read in `resolve_dataset` (`crates/moqui-report/src/lib.rs`) and holds for every caller of a query:
+
+- A bucket of a terms, date, histogram, range or filters aggregation, or a filter aggregation's one group, of fewer
+  people is returned with its key, `doc_count` null and `suppressed: true`; nothing under it is returned. The result
+  has a `small_groups_suppressed` notice with the number of groups.
+- When the records of fewer people match the whole query, it returns no frame, only the notice.
+- A terms aggregation by the user, the visit, the session or the deletion token is refused: its keys would say who.
+- Its records are not listed: a `documents` query, `query#Documents`, a top-hits aggregation, a graph and a drill's
+  records are refused.
+
+The shipped experience datasets take `telemetry/client@small-group` (5), and `cases` sets 5, by its `actorKey`. What the
+Android shell and other senders with an ingest key send without a `user.id` counts as nobody's, so a group of only their records is
+always left out there; read these in Explore, or by the regressions. The number of people is the search store's distinct count, which
+OpenSearch gives exactly for numbers this small. It hides one answer's small groups and not what two answers tell
+together: whoever may ask the dataset freely can compare a total with and without a filter. So who may query these
+datasets (`SYSTEM_APP`) is what keeps them, and the small groups keep a dashboard from showing one person's day by accident.
+
+### Cases
+
+The `cases` business dataset (`tools/report/cases.json`) is the event log of cases, for process mining, with no table of its
+own: each `statusId` change of a case entity, from its `moqui.entity.EntityAuditLog` rows. Its document is
+`MoquiCaseEvents` (index `moqui_cases`) in the `MoquiCases` feed, both in `ReportSetupData.xml`. The feed's receive
+service, `receive#CaseEvents` (`crates/moqui-report/src/cases.rs`), is the dataset's indexer: `index#BusinessDataset` of
+`cases` rebuilds the document, and each batch is completed before it is indexed.
+
+```xml
+<telemetry><cases enabled="false">
+    <case entity="mantle.order.OrderHeader" key="orderId"/>
+</cases></telemetry>
+```
+
+It is off by default: with `enabled` false nothing is indexed, so the index is not built and the dataset cannot be
+admitted. A component adds its case entities in its `MoquiConf.xml`; each needs `enable-audit-log` on its `statusId`.
+Changes of other entities are dropped.
+
+| Field | From |
+|---|---|
+| `caseType`, `caseId` | `changedEntityName`, `pkPrimaryValue` |
+| `fromStatusId`, `toStatusId`, `endDate` | `oldValueText`, `newValueText`, `changedDate` |
+| `activity` | `fromStatusId→toStatusId` (`→Open` for a first status) |
+| `startDate`, `waitMs` | the case's change before, and the time since it |
+| `allowed` | a `StatusFlowTransition` from the old status to the new one has it; a first status is allowed |
+| `loop` | the case was in `toStatusId` before |
+| `actorRole` | the primary user group of `changedByUserId`: of the user's memberships in force, the earliest, by group id between equals, not `ALL_USERS`. The user id is never indexed |
+| `actorKey` | a digest of `changedByUserId` with a key of the server, to count the people of a group with; empty for a change of nobody. After a rotation of the server's keys index the dataset again |
+
+Its readers are the business dataset's: it is read once admitted, or by its steward. The shipped definition scopes rows by
+`ReportUserGroups` on `actorRole`, so a reader sees the changes made by the groups they are in. An application that wants
+another scope ships its own business dataset over the document with its own policy. Groups of the changes of fewer than 5
+people are suppressed. The rule tests are `cases_tests.rs`; the host test is `tests/it/report_cases.rs`.
 
 ### Drill
 
@@ -1149,7 +1426,8 @@ evaluated and delivered to its contact points as before.
   the owner's now; anyone else gets `available` false with a reason code. Any other rule's state is answered to a reader of
   the rule who also reads its sources. It also answers what a screen needs to show any rule it reads: whether it is a
   business rule (`business`), a shipped template (`template`), paused, and its owner by name (`ownerName`; none for a
-  shipped rule), so the [alert screens](#the-dashboards-app) read no alert instance and no account. `find#AlertDeliveries` lists the last outcome of each recipient of the rules the viewer
+  shipped rule), so the [alert screens](#the-dashboards-app) read no alert instance and no account. `find#FiringAlerts` answers the rules
+  that fire now whose state is the viewer's to know by the same rule: never a paused one or a template. `find#AlertDeliveries` lists the last outcome of each recipient of the rules the viewer
   owns, with `received` the deliveries to the viewer, and with `administrative`, for a holder of `ADMIN_TRANSFER_VIEW`, every
   owner's business rules as counters (sent, skipped, failed, paused, last evaluated) with no title, series, recipient or
   value.
@@ -1211,6 +1489,51 @@ Each incident view and change is logged on the `moqui.monitor.audit` target.
 <telemetry><regressions window-minutes="60" watch-hours="24" lookback-hours="24" min-samples="200"
         alpha="0.01" rate-delta="0.01" latency-ratio="1.5" incident-severity="major" resolve-minutes="30"/></telemetry>
 ```
+
+The defaults are written in `MoquiDefaultConf.xml`.
+
+### Client regressions
+
+While client events are collected (`telemetry/client@level` not `off`; else nothing is searched for), the same pass compares
+each client version that sent attempts or client events ([Client events](#client-events)) in the last `client-window-hours` (`crates/moqui-report/src/regression/client.rs`).
+A client metric is kept per **subject**, the signature key a regression is of. `MonitorRegression.subject` and
+`MonitorBaseline.subject` hold it; a server metric has none. Baselines and regressions are kept by service, metric and
+subject.
+
+| Metric | Subject | Value | Test | Regression when |
+|---|---|---|---|---|
+| `completion` | `service:task` | ok attempts over attempts | two-proportion, on the attempts not ok | it falls by `completion-drop` (5 points) or more |
+| `cost_p50` | `service:task` | the median time of ok attempts | Mann-Whitney over time buckets | it rises by `cost-ratio` (1.2) or more |
+| `crash_rate` | `service:app.crash` | `app.crash` and `device.anr` per active sender-day | conditional binomial of two Poisson rates | `crash-ratio` (2) times or more, from `crash-min-senders` (3) senders |
+| `frustration_rate` | `service:moqui.user_action.frustration` | frustration events per active sender-day | as `crash_rate` | `frustration-ratio` (2) times or more, from `frustration-min-senders` (5) senders |
+| `zero_result_rate` | `service:moqui.search/scope` | the share of `moqui.search` with `results` 0 | two-proportion | `zero-result-ratio` (2) times or more |
+
+- **Samples.** Each metric has its `min-samples`: attempts (`completion-min-samples` 50), ok attempts
+  (`cost-min-samples` 50), active sender-days (`crash-min-samples`, `frustration-min-samples` 20) and searches
+  (`zero-result-min-samples` 20). Fewer on a side gives no verdict. The p-value is under `alpha` in every case.
+- **Senders.** A sender is a record's `user.id`, else its `moqui.deletion.id`, else its `service.instance.id`, so a person
+  with two browsers is one. An active sender-day is a sender with records on a day.
+- **Baseline.** A client version's release is its release marker, else the time its records were first seen in the last
+  week. While the version is under `client-watch-hours` (168) old, the baseline is the version before, read over the
+  `client-window-hours` (24) before the release and kept as one `MonitorBaseline` per subject. After that it is the same
+  version one window earlier.
+- **Degraded.** A client sends when it is used. A candidate is degraded when its records cover less than `min-coverage`
+  of the share of hours that the baseline's records cover.
+- **Resolved only by good data**, as for a server metric.
+- **Incidents.** A client regression at `incident-severity` opens an incident with `source` `client`, or joins the
+  service's open client incident. Client and server incidents of one service are apart: neither joins the other. The
+  timeline has the regression with its subject, sample attempts that did not end ok, and the version's new error groups
+  (a client's crashes). Its causes are the release and those error groups.
+- At the `error` level a client sends only its failed attempts, so completion is read only at `interaction`.
+
+```xml
+<telemetry><regressions client-window-hours="24" client-watch-hours="168" completion-min-samples="50"
+        completion-drop="0.05" crash-min-samples="20" crash-min-senders="3" crash-ratio="2" cost-min-samples="50"
+        cost-ratio="1.2" frustration-min-samples="20" frustration-min-senders="5" frustration-ratio="2"
+        zero-result-min-samples="20" zero-result-ratio="2"/></telemetry>
+```
+
+The rule tests are `regression/client_tests.rs`; the host test is `tests/it/monitor_client_regressions.rs`.
 
 ## Recovery
 

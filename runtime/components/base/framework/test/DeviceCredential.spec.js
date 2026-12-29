@@ -20,11 +20,15 @@ const make = (entityName, fields) => {
     row.create()
 }
 const rows = (entityName, conditions) => Array.from(ec.entity.find(entityName).condition(conditions).disableAuthz().list())
-function as(username, action) {
+// answered: as one who confirmed who they are, which an internal login does not
+function as(username, action, answered = true) {
     ec.user.internalLoginUser(username)
-    ec.artifactExecution.enableAuthz()
-    try {
+    const run = () => {
+        ec.artifactExecution.enableAuthz()
         return action()
+    }
+    try {
+        return answered ? UserSecurityChecks.recentAuthAnswered(run) : run()
     } finally {
         ec.message.clearErrors()
         ec.user.internalLoginUser("john.doe")
@@ -71,7 +75,7 @@ spec({
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_DEV_REGISTRARS", userId: "SPEC_DEV_REGISTRAR", fromDate: 0})
         // a group that is no registered bundle: the registrar could not assign it
         make("moqui.security.UserGroup", {userGroupId: "SPEC_DEV_UNREGISTERED", description: "Spec unregistered"})
-        // the route group: the app list alone, a screen every user may open (webroot's SCREEN_TREE grant), as is ScreenTree
+        // the route group: the app list alone, a screen every user may open (webroot's SCREEN_TREE grant), as is Terminal
         make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_DEV_SCREENS", description: "Spec wall screens"})
         make("moqui.security.ArtifactGroupMember", {
             artifactGroupId: "SPEC_DEV_SCREENS",
@@ -110,16 +114,19 @@ feature("a device is registered by an access administrator for a display account
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_DEV_UNREGISTERED", userId: wallId, fromDate: 0})
         out.group = as(registrar, () => invoke(S + "register#Device", parameters))
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", wallId).disableAuthz().deleteAll()
+        // the registrar confirms who they are for the registration, and not for its retry
+        out.asked = as(registrar, () => invoke(S + "register#Device", parameters), false)
         registered = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)))
-        out.again = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)))
+        out.again = as(registrar, () => invoke(S + "register#Device", Object.assign({operationKey: "spec-dev-1"}, parameters)), false)
         out.listed = as(registrar, () => invoke(S + "find#Devices", {displayUserId: wallId}))
         return out
     },
-    then({denied, person, noParameter, group, again, listed}) {
+    then({denied, person, noParameter, group, asked, again, listed}) {
         denied.error.includes("ADMIN_ACCESS_MANAGE")
         person.applied === false && person.reasonCode == "DISPLAY_ACCOUNT"
         noParameter.applied === false && noParameter.reasonCode == "PARAMETER_REQUIRED"
         group.applied === false && group.reasonCode == "DISPLAY_GROUP"
+        asked.error.includes("Confirm it is you")
         registered.error == "" && registered.applied === true
         ;/^[a-z2-9]{4}(-[a-z2-9]{4}){4}$/.test(registered.registrationCode)
         // a retry answers the first registration, with no code: it was shown once
@@ -149,13 +156,13 @@ feature("the code works once, for the browser that enters it, which then opens o
         // the device's requests, beside an instance administrator signed in on this thread
         out.home = request("apps/AppList", {}, "get", cookie)
         out.page = request("Device", {}, "get", cookie)
-        out.otherScreen = request("apps/ScreenTree", {}, "get", cookie)
+        out.otherScreen = request("apps/Terminal", {}, "get", cookie)
         out.preferences = request("apps/getPreferences", {}, "get", cookie)
         out.login = request("Login", {}, "get", cookie)
         out.rest = request("rest/s1/moqui/basic/geos/USA", {}, "get", cookie)
         out.userAfter = ec.user.userId
         // and a page the device was refused, without the cookie
-        out.administrator = request("Login", {}, "get")
+        out.administrator = request("apps/Terminal", {}, "get")
         return out
     },
     then({wrong, redeemed, replayed, userAfterRedeem, home, page, otherScreen, preferences, login, rest, userAfter, administrator}) {
@@ -172,7 +179,7 @@ feature("the code works once, for the browser that enters it, which then opens o
         refusedRoute(otherScreen) && refusedRoute(preferences) && refusedRoute(login) && refusedRoute(rest)
         // the display account was the request's user, never this thread's or its session's
         userAfter == "EX_JOHN_DOE"
-        administrator.errors == "" && [200, 302].includes(administrator.status)
+        administrator.errors == "" && administrator.status == 200 && administrator.text.includes("/qapps/Terminal")
         rows(DEVICE, {deviceCredentialId: registered.deviceId})[0].lastSeenDate != null
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRedeemed"}).length == 1
         rows(AUDIT, {pkPrimaryValue: wallId, changedFieldName: "deviceRefused"}).length == 1

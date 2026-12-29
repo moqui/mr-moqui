@@ -114,3 +114,25 @@ test("with no model the bar finds by words and says so", async () => {
         window.fetch = realFetch;
     }
 });
+
+test("a root that is not on the page sends nothing and leaves Ctrl+F to the browser", async () => {
+    document.body.innerHTML = PAGE;
+    const realFetch = window.fetch;
+    const posted = [];
+    window.fetch = async (url, init) => {
+        posted.push(init && init.body);
+        return new Response(JSON.stringify({ matches: [] }), { status: 200 });
+    };
+    try {
+        const finder = find.attach({ root: "#not-there", isMac: false });
+        const key = new KeyboardEvent("keydown", { key: "f", ctrlKey: true, bubbles: true, cancelable: true });
+        document.dispatchEvent(key);
+        assert.ok(!key.defaultPrevented, "the browser's find");
+        assert.equal(document.querySelector(".moqui-find"), null, "no bar");
+        assert.deepEqual(await finder.search("pump warranty"), []);
+        assert.equal(posted.length, 0, "nothing of the page is sent");
+        finder.detach();
+    } finally {
+        window.fetch = realFetch;
+    }
+});

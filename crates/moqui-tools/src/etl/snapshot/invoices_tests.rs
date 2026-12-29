@@ -110,3 +110,16 @@ fn invoice_approval_is_local_and_a_conflicting_book_blocks_dependents() {
     );
     assert_eq!(sink.rows.len(), 6);
 }
+
+#[test]
+fn a_due_time_becomes_its_day_in_the_sources_zone() {
+    let zone = jiff::tz::TimeZone::get("America/Chicago").unwrap();
+    let at = |text: &str| Value::Timestamp(text.parse().unwrap());
+    let mut row = ValueMap::default();
+    row.insert("dueDate".into(), at("2026-12-19T05:59:59Z"));
+    super::shared::calendar_day(&mut row, "dueDate", Some(&zone));
+    assert_eq!(row["dueDate"], Value::Date(jiff::civil::date(2026, 12, 18)));
+    row.insert("dueDate".into(), Value::Null);
+    super::shared::calendar_day(&mut row, "dueDate", Some(&zone));
+    assert_eq!(row["dueDate"], Value::Null);
+}

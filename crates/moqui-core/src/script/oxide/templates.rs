@@ -137,6 +137,10 @@ impl Host for SandboxHost {
     fn interrupt(&mut self) -> bool {
         DEADLINE.with(Cell::get).is_some_and(|at| Instant::now() >= at)
     }
+
+    fn regexp_step_limit(&mut self) -> Option<u64> {
+        Some(crate::script::REGEXP_STEPS)
+    }
 }
 
 struct Sandbox {

@@ -65,7 +65,7 @@ impl<'a> Bucket<'a> {
             "SmsSend"
                 if matches!(
                     key.split(':').next(),
-                    Some("promo" | "group" | "groups" | "pairs" | "pairs-held")
+                    Some("promo" | "notice" | "group" | "groups" | "pairs" | "pairs-held")
                 ) =>
             {
                 let digest = crate::user::single_use_hash(&format!("{scope}:{key}:{start}"))

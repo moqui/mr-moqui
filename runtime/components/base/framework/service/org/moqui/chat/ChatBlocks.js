@@ -41,9 +41,7 @@ const MAX_BLOCKS = 500
 const XMPP_BLOCK = 'moqui.xmpp.XmppBlockedJid'
 const JIDS = 'component://framework/service/org/moqui/chat/XmppJids.js'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const ids = (list) => Array.from(new Set(Array.from(list || []).map((id) => String(id || '').trim()).filter((id) => id)))
 
 function refuse(reasonCode, text) {
@@ -203,7 +201,7 @@ function blockUser(p) {
     const row = ec.entity.makeValue(BLOCK)
     row.setFields({ userId: me, blockedUserId: other, blockedDate: ec.user.nowTimestamp }, true, null, null)
     row.create()
-    blocksChanged(me)
+    blocksChanged(me, other)
   }
   setFilters({ userId: me, chatRoomIdList: directRoomsOf(me, other), filterEnumId: 'CmfBlocked', replace: true })
   // out of the live locations the user shares in chat rooms once the block commits, never failing it
@@ -219,14 +217,18 @@ function unblockUser(p) {
   const row = other ? one(BLOCK, { userId: me, blockedUserId: other }) : null
   if (row) {
     row.delete()
-    blocksChanged(me)
+    blocksChanged(me, other)
   }
   if (other) setFilters({ userId: me, chatRoomIdList: directRoomsOf(me, other), onlyFrom: 'CmfBlocked' })
   return {}
 }
 
-/** The user's sessions read their block list again once this commits (an XMPP session keeps it: session/iq.rs is_blocked). */
-function blocksChanged(userId) {
+/**
+ * The user's sessions read their block list again once this commits (an XMPP session keeps it: session/iq.rs is_blocked), and
+ * what the two are told of each other in a place they are both in is asked anew.
+ */
+function blocksChanged(userId, otherUserId) {
+  ec.service.sync().name('org.moqui.ui.WatchServices.forget#UserNames').parameters({ userId, otherUserId }).disableAuthz().call()
   ec.service.sync().name('org.moqui.chat.ChatServices.push#Signal').parameters({ topic: 'chatUser:' + userId, userIdList: [userId],
     message: { kind: 'blocks' } }).disableAuthz().call()
 }

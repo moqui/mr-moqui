@@ -55,7 +55,7 @@ use base64::Engine;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use serde_json::json;
 use sha2::Digest;
 
@@ -364,10 +364,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
                 if !first {
                     let woken = {
                         let guard = lock(&worker.wake);
-                        let (mut guard, _) = worker
-                            .signal
-                            .wait_timeout_while(guard, SWEEP, |woken| !*woken)
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let (mut guard, _) = wait_timeout_while(&worker.signal, guard, SWEEP, |woken| !*woken);
                         std::mem::take(&mut *guard)
                     };
                     if !woken && !worker.active.load(Ordering::SeqCst) {
@@ -484,7 +481,7 @@ pub fn round(factory: &ExecutionContextFactory, facade: &EntityFacade, now: i64)
         + facade
             .find(OUTBOX)?
             .condition(Condition::is_in(
-                "statusEnumId",
+                "statusId",
                 vec![Value::string(PENDING), Value::string(HELD)],
             ))
             .disable_authz()
@@ -513,7 +510,7 @@ fn claim(
             .disable_authz()
             .one()?;
         let Some(mut row) = row else { return Ok(None) };
-        let pending = entity != OUTBOX || text_of(&row, "statusEnumId").as_deref() == Some(PENDING);
+        let pending = entity != OUTBOX || text_of(&row, "statusId").as_deref() == Some(PENDING);
         if !pending || count_of(&row, "attemptCount") != attempts || leased(&row, now) {
             return Ok(None);
         }
@@ -599,7 +596,8 @@ struct Content {
     snippet: Option<String>,
     encrypted: bool,
     sent_date: i64,
-    link: String,
+    /// The room under each Comms app, its suite's first: a user's push has the first they may open ([`links_of`]).
+    links: Vec<String>,
     /// An edit (that mentions someone): merged into a pending push of the room it is not another message.
     edit: bool,
     /// A call's event that pushes as a message (§7.2 rule 6): `missed` or `voicemail`.
@@ -698,12 +696,6 @@ impl Content {
                 Some(cut_chars(&shown, MAX_SNIPPET))
             }
         };
-        let root = crate::context::conf_env::setting("comms@app-root");
-        let root = if root.trim().is_empty() {
-            "/qapps/BasicComms".to_string()
-        } else {
-            root.trim().trim_end_matches('/').to_string()
-        };
         let encoded: String = room_id
             .chars()
             .map(|c| {
@@ -719,7 +711,7 @@ impl Content {
             })
             .collect();
         let sender_name = cut_chars(
-            &super::chat_bridge::sender_name(facade, event)?.unwrap_or_default(),
+            &super::chat_bridge::sender_name_for_user(facade, event)?.unwrap_or_default(),
             MAX_NAME,
         );
         // who sent it, for the app's avatar: only with the sender's name (a push that names no sender shows no face)
@@ -741,7 +733,11 @@ impl Content {
             )
         };
         Ok(Self {
-            link: format!("{root}/Chat?chatRoomId={encoded}"),
+            links: current_factory()
+                .map(|factory| {
+                    crate::screen::comms_roots::room_links(&factory, &format!("/Chat?chatRoomId={encoded}"), &room_id)
+                })
+                .unwrap_or_default(),
             event_seq: count_of(event, "eventSeq"),
             room_name: text_of(room, "roomName").map(|name| cut_chars(&name, MAX_NAME)),
             direct: text_of(room, "roomTypeEnumId").as_deref() == Some("CrtDirect"),
@@ -764,8 +760,8 @@ impl Content {
     /// The payload of a message push (plans/archive/Comms-Messaging.md §7.2 rule 5): the room, the sender's name and, when
     /// `preview` and the room is plain, a snippet; `count` messages merged, the newest's; for a call's event, `call`.
     /// `title` is a fallback built from these fields (title_of), `tag` the room's, which a device's notification of the
-    /// room is replaced and closed by.
-    fn payload(&self, preview: bool, count: i64, mention: bool) -> serde_json::Value {
+    /// room is replaced and closed by; `link` the room in the user's Comms app.
+    fn payload(&self, link: &str, preview: bool, count: i64, mention: bool) -> serde_json::Value {
         let mut payload = json!({
             "v": 1,
             "kind": "message",
@@ -782,7 +778,7 @@ impl Content {
             "call": self.call,
             "external": self.external,
             "sentDate": self.sent_date,
-            "link": self.link,
+            "link": link,
             "tag": room_tag(&self.room_id),
             "topic": "ChatMessage",
         });
@@ -810,6 +806,17 @@ impl Content {
         }
         payload
     }
+}
+
+/// The link of `links` that each of `users` gets: the first they may open.
+fn links_of(facade: &EntityFacade, links: &[String], users: &[String]) -> HashMap<String, String> {
+    crate::notify::for_recipients(facade, links.to_vec(), users)
+        .into_iter()
+        .flat_map(|group| {
+            let link = group.link;
+            group.users.into_iter().map(move |user| (user, link.clone()))
+        })
+        .collect()
 }
 
 /// The `ChatExternalUser` of an outside sender (the event's actor), for a push's avatar and number; none for a local
@@ -1053,6 +1060,8 @@ fn fan_out_job(
     let hidden = preview_off(facade, &users)?;
     let dnd = on_dnd(facade, &users, now)?;
     let content = Content::of(facade, &room, &event)?;
+    let owners: BTreeSet<String> = devices.iter().filter_map(|device| text_of(device, "userId")).collect();
+    let links = links_of(facade, &content.links, &owners.into_iter().collect::<Vec<_>>());
     // the phone whose SIM texts the room is notified from the SIM itself
     let phones = sim_phones(facade, &room_id)?;
     let mut queued = 0;
@@ -1071,6 +1080,7 @@ fn fan_out_job(
         }
         let push = Push {
             user: &user,
+            link: links.get(&user).map(String::as_str).unwrap_or_default(),
             mention: *mention,
             preview: !hidden.contains(&user),
             held: dnd.contains(&user),
@@ -1091,6 +1101,8 @@ fn fan_out_job(
 /// One user's push of an event.
 struct Push<'a> {
     user: &'a str,
+    /// The room in the user's Comms app.
+    link: &'a str,
     mention: bool,
     preview: bool,
     /// The user is on do not disturb: held until it ends.
@@ -1128,7 +1140,7 @@ fn queue_message(
         .eq("chatRoomId", Value::string(&content.room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::is_in(
-            "statusEnumId",
+            "statusId",
             vec![Value::string(PENDING), Value::string(HELD)],
         ))
         .use_cache(false)
@@ -1158,9 +1170,9 @@ fn queue_message(
         row.set("mention", Value::string(if mention { "Y" } else { "N" }));
         row.set(
             "payloadJson",
-            Value::string(content.payload(push.preview, count, mention).to_string()),
+            Value::string(content.payload(push.link, push.preview, count, mention).to_string()),
         );
-        row.set("statusEnumId", Value::string(status));
+        row.set("statusId", Value::string(status));
         row.set("expireDate", expire);
         row.update(facade)?;
         return Ok(true);
@@ -1172,12 +1184,12 @@ fn queue_message(
     row.set("chatRoomId", Value::string(&content.room_id));
     row.set("eventSeq", Value::I64(content.event_seq));
     row.set("kindEnumId", Value::string(KIND_MESSAGE));
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     row.set("messageCount", Value::I64(1));
     row.set("mention", Value::string(if push.mention { "Y" } else { "N" }));
     row.set(
         "payloadJson",
-        Value::string(content.payload(push.preview, 1, push.mention).to_string()),
+        Value::string(content.payload(push.link, push.preview, 1, push.mention).to_string()),
     );
     row.set("attemptCount", Value::I64(0));
     row.set("nextAttemptDate", stamp(held_until.map_or(now, |until| until.max(now))));
@@ -1193,7 +1205,7 @@ fn queue_message(
 /// as they were merged. Each user on their own.
 fn release_held(facade: &EntityFacade, now: i64) {
     let held = facade.find(OUTBOX).and_then(|find| {
-        find.eq("statusEnumId", Value::string(HELD))
+        find.eq("statusId", Value::string(HELD))
             .select_field("userId")
             .disable_authz()
             .list()
@@ -1223,10 +1235,10 @@ fn release_held(facade: &EntityFacade, now: i64) {
             facade
                 .find(OUTBOX)?
                 .eq("userId", Value::string(user))
-                .eq("statusEnumId", Value::string(HELD))
+                .eq("statusId", Value::string(HELD))
                 .disable_authz()
                 .update_all([
-                    ("statusEnumId".to_string(), Value::string(PENDING)),
+                    ("statusId".to_string(), Value::string(PENDING)),
                     ("nextAttemptDate".to_string(), stamp(now)),
                 ])
         });
@@ -1262,7 +1274,7 @@ fn deliver_due(
     for _ in 0..DELIVERY_PASSES {
         let rows = facade
             .find(OUTBOX)?
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .condition(Condition::or(vec![
                 Condition::is_null("nextAttemptDate"),
                 Condition::less_equal("nextAttemptDate", stamp(now)),
@@ -1310,7 +1322,7 @@ fn put_off(facade: &EntityFacade, user: &str, now: i64) {
         facade
             .find(OUTBOX)?
             .eq("userId", Value::string(user))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .condition(Condition::or(vec![
                 Condition::is_null("nextAttemptDate"),
                 Condition::less_equal("nextAttemptDate", stamp(now)),
@@ -1455,9 +1467,9 @@ fn newer_unread(facade: &EntityFacade, subscription: &str, room_id: &str, seq: i
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::greater("eventSeq", Value::I64(seq)))
         .condition(Condition::or(vec![
-            Condition::is_in("statusEnumId", vec![Value::string(PENDING), Value::string(HELD)]),
+            Condition::is_in("statusId", vec![Value::string(PENDING), Value::string(HELD)]),
             Condition::and(vec![
-                Condition::equals("statusEnumId", Value::string(SENT)),
+                Condition::equals("statusId", Value::string(SENT)),
                 Condition::is_null("clearedDate"),
             ]),
         ]))
@@ -1479,7 +1491,7 @@ fn older_leased(
         .eq("webPushSubscriptionId", Value::string(subscription))
         .eq("chatRoomId", Value::string(room_id))
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .condition(Condition::less("eventSeq", Value::I64(seq)))
         .use_cache(false)
         .disable_authz()
@@ -1579,7 +1591,15 @@ fn deliver_one(
     payload["pushId"] = subscription.clone().into();
     payload["ackId"] = id.clone().into();
     let plain = payload.to_string();
-    let keys = text_of(&device, "p256dhKey").zip(text_of(&device, "authSecret"));
+    let secret = match device.secret_text("authSecret") {
+        Ok(secret) => secret,
+        // no fault of the device's: it is not counted against it
+        Err(err) => {
+            finish(facade, &id, attempt, FAILED, Some("encrypt"), Some(err.message()), now)?;
+            return Ok(Step::Failed);
+        }
+    };
+    let keys = text_of(&device, "p256dhKey").zip(secret);
     let sealed = match &keys {
         Some((p256dh, auth)) => match push_crypto::encrypt(plain.as_bytes(), p256dh, auth) {
             Ok(sealed) => Some(sealed),
@@ -1672,7 +1692,7 @@ fn deliver_one(
                 facade
                     .find(OUTBOX)?
                     .eq("pushOutboxId", Value::string(&id))
-                    .eq("statusEnumId", Value::string(PENDING))
+                    .eq("statusId", Value::string(PENDING))
                     .eq("attemptCount", Value::I64(attempt))
                     .disable_authz()
                     .update_all([
@@ -1701,7 +1721,7 @@ fn finish(
     let text = |value: Option<&str>| value.map_or(Value::Null, Value::string);
     force_new(facade, OUTBOX, || {
         let mut fields = vec![
-            ("statusEnumId".to_string(), Value::string(status)),
+            ("statusId".to_string(), Value::string(status)),
             ("reasonCode".to_string(), text(reason)),
             ("leaseOwner".to_string(), Value::Null),
             ("leaseExpireDate".to_string(), Value::Null),
@@ -1716,7 +1736,7 @@ fn finish(
         facade
             .find(OUTBOX)?
             .eq("pushOutboxId", Value::string(id))
-            .eq("statusEnumId", Value::string(PENDING))
+            .eq("statusId", Value::string(PENDING))
             .eq("attemptCount", Value::I64(attempt))
             .disable_authz()
             .update_all(fields)
@@ -1737,12 +1757,12 @@ fn finish_sent(facade: &EntityFacade, row: &EntityValue, attempt: i64, now: i64)
             .disable_authz()
             .one()?;
         let Some(mut current) = current else { return Ok(None) };
-        let status = text_of(&current, "statusEnumId").unwrap_or_default();
+        let status = text_of(&current, "statusId").unwrap_or_default();
         let dropped = status == DROPPED;
         if !(status == PENDING && count_of(&current, "attemptCount") == attempt) && !dropped {
             return Ok(None);
         }
-        current.set("statusEnumId", Value::string(SENT));
+        current.set("statusId", Value::string(SENT));
         current.set("sentDate", stamp(now));
         current.set("reasonCode", Value::Null);
         current.set("lastError", Value::Null);
@@ -1846,7 +1866,7 @@ fn clean(worker: &Worker, facade: &EntityFacade, now: i64) {
         facade
             .find(OUTBOX)?
             .condition(Condition::is_in(
-                "statusEnumId",
+                "statusId",
                 vec![Value::string(SENT), Value::string(FAILED), Value::string(DROPPED)],
             ))
             .condition(Condition::less("createdDate", stamp(now - KEEP_MILLIS)))
@@ -1893,7 +1913,7 @@ fn queue_clear(
         .eq("webPushSubscriptionId", Value::string(subscription))
         .eq("chatRoomId", Value::string(room_id))
         .eq("kindEnumId", Value::string(KIND_CLEAR))
-        .eq("statusEnumId", Value::string(PENDING))
+        .eq("statusId", Value::string(PENDING))
         .use_cache(false)
         .for_update(true)
         .disable_authz()
@@ -1916,7 +1936,7 @@ fn queue_clear(
     row.set("chatRoomId", Value::string(room_id));
     row.set("eventSeq", Value::I64(seq));
     row.set("kindEnumId", Value::string(KIND_CLEAR));
-    row.set("statusEnumId", Value::string(PENDING));
+    row.set("statusId", Value::string(PENDING));
     row.set("messageCount", Value::I64(0));
     row.set("payloadJson", Value::string(payload));
     row.set("attemptCount", Value::I64(0));
@@ -1969,11 +1989,11 @@ fn queue_read_clear(
         // not sent yet: not sent at all
         read(facade.find(OUTBOX)?)
             .condition(Condition::is_in(
-                "statusEnumId",
+                "statusId",
                 vec![Value::string(PENDING), Value::string(HELD)],
             ))
             .update_all([
-                ("statusEnumId".to_string(), Value::string(DROPPED)),
+                ("statusId".to_string(), Value::string(DROPPED)),
                 ("reasonCode".to_string(), Value::string("read")),
                 ("clearedDate".to_string(), stamp(now)),
             ])?;
@@ -1981,7 +2001,7 @@ fn queue_read_clear(
         recount_partly_read(facade, &user, room_id, seq)?;
         // sent: those devices remove the room's notification
         let shown = read(facade.find(OUTBOX)?)
-            .eq("statusEnumId", Value::string(SENT))
+            .eq("statusId", Value::string(SENT))
             .condition(Condition::is_null("clearedDate"))
             .list()?;
         let mut devices: BTreeSet<String> = shown
@@ -1991,7 +2011,7 @@ fn queue_read_clear(
             .collect();
         if !devices.is_empty() {
             read(facade.find(OUTBOX)?)
-                .eq("statusEnumId", Value::string(SENT))
+                .eq("statusId", Value::string(SENT))
                 .condition(Condition::is_null("clearedDate"))
                 .update_all([("clearedDate".to_string(), stamp(now))])?;
         }
@@ -2163,7 +2183,7 @@ fn recount_partly_read(facade: &EntityFacade, user: &str, room_id: &str, seq: i6
         .eq("kindEnumId", Value::string(KIND_MESSAGE))
         .condition(Condition::greater("eventSeq", Value::I64(seq)))
         .condition(Condition::is_in(
-            "statusEnumId",
+            "statusId",
             vec![Value::string(PENDING), Value::string(HELD)],
         ))
         .use_cache(false)
@@ -2201,12 +2221,12 @@ pub(crate) fn forget_device_pushes(facade: &EntityFacade, subscription: &str) {
             .find(OUTBOX)?
             .eq("webPushSubscriptionId", Value::string(subscription))
             .condition(Condition::is_in(
-                "statusEnumId",
+                "statusId",
                 vec![Value::string(PENDING), Value::string(HELD)],
             ))
             .disable_authz()
             .update_all([
-                ("statusEnumId".to_string(), Value::string(DROPPED)),
+                ("statusId".to_string(), Value::string(DROPPED)),
                 ("reasonCode".to_string(), Value::string("deviceMoved")),
             ])
     });
@@ -2299,7 +2319,7 @@ pub(crate) fn queue_test(
         row.set("chatRoomId", Value::string(TEST_ROOM));
         row.set("eventSeq", Value::I64(0));
         row.set("kindEnumId", Value::string(KIND_MESSAGE));
-        row.set("statusEnumId", Value::string(PENDING));
+        row.set("statusId", Value::string(PENDING));
         row.set("messageCount", Value::I64(1));
         row.set("payloadJson", Value::string(payload.to_string()));
         row.set("attemptCount", Value::I64(0));
@@ -2465,13 +2485,15 @@ pub(crate) fn queue_reminder(facade: &EntityFacade, reminder: &Reminder<'_>, now
         .clone()
         .filter(|_| preview && !content.encrypted)
         .unwrap_or_else(|| reminder.hidden_body.to_string());
+    let links = links_of(facade, &content.links, &users);
+    let link = links.get(reminder.user).map(String::as_str).unwrap_or_default();
     let payload = json!({
         "v": 1,
         "kind": "notification",
         "topic": "ChatReminder",
         "title": cut_chars(reminder.title, MAX_NAME * 2),
         "body": body,
-        "link": format!("{}&eventSeq={}", content.link, content.event_seq),
+        "link": format!("{link}&eventSeq={}", content.event_seq),
         "tag": format!("chat-reminder-{}", reminder.reminder_id),
         "chatRoomId": content.room_id,
         "eventSeq": content.event_seq,
@@ -2496,7 +2518,7 @@ pub(crate) fn queue_reminder(facade: &EntityFacade, reminder: &Reminder<'_>, now
         row.set("chatRoomId", Value::string(reminder.room_id));
         row.set("eventSeq", Value::I64(reminder.event_seq));
         row.set("kindEnumId", Value::string(KIND_REMINDER));
-        row.set("statusEnumId", Value::string(if held { HELD } else { PENDING }));
+        row.set("statusId", Value::string(if held { HELD } else { PENDING }));
         row.set("messageCount", Value::I64(1));
         row.set("mention", Value::string("N"));
         row.set("payloadJson", Value::string(payload.to_string()));

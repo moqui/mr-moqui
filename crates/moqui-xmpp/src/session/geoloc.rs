@@ -274,7 +274,7 @@ impl Session {
     }
 
     async fn geoloc_send(&mut self, owner: &str, share_id: &str, payload: Element) {
-        if !moqui_lib::sync::lock(&self.notify).contains(ns::GEOLOC) {
+        if !self.notify.holds(ns::GEOLOC) {
             return;
         }
         let Some(from) = self.jid_of(owner).await else {

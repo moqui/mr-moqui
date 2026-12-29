@@ -37,24 +37,22 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendSticker">
+    <transition name="sendSticker" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatStickerServices.send#Sticker').parameters({chatRoomId: chatRoomId || '',
                 chatStickerId: chatStickerId || '', replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="sendLocation">
+    <transition name="sendLocation" method="post">
         <actions><script><![CDATA[
             let place = {}
             try { place = JSON.parse(locationJson || '{}') } catch (err) { place = {} }
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.send#Location').parameters({chatRoomId: chatRoomId || '',
                 location: place && typeof place === 'object' ? place : {}, replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, clientRef: clientRef || null})
         ]]></script></actions>
         <default-response type="none"/>
@@ -73,8 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.send#LiveLocation').parameters({chatRoomId: chatRoomId || '',
                 thruDate: Number.isFinite(thru) ? new Date(thru) : null, precisionEnumId: precisionEnumId === 'LspApproximate' ? 'LspApproximate' : 'LspExact',
                 label: label || null, replyToEventSeq: replyToEventSeq ? Number(replyToEventSeq) : null,
-                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null,
-                roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId || '')}).call() || {}
+                threadRootEventSeq: threadRootEventSeq ? Number(threadRootEventSeq) : null, clientRef: clientRef || null}).call() || {}
             ec.web.sendJsonResponse(ec.message.hasError() ? {reasonCode: out.reasonCode || null} : {eventSeq: out.eventSeq, event: out.event, shareId: out.shareId,
                 thruDate: out.thruDate, intervalSeconds: out.intervalSeconds, duplicate: !!out.duplicate, clientRef: clientRef || null})
         ]]></script></actions>
@@ -82,8 +79,9 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="liveLocation" method="get" read-only="true">
         <actions><script><![CDATA[
+            // a transaction of its own, as a refusal is an answer here and not a failed request
             const out = ec.service.sync().name('org.moqui.chat.ChatLocationServices.get#LiveLocation').parameters({chatRoomId: chatRoomId || '',
-                eventSeq: eventSeq ? Number(eventSeq) : null}).call() || {}
+                eventSeq: eventSeq ? Number(eventSeq) : null}).requireNewTransaction(true).call() || {}
             if (ec.message.hasError()) { ec.message.clearErrors(); ec.web.sendJsonResponse({state: null, reasonCode: out.reasonCode || 'notFound'}) }
             else ec.web.sendJsonResponse({state: out.state, owner: !!out.owner, share: out.share || null, latest: out.latest || null})
         ]]></script></actions>
@@ -138,28 +136,28 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- the pack management of the two screens -->
-    <transition name="createStickerPack">
+    <transition name="createStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.create#StickerPack" in-map="{packName: packName, server: String(server) === 'true'}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateStickerPack">
+    <transition name="updateStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.update#StickerPack" in-map="{chatStickerPackId: chatStickerPackId, packName: packName || null,
                 hidden: hidden == null || hidden === '' ? null : String(hidden) === 'true'}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteStickerPack">
+    <transition name="deleteStickerPack" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.delete#StickerPack" in-map="{chatStickerPackId: chatStickerPackId}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addSticker">
+    <transition name="addSticker" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.add#Sticker" in-map="{chatStickerPackId: chatStickerPackId, file: file, emoji: emoji, altText: altText}"/>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeSticker">
+    <transition name="removeSticker" method="post">
         <service-call name="org.moqui.chat.ChatStickerServices.remove#Sticker" in-map="{chatStickerId: chatStickerId}"/>
         <default-response url="."/>
         <error-response url="."/>

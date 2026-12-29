@@ -90,6 +90,33 @@ test("a cached screen that does not follow its parameters is a new instance for 
     } finally { moqui.componentCache = originalCache; moqui.loadComponent = originalLoad; }
 });
 
+test("a level asked for twice shows the latest answer alone, and the level below registers right under it", () => {
+    const subscreen = moqui.qvt.components["m-subscreens-active"];
+    const options = moqui.qvt.rootOptions({ basePath: "/apps" });
+    const root = Object.assign(options.data(), options.methods, { currentPathList: ["Order", "Detail"], currentSearch: "orderId=1", basePathSize: 0 });
+    const originalLoad = moqui.loadComponent;
+    const loads = [];
+    moqui.loadComponent = (url, done) => { loads.push({ path: url.path, done }); return { abort() {} }; };
+    const make = () => Object.assign(subscreen.data(), subscreen.methods, { $root: root });
+    try {
+        root.addSubscreen(make());
+        root.reloadSubscreens();
+        const [first, second] = loads.splice(0), order = { second: true };
+        first.done({ first: true });
+        assert.equal(root.activeSubscreens[0].activeComponent, moqui.EmptyComponent, "the answer of the load that was replaced is not shown");
+        second.done(order);
+        assert.equal(root.activeSubscreens[0].activeComponent, order);
+        assert.equal(root.loading, 0);
+        // the screen shown again with an answer that came later: its placeholder below is a new one
+        root.addSubscreen(make());
+        root.activeSubscreens[0].loadActive();
+        loads.pop().done({ third: true });
+        root.addSubscreen(make());
+        assert.deepEqual(root.activeSubscreens.map((level) => level.pathIndex), [0, 1]);
+        assert.equal(loads.pop().path, "/apps/Order/Detail");
+    } finally { moqui.loadComponent = originalLoad; }
+});
+
 test("a split stacks below 1024 px and when side and main do not fit, and keeps the side width in its limits", () => {
     assert.deepEqual(moqui.splitLayout({ wide: true, width: 1200, sideWidth: 320, minMain: 480 }), { stacked: false, side: 320, min: 200, max: 720 });
     assert.equal(moqui.splitLayout({ wide: false, width: 1200, sideWidth: 320, minMain: 480 }).stacked, true);
@@ -131,8 +158,24 @@ test("after an answer the wizard stays on errors, goes where another screen is n
     assert.deepEqual(moqui.wizardAfterAnswer({}, ["gallery", "Wizard", "Review"], 3, 2), { kind: "stay" });
 });
 
+test("full-height screens end at their own boundary, including a scrolled float and the phone keyboard", () => {
+    const box = { getBoundingClientRect: () => ({ top: 70.25 }) };
+    assert.equal(moqui.contentHeight(box, 200, 500), 429.75);
+    assert.equal(moqui.contentHeight(box, 200, 240), 200);
+    box.closest = () => ({ matches: (selector) => selector.includes(".m-float-screen"),
+        scrollTop: 15, getBoundingClientRect: () => ({ bottom: 320 }) });
+    assert.equal(moqui.contentHeight(box, 480, 800), 234.75);
+    box.closest = () => ({ matches: (selector) => selector.includes(".m-layout-open .m-layout-page"),
+        scrollTop: 0, getBoundingClientRect: () => ({ bottom: 660 }) });
+    assert.equal(moqui.contentHeight(box, 480, 800), 589.75);
+    // a page framed over what a component draws behind the shell is its own scroller too
+    box.closest = () => ({ matches: (selector) => selector.split(", ").includes(".m-page-framed .m-layout-page"),
+        scrollTop: 0, getBoundingClientRect: () => ({ bottom: 640 }) });
+    assert.equal(moqui.contentHeight(box, 480, 800), 569.75);
+});
+
 test("a split side by side fills the viewport below its top, so each pane scrolls in itself; stacked the page scrolls", () => {
-    assert.equal(moqui.splitHeight({ stacked: false, top: 120, viewport: 900 }), "764px");
+    assert.equal(moqui.splitHeight({ stacked: false, top: 120, viewport: 900 }), "780px");
     // at least 360 px, the height attribute as given, nothing stacked or before the viewport is known
     assert.equal(moqui.splitHeight({ stacked: false, top: 700, viewport: 800 }), "360px");
     assert.equal(moqui.splitHeight({ stacked: false, height: "70vh", top: 120, viewport: 900 }), "70vh");
@@ -246,7 +289,7 @@ test("a wizard acknowledges only its submitted snapshot after a delayed response
         const fieldsInitial = {moquiFormName:"AccountOptions", accountName:"Saved", recordFilingEnumId:"ErfLinkedOnly", mailPassword:"secret"};
         const form = Object.assign(formOptions.data.call({fieldsInitial}), {
             mWizard:self, method:"POST", action:"/save-options", $root:self.$root, $refs:{qForm:{$el:document.createElement("form")}},
-            handleResponse() {}, $emit() {}
+            handleResponse() {}, staysAfter: formOptions.methods.staysAfter, $emit() {}
         });
         self.addForm(form);
         return form;
@@ -319,4 +362,39 @@ test("a wizard acknowledges only its submitted snapshot after a delayed response
         live.stepAnswered(null, {});
         assert.equal(live.draftValues, null, "explicit Finish still discards an earlier unsent draft");
     } finally { globalThis.fetch = originalFetch; }
+});
+
+test("a page that shows what is shown once is not loaded again as the window crosses phone width, until that is gone", async () => {
+    const query = { matches: true };
+    let loads = ["first"], reloads = 0;
+    const width = moqui.qvt.phoneWidth(query, () => loads, () => { reloads++; });
+    const cross = () => { query.matches = !query.matches; width.change(); };
+    const show = () => { const box = document.createElement("div"); box.innerHTML = '<p class="m-shown-once">1234</p>'; document.body.append(box); return box; };
+    const settled = () => new Promise((resolve) => setTimeout(resolve));
+    try {
+        cross();
+        assert.equal(reloads, 1, "any other page follows the width");
+        let box = show();
+        cross();
+        document.body.append(document.createElement("i"));
+        await settled();
+        assert.equal(reloads, 1, "kept while it is shown, whatever else changes");
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "closed: the page follows the width");
+        box = show();
+        cross();
+        cross();
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "back at the width it was drawn in");
+        box = show();
+        cross();
+        loads = ["second"];
+        box.remove();
+        await settled();
+        assert.equal(reloads, 2, "another page came, in the width of now");
+        cross();
+        assert.equal(reloads, 3);
+    } finally { width.stop(); document.querySelectorAll(".m-shown-once, i:empty").forEach((node) => node.remove()); }
 });

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<business-case title="MR" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Why the framework has what its stories tell, drawn from docs/ and the plans; a draft for the
+        framework's maintainers to correct. The applications' own business cases name theirs.</description>
+    <narrative title="Mission">MR Moqui is the ground an organization's applications stand on: one server that holds
+        their data and rules, and everything around them that every application needs and nobody wants to build twice,
+        from sign-in to mail, phone, chat, files, reports and agents. It runs on a laptop, on one server or on many, on
+        the organization's own machines if it likes.</narrative>
+    <objective id="ogp5b" priority="high">
+        <text>An organization keeps its work, its conversations and its data on servers of its own.</text>
+        <objective id="oyu85" priority="high">
+            <text>Mail, chat, calls, texts and voicemail are part of the applications and stored with their data.</text>
+            <link type="objective" ref="story/Mail#abdb5"/>
+            <link type="objective" ref="story/CallRouting#a2eee"/>
+            <link type="objective" ref="story/Chat#a5yvq"/>
+            <link type="objective" ref="story/Chat#a4w0d"/>
+        </objective>
+        <objective id="oh65q" priority="medium">
+            <text>Models, speech and search can run on the organization's own machines.</text>
+            <link type="objective" ref="story/AgentWork#adw9r"/>
+            <link type="objective" ref="story/FilesAndPages#azwzh"/>
+        </objective>
+        <objective id="o85en" priority="medium">
+            <text>Data comes in and goes out in open formats and standard protocols.</text>
+            <link type="objective" ref="story/SystemMessages#auak5"/>
+            <link type="objective" ref="story/EntitySync#a559w"/>
+            <link type="objective" ref="story/FilesAndPages#avosv"/>
+            <link type="objective" ref="story/GitHosting#al5wk"/>
+        </objective>
+    </objective>
+    <objective id="ovo64" priority="high">
+        <text>Everyone reaches what they were given, and no more, whichever way they come.</text>
+        <objective id="obcfi" priority="high">
+            <text>One set of permissions holds for screens, services, programs, devices and agents.</text>
+            <link type="objective" ref="story/AccessControl#a3ajb"/>
+            <link type="objective" ref="story/AccessControl#arjtp"/>
+            <link type="objective" ref="story/AgentWork#azfn6"/>
+        </objective>
+        <objective id="o7wl8" priority="high">
+            <text>Secrets are readable only by those who share them, and a stolen disk or backup gives none away.</text>
+            <link type="objective" ref="story/Secrets#aqsbi"/>
+            <link type="objective" ref="story/Secrets#appvg"/>
+            <link type="objective" ref="story/Secrets#a48zz"/>
+        </objective>
+        <objective id="okup9" priority="high">
+            <text>Who did what, and who could, is on record.</text>
+            <link type="objective" ref="story/AccessControl#aeg0e"/>
+            <link type="objective" ref="story/AccessControl#acd4f"/>
+            <link type="objective" ref="story/AgentWork#aqdt9"/>
+        </objective>
+    </objective>
+    <objective id="onr6p" priority="high">
+        <text>Agents take over work without taking over decisions.</text>
+        <objective id="oovz1" priority="high">
+            <text>A person decides what an agent may do by itself, and approves the rest.</text>
+            <link type="objective" ref="story/AgentWork#a642u"/>
+            <link type="objective" ref="story/AgentWork#azhyl"/>
+        </objective>
+        <objective id="omhdg" priority="medium">
+            <text>What agents cost and how well they do is known before it is large.</text>
+            <link type="objective" ref="story/AgentWork#a4uyg"/>
+            <link type="objective" ref="story/AgentWork#ar1qy"/>
+        </objective>
+    </objective>
+    <objective id="oegln" priority="high">
+        <text>A small team can keep it running.</text>
+        <objective id="ohhns" priority="high">
+            <text>One part that fails leaves the others working, and says so.</text>
+            <link type="objective" ref="story/JobsAndServices#alppi"/>
+            <link type="objective" ref="story/Telemetry#abzff"/>
+        </objective>
+        <objective id="op8ca" priority="medium">
+            <text>Trouble is found and, where it was agreed, mended before users report it.</text>
+            <link type="objective" ref="story/Telemetry#arjgg"/>
+            <link type="objective" ref="story/Telemetry#atkun"/>
+        </objective>
+        <objective id="otnv6" priority="medium">
+            <text>A change of version or server takes place without losing what is under way.</text>
+            <link type="objective" ref="story/Operate#a2c8h"/>
+            <link type="objective" ref="story/Operate#aow1i"/>
+        </objective>
+    </objective>
+    <objective id="o2412" priority="medium">
+        <text>Figures people decide from are the same for everyone and come to them.</text>
+        <objective id="oytxm" priority="medium">
+            <text>A figure has one definition, a steward and a history.</text>
+            <link type="objective" ref="story/Reporting#aax68"/>
+            <link type="objective" ref="story/Reporting#a7089"/>
+        </objective>
+        <objective id="o6889" priority="medium">
+            <text>Reports and alerts reach the people they are for, each with what that person may see.</text>
+            <link type="objective" ref="story/Reporting#afrez"/>
+            <link type="objective" ref="story/Reporting#af5ih"/>
+        </objective>
+    </objective>
+</business-case>

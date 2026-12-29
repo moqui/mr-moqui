@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer and Reviewer review each other's changes on the group server"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Work with the instance that hosts a team's repositories (docs/tools/Dev-AIDE.md, Group servers).
+        The server decides every right; merging is done there.</description>
+    <activity id="al6w2" actors="SoftwareDeveloper">
+        <condition>If the repository asks for a contributor agreement</condition>
+        <action>signs it before contributing</action>
+    </activity>
+    <activity id="adknr" actors="SoftwareDeveloper">
+        <action>opens a merge request for a branch, or proposes the change where they may not push</action>
+    </activity>
+    <activity id="az6cv" actors="SoftwareDeveloper">
+        <condition>If they may not write to the repository</condition>
+        <action>makes a fork to push to</action>
+    </activity>
+    <activity id="aumz3" actors="Reviewer">
+        <action>reviews the open merge requests, and which wait for their review</action>
+    </activity>
+    <activity id="ajak7" actors="Reviewer">
+        <condition>When reading is not enough</condition>
+        <action>checks the change out to try it</action>
+    </activity>
+    <activity id="acfgb" actors="Reviewer">
+        <action>records comments on the lines they concern</action>
+    </activity>
+    <activity id="ac2cy" actors="SoftwareDeveloper Reviewer">
+        <action>reply in each thread and resolve it</action>
+    </activity>
+    <activity id="awrfc" actors="Reviewer">
+        <action>approves the change or asks for changes</action>
+    </activity>
+    <activity id="a360x" actors="SoftwareDeveloper">
+        <action>reviews the checks of a commit, and the log and the failed tests of a job</action>
+    </activity>
+    <activity id="aonjp" actors="SoftwareDeveloper">
+        <condition>If a check failed for a passing reason</condition>
+        <action>runs it again</action>
+    </activity>
+    <activity id="awigi" actors="SoftwareDeveloper">
+        <condition>Before pushing, or to explain a failure</condition>
+        <action>runs a job of the pipeline on their own machine</action>
+    </activity>
+</process-story>

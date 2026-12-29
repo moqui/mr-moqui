@@ -122,3 +122,78 @@ fn a_new_user_is_not_refused_for_the_others_number_and_a_replay_is_listed_once()
     let listed: Vec<String> = first_chunks(&hits).iter().map(|hit| hit.id.clone()).collect();
     assert_eq!(listed, ["r1-owner", "r2-other"]);
 }
+
+#[test]
+fn with_rum_off_a_page_sends_its_client_events_alone_and_only_at_a_level_that_has_them() {
+    let (interaction, off) = (Level::Interaction, Level::Off);
+    assert_eq!(taken(true, false, off, off), Taken::All);
+    assert_eq!(taken(false, false, Level::Error, interaction), Taken::Events);
+    assert_eq!(taken(false, false, off, off), Taken::Nothing);
+    // who turned it off, or down to crashes, which a page has none of, sends the request to delete and no more
+    assert_eq!(taken(true, true, off, interaction), Taken::Deletions, "RUM too");
+    assert_eq!(taken(false, false, Level::Crash, interaction), Taken::Deletions);
+
+    let named = |key: &str, name: &str| Document::from_iter([(key.to_string(), Value::string(name))]);
+    let kept = |taken: Taken, index: &str, key: &str, names: &[&str]| {
+        let mut documents: Vec<_> = names.iter().map(|name| named(key, name)).collect();
+        let refused = keep_taken(taken, index, &mut documents);
+        assert_eq!(refused as usize + documents.len(), names.len());
+        documents
+    };
+    use moqui_core::search::telemetry::{LOGS, SPANS};
+    let spans = ["documentLoad", ATTEMPT, "GET"];
+    assert_eq!(kept(Taken::Events, SPANS, "name", &spans), [named("name", ATTEMPT)]);
+    assert_eq!(kept(Taken::All, SPANS, "name", &spans).len(), 3);
+    assert_eq!(kept(Taken::Deletions, SPANS, "name", &spans).len(), 0);
+    let logs = ["moqui.search", DELETION_REQUEST];
+    assert_eq!(kept(Taken::Events, LOGS, "event_name", &logs).len(), 2);
+    assert_eq!(
+        kept(Taken::Deletions, LOGS, "event_name", &logs),
+        [named("event_name", DELETION_REQUEST)]
+    );
+}
+
+/// A user is offered the ceiling and what is below it, and nothing where they may not lower it.
+#[test]
+fn the_levels_offered_are_those_up_to_the_ceiling() {
+    let offered = |ceiling: Level, may_lower: bool, rum: bool| -> Vec<Level> {
+        choices(ceiling, may_lower, rum)
+            .into_iter()
+            .map(|(level, _)| level)
+            .collect()
+    };
+    assert_eq!(
+        offered(Level::Error, true, false),
+        [Level::Error, Level::Crash, Level::Off]
+    );
+    assert_eq!(offered(Level::Interaction, true, true).len(), 4);
+    assert!(offered(Level::Off, true, false).is_empty() && offered(Level::Interaction, false, true).is_empty());
+    // a server that traces browsers with the client level off: the tracing, or nothing
+    assert_eq!(offered(Level::Off, true, true), [TRACING_ALONE, Level::Off]);
+}
+
+/// A replay chunk recorded on a private page is refused, by its own address or by one its events say the page had; one of
+/// another page is taken though it shows a link to a private one.
+#[test]
+fn a_replay_chunk_of_a_private_page_is_known_by_its_addresses() {
+    let private = PrivatePaths::from_conf(
+        r#"<moqui-conf><telemetry><private-path path="/apps/village"/></telemetry></moqui-conf>"#,
+    );
+    let chunk = |url: &str, href: &str| {
+        serde_json::json!({"url": url, "events": [
+            {"type": 4, "data": {"href": href, "width": 800}},
+            {"type": 2, "data": {"node": {"attributes": {"href": "/qapps/village"}}}},
+            {"type": 3, "data": {"source": 0}}
+        ]})
+    };
+    let town = "https://town.example/qapps/village/Town?room=store";
+    let orders = "https://town.example/qapps/orders?back=/qapps/village";
+    assert!(of_private_page(&chunk("/qapps/village/Town", orders), &private));
+    assert!(of_private_page(&chunk("/qapps/orders", town), &private));
+    assert!(!of_private_page(&chunk("/qapps/orders", orders), &private));
+    assert!(!of_private_page(&chunk("/qapps/villages", orders), &private));
+    assert!(!of_private_page(
+        &chunk("/qapps/village", town),
+        &PrivatePaths::default()
+    ));
+}

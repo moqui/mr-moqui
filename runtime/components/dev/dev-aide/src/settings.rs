@@ -16,6 +16,7 @@
 //! instance preferences (plans/archive/Data-Model-Review.md M4, #23): the `moqui.server.InstancePreference` rows
 //! `devaide.siteComponents` and `devaide.networkGit`, registered by the component's `data/DevAideSettingsData.xml`.
 
+// hemp: dev-aide:outline/DevSettings
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -40,6 +41,9 @@ pub struct Settings {
     pub network_git: bool,
     /// The conf's default for a `DEV_AIDE` user's "Allow editing upstream components".
     pub allow_upstream_edits: bool,
+    /// Whether a root that Settings says nothing of is developed here: every repository of a dev instance is, its
+    /// components written in place, unless `developed-default` is false or the server is shared.
+    pub developed_default: bool,
     pub git_command: String,
     pub git_read_timeout: Duration,
     pub git_network_timeout: Duration,
@@ -47,6 +51,9 @@ pub struct Settings {
     pub git_write_timeout: Duration,
     /// Text over this opens read only.
     pub max_edit_bytes: u64,
+    /// The most bytes of a file that git marks generated (`linguist-generated`), which its generator writes whole: a
+    /// command in a container brings it back, and a change set writes it.
+    pub generated_max_bytes: u64,
     /// Roots the conf adds: (location, label).
     pub roots: Vec<(PathBuf, String)>,
     /// Paths left out of every root, as written (`runtime/db/**`).
@@ -87,13 +94,18 @@ impl Settings {
             shared: attr("shared") == "true",
             network_git: false,
             allow_upstream_edits: attr("allow-upstream-edits") == "true",
+            developed_default: match attr("developed-default").as_str() {
+                "" => attr("shared") != "true",
+                value => value == "true",
+            },
             git_command: Some(attr("git-command"))
                 .filter(|command| !command.is_empty())
                 .unwrap_or_else(|| "git".into()),
-            git_read_timeout: seconds("git-read-timeout", 15),
+            git_read_timeout: seconds("git-read-timeout-seconds", 15),
             git_network_timeout: seconds("git-network-timeout-seconds", 300),
-            git_write_timeout: seconds("git-write-timeout", 120),
+            git_write_timeout: seconds("git-write-timeout-seconds", 120),
             max_edit_bytes: attr("max-edit-bytes").parse().unwrap_or(2_097_152),
+            generated_max_bytes: attr("generated-max-bytes").parse().unwrap_or(16_777_216),
             roots: Vec::new(),
             excludes: Vec::new(),
             local_run_memory_mb: attr("local-run-memory-mb").parse().unwrap_or(4096),
@@ -119,7 +131,7 @@ impl Settings {
                 disk_mb: agent_disk_mb,
                 at_once: attr("agent-build-slots").parse().unwrap_or(2),
             },
-            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(40960),
+            agent_build_target_mb: attr("agent-build-target-mb").parse().unwrap_or(81920),
         };
         if let Ok(conf) = MNode::parse_shared("moqui-conf", &factory.conf_text()) {
             for element in conf.named_iter("dev-aide") {
@@ -189,4 +201,35 @@ pub fn store(facade: &EntityFacade, name: &str, value: &str) -> Result<(), moqui
         .map_or(0, |elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX));
     row.set("changedDate", moqui_core::user::stamp_value(now));
     row.create_or_update(facade)
+}
+
+#[cfg(test)]
+mod tests {
+    /// A build slot holds the debug build of every crate's tests, which took 42,935 MB in an empty target (2026-12-18), with
+    /// room for `./moq test-framework`'s build of `moqui` and its scratch runtimes; the conf says the same as the default.
+    #[test]
+    fn a_build_slot_holds_the_frameworks_tests() {
+        let ec = moqui_core::context::ExecutionContextFactory::test_context();
+        let settings = super::Settings::of(ec.factory(), None);
+        assert!(
+            settings.agent_build_target_mb >= 42_935 * 3 / 2,
+            "{}",
+            settings.agent_build_target_mb
+        );
+        let conf = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/MoquiConf.xml")).unwrap();
+        assert!(
+            conf.contains(&format!("agent-build-target-mb=\"{}\"", settings.agent_build_target_mb)),
+            "MoquiConf.xml's agent-build-target-mb is the default"
+        );
+        let xsd = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../base/framework/xsd/mr-moqui-conf.xsd"
+        );
+        let xsd = std::fs::read_to_string(xsd).unwrap();
+        let declared = format!(
+            "<xs:attribute name=\"agent-build-target-mb\" type=\"xs:string\" default=\"{}\">",
+            settings.agent_build_target_mb
+        );
+        assert!(xsd.contains(&declared), "the conf schema's default is the same");
+    }
 }

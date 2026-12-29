@@ -30,6 +30,7 @@ use crate::http::{client, form_body};
 /// Returns the server's reason for a refused sign-in, a refusal for a sign-in with no key, or the transport's error
 /// for a server that did not answer.
 pub fn sign_in(base: &str, username: &str, password: &str, code: &str, device: &str) -> Result<SignIn, Error> {
+    crate::local_network::person_connects(base)?;
     moqui_lib::remote_login::sign_in(&client()?, base, username, password, code, Some(device))
 }
 
@@ -79,34 +80,41 @@ pub fn revoke_pending(keys: &crate::keys::Keys, now: i64, revoke: &dyn Fn(&str, 
     if pending.is_empty() {
         return 0;
     }
-    let mut changed = false;
     let mut revoked = 0;
-    let mut kept = Vec::new();
-    for mut entry in pending {
+    let mut gone = Vec::new();
+    let mut tried = Vec::new();
+    for entry in pending {
         if now - entry.at > crate::keys::PENDING_MILLIS {
-            changed = true;
+            gone.push(entry.key);
             continue;
         }
         // the first try at once, then at most every five minutes
         if entry.tried != entry.at && now - entry.tried < REVOKE_RETRY_MILLIS {
-            kept.push(entry);
             continue;
         }
-        changed = true;
         match revoke(&entry.server, &entry.key) {
-            Ok(()) => revoked += 1,
+            Ok(()) => {
+                revoked += 1;
+                gone.push(entry.key);
+            }
             Err(err) => {
                 tracing::info!(
                     "A signed-out device key of {} is still to revoke there: {err}",
                     entry.server
                 );
-                entry.tried = now;
-                kept.push(entry);
+                tried.push(entry.key);
             }
         }
     }
-    if changed {
-        if let Err(err) = keys.set_pending_revokes(kept) {
+    if !gone.is_empty() || !tried.is_empty() {
+        // the list as it is now: a key that came while the servers were asked stays in it
+        let kept = keys.change_pending_revokes(|pending| {
+            pending.retain(|entry| !gone.contains(&entry.key));
+            for entry in pending.iter_mut().filter(|entry| tried.contains(&entry.key)) {
+                entry.tried = now;
+            }
+        });
+        if let Err(err) = kept {
             tracing::warn!("The keys waiting to be revoked were not kept: {err}");
         }
     }
@@ -131,6 +139,9 @@ pub fn client_config(base: &str, key: &str) -> Result<Option<serde_json::Value>,
     if status == 401 {
         return Ok(None);
     }
+    if let Some(oldest) = crate::outdated::by_refusal(&response) {
+        return Err(Error::new(crate::outdated::message(&oldest)));
+    }
     let text = response.text().unwrap_or_default();
     if status >= 400 {
         return Err(Error::new(format!("{url}: HTTP {status}")));
@@ -138,6 +149,23 @@ pub fn client_config(base: &str, key: &str) -> Result<Option<serde_json::Value>,
     serde_json::from_str(&text)
         .map(Some)
         .map_err(|err| Error::new(format!("{url}: {err}")))
+}
+
+/// [`client_config`] of a sign-in's new `key`, which the sign-in ends without when it cannot be used: a server that takes
+/// no app of this version ([`crate::outdated::by_config`]) has the key revoked, and the person is told to update.
+///
+/// # Errors
+///
+/// Returns what [`client_config`] does, a refusal of the new key, or the message to update.
+pub fn new_key_config(base: &str, key: &str) -> Result<serde_json::Value, Error> {
+    let config = client_config(base, key)?.ok_or_else(|| Error::new("The server did not take the new key"))?;
+    if let Some(oldest) = crate::outdated::by_config(&config) {
+        if let Err(err) = sign_out(base, key) {
+            tracing::info!("The key of a sign-in this app is too old for was not revoked: {err}");
+        }
+        return Err(Error::new(crate::outdated::message(&oldest)));
+    }
+    Ok(config)
 }
 
 /// The newest `server.clientApi` of `/qapps/clientConfig` this client knows: 1 the first, 2 added `renewClientDevice`,
@@ -163,6 +191,8 @@ pub struct ServerSync {
     /// `server.features.placeRef`: Maps' `savePlace` keeps a place once by its `clientRef`, so a place saved offline
     /// may be queued (`map-place`, plans/archive/Maps-Offline.md §2.5).
     pub place_ref: bool,
+    /// The server saves named window layouts idempotently by clientRef.
+    pub window_layouts: bool,
     /// `server.features.webHosts`: the hosts a server page may ask the app to reach (the mobile app's
     /// `moquiDesktop.webRequest`), from the server's `client-pages@web-hosts`; none allows nothing.
     pub web_hosts: Vec<String>,
@@ -176,6 +206,9 @@ pub struct ServerSync {
     /// `server.features.simSync`: the server keeps the phone's SIM threads as rooms (`chat@sim-sync`,
     /// plans/archive/Comms-Messaging2.md §2), so the phone APK's `sim-in` and `sim-sent` may be queued.
     pub sim_sync: bool,
+    /// `server.oldestClient` when this app is older than it ([`crate::outdated`]): the app says to update and sends and
+    /// reads nothing by itself.
+    pub outdated: Option<String>,
 }
 
 impl ServerSync {
@@ -187,6 +220,7 @@ impl ServerSync {
             client_api: server_client_api(config),
             internal_send_ref: features["internalSendRef"].as_bool() == Some(true),
             place_ref: features["placeRef"].as_bool() == Some(true),
+            window_layouts: features["windowLayouts"].as_bool() == Some(true),
             mail_uncovered: strings(&features["mailChangesUncovered"]),
             web_hosts: strings(&features["webHosts"]),
             media_hosts: strings(&features["mediaHosts"]),
@@ -196,6 +230,7 @@ impl ServerSync {
                 .filter(|url| !url.is_empty())
                 .map(str::to_string),
             sim_sync: features["simSync"].as_bool() == Some(true),
+            outdated: crate::outdated::by_config(config),
         }
     }
 

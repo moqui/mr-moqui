@@ -23,6 +23,7 @@
 //! access rule with its admin overrides; and a delete that takes the page's rows.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use moqui_lib::object::{to_plain_string, Value};
@@ -83,6 +84,19 @@ fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, Value)]) {
     row.create(facade).unwrap();
 }
 
+/// Makes the user one of the organization: an account in no group is one from outside, which an open space is not open to.
+fn staff(facade: &EntityFacade, user_id: &str) {
+    row(
+        facade,
+        "moqui.security.UserGroupMember",
+        &[
+            ("userGroupId", text("STAFF")),
+            ("userId", text(user_id)),
+            ("fromDate", Value::I64(0)),
+        ],
+    );
+}
+
 fn users(facade: &EntityFacade) {
     for id in ["alice", "bob", "carol"] {
         row(
@@ -95,6 +109,7 @@ fn users(facade: &EntityFacade) {
                 ("emailAddress", text(&format!("{id}@example.com"))),
             ],
         );
+        staff(facade, id);
     }
 }
 
@@ -727,16 +742,18 @@ fn spaces_are_made_and_cloned_on_a_git_repository_with_or_without_history() {
     );
     {
         // a mirror's credential goes in username and accessToken, not in its URL (SEC-GIT-16)
-        let _authz = ctx.disable_authz();
-        refused(
-            "create#WikiSpace",
-            &[
-                ("wikiSpaceId", text("MIRC")),
-                ("repositoryKind", text("remote")),
-                ("remoteUrl", text("https://bot:t0ken@example.com/docs.git")),
-            ],
-            "user or password",
-        );
+        let input = BTreeMap::from([
+            ("wikiSpaceId".into(), text("MIRC")),
+            ("repositoryKind".into(), text("remote")),
+            ("remoteUrl".into(), text("https://bot:t0ken@example.com/docs.git")),
+        ]);
+        let options = moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..Default::default()
+        };
+        moqui_core::service::call::sync_with(&format!("{WIKI}.make#WikiSpaceStorage"), &input, &options).unwrap();
+        let message = errors();
+        assert!(message.contains("user or password"), "{message}");
     }
     refused(
         "create#WikiSpace",
@@ -1246,7 +1263,7 @@ fn a_page_is_cloned_with_its_history_its_published_text_and_its_file_only_childr
 }
 
 #[test]
-fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
+fn a_review_is_requested_approved_beside_its_change_refused_from_the_tray_and_cancelled() {
     let (ctx, facade) = setup();
     let _entered = ctx.enter();
     install();
@@ -1309,13 +1326,54 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         "not yours",
     );
 
-    // bob approves from the tray: the version is published, alice is told
+    // bob approves nothing unseen: not from the tray, nor without what the change was compared with
     login("bob");
-    let approved = call_named(
+    let _ = call_named(
         "org.moqui.ui.NotificationServices.approve#NotificationMessage",
         &[("notificationMessageId", text(&message_id))],
     );
-    assert_eq!(errors(), "", "{approved:?}");
+    assert!(errors().contains("Open the page to approve it"));
+    for (service, more) in [
+        ("approve#WikiPageReview", vec![]),
+        ("decide#WikiPageReview", vec![("decision", text("approve"))]),
+        (
+            "decide#WikiPageReview",
+            vec![("decision", text("approve")), ("comparedVersionName", text(""))],
+        ),
+    ] {
+        let mut parameters = vec![("wikiPageReviewId", text(&review))];
+        parameters.extend(more);
+        refused(
+            service,
+            &parameters,
+            "Look at what the version changes before you approve it",
+        );
+    }
+    let kept = one(&facade, "moqui.resource.wiki.WikiPage", &[("wikiPageId", &page)]);
+    assert_eq!(value_of(&kept, "publishedVersionName"), "");
+    // the change of the review, by its id: with none published, against the version before
+    let change = ok("get#WikiPageVersionDiff", &[("wikiPageReviewId", text(&review))]);
+    assert_eq!(out_text(&change, "fromVersionName"), "01");
+    assert_eq!(out_text(&change, "toVersionName"), "02");
+    assert_eq!(out_text(&change, "comparedVersionName"), "none");
+    refused(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&review)),
+            ("decision", text("approve")),
+            ("comparedVersionName", text("01")),
+        ],
+        "Another version was published",
+    );
+    // beside its change he does: the version is published, alice is told
+    ok(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&review)),
+            ("decision", text("approve")),
+            ("comparedVersionName", text(&out_text(&change, "comparedVersionName"))),
+        ],
+    );
     let row_of = one(
         &facade,
         "moqui.resource.wiki.WikiPageReview",
@@ -1401,6 +1459,32 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         "02"
     );
 
+    // the change of a review asked for while another version is published is against that one; approving without
+    // publishing takes nothing's place, so it names nothing
+    login("alice");
+    let unpublished = out_text(
+        &ok(
+            "request#WikiPageReview",
+            &[("wikiPageId", text(&page)), ("reviewerUserId", text("bob"))],
+        ),
+        "wikiPageReviewId",
+    );
+    login("bob");
+    let change = ok("get#WikiPageVersionDiff", &[("wikiPageReviewId", text(&unpublished))]);
+    assert_eq!(out_text(&change, "fromVersionName"), "02");
+    assert_eq!(out_text(&change, "toVersionName"), "03");
+    assert_eq!(out_text(&change, "comparedVersionName"), "02");
+    ok(
+        "decide#WikiPageReview",
+        &[
+            ("wikiPageReviewId", text(&unpublished)),
+            ("decision", text("approve")),
+            ("publish", Value::Bool(false)),
+        ],
+    );
+    let kept = one(&facade, "moqui.resource.wiki.WikiPage", &[("wikiPageId", &page)]);
+    assert_eq!(value_of(&kept, "publishedVersionName"), "02");
+
     // the requester cancels, and the reviewer's approval leaves the tray; a newer request replaces an open one
     // (the in-memory test database keeps a notification another transaction wrote only while the service's own
     // transaction leaves that table alone, so the cancel is checked before the replacing request)
@@ -1480,7 +1564,7 @@ fn a_review_is_requested_decided_from_the_tray_and_cancelled() {
         ),
         "reviewList",
     );
-    assert_eq!(all.len(), 5);
+    assert_eq!(all.len(), 6);
 
     // a reviewer who may not view the page is refused
     login("alice");
@@ -1585,13 +1669,16 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     document.insert("wikiPageId".to_string(), text(&value_of(&guide, "wikiPageId")));
     document.insert("wikiSpaceId".to_string(), text("PUB"));
     document.insert("pagePath".to_string(), text("Welcome Guide"));
-    let out = call_named(
-        &format!("{WIKI}.get#WikiPageManualDocumentData"),
-        &[
-            ("dataDocumentId", text("TestWikiPage")),
-            ("document", Value::Map(document)),
-        ],
-    );
+    let indexed = || {
+        call_named(
+            &format!("{WIKI}.get#WikiPageManualDocumentData"),
+            &[
+                ("dataDocumentId", text("TestWikiPage")),
+                ("document", Value::Map(document.clone())),
+            ],
+        )
+    };
+    let out = indexed();
     let Some(Value::Map(document)) = out.get("document") else {
         panic!("no document: {out:?}");
     };
@@ -1601,6 +1688,84 @@ fn search_and_page_lists_leave_out_what_a_user_may_not_view() {
     assert_eq!(field(document, "updatedDate"), BASE_TIME.to_string());
     assert_eq!(field(document, "restrictView"), "N");
     assert!(field(document, "content").contains("How we work."));
+    // deleted after it was found: it is a deletion, which takes it out of the index, and no error
+    moqui_core::service::register_callback(&format!("{WIKI}.get#WikiPageFile"), Arc::new(Deletes(facade.clone())));
+    let out = indexed();
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
+    assert!(
+        !exists(&ctx, "dbresource://WikiSpace/PUB/Welcome Guide.md"),
+        "it was there until then"
+    );
+    assert_eq!(errors(), "");
+    // and gone before it was found, the same
+    let out = indexed();
+    assert_eq!(out.get("deleted"), Some(&Value::Bool(true)), "{out:?}");
+    assert_eq!(errors(), "");
+}
+
+/// A page whose file cannot be looked at (its folder listed but not searched, as a permission or a network file system's
+/// failure leaves it) is kept in the search index, with a warning and no error; once it is certainly not there, it
+/// leaves it.
+#[cfg(unix)]
+#[test]
+fn a_page_that_cannot_be_looked_at_is_kept_in_the_index() {
+    use std::os::unix::fs::PermissionsExt;
+    let (ctx, facade) = setup();
+    let _entered = ctx.enter();
+    let dir = std::env::temp_dir().join(format!("wiki-keep-{}", std::process::id()));
+    let folder = dir.join("Files/Sub");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(dir.join("Files.md"), "# Files\n").unwrap();
+    std::fs::write(folder.join("Page.md"), "# Page\n").unwrap();
+    let root = format!("file://{}", dir.join("Files.md").display());
+    row(
+        &facade,
+        "moqui.resource.wiki.WikiSpace",
+        &[("wikiSpaceId", text("FILES")), ("rootPageLocation", text(&root))],
+    );
+    let indexed = |path: &str| {
+        let mut document = IndexMap::default();
+        document.insert("wikiSpaceId".to_string(), text("FILES"));
+        document.insert("pagePath".to_string(), text(path));
+        call_named(
+            &format!("{WIKI}.get#WikiPageManualDocumentData"),
+            &[
+                ("dataDocumentId", text("TestWikiPage")),
+                ("document", Value::Map(document)),
+            ],
+        )
+    };
+    let there = indexed("Sub/Page");
+    assert!(matches!(there.get("document"), Some(Value::Map(_))), "{there:?}");
+    // a page not found where its folder cannot be searched: whether its file is there cannot be told
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let kept = indexed("Sub/Other");
+    let said = errors();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_ne!(
+        kept.get("deleted"),
+        Some(&Value::Bool(true)),
+        "kept while it cannot be looked at: {kept:?}"
+    );
+    assert_eq!(said, "", "kept with a warning, not an error");
+    // where it can be told, it is certainly not there
+    let gone = indexed("Sub/Other");
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(gone.get("deleted"), Some(&Value::Bool(true)), "{gone:?}");
+}
+
+/// Deletes the file of a page of this test's database as soon as it was found.
+struct Deletes(EntityFacade);
+
+impl moqui_core::service::ServiceCallback for Deletes {
+    fn receive_result(&self, _context: &BTreeMap<String, Value>, result: &BTreeMap<String, Value>) {
+        let guide = "dbresource://WikiSpace/PUB/Welcome Guide.md";
+        if result.get("pageLocation") == Some(&text(guide)) {
+            self.0.delete_db_resource(guide).unwrap();
+        }
+    }
+
+    fn receive_error(&self, _context: &BTreeMap<String, Value>, _error: &moqui_lib::error::Error) {}
 }
 
 /// A member of a space as create#WikiSpace takes one in memberList.
@@ -1775,6 +1940,7 @@ fn wiki_writes_and_reads_follow_the_access_rule_with_its_admin_overrides() {
             "moqui.security.UserAccount",
             &[("userId", text(id)), ("username", text(id))],
         );
+        staff(&facade, id);
     }
     row(
         &facade,
@@ -2059,11 +2225,14 @@ fn a_page_is_deleted_with_its_rows_and_a_decision_opens_the_requests_link() {
         "notificationMessageId",
     );
     login("bob");
-    let approved = call_named(
-        "org.moqui.ui.NotificationServices.approve#NotificationMessage",
-        &[("notificationMessageId", text(&message_id))],
+    let _ = call_named(
+        "org.moqui.ui.NotificationServices.refuse#NotificationMessage",
+        &[
+            ("notificationMessageId", text(&message_id)),
+            ("reason", text("Too short")),
+        ],
     );
-    assert_eq!(errors(), "", "{approved:?}");
+    assert_eq!(errors(), "");
     let told = {
         let _authz = ctx.disable_authz();
         facade

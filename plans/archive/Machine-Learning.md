@@ -725,6 +725,12 @@ a voice in a call, with or without the presenter's stage.
 
 ### 2.10 Desktop and mobile
 
+**Mac, 2026-12-19** (M1 Pro, 32 GB, macOS 27.2.1, release profile). The client's M9 test with the real 0.6B
+models transcribed the 9.7 s Fogg recording in 2.83 s cold and 1.21 s warm. Read-aloud took 8.49 s for 6.8 s
+of audio cold, 9.51 s for 8.1 s warm (first audio 2.98 s and 390 ms). It passed but ran slower than playback
+even after compilation finished. Separately the Metal helper transcribed its own spoken sentence correctly.
+The installed client's microphone and speaker controls on a clean Mac remain to be tried.
+
 - **Desktop with its own node:** everything above runs in process.
 - **Desktop as a client:** the binary already has the script engine, so it links `moqui-ml` and runs models on the
   device with no node started.

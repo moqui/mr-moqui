@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
+# moq's ./moq test, test-client, test-load, test-framework, test-apps, test-all, test-limits, test-clients, accept, accept-all and autodoc. Sourced by moq, which holds the task table; bash 3.2, as moq is.
 
 # ========== test and accept tasks ==========
 
@@ -27,6 +27,17 @@ task_test_client() {
     done
     bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
     exec_moqui "$bin" test-client "${server[@]}" "${OPT_REST[@]}"
+}
+
+# The app gate (docs/tools/Gate.md): scripts/gate/gate.mjs with the moqui binary, in the caller's directory, whose paths
+# its options are.
+task_gate() {
+    parse_run_opts test "$@"
+    js_node
+    local bin
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    cd "$MOQ_CWD" || exit 1
+    exec_cmd node "$ROOT/scripts/gate/gate.mjs" --binary "$bin" "${OPT_REST[@]}"
 }
 
 # As test-client: the client reads no conf, so -p N is the server at https://localhost:N.
@@ -146,13 +157,14 @@ suite() {
         run_cmd "$@"
         status=$?
     fi
+    local elapsed=$((SECONDS - start))
     if [ $status -eq 0 ]; then
-        SUITE_RESULTS+=("passed  $name")
-        suite_record "$name" passed 0 $((SECONDS - start)) "$log"
+        SUITE_RESULTS+=("passed  $name (${elapsed}s)")
+        suite_record "$name" passed 0 "$elapsed" "$log"
     else
-        SUITE_RESULTS+=("FAILED  $name (exit $status)")
+        SUITE_RESULTS+=("FAILED  $name (exit $status, ${elapsed}s)")
         SUITE_FAILED=1
-        suite_record "$name" FAILED "$status" $((SECONDS - start)) "$log"
+        suite_record "$name" FAILED "$status" "$elapsed" "$log"
     fi
 }
 
@@ -191,12 +203,21 @@ suite_report_args() {
 
 # suite_summary <title>: the list of the suites run, and the exit status.
 suite_summary() {
-    local line
+    local elapsed file
     printf '\n'
     heading "$1"
-    for line in "${SUITE_RESULTS[@]}"; do
-        printf '  %s\n' "$line"
-    done
+    printf '  %s\n' "${SUITE_RESULTS[@]}"
+    if [ -n "${SUITE_START:-}" ]; then
+        elapsed=$((SECONDS - SUITE_START))
+        printf '  Wall time %ss\n' "$elapsed"
+        if ! dry_run && [ -z "${SUITE_LOG_DIR:-}" ]; then
+            # Successful runs remove the worker logs. Keep just the last summary for this task.
+            file="$ROOT/target/$1-times.txt"
+            if ! { mkdir -p "$ROOT/target" && printf '%s\n' "${SUITE_RESULTS[@]}" "Wall time ${elapsed}s" >"$file"; }; then
+                warn "could not save the timing summary to $file"
+            fi
+        fi
+    fi
     return $SUITE_FAILED
 }
 
@@ -205,7 +226,10 @@ suite_summary() {
 export MOQUI_TEST_SPEED_FILE="$ROOT/target/test-speed.json"
 
 # The test that measures this machine's speed for the test budgets, alone: moqui-host's ignored baseline test.
-BASELINE_TEST=(cargo test -p moqui-host --test it baseline:: -- --ignored --test-threads=1 --nocapture)
+# Select the workspace even for this one target. A package selection gives the host a different
+# set of dependency features and builds a second copy of the it binary and its dependencies.
+WORKSPACE_TEST=(cargo test --workspace --no-fail-fast)
+BASELINE_ARGS=(--test it baseline:: -- --ignored --test-threads=1 --nocapture)
 
 # speed_baseline: the first step of test-framework and test-all, run before anything else loads the machine; with
 # MOQUI_TEST_SPEED set (a CI runner's pinned factor) it is skipped.
@@ -214,7 +238,7 @@ speed_baseline() {
         suite_skip "speed baseline" "MOQUI_TEST_SPEED is $MOQUI_TEST_SPEED"
         return 0
     fi
-    suite "speed baseline" "${BASELINE_TEST[@]}"
+    suite "speed baseline" "${WORKSPACE_TEST[@]}" "${BASELINE_ARGS[@]}"
 }
 
 task_test_baseline() {
@@ -228,17 +252,32 @@ task_test_baseline() {
     done
     need_cargo
     if [ -n "$record" ]; then
-        MOQUI_TEST_BASELINE_RECORD=1 run_cmd "${BASELINE_TEST[@]}"
+        MOQUI_TEST_BASELINE_RECORD=1 run_cmd "${WORKSPACE_TEST[@]}" "${BASELINE_ARGS[@]}"
     else
-        run_cmd "${BASELINE_TEST[@]}"
+        run_cmd "${WORKSPACE_TEST[@]}" "${BASELINE_ARGS[@]}"
     fi
 }
 
-# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, 4 by default.
-TEST_WORKERS=${MOQ_TEST_WORKERS:-4}
+# The logical CPUs of this machine.
+test_cpus() { nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 1; }
+# The workers of moqui test in test-framework, test-apps and test-all: MOQ_TEST_WORKERS, else as many as keep every CPU
+# busy, one for two logical CPUs, since a worker's server and its PostgreSQL work at once.
+TEST_WORKERS=${MOQ_TEST_WORKERS:-$((($(test_cpus) + 1) / 2))}
 
 # parse_suite_opts <task> <args...>: the package options and --nobuild into SUITE_MOQ_OPTS.
 parse_suite_opts() {
+    SUITE_START=$SECONDS
+    # Every invocation owns its seed databases. Child processes share them, even across
+    # the two halves of test-all. Concurrent suites never remove one another's snapshots.
+    if ! dry_run; then
+        mkdir -p "$ROOT/target" || die "cannot create target/"
+        SUITE_DB_DIR=$(mktemp -d "$ROOT/target/test-db.XXXXXXXX") || die "cannot create a test database directory"
+        trap 'rm -rf -- "$SUITE_DB_DIR"' EXIT
+        MOQUI_TEST_TEMPLATE_DIR=$(win_path "$SUITE_DB_DIR/template") || die "cannot resolve the test template directory"
+        export MOQUI_TEST_TEMPLATE_DIR
+        SUITE_SNAPSHOTS=$(win_path "$SUITE_DB_DIR/snapshots") || die "cannot resolve the snapshot directory"
+    fi
+    SINGLE_BUILD=
     local task=$1 arg
     shift
     SUITE_MOQ_OPTS=()
@@ -248,11 +287,35 @@ parse_suite_opts() {
         arg=$1
         case $arg in
             --lite | --debug | --release | --enterprise | --nobuild) SUITE_MOQ_OPTS+=("$arg") ;;
-            *) die "unknown option $arg ($task takes a package option and --nobuild)" ;;
+            --single-build)
+                case $task in
+                    test-framework | test-apps | test-all) SINGLE_BUILD=1 ;;
+                    *) die "unknown option $arg (./moq help $task)" ;;
+                esac
+                ;;
+            *) die "unknown option $arg (./moq help $task)" ;;
         esac
         shift
     done
-    # With no package option every step runs the same one, named here: the release package, which the first step
+    if [ -n "$SINGLE_BUILD" ]; then
+        [ ${#SUITE_MOQ_OPTS[@]} -eq 0 ] || die "--single-build takes no package option or --nobuild"
+        [ -z "$(app_crate_dirs)" ] || die "Rust components need the generated application crate, drop --single-build"
+    elif [ "$task" != release-test ] && [ ${#SUITE_MOQ_OPTS[@]} -eq 0 ] && [ -z "$(app_crate_dirs)" ]; then
+        # Application-only checkouts may already have a release server. Keep using it until
+        # test-framework has built the shared server, or when another build replaced it.
+        if [ "$task" != test-apps ] || has_test_server || [ ! -x "$(binary_path release)" ]; then
+            SINGLE_BUILD=1
+        fi
+    fi
+    if [ -n "$SINGLE_BUILD" ]; then
+        # Cargo builds both moqui and the CPU ML helper for the workspace integration tests.
+        # Keep the test assertions and the dev dependency cache, optimizing the workspace too
+        # so the server can run the specs within their budgets.
+        WORKSPACE_TEST=(env CARGO_PROFILE_TEST_OPT_LEVEL=1 CARGO_PROFILE_TEST_DEBUG=line-tables-only "${WORKSPACE_TEST[@]}")
+        SUITE_MOQ_OPTS=(--debug)
+        return
+    fi
+    # Outside the shared build, pin the package across steps: release, which the first step
     # builds, or with --nobuild the newer binary as the suite starts. Each step's own choice would be the newer binary
     # when it runs, and the suite's cargo test writes target/debug/moqui, so the specs after it ran on the unoptimized
     # debug binary, twice as slow, and failed their time budgets.
@@ -277,11 +340,105 @@ parse_suite_opts() {
     fi
 }
 
+# Cargo replaces target/debug/moqui when switching profiles. A hard link identifies the
+# optimized test server even when Cargo switches back to an older cached executable.
+has_test_server() {
+    local server
+    server=$(binary_path debug)
+    [ -x "$server" ] && [ "$server" -ef "$server.test" ]
+}
+
+build_test_server() {
+    need_cargo
+    ensure_pg_archive
+    suite "workspace build" "${WORKSPACE_TEST[@]}" --no-run "$@"
+    # A failed build may have left an older server. No suite can use that safely.
+    [ "$SUITE_FAILED" -eq 0 ] || return 1
+    dry_run && return 0
+    local server
+    server=$(binary_path debug)
+    [ -x "$server" ] || die "workspace tests did not build $server"
+    has_test_server || ln -f "$server" "$server.test" || warn "cannot mark $server for reuse by test-apps"
+}
+
 # The framework's suites: cargo test, the tests of this script, and the specs, client specs and security proofs of
 # components/base and components/dev.
 framework_suites() {
     export MOQUI_SHARED_RUNTIME=off
+    if [ -n "$SINGLE_BUILD" ]; then
+        build_test_server || return 1
+    else
+        need_cargo
+    fi
+    speed_baseline
+    local cpus
+    cpus=$(test_cpus)
+    if parallel_framework "$cpus"; then
+        framework_parallel
+    else
+        suite "cargo test --workspace" "${WORKSPACE_TEST[@]}"
+        suite "scripts/moq-test.sh" bash scripts/moq-test.sh
+        framework_specs
+    fi
+    # Individual test failures are tracked in SUITE_FAILED. Only a missing build blocks test-all's apps.
+    return 0
+}
+
+# The Rust tests write the debug binary. Keep debug runs, dry runs and the numbered release
+# report serial, and a machine of fewer than eight CPUs, whose memory holds one set of databases at a time.
+parallel_framework() {
+    ! dry_run && [ -z "${SUITE_LOG_DIR:-}" ] || return 1
+    [ -n "$SINGLE_BUILD" ] || [ "$(suite_package)" != debug ] || return 1
+    case ${MOQ_TEST_PARALLEL:-auto} in
+        0) return 1 ;;
+        1) return 0 ;;
+    esac
+    [ "$1" -ge 8 ]
+}
+
+# Run both sides in the foreground so Ctrl-C reaches both. The pipe just lets bash run both
+# groups at once and wait for both. Keep their output together and merge the summaries in order.
+framework_parallel() {
+    local dir line result
+    mkdir -p "$ROOT/target" || die "cannot create target/"
+    dir=$(mktemp -d "$ROOT/target/framework.XXXXXXXX") || die "cannot create a directory for the framework logs"
+    info "Running workspace and component tests in parallel (output in $dir/specs.log)"
+    (
+        SUITE_RESULTS=()
+        SUITE_FAILED=0
+        # When the server is already built, overlap its database workers with the shell
+        # checks first. Running Rust's own server tests at the same time can exhaust spec budgets.
+        if [ -n "$SINGLE_BUILD" ]; then suite "scripts/moq-test.sh" bash scripts/moq-test.sh >&3 2>&1; fi
+        suite "cargo test --workspace" "${WORKSPACE_TEST[@]}" >&3 2>&1
+        printf '%s\n' "${SUITE_RESULTS[@]}" >"$dir/cargo"
+        exit "$SUITE_FAILED"
+    ) | (
+        SUITE_RESULTS=()
+        SUITE_FAILED=0
+        {
+            if [ -z "$SINGLE_BUILD" ]; then suite "scripts/moq-test.sh" bash scripts/moq-test.sh; fi
+            framework_specs
+        } </dev/null >"$dir/specs.log" 2>&1
+        printf '%s\n' "${SUITE_RESULTS[@]}" >"$dir/specs"
+        exit "$SUITE_FAILED"
+    ) || SUITE_FAILED=1  # moq sets pipefail, so either branch can fail the run
+    cat "$dir/specs.log" || SUITE_FAILED=1
+    for line in cargo specs; do
+        if [ ! -s "$dir/$line" ]; then
+            SUITE_RESULTS+=("FAILED  $line ended without a summary")
+            SUITE_FAILED=1
+            continue
+        fi
+        while IFS= read -r result; do SUITE_RESULTS+=("$result"); done <"$dir/$line"
+    done
+    rm -f "$dir/cargo" "$dir/specs" "$dir/specs.log"
+    rmdir "$dir"
+} 3>&1
+
+framework_specs() {
     local name step
+    # Only the component commands use these snapshots. Cargo's CLI tests have their own runtimes.
+    local -x MOQUI_TEST_SNAPSHOT_DIR=${SUITE_SNAPSHOTS:-}
     local -a server client proofs
     server=()
     client=()
@@ -295,14 +452,24 @@ framework_suites() {
     while IFS= read -r name; do
         proofs+=("$name")
     done < <(served_components test/proofs "$BASE_SET" "$DEV_SET")
-    need_cargo
-    speed_baseline
-    suite "cargo test --workspace" cargo test --workspace
-    suite "scripts/moq-test.sh" bash scripts/moq-test.sh
     if [ ${#server[@]} -gt 0 ]; then
         step="moqui test (framework)"
         suite_report_args "$step"
-        suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" -- "${server[@]}" --workers "$TEST_WORKERS" \
+        suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" ${SINGLE_BUILD:+--nobuild} -- "${server[@]}" --workers "$TEST_WORKERS" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
+    # Run the served suites first so their database and Chromium startups overlap less with
+    # the host integration tests, which start many servers in parallel later in the workspace run.
+    if [ ${#proofs[@]} -gt 0 ]; then
+        step="moqui test-client --serve --proofs (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
+    if [ ${#client[@]} -gt 0 ]; then
+        step="moqui test-client --serve (framework)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
             ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
     # SSH off as on a demo server: the demo component turns it off, and the dev conf sets only its host
@@ -310,7 +477,7 @@ framework_suites() {
     suite_report_args "$step"
     suite "$step" "$MOQ" test "${SUITE_MOQ_OPTS[@]}" --nobuild -D demo_disabled=false demo \
         ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    # the binary is built by now. Offline specs open no server; --serve runs the suites that declare one.
+    # The offline specs open no server.
     step="moqui test-client webroot --offline"
     suite_report_args "$step" client
     suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- webroot --offline \
@@ -319,27 +486,17 @@ framework_suites() {
     suite_report_args "$step" client
     suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- "runtime/$DEV_SET/dev-aide" --offline \
         ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    if [ ${#client[@]} -gt 0 ]; then
-        step="moqui test-client --serve (framework)"
-        suite_report_args "$step" client
-        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve "${client[@]}" \
-            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    fi
-    if [ ${#proofs[@]} -gt 0 ]; then
-        step="moqui test-client --serve --proofs (framework)"
-        suite_report_args "$step" client
-        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
-            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
-    fi
 }
 
 # The applications' suites: the specs, client specs and security proofs of the components under
-# runtime/components/addon. No cargo; the binary is built only when it is missing.
+# runtime/components/addon. The binary is built only when it is missing.
 apps_suites() {
     local name step
-    local -a server client proofs
+    local -x MOQUI_TEST_SNAPSHOT_DIR=${SUITE_SNAPSHOTS:-}
+    local -a server client offline proofs
     server=()
     client=()
+    offline=()
     proofs=()
     while IFS= read -r name; do
         server+=("$name")
@@ -348,11 +505,19 @@ apps_suites() {
         client+=("$name")
     done < <(served_components test/client "$ADDON_SET" "$TEST_SET")
     while IFS= read -r name; do
+        offline+=("$name")
+    done < <(offline_components test/client "$ADDON_SET" "$TEST_SET")
+    while IFS= read -r name; do
         proofs+=("$name")
     done < <(served_components test/proofs "$ADDON_SET" "$TEST_SET")
-    if [ ${#server[@]} -eq 0 ] && [ ${#client[@]} -eq 0 ] && [ ${#proofs[@]} -eq 0 ]; then
+    if [ ${#server[@]} -eq 0 ] && [ ${#client[@]} -eq 0 ] && [ ${#offline[@]} -eq 0 ] && [ ${#proofs[@]} -eq 0 ]; then
         info "No application component under runtime/components/addon has specs."
         return 0
+    fi
+    # On a clean checkout request just the integration targets that produce the server
+    # and helper. This uses the same workspace features and runs no Rust tests.
+    if [ "${1:-}" = standalone ] && [ -n "$SINGLE_BUILD" ] && ! has_test_server; then
+        build_test_server --test cli --test serve_mode || return 1
     fi
     if [ ${#server[@]} -gt 0 ]; then
         step="moqui test (apps)"
@@ -372,6 +537,12 @@ apps_suites() {
         suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --serve --proofs "${proofs[@]}" \
             ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
     fi
+    if [ ${#offline[@]} -gt 0 ]; then
+        step="moqui test-client --offline (apps)"
+        suite_report_args "$step" client
+        suite "$step" "$MOQ" test-client "${SUITE_MOQ_OPTS[@]}" --nobuild -- --offline "${offline[@]}" \
+            ${SUITE_REPORT_ARGS[@]+"${SUITE_REPORT_ARGS[@]}"}
+    fi
 }
 
 task_test_framework() {
@@ -388,7 +559,7 @@ task_test_apps() {
     release_stale_shm
     ensure_js
     ensure_vault_wasm
-    apps_suites
+    apps_suites standalone
     suite_summary test-apps
 }
 
@@ -575,28 +746,26 @@ suite_package() {
 # The Rust acceptance tests of accept-all (and release-test): the opt-in and ignored tests.
 accept_cargo_suites() {
     need_cargo
-    suite "opt-in host tests" cargo test -p moqui-host --test gate3 --test client_browser --test tui_screens
-    suite "gate3_browser" cargo test -p moqui-host --test gate3_browser
+    suite "opt-in host tests" cargo test --no-fail-fast -p moqui-host --test gate3 --test client_browser --test tui_screens
+    suite "gate3_browser" cargo test --no-fail-fast -p moqui-host --test gate3_browser
     suite "cargo test-slow" cargo test-slow
-    suite "moqui cli ignored tests" cargo test -p moqui --test cli -- --ignored
+    suite "moqui cli ignored tests" cargo test --no-fail-fast -p moqui --test cli -- --ignored
     # the import evidence of plans/archive/Data-Model-Review.md §9 (steps 3 to 9): each says what it lacks and passes without its
     # Java checkout, Java source or prior release
     # with the binary the suites above built (MOQUI_TEST_BINARY), which the tests check against this checkout
     suite "the import evidence" env MOQUI_TEST_BINARY="$(binary_path "$(suite_package)")" \
-        cargo test -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::
-    suite "generation on both script engines" cargo test -p moqui-core --lib -- --ignored \
-        screen::generate::tests::every_screens_widgets_generate_the_same_on_both_engines
+        cargo test --no-fail-fast -p moqui-host --test it -- --ignored --nocapture --test-threads=1 clean_import_restart import_evidence::
     # the voice agent on local: with the real speech models (plans/archive/Machine-Learning.md M6), and the assistant's
     # name heard through them (docs/ai/Assist.md); each skips without the models. A process each: the engine is
     # registered once a process. The engine runs in the workspace's helper binary (plans/archive/ML-Helper.md H-4),
     # built first.
     suite "the ML helper for the voice agent" cargo build -p moqui-ml-helper
-    suite "the voice agent on local:" cargo test -p moqui-host --lib -- --ignored --nocapture --exact \
+    suite "the voice agent on local:" cargo test --no-fail-fast -p moqui-host --lib -- --ignored --nocapture --exact \
         rtc::agent::tests::acceptance_the_voice_agent_on_local_with_the_qwen3_models
-    suite "the assistant's name through local speech" cargo test -p moqui-host --lib -- --ignored --nocapture --exact \
+    suite "the assistant's name through local speech" cargo test --no-fail-fast -p moqui-host --lib -- --ignored --nocapture --exact \
         rtc::agent::tests::acceptance_the_name_wakes_through_the_local_speech_models
     if [ -n "${MOQUI_TEST_MYSQL:-}" ]; then
-        suite "mysql driver network bounds" cargo test -p moqui-drivers --features mysql --lib -- --ignored mysql::
+        suite "mysql driver network bounds" cargo test --no-fail-fast -p moqui-drivers --features mysql --lib -- --ignored mysql::
     fi
 }
 
@@ -624,9 +793,76 @@ task_test_all() {
     release_stale_shm
     ensure_js
     ensure_vault_wasm
-    framework_suites
-    apps_suites
+    framework_suites && apps_suites
     suite_summary test-all
+}
+
+# This machine's own IPv4 address that is not loopback, for test-limits: the one of the default route's interface, else
+# the first there is. Fails when there is none.
+own_address() {
+    local found=
+    if [ "$(uname -s)" = Darwin ]; then
+        found=$(ipconfig getifaddr "$(route -n get default 2>/dev/null | sed -n 's/^ *interface: //p')" 2>/dev/null)
+        [ -n "$found" ] || found=$(ifconfig 2>/dev/null | awk '$1 == "inet" && $2 !~ /^127\./ { print $2; exit }')
+    else
+        # the source address of a route out, which sends nothing; a container's image may have hostname alone
+        found=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+        [ -n "$found" ] || found=$(hostname -I 2>/dev/null | tr ' ' '\n' | awk '/^[0-9.]+$/ && !/^127\./ { print; exit }')
+    fi
+    [ -n "$found" ] && printf '%s\n' "$found"
+}
+
+# The address test-limits serves on in a network namespace of its own, on that namespace's loopback interface but not a
+# loopback address, so web protection counts its clients and nothing outside the namespace reaches it.
+LIMITS_PRIVATE_ADDRESS=10.99.0.1
+LIMITS_PRIVATE_SETUP="ip link set lo up && ip addr add $LIMITS_PRIVATE_ADDRESS/32 dev lo"
+
+# The unshare command for that namespace into LIMITS_UNSHARE; fails where it is not permitted (or not Linux). The user
+# stays who they are in it, as Postgres refuses to run as root, and keeps the capability to set the address.
+limits_namespace() {
+    [ "$(uname -s)" = Linux ] && command -v unshare >/dev/null 2>&1 && command -v ip >/dev/null 2>&1 || return 1
+    LIMITS_UNSHARE=(unshare --user --map-current-user --keep-caps --net)
+    "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP" >/dev/null 2>&1
+}
+
+# The limits on one client from outside (docs/Build-Test.md, The limits on one client): picks the address, and
+# scripts/test-limits.sh does the rest.
+task_test_limits() {
+    local bin address
+    local -a report opts
+    report=()
+    opts=()
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --lite | --debug | --release | --nobuild) opts+=("$1") ;;
+            --junit | --out)
+                [ $# -ge 2 ] || die "$1 needs a directory"
+                report+=("$1" "$(abs_path "$2")")
+                shift
+                ;;
+            *) die "unknown argument $1 (test-limits takes --junit, --out, --lite, --debug, --release and --nobuild)" ;;
+        esac
+        shift
+    done
+    ! moq_on_windows || die "test-limits runs on Linux and macOS"
+    parse_run_opts test ${opts[@]+"${opts[@]}"}
+    # found before a build, which takes minutes
+    if ! limits_namespace; then
+        LIMITS_UNSHARE=()
+        address=$(own_address) || die "test-limits needs an IPv4 address of this machine that is not loopback, and there is none (IPv6 is not used): connect it to a network"
+    fi
+    release_stale_shm
+    ensure_js
+    bin=$(moqui_binary "${OPT_PACKAGE:-release}") || exit 1
+    if [ ${#LIMITS_UNSHARE[@]} -gt 0 ]; then
+        info "The test server runs in a network namespace of its own: nothing else reaches it."
+        # shellcheck disable=SC2016 # the inner shell expands "$@"
+        exec_cmd "${LIMITS_UNSHARE[@]}" sh -c "$LIMITS_PRIVATE_SETUP && exec \"\$@\"" sh \
+            bash scripts/test-limits.sh "$bin" "$LIMITS_PRIVATE_ADDRESS" ${report[@]+"${report[@]}"}
+    fi
+    # in place of this process, so that a signal to it reaches the script, which stops the server
+    info "The test server listens at $address, which other machines may reach, and closes every connection that does not come from that address."
+    exec_cmd bash scripts/test-limits.sh "$bin" "$address" ${report[@]+"${report[@]}"}
 }
 
 # The client crates test-clients runs, in its order: name|directory. moqui-client is a workspace member; the others are
@@ -729,13 +965,56 @@ repository's Cargo.lock changes, then commit the app locks. The desktop app's lo
 EOF
 }
 
-# The app crates outside the workspace and the targets each builds for: directory|target, one a word. deny-apps and
-# release-audit check each.
-DENY_APP_TARGETS='crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
-crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu'
+# The GPL helper's crates as cargo deny reads them, in a generated directory (write_deny_helper_crate).
+DENY_HELPER=target/mr-gpl-helper
 
-# The apps' dependencies checked against the RustSec advisory database (cargo deny), for the targets they build for:
-# their crates are outside the workspace, whose deny.toml covers it for one Linux target (SEC-CLI-104).
+# The app crates outside the workspace, and the GPL helper's, and the targets each builds for: directory|target, one a
+# word. deny-apps, advisories and release-audit check each.
+DENY_APP_TARGETS="crates/moqui-client-tauri|x86_64-unknown-linux-gnu crates/moqui-mobile|aarch64-linux-android
+crates/moqui-desktop|aarch64-apple-darwin crates/moqui-desktop|x86_64-unknown-linux-gnu
+$DENY_HELPER|x86_64-unknown-linux-gnu $DENY_HELPER|aarch64-apple-darwin"
+
+# What cargo deny needs to read the crate in $1, a directory of DENY_APP_TARGETS: its lock, or the generated crate.
+deny_app_ready() {
+    if [ "$1" = "$DENY_HELPER" ]; then
+        [ -n "${DENY_HELPER_WRITTEN:-}" ] || write_deny_helper_crate
+        DENY_HELPER_WRITTEN=1
+        return 0
+    fi
+    seed_app_lock "$1"
+    [ "$1" != crates/moqui-desktop ] || write_desktop_app_crate
+}
+
+# Write the GPL helper's crates to DENY_HELPER from its clone (cloned first when it is not there): its manifest and
+# lock with its media feature on, as ./moq build builds it, and its mr-moqui crates this checkout's, so nothing is taken
+# from mr-moqui's git and the clone stays as it is. With no clone nothing is there, and the check reports it as not run.
+write_deny_helper_crate() {
+    local dir=$ROOT/$DENY_HELPER helper part arg patches=''
+    helper=$(gpl_helper_dir)
+    run_cmd rm -rf "$dir" || die "could not remove $DENY_HELPER"
+    [ "${MOQ_GPL_HELPER:-}" = 0 ] || gpl_helper_clone '' || true
+    if dry_run; then
+        show_cmd cp "$helper/Cargo.toml" "$helper/Cargo.lock" "$dir/"
+        return 0
+    fi
+    if [ ! -f "$helper/Cargo.toml" ]; then
+        warn "no $(rel "$helper"): the GPL helper's crates are not checked"
+        return 0
+    fi
+    mkdir -p "$dir" || die "could not make $DENY_HELPER"
+    for part in Cargo.lock build.rs src; do
+        [ ! -e "$helper/$part" ] || cp -R "$helper/$part" "$dir/" || die "could not copy $(rel "$helper/$part")"
+    done
+    while IFS= read -r arg; do [ "$arg" = --config ] || patches=$patches$arg$'\n'; done < <(gpl_helper_patches "$helper" "$ROOT/crates")
+    {
+        printf '%s' "$patches"
+        awk '{ print } /^\[features\]/ { print "default = [\"media\"]" }' "$helper/Cargo.toml"
+    } >"$dir/Cargo.toml" || die "could not write $DENY_HELPER/Cargo.toml"
+    gpl_helper_lock_crates "$dir" "$ROOT/crates" || die "could not write $DENY_HELPER/Cargo.lock"
+}
+
+# The apps' and the GPL helper's dependencies checked against the RustSec advisory database (cargo deny), for the targets
+# they build for: their crates are outside the workspace, whose own check has the server archives' targets (SEC-CLI-104).
 task_deny_apps() {
     [ $# -eq 0 ] || die "deny-apps takes no arguments"
     need_cargo
@@ -744,8 +1023,7 @@ task_deny_apps() {
     for line in $DENY_APP_TARGETS; do
         dir=${line%%|*}
         target=${line#*|}
-        seed_app_lock "$dir"
-        [ "$dir" != crates/moqui-desktop ] || write_desktop_app_crate
+        deny_app_ready "$dir"
         info "cargo deny: $dir for $target" >&2
         run_cmd cargo deny --manifest-path "$ROOT/$dir/Cargo.toml" --target "$target" check advisories sources \
             || failed="$failed $dir ($target)"
@@ -755,8 +1033,8 @@ task_deny_apps() {
 
 help_deny_apps() {
     cat <<EOF
-Checks the dependencies of the mobile app, the desktop app and the Tauri glue against the RustSec
-advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
+Checks the dependencies of the mobile app, the desktop app, the Tauri glue and the GPL helper (cloned
+when it is not there; without it the check fails) against the RustSec advisory database and the allowed sources (cargo deny check advisories sources, with the repository's
 deny.toml), each for the targets it builds for: their crates are outside the workspace, whose own
 check covers the repository's crates. Needs cargo-deny (cargo install --locked cargo-deny) and the
 network. Not the bans or licenses checks: the apps' Tauri stack brings ring and MPL-2.0 crates that
@@ -802,9 +1080,17 @@ task_test_clients() {
 # The suites of test-clients for the crates of CLIENT_NAMES (all when empty), with cargo test's arguments; release-test
 # runs them too.
 client_suites() {
-    local line name dir
+    local line name dir arg
     local -a crates cargo_args
-    cargo_args=("$@")
+    # Keep a caller's explicit flag just once. Everything after Cargo's -- belongs to the test binary.
+    cargo_args=(--no-fail-fast)
+    for arg in "$@"; do
+        case $arg in
+            --) break ;;
+            --no-fail-fast) cargo_args=(); break ;;
+        esac
+    done
+    cargo_args+=("$@")
     crates=()
     while IFS= read -r line; do
         client_crate_named "${line%%|*}" "${line#*|}" && crates+=("$line")
@@ -898,6 +1184,26 @@ Options: --lite, --debug, --release, --enterprise, --nobuild, and
 EOF
 }
 
+help_gate() {
+    cat <<EOF
+Runs the app gate on a component at a commit: a gate runtime of its own with a copy of the gate data
+(a stopped embedded cluster, --data or MOQUI_GATE_DATA), each ServiceJob once, the services of
+test/perf/gate.json, a web vitals walk on mobile and desktop (median of 3), a load at 2.5x the peak,
+the server errors new against --base, the script heap and the asks ledgers. Writes gate-result.json
+and prints PASS or FAIL per row; exits 1 when a row fails. The rules are scripts/gate/standard.json;
+the app's values are its test/perf/. The guide is docs/tools/Gate.md.
+  ./moq gate mr-example --data ~/gate-data/cluster
+  ./moq gate mr-example --commit origin/master --base v1.4 --only data,jobs
+  ./moq gate mr-example --write-ratchet        after a run you accept: its values become the ratchet
+
+Options: --lite, --debug, --release, --enterprise, --nobuild, and the options of scripts/gate/gate.mjs:
+  --commit sha  --base sha  --data dir  --runs N  --profiles mobile,desktop  --only data,jobs,walk,load,asks
+  --load-seconds N  --allow-outbound  --write-ratchet  --out dir  --keep  --chromium path
+  --runtime dir  --components dir
+Needs Node 22.13 or later.
+EOF
+}
+
 help_test_load() {
     cat <<EOF
 Runs moqui test-load, a load script of a component (test/load/<Name>.load.js), against a server that
@@ -920,27 +1226,32 @@ EOF
 
 help_test_framework() {
     cat <<EOF
-Runs the framework's regression tests in turn, each whatever the ones before it did, then lists which
-passed and exits 1 when any failed. For work on the framework: crates/, runtime/components/base,
-runtime/components/dev, moq or the scripts.
+Runs the framework's regression tests, lists which passed with elapsed times and exits 1 when any
+failed. For work on the framework (crates/, runtime/components/base, runtime/components/dev, moq or
+the scripts), once at the end of a batch or work session (docs/Build-Test.md#the-full-run), not before
+each commit: that takes the crate tests and specs you touched. It runs:
+  workspace build                   tests, server and CPU ML helper together by default
   speed baseline                    this machine's speed for the test budgets, alone, first (./moq help
                                     test-baseline); skipped with MOQUI_TEST_SPEED set
   cargo test --workspace            the unit and integration tests of every crate
   scripts/moq-test.sh               the tests of this script
-  moqui test <components> --workers 4
+  moqui test <components> --workers N
                                     the specs of components/base and components/dev (test/*.spec.js),
-                                    on 4 workers (MOQ_TEST_WORKERS)
+                                    a worker for each two CPUs (MOQ_TEST_WORKERS)
+  moqui test-client --serve --proofs <components>
+                                    their security proofs (test/proofs/), each against the server its
+                                    test/proofs/suite.js declares, with the summary by requirement
+  moqui test-client --serve <components>
+                                    the client specs of components/base and components/dev whose
+                                    test/client/suite.js declares a server, each against it
   moqui test demo                   the demo component's specs, with -D demo_disabled=false (it is off
                                     by default) and SSH off, as on a demo server
   moqui test-client webroot --offline
   moqui test-client runtime/components/dev/dev-aide --offline
                                     the offline client specs: pages at https://moqui.test, no server
-  moqui test-client --serve <components>
-                                    the client specs of components/base and components/dev whose
-                                    test/client/suite.js declares a server, each against it
-  moqui test-client --serve --proofs <components>
-                                    their security proofs (test/proofs/), each against the server its
-                                    test/proofs/suite.js declares, with the summary by requirement
+Cargo continues after a failing test binary (--no-fail-fast) and reports all failed targets.
+After the baseline, on 8 or more CPUs the workspace tests run alongside the component tests.
+MOQ_TEST_PARALLEL=0 runs them in turn, 1 overlaps them on fewer CPUs too. Explicit --debug runs stay serial.
 None of them runs an acceptance test (docs/Build-Test.md#the-two-suites). The Chromium is the one PDF
 and moqui test-client use: moqui_conf__screen_facade__pdf__chromium_path, else runtime/chromium
 (./moq chromium-download), else an installed Chromium, Google Chrome or Edge.
@@ -948,7 +1259,10 @@ Left out: the timings (cargo test --release --test entity_speed and the other *_
 Clippy over every feature set (scripts/check-packages.sh, which runs tui_screens too).
 
 Options:
-$PACKAGE_OPTIONS_HELP
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the default shared test build at opt-level 1. Use alone.
+                       Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
 EOF
 }
@@ -956,23 +1270,31 @@ EOF
 help_test_apps() {
     cat <<EOF
 Runs the application tests, the regression suite of the components under runtime/components/addon, then lists
-which passed and exits 1 when any failed. The command for application work, before a commit:
-  moqui test <components> --workers 4
+which passed and exits 1 when any failed. For application work, once at the end of a batch or work session
+(docs/Build-Test.md#the-full-run), not before each commit: that takes the specs you touched (./moq test
+COMPONENT --spec ...). It runs:
+  moqui test <components> --workers N
                                     the specs (test/*.spec.js) of each component under
-                                    runtime/components/addon that has them, on 4 workers
-                                    (MOQ_TEST_WORKERS)
+                                    runtime/components/addon that has them, a worker for
+                                    each two CPUs (MOQ_TEST_WORKERS)
   moqui test-client --serve <components>
                                     their client specs, each against the server its
                                     test/client/suite.js declares
   moqui test-client --serve --proofs <components>
                                     their security proofs (test/proofs/), each against the server
                                     its test/proofs/suite.js declares
-No cargo build or test, no moq-test.sh, and no components/base or components/dev spec. The binary is
-built only when it is missing (as --nobuild).
+  moqui test-client --offline <components>
+                                    the client specs of those whose test/client/suite.js declares
+                                    no server
+Reuses the test-framework server by default, or an existing release server if there is no shared
+build. With neither, builds just the targets needed for the server and helper. Runs no Rust tests,
+moq-test.sh or framework specs.
 
 Options:
-$PACKAGE_OPTIONS_HELP
-      --nobuild        Accepted; the binary is built only when it is missing in any case
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the shared test build. Use alone, without extra Rust component crates.
+      --nobuild        With no package option, use the newer debug or release binary
 EOF
 }
 
@@ -980,12 +1302,41 @@ help_test_all() {
     cat <<EOF
 Runs the whole regression suite: the suites of test-framework, then those of test-apps (./moq help
 test-framework, ./moq help test-apps), each whatever the ones before it did, then lists which passed
-and exits 1 when any failed. Before a release, after a framework change that apps depend on, or when
-asked; not for application work. The acceptance suite is not part of it (./moq accept-all).
+and exits 1 when any failed. Before a release or when asked; the full run at the end of a batch or work
+session takes test-framework and test-apps by what changed (docs/Build-Test.md#the-full-run). The
+acceptance suite is not part of it (./moq accept-all).
 
 Options:
-$PACKAGE_OPTIONS_HELP
+      --lite, --debug, --release, --enterprise
+                       Select a package instead of the shared build (./moq help build).
+      --single-build   Require the default shared test build at opt-level 1. Use alone.
+                       Extra Rust component crates select the release package by default.
       --nobuild        Skip the build before moqui test and test-client
+EOF
+}
+
+help_test_limits() {
+    cat <<EOF
+Runs the tests of web protection's limits on one client, about a minute: the security proofs of the
+request and sign-in limits, the client's address and the status pages (ASVS 2.4.1, 6.3.1, 13.4.5,
+15.3.4), and the client specs of the connection, upload and anonymous git limits, the methods
+refused, the ban for failed sign-ins and the tarpits. Not part of test-framework: a client on
+loopback, as the suites' is, is exempt from the limits. The nightly pipeline and release-test run it.
+It starts a scratch server with the test users under conf/MoquiLimitTestConf.xml, at an address that
+is not loopback, and stops it however the run ends:
+  Linux    in a network namespace of its own (unshare), which nothing outside reaches; where that is
+           not permitted, as on macOS
+  macOS    at this machine's own network address (IPv4), on a free port. The server has users with
+           known passwords, so it closes every connection that does not come from that address, and
+           nothing runs until that has been seen to hold
+The output goes to target/test-limits, replaced by each run (docs/Build-Test.md, The limits on one client).
+
+Options:
+      --junit dir      JUnit XML into <dir>/<run>/
+      --out dir        The runs' output and the server's log here instead
+      --lite, --debug, --release
+                       The package to build and run (./moq help build); release by default
+      --nobuild        Skip the build
 EOF
 }
 
@@ -1017,13 +1368,15 @@ All four by default, or those named:
                                                 APK's and its plugin crates' (crates/tauri-plugin-sim-*)
   desktop   cargo test in crates/moqui-desktop  after writing target/moqui-app (the crate that links the
                                                 framework and the component crates), as ./moq desktop does
+Cargo runs with --no-fail-fast so a failing binary does not stop the remaining test targets.
 The last three are workspaces of their own, outside the repository's, so cargo test --workspace and
 test-framework do not reach them. The glue's and the mobile app's Cargo.lock are committed and used as
 they are (./moq update-app-locks brings the repository's versions in); the desktop app's starts from the
 repository's when it has none or an older one. Each builds into target/. A run of its own, not part of test-framework or test-all: it
 builds Tauri, and for the desktop app CEF and the framework again; the first run downloads CEF (about
 1 GB) and needs the desktop app's prerequisites (docs/Build-Test.md#desktop-app). For a change to these
-crates, or to what they link from the workspace, before a commit.
+crates, or to what they use of moqui-client: once at the end of a batch or work session
+(docs/Build-Test.md#the-full-run), and before a commit one crate with a filter.
   ./moq test-clients
   ./moq test-clients mobile tauri
   ./moq test-clients desktop -- updates       a cargo test filter, for each crate run

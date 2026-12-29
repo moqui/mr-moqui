@@ -39,15 +39,23 @@ struct Client {
     http: reqwest::blocking::Client,
 }
 
+/// The client of the calls, which follows no redirect: the key or the token goes to the named server alone.
+fn http() -> Result<reqwest::blocking::Client, Error> {
+    // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
+    moqui_lib::dev_ca::builder(false)?
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(WAIT_SLICE + 30))
+        .user_agent(concat!("moqui-term/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|err| Error::new(format!("HTTP client: {err}")))
+}
+
 impl Client {
     fn connect(server: Option<&str>, ticket: &str) -> Result<Self, Error> {
         let env = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
         let (base, auth) = match server {
             Some(url) => {
-                let base = url.trim().trim_end_matches('/').to_string();
-                if !(base.starts_with("https://") || base.starts_with("http://")) {
-                    return Err(Error::new(format!("--server {url}: an http or https URL")));
-                }
+                let base = crate::tui_remote::base_url(url)?;
                 let key = env("MOQUI_LOGIN_KEY")
                     .or_else(|| {
                         crate::tui_remote::key_file(&base)
@@ -75,17 +83,11 @@ impl Client {
                 )),
             },
         };
-        // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
-        let http = moqui_lib::dev_ca::builder(false)?
-            .timeout(Duration::from_secs(WAIT_SLICE + 30))
-            .user_agent(concat!("moqui-term/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|err| Error::new(format!("HTTP client: {err}")))?;
         Ok(Self {
             base,
             auth,
             ticket: ticket.to_string(),
-            http,
+            http: http()?,
         })
     }
 
@@ -96,11 +98,10 @@ impl Client {
             Some(_) => self.http.post(&url),
             None => self.http.get(&url),
         };
-        let mut query: Vec<(&str, String)> = query.to_vec();
+        request = request.query(query).header("Accept", "application/json");
         if !self.ticket.is_empty() {
-            query.push(("ticket", self.ticket.clone()));
+            request = request.header(crate::term::token::TICKET_HEADER, &self.ticket);
         }
-        request = request.query(&query).header("Accept", "application/json");
         request = match &self.auth {
             Auth::Token { session, token } => request
                 .header(crate::term::token::SESSION_HEADER, session)
@@ -112,6 +113,9 @@ impl Client {
         }
         let response = request.send().map_err(|err| Error::new(format!("{url}: {err}")))?;
         let status = response.status();
+        if let Some(moved) = crate::tui_remote::moved(status, response.headers()) {
+            return Err(Error::new(format!("{url}: {moved}")));
+        }
         let json: Json = response.json().unwrap_or(Json::Null);
         let errors = json
             .get("errors")
@@ -127,14 +131,14 @@ impl Client {
 }
 
 /// The value of `--name value` in `args`, and `args` without both.
-fn take(args: &mut Vec<String>, name: &str) -> Option<String> {
+pub(crate) fn take(args: &mut Vec<String>, name: &str) -> Option<String> {
     let at = args.iter().position(|arg| arg == name)?;
     args.remove(at);
     (at < args.len()).then(|| args.remove(at))
 }
 
 /// Whether `--name` is in `args`, taken out.
-fn flag(args: &mut Vec<String>, name: &str) -> bool {
+pub(crate) fn flag(args: &mut Vec<String>, name: &str) -> bool {
     let found = args.iter().position(|arg| arg == name);
     if let Some(at) = found {
         args.remove(at);
@@ -334,7 +338,43 @@ fn run(client: &Client, args: &mut Vec<String>) -> Result<i32, Error> {
 
 #[cfg(test)]
 mod tests {
-    use super::{flag, take};
+    use super::{flag, take, Auth, Client};
+
+    /// A key goes to the server that was named, over https or on this machine, and to none that server names.
+    #[test]
+    fn a_login_key_goes_to_the_named_server_alone() {
+        assert!(Client::connect(Some("http://dev.example.com"), "").is_err());
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let elsewhere = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        elsewhere.set_nonblocking(true).unwrap();
+        let location = format!("http://{}/elsewhere", elsewhere.local_addr().unwrap());
+        let answering = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut asked = [0u8; 4096];
+            let read = stream.read(&mut asked).unwrap();
+            stream
+                .write_all(
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            String::from_utf8_lossy(&asked[..read]).into_owned()
+        });
+        let client = Client {
+            base,
+            auth: Auth::Key("K1".to_string()),
+            ticket: String::new(),
+            http: super::http().unwrap(),
+        };
+        let refused = client.call("/sessions", &[], None).unwrap_err();
+        assert!(refused.message().contains("/elsewhere"), "{refused}");
+        assert!(answering.join().unwrap().contains("login_key: K1"));
+        assert!(elsewhere.accept().is_err(), "nobody asked the other server");
+    }
 
     #[test]
     fn options_are_taken_out_of_the_arguments() {

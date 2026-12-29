@@ -17,9 +17,16 @@
 //! With `trusted-proxies` set, the header is read only from a peer in those ranges, and the address taken is the
 //! rightmost hop of it that is not a trusted proxy itself: proxies append, so the hops left of that one are whatever
 //! the client wrote. With no `trusted-proxies`, the header is read from any peer and its first hop taken, as before
-//! there was a list; that is meant for a proxy that overwrites the header (`X-Real-IP`, `CF-Connecting-IP`).
+//! there was a list; that is meant for a proxy that overwrites the header (`X-Real-IP`, `CF-Connecting-IP`). A loopback
+//! address in it is then taken only from a peer on loopback: the rules for this machine (the limits' exemption, the
+//! status pages) are not a remote client's to claim (SEC-WEB-202).
+//!
+//! Every reader takes the header through [`header_list`]: several lines of it are one list in their order (a proxy may add
+//! a line of its own instead of extending the client's), and a header that is there is never read as none. A hop where
+//! the client should be that is not an address gives [`UNNAMED_CLIENT`], never the proxy's own address or this machine's.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::context::ExecutionContextFactory;
 
@@ -120,10 +127,68 @@ pub fn parse_hop(text: &str) -> Option<IpAddr> {
         let inside = rest.split(']').next()?;
         return inside.parse::<IpAddr>().ok().map(|address| address.to_canonical());
     }
-    // an IPv4 address with a port; an IPv6 address with a port is bracketed, handled above
+    // an address with a port; an IPv6 one is bracketed, handled above, but for a proxy that writes it without
     let (address, port) = text.rsplit_once(':')?;
     port.parse::<u16>().ok()?;
-    address.parse::<std::net::Ipv4Addr>().ok().map(IpAddr::V4)
+    address.parse::<IpAddr>().ok().map(|address| address.to_canonical())
+}
+
+/// The client of a request whose proxy sent a client address header with no address where the client's should be: no
+/// machine's address, so it is neither the proxy (which is never limited) nor local, passes no `ipAllowed` list or client
+/// rule that names an address, and all such requests share one client's limits.
+pub const UNNAMED_CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+
+/// The headers a proxy in front names the client, the scheme and the host of a request in, lowercase; the webroot's
+/// `client-ip-header` is another ([`is_forwarding`]).
+pub const FORWARDING_HEADERS: [&str; 6] = [
+    "forwarded",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-port",
+    "x-forwarded-proto",
+    "x-real-ip",
+];
+
+/// Whether `name` (lowercase) is a header a proxy in front sets: one of [`FORWARDING_HEADERS`], or the conf's
+/// `client_ip_header`.
+pub fn is_forwarding(name: &str, client_ip_header: &str) -> bool {
+    FORWARDING_HEADERS.contains(&name) || (!client_ip_header.is_empty() && name.eq_ignore_ascii_case(client_ip_header))
+}
+
+/// The value of a forwarding header from its `lines` as they came: one list in their order (RFC 9110 §5.3), `None` with
+/// no line. A byte that is not printable ASCII reads as `?`, so the header is still there and its other hops still read.
+pub fn header_list<'a>(lines: impl IntoIterator<Item = &'a [u8]>) -> Option<String> {
+    let mut list: Option<String> = None;
+    for line in lines {
+        let list = match &mut list {
+            Some(list) => {
+                list.push_str(", ");
+                list
+            }
+            None => list.insert(String::new()),
+        };
+        list.extend(line.iter().map(|&byte| match byte {
+            b' '..=b'~' | b'\t' => char::from(byte),
+            _ => '?',
+        }));
+    }
+    list
+}
+
+/// Log a client address header that names no address where the client's should be, at most once a minute.
+fn note_unnamed(peer: IpAddr, header: &str, value: &str) {
+    static NOTED_MINUTE: AtomicU64 = AtomicU64::new(0);
+    let minute = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() / 60);
+    if NOTED_MINUTE.swap(minute, Ordering::Relaxed) == minute {
+        return;
+    }
+    let shown: String = value.chars().take(200).collect();
+    tracing::warn!(
+        "The {header} header of a request from {peer} has no address where the client's should be ({shown:?}): its client \
+         counts as {UNNAMED_CLIENT}, not as the proxy; check what the proxy in front sends (logged at most once a minute)"
+    );
 }
 
 /// How the client's address is found: the header a proxy in front names it in, and the proxies believed.
@@ -230,25 +295,42 @@ impl ClientAddressing {
         picked.filter(|picked| !picked.is_empty()).map(str::to_string)
     }
 
-    /// The client of a request from `peer` whose `client-ip-header` is `value`: `peer` itself when the header is not
-    /// believed or names no address.
+    /// The client of a request from `peer` whose `client-ip-header` is `value` (its lines by [`header_list`]): `peer`
+    /// itself when the header is not believed, missing or empty. A hop that is not an address where the client's should
+    /// be gives [`UNNAMED_CLIENT`]; with no list of trusted proxies `peer`, which may be the client itself, unless it is
+    /// this machine.
     pub fn resolve(&self, peer: IpAddr, value: Option<&str>) -> IpAddr {
         let peer = peer.to_canonical();
-        let Some(value) = value.filter(|_| self.believes(peer)) else {
+        let blank = |text: &str| text.chars().all(|c| c == ',' || c.is_whitespace());
+        let Some(value) = value.filter(|value| self.believes(peer) && !blank(value)) else {
             return peer;
         };
         if self.trusted.is_empty() {
-            return value.split(',').next().and_then(parse_hop).unwrap_or(peer);
+            return match value.split(',').next().and_then(parse_hop) {
+                Some(named) if peer.is_loopback() || !named.is_loopback() => named,
+                None if peer.is_loopback() => {
+                    note_unnamed(peer, &self.header, value);
+                    UNNAMED_CLIENT
+                }
+                _ => peer,
+            };
         }
         let mut nearest = peer;
-        for hop in value.rsplit(',') {
+        let mut rest = Some(value);
+        while let Some(hops) = rest.filter(|hops| !blank(hops)) {
+            let (before, hop) = match hops.rsplit_once(',') {
+                Some((before, hop)) => (Some(before), hop),
+                None => (None, hops),
+            };
             let Some(address) = parse_hop(hop) else {
-                break;
+                note_unnamed(peer, &self.header, value);
+                return UNNAMED_CLIENT;
             };
             if !self.is_trusted(address) {
                 return address;
             }
             nearest = address;
+            rest = before;
         }
         nearest
     }
@@ -258,7 +340,7 @@ impl ClientAddressing {
 mod tests {
     use std::net::IpAddr;
 
-    use super::{masked, parse_cidrs, parse_hop, Cidr, ClientAddressing};
+    use super::{header_list, is_forwarding, masked, parse_cidrs, parse_hop, Cidr, ClientAddressing, UNNAMED_CLIENT};
 
     fn ip(text: &str) -> IpAddr {
         text.parse().unwrap()
@@ -306,6 +388,7 @@ mod tests {
         assert_eq!(parse_hop("for=\"[2001:db8::1]:443\""), Some(ip("2001:db8::1")));
         assert_eq!(parse_hop("For=198.51.100.7;proto=https"), Some(ip("198.51.100.7")));
         assert_eq!(parse_hop("::ffff:198.51.100.7"), Some(ip("198.51.100.7")));
+        assert_eq!(parse_hop("2001:db8:0:0:0:0:0:1:46532"), Some(ip("2001:db8::1")));
         assert_eq!(parse_hop("unknown"), None);
         assert_eq!(parse_hop(""), None);
     }
@@ -336,11 +419,40 @@ mod tests {
         assert_eq!(addressing.resolve(ip("198.51.100.20"), header), ip("198.51.100.20"));
         // only trusted hops: the leftmost of them
         assert_eq!(addressing.resolve(proxy, Some("10.1.1.1, 10.2.2.2")), ip("10.1.1.1"));
-        // a hop that is not an address stops the walk at the nearest trusted one
-        assert_eq!(addressing.resolve(proxy, Some("unknown, 10.2.2.2")), ip("10.2.2.2"));
+        // a hop that is not an address where the client's should be: an unnamed client, not the proxy that sent it
+        assert_eq!(addressing.resolve(proxy, Some("unknown, 10.2.2.2")), UNNAMED_CLIENT);
+        // and one left of the client is the client's own text
+        assert_eq!(
+            addressing.resolve(proxy, Some("unknown, 198.51.100.7")),
+            ip("198.51.100.7")
+        );
+        // a header with nothing in it names nobody
+        assert_eq!(addressing.resolve(proxy, Some("")), proxy);
+        assert_eq!(addressing.resolve(proxy, Some(", 10.2.2.2")), ip("10.2.2.2"));
         assert_eq!(addressing.resolve(proxy, None), proxy);
         assert!(addressing.believes(proxy));
         assert!(!addressing.believes(ip("198.51.100.20")));
+    }
+
+    /// A proxy that adds a header line of its own after the one it was sent, and one that extends that line, give the
+    /// same client.
+    #[test]
+    fn the_lines_of_a_header_are_one_list_in_their_order() {
+        let addressing = ClientAddressing::new("X-Forwarded-For", parse_cidrs("10.0.0.0/8", "test"));
+        let lines: [&[u8]; 2] = [b"203.0.113.9", b"198.51.100.7"];
+        let list = header_list(lines);
+        assert_eq!(list.as_deref(), Some("203.0.113.9, 198.51.100.7"));
+        assert_eq!(addressing.resolve(ip("10.0.0.2"), list.as_deref()), ip("198.51.100.7"));
+        assert_eq!(header_list([]), None);
+        assert_eq!(header_list([b"".as_slice()]).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn the_forwarding_headers_are_the_usual_ones_and_the_confs() {
+        assert!(is_forwarding("x-forwarded-for", ""));
+        assert!(is_forwarding("cf-connecting-ip", "CF-Connecting-IP"));
+        assert!(!is_forwarding("cf-connecting-ip", ""));
+        assert!(!is_forwarding("cookie", "x-real-ip"));
     }
 
     #[test]
@@ -354,6 +466,12 @@ mod tests {
             addressing.resolve(ip("198.51.100.20"), Some("garbage")),
             ip("198.51.100.20")
         );
+        // SEC-WEB-202: but not that it is this machine, which only a peer on this machine may say
+        for claimed in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.8.9.10:80"] {
+            let remote = ip("198.51.100.20");
+            assert_eq!(addressing.resolve(remote, Some(claimed)), remote, "{claimed}");
+        }
+        assert_eq!(addressing.resolve(ip("127.0.0.1"), Some("::1")), ip("::1"));
         let none = ClientAddressing::new("", parse_cidrs("10.0.0.0/8", "test"));
         assert!(!none.believes(ip("10.0.0.2")));
         assert_eq!(none.resolve(ip("10.0.0.2"), Some("203.0.113.5")), ip("10.0.0.2"));

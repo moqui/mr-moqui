@@ -15,13 +15,15 @@
 //! Fill in a web tab (plans/archive/Autofill-Tools.md §3.4, §3.6): on the user's act in the chrome (its key button, or the
 //! fill key), the host finds the sign-in fields of the tab in front, in an isolated world of each frame of the page's
 //! own site, so the page's scripts neither see nor change what is done there; it reads the top document's and the
-//! frame's origins from Chromium (`Page.getFrameTree`), never from the page; the picker lists the host session's
+//! frame's addresses from Chromium (`Page.getFrameTree`), never from the page, and a frame whose document is not of its
+//! address' origin ([`own_origin`], a sandboxed one) is left out; the picker lists the host session's
 //! items that match ([`moqui_client::vault::host`], `moqui_vault::fill`). At the fill it reads the frame again and
-//! fills only the document it checked (its frame id and loader id), with `Input.insertText` into the field focused
-//! from the isolated world. A vault others hold records the fill (`record#VaultItemUse`). An item with a code seed
-//! then offers its code for a `one-time-code` field. A details form fills from the vault's identities and contacts, or
-//! from a contact of the apps (§3.8, "Fill from a contact"): the record the server's fill sources answer the user
-//! (`moqui/fill/sources`), fetched by the host when the user picks it, filled by the same tokens.
+//! fills only the document it checked (its frame id and loader id): each value is set in the isolated world by the
+//! script that finds its field ([`PUT_SCRIPT`]), never typed at whatever has the focus. A vault others hold records the
+//! fill (`record#VaultItemUse`). An item with a code seed then offers its code for a `one-time-code` field. A details
+//! form fills from the vault's identities and contacts, or from a contact of the apps (§3.8, "Fill from a contact"):
+//! the record the server's fill sources answer the user (`moqui/fill/sources`), fetched by the host when the user picks
+//! it, filled by the same tokens.
 
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
@@ -52,14 +54,51 @@ const TEXT_CODES: &str = "moqui/fill/codes";
 
 /// Finds the fields in an isolated world of a frame and keeps them there (its globals are not the page's): the
 /// password (current, not new), the username (by its token, else the text field before the password in its form,
-/// else an email field), and a one-time-code field. Only visible, enabled, writable fields. Answers what it found
-/// and whether the frame has the focus.
+/// else an email field), and a one-time-code field. Only visible, enabled, writable fields; of a profile or payment
+/// form those the person can see alone (`drawn`: not transparent, clipped away, off the page, or under something else),
+/// as each is filled without being asked for by itself. Answers what it found, whether the frame has the focus, and the
+/// document's origin, read in this world, where the page changes nothing (`null` for a sandboxed document's).
 pub(crate) const FIND_SCRIPT: &str = r#"(() => {
   const PROFILE = ["name", "given-name", "family-name", "organization", "email", "tel", "street-address", "address-line1",
     "address-line2", "address-level2", "address-level1", "postal-code", "country", "country-name", "cc-name", "cc-type",
     "cc-number", "cc-exp", "cc-exp-month", "cc-exp-year", "cc-csc"];
   const shown = (el) => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
     return r.width > 0 && r.height > 0 && s.visibility !== "hidden" && s.display !== "none" && !el.disabled && !el.readOnly; };
+  const drawn = (el) => {
+    const own = el.getBoundingClientRect();
+    // what of its box can be seen, once what holds it is scrolled, and what of it is seen now
+    const seen = { left: own.left, right: own.right, top: own.top, bottom: own.bottom }, now = Object.assign({}, seen);
+    let opacity = 1;
+    for (let at = el; at && at !== document.documentElement; at = at.parentElement) {
+      const s = getComputedStyle(at);
+      opacity *= Number(s.opacity);
+      if ((s.clip !== "auto" && /absolute|fixed/.test(s.position)) || /^(inset\((50|100)%|circle\(0)/.test(s.clipPath)) return false;
+      if (at === el || at === document.body) continue;
+      const box = at.getBoundingClientRect();
+      for (const [near, far, overflow, scrolled] of [["left", "right", s.overflowX, at.scrollLeft], ["top", "bottom", s.overflowY, at.scrollTop]]) {
+        if (overflow === "visible") continue;
+        now[near] = Math.max(now[near], box[near]); now[far] = Math.min(now[far], box[far]);
+        if (overflow === "auto" || overflow === "scroll") {
+          if (s.direction !== "rtl" && seen[far] - box[near] + scrolled <= 0) return false;
+          seen[near] = box[near]; seen[far] = box[far];
+        } else {
+          seen[near] = Math.max(seen[near], box[near]); seen[far] = Math.min(seen[far], box[far]);
+        }
+      }
+    }
+    if (opacity < 0.1 || seen.right - seen.left < 3 || seen.bottom - seen.top < 3) return false;
+    const page = document.scrollingElement || document.documentElement;
+    const rtl = getComputedStyle(page).direction === "rtl";
+    const x = seen.right + scrollX, y = seen.bottom + scrollY;
+    if (y <= 0 || (!rtl && x <= 0) || seen.top + scrollY >= page.scrollHeight || (!rtl && seen.left + scrollX >= page.scrollWidth)) return false;
+    // what is at its place now, where the window shows it: the field, its label, or a see-through text laid over it
+    const clear = (hit) => { const s = getComputedStyle(hit); return s.backgroundImage === "none" && /^(transparent|rgba\(.*, 0\))$/.test(s.backgroundColor); };
+    const hits = [0.5, 0.2, 0.8].map((part) => [own.left + own.width * part, own.top + own.height / 2])
+      .filter(([px, py]) => px >= Math.max(0, now.left) && py >= Math.max(0, now.top) && px < Math.min(innerWidth, now.right) && py < Math.min(innerHeight, now.bottom))
+      .map(([px, py]) => document.elementFromPoint(px, py));
+    return !hits.length || hits.some((hit) => hit && (hit === el || (hit !== el.parentElement && el.parentElement.contains(hit) && clear(hit))
+      || Array.from(el.labels || []).some((label) => label.contains(hit))));
+  };
   const tokens = (el) => String(el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
   const inputs = Array.from(document.querySelectorAll("input")).filter(shown);
   const pass = inputs.find((el) => el.type === "password" && tokens(el).includes("current-password"))
@@ -75,22 +114,95 @@ pub(crate) const FIND_SCRIPT: &str = r#"(() => {
   const otp = inputs.find((el) => tokens(el).includes("one-time-code")) || null;
   // a profile or payment form's fields, each by the token that names it (the first of each)
   const named = {};
-  for (const el of Array.from(document.querySelectorAll("input, select")).filter(shown)) {
+  for (const el of Array.from(document.querySelectorAll("input, select")).filter(shown).filter(drawn)) {
     for (const token of tokens(el)) if (PROFILE.includes(token) && !named[token]) named[token] = el;
   }
   // a new password and its confirmation (a sign-up or a change): the generator's
   const fresh = inputs.filter((el) => el.type === "password" && tokens(el).includes("new-password"));
   window.__moquiFill = { user, pass, otp, named, fresh };
-  return { user: !!user, pass: !!pass, otp: !!otp, focused: document.hasFocus(), tokens: Object.keys(named), fresh: fresh.length };
+  return { user: !!user, pass: !!pass, otp: !!otp, focused: document.hasFocus(), tokens: Object.keys(named), fresh: fresh.length,
+    origin: self.origin };
 })()"#;
 
-/// Focuses a field the scan kept (`user`, `pass` or `otp`) and selects what it holds, so the text inserted replaces
-/// it. Answers whether it has the focus now.
-pub(crate) fn focus_script(field: &str) -> String {
+/// Which field of the scanned document a value goes into.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Field<'a> {
+    /// The sign-in's, by the scan's name for it: `user` or `pass`.
+    Kept(&'a str),
+    /// A one-time code's: the one the scan kept, else one the document has now (a page that asks for the code after
+    /// the sign-in, in the same document), else the text field in focus there.
+    Code,
+    /// The one a form names by this autocomplete token.
+    Named(&'a str),
+    /// The new password's, or its confirmation's.
+    Fresh(usize),
+}
+
+impl Field<'_> {
+    /// The field in the scan's world, where `f` is what the scan kept.
+    fn expression(self) -> String {
+        match self {
+            Self::Kept(name) => format!("f[{}]", json!(name)),
+            Self::Code => "code()".to_string(),
+            Self::Named(token) => format!("f.named && f.named[{}]", json!(token)),
+            Self::Fresh(at) => format!("f.fresh && f.fresh[{at}]"),
+        }
+    }
+}
+
+/// Sets a field's value in the one script that finds it, in the scan's world, whose `value` setter is the browser's
+/// own whatever the page did to its: so the value goes into that field of that document, and nowhere else when the
+/// focus moves. Then the events of a field the browser filled, which a page's own code follows. A `<select>` takes
+/// the option whose value or text is the value (case aside, and a month's number with or without its 0); a code for
+/// boxes of one character each is put one to a box. Answers `set`, `none` (a `<select>` with no such option) or `gone`.
+const PUT_SCRIPT: &str = r#"
+  const f = window.__moquiFill || {};
+  const writable = (el) => !!el && el.isConnected && el.ownerDocument === document && !el.disabled && !el.readOnly;
+  const code = () => {
+    if (writable(f.otp)) return f.otp;
+    const typed = (el) => writable(el) && el.tagName === "INPUT" && ["text", "tel", "number", "password", ""].includes(el.type);
+    const asked = Array.from(document.querySelectorAll("input[autocomplete]")).find((el) => typed(el)
+      && el.getClientRects().length && el.autocomplete.toLowerCase().split(/\s+/).includes("one-time-code"));
+    return asked || (typed(document.activeElement) ? document.activeElement : null);
+  };
+  const tell = (el, event) => el.dispatchEvent(event);
+  const changed = (el) => tell(el, new Event("change", { bubbles: true }));
+  const put = (el, text) => {
+    el.value = el.maxLength > 1 ? text.slice(0, el.maxLength) : text;
+    tell(el, new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText", data: text }));
+    changed(el);
+  };
+  const el = field();
+  if (!writable(el)) return "gone";
+  if (el.tagName === "SELECT") {
+    const want = value.toLowerCase(), bare = want.replace(/^0+/, "");
+    const option = Array.from(el.options).find((o) => [o.value, o.text].some((v) => { const t = String(v).trim().toLowerCase();
+      return t === want || (bare && t.replace(/^0+/, "") === bare); }));
+    if (!option) return "none";
+    el.value = option.value;
+    tell(el, new Event("input", { bubbles: true }));
+    changed(el);
+    return "set";
+  }
+  el.focus();
+  if (!writable(el)) return "gone";
+  if (el.maxLength === 1 && value.length > 1) {
+    const all = Array.from((el.form || document).querySelectorAll("input")).filter((one) => one.maxLength === 1 && writable(one));
+    const boxes = all.slice(all.indexOf(el), all.indexOf(el) + value.length);
+    if (boxes.length < value.length) return "gone";
+    boxes.forEach((box, at) => { if (writable(box)) put(box, value[at]); });
+    return "set";
+  }
+  put(el, value);
+  return "set";
+"#;
+
+/// The script that puts `value` into `field` ([`PUT_SCRIPT`]).
+pub(crate) fn put_script(field: Field<'_>, value: &str) -> String {
     format!(
-        "(() => {{ const el = window.__moquiFill && window.__moquiFill[{}]; if (!el || !el.isConnected) return false; \
-         el.focus(); if (el.select) el.select(); return document.activeElement === el; }})()",
-        json!(field)
+        "(() => {{ const value = {}; const field = () => {};{PUT_SCRIPT}}})()",
+        json!(value),
+        field.expression()
     )
 }
 
@@ -134,6 +246,8 @@ pub(crate) struct Found {
     pub(crate) tokens: Vec<String>,
     /// How many new-password fields it has (§3.6, the generator).
     pub(crate) fresh: usize,
+    /// The document's own origin ([`own_origin`]).
+    pub(crate) origin: String,
 }
 
 impl Found {
@@ -144,6 +258,7 @@ impl Found {
             pass: flag("pass"),
             otp: flag("otp"),
             focused: flag("focused"),
+            origin: value["origin"].as_str().unwrap_or("").to_string(),
             fresh: value["fresh"]
                 .as_u64()
                 .and_then(|n| usize::try_from(n).ok())
@@ -176,6 +291,7 @@ impl Found {
                 .filter(|token| token.starts_with("cc-"))
                 .collect(),
             focused: self.focused,
+            origin: self.origin,
         }
     }
 
@@ -204,6 +320,13 @@ pub(crate) fn pick(scanned: &[(usize, Found)]) -> Option<usize> {
 pub(crate) fn origin_of(url: &str) -> Option<String> {
     let parsed = tauri::Url::parse(url).ok()?;
     matches!(parsed.scheme(), "http" | "https").then(|| parsed.origin().ascii_serialization())
+}
+
+/// Whether a document at `url` is of that address' origin: `origin` is its own as Chromium gives it in an isolated
+/// world (`self.origin`), which is `null` for a document in a sandbox without `allow-same-origin` (what others wrote,
+/// served from a site's own host), so nothing kept for the site goes into it.
+pub(crate) fn own_origin(url: &str, origin: &str) -> bool {
+    origin_of(url).is_some_and(|of_url| of_url == origin)
 }
 
 /// A scan the picker fills from: the tab, the frame and its document, the isolated world that holds the fields.
@@ -486,6 +609,9 @@ pub(crate) fn scan(app: &AppHandle) -> Result<Value, String> {
         match frame_devtools.evaluate(context, FIND_SCRIPT) {
             Ok(found) => {
                 let mut found = Found::from_json(&found);
+                if !own_origin(&frame.url, &found.origin) {
+                    continue;
+                }
                 if cross_site {
                     found = found.card_only();
                 }
@@ -536,12 +662,15 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     let vaults = host.vaults();
     let status = vaults.host_status(&host.account);
     let site = origin_of(&scan.frame.url);
+    // both https: a card fills nothing else, and the picker says so of the rest
+    let secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
     // a one-time-code field: the codes of the user's recent texts beside it, as with the vault locked (§3.7)
     let text_codes = if scan.found.otp { text_codes(app) } else { Vec::new() };
     if status["open"] != json!(true) {
         // a contact of the apps fills with the vault locked (§3.8)
         return Ok(json!({ "found": true, "scan": id, "locked": true, "site": site,
-                          "fields": { "tokens": scan.found.tokens, "otp": scan.found.otp }, "textCodes": text_codes }));
+                          "fields": { "tokens": scan.found.tokens, "otp": scan.found.otp }, "cardSecure": secure,
+                          "textCodes": text_codes }));
     }
     let matches: Vec<Value> = vaults
         .host_matches(&host.account, &scan.top_url, &scan.frame.url)
@@ -578,7 +707,6 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
     } else {
         Vec::new()
     };
-    let card_secure = scan.top_url.starts_with("https://") && scan.frame.url.starts_with("https://");
     // a card's frame of another site (a payment provider's): both sites named, and the user asked (§3.4)
     let card_frame = (!moqui_client::vault::host::same_site(&scan.top_url, &scan.frame.url)).then(|| {
         let origin = |url: &str| origin_of(url).unwrap_or_default();
@@ -598,7 +726,7 @@ fn picker(app: &AppHandle, id: u64, scan: &Scan) -> Result<Value, String> {
         json!({ "found": true, "scan": id, "locked": false, "site": site, "fields": {
                  "user": scan.found.user, "pass": scan.found.pass, "otp": scan.found.otp, "tokens": scan.found.tokens,
                  "fresh": scan.found.fresh },
-               "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": card_secure,
+               "matches": matches, "others": others, "profiles": profiles, "cards": cards, "cardSecure": secure,
                "vaults": open_vaults, "textCodes": text_codes, "cardFrame": card_frame }),
     )
 }
@@ -631,12 +759,27 @@ fn checked_again(devtools: &Devtools, scan: &Scan) -> Result<(), String> {
     }
 }
 
+/// Put `text` into `field` of the scan's document; whether it was there to take it.
+fn put(devtools: &Devtools, scan: &Scan, field: Field<'_>, text: &str) -> Result<bool, String> {
+    Ok(devtools.evaluate(scan.context, &put_script(field, text))? == json!("set"))
+}
+
+/// [`put`] for a sign-in's field, which must be there.
 fn insert(devtools: &Devtools, scan: &Scan, field: &str, text: &str) -> Result<(), String> {
-    if devtools.evaluate(scan.context, &focus_script(field))? != json!(true) {
-        return Err(format!("The {field} field is gone"));
+    if put(devtools, scan, Field::Kept(field), text)? {
+        Ok(())
+    } else {
+        Err(format!("The {field} field is gone"))
     }
-    devtools.call("Input.insertText", json!({ "text": text }))?;
-    Ok(())
+}
+
+/// [`put`] for a one-time code.
+fn insert_code(devtools: &Devtools, scan: &Scan, code: &str) -> Result<(), String> {
+    if put(devtools, scan, Field::Code, code)? {
+        Ok(())
+    } else {
+        Err("Click into the page's field for the code, then fill it again".to_string())
+    }
 }
 
 /// Fill the item into the scan's frame: checked again, the username and the password inserted, the use recorded for
@@ -682,7 +825,7 @@ pub(crate) fn fill(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> R
     Ok(json!({ "filled": true, "hasCode": item.has_code, "otpField": scan.found.otp }))
 }
 
-/// Fill the item's one-time code into the scan's code field (or the field in focus when it has none).
+/// Fill the item's one-time code into the code field of the scan's document ([`Field::Code`]).
 pub(crate) fn fill_code(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
     let scan = kept_scan(app, id)?;
     let host = host(app)?;
@@ -697,12 +840,7 @@ pub(crate) fn fill_code(app: &AppHandle, id: u64, vault_id: &str, item_id: &str)
     let text = code["code"].as_str().ok_or("The item has no code")?.to_string();
     let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
-    let field = if scan.found.otp { "otp" } else { "pass" };
-    if scan.found.otp {
-        insert(&devtools, &scan, field, &text)?;
-    } else {
-        devtools.call("Input.insertText", json!({ "text": text }))?;
-    }
+    insert_code(&devtools, &scan, &text)?;
     Ok(json!({ "filled": true, "remainingMs": code["remaining_ms"] }))
 }
 
@@ -748,7 +886,7 @@ pub(crate) fn fill_text_code(app: &AppHandle, id: u64, code: &str) -> Result<Val
     }
     let devtools = scan_devtools(app, &scan)?;
     checked_again(&devtools, &scan)?;
-    insert(&devtools, &scan, "otp", code)?;
+    insert_code(&devtools, &scan, code)?;
     Ok(json!({ "filled": true }))
 }
 
@@ -812,24 +950,6 @@ fn two_digits(month: &str) -> String {
     }
 }
 
-/// What the host runs in the scan's world to fill the field named by `token` when it is a `<select>`: the option whose
-/// value or text is `value` (case aside, and a month's number with or without its 0) chosen and its change sent;
-/// "input" for a text field, which then takes the value as typed; "gone" when it is no more.
-pub(crate) fn named_script(token: &str, value: &str) -> String {
-    format!(
-        "(() => {{ const el = window.__moquiFill && window.__moquiFill.named && window.__moquiFill.named[{token}]; \
-         if (!el || !el.isConnected) return 'gone'; \
-         if (el.tagName !== 'SELECT') {{ el.focus(); if (el.select) el.select(); return document.activeElement === el ? 'input' : 'gone'; }} \
-         const want = String({value}).toLowerCase(), bare = want.replace(/^0+/, ''); \
-         const option = Array.from(el.options).find((o) => [o.value, o.text].some((v) => {{ const t = String(v).trim().toLowerCase(); \
-           return t === want || (bare && t.replace(/^0+/, '') === bare); }})); \
-         if (!option) return 'none'; el.value = option.value; \
-         el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); return 'set'; }})()",
-        token = json!(token),
-        value = json!(value)
-    )
-}
-
 /// Fill an identity, a contact or a card into the form the scan read (§3.8): each field it names by a token the item's
 /// type fills. A card only into an https frame of an https page. Checked again first, as a sign-in is.
 pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &str) -> Result<Value, String> {
@@ -873,21 +993,15 @@ pub(crate) fn fill_profile(app: &AppHandle, id: u64, vault_id: &str, item_id: &s
     Ok(json!({ "filled": filled }))
 }
 
-/// Fill each field the scan found by its token with what `value_of` gives that token: a `<select>`'s option chosen, a
-/// text field typed into. Answers how many were filled.
+/// Fill each field the scan found by its token with what `value_of` gives that token. Answers how many were filled.
 fn fill_tokens(devtools: &Devtools, scan: &Scan, value_of: &dyn Fn(&str) -> Option<String>) -> Result<usize, String> {
     let mut filled = 0;
     for token in &scan.found.tokens {
         let Some(value) = value_of(token) else {
             continue;
         };
-        match devtools.evaluate(scan.context, &named_script(token, &value))? {
-            Value::String(answer) if answer == "input" => {
-                devtools.call("Input.insertText", json!({ "text": value }))?;
-                filled += 1;
-            }
-            Value::String(answer) if answer == "set" => filled += 1,
-            _ => {}
+        if put(devtools, scan, Field::Named(token), &value)? {
+            filled += 1;
         }
     }
     Ok(filled)
@@ -982,14 +1096,6 @@ const READ_SIGN_IN: &str =
     return { username: f.user && f.user.isConnected ? String(f.user.value || '') : '', \
              password: pass && pass.isConnected ? String(pass.value || '') : '' }; })()";
 
-/// Focuses the `at`-th new-password field the scan kept, emptied, for the generated password to be typed.
-fn fresh_script(at: usize) -> String {
-    format!(
-        "(() => {{ const el = window.__moquiFill && window.__moquiFill.fresh && window.__moquiFill.fresh[{at}]; \
-         if (!el || !el.isConnected) return false; el.focus(); if (el.select) el.select(); return document.activeElement === el; }})()"
-    )
-}
-
 /// Save the form's sign-in (§3.6, on the user's ask): a new item in `vault_id`, named by the site, or with `item_id`
 /// the matching item's password changed. The form is read again from the document the scan checked.
 pub(crate) fn save_sign_in(app: &AppHandle, id: u64, vault_id: &str, item_id: Option<&str>) -> Result<Value, String> {
@@ -1034,7 +1140,7 @@ pub(crate) fn save_sign_in(app: &AppHandle, id: u64, vault_id: &str, item_id: Op
     }
 }
 
-/// Generate a password into the form's new-password fields (and its confirmation), typed as input; the user then saves
+/// Generate a password into the form's new-password fields (and its confirmation); the user then saves
 /// it with the sign-in (§3.6). The password goes nowhere else.
 pub(crate) fn generate(app: &AppHandle, id: u64) -> Result<Value, String> {
     let scan = kept_scan(app, id)?;
@@ -1046,8 +1152,7 @@ pub(crate) fn generate(app: &AppHandle, id: u64) -> Result<Value, String> {
     let password = moqui_client::vault::host::generate_password(20);
     let mut typed = 0;
     for at in 0..scan.found.fresh.min(2) {
-        if devtools.evaluate(scan.context, &fresh_script(at))? == json!(true) {
-            devtools.call("Input.insertText", json!({ "text": password.as_str() }))?;
+        if put(&devtools, &scan, Field::Fresh(at), &password)? {
             typed += 1;
         }
     }

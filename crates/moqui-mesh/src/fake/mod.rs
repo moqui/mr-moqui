@@ -519,6 +519,16 @@ impl FakeRadio {
         }
     }
 
+    /// The name of a channel slot, empty when it is not set.
+    pub fn channel_name(&self, index: u8) -> String {
+        self.radio
+            .state()
+            .channels
+            .get(usize::from(index))
+            .map(|(name, _)| name.clone())
+            .unwrap_or_default()
+    }
+
     /// Sends this radio's advert to the mesh, as its button or its timer would.
     pub fn advertise(&self) {
         self.radio.act(Action::Advert);

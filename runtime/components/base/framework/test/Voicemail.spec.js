@@ -15,6 +15,7 @@ const CALLER = "+15557770123"
 const BOX = "moqui.call.VoicemailBox"
 const VOICEMAIL = "moqui.call.Voicemail"
 const TRANSCRIPT = "moqui.call.CallTranscript"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -27,11 +28,13 @@ function sys(run) {
 const username = (userId) => userId.toLowerCase().replace(/_/g, ".")
 function as(userId, name, parameters) {
     if (userId) ec.user.internalLoginUser(username(userId))
+    // The SIP engine has no mailbox login. Its notice belongs to the engine even after an owner changed settings.
+    else if (ec.user.userId) ec.user.logoutUser()
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.VoicemailServices." + name)
-            .parameters(parameters || {}).call()) || {}
+        const service = name.includes(".") ? name : "org.moqui.call.VoicemailServices." + name
+        out = userId ? callAccess.invoke(service, parameters) : sys(() => ec.service.sync().name(service).parameters(parameters || {}).call()) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -47,6 +50,7 @@ function makeUser(userId) {
             account.setFields({userId, username: username(userId), userFullName: "Voicemail " + userId.slice(-1), disabled: "N"}, true, null, null)
             account.create()
         }
+        callAccess.grant(userId)
     })
 }
 function setStatus(userId, inCall) {
@@ -233,6 +237,40 @@ feature("a declined call keeps its user's decline and still goes to voicemail", 
     }
 })
 
+feature("a box takes its most messages and then says it is full; the trash is not counted, and one caller leaves ten in an hour", {
+    when() {
+        const begin = () => {
+            const call = receive(NUMBER_A)
+            return engine("begin#Voicemail", {callSessionId: call.callSessionId, callLegId: call.callLegId, reason: "noAnswer"})
+        }
+        const ids = [1, 2, 3].map((n) => "VM_SPEC_FULL_" + n)
+        const put = (voicemailId, fields) => sys(() => {
+            const row = ec.entity.makeValue(VOICEMAIL)
+            row.setFields(Object.assign({voicemailId, voicemailBoxId: boxA, receivedDate: ec.user.nowTimestamp, durationMs: 2000,
+                folder: "inbox", statusId: "VmsStored"}, fields), true, null, null)
+            row.create()
+        })
+        const held = sys(() => ec.entity.find(VOICEMAIL).condition("voicemailBoxId", boxA).condition("folder", "!=", "trash").count())
+        const most = String(held + 2)
+        ids.forEach((id, index) => put(id, {folder: index == 2 ? "trash" : "inbox"}))
+        const full = withConf("voicemail@max-messages", most, () => begin())
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", ids[0]).updateAll({folder: "trash"}))
+        const roomAgain = withConf("voicemail@max-messages", most, () => begin())
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", "in", ids).deleteAll())
+        const many = Array.from({length: 10}, (_, n) => "VM_SPEC_MANY_" + n)
+        many.forEach((id) => put(id, {fromNumber: CALLER}))
+        const caller = begin()
+        sys(() => ec.entity.find(VOICEMAIL).condition("voicemailId", "in", many).deleteAll())
+        return {full, roomAgain, caller, after: begin()}
+    },
+    then({full, roomAgain, caller, after}) {
+        full.mode == "deposit" && full.full == true
+        roomAgain.full == false
+        caller.full == true
+        after.full == false
+    }
+})
+
 feature("a stored message is its owner's: the same voicemail is refused for another user", {
     when() {
         const stored = leave(boxA)
@@ -292,9 +330,23 @@ feature("the PIN: short and weak ones refused, a wrong one refused over the phon
         const noBox = engine("check#VoicemailPin", {boxNumber: "5550179999", pin: "471935", fromNumber: CALLER})
         const noPin = engine("check#VoicemailPin", {boxNumber: NUMBER_B.slice(2), pin: "471935", fromNumber: CALLER})
         const wrongByNumber = engine("check#VoicemailPin", {boxNumber: NUMBER_A.slice(2), pin: "471936", fromNumber: CALLER})
-        return {weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}
+        // the account's end: past its date the box opens no more, in a password's short lock it does
+        const accountOfA = fields => sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", A).one()
+            account.setFields(fields, true, null, null)
+            account.update()
+        })
+        const pinOfA = () => engine("check#VoicemailPin", {voicemailBoxId: boxA, pin: "471935", fromNumber: CALLER})
+        const now = Number(ec.user.nowTimestamp)
+        accountOfA({terminateDate: new Date(now - 86400000)})
+        const ended = pinOfA()
+        const endedCall = receive(NUMBER_A)
+        accountOfA({terminateDate: null, disabled: "Y", disabledDateTime: new Date(now)})
+        const locked = pinOfA()
+        accountOfA({disabled: "N", disabledDateTime: null})
+        return {ended, endedCall, locked, weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}
     },
-    then({weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}) {
+    then({ended, endedCall, locked, weak, short, fourWhenAllowed, settings, set, hash, wrong, right, byNumber, noBox, noPin, wrongByNumber}) {
         weak.reasonCode == "weakPin"
         // six digits at least by default (voicemail@pin-min-digits); a deployment may allow four
         short.reasonCode == "badPin"
@@ -311,6 +363,10 @@ feature("the PIN: short and weak ones refused, a wrong one refused over the phon
         right.accepted == true
         right.voicemailBoxId == boxA
         right.messageList.some(m => m.voicemailId == first)
+        ended.accepted == false
+        JSON.stringify(ended) == JSON.stringify(wrong)
+        endedCall.reasonCode == "notFound"
+        locked.accepted == true
         byNumber.accepted == true
         noBox.accepted == false
         noPin.accepted == false

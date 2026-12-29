@@ -42,8 +42,8 @@ fn framework_seed_and_fixture_load() {
 
     let report = load_data(&runtime, &framework, &cluster_dir, &LoadFlags::default());
     assert!(
-        report.test_fts_before_load,
-        "TestFts table was missing before the seed load"
+        report.tables_before_load,
+        "the tables were missing before the seed load"
     );
     assert!(report.enumeration > 0, "enumeration {}", report.enumeration);
     assert!(
@@ -101,7 +101,7 @@ fn framework_seed_and_fixture_load() {
         ..LoadFlags::default()
     };
     let fixture = load_data(&runtime, &framework, &cluster_dir, &flags);
-    assert!(fixture.test_fts_before_load);
+    assert!(fixture.tables_before_load);
     // The plain entity element is the counted record. The entity-auto create and the inline
     // service run, and `load_entity_data` does not add them to the record count.
     assert_eq!(fixture.records, 1, "fixture records {}", fixture.records);

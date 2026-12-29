@@ -1,0 +1,6 @@
+[
+    {"_entity": "mantle.public.PublicSite", "siteId": "ZIZI_SHOP", "statusId": "PsiPublished"},
+    {"_entity": "mantle.public.PublicSiteHost", "publicSiteHostId": "DEMO_SHOP", "hostname": "demo-shop.moqui.org", "siteId": "ZIZI_SHOP", "canonical": "N"},
+    {"_entity": "mantle.public.PublicSiteHost", "publicSiteHostId": "DEMO_COMMUNITY", "hostname": "demo-community.moqui.org", "siteId": "ZIZI_COMMUNITY", "canonical": "N"},
+    {"_entity": "mantle.public.PublicSiteApp", "siteId": "ZIZI_COMMUNITY", "appMountId": "account", "disabled": "Y"}
+]

@@ -105,6 +105,7 @@ fn a_row_with_no_way_to_its_radio_is_not_opened() {
         strangers: false,
         budget: crate::mesh::budget::Budget::of(None, None, None, (None, None)),
         airtime_used: None,
+        last_frame: None,
     };
     let opened = meshcore::MESHCORE.open(&row, ConnectOptions::default());
     assert!(matches!(opened, Err(error) if error.starts_with("noConnection")));

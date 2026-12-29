@@ -294,6 +294,22 @@ impl DecoderLayer {
     }
 }
 
+/// `F.silu_mul(gate, up)`: `silu(gate) * up`, in one call on a GPU in f32.
+pub fn silu_mul(gate: &Tensor, up: &Tensor) -> Result<Tensor> {
+    let operands = [("gate", gate), ("up", up)];
+    let compute = || -> tensor::Result<Tensor> {
+        if let (Some(g), Some(u)) = (gate.as_candle(), up.as_candle()) {
+            let f32s = g.dtype() == candle_core::DType::F32 && u.dtype() == candle_core::DType::F32;
+            if !g.device().is_cpu() && f32s && g.shape() == u.shape() {
+                let m = candle_nn::fused::silu_mul(g, u).map_err(tensor::Error::from)?;
+                return Tensor::from_candle(m);
+            }
+        }
+        gate.silu()?.broadcast_mul(up)
+    };
+    compute().op("silu_mul", &operands)
+}
+
 /// `silu(gate) * up` in one call on a Vulkan GPU (candle's fused `silu_mul`) for SiLU's MLP in f32; None otherwise.
 fn silu_mul_fused(act: Activation, gate: &Tensor, up: &Tensor) -> tensor::Result<Option<Tensor>> {
     if act != Activation::Silu {
@@ -323,6 +339,7 @@ fn attend(q: &Tensor, k: &Tensor, v: &Tensor, mask: Option<&Tensor>, past: usize
             attn_mask: mask,
             causal: Causal::Offset(offset as isize),
             scale: None,
+            half: false,
         }
     }
     if chunk == 0 || t <= chunk {

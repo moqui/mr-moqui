@@ -270,6 +270,41 @@ fn a_footer_or_chunk_past_the_limits_is_refused() {
     };
     let leaf = file.meta.leaf(&["id"]).unwrap();
     assert!(file.read_column(&bytes, 0, leaf, &tight).is_err());
+    // the pages of a chunk together, though each is within a page's limit
+    let pages = |max_decoded: usize| {
+        let limits = Limits {
+            max_decoded,
+            ..Limits::standard()
+        };
+        file.read_column(&bytes, 0, leaf, &limits).map(|_| ())
+    };
+    assert!(pages(4).unwrap_err().message().contains("in one chunk"));
+    assert!(pages(1 << 20).is_ok());
+}
+
+/// A footer's lists are counted as they are read: key-value pairs, row groups and the names of a chunk's path.
+#[test]
+fn a_footer_of_too_many_parts_is_refused() {
+    // a list of `count` items of `kind` as field `id` of the footer, each item the same bytes
+    let footer = |id: u8, kind: u8, count: usize, item: &[u8]| {
+        let mut bytes = vec![id << 4 | thrift::LIST, 0xf0 | kind];
+        let mut left = count;
+        while left >= 0x80 {
+            bytes.push((left & 0x7f) as u8 | 0x80);
+            left >>= 7;
+        }
+        bytes.push(left as u8);
+        for _ in 0..count {
+            bytes.extend_from_slice(item);
+        }
+        bytes.push(thrift::STOP);
+        meta::parse(&bytes, &|_| None).unwrap_err().message().to_string()
+    };
+    let empty = [thrift::STOP];
+    assert!(footer(5, thrift::STRUCT, 10_001, &empty).contains("key-value"));
+    assert!(footer(4, thrift::STRUCT, 50_001, &empty).contains("row groups"));
+    // within the counts only the schema is missing
+    assert!(footer(5, thrift::STRUCT, 10_000, &empty).contains("no schema"));
 }
 
 #[test]

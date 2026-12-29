@@ -17,7 +17,7 @@
 //! column or overlay. The session's side (keys, the `/assist/*` calls, follow on the screen) is
 //! `crate::session::assist`; docs/ui/TUI.md "Assist" says what the user sees.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::link::LinkError;
@@ -26,12 +26,21 @@ use crate::link::LinkError;
 pub(crate) mod draw;
 mod landing;
 pub mod plan;
+pub mod private;
 pub mod settings;
 pub mod state;
 pub mod tool;
 pub mod workers;
 
 pub use state::{Follow, Thread};
+
+/// Both conversation uploads and linked sources may have citations.
+pub(crate) fn document_reference(reference: &str) -> bool {
+    let Some(id) = reference.strip_prefix(['D', 'F']) else {
+        return false;
+    };
+    !id.is_empty() && id.len() <= 80 && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
 
 /// The pane's columns when it docks, and the room the canvas keeps beside it: it docks while the canvas stays md.
 pub const PANE_WIDTH: u16 = 48;
@@ -63,9 +72,14 @@ pub enum Act {
     Tasks,
     Agent,
     Follow,
+    /// Toggle a document in the next turn, from a search or the pending list.
+    Document(BTreeMap<String, String>),
     /// The modes to choose from, and one chosen.
     Modes,
     Mode(String),
+    /// Private ([`private`]): what it does and the choice, and one made.
+    Privacy,
+    Private(bool),
     /// Assist settings: what the user turns off for agents ([`settings`]).
     Settings,
     /// Open a conversation of the user's.
@@ -113,20 +127,30 @@ impl Judge {
     }
 }
 
+/// Said where nobody answers a new conversation ([`Assist::has_no_agent`]), as the drawer of the browser says it.
+pub const NO_AGENT: &str =
+    "There is no general agent for you here. An agent that a page has a link to is asked from that page.";
+
 /// What `GET bootstrap` said.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
     pub enabled: bool,
     pub reason: String,
+    /// The agent of a new conversation until another is picked; empty when every agent of `agents` is unlisted.
     pub agent_id: String,
     /// Each agent the user may use: its id and name.
     pub agents: Vec<(String, String)>,
+    /// Those reached by their name only (a link to a page): in no menu while another is the current one.
+    pub unlisted: BTreeSet<String>,
     /// The modes of the agents that have them, by agent id.
     pub modes: BTreeMap<String, Vec<String>>,
     /// Who judges in Auto-approve, for each agent that has it.
     pub judges: BTreeMap<String, Judge>,
+    /// What a private conversation with an agent would be.
+    pub privates: BTreeMap<String, private::Private>,
     pub screen_follow: bool,
     pub max_chars: usize,
+    pub max_attachments: Option<usize>,
 }
 
 impl Bootstrap {
@@ -148,6 +172,10 @@ impl Bootstrap {
             .map(|agent| (text(agent, "agentId"), text(agent, "name")))
             .filter(|(id, _)| !id.is_empty())
             .collect();
+        let unlisted: BTreeSet<String> = state::list(value, "agents")
+            .filter(|agent| agent.get("listed").and_then(serde_json::Value::as_bool) == Some(false))
+            .map(|agent| text(agent, "agentId"))
+            .collect();
         let modes = state::list(value, "agents")
             .map(|agent| {
                 let modes = state::list(agent, "modes").filter_map(serde_json::Value::as_str);
@@ -161,10 +189,22 @@ impl Bootstrap {
                 Some((text(agent, "agentId"), Judge::of(judge)))
             })
             .collect();
+        let privates = state::list(value, "agents")
+            .filter_map(|agent| {
+                let private = agent.get("private").filter(|private| private.is_object())?;
+                Some((text(agent, "agentId"), private::Private::of(private)))
+            })
+            .collect();
         let agent_id = Some(text(value, "defaultAgentId"))
             .filter(|id| !id.is_empty())
-            .or_else(|| agents.first().map(|(id, _)| id.clone()))
-            .unwrap_or_else(|| "assist".to_string());
+            .or_else(|| {
+                agents
+                    .iter()
+                    .map(|(id, _)| id)
+                    .find(|id| !unlisted.contains(*id))
+                    .cloned()
+            })
+            .unwrap_or_else(|| if agents.is_empty() { "assist" } else { "" }.to_string());
         let max_chars = value
             .get("limits")
             .and_then(|limits| limits.get("maxMessageChars"))
@@ -180,11 +220,16 @@ impl Bootstrap {
                 "Assist is not available: no agent serves this user.".to_string()
             },
             agent_id,
+            unlisted,
             agents,
             modes,
             judges,
+            privates,
             screen_follow: flag("screenFollow").unwrap_or(true),
             max_chars,
+            max_attachments: value["limits"]["maxAttachments"]
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok()),
         }
     }
 }
@@ -218,6 +263,8 @@ pub struct Assist {
     pub asked: BTreeMap<String, Asked>,
     /// What was pasted into the message being written.
     pub pasted: Vec<String>,
+    /// Only typed source keys for documents explicitly selected for the next turn.
+    pub documents: Vec<BTreeMap<String, String>>,
     /// What was pasted into the answer or the rejection being written.
     pub card_pasted: Vec<String>,
     /// The user was told what Auto-approve is, in this session.
@@ -241,6 +288,10 @@ pub struct Assist {
     pub handoff: Option<String>,
     /// A screen asked for by follow: its answer is not the user's navigation.
     pub follow_nav: bool,
+    /// The agent a link asked for (`assistAgent`), opened once its page has come; and one that waits for the bootstrap,
+    /// which says whether the user is offered it.
+    pub link_agent: Option<String>,
+    pub waiting_agent: Option<String>,
     /// Fields Assist filled and the value each was given: tagged "Assist" while they hold it.
     pub filled: BTreeMap<String, String>,
     /// The run whose events were asked for last.
@@ -295,6 +346,20 @@ impl Assist {
             .unwrap_or("Assist")
     }
 
+    /// What the server says of this conversation, or of one to come with the agent picked, with the choice made for it.
+    pub fn private(&self) -> private::Private {
+        if !self.thread.conversation_id.is_empty() {
+            return self.thread.private.clone().unwrap_or_default();
+        }
+        let to_come = self
+            .bootstrap
+            .as_ref()
+            .and_then(|boot| boot.privates.get(&self.agent_id));
+        let mut state = to_come.cloned().unwrap_or_default();
+        state.on = self.thread.private_new && state.offered;
+        state
+    }
+
     /// Who judges in Auto-approve here.
     pub fn judge(&self) -> Option<&Judge> {
         let agent = if self.thread.agent_id.is_empty() {
@@ -328,6 +393,16 @@ impl Assist {
         } else {
             &[]
         }
+    }
+
+    /// Nobody answers a new conversation: the agents the user is offered are opened by a link only, and none is.
+    pub fn has_no_agent(&self) -> bool {
+        self.agent_id.is_empty()
+            && self.thread.conversation_id.is_empty()
+            && self
+                .bootstrap
+                .as_ref()
+                .is_some_and(|boot| boot.enabled && boot.agent_id.is_empty())
     }
 
     /// The conversation is with Assist, whose Plan is in plainer words.

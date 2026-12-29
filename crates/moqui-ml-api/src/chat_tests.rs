@@ -32,6 +32,33 @@ fn search_tool() -> Json {
         "parameters": {"type": "object", "properties": {"status": {"type": "string"}}}}})
 }
 
+#[test]
+fn glimmer_keeps_reasoning_before_parallel_calls_and_associates_each_result_by_id() {
+    let request = json!({"model":"alias","messages":[
+        {"role":"user","content":"Check."},
+        {"role":"assistant","reasoning_content":"plan","content":"Checking","tool_calls":[
+            {"id":"a","type":"function","function":{"name":"find","arguments":"{\"code\":\"021\"}"}},
+            {"id":"b","type":"function","function":{"name":"total","arguments":"{}"}}
+        ]},
+        {"role":"tool","tool_call_id":"b","content":"2"},
+        {"role":"tool","tool_call_id":"a","content":"found"}
+    ]});
+    let ask = read_chat(request.as_object().unwrap()).unwrap();
+    let local = body(&ask, "muse-glimmer-1.5-30b-int4", "user", "key");
+    let messages = &local["messages"];
+    assert_eq!(messages[1]["reasoning_content"], "plan");
+    assert_eq!(messages[1]["content"], "Checking");
+    assert_eq!(messages[1]["tool_calls"][0]["function"]["arguments"]["code"], "021");
+    assert_eq!(messages[2]["name"], "total");
+    assert_eq!(messages[3]["name"], "find");
+    assert_eq!(local["options"]["neutral_assistant"], true);
+    assert_eq!(
+        body(&ask, "nemochonk-nano-95b-a7b-preview-mxfp4_moe", "user", "key")["messages"],
+        *messages
+    );
+    assert!(body(&ask, "other", "user", "key")["messages"][1]["reasoning_content"].is_null());
+}
+
 /// A Chat Completions request becomes the chat script's messages (text only; a developer's as a system message, an
 /// assistant's calls with object arguments, a tool result named by its call), tools, choice, schema and sampling, and
 /// what the engine does not take is refused with the parameter named.
@@ -450,4 +477,29 @@ fn images_are_read_from_data_urls_alone() {
     let ask =
         chat(json!([{"role": "user", "content": [{"type": "text", "text": "x", "image": {"tokens": 4}}]}])).unwrap();
     assert_eq!(ask.messages[0]["content"], "x");
+}
+
+/// Each tool result is named by its own call, however many calls a conversation has and in whatever order they answer.
+#[test]
+fn many_tool_results_are_named_by_their_calls() {
+    let count = 200;
+    let calls: Vec<Json> = (0..count)
+        .map(|at| {
+            let function = json!({"name": format!("tool_{at}"), "arguments": "{}"});
+            json!({"id": format!("c{at}"), "type": "function", "function": function})
+        })
+        .collect();
+    let mut messages = vec![
+        json!({"role": "user", "content": "go"}),
+        json!({"role": "assistant", "content": null, "tool_calls": calls}),
+    ];
+    messages.extend(
+        (0..count)
+            .rev()
+            .map(|at| json!({"role": "tool", "tool_call_id": format!("c{at}"), "content": "ok"})),
+    );
+    let ask = read_chat(json!({"model": "m", "messages": messages}).as_object().unwrap()).unwrap();
+    for (at, message) in ask.messages.iter().skip(2).enumerate() {
+        assert_eq!(message["name"], json!(format!("tool_{}", count - 1 - at)));
+    }
 }

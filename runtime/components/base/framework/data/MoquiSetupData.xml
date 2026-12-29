@@ -29,6 +29,21 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.email.EmailTemplate emailTemplateId="EMAIL_AUTHC_FACTOR_SENT" description="Email Authentication Code Sent" emailServerId="SYSTEM"
             emailTypeEnumId="EMT_EMAIL_AUTHC_FACTOR_SENT" bodyScreenLocation="classpath://screen/EmailAuthcFActorSent.xml" webappName="webroot"
             fromAddress="" ccAddresses="" bccAddresses="" subject="Email Authentication Code Sent" sendPartial="Y"/>
+    <!-- The recovery of a lost second factor (org.moqui.impl.FactorRecoveryServices, docs/security/Factor-Recovery.md). The
+        Cancel link of an administrator's recovery starts with FACTOR_RECOVERY_NOTICE's webHostName, else the link base URL of
+        its mail server, else the webroot webapp's own. -->
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_LINK" description="Second factor recovery: the link that asks for it" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="Replace your second factor" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_NOTICE" description="Second factor recovery: notice with the Cancel link" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="The second factor of your account is to be replaced" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_CODE" description="Second factor recovery: the code" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="Your code to replace your second factor" sendPartial="Y"/>
+    <moqui.basic.email.EmailTemplate emailTemplateId="FACTOR_RECOVERY_DONE" description="Second factor recovery: it was replaced" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/FactorRecoveryEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="The second factor of your account was replaced" sendPartial="Y"/>
 
     <!-- EmailTemplate for general notifications -->
     <moqui.basic.email.EmailTemplate emailTemplateId="NOTIFICATION" description="Default Notification" emailServerId="SYSTEM"
@@ -63,9 +78,42 @@ along with this software (see the LICENSE.md file). If not, see
             serviceName="org.moqui.impl.ServiceServices.clean#ServiceJobRun" cronExpression="0 0 2 * * ?" paused="N">
         <parameters parameterName="daysToKeep" parameterValue="30"/>
     </moqui.service.job.ServiceJob>
+    <!-- both keep everything until a holder of ADMIN_OPERATION_MANAGE sets the days (and the entities) kept -->
+    <moqui.service.job.ServiceJob jobName="purge_Visit_daily" description="Purge old visits nothing refers to"
+            serviceName="org.moqui.impl.ServerServices.purge#Visit" cronExpression="0 15 2 * * ?" paused="N">
+        <parameters parameterName="daysToKeep" parameterValue="0"/>
+    </moqui.service.job.ServiceJob>
+    <moqui.service.job.ServiceJob jobName="purge_EntityAuditLog_daily" description="Purge the old audit log of chosen entities"
+            serviceName="org.moqui.admin.AuditServices.purge#EntityAuditLog" cronExpression="0 45 2 * * ?" paused="N">
+        <parameters parameterName="daysToKeep" parameterValue="0"/>
+    </moqui.service.job.ServiceJob>
     <moqui.service.job.ServiceJob jobName="clean_GitUpdates_daily" description="Clean done GitUpdate rows past 90 days"
             serviceName="org.moqui.git.GitServices.clean#GitUpdates" cronExpression="0 0 2 * * ?" paused="N">
         <parameters parameterName="daysToKeep" parameterValue="90"/>
+    </moqui.service.job.ServiceJob>
+
+    <!-- Makes the vectors of semantic and hybrid search: documents indexed or changed since their vector was made, and
+         every document after the embedding model or how its text is made changed. Returns at once unless
+         search-facade/semantic is enabled with pgvector and an embedder, so it costs nothing where that is off. A run
+         embeds at most batch documents of each document type a round, maxRounds rounds. A success is not kept. -->
+    <moqui.service.job.ServiceJob jobName="embed_PendingDocuments_frequent"
+            description="Embed search documents that wait for a vector"
+            serviceName="org.moqui.search.SearchServices.embed#PendingDocuments"
+            cronExpression="30 0/2 * * * ?" paused="N" errorHistoryOnly="Y" transactionTimeout="1800">
+        <parameters parameterName="batch" parameterValue="100"/>
+        <parameters parameterName="maxRounds" parameterValue="10"/>
+    </moqui.service.job.ServiceJob>
+
+    <!-- Fills the entities' type="vector" fields that name embed-from (docs/data/Vector-Search.md): rows written since
+         their vector was made, and every row after the embedding model changed. Returns at once when no such field is
+         available (no pgvector, no profile or no embedder), so it costs nothing where the feature is not used. A run
+         embeds at most limit rows of each field a round, maxRounds rounds. A success is not kept. -->
+    <moqui.service.job.ServiceJob jobName="embed_PendingVectors_frequent"
+            description="Embed entity rows whose vector field waits"
+            serviceName="org.moqui.EntityServices.embed#PendingVectors"
+            cronExpression="45 0/2 * * * ?" paused="N" errorHistoryOnly="Y" transactionTimeout="1800">
+        <parameters parameterName="limit" parameterValue="200"/>
+        <parameters parameterName="maxRounds" parameterValue="10"/>
     </moqui.service.job.ServiceJob>
 
     <!-- Paused. Set paused to N to run. The counts are how many archives to keep. With this nightly cron, 7 dailies
@@ -124,6 +172,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="fetch_AllGitRepositories_frequent" description="Fetch remote Git repository mirrors"
             serviceName="org.moqui.git.GitServices.fetch#AllGitRepositories" cronExpression="0 0/5 * * * ?" paused="N"
             errorHistoryOnly="Y"/>
+    <!-- The repositories each git mirror set in use gained or lost with its component's git-mirrors.xml, daily -->
+    <moqui.service.job.ServiceJob jobName="sync_GitMirrorSets_daily" description="Bring git mirror sets up to date with their files"
+            serviceName="org.moqui.git.GitMirrorSetServices.sync#MirrorSets" cronExpression="0 40 2 * * ?" paused="N"/>
     <!-- Runs the gitECA post events of git updates left pending (a full git pool, a restart); each runs soon after its
         push, fetch or write as a rule, so this usually finds nothing -->
     <moqui.service.job.ServiceJob jobName="process_PendingGitUpdates_frequent" description="Run pending gitECA events"
@@ -239,6 +290,10 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.service.job.ServiceJob jobName="ExportEntityDataSnapshot" description="Export Entity Data Snapshot"
             serviceName="org.moqui.impl.EntityServices.export#EntityDataSnapshot" topic="ExportEntityDataSnapshot"
             transactionTimeout="3600"/>
+    <!-- Tools › Data › Export and a record's export: the file went to the browser, and is without some encrypted values -->
+    <moqui.security.user.NotificationTopic topic="EntityExportIncomplete" inboxEnumId="NinUpdates" description="Entity Data Export Not Complete"
+            typeString="danger" showAlert="Y" alertNoAutoHide="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
+            titleTemplate="${leftOut}"/>
     <moqui.security.user.NotificationTopic topic="ImportEntityDataSnapshot" inboxEnumId="NinUpdates" description="Import Entity Data Snapshot Completed"
             typeString="success" showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y" emailTemplateId="NOTIFICATION"
             titleTemplate="Imported ${results.recordsLoaded} records from Entity Data Snapshot ${parameters.zipFilename}"
@@ -272,7 +327,38 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.basic.email.EmailTemplate emailTemplateId="ACCOUNT_SIGN_IN" description="New-device sign-in notice" emailServerId="SYSTEM"
             emailTypeEnumId="EMT_NOTIFICATION" bodyScreenLocation="classpath://screen/AccountSignInEmail.xml" webappName="webroot"
             fromAddress="" fromName="" ccAddresses="" bccAddresses="" subject="${title}" sendPartial="Y"/>
+    <!-- The sign-in notice renders as the signed-in user. The template only formats the supplied
+        notification. This grant cannot send a notice, read another account or authorize a child. -->
+    <moqui.security.ArtifactGroup artifactGroupId="AccountSignInEmail" description="Format the new-device sign-in notice"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AccountSignInEmail" artifactTypeEnumId="AT_XML_SCREEN"
+            artifactName="classpath://screen/AccountSignInEmail.xml" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AccountSignInEmail" artifactGroupId="AccountSignInEmail"
+            userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
     <moqui.security.user.NotificationTopic topic="AccountSignIn" inboxEnumId="NinNotifications" description="Sign-in from a new device"
             titleTemplate="New sign-in to your account from ${clientSummary}" typeString="warning" showAlert="Y" persistOnSend="Y"
             receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_SIGN_IN"/>
+    <!-- What an account's owner is told about its sign-in (org.moqui.impl.AccountNoticeServices, docs/security/
+        Account-Notices.md). AccountSecurity: attempts that should worry them and changed details, in the application; their
+        mails are the notice's own (AccountNotice.js tell), to more than the account's address, so the topic names no
+        template and no preference turns them off. AccountReminder: credentials that end soon, mailed by the topic, which a
+        person may turn off. An app sets the linkTemplate of both to its page of the account's settings, which the mails
+        link to; a site's customers get their site's page (user-facade/account-notices@site-service). -->
+    <moqui.basic.email.EmailTemplate emailTemplateId="ACCOUNT_NOTICE" description="Notice about an account's sign-in" emailServerId="SYSTEM"
+            emailTypeEnumId="EMT_SYSTEM" bodyScreenLocation="classpath://screen/AccountNoticeEmail.xml" webappName="webroot"
+            fromAddress="" ccAddresses="" bccAddresses="" subject="${title}" sendPartial="Y"/>
+    <moqui.security.ArtifactGroup artifactGroupId="AccountNoticeEmail" description="Format a notice about an account's sign-in"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AccountNoticeEmail" artifactTypeEnumId="AT_XML_SCREEN"
+            artifactName="classpath://screen/AccountNoticeEmail.xml" nameIsPattern="N" inheritAuthz="N"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="AccountNoticeEmail" artifactGroupId="AccountNoticeEmail"
+            userGroupId="ALL_USERS" authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_VIEW"/>
+    <moqui.security.user.NotificationTopic topic="AccountSecurity" inboxEnumId="NinNotifications" description="Sign-in and its details"
+            titleTemplate="${noticeText}" typeString="warning" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"/>
+    <moqui.security.user.NotificationTopic topic="AccountReminder" inboxEnumId="NinNotifications" description="Password, key or code that ends soon"
+            titleTemplate="${noticeText}" typeString="info" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y" emailNotifications="Y" emailTemplateId="ACCOUNT_NOTICE"/>
+    <!-- to the apps the account is signed in to; the mails are the recovery's own (FactorRecovery.js notify) -->
+    <moqui.security.user.NotificationTopic topic="FactorRecovery" inboxEnumId="NinNotifications" description="Second factor recovery"
+            titleTemplate="${noticeText}" typeString="warning" showAlert="Y" persistOnSend="Y"
+            receiveNotifications="Y" isPrivate="Y"/>
 </entity-facade-xml>

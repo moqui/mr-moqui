@@ -3,7 +3,17 @@ spec({database: false})
 
 function browse() {
     const source = ec.resource.getLocationText("component://tools/screen/Maps/Browse.qvue").split("<script>")[1].split("</script>")[0]
-    const component = runInContext("const module = {}; const moqui = {t: (text) => text}; const window = {innerWidth: 390, innerHeight: 844}; const document = {querySelector: () => ({offsetHeight: 29})};\n" + source + "\nmodule.exports", {})
+    const helpers = ec.resource.getLocationText("component://webroot/screen/webroot/js/MoquiLib.js")
+    const component = runInContext(`
+        const module = {exports: {}}
+        const window = {innerWidth: 390, innerHeight: 844}
+        const globalThis = window;
+        ${helpers}
+        const moqui = module.exports
+        moqui.t = text => text;
+        ${source}
+        module.exports
+    `, {})
     return Object.assign(component.data(), component.methods, {computed: component.computed})
 }
 
@@ -44,7 +54,7 @@ feature("A live room choice never includes a previously selected person or guest
     }
 })
 
-feature("Map reserves the footer and controls before fitting notices and places on a phone", {
+feature("Map fills the phone down to the controls and keeps a usable canvas under notices", {
     expect() {
         const vm = browse()
         const map = {offsetHeight: 677, querySelector: () => ({offsetHeight: 586})}
@@ -54,11 +64,11 @@ feature("Map reserves the footer and controls before fitting notices and places 
         }
         vm.measure()
         vm.phone == true
-        vm.mapPx == 644
-        vm.canvasPx == 553
+        vm.mapPx == 681
+        vm.canvasPx == 590
         map.offsetHeight = 1200
         vm.measure()
-        vm.mapPx == 644
+        vm.mapPx == 681
         vm.canvasPx == 160
     }
 })

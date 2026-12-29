@@ -97,6 +97,8 @@ impl From<w::EngineConfig> for EngineConfig {
         EngineConfig {
             enabled: c.enabled,
             models_location: c.models_location,
+            // the configure's own
+            kernel_cache: None,
             model_roots: c.model_roots,
             download: c.download.into(),
             threads: c.threads,
@@ -115,6 +117,14 @@ impl From<w::EngineConfig> for EngineConfig {
             heap_floor_mb: c.heap_floor_mb,
             map_weights: c.map_weights,
         }
+    }
+}
+
+/// The engine's settings of a configure, with its kernel cache.
+pub fn engine_config(configure: &moqui_ml_proto::message::Configure) -> EngineConfig {
+    EngineConfig {
+        kernel_cache: configure.kernel_cache.clone(),
+        ..configure.engine.clone().into()
     }
 }
 
@@ -163,6 +173,7 @@ impl From<&OpenBounds<'_>> for w::OpenBounds {
         w::OpenBounds {
             wait: bounds.wait,
             affinity: bounds.affinity.map(str::to_string),
+            checked: bounds.checked.to_vec(),
         }
     }
 }
@@ -173,6 +184,7 @@ pub fn open_bounds<'a>(bounds: &'a w::OpenBounds, give_up: Option<&'a (dyn Fn() 
         wait: bounds.wait,
         give_up,
         affinity: bounds.affinity.as_deref(),
+        checked: &bounds.checked,
     }
 }
 
@@ -245,6 +257,16 @@ impl From<Request> for w::Request {
                 options,
                 images,
             },
+            Request::GenerateVideo { prompt, options } => w::Request::GenerateVideo { prompt, options },
+            Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            } => w::Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            },
         }
     }
 }
@@ -282,6 +304,16 @@ impl From<w::Request> for Request {
                 options,
                 images,
             },
+            w::Request::GenerateVideo { prompt, options } => Request::GenerateVideo { prompt, options },
+            w::Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            } => Request::GenerateImage {
+                prompt,
+                options,
+                images,
+            },
         }
     }
 }
@@ -291,6 +323,18 @@ impl From<Chunk> for w::Chunk {
         match chunk {
             Chunk::Frame { pcm, timings } => w::Chunk::Frame { pcm, timings },
             Chunk::Token { token } => w::Chunk::Token { token },
+            Chunk::Step { step } => w::Chunk::Step { step },
+            Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            } => w::Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            },
         }
     }
 }
@@ -300,6 +344,18 @@ impl From<w::Chunk> for Chunk {
         match chunk {
             w::Chunk::Frame { pcm, timings } => Chunk::Frame { pcm, timings },
             w::Chunk::Token { token } => Chunk::Token { token },
+            w::Chunk::Step { step } => Chunk::Step { step },
+            w::Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            } => Chunk::Pictures {
+                pixels,
+                frames,
+                width,
+                height,
+            },
         }
     }
 }
@@ -409,6 +465,20 @@ impl From<Response> for w::Response {
                 stopped,
                 result,
             },
+            Response::Video { stopped, result } => w::Response::Video { stopped, result },
+            Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            } => w::Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            },
         }
     }
 }
@@ -433,6 +503,20 @@ impl From<w::Response> for Response {
                 result,
             } => Response::Generated {
                 tokens,
+                stopped,
+                result,
+            },
+            w::Response::Video { stopped, result } => Response::Video { stopped, result },
+            w::Response::Image {
+                pixels,
+                width,
+                height,
+                stopped,
+                result,
+            } => Response::Image {
+                pixels,
+                width,
+                height,
                 stopped,
                 result,
             },

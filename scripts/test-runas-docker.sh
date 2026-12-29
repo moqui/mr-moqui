@@ -18,11 +18,9 @@ if [ "${1:-}" = "--inside" ]; then
     : "${HOST_UID:?}" "${MOQUI_BIN:?}" "${IT_BIN:?}"
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq >/dev/null
-    # sudo, and what the embedded Postgres links that a base image lacks (libxml2's package is named by its soname),
-    # and the time zones it reads. No compiler: where the system has only libxml2.so.16 the binary carries the
-    # libxml2.so.2 shim (moqui-drivers' xmlshim), so this also checks that a host without gcc starts the cluster.
-    xml=$(apt-cache search --names-only '^libxml2-[0-9]+$' | awk '{print $1}' | sort -V | tail -1)
-    apt-get install -y -qq --no-install-recommends sudo libgssapi-krb5-2 "${xml:-libxml2}" tzdata >/dev/null
+    # sudo, and the time zones the embedded Postgres reads: it brings its libraries, so this also checks that a bare
+    # system starts the cluster
+    apt-get install -y -qq --no-install-recommends sudo tzdata >/dev/null
     # the image's own user of that uid (ubuntu) gives way to the server's
     existing=$(getent passwd "$HOST_UID" | cut -d: -f1 || true)
     if [ -n "$existing" ]; then userdel -r "$existing" >/dev/null 2>&1 || userdel "$existing"; fi
@@ -55,9 +53,9 @@ if [ "${1:-}" = "--inside" ]; then
         echo "FAIL: --print-setup of a binary its user could replace does not install a copy" >&2
         exit 1
     fi
-    echo "srv ALL=(root) NOPASSWD: $unsafe term-exec *" >/etc/sudoers.d/moqui-term-unsafe
+    echo "srv ALL=(root) NOPASSWD: $unsafe term-exec --run-as *" >/etc/sudoers.d/moqui-term-unsafe
     chmod 0440 /etc/sudoers.d/moqui-term-unsafe
-    refused=$(sudo -u srv script -qec "sudo -n -- $unsafe term-exec --run-as $ACCOUNT --spec e30" /dev/null 2>&1 || true)
+    refused=$(sudo -u srv script -qec "sudo -n -- $unsafe term-exec --run-as $ACCOUNT --spec-file /nonexistent" /dev/null 2>&1 || true)
     rm /etc/sudoers.d/moqui-term-unsafe
     if ! grep -q "is not root's" <<<"$refused"; then
         echo "FAIL: term-exec ran from a binary its user could replace: $refused" >&2

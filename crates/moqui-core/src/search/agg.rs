@@ -220,6 +220,15 @@ impl Agg {
         }
     }
 
+    pub fn sub_aggs_mut(&mut self) -> Option<&mut IndexMap<String, Agg>> {
+        match self {
+            Self::Filter { aggs, .. } | Self::Histogram { aggs, .. } | Self::NamedFilters { aggs, .. } => Some(aggs),
+            Self::DateHistogram(histogram) => Some(&mut histogram.aggs),
+            Self::Terms(terms) => Some(&mut terms.aggs),
+            _ => None,
+        }
+    }
+
     /// Read named aggregations in the map form.
     ///
     /// # Errors
@@ -1011,7 +1020,7 @@ pub fn histogram_zone(name: Option<&str>) -> Result<TimeZone, Error> {
                 .ok_or_else(|| Error::new(format!("time zone offset {name} is not +HH:MM or -HH:MM")))
         }
         Some(name) => {
-            TimeZone::get(name).map_err(|err| Error::new(format!("time zone {name} is not known")).with_source(err))
+            crate::l10n::zone_by_name(name).ok_or_else(|| Error::new(format!("time zone {name} is not known")))
         }
     }
 }

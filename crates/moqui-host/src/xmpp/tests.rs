@@ -69,6 +69,27 @@ fn the_client_ports_are_checked_only_while_xmpp_is_on_for_a_domain() {
     .is_empty());
 }
 
+/// ASVS 13.4.6: a node answers no software version, which any user of a federated server may ask for (the refusal is
+/// moqui-xmpp's: `with_no_version_to_give_the_version_query_is_refused`).
+#[test]
+fn a_node_has_no_software_version_to_answer() {
+    let setting = |name: &str| {
+        let text = match name.rsplit('@').next() {
+            Some("domain") => "chat.example",
+            Some("port") => "5222",
+            Some("enabled") => "true",
+            _ => "",
+        };
+        text.to_string()
+    };
+    let (bind, live) = super::settings(&setting, "", "").unwrap();
+    let config = super::config_of(&bind, &live);
+    assert_eq!(
+        (config.domain.as_str(), config.software_version.as_str()),
+        ("chat.example", "")
+    );
+}
+
 /// The failed sign-ins are the factory's, not one node's: a source a node blocked is blocked by the next node too, so
 /// a new start for another domain, port or host (or a bind kept after a new one failed) unblocks no brute-force source
 /// (plans/archive/Runtime-Config.md RC8).

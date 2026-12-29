@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use moqui_lib::object::Value;
 
-use super::{header_value, request, webroot, Env};
+use super::{header_value, request, stamp, webroot, Env};
 use crate::context::ExecutionContextFactory;
 use crate::entity::EntityFacade;
 use crate::screen::serve_at;
@@ -30,17 +30,25 @@ use crate::web::WebResponse;
 
 /// A factory with the framework services, two service workers for the async mail, an SMTP server
 /// row, and the seed email templates.
-struct Flow {
+pub(super) struct Flow {
     _env: Env,
-    factory: Arc<ExecutionContextFactory>,
+    pub(super) factory: Arc<ExecutionContextFactory>,
     facade: EntityFacade,
 }
 
 impl Flow {
-    fn open() -> Self {
+    pub(super) fn open() -> Self {
+        Self::open_with("")
+    }
+
+    /// One whose conf is `conf`.
+    pub(super) fn open_with(conf: &str) -> Self {
         let env = Env::new();
-        let context =
-            ExecutionContextFactory::test_context_in("", ServicePools::bounded(2, 16), crate::context::framework_dir());
+        let context = ExecutionContextFactory::test_context_in(
+            conf,
+            ServicePools::bounded(2, 16),
+            crate::context::framework_dir(),
+        );
         let facade = crate::testing::open();
         context.factory().set_entity(facade.clone());
         let _entered = context.enter();
@@ -87,7 +95,7 @@ impl Flow {
         value.create(&self.facade).unwrap();
     }
 
-    fn user(&self, username: &str, email: &str) {
+    pub(super) fn user(&self, username: &str, email: &str) {
         let stored = crate::user::hash_password("Secret1!").unwrap();
         let mut account = self.facade.make_value("moqui.security.UserAccount").unwrap();
         account.set("userId", Value::string(username));
@@ -114,7 +122,7 @@ impl Flow {
         out
     }
 
-    fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
+    pub(super) fn post(&self, path: &str, body: &str, session: &mut Session) -> WebResponse {
         let mut post = request("POST", path);
         post.set_header("content-type", "application/x-www-form-urlencoded");
         post.body = body.as_bytes().to_vec();
@@ -125,6 +133,22 @@ impl Flow {
         let response = serve_at(&self.factory, post, &webroot().to_string_lossy());
         session.follow(&response);
         response
+    }
+
+    /// The user the server holds for `session`: empty when nobody is signed in.
+    pub(super) fn signed_in(&self, session: &Session) -> String {
+        crate::user::session::flush_dirty(&self.factory).unwrap();
+        let cookie = session.cookie.as_deref().expect("a session cookie");
+        let session_id = crate::user::verify_session_cookie(cookie)
+            .unwrap()
+            .expect("a session id");
+        self.row_text("moqui.server.HttpSession", "sessionId", &session_id, "userId")
+    }
+
+    /// Whether `username` signs in with `password`, in a session of its own.
+    fn takes_password(&self, username: &str, password: &str) -> bool {
+        let body = format!("username={username}&password={password}");
+        self.post("/rest/login", &body, &mut Session::default()).status == 200
     }
 
     fn row_text(&self, entity: &str, key: &str, id: &str, field: &str) -> String {
@@ -143,14 +167,14 @@ impl Flow {
 }
 
 /// The session cookie and CSRF token a browser would carry from one response to the next.
-#[derive(Default)]
-struct Session {
-    cookie: Option<String>,
-    token: Option<String>,
+#[derive(Clone, Default)]
+pub(super) struct Session {
+    pub(super) cookie: Option<String>,
+    pub(super) token: Option<String>,
 }
 
 impl Session {
-    fn follow(&mut self, response: &WebResponse) {
+    pub(super) fn follow(&mut self, response: &WebResponse) {
         if let Some(set_cookie) = header_value(response, "Set-Cookie") {
             if let Some(value) = set_cookie
                 .split(';')
@@ -243,6 +267,41 @@ fn rest_login_with_totp_needs_the_code_and_verify_otp_finishes_it() {
     // Without a pre-authenticated user there is nothing to verify.
     let response = flow.post("/rest/verifyOtp", "code=123456", &mut Session::default());
     assert_eq!(response.status, 401, "{}", response.body_text());
+}
+
+/// A right code of an account that owes a new password by then does not sign in, and the answer says why, as the password's
+/// own refusal does.
+#[test]
+fn a_sign_in_refused_after_its_code_is_a_401_with_the_reason() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = flow.as_user(Some("ada"), || {
+        let parameters = BTreeMap::from([("userId".to_string(), Value::string("ada"))]);
+        let setup = crate::service::sync("org.moqui.impl.UserServices.setup#UserAuthcFactorTotp", &parameters).unwrap();
+        moqui_lib::object::to_plain_string(setup.get("qrSecret").expect("qrSecret"))
+    });
+    let mut session = Session::default();
+    let response = flow.post("/rest/login", "username=ada&password=Secret1!", &mut session);
+    assert_eq!(
+        json(&response)["secondFactorRequired"],
+        true,
+        "{}",
+        response.body_text()
+    );
+    flow.as_user(None, || {
+        let _authz = crate::context::ExecutionContext::with_current(|ec| ec.disable_authz()).unwrap();
+        let mut account = flow.facade.make_value("moqui.security.UserAccount").unwrap();
+        account.set("userId", Value::string("ada"));
+        account.set("requirePasswordChange", Value::string("Y"));
+        account.update(&flow.facade).unwrap();
+    });
+
+    let code = current_totp(&secret);
+    let response = flow.post("/rest/verifyOtp", &format!("code={code}"), &mut session);
+    assert_eq!(response.status, 401, "{}", response.body_text());
+    let errors = json(&response)["errors"].to_string();
+    assert!(errors.contains("requires a password change"), "{errors}");
+    assert_eq!(flow.signed_in(&session), "");
 }
 
 /// Forget the step of the last authenticator code `user_id`'s factor took, as if the next code were 30 seconds on: a code
@@ -395,7 +454,7 @@ fn a_code_changes_only_the_password_of_the_pre_authenticated_user() {
     let change = |pre_authc: &str| {
         flow.as_user(None, || {
             let _web = crate::web::install(BTreeMap::new());
-            crate::user::session::set_session_attribute(crate::user::PRE_AUTHC_USERNAME, Some(pre_authc));
+            crate::user::keep_password_proof(pre_authc, crate::user::Proof::Password).unwrap();
             let parameters = BTreeMap::from([
                 ("username".to_string(), Value::string("vic")),
                 // Required by the service, and not vic's password: the code is meant to stand in for it.
@@ -434,6 +493,306 @@ fn a_code_changes_only_the_password_of_the_pre_authenticated_user() {
         Some(&Value::Bool(true)),
         "{out:?} {messages:?}"
     );
+}
+
+/// The form of the Login screen's change tab. A test's passwords need no encoding.
+fn change_form(username: &str, old: &str, new: &str, verify: &str) -> String {
+    format!("username={username}&oldPassword={old}&newPassword={new}&newPasswordVerify={verify}")
+}
+
+/// `Login/changePassword` signs in the user whose password the service changed.
+#[test]
+fn a_password_change_on_the_login_screen_signs_that_user_in() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let mut session = Session::default();
+    let form = change_form("ada", "Secret1!", "Changed2!x", "Changed2!x");
+    let response = flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(response.status, 302, "{}", response.body_text());
+    assert_eq!(flow.signed_in(&session), "ada");
+    assert!(flow.takes_password("ada", "Changed2!x"));
+    assert!(!flow.takes_password("ada", "Secret1!"));
+}
+
+/// A change the service refuses signs nobody in, goes back to the change tab and leaves the password as it was.
+#[test]
+fn a_refused_password_change_on_the_login_screen_signs_nobody_in() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    for form in [
+        change_form("ada", "Wrong9!x", "Changed2!x", "Changed2!x"),
+        change_form("ada", "Secret1!", "Changed2!x", "Other3!xy"),
+        "username=ada&newPassword=Changed2!x&newPasswordVerify=Changed2!x".to_string(),
+    ] {
+        let mut session = Session::default();
+        let response = flow.post("/Login/changePassword", &form, &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{form}");
+        let location = header_value(&response, "Location").unwrap_or_default();
+        assert!(location.contains("/Login?"), "{form}: {location}");
+        assert!(flow.takes_password("ada", "Secret1!"), "{form}");
+    }
+}
+
+#[test]
+fn a_password_change_with_a_second_factor_signs_in_only_with_the_code() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = totp_factor(&flow, "ada");
+    let mut session = Session::default();
+    let form = change_form("ada", "Secret1!", "Changed2!x", "Changed2!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(flow.signed_in(&session), "");
+    assert!(flow.takes_password("ada", "Secret1!"));
+
+    let form = format!("{form}&code={}", current_totp(&secret));
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert_eq!(flow.signed_in(&session), "ada");
+    assert!(flow.takes_password("ada", "Changed2!x"));
+}
+
+/// A password administrator's change of another account's password is no sign-in as that account, which is what Login As
+/// is for (its permission, its audit row).
+#[test]
+fn a_password_administrator_stays_signed_in_as_themselves() {
+    let flow = Flow::open();
+    flow.user("boss", "boss@example.com");
+    flow.user("ada", "ada@example.com");
+    let mut member = flow.facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userId", Value::string("boss"));
+    member.set("userGroupId", Value::string("ADMIN"));
+    member.set("fromDate", stamp());
+    member.create(&flow.facade).unwrap();
+    let mut grant = flow.facade.make_value("moqui.security.UserGroupPermission").unwrap();
+    grant.set("userGroupId", Value::string("ADMIN"));
+    grant.set("userPermissionId", Value::string("ADMIN_PASSWORD"));
+    grant.set("fromDate", stamp());
+    grant.create(&flow.facade).unwrap();
+
+    let mut session = Session::default();
+    let response = flow.post("/rest/login", "username=boss&password=Secret1!", &mut session);
+    assert_eq!(response.status, 200, "{}", response.body_text());
+    assert_eq!(flow.signed_in(&session), "boss");
+    let form = change_form("ada", "not-needed", "Changed2!x", "Changed2!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert!(flow.takes_password("ada", "Changed2!x"));
+    assert_eq!(flow.signed_in(&session), "boss");
+
+    // their own is changed as anyone's, with the old password, and they stay signed in
+    let form = change_form("boss", "Secret1!", "Changed3!x", "Changed3!x");
+    flow.post("/Login/changePassword", &form, &mut session);
+    assert!(flow.takes_password("boss", "Changed3!x"));
+    assert_eq!(flow.signed_in(&session), "boss");
+}
+
+/// The two screens that take a second factor's code sign in the user whose password the session checked, with the right
+/// code only.
+#[test]
+fn a_second_factor_code_on_the_screens_signs_in_the_pre_authenticated_user() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let secret = totp_factor(&flow, "ada");
+    for path in ["/Login/login", "/SecondFactor/verifyUserAuthcFactor"] {
+        forget_totp_step(&flow, "ada");
+        let mut session = Session::default();
+        flow.post("/Login/login", "username=ada&password=Secret1!", &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{path}");
+        flow.post(path, "code=000000", &mut session);
+        assert_eq!(flow.signed_in(&session), "", "{path}");
+        let code = current_totp(&secret);
+        let response = flow.post(path, &format!("code={code}"), &mut session);
+        assert_eq!(response.status, 302, "{path}: {}", response.body_text());
+        assert_eq!(flow.signed_in(&session), "ada", "{path}");
+    }
+}
+
+/// An email factor of `user_id`, verified: its id.
+fn email_factor(flow: &Flow, user_id: &str) -> String {
+    let factor_id = format!("{user_id}-mail");
+    let mut factor = flow.facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    factor.set("factorId", Value::string(&factor_id));
+    factor.set("userId", Value::string(user_id));
+    factor.set("factorTypeEnumId", Value::string("UafEmail"));
+    factor.set("factorOption", Value::string(format!("{user_id}-codes@example.com")));
+    factor.set("needsValidation", Value::string("N"));
+    factor.set("fromDate", crate::user::stamp_value(1));
+    factor.create(&flow.facade).unwrap();
+    factor_id
+}
+
+/// Make the code just sent to `user_id` be `code`. Its row is the server's, with the attempt the server bound it to;
+/// the code itself is only in the mail.
+fn read_mail(flow: &Flow, user_id: &str, code: &str) {
+    let context = flow.factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let changed = flow
+        .facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .eq("userId", Value::string(user_id))
+        .eq("factorTypeEnumId", Value::string("UafSingleUse"))
+        .condition(moqui_db::sql::Condition::is_not_null("fromFactorId"))
+        .update_all([(
+            "factorOption".to_string(),
+            Value::string(crate::user::single_use_hash(code).unwrap()),
+        )])
+        .unwrap();
+    assert_eq!(changed, 1, "one code was sent to {user_id}");
+}
+
+/// The Desktop, Mobile and remote terminal clients (`moqui-lib` `remote_login`) sign in by the password, `sendOtp`, then
+/// the password and the code in one `/rest/login` of the same session. The code is good there, also after a wrong one,
+/// and in no other session, for no other account and beside no wrong password.
+#[test]
+fn a_sent_code_beside_the_password_signs_in_only_in_the_session_that_asked_for_it() {
+    let flow = Flow::open();
+    for name in ["ada", "bob"] {
+        flow.user(name, &format!("{name}@example.com"));
+        email_factor(&flow, name);
+    }
+    let form = |name: &str, password: &str, code: &str| {
+        format!("username={name}&password={password}&code={code}&createLoginKey=true&deviceName=Laptop")
+    };
+    let asked = |name: &str, code: &str| {
+        let mut session = Session::default();
+        let response = flow.post("/rest/login", &form(name, "Secret1!", ""), &mut session);
+        assert_eq!(
+            json(&response)["secondFactorRequired"],
+            true,
+            "{}",
+            response.body_text()
+        );
+        let response = flow.post("/rest/sendOtp", &format!("factorId={name}-mail"), &mut session);
+        assert!(
+            json(&response)["singleUseFactorId"].is_string(),
+            "{}",
+            response.body_text()
+        );
+        read_mail(&flow, name, code);
+        session
+    };
+    let signs_in = |session: &mut Session, form: &str| {
+        let response = flow.post("/rest/login", form, session);
+        response.status == 200 && json(&response)["loginKey"].is_string()
+    };
+    let mut own = asked("ada", "246810");
+    let mut bobs = asked("bob", "135791");
+
+    assert!(
+        !signs_in(&mut Session::default(), &form("ada", "Secret1!", "246810")),
+        "another session of the same account"
+    );
+    let mut waiting = Session::default();
+    flow.post("/rest/login", &form("ada", "Secret1!", ""), &mut waiting);
+    assert!(
+        !signs_in(&mut waiting, &form("ada", "Secret1!", "246810")),
+        "another session that waits for a code itself"
+    );
+    assert!(
+        !signs_in(&mut bobs, &form("bob", "Secret1!", "246810")),
+        "another account's"
+    );
+    assert!(
+        !signs_in(&mut bobs, &form("bob", "Wrong9!x", "135791")),
+        "a wrong password"
+    );
+
+    assert!(!signs_in(&mut own, &form("ada", "Secret1!", "000000")), "a wrong code");
+    assert!(signs_in(&mut own, &form("ada", "Secret1!", "246810")));
+    assert_eq!(flow.signed_in(&own), "ada");
+    assert_eq!(
+        flow.row_text("moqui.security.UserAccount", "userId", "ada", "successiveFailedLogins"),
+        "0",
+        "the right code is no failed login"
+    );
+}
+
+/// The terminal's sign-in dialog over SSH gives each step a context of its own, so it carries the attempt itself.
+#[test]
+fn a_code_the_terminal_dialog_sent_signs_in_with_its_attempt_alone() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let factor_id = email_factor(&flow, "ada");
+    let attempt = flow
+        .as_user(None, || crate::user::send_login_code("ada", "Secret1!", &factor_id))
+        .unwrap();
+    read_mail(&flow, "ada", "246810");
+    let login = |password: &str, attempt: Option<&str>| {
+        flow.as_user(None, || {
+            crate::user::login_with_code("ada", password, "246810", attempt)
+        })
+    };
+    assert!(matches!(
+        login("Secret1!", None),
+        Ok(crate::user::CodeLogin::CodeNeeded { .. })
+    ));
+    login("Wrong9!x", Some(&attempt)).unwrap_err();
+    assert_eq!(
+        login("Secret1!", Some(&attempt)).unwrap(),
+        crate::user::CodeLogin::LoggedIn
+    );
+}
+
+/// A PASS sign-in is two calls in one session of the authority, the password then the code
+/// (`org.moqui.public.AccountServices`), whichever frontend and transport they come by.
+#[test]
+fn a_sent_code_completes_the_pass_session_that_asked_for_it() {
+    let flow = Flow::open();
+    flow.user("ada", "ada@example.com");
+    let factor_id = email_factor(&flow, "ada");
+    let call = |name: &str, input: &[(&str, &str)]| {
+        let input = input
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+            .collect();
+        let out = crate::service::sync(
+            &format!("org.moqui.public.AccountServices.{name}"),
+            &BTreeMap::from([("input".to_string(), Value::Map(input))]),
+        );
+        crate::context::ExecutionContext::with_current(|ec| ec.message().clear());
+        match out.map(|mut out| out.remove("result")) {
+            Ok(Some(Value::Map(result))) => format!("{result:?}"),
+            other => format!("{other:?}"),
+        }
+    };
+    let password = [("username", "ada"), ("password", "Secret1!")];
+    let send = || {
+        let parameters = BTreeMap::from([("factorId".to_string(), Value::string(&factor_id))]);
+        crate::service::sync("org.moqui.impl.UserServices.send#ExternalAuthcCode", &parameters).unwrap();
+        let errors = crate::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        read_mail(&flow, "ada", "246810");
+    };
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        let started = call("start#Session", &password);
+        assert!(started.contains("secondFactorRequired"), "{started}");
+        send();
+    });
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        call("start#Session", &password);
+        let other = call("complete#Session", &[("code", "246810")]);
+        assert!(
+            !other.contains("\"authenticated\": Bool(true)"),
+            "another session: {other}"
+        );
+    });
+    // half a minute later: a factor gets one code in it
+    flow.facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .condition(moqui_db::sql::Condition::is_not_null("fromFactorId"))
+        .delete_all()
+        .unwrap();
+    flow.as_user(None, || {
+        let _web = crate::web::install(BTreeMap::new());
+        call("start#Session", &password);
+        send();
+        call("complete#Session", &[("code", "000000")]);
+        let done = call("complete#Session", &[("code", "246810")]);
+        assert!(done.contains("\"authenticated\": Bool(true)"), "{done}");
+    });
 }
 
 #[test]

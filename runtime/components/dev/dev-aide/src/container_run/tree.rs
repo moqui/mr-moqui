@@ -20,6 +20,7 @@
 //! a fixed rule ([`generated`]). A live tree is never mounted: what git ignores is in it. Nothing made inside is taken at its
 //! word: the server compares the folder with what it put there itself ([`TreeCopy::changes`]) and follows no link.
 
+// hemp: dev-aide:process/AgentContainer
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +30,7 @@ use sha2::{Digest, Sha256};
 
 use super::base::{Base, InTree, Kind};
 use super::folder::{self, Left, Met, Size};
+use super::seen;
 use super::slots::{Stamp, Stamps};
 use crate::git::{Git, Mode};
 use crate::roots::git_top;
@@ -80,6 +82,9 @@ const MOST_CHANGES_BYTES: usize = 64 * 1024 * 1024;
 /// How long the server looks through what a run left.
 const CHANGES: Duration = Duration::from_secs(30);
 
+/// What hears each file that is put in a copy: its path in its tree, what it is, and what is in it.
+type Told<'t> = &'t mut dyn FnMut(&str, Kind, &[u8]);
+
 /// A folder of copied files, deleted when it is dropped: a run's, from before its start to after its end.
 #[derive(Debug)]
 pub struct TreeCopy {
@@ -95,6 +100,8 @@ pub struct TreeCopy {
     held: AtomicBool,
     /// Nothing is written: only what would be there is known ([`Self::unwritten`]).
     unwritten: bool,
+    /// The hash of a file that is as it was when it was last read is not made again ([`Self::recalling`]).
+    recalls: bool,
 }
 
 impl Drop for TreeCopy {
@@ -190,7 +197,15 @@ impl TreeCopy {
             left: BTreeMap::new(),
             held: AtomicBool::new(false),
             unwritten: true,
+            recalls: false,
         }
+    }
+
+    /// The same, for a page that shows whether a tree is another now ([`super::seen`]).
+    #[must_use]
+    pub(crate) fn recalling(mut self) -> Self {
+        self.recalls = self.unwritten;
+        self
     }
 
     /// A container writes it, or may: it is not deleted with this, and the sweep deletes it once the container is gone.
@@ -220,7 +235,6 @@ impl TreeCopy {
     }
 
     /// The files and links put in it, by path.
-    #[cfg(all(test, unix))]
     pub fn entries(&self) -> &BTreeMap<String, Entry> {
         &self.entries
     }
@@ -250,7 +264,7 @@ impl TreeCopy {
         listed: impl IntoIterator<Item = &'a str>,
         into: &str,
     ) -> Result<(), String> {
-        self.add_told(tree, listed, into, &mut |_, _, _| {})
+        self.add_told(tree, listed, into, None)
     }
 
     /// [`Self::add`], with `told` hearing each file it has put there: its path in `tree` and what is in it.
@@ -259,7 +273,7 @@ impl TreeCopy {
         tree: &Path,
         listed: impl IntoIterator<Item = &'a str>,
         into: &str,
-        told: &mut dyn FnMut(&str, Kind, &[u8]),
+        mut told: Option<Told<'_>>,
     ) -> Result<(), String> {
         let tree = std::fs::canonicalize(tree).map_err(|err| format!("{}: {err}", tree.display()))?;
         // the directories of the tree seen to be its own, not links out of it
@@ -284,19 +298,37 @@ impl TreeCopy {
             }
             if meta.file_type().is_symlink() {
                 let link = std::fs::read_link(&source).map_err(|err| format!("{relative}: {err}"))?;
-                told(relative, Kind::Link, link.as_os_str().as_encoded_bytes());
+                if let Some(told) = &mut told {
+                    told(relative, Kind::Link, link.as_os_str().as_encoded_bytes());
+                }
                 self.link(&target, link)?;
             } else if meta.is_file() {
                 self.count(meta.len())?;
-                let bytes = std::fs::read(&source).map_err(|err| format!("{relative}: {err}"))?;
                 let mode = mode_of(&meta);
+                let recalls = self.recalls && told.is_none();
+                if let Some(sha256) = recalls.then(|| seen::recall(&source, &meta)).flatten() {
+                    let entry = Entry::File {
+                        size: meta.len(),
+                        modified: meta.modified().ok(),
+                        mode,
+                        sha256,
+                    };
+                    self.entries.insert(target, entry);
+                    continue;
+                }
+                let bytes = std::fs::read(&source).map_err(|err| format!("{relative}: {err}"))?;
                 let kind = if mode & 0o100 == 0 {
                     Kind::File
                 } else {
                     Kind::Executable
                 };
-                told(relative, kind, &bytes);
+                if let Some(told) = &mut told {
+                    told(relative, kind, &bytes);
+                }
                 self.write(&target, &bytes, mode, meta.modified().ok())?;
+                if let (true, Some(Entry::File { sha256, .. })) = (recalls, self.entries.get(&target)) {
+                    seen::remember(&source, &meta, *sha256);
+                }
             }
         }
         Ok(())
@@ -456,6 +488,16 @@ impl TreeCopy {
     #[must_use]
     pub fn hash(&self) -> String {
         hash_of(self.entries.iter())
+    }
+
+    /// What tells the tree that a run of the specs of the component at `own` in it (`runtime/components/dev/example`) is given
+    /// from another: [`Self::hash`] without the spec files (`*.spec.js`) in the `test` folders of the other components, which such
+    /// a run never runs, and without the `hemp/review` files of any, which hold only the marks and notes of a review. The other
+    /// components' libraries, fixtures and data stay in it, as a spec may load them, and so do the other `hemp/` files. So a run
+    /// counts for a landing whose only other change is a spec of another component, or a mark made since.
+    #[must_use]
+    pub fn spec_hash(&self, own: &str) -> String {
+        self.hash_where(|path| !others_spec(path, own) && !review_file(path))
     }
 
     /// [`Self::hash`] of the files `listed` alone, which came from one tree to `place`.
@@ -864,42 +906,9 @@ pub(super) fn swapped(dir: &Path, swaps: &[Swap]) -> PathBuf {
         .unwrap_or_else(|| dir.to_path_buf())
 }
 
-/// Whether a file's name is one that usually holds a secret, with what people add to one (`id_ed25519_work`,
-/// `credentials-prod.json`, `.env-prod`): an untracked one stays out of a run even when no ignore rule names it. A name that
-/// source has too (`CredentialServices.xml`, `secrets.rs`) is not.
-pub(crate) fn secret_name(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    let stem = name.trim_start_matches('.').split('.').next().unwrap_or_default();
-    let extension = name.rsplit_once('.').filter(|(before, _)| !before.is_empty());
-    let extension = extension.map(|(_, extension)| extension);
-    let data = extension.is_none_or(|extension| {
-        matches!(
-            extension,
-            "json" | "yml" | "yaml" | "toml" | "ini" | "properties" | "env" | "txt" | "bak" | "old"
-        )
-    });
-    // an ordinary word may begin so (`.environment`, `id_rsan`), so what follows is no letter or digit
-    let begins = |name: &str, with: &str| {
-        name.strip_prefix(with)
-            .is_some_and(|rest| !rest.starts_with(|next: char| next.is_ascii_alphanumeric()))
-    };
-    let word = |word: &str| matches!(word, "credential" | "credentials" | "secret" | "secrets");
-    let key = ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
-        .iter()
-        .any(|key| begins(stem, key));
-    begins(&name, crate::confine::ENV_PREFIX)
-        || (data && (key || stem.split(['-', '_', ' ']).any(word)))
-        || matches!(
-            name.as_str(),
-            ".envrc" | ".netrc" | "_netrc" | ".pgpass" | ".npmrc" | ".git-credentials"
-        )
-        || extension.is_some_and(|extension| {
-            matches!(
-                extension,
-                "pem" | "key" | "p12" | "pfx" | "jks" | "keystore" | "ppk" | "kdbx" | "env"
-            )
-        })
-}
+/// Whether a file's name is one that usually holds a secret ([`moqui_lib::proposal::secret_name`]): an untracked one stays out of
+/// a run even when no ignore rule names it.
+pub(crate) use moqui_lib::proposal::secret_name;
 
 /// What git lists in a folder, relative to it.
 #[derive(Debug, Default)]
@@ -998,6 +1007,26 @@ pub struct Made {
     pub worktrees: Vec<InTree>,
 }
 
+/// The path in its component of the file at `path` in a tree, when that is one of the runtime's sets.
+fn in_component(path: &str) -> Option<&str> {
+    let mut parts = path.strip_prefix("runtime/components/")?.splitn(3, '/');
+    parts.nth(2)
+}
+
+/// Whether `path` is a spec file (`*.spec.js`, of the server or the client, acceptance too) in the `test` folder of a component
+/// of the runtime's sets other than the one at `own`.
+pub(crate) fn others_spec(path: &str, own: &str) -> bool {
+    let in_test = in_component(path).is_some_and(|path| path.starts_with("test/"));
+    let own = own.trim_end_matches('/');
+    !own.is_empty() && in_test && path.ends_with(".spec.js") && !path.starts_with(&format!("{own}/"))
+}
+
+/// Whether `path` is a component's record of a review (`hemp/review/<Story>.xml`): no spec reads one, and the pages that show
+/// the results of the specs write there.
+fn review_file(path: &str) -> bool {
+    in_component(path).is_some_and(|path| path.starts_with("hemp/review/"))
+}
+
 /// Put the files `listed` of `dir`, which is in one of the worktrees of `swaps`, in `copy` at `place`, held against the
 /// commit where the worktree left its main tree.
 fn add_worktree(
@@ -1017,11 +1046,11 @@ fn add_worktree(
         &dir,
         listed.iter().map(String::as_str),
         place,
-        &mut |path, kind, bytes| {
+        Some(&mut |path, kind, bytes| {
             if let Ok(base) = &mut base {
                 base.met(path, kind, bytes);
             }
-        },
+        }),
     )?;
     Ok(InTree {
         hash: copy.part_hash(listed, place),

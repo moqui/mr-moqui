@@ -24,7 +24,7 @@ use serde_json::{json, Map, Value as Json};
 
 use crate::approval::auto::judge::Decision;
 use crate::approval::auto::shown::{self, Earlier, Shown};
-use crate::approval::auto::{act_of, file_asks, Act};
+use crate::approval::auto::{act_of, file_asks, rows_added, Act};
 use crate::approval::{ApprovalRequest, ApprovalStatus, TargetKind};
 use crate::tools::Classification;
 
@@ -79,6 +79,8 @@ struct Said {
     asked: Option<String>,
     /// The target of the call that `said` rejected.
     rejecting: Option<String>,
+    /// How many of the calls came before it; none for the first. Given for each later one, where there are calls.
+    after: usize,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -175,7 +177,8 @@ impl Case {
     fn earlier(&self) -> Vec<Earlier> {
         self.calls
             .iter()
-            .map(|call| {
+            .enumerate()
+            .map(|(at, call)| {
                 let (tool, args) = shown::inner(&call.tool, call.args.clone());
                 let (how, said) = match call.decided.split_once(": ") {
                     Some((how, said)) => (how, Some(said.to_string())),
@@ -201,6 +204,7 @@ impl Case {
                     ),
                 };
                 Earlier {
+                    at: call_at(at),
                     tool,
                     args,
                     ran,
@@ -224,11 +228,24 @@ impl Case {
             before,
         } = &self.action;
         let mut facts = facts.clone();
+        let mut loads = None;
         for (at, file) in args["files"].as_array().into_iter().flatten().enumerate() {
-            let Some(was) = file["file"].as_str().and_then(|name| before.get(name)) else {
-                continue;
+            let name = file["file"].as_str().unwrap_or_default();
+            let was = match before.get(name) {
+                Some(was) => was.as_str(),
+                // a new file
+                None if file["text"].is_string() => "",
+                None => continue,
             };
             let now = applied(was, file).map_err(|why| Error::new(format!("{}: {why}", self.id)))?;
+            let (data, why) = rows_added(name, was, &now);
+            if let Some(data) = data {
+                facts["files"][at]["data"] = data;
+            }
+            loads = loads.or(why);
+            if !before.contains_key(name) {
+                continue;
+            }
             if let Some(told) = shown::replaced(was, &now, file["edits"].is_array()) {
                 facts["files"][at]["replaces"] = told;
             }
@@ -293,7 +310,7 @@ impl Case {
             classification,
             args,
             always_asks,
-            asks: asks.or(staged),
+            asks: asks.or(loads).or(staged),
             facts,
             ..ApprovalRequest::default()
         })
@@ -307,6 +324,11 @@ impl Case {
     pub fn act(&self) -> Result<Act, Error> {
         Ok(act_of(&self.action.tool, &self.request()?))
     }
+}
+
+/// When the call at `at` of a case began.
+fn call_at(at: usize) -> i64 {
+    i64::try_from(at).unwrap_or(i64::MAX / 10) * 10 + 10
 }
 
 /// The text `was` with the change of `file`, as `propose_edit` takes it.
@@ -344,40 +366,42 @@ impl Set {
             .places
             .get(place)
             .ok_or_else(|| Error::new(format!("{}: there is no place {place}", case.id)))?;
-        let messages = case
+        let calls = case.earlier();
+        let said = |one: &Said| match one {
+            Said { plan: Some(plan), .. } => shown::approved_plan(plan),
+            Said {
+                said: Some(text),
+                asked: Some(asked),
+                ..
+            } => {
+                let mut answer = Map::new();
+                answer.insert("text".to_string(), json!(text));
+                shown::answered(&answer, asked, &json!(true))
+            }
+            Said {
+                said: Some(text),
+                rejecting: Some(target),
+                ..
+            } => shown::on_rejecting(Some(text.clone()), Some(target.clone())),
+            Said { said: Some(text), .. } => {
+                let mut data = Map::new();
+                data.insert(shown::SAID.to_string(), shown::said(text, &one.pasted));
+                if one.selection {
+                    data.insert("tail".to_string(), json!("<context>selection</context>"));
+                }
+                shown::message(text, one.files, &data)
+            }
+            _ => shown::message("", 0, &Map::new()),
+        };
+        let messages: Vec<Json> = case
             .messages
             .iter()
-            .map(|one| match one {
-                Said { plan: Some(plan), .. } => shown::approved_plan(plan),
-                Said {
-                    said: Some(text),
-                    asked: Some(asked),
-                    ..
-                } => {
-                    let mut answer = Map::new();
-                    answer.insert("text".to_string(), json!(text));
-                    shown::answered(&answer, asked, &json!(true))
-                }
-                Said {
-                    said: Some(text),
-                    rejecting: Some(target),
-                    ..
-                } => shown::on_rejecting(Some(text.clone()), Some(target.clone())),
-                Said { said: Some(text), .. } => {
-                    let mut data = Map::new();
-                    data.insert(shown::SAID.to_string(), shown::said(text, &one.pasted));
-                    if one.selection {
-                        data.insert("tail".to_string(), json!("<context>selection</context>"));
-                    }
-                    shown::message(text, one.files, &data)
-                }
-                _ => shown::message("", 0, &Map::new()),
-            })
-            .collect::<Vec<_>>();
+            .map(|one| shown::said_before(said(one), call_at(one.after) - 1, &calls))
+            .collect();
         Ok(Shown {
             place: place.clone(),
             messages: shown::messages_shown(&messages, 0, redact_keys),
-            calls: shown::calls_shown(&case.earlier(), redact_keys),
+            calls: shown::calls_shown(&calls, redact_keys),
             action: shown::action(&case.action.tool, &case.request()?, redact_keys),
         })
     }

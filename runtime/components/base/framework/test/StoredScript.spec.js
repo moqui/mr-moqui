@@ -30,19 +30,25 @@ const writeAs = (username, entityName, fields) => {
 const cleanup = () => {
     ec.artifactExecution.disableAuthz()
     ec.entity.find("moqui.basic.email.EmailTemplate").condition("emailTemplateId", "like", "SPEC_SS_%").deleteAll()
-    ec.entity.find("moqui.security.EntityFilter").condition("entityFilterId", "like", "SPEC_SS_%").deleteAll()
-    ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "SPEC_SS_SET").deleteAll()
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        ec.entity.find("moqui.security.EntityFilter").condition("entityFilterId", "like", "SPEC_SS_%").deleteAll()
+        ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "SPEC_SS_SET").deleteAll()
+    })
     ec.entity.find("moqui.screen.SubscreensItem").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
     ec.entity.find("moqui.screen.ScreenDocument").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
+    ec.entity.find("moqui.screen.SubscreensDefault").condition("screenLocation", "component://spec/StoredScript.xml").deleteAll()
+    ec.entity.find("moqui.security.user.NotificationTopic").condition("topic", "like", "SpecStored%").deleteAll()
     ec.entity.find("moqui.resource.wiki.WikiSpace").condition("wikiSpaceId", "like", "SPEC_SS_%").deleteAll()
     ec.entity.find("moqui.basic.LocalizedMessage").condition("original", "like", "Spec stored %").deleteAll()
     ec.entity.find("moqui.basic.email.EmailTextBlock").condition("emailTextBlockId", "like", "SPEC_SS_%").deleteAll()
-    for (const userId of [adminId, dbaId]) {
-        ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
-        ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
-    }
-    ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
-    ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        for (const userId of [adminId, dbaId]) {
+            ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+            ec.entity.find("moqui.security.UserAccount").condition("userId", userId).deleteAll()
+        }
+        ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+        ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "SPEC_SS_DBA_GROUP").deleteAll()
+    })
     ec.artifactExecution.enableAuthz()
 }
 
@@ -52,14 +58,18 @@ spec({
         ec.artifactExecution.disableAuthz()
         // an ADMIN who is not in ADMIN_ADV, so without DATABASE_ADMIN
         make("moqui.security.UserAccount", { userId: adminId, username: "spec.ss.admin", userFullName: "Spec Stored Script" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
-        // an ADMIN with DATABASE_ADMIN through a group of its own
-        make("moqui.security.UserAccount", { userId: dbaId, username: "spec.ss.dba", userFullName: "Spec Stored Script DBA" })
-        make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_SS_DBA_GROUP", description: "Spec stored script DBA" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_SS_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_SS_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
-        make("moqui.security.EntityFilterSet", { entityFilterSetId: "SPEC_SS_SET", description: "Spec stored script" })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp })
+            // an ADMIN with DATABASE_ADMIN through a group of its own
+            make("moqui.security.UserAccount", { userId: dbaId, username: "spec.ss.dba", userFullName: "Spec Stored Script DBA" })
+            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_SS_DBA_GROUP", description: "Spec stored script DBA" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_SS_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_SS_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp })
+        })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.EntityFilterSet", { entityFilterSetId: "SPEC_SS_SET", description: "Spec stored script" })
+        })
         ec.artifactExecution.enableAuthz()
     },
     cleanupSpec() { cleanup() },
@@ -105,6 +115,26 @@ feature("stored script text needs DATABASE_ADMIN; plain text and kept placeholde
     },
 })
 
+feature("a topic's templates and a default subscreen's condition are DATABASE_ADMIN's; their other values are not", {
+    expect() {
+        const topic = "moqui.security.user.NotificationTopic"
+        const run = () => ({
+            plainTopic: writeAs("spec.ss.admin", topic, { topic: "SpecStoredPlain", titleTemplate: "Spec is done", linkTemplate: "/spec" }),
+            dbaTopic: writeAs("spec.ss.dba", topic, { topic: "SpecStoredTemplate", titleTemplate: "Spec ${count} done",
+                approveServiceName: "org.moqui.impl.BasicServices.noop" }),
+            plainLink: writeAs("spec.ss.admin", topic + "Link", { topic: "SpecStoredPlain", topicLinkId: "PLAIN", linkTemplate: "/spec/2" }),
+            dbaLink: writeAs("spec.ss.dba", topic + "Link", { topic: "SpecStoredPlain", topicLinkId: "DBA", linkTemplate: "/spec/${id}" }),
+            plainDefault: writeAs("spec.ss.admin", "moqui.screen.SubscreensDefault",
+                { screenLocation: "component://spec/StoredScript.xml", defaultSeqId: "1", subscreenName: "one" }),
+            dbaDefault: writeAs("spec.ss.dba", "moqui.screen.SubscreensDefault", { screenLocation: "component://spec/StoredScript.xml",
+                defaultSeqId: "2", subscreenName: "two", conditionExpression: "ec.user.userId != null" }),
+        })
+        const out = run()
+        Object.values(out).every(error => error === "")
+        one(topic, {topic: "SpecStoredTemplate"}).titleTemplate === "Spec ${count} done"
+    },
+})
+
 // SEC-SCR-92: a field that names a location selects text run where its record is used (a screen definition, a document
 // rendered by its extension's renderer, a decorator screen): a location other than a component's needs DATABASE_ADMIN
 feature("a location of run text other than a component's needs DATABASE_ADMIN", {
@@ -130,3 +160,30 @@ feature("a location of run text other than a component's needs DATABASE_ADMIN", 
     },
 })
 
+
+// A stored mail message's file is one the mail store or an app keeps, at dbresource:// (Security.eecas.xml
+// EmailMessageAttachmentPlace): a row that names a file of the server's disk would be sent, exported and downloaded
+// with its message. What a template or a call may attach is moqui-mail's a_mail_attaches_no_file_of_the_server_but_a_components.
+feature("a mail message's file is stored at dbresource://, never a place on the server's disk", {
+    expect() {
+        const run = () => {
+            const write = (id, attachmentLocation) => {
+                ec.artifactExecution.disableAuthz()
+                try { make("moqui.basic.email.EmailMessageAttachment", { emailMessageAttachmentId: id, fileName: "a.txt", attachmentLocation }) }
+                catch (e) { return String(e) }
+                finally { ec.artifactExecution.enableAuthz() }
+                return ""
+            }
+            const kept = write("SPEC_SS_A0", "dbresource://email/SPEC_SS/1/a.txt")
+            const refused = ["file:/etc/hosts", "/etc/hosts", "runtime://conf/MoquiDevConf.xml", "component://framework/MoquiConf.xml",
+                "dbresource://email/../moqui/x"].map((location, at) => write("SPEC_SS_A" + (at + 1), location))
+            const left = Array.from(ec.entity.find("moqui.basic.email.EmailMessageAttachment")
+                .condition("emailMessageAttachmentId", "like", "SPEC_SS_A%").disableAuthz().list()).map((row) => row.emailMessageAttachmentId)
+            ec.entity.find("moqui.basic.email.EmailMessageAttachment").condition("emailMessageAttachmentId", "like", "SPEC_SS_A%").disableAuthz().deleteAll()
+            return { kept, refused, left }
+        }
+        const out = run()
+        out.kept === "" && out.left.join() === "SPEC_SS_A0"
+        out.refused.every((text) => text.includes("stored at dbresource://"))
+    },
+})

@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User keeps a conversation to its members"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity encrypted of Communicate. Calls encrypted end to end are in story/MeetInCalls.
+        docs/tools/Comms.md, docs/interfaces/Chat-Keys.md.</description>
+    <activity id="ago0z" actors="framework:User">
+        <condition>If only the members may read it</condition>
+        <action>creates an encrypted room or direct conversation</action>
+    </activity>
+    <activity id="arh28" actors="framework:User">
+        <action>writes and reads in it from their own devices</action>
+    </activity>
+    <activity id="ae749" actors="framework:User">
+        <action>confirms that a device is their own or the other person's</action>
+    </activity>
+    <activity id="amuqb" actors="framework:User">
+        <action>lets only confirmed devices read what they write</action>
+    </activity>
+    <activity id="as59t" actors="framework:User">
+        <action>keeps the keys of their messages under a recovery key</action>
+    </activity>
+    <activity id="a68ja" actors="framework:User">
+        <condition>If they use a new device</condition>
+        <action>reads the earlier messages on it</action>
+    </activity>
+    <activity id="a0apm" actors="framework:User">
+        <condition>If a device is lost or sold</condition>
+        <action>removes it, so that it reads nothing new</action>
+    </activity>
+    <activity id="aip1t" actors="framework:User">
+        <condition>If it is not to be kept</condition>
+        <action>has the messages disappear after a time, or a picture seen only once</action>
+    </activity>
+    <activity id="ar2kq" actors="framework:User">
+        <action>keeps the conversation out of pictures taken of the screen</action>
+    </activity>
+</process-story>

@@ -19,8 +19,8 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::NodeLit;
 use crate::context::{Error, ExecutionContext};
-use crate::screen::form;
 use crate::screen::render::RenderState;
+use crate::screen::{custom_fields, form};
 use crate::script::ContextFrame;
 use crate::{l10n, script, web};
 
@@ -55,6 +55,9 @@ pub fn get_field_value(field: &NodeLit, default_value: &str) -> Result<Value, Er
                 form.attr("map")
             };
             let map = script::eval_value(map_name).unwrap_or(Value::Null);
+            if let Some(found) = custom_fields::value_of(field, &map) {
+                return Ok(found);
+            }
             if let Some(found) = script::value_field(&map, field_name) {
                 value = found;
             }
@@ -152,17 +155,22 @@ fn value_string(value: &Value, format: Option<&str>) -> Result<String, Error> {
     }
 }
 
-/// `sri.getFieldValuePlainString(field, default)`.
+/// `sri.getFieldValuePlainString(field, default, sent)`; with `sent` a number is as a hidden input sends it
+/// ([`l10n::sent_text`]).
 ///
 /// # Errors
 ///
 /// Returns an error when the value cannot be made.
-pub fn get_field_value_plain_string(field: &NodeLit, default_value: &str) -> Result<String, Error> {
+pub fn get_field_value_plain_string(field: &NodeLit, default_value: &str, sent: bool) -> Result<String, Error> {
     let value = get_field_value(field, "")?;
     if is_empty(&value) && !default_value.is_empty() {
         return script::expand(default_value);
     }
-    Ok(to_plain_string(&value))
+    Ok(if sent {
+        l10n::sent_text(&value)
+    } else {
+        to_plain_string(&value)
+    })
 }
 
 /// `sri.getFieldValueClass(field)`.
@@ -175,7 +183,7 @@ pub fn get_field_value_class(field: &NodeLit) -> Result<String, Error> {
 }
 
 /// `sri.getFieldValueTexts(widget, withString)`: what a display widget writes of its field's value, from one lookup of it
-/// where three calls each looked it up: `[getFieldValueString(widget), getFieldValuePlainString(field, ""),
+/// where three calls each looked it up: `[getFieldValueString(widget), getFieldValuePlainString(field, "", true),
 /// getFieldValueClass(field)]`, the first empty unless `with_string`.
 ///
 /// # Errors
@@ -191,7 +199,7 @@ pub fn get_field_value_texts(state: &RenderState, widget: &NodeLit, with_string:
     } else {
         get_field_value_string(state, widget)?
     };
-    Ok([string, to_plain_string(&value), value_class(&value).to_string()])
+    Ok([string, l10n::sent_text(&value), value_class(&value).to_string()])
 }
 
 /// The Java class name `getFieldValueClass` gives a value.
@@ -359,14 +367,15 @@ pub fn node_parameters_checked(parent: &NodeLit) -> Result<(moqui_lib::object::V
     Ok((parameters, has_all || optional))
 }
 
-/// `sri.getContextValue(from, value)`.
+/// `sri.getContextValue(from, value)`: a parameter's value, expanded and not localized (Java localizes it): it is data, and
+/// `value="open"` is `open` in every language.
 ///
 /// # Errors
 ///
 /// Returns an error when the expression fails.
 pub fn context_value(from: &str, value: &str) -> Result<Value, Error> {
     if !value.is_empty() {
-        return Ok(Value::String(script::expand_localized(value)?));
+        return Ok(Value::String(script::expand(value)?));
     }
     if !from.is_empty() {
         return script::eval_value(from);

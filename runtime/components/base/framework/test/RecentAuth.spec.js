@@ -7,7 +7,7 @@
 // Run: ./moq test framework --spec RecentAuth
 const A = "RECENTAUTH_SPEC_A"
 const B = "RECENTAUTH_SPEC_B"
-const PASSWORD = "Recent-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 const SERVICES = "org.moqui.sso.RecentAuthServices."
 
 function sys(run) {
@@ -88,6 +88,8 @@ feature("an internal login is not a recent sign-in; the user's password is, a wr
 
 feature("with a second factor the password, then the code: a wrong code counted, a code sent only after the password and not twice in half a minute", {
     when() {
+        const confirmed = as(A, "reauthenticate#User", {password: PASSWORD})
+        if (confirmed.errors) throw new Error(confirmed.errors)
         const codes = sys(() => ec.service.sync().name("org.moqui.impl.UserServices.create#SingleUseAuthcCodes")
             .parameters({userId: A, numberOfCodes: 2}).call()).singleUseCodes
         ec.user.logoutUser()
@@ -129,9 +131,14 @@ feature("factor presentation omits authenticator secrets and recovery hashes; ex
     when() {
         const users = "org.moqui.impl.UserServices."
         try {
-            const totp = as(B, users + "create#UserAuthcFactorTotp", {userId: B})
+            const confirmed = as(B, "reauthenticate#User", {password: PASSWORD})
+            if (confirmed.errors) throw new Error(confirmed.errors)
+            const totp = as(null, users + "create#UserAuthcFactorTotp", {userId: B})
             const email = as(null, users + "create#UserAuthcFactorEmail", {userId: B, factorOption: "recent.auth@example.invalid"})
             const sms = as(null, users + "create#UserAuthcFactorSms", {userId: B, factorOption: "+15555550123"})
+            // a phone counts and is offered once it was verified (SignInCodes.spec.js 6.6.1)
+            sys(() => ec.service.sync().name("update#moqui.security.UserAuthcFactor")
+                .parameters({factorId: sms.factorId, needsValidation: "N"}).call())
             const child = as(null, users + "create#SingleUseAuthcFactor", {userId: B, fromFactorId: email.factorId})
             const hash = sys(() => ec.entity.find("moqui.security.UserAuthcFactor").condition("factorId", child.factorId).one()).factorOption
             const expired = as(null, users + "create#UserAuthcFactorTotp", {userId: B, thruDate: Date.now() - 1000})
@@ -153,7 +160,7 @@ feature("factor presentation omits authenticator secrets and recovery hashes; ex
                 redacted: app.factorOption == null && recovery.factorOption == null &&
                     !JSON.stringify(info).includes(totp.factorOption) && !JSON.stringify(info).includes(hash),
                 metadata: app.userId === B && app.factorTypeEnumId === "UafTotp" && app.fromDate != null &&
-                    app.thruDate != null && app.needsValidation === "Y" && recovery.fromFactorId === email.factorId,
+                    app.thruDate == null && app.needsValidation === "Y" && recovery.fromFactorId === email.factorId,
                 onlyActive: rows.length === 4 && !rows.some(row => row.factorId === expired.factorId),
                 parentSummary: JSON.stringify(info.factorTypeEnumIds) === JSON.stringify(["UafEmail", "UafSms", "UafTotp"]),
                 destinations: info.sendableFactors.length === 2 && info.sendableFactors.some(row => row.factorId === email.factorId && row.factorOption === "recent.auth@example.invalid") &&

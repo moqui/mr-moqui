@@ -28,7 +28,7 @@ use moqui_core::screen::statics::{is_lookup, option_key, sub_nodes, HEADER_SUFFI
 use moqui_core::screen::{ScreenDef, SectionKind};
 
 /// One form of a screen: the assembled form element, or the form's own element when assembly failed.
-pub(super) struct FormSource {
+pub(crate) struct FormSource {
     pub name: String,
     pub list: bool,
     pub dynamic: bool,
@@ -36,7 +36,7 @@ pub(super) struct FormSource {
 }
 
 /// One screen as the generator reads it.
-pub(super) struct ScreenSource<'a> {
+pub(crate) struct ScreenSource<'a> {
     pub location: String,
     pub def: &'a ScreenDef,
     pub forms: Vec<FormSource>,

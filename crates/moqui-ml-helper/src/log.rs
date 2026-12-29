@@ -16,8 +16,10 @@
 //! with an error when the helper ends) and passes them on to its own log. `RUST_LOG` (which the server passes on) sets
 //! the level, `info` by default; a line is `LEVEL target: message key=value ...`, one line, at most 400 bytes.
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::Write as _;
+use std::sync::Mutex;
 
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
@@ -25,6 +27,15 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 /// The longest line written (the supervisor keeps 400 bytes of each).
 const LINE_MAX: usize = 400;
+
+static RECENT: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+
+pub(crate) fn tail() -> Vec<String> {
+    RECENT
+        .lock()
+        .map(|lines| lines.iter().cloned().collect())
+        .unwrap_or_default()
+}
 
 /// Sends the process's `tracing` to standard error at `RUST_LOG`'s level (its first word: `error`, `warn`, `info`,
 /// `debug` or `trace`), once.
@@ -76,6 +87,16 @@ impl Subscriber for Stderr {
             line.truncate(at);
         }
         let _ = writeln!(std::io::stderr().lock(), "{line}");
+        // Model scripts and dependencies may include caller data. Expose only the
+        // helper's operational events through the authenticated management endpoint.
+        if metadata.target().starts_with("moqui_ml_helper::") {
+            if let Ok(mut lines) = RECENT.lock() {
+                if lines.len() == 100 {
+                    lines.pop_front();
+                }
+                lines.push_back(line);
+            }
+        }
     }
 
     fn enter(&self, _span: &Id) {}

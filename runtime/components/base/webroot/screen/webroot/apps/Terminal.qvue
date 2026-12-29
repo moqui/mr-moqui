@@ -19,7 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     running, and the layout comes back from this browser's storage. With nothing open the page opens one session: the
     command line for a user who has it, else the apps. -->
 <template><div class="m-terminal">
-<div class="m-terminal-body column no-wrap" :style="{ height: height + 'px', padding: '4px 8px' }">
+<div class="m-terminal-body column no-wrap m-page-fill" :style="{ height: height + 'px', padding: '4px 8px' }">
     <div v-if="!ready" class="m-terminal-closed q-pa-sm text-negative">{{labels.notLoaded}}</div>
     <template v-else>
     <div v-if="!solo" class="m-terminal-strip row items-center no-wrap">
@@ -162,12 +162,11 @@ module.exports = {
     },
     mounted() {
         // The page may still be moving into place (its transition, the breadcrumbs, the header wrapping), so the height is
-        // measured again on each frame for a short while, and whenever the window, the header, the footer or the page changes.
+        // measured again on each frame for a short while, and whenever the window, the header or the page changes.
         this.onWindowResize = () => this.fitHeight();
         window.addEventListener("resize", this.onWindowResize);
         if (window.visualViewport) window.visualViewport.addEventListener("resize", this.onWindowResize);
-        this.layoutObserver = new ResizeObserver(() => this.fitHeight());
-        ["top", "footer", "m-canvas"].forEach((id) => { const el = document.getElementById(id); if (el) this.layoutObserver.observe(el); });
+        this.layoutObserver = moqui.observeContent(this.$el, this.onWindowResize);
         const settleUntil = Date.now() + 1500;
         const settle = () => { this.fitHeight(); if (!this.disposed && Date.now() < settleUntil) requestAnimationFrame(settle); };
         settle();
@@ -190,17 +189,11 @@ module.exports = {
         if (this.solo) document.body.classList.remove("m-terminal-solo");
     },
     methods: {
-        // all the room from the terminal's top to the footer (fixed, as the header is), less the page's bottom padding, so the
-        // terminal fills the window and the page itself does not scroll
         fitHeight() {
             if (!this.$el || !this.$el.getBoundingClientRect) return;
-            const footer = document.getElementById("footer");
             // on a phone the visual viewport, so the terminal fits above the keyboard as it opens (§12)
             const view = window.visualViewport ? window.visualViewport.height + window.visualViewport.offsetTop : window.innerHeight;
-            const bottom = Math.min(footer ? footer.getBoundingClientRect().top : view, view);
-            // where the terminal starts with the page scrolled to its top
-            const top = this.$el.getBoundingClientRect().top + window.scrollY;
-            const height = Math.max(200, Math.floor(bottom - top - 8));
+            const height = moqui.contentHeight(this.$el, 200, view);
             if (height !== this.height) this.height = height;
         },
         store() { return moqui.terminal; },

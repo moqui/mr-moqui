@@ -397,3 +397,110 @@ fn a_chat_line_needs_the_command_line_switch_and_ssh_shell() {
     };
     assert_eq!(super::check_chat(off, &shell), Err(super::Refusal::NotAvailable));
 }
+
+/// ASVS 8.3.2: an open command line or shell is asked about again while it is open. It goes on while its user holds the
+/// kind's permission, and not once the permission or the account ends, or for a user who never held it.
+#[test]
+fn an_open_session_ends_with_the_permission_it_was_opened_by() {
+    use moqui_lib::object::Value;
+    let context = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><terminal command-line="true" host-sessions="true"/></moqui-conf>"#,
+    );
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let write = |entity: &str, fields: &[(&str, Value)], update: bool| {
+        let _authz = context.disable_authz();
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in fields {
+            row.set(*name, value.clone());
+        }
+        if update {
+            row.update(&facade).unwrap();
+        } else {
+            row.create(&facade).unwrap();
+        }
+    };
+    let text = |value: &str| Value::string(value);
+    let long_ago = moqui_core::user::stamp_value(1);
+    let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+    for user in ["ada", "bob"] {
+        let fields = [("userId", text(user)), ("username", text(user))];
+        write("moqui.security.UserAccount", &fields, false);
+    }
+    let member = [
+        ("userGroupMemberId", text("M1")),
+        ("userGroupId", text("OPERATORS")),
+        ("userId", text("ada")),
+        ("fromDate", long_ago.clone()),
+    ];
+    write("moqui.security.UserGroupMember", &member, false);
+    let grant = |id: &str, permission: &str, ended: bool| {
+        let mut fields = vec![
+            ("userGroupPermissionId", text(id)),
+            ("userGroupId", text("OPERATORS")),
+            ("userPermissionId", text(permission)),
+            ("fromDate", long_ago.clone()),
+        ];
+        if ended {
+            fields.push(("thruDate", past.clone()));
+        }
+        write("moqui.security.UserGroupPermission", &fields, ended);
+    };
+    grant("G1", super::HOST_PERMISSION, false);
+    grant("G2", super::COMMAND_PERMISSION, false);
+    let open = |kind: Kind, user: &str| super::still_open_to(context.factory(), kind, user).unwrap();
+    let (host, command) = (super::built_with(Kind::Host), super::built_with(Kind::Command));
+    assert_eq!(open(Kind::Host, "ada"), host);
+    assert_eq!(open(Kind::Command, "ada"), command);
+    assert!(!open(Kind::Host, "bob") && !open(Kind::Host, "nobody"));
+
+    grant("G1", super::HOST_PERMISSION, true);
+    assert!(!open(Kind::Host, "ada"), "its permission ended");
+    assert_eq!(open(Kind::Command, "ada"), command, "the other's did not");
+
+    let closed = [("userId", text("ada")), ("disabled", text("Y"))];
+    write("moqui.security.UserAccount", &closed, true);
+    assert!(!open(Kind::Command, "ada"), "the account was closed");
+}
+
+/// The command line, a host session and a thread terminal ask a browser and a device's node for the recent sign-in as they
+/// are opened, on the server's own machine too; an SSH connection signed in for it, the Desktop app in process is its
+/// user's program, and the apps terminal runs no code. (That they stay open afterwards: moqui-core
+/// `service/recent_auth_tests.rs`.)
+#[test]
+fn what_runs_code_on_the_server_asks_for_a_recent_sign_in_as_it_is_opened() {
+    use super::{check_opened, Kind, Refusal};
+    let page = |via| {
+        facts(
+            "127.0.0.1",
+            via,
+            false,
+            &[("host", "localhost:8080"), ("origin", "http://localhost:8080")],
+        )
+    };
+    let local = page(RequestVia::Direct);
+    let five_minutes = std::cell::Cell::new(0);
+    let old = |millis: i64| {
+        five_minutes.set(millis);
+        false
+    };
+    let in_process = page(RequestVia::InProcess);
+    let ssh = Facts {
+        ssh: true,
+        ..local.clone()
+    };
+    for kind in [Kind::Command, Kind::Host, Kind::Thread] {
+        five_minutes.set(0);
+        assert_eq!(
+            check_opened(kind, &local, &old),
+            Err(Refusal::ReauthRequired),
+            "{kind:?}"
+        );
+        assert_eq!(five_minutes.get(), 300_000);
+        assert_eq!(check_opened(kind, &local, &|_| true), Ok(()), "{kind:?}");
+        assert_eq!(check_opened(kind, &in_process, &old), Ok(()), "{kind:?}");
+        assert_eq!(check_opened(kind, &ssh, &old), Ok(()), "{kind:?}");
+    }
+    assert_eq!(check_opened(Kind::Apps, &local, &old), Ok(()));
+}

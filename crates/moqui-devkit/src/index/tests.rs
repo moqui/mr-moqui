@@ -741,15 +741,15 @@ const HEMP_OUTLINE: &str = r#"<screen-outline title="Pack">
     <section id="s1aa"><element id="e1aa">
         <link type="designs" ref="story/F#a1aa"/>
         <link type="designs" ref="story/G#a2bb"/>
-        <link type="designs" ref="story/Old#a9zz"/>
+        <link type="designs" ref="story/Old#a9zz" pin="1a2b3c4d"/>
         <link type="designs" ref="story/F#a4dd"/>
         <link type="designs" ref="story/Gone#a5ee"/>
     </element></section>
 </screen-outline>"#;
 
-/// HEMP links resolve exactly through the rows (plans/Dev-HEMP.md §3.5): to the item of the reference, to a tombstone
-/// (removed), through an alias; and a link waiting for an item, an alias or an artifact resolves when its file is
-/// added, with no rebuild.
+/// HEMP links resolve exactly through the rows (plans/archive/Dev-HEMP.md §3.5): to the item of the reference, to a
+/// tombstone (removed), through an alias; and a link waiting for an item, an alias or an artifact resolves when its
+/// file is added, with no rebuild.
 #[test]
 fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_added() {
     let bed = RowsBed::new("hemp");
@@ -779,7 +779,18 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     );
     assert_eq!(
         bed.ids(ARTIFACT, "devArtifactId", "activity:rows:story/F#a3cc", "marks"),
-        ["was rows:story/Old#a9zz"]
+        [format!(
+            "was rows:story/Old#a9zz; says {}",
+            crate::hemp::pin::Said::new("", "", "moved here").pin()
+        )]
+    );
+    // each link's pin as written is on its row
+    assert_eq!(
+        bed.ids(REF, "fromArtifactId", element, "pin")
+            .into_iter()
+            .filter(|pin| !pin.is_empty())
+            .collect::<Vec<_>>(),
+        ["1a2b3c4d"]
     );
     // the actor's file is not there: the link waits
     assert_eq!(targets("activity:rows:story/F#a1aa"), [""]);
@@ -815,8 +826,8 @@ fn hemp_links_resolve_through_the_rows_and_a_waiting_link_when_its_target_is_add
     );
 }
 
-/// A file with a duplicate HEMP id is refused (plans/Dev-HEMP.md §3.2): it has no rows, its file row says why, and the
-/// other files are read.
+/// A file with a duplicate HEMP id is refused (plans/archive/Dev-HEMP.md §3.2): it has no rows, its file row says why,
+/// and the other files are read.
 #[test]
 fn a_hemp_file_with_a_duplicate_id_has_no_rows_and_the_others_are_read() {
     let bed = RowsBed::new("hemp-duplicate");
@@ -910,10 +921,10 @@ fn a_hemp_file_link_follows_the_files_tags() {
     assert_eq!(link(), (vec![String::new()], vec!["N".to_string()]), "the file gone");
 }
 
-/// A change that removes or renames what a HEMP link names says so (plans/Dev-HEMP.md §3.5, H32): the update answers
-/// the links elsewhere it left with no target, with the file whose change did it and where the target may have moved
-/// (an artifact of its kind and short name the change added), for the save or pull to take once. A link that still
-/// resolves, through the alias of an item moved, is not broken.
+/// A change that removes or renames what a HEMP link names says so (plans/archive/Dev-HEMP.md §3.5, H32): the update
+/// answers the links elsewhere it left with no target, with the file whose change did it and where the target may have
+/// moved (an artifact of its kind and short name the change added), for the save or pull to take once. A link that
+/// still resolves, through the alias of an item moved, is not broken.
 #[test]
 fn removing_an_artifact_a_hemp_link_names_reports_the_link() {
     let bed = RowsBed::new("hemp-broken");

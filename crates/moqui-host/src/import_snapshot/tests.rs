@@ -85,6 +85,21 @@ fn closed_registry_and_explicit_journal_creation() {
     assert!(help.contains("(needs --owner-as-of UNIX_MILLIS)") && help.contains("(takes --content-index FILE)"));
 }
 
+/// Settings that give Java's crypt key are refused, before the source is opened, by a runtime that does not read Java's
+/// formats, and the refusal names the setting; ones with no key, or a runtime that reads them, go on.
+#[test]
+fn an_import_with_java_s_key_needs_the_setting_that_reads_its_formats() {
+    let refused = check_reads_java(true, false).unwrap_err();
+    for part in [
+        "entity-facade@crypt-read-java",
+        "moqui_conf__entity_facade__crypt_read_java=true",
+    ] {
+        assert!(refused.message().contains(part), "{refused}");
+    }
+    assert!(check_reads_java(true, true).is_ok());
+    assert!(check_reads_java(false, false).is_ok());
+}
+
 #[test]
 fn source_binding_keeps_credentials_separate_from_arguments_and_errors() {
     let text = r#"{"snapshot":"frozen","db_type":"postgres","host":"/tmp/sock","port":5434,

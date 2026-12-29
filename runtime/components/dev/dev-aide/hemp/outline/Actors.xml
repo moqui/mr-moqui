@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Actor Definitions" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Actor Definition (plans/Dev-HEMP.md §5): a component's actors.xml, edited in rows, and
-        read as the glossary with each actor's activities.</description>
+    <description>Requirements › Actor Definition: a component's actors.xml, edited in rows, and read as the glossary
+        with each actor's activities.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Actors.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>
     <link type="code" file="src/hemp/items.rs"/>
@@ -24,26 +24,27 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="ecz4t" kind="button" label="New actor">
             <interaction>a name, a nature and a description recorded, and Add actor clicked</interaction>
             <response>the actor defined in actors.xml</response>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
         </element>
         <element id="eq8le" kind="link" label="Read as a glossary">
             <interaction>clicked</interaction>
             <response>the glossary of the actors, then each actor's activities, each linking its story</response>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
-            <link type="designs" ref="story/GatherRequirements#aweol"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
+            <link type="designs" ref="story/GatherRequirements#aweol" pin="6eba0ac7"/>
         </element>
     </section>
     <section id="sm6yu" title="Actors">
         <element id="e4pbi" kind="table" label="Actors">
             <shows>each actor's name, nature, description and the number of activities that name it</shows>
             <interaction>the nature or description changed and Save clicked; Rename or Delete in More</interaction>
-            <response>actors.xml saved; a rename rewrites every activity, link and tag that names the actor and renames
-                its experience story; a delete is refused while an activity names the actor, with the stories named</response>
+            <response>actors.xml saved; a rename rewrites every activity, link and tag that names the actor and
+                renames its experience story; a delete is refused while an activity names the actor, with the stories
+                named</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Actors.xml#ActorRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Actors.xml#updateActor:any"/>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
-            <link type="designs" ref="story/GatherRequirements#a0hor"/>
-            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Actors.xml#updateActor:post"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
+            <link type="designs" ref="story/GatherRequirements#a0hor" pin="af6ce6bd"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp" pin="af86f273"/>
             <field id="fj3ns" label="Nature"><description>a person, an organization or another system; never the system
                 being built</description></field>
             <field id="fv7ia" label="Description"><description>its primary roles and responsibilities</description></field>
@@ -51,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <element id="eg1zb" kind="table" label="Deleted actors">
             <interaction>Restore</interaction>
             <response>the actor defined again</response>
-            <link type="designs" ref="story/GatherRequirements#a0hor"/>
+            <link type="designs" ref="story/GatherRequirements#a0hor" pin="af6ce6bd"/>
         </element>
     </section>
 </screen-outline>

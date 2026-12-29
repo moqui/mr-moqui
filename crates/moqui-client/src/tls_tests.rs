@@ -251,8 +251,8 @@ fn a_sign_in_to_an_untrusted_certificate_says_so() {
 }
 
 /// The security proof of OWASP MASVS v2.1.0 MASVS-NETWORK-1 (docs/security/proofs/clients/README.md), in-process, for
-/// the client's sockets: a page's `/notws` held by the host (`socket::open`, rustls with
-/// `with_safe_default_protocol_versions`, `with_platform_verifier` and the server's name) to a server whose
+/// the client's sockets: a page's `/notws` held by the host (`socket::open`, rustls on
+/// `pins::tls_config`: its default protocol versions, the platform verifier and the server's name) to a server whose
 /// certificate signs itself never opens, and the upgrade request with the device key is never sent. The control is
 /// the same TLS client settings and WebSocket handshake with the test's authority added to the same platform verifier:
 /// the certificate it issued for `localhost` is taken and the key goes in the upgrade, and at 127.0.0.1 it is refused

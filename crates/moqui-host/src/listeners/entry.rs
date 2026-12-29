@@ -76,6 +76,8 @@ pub(crate) trait Entry: Send {
     /// Take what runs out, with no stop, for the caller to drop.
     fn take_running(&mut self) -> Option<Box<dyn Send>>;
     fn address(&self) -> Option<SocketAddr>;
+    /// Every address it takes TCP connections on now.
+    fn tcp_addresses(&self) -> Vec<SocketAddr>;
     fn info(&self, ctx: &Ctx) -> ListenerInfo;
     /// What depends on it now ([`Listener::dependents`]); a panic there is logged and taken as nothing.
     fn dependents(&self, ctx: &Ctx) -> Vec<String>;
@@ -851,6 +853,13 @@ impl<L: Listener> Entry for Slot<L> {
 
     fn address(&self) -> Option<SocketAddr> {
         self.running.as_ref().and_then(|current| current.run.address())
+    }
+
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        self.running
+            .as_ref()
+            .map(|current| current.run.tcp_addresses())
+            .unwrap_or_default()
     }
 
     fn tell(&self, ctx: &Ctx) {

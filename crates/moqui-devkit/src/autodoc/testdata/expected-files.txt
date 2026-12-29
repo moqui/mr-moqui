@@ -16,6 +16,7 @@ screen/Shop/Orders.autodoc-site.md
 screen/Shop/README.md
 service/README.md
 service/shop/OrderServices.md
+service/shop/OrderServices/count-Orders.md
 service/shop/OrderServices/create-Order.md
 service/shop/OrderServices/define-OrderInfo.md
 service/shop/OrderServices/get-Order.md

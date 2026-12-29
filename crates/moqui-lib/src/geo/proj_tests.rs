@@ -309,6 +309,12 @@ fn the_registry_finds_a_prj_by_authority_name_or_parameters() {
     // by ESRI's name
     let esri = r#"PROJCS["WGS_1984_UTM_Zone_19N",GEOGCS["GCS_WGS_1984",DATUM["D_WGS_1984",SPHEROID["WGS_1984",6378137.0,298.257223563]],PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],PROJECTION["Transverse_Mercator"],PARAMETER["False_Easting",500000.0],PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-69.0],PARAMETER["Scale_Factor",0.9996],PARAMETER["Latitude_Of_Origin",0.0],UNIT["Meter",1.0]]"#;
     assert_eq!(registry.find_wkt(esri).map(|found| found.code), Some(32619));
+    let south = esri.replace("Zone_19N", "Zone_19S");
+    assert_eq!(esri_name_code(&south), Some(32719));
+    // a zone's name that ends in neither letter is no name of ESRI's, whatever its last character
+    for name in ["WGS_1984_UTM_ZONE_19X", "WGS_1984_UTM_ZONE_19é", "WGS_1984_UTM_ZONE_"] {
+        assert_eq!(esri_name_code(&format!("PROJCS[\"{name}\"]")), None, "{name}");
+    }
     // by its parameters, under a name of its own
     let renamed = esri.replace("WGS_1984_UTM_Zone_19N", "My survey grid");
     assert_eq!(registry.find_wkt(&renamed).map(|found| found.code), Some(32619));

@@ -13,11 +13,12 @@
  */
 
 //! What a commit changed: the files added, modified and deleted between two trees (a commit's and its first
-//! parent's), and the line diff of one changed file through `resource::textdiff` (stats, unified text, the escaped
-//! `moqui-diff` HTML table). A file is binary when either side has a NUL in its first 8000 bytes or is not UTF-8, as
-//! git's own check; a side over [`MAX_DIFF_BYTES`] is not diffed.
+//! parent's), within limits, and the line diff of one changed file through `resource::textdiff` (stats, unified text,
+//! the escaped `moqui-diff` HTML table). A file is binary when either side has a NUL in its first 8000 bytes or is not
+//! UTF-8, as git's own check; a side over [`MAX_DIFF_BYTES`] is not diffed.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use gix::bstr::ByteSlice;
 use gix::objs::tree::EntryMode;
@@ -90,71 +91,241 @@ fn join(prefix: &str, name: &[u8]) -> String {
     }
 }
 
-fn walk(
-    store: &dyn GitStore,
-    prefix: &str,
-    old: Option<&ObjectId>,
-    new: Option<&ObjectId>,
-    changes: &mut Vec<FileChange>,
-) -> Result<(), Error> {
-    let (old, new) = (entries(store, old)?, entries(store, new)?);
-    let mut names: Vec<&Vec<u8>> = old.keys().chain(new.keys()).collect();
-    names.sort();
-    names.dedup();
-    for name in names {
-        let path = join(prefix, name);
-        let (before, after) = (old.get(name).copied(), new.get(name).copied());
-        if before == after {
-            continue;
-        }
-        let tree_before = before.filter(|(mode, _)| mode.is_tree());
-        let tree_after = after.filter(|(mode, _)| mode.is_tree());
-        if tree_before.is_some() || tree_after.is_some() {
-            walk(
-                store,
-                &path,
-                tree_before.map(|(_, id)| id).as_ref(),
-                tree_after.map(|(_, id)| id).as_ref(),
-                changes,
-            )?;
-        }
-        let file_before = before.filter(|(mode, _)| !mode.is_tree());
-        let file_after = after.filter(|(mode, _)| !mode.is_tree());
-        let kind = match (file_before, file_after) {
-            (None, None) => continue,
-            (None, Some(_)) => ChangeKind::Added,
-            (Some(_), None) => ChangeKind::Deleted,
-            (Some(_), Some(_)) => ChangeKind::Modified,
-        };
-        changes.push(FileChange {
-            path,
-            kind,
-            old: file_before,
-            new: file_after,
-        });
-    }
-    Ok(())
+/// How much a comparison of two trees may read and list. Past any of them it is cut short ([`Changes::cut`]), not
+/// refused: a tree can name one directory in many places, so a small push can hold more paths than any machine lists.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WalkLimits {
+    /// The deepest directory; what is in a deeper one is left out.
+    pub depth: usize,
+    /// The most trees read, of both sides, one counted each time it is read.
+    pub trees: usize,
+    /// The most changed files listed.
+    pub files: usize,
+    /// The most bytes of the paths of changed files and directories.
+    pub path_bytes: usize,
+    /// When to stop, whatever was read by then.
+    pub until: Option<Instant>,
 }
 
-/// The files that differ from tree `old` (`None`: an empty tree, as for a root commit) to tree `new`, by path.
+impl WalkLimits {
+    /// For a comparison or a commit that a page shows or a service answers. The whole of the Linux kernel (about 90,000
+    /// files in 6,000 directories) or of LLVM (about 170,000 files) added in one commit is within them.
+    pub(crate) const COMPARE: Self = Self {
+        depth: super::archive::MAX_DEPTH,
+        trees: 200_000,
+        files: 200_000,
+        path_bytes: 32 * 1024 * 1024,
+        until: None,
+    };
+
+    /// For what acts on every changed file (a merge, a deploy, the path index), so that a repository of Chromium's size
+    /// (over 400,000 files) imported in one commit is within them.
+    pub(crate) const WHOLE: Self = Self {
+        depth: super::archive::MAX_DEPTH,
+        trees: 1_000_000,
+        files: 500_000,
+        path_bytes: 64 * 1024 * 1024,
+        until: None,
+    };
+
+    /// These, and no longer than `until`.
+    pub(crate) fn until(self, until: Instant) -> Self {
+        Self {
+            until: Some(until),
+            ..self
+        }
+    }
+}
+
+/// The files that differ between two trees, by path.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Changes {
+    pub files: Vec<FileChange>,
+    /// More files differ: the comparison stopped at one of its [`WalkLimits`].
+    pub cut: bool,
+}
+
+/// A directory still to compare.
+#[derive(Debug)]
+struct Pending {
+    path: String,
+    old: Option<ObjectId>,
+    new: Option<ObjectId>,
+    depth: usize,
+}
+
+/// The one walk of two trees, which every comparison and the path index go through: it reads only the directories that
+/// differ, within its limits, and one stopped by time can go on where it was.
+#[derive(Debug)]
+pub(crate) struct TreeWalk {
+    pub limits: WalkLimits,
+    pending: Vec<Pending>,
+    changes: Changes,
+    /// The trees read and the bytes of the paths found so far.
+    pub trees: usize,
+    pub path_bytes: usize,
+    /// It stopped at a count, so what comes after is not listed (one cut only by depth lists the rest).
+    pub full: bool,
+}
+
+impl TreeWalk {
+    /// From tree `old` (`None`: an empty tree, as for a root commit) to tree `new`.
+    pub(crate) fn new(old: Option<&ObjectId>, new: Option<&ObjectId>, limits: WalkLimits) -> Self {
+        let root = Pending {
+            path: String::new(),
+            old: old.copied(),
+            new: new.copied(),
+            depth: 0,
+        };
+        Self {
+            limits,
+            pending: if old == new { Vec::new() } else { vec![root] },
+            changes: Changes::default(),
+            trees: 0,
+            path_bytes: 0,
+            full: false,
+        }
+    }
+
+    /// Walk to the end or to a limit; false when the time ended first, and another call goes on from there.
+    pub(crate) fn run(&mut self, store: &dyn GitStore) -> Result<bool, Error> {
+        while !self.full && !self.pending.is_empty() {
+            if self.limits.until.is_some_and(|until| Instant::now() >= until) {
+                return Ok(false);
+            }
+            let Some(at) = self.pending.pop() else { break };
+            self.trees += usize::from(at.old.is_some()) + usize::from(at.new.is_some());
+            if self.trees > self.limits.trees {
+                self.full = true;
+                break;
+            }
+            self.directory(store, &at)?;
+        }
+        Ok(true)
+    }
+
+    /// The entries of one directory that differ: its files listed, its directories queued.
+    fn directory(&mut self, store: &dyn GitStore, at: &Pending) -> Result<(), Error> {
+        let (old, new) = (entries(store, at.old.as_ref())?, entries(store, at.new.as_ref())?);
+        let mut names: Vec<&Vec<u8>> = old.keys().chain(new.keys()).collect();
+        names.sort();
+        names.dedup();
+        let first_below = self.pending.len();
+        for name in names {
+            let (before, after) = (old.get(name).copied(), new.get(name).copied());
+            if before == after {
+                continue;
+            }
+            let path = join(&at.path, name);
+            self.path_bytes += path.len();
+            if self.path_bytes > self.limits.path_bytes {
+                self.full = true;
+                break;
+            }
+            let tree =
+                |entry: Option<(EntryMode, ObjectId)>| entry.filter(|(mode, _)| mode.is_tree()).map(|(_, id)| id);
+            let (tree_before, tree_after) = (tree(before), tree(after));
+            if tree_before != tree_after {
+                if at.depth >= self.limits.depth {
+                    self.changes.cut = true;
+                } else {
+                    self.pending.push(Pending {
+                        path: path.clone(),
+                        old: tree_before,
+                        new: tree_after,
+                        depth: at.depth + 1,
+                    });
+                }
+            }
+            let old = before.filter(|(mode, _)| !mode.is_tree());
+            let new = after.filter(|(mode, _)| !mode.is_tree());
+            let Some(kind) = kind_of(old.is_some(), new.is_some()) else {
+                continue;
+            };
+            if self.changes.files.len() >= self.limits.files {
+                self.full = true;
+                break;
+            }
+            self.changes.files.push(FileChange { path, kind, old, new });
+        }
+        // the first by name next, so a comparison cut short has the first directories
+        self.pending[first_below..].reverse();
+        Ok(())
+    }
+
+    /// What was found, by path.
+    pub(crate) fn finish(mut self) -> Changes {
+        self.changes.cut |= self.full || !self.pending.is_empty();
+        self.changes.files.sort_by(|a, b| a.path.cmp(&b.path));
+        self.changes
+    }
+}
+
+/// The kind of change from a file there before or not to one there after or not; `None` when there is neither.
+fn kind_of(before: bool, after: bool) -> Option<ChangeKind> {
+    match (before, after) {
+        (false, false) => None,
+        (false, true) => Some(ChangeKind::Added),
+        (true, false) => Some(ChangeKind::Deleted),
+        (true, true) => Some(ChangeKind::Modified),
+    }
+}
+
+/// The files that differ from tree `old` (`None`: an empty tree, as for a root commit) to tree `new`, within `limits`.
 pub(crate) fn tree_changes(
     store: &dyn GitStore,
     old: Option<&ObjectId>,
     new: Option<&ObjectId>,
-) -> Result<Vec<FileChange>, Error> {
-    let mut changes = Vec::new();
-    walk(store, "", old, new, &mut changes)?;
-    changes.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(changes)
+    limits: &WalkLimits,
+) -> Result<Changes, Error> {
+    let mut walk = TreeWalk::new(old, new, *limits);
+    walk.run(store)?;
+    Ok(walk.finish())
+}
+
+/// The change of the one file at `path` from tree `old` to tree `new`, found by its path alone; `None` when it is the
+/// same in both, or is no file in either.
+pub(crate) fn path_change(
+    store: &dyn GitStore,
+    old: Option<&ObjectId>,
+    new: &ObjectId,
+    path: &str,
+) -> Result<Option<FileChange>, Error> {
+    let segments: Vec<String> = path.split('/').map(str::to_string).collect();
+    let file = |tree: &ObjectId| -> Result<Option<(EntryMode, ObjectId)>, Error> {
+        Ok(ops::resolve(store, tree, &segments)?.filter(|(mode, _)| !mode.is_tree()))
+    };
+    let old = match old {
+        Some(tree) => file(tree)?,
+        None => None,
+    };
+    let new = file(new)?;
+    if old == new {
+        return Ok(None);
+    }
+    Ok(kind_of(old.is_some(), new.is_some()).map(|kind| FileChange {
+        path: path.to_string(),
+        kind,
+        old,
+        new,
+    }))
+}
+
+/// The tree of a commit's first parent; `None` for a root commit.
+pub(crate) fn parent_tree(store: &dyn GitStore, commit: &ops::CommitInfo) -> Result<Option<ObjectId>, Error> {
+    match commit.parents.first() {
+        Some(parent) => Ok(Some(ops::read_commit(store, parent)?.tree)),
+        None => Ok(None),
+    }
 }
 
 /// The files commit `commit` changed against its first parent (all of its files for a root commit).
-pub(crate) fn commit_changes(store: &dyn GitStore, commit: &ops::CommitInfo) -> Result<Vec<FileChange>, Error> {
-    let parent_tree = match commit.parents.first() {
-        Some(parent) => Some(ops::read_commit(store, parent)?.tree),
-        None => None,
-    };
-    tree_changes(store, parent_tree.as_ref(), Some(&commit.tree))
+pub(crate) fn commit_changes(
+    store: &dyn GitStore,
+    commit: &ops::CommitInfo,
+    limits: &WalkLimits,
+) -> Result<Changes, Error> {
+    tree_changes(store, parent_tree(store, commit)?.as_ref(), Some(&commit.tree), limits)
 }
 
 /// The text of one side of a change, or why it is not diffed.
@@ -248,8 +419,9 @@ mod tests {
             &store,
             vec![put(&store, "a.txt", b"one\ntwo\n"), put(&store, "dir/b.txt", b"b\n")],
         );
-        let found: Vec<(String, ChangeKind)> = commit_changes(&store, &root)
+        let found: Vec<(String, ChangeKind)> = commit_changes(&store, &root, &WalkLimits::COMPARE)
             .unwrap()
+            .files
             .into_iter()
             .map(|change| (change.path, change.kind))
             .collect();
@@ -269,7 +441,9 @@ mod tests {
                 put(&store, "bin.dat", b"\0\x01\x02"),
             ],
         );
-        let changes = commit_changes(&store, &next).unwrap();
+        let changes = commit_changes(&store, &next, &WalkLimits::COMPARE).unwrap();
+        assert!(!changes.cut);
+        let changes = changes.files;
         let found: Vec<(&str, ChangeKind)> = changes
             .iter()
             .map(|change| (change.path.as_str(), change.kind))
@@ -288,5 +462,43 @@ mod tests {
         assert_eq!((diff.stats.insertions, diff.stats.deletions), (1, 1));
         assert!(diff.unified().contains("--- a/a.txt"), "{}", diff.unified());
         assert!(file_diff(&store, &changes[1]).unwrap().binary);
+    }
+    /// A comparison stops at its limits, and says so: the files it lists are the first by path.
+    #[test]
+    fn a_comparison_past_a_limit_is_cut_short() {
+        let store = MemoryStore::default();
+        let root = change(
+            &store,
+            vec![
+                put(&store, "a.txt", b"a\n"),
+                put(&store, "b/one.txt", b"b\n"),
+                put(&store, "c/d/two.txt", b"c\n"),
+            ],
+        );
+        let listed = |limits: WalkLimits| {
+            let changes = commit_changes(&store, &root, &limits).unwrap();
+            let paths: Vec<String> = changes.files.into_iter().map(|change| change.path).collect();
+            (paths, changes.cut)
+        };
+        let paths = |given: &[&str]| given.iter().map(|path| path.to_string()).collect::<Vec<_>>();
+        let whole = WalkLimits::COMPARE;
+        // four trees, three files, two directories down
+        let exact = WalkLimits {
+            depth: 2,
+            trees: 4,
+            files: 3,
+            ..whole
+        };
+        assert_eq!(listed(exact), (paths(&["a.txt", "b/one.txt", "c/d/two.txt"]), false));
+        assert_eq!(
+            listed(WalkLimits { files: 2, ..whole }),
+            (paths(&["a.txt", "b/one.txt"]), true)
+        );
+        assert_eq!(
+            listed(WalkLimits { depth: 1, ..whole }),
+            (paths(&["a.txt", "b/one.txt"]), true)
+        );
+        assert_eq!(listed(WalkLimits { trees: 1, ..whole }), (paths(&["a.txt"]), true));
+        assert_eq!(listed(whole.until(Instant::now())), (Vec::new(), true));
     }
 }

@@ -17,7 +17,8 @@
 // from the users' texts), so users cannot use up what sign-in codes need. A promotional text needs a yes from an
 // sms-consent provider (an app's, or one a component registers in its conf, as Mantle does for its consent records,
 // asked for the system too); with none it is refused. It counts against its number's day of promotional texts
-// (smsMaxPromotionalPerNumber, promo:<number>), and a campaign's, sent with no user, not against the system's budget.
+// (smsMaxPromotionalPerNumber, promo:<number>), and a campaign's, sent with no user, not against the system's budget. A
+// notice sent with no user from another number than the system's counts for that number too, apart (notice:<number>).
 
 const VOICE = 'component://framework/service/org/moqui/call/Voice.js'
 const CHAT_BLOCKS = 'component://framework/service/org/moqui/chat/ChatBlocks.js'
@@ -40,16 +41,8 @@ const HELP_WORDS = ['HELP', 'INFO']
 const DEFAULT_LIMITS = { smsMaxPerUserPerDay: 200, smsMaxPerDay: 2000, smsSystemMaxPerDay: 500, smsMaxPromotionalPerNumber: 1000,
   smsRoomMaxPerDay: 500, smsRoomMaxMembers: 10, smsRoomAddsPerDay: 20 }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const accountPolicy = ec.resource.script('component://framework/service/org/moqui/agent/AccountPolicy.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 
 function voice(op, parameters) {
@@ -396,8 +389,13 @@ function openGroupRoom(p, me, dests) {
 
 // ---------- the checks before the provider ----------
 
-/** The refusal of a destination class: international and premium need the deployment's and the user's (not the system's) yes. */
+/**
+ * The refusal of a text to an outside number by a user (none: the system): a guarded account's needs its policy's yes, and
+ * international and premium numbers the deployment's and the user's.
+ */
 function destinationRefusal(dest, userId) {
+  const guarded = accountPolicy.refusalOf('allowOutsideCalls', [userId])
+  if (guarded) return guarded
   const pol = voice('policy')
   const setting = userId ? one(SETTING, { userId }) || {} : null
   const allowed = (key) => pol[key] === 'Y' && (!setting || setting[key] === 'Y')
@@ -481,7 +479,7 @@ function checkSend(p) {
       return refused
     }
     const account = userId ? one('moqui.security.UserAccount', { userId }) : null
-    if (!account || account.disabled === 'Y' || (account.terminateDate && ms(account.terminateDate) <= nowMs())) {
+    if (!account || !ec.user.accountOpen(account.username)) {
       return adderNo('adderNotAllowed', 'The person who added this text member can no longer send texts: a moderator adds them again')
     }
     if (!Array.from(voice('grants', { userId }).numberList || []).includes(from)) {
@@ -513,14 +511,14 @@ function checkSend(p) {
   const counterUserId = userId
   const day = today()
   // reserve: the check and the count are one step, under the lock of the day's count of all users' texts, of the
-  // system's, or of the number's promotional texts (made at 0 when there is none yet), so sends at once cannot pass a
+  // system's, or of the number's promotional texts or notices (made at 0 when there is none yet), so sends at once cannot pass a
   // limit together; the caller lets the count go (release#SmsSend) when the text does not reach the provider
   if (reserve) {
     for (const lockKey of counters.locks) countersApi.sms(lockKey, day, 0)
   }
   const limitOf = { all: limits.smsMaxPerDay, system: limits.smsSystemMaxPerDay }
   const over = counters.keys.some((counterKey) => sentToday(counterKey, day) >= (counterKey.startsWith('user:')
-    ? limits.smsMaxPerUserPerDay : counterKey.startsWith('promo:') ? limits.smsMaxPromotionalPerNumber
+    ? limits.smsMaxPerUserPerDay : counterKey.startsWith('promo:') || counterKey.startsWith('notice:') ? limits.smsMaxPromotionalPerNumber
       : counterKey.startsWith('room:') ? limits.smsRoomMaxPerDay : limitOf[counterKey]))
   if (over) return no('dailyLimit', 'The limit of texts for a day is reached')
   if (reserve) countSent(counters.keys, day, 1)
@@ -531,7 +529,8 @@ function checkSend(p) {
 /**
  * The day's counts a text counts toward (keys) and the ones whose row lock a reserve takes (locks): a user's text, the
  * user's and all users'; the system's, its own budget (sign-in codes); a promotional text also its number's
- * (promo:<number>), and a promotional text with no user (a campaign's) that alone, so it never spends the system's budget.
+ * (promo:<number>), and a promotional text with no user (a campaign's) that alone, so it never spends the system's budget;
+ * nor does a notice with no user from another number than the system's (notice:<number>), up to the same limit.
  */
 function countersOf(userId, fromNumber, promotional, chatRoomId) {
   // a room's text to its text member: its adder's day, the room's day and all users'
@@ -539,7 +538,8 @@ function countersOf(userId, fromNumber, promotional, chatRoomId) {
   const promo = promotional && fromNumber ? 'promo:' + fromNumber : null
   if (userId) return { keys: promo ? ['user:' + userId, 'all', promo] : ['user:' + userId, 'all'], locks: promo ? ['all', promo] : ['all'] }
   if (promo) return { keys: [promo], locks: [promo] }
-  return { keys: ['system'], locks: ['system'] }
+  const own = fromNumber && fromNumber !== countedNumber(smsPolicy().smsSystemNumber) ? 'notice:' + fromNumber : 'system'
+  return { keys: [own], locks: [own] }
 }
 
 /** Add delta to the day's counts of each of counterKeys, never below 0. */
@@ -547,20 +547,26 @@ function countSent(counterKeys, day, delta) {
   for (const counterKey of counterKeys) countersApi.sms(counterKey, day, delta)
 }
 
-/** The number in E.164 of a counted text's fromNumber, for its promotional count; null when it is not promotional. */
-function promoNumber(p) {
-  return isTrue(p.isPromotional) && !blank(p.fromNumber) ? voice('toE164', { phoneNumber: p.fromNumber }).number || null : null
+/** Change the day's counts of counters (countersOf) by delta, their locks taken first, as checkSend does. */
+function countLocked(counters, day, delta) {
+  countSent(counters.locks, day, 0)
+  countSent(counters.keys, day, delta)
 }
 
-/** Internal: a text went to the provider (taken, or not known): it counts for the sender's day (a user's, and all users'; or the system's), and a promotional one for its number's. */
+/** A counted text's fromNumber in E.164, as checkSend has it, so its keys are the same; null when there is none. */
+function countedNumber(fromNumber) {
+  return blank(fromNumber) ? null : voice('toE164', { phoneNumber: fromNumber }).number || null
+}
+
+/** Internal: a text went to the provider (taken, or not known): it counts for the sender's day (a user's, and all users'; or the system's, or its number's: countersOf). */
 function noteSent(p) {
-  countSent(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional)).keys, today(), 1)
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, countedNumber(p.fromNumber), isTrue(p.isPromotional)), today(), 1)
   return {}
 }
 
 /** Internal: a text check#SmsSend reserved (counted) on counterDay did not reach the provider: it no longer counts. */
 function releaseSend(p) {
-  countSent(countersOf(blank(p.userId) ? null : p.userId, promoNumber(p), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId).keys,
+  countLocked(countersOf(blank(p.userId) ? null : p.userId, countedNumber(p.fromNumber), isTrue(p.isPromotional), blank(p.chatRoomId) ? null : p.chatRoomId),
     blank(p.counterDay) ? today() : String(p.counterDay), -1)
   return {}
 }
@@ -645,7 +651,7 @@ function noteOptSignal(p) {
   if (one('moqui.chat.ChatBridgeInbound', { chatBridgeId: p.chatBridgeId, transactionId })) return { outcome: 'duplicate' }
   const seen = ec.entity.makeValue('moqui.chat.ChatBridgeInbound')
   seen.setFields({ chatBridgeId: p.chatBridgeId, transactionId, receivedDate: ec.user.nowTimestamp, processedDate: ec.user.nowTimestamp,
-    statusEnumId: 'CbiDone', itemCount: 0, waitingCount: 0 }, true, null, null)
+    statusId: 'CbiDone', itemCount: 0, waitingCount: 0 }, true, null, null)
   seen.create()
   return { outcome: noteKeyword({ ourNumber: ours, theirNumber: theirs, keyword, messageMillis: p.originMillis }).outcome || 'noted' }
 }
@@ -851,7 +857,7 @@ function receive(p) {
     memberFilterMap: verdict.memberFilterMap } : { ourNumber: ours, theirNumber: pairTheirs, memberFilterMap: verdict.memberFilterMap })
   if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: theirs, displayName: theirs, text: note ? note + (p.text ? '\n' + p.text : '') : p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    externalUserId: theirs, displayName: theirs, text: note ? note + (p.text ? '\n' + p.text : '') : p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null, fileName: file.fileName || null,
       maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   // RCS (the adapter's metadata): a place and a tapped suggestion kept on the message; a place with no words says where
@@ -928,7 +934,7 @@ function receiveOwn(p, ours, theirs) {
   if (ec.message.hasError()) return { outcome: 'failed', reasonCode: pair.reasonCode || 'failed' }
   if (!pair.chatRoomId) return { outcome: 'ignored', reasonCode: pair.reasonCode || 'noMessaging' }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: pair.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    externalUserId: ours, displayName: ours, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     ownerEcho: true, media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null,
       fileName: file.fileName || null, maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   const out = ec.service.sync().name('org.moqui.chat.ChatBridgeServices.ingest#Event').parameters({ chatBridgeId: p.chatBridgeId,
@@ -962,7 +968,7 @@ function memberText(p, ours, theirs, keyword, sub) {
     return { outcome: 'noted', reasonCode: null, message: null, duplicate: false, chatRoomId: mapping.chatRoomId, eventSeq: null }
   }
   const item = { itemId: String(p.messageId), type: 'message', externalRoomId: mapping.externalRoomId, externalEventId: String(p.messageId),
-    externalUserId: theirs, displayName: theirs, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null,
+    externalUserId: theirs, displayName: theirs, text: p.text || null, originDate: p.originMillis != null ? Number(p.originMillis) : null, archived: p.archived === true,
     media: Array.from(p.mediaList || []).map((file) => ({ url: file.url, contentType: file.contentType || null, fileName: file.fileName || null,
       maxBytes: file.maxBytes != null ? Number(file.maxBytes) : null })) }
   // a transaction of its own name, so a refused text can still go to the pair room as the provider's transaction

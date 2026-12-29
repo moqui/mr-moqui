@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::consts::PUBLIC_CHANNEL_SECRET;
 use super::fixtures::{self, doc};
+use super::session::{CONTACTS_WITHIN, MAX_CONTACTS};
 use super::*;
 
 fn rover() -> PublicKey {
@@ -617,6 +618,30 @@ fn session_contacts_errors_and_timeouts() {
         }
         other => panic!("unexpected {other:?}"),
     }
+
+    // More contacts than a radio holds: refused once the list ends, and the rest of it is no event.
+    session.submit(Command::GetContacts { since: None }, "contacts", t0);
+    session.handle_frame(&fixtures::CONTACTS_START, t0);
+    for _ in 0..=MAX_CONTACTS {
+        session.handle_frame(&fixtures::CONTACT, t0);
+    }
+    session.handle_frame(&fixtures::END_OF_CONTACTS, t0);
+    assert!(matches!(
+        session.poll_output(),
+        Some(Output::Reply {
+            tag: "contacts",
+            result: Err(ExchangeError::TooManyContacts)
+        })
+    ));
+    assert!(session.poll_output().is_none());
+    // A list that never ends has its time, however steadily contacts come.
+    let mut endless: Session<&str> = Session::with_timeout(Framing::Datagram, Duration::from_secs(5));
+    endless.submit(Command::GetContacts { since: None }, "contacts", t0);
+    endless.handle_frame(&fixtures::CONTACTS_START, t0);
+    for second in 0..CONTACTS_WITHIN.as_secs() {
+        endless.handle_frame(&fixtures::CONTACT, t0 + Duration::from_secs(second));
+    }
+    assert_eq!(endless.poll_timeout(), Some(t0 + CONTACTS_WITHIN));
 
     // An error answers the command in flight.
     session.submit(Command::GetChannel(9), "channel", t0);

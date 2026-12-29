@@ -34,7 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
             own only with authorization disabled (never starting with "user:"); a member's is "user:" and its words. A card
             has its title or words and one thing more (the other, a picture or a button). chatAttachmentIdList: the cards'
             pictures, uploaded to the room (upload#Attachment), and no other files. Checked by normalize#Rich; its body is the
-            fallback. threadRootEventSeq, clientRef and roomUrl as send#Message. Out: eventSeq, event (with rich), duplicate,
+            fallback. threadRootEventSeq and clientRef as send#Message. Out: eventSeq, event (with rich), duplicate,
             reasonCode (encryptedRoom, badRich, badSuggestion, badImage, tooLong, notAllowed).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -42,7 +42,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="chatAttachmentIdList" type="List"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
             <parameter name="senderUserId"/>
             <parameter name="rcsOnly" type="Boolean"><description>Its own way on an RCS bridge, as send#Message's</description></parameter>
         </in-parameters>
@@ -77,7 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The current user (a member who may post) taps a reply of message eventSeq: suggestion index of card
             cardIndex, else of the message's chips. A message with its words is sent (in the message's thread), then
             note#SuggestionReply. Refused on one's own message (ownMessage), in a room with an outbound bridge (bridgedRoom:
-            its buttons are the other person's), and for a link or a call (notReply). clientRef and roomUrl as send#Message.
+            its buttons are the other person's), and for a link or a call (notReply). clientRef as send#Message.
             Out: eventSeq, event, reasonCode.</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -85,7 +84,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="index" type="Integer" required="true"/>
             <parameter name="cardIndex" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>

@@ -23,6 +23,12 @@
 /// A plane position.
 pub type Xy = [f64; 2];
 
+/// The points a line's simplifying looks at for each of its points before its long spans are halved instead: a line
+/// that winds as lines do takes about twice the logarithm of its points, 40 for a million of them.
+const LOOKS_PER_POINT: usize = 64;
+/// The longest span still split at its farthest point once those looks are used up.
+const PIECE: usize = 256;
+
 /// The squared distance of `p` from the segment `a`–`b`.
 fn segment_distance_squared(p: Xy, a: Xy, b: Xy) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
@@ -38,7 +44,8 @@ fn segment_distance_squared(p: Xy, a: Xy, b: Xy) -> f64 {
 
 /// `points` simplified by Douglas–Peucker: the first and last kept, and every point farther than `tolerance` from the
 /// line of those kept around it. A ring (first equal to last) stays closed. Iterative, so a long line takes no deep
-/// recursion.
+/// recursion, and in time that goes by the line's length: a line whose farthest points lie at the ends of its spans is,
+/// past [`LOOKS_PER_POINT`], cut into pieces of [`PIECE`] points at most, each simplified by itself.
 #[must_use]
 pub fn douglas_peucker(points: &[Xy], tolerance: f64) -> Vec<Xy> {
     if points.len() <= 2 || tolerance <= 0.0 {
@@ -49,10 +56,20 @@ pub fn douglas_peucker(points: &[Xy], tolerance: f64) -> Vec<Xy> {
     keep[0] = true;
     keep[points.len() - 1] = true;
     let mut spans = vec![(0usize, points.len() - 1)];
+    let mut looks = points.len().saturating_mul(LOOKS_PER_POINT);
     while let Some((first, last)) = spans.pop() {
         if last <= first + 1 {
             continue;
         }
+        let span = last - first;
+        if span > looks && span > PIECE {
+            let middle = first + span / 2;
+            keep[middle] = true;
+            spans.push((first, middle));
+            spans.push((middle, last));
+            continue;
+        }
+        looks = looks.saturating_sub(span);
         let (mut farthest, mut at) = (0.0f64, first);
         for index in first + 1..last {
             let distance = segment_distance_squared(points[index], points[first], points[last]);

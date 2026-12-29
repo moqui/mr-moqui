@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The git mirror sets of every component (org.moqui.git.GitMirrorSetServices; docs/interfaces/Git-Hosting.md, Mirror sets):
+    what each holds, and of one in use how far its fetches are. -->
+<!-- hemp: tools:outline/GitRepositories -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Mirror Sets" default-menu-index="3">
+
+    <transition name="mirrorSetDetail" method="get"><default-response url="../MirrorSetDetail"/></transition>
+    <transition name="mirrorSetOptions" method="get" read-only="true"><default-response url="../MirrorSetOptions"/></transition>
+
+    <actions>
+        <set field="allowed" from="ec.user.hasPermission('GIT_REPOSITORY_ADMIN')"/>
+        <set field="mirrorSetList" from="[]"/><set field="problemList" from="[]"/>
+        <if condition="allowed">
+            <service-call name="org.moqui.git.GitMirrorSetServices.find#MirrorSets" out-map="found"/>
+            <set field="problemList" from="Array.from(found.problemList ?? [])"/>
+            <script><![CDATA[
+                const say = (template, values) => ec.resource.expand(template, '', values)
+                const progress = (set) => {
+                    if (!set.inUse) return ec.l10n.localize('Not added')
+                    const parts = [say('${fetchedCount} of ${total} fetched', {fetchedCount: set.fetchedCount, total: set.repositoryCount - set.archivedCount})]
+                    if (set.failedCount) parts.push(say('${failedCount} failed', {failedCount: set.failedCount}))
+                    if (set.paused) parts.push(ec.l10n.localize('paused'))
+                    else if (set.heldReason) parts.push(ec.l10n.localize('waiting for disk space'))
+                    if (!set.inFile) parts.push(ec.l10n.localize('not in the component any more'))
+                    return parts.join(', ')
+                }
+                mirrorSetList = Array.from(found.mirrorSetList || []).map((set) => Object.assign({}, set, {
+                    titleText: ec.l10n.localize(set.title), descriptionText: set.description ? ec.l10n.localize(set.description) : '',
+                    progressText: progress(set), countNumber: set.inUse ? set.repositoryCount : set.listedCount}))
+            ]]></script>
+        </if>
+    </actions>
+    <widgets>
+        <section name="MirrorSets" condition="allowed"><widgets>
+            <label type="p" style="m-muted" text="Lists of git repositories that a component names, to keep as read-only mirrors on this server. The repositories of a set are fetched one at a time, with a wait between them."/>
+            <section-iterate name="Problems" list="problemList" entry="problem"><widgets>
+                <label type="p" style="text-negative" text="${problem}" encode="true"/></widgets></section-iterate>
+            <!-- hemp: tools:outline/GitRepositories#emsls -->
+            <form-list name="MirrorSetList" list="mirrorSetList" skip-form="true">
+                <field name="title"><default-field title="Set">
+                    <link text="${titleText}" url="mirrorSetDetail" link-type="anchor"
+                            parameter-map="{mirrorSetId:mirrorSetId, componentName:componentName, setName:setName}"/></default-field></field>
+                <field name="descriptionText"><default-field title="Description"><display/></default-field></field>
+                <field name="componentName"><default-field title="Component"><display/></default-field></field>
+                <field name="countNumber"><default-field title="Repositories"><display format="#,##0"/></default-field></field>
+                <field name="progressText"><default-field title="State"><display/></default-field></field>
+                <field name="actions"><default-field title="">
+                    <dynamic-dialog id="AddMirrorSet" button-text="Add" title="Add ${titleText}" transition="mirrorSetOptions" condition="!inUse"
+                            parameter-map="{componentName:componentName, setName:setName}"/></default-field></field>
+            </form-list>
+        </widgets><fail-widgets><label type="p" text="Mirror sets need the GIT_REPOSITORY_ADMIN permission."/></fail-widgets></section>
+    </widgets>
+</screen>

@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Support Technician finds, corrects and moves records"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Data part of Tools. docs/tools/Database.md, The data grid, and Export and snapshots.</description>
+    <activity id="a66d6" actors="SupportTechnician">
+        <action>finds a record by any of its values</action>
+    </activity>
+    <activity id="ahmzh" actors="SupportTechnician">
+        <action>reviews a record with the records that belong to it</action>
+    </activity>
+    <activity id="ahjun" actors="SupportTechnician">
+        <action>corrects a record, adds one or deletes one</action>
+    </activity>
+    <activity id="aia6k" actors="SupportTechnician">
+        <condition>If many records need it</condition>
+        <action>corrects them together, so that all are saved or none is</action>
+    </activity>
+    <activity id="a71cm" actors="SupportTechnician">
+        <condition>If someone else changed a record meanwhile</condition>
+        <action>reviews its values as they are now, and corrects it again</action>
+    </activity>
+    <activity id="atr30" actors="SupportTechnician">
+        <condition>If figures are needed over the records</condition>
+        <action>calculates over them in a sheet</action>
+    </activity>
+    <activity id="ayfya" actors="SupportTechnician">
+        <condition>If the same selection is needed often</condition>
+        <action>keeps it as a view, and shares it</action>
+    </activity>
+    <break/>
+    <activity id="aan17" actors="SupportTechnician">
+        <condition>If a record is to be read or searched with those that belong to it</condition>
+        <action>defines the document that gathers them</action>
+    </activity>
+    <activity id="aymly" actors="SupportTechnician">
+        <condition>If a search does not find what it should</condition>
+        <action>has the documents indexed again</action>
+    </activity>
+    <break/>
+    <activity id="a8u5n" actors="SupportTechnician">
+        <condition>Before a file is taken in</condition>
+        <action>compares its records with those of the database</action>
+    </activity>
+    <activity id="at82f" actors="SupportTechnician">
+        <action>takes in the records of a file</action>
+    </activity>
+    <activity id="ary74" actors="SupportTechnician">
+        <action>takes records or documents out as files</action>
+    </activity>
+    <activity id="adjg8" actors="SupportTechnician">
+        <condition>If the data of a whole instance is to move</condition>
+        <action>has a snapshot made of it, or takes one in</action>
+    </activity>
+</process-story>

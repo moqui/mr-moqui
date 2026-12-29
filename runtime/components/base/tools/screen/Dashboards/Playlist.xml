@@ -7,6 +7,7 @@
     another app (BOSS Insights › Wall display) takes in its data transition, which the player calls at that screen's path,
     and its dashboard links open the app's Dashboard (the reportLinks map of its root, "Mounting the report screens");
     Tools' Dashboards app keeps its own. What it shows is template/ReportPlaylists.js (player, playerData). -->
+<!-- hemp: tools:outline/Playlists -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Playlist">
     <parameter name="definitionId" required="true"/><parameter name="from"/><parameter name="thru"/>
     <transition name="data" method="get" read-only="true">
@@ -30,6 +31,7 @@
             <text type="tui"><![CDATA[${JSON.stringify({t:'component',name:'report-playlist',props:{source:sri.buildUrl('data').getUrlWithParams(),definitionId:definitionId,from:playlistRange.from,thru:playlistRange.thru,items:playlistEntries,seconds:playlistSeconds}})}]]></text>
             <text type="html,html-print,text"><![CDATA[<p>Open a dashboard below.</p>]]></text>
         </render-mode>
+        <!-- hemp: tools:outline/Playlists#e47gd -->
         <form-list name="PlaylistDashboards" list="playlistEntries" skip-form="true">
             <field name="title"><default-field><link url="${url}" url-type="plain" text="${title}"/></default-field></field>
         </form-list>

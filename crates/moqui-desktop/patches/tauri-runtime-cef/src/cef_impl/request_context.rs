@@ -231,6 +231,7 @@ thread_local! {
 wrap_request_context_handler! {
   struct WebviewRequestContextHandler {
     on_initialized: Arc<Mutex<Option<RequestContextInitContinuation>>>,
+    request_filter: Option<Arc<crate::WebRequestFilter>>,
   }
 
   impl RequestContextHandler {
@@ -240,6 +241,21 @@ wrap_request_context_handler! {
       };
       let request_context = request_context.map(|rc| rc.clone());
       callback(request_context);
+    }
+
+    // MR Moqui patch: the webview's request filter on the requests of its context that are no browser's (a service
+    // worker's); a browser's own go past it in its client's request handler, which CEF asks first.
+    fn resource_request_handler(
+      &self,
+      _browser: Option<&mut Browser>,
+      _frame: Option<&mut Frame>,
+      _request: Option<&mut Request>,
+      _is_navigation: ::std::os::raw::c_int,
+      _is_download: ::std::os::raw::c_int,
+      _request_initiator: Option<&CefString>,
+      _disable_default_handling: Option<&mut ::std::os::raw::c_int>,
+    ) -> Option<ResourceRequestHandler> {
+      self.request_filter.clone().map(request_handler::filtered)
     }
   }
 }
@@ -314,6 +330,7 @@ pub(crate) fn request_context_from_webview_attributes<'a>(
   custom_protocol_scheme: &str,
   scheme_registry: request_handler::SchemeRegistry,
   main_thread: request_handler::MainThreadDispatcher,
+  request_filter: Option<Arc<crate::WebRequestFilter>>,
   on_initialized: RequestContextInitContinuation,
 ) -> Option<RequestContext> {
   let own_cache_path = |cache_path: PathBuf| {
@@ -333,7 +350,12 @@ pub(crate) fn request_context_from_webview_attributes<'a>(
       global_cache_path,
       data_directory,
     ))
-  } else if let Some(identifier) = &webview_attributes.data_store_identifier {
+  } else if let Some(identifier) = webview_attributes
+    .profile_identifier
+    .as_ref()
+    .or(webview_attributes.data_store_identifier.as_ref())
+  {
+    // `profile_identifier`, or the deprecated `data_store_identifier` it replaces.
     // WKWebView's `WKWebsiteDataStore(forIdentifier:)` names a persistent store by UUID.
     // CEF's separate store is a separate request context cache path, so the identifier
     // names a profile directory under the root the way a relative `data_directory` does.
@@ -377,9 +399,12 @@ pub(crate) fn request_context_from_webview_attributes<'a>(
     }
   });
 
-  let mut handler = WebviewRequestContextHandler::new(Arc::new(Mutex::new(Some(wrapped_callback))));
+  let mut handler = WebviewRequestContextHandler::new(
+    Arc::new(Mutex::new(Some(wrapped_callback))),
+    request_filter,
+  );
   let request_context = request_context_create_context(Some(&settings), Some(&mut handler));
-  *rc_holder.lock().unwrap() = request_context.clone();
+  (*rc_holder.lock().unwrap()).clone_from(&request_context);
 
   if let Some(request_context) = request_context.as_ref() {
     for scheme in custom_schemes {

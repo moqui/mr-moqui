@@ -92,14 +92,16 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('ensurePairRoom', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeOut -->
     <service verb="check" noun="SmsSend" allow-remote="false">
         <description>Internal (the adapter before each send, and send#SmsMessage): whether a text from fromNumber to toNumber
             may go now, from userId (empty: the system). allowed, else reasonCode and message: noMessaging, badNumber,
             emergency, numberNotGranted, internationalNotEnabled, premiumNotEnabled, optedOut, consentRequired (isPromotional
             with no sms-consent provider saying yes: an app's, or one a component's conf registers, asked for the system
             too), dailyLimit (the user's and all users' texts, or the system's own; a promotional text also its number's
-            smsMaxPromotionalPerNumber, and one with no user that alone, not the system's). Out also the numbers in E.164
-            and the bridge.</description>
+            smsMaxPromotionalPerNumber, and one with no user that alone, not the system's; a notice with no user from another
+            number than the system's that number's own count, with the same limit). Out also the numbers in E.164 and the
+            bridge.</description>
         <in-parameters>
             <parameter name="fromNumber" required="true"/>
             <parameter name="toNumber" required="true"/>
@@ -132,11 +134,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="note" noun="SmsSent" allow-remote="false">
-        <description>Internal: a text went to the provider (taken, or not known): it counts for the day of userId (empty: the
-            system's) and of the deployment (BucketCounter).</description>
+        <description>Internal: a text went to the provider (taken, or not known): it counts for the day of userId and of
+            the deployment, or with no userId for the system's or fromNumber's (BucketCounter).</description>
         <in-parameters>
             <parameter name="userId"/>
-            <parameter name="fromNumber"><description>With isPromotional, the number whose promotional count it is</description></parameter>
+            <parameter name="fromNumber"><description>The number it went from, whose promotional texts or notices it counts with (empty:
+                the system's)</description></parameter>
             <parameter name="isPromotional" type="Boolean" default="false"/>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('noteSent', context))</script></actions>
@@ -149,12 +152,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userId"/>
             <parameter name="chatRoomId"><description>A room's text to its text member: the room's count</description></parameter>
             <parameter name="counterDay"/>
-            <parameter name="fromNumber"><description>With isPromotional, the number whose promotional count it was</description></parameter>
+            <parameter name="fromNumber"><description>The number it was checked from, whose promotional texts or notices it counted with
+                (empty: the system's)</description></parameter>
             <parameter name="isPromotional" type="Boolean" default="false"/>
         </in-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Sms.js').execute('releaseSend', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/BridgeIn -->
     <service verb="note" noun="SmsKeyword" allow-remote="false">
         <description>Internal: a person sent keyword STOP (opted out of our number), START (back in) or HELP (kept). A STOP
             or START whose messageMillis is older than the pair's last change is stale and changes nothing. On a number of an
@@ -222,6 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:interface/TextMessages framework:process/BridgeIn -->
     <service verb="receive" noun="Sms" allow-remote="false" transaction="ignore">
         <description>Internal (an SMS adapter's webhook, after it checked the provider's signature): a text from theirNumber to
             ourNumber on bridge chatBridgeId, the provider's webhook eventId (the ingest transaction: a repeated webhook does
@@ -236,7 +242,8 @@ along with this software (see the LICENSE.md file). If not, see
             ownerEcho: a text the number's owner sent from another app of theirs (a JMP account's sent carbon,
             plans/JMP-Chat2.md JC1), stored in the pair room as the bridge owner's, unjudged and not sent again. toAgent: an
             RCS message to the business agent, which names no number (ourNumber is the bridge's home number): ours is the
-            person's own number of the RCS bridge, the one of their latest conversation on it, else the home number.</description>
+            person's own number of the RCS bridge, the one of their latest conversation on it, else the home number. backfill
+            (with originMillis): an old text an archive gave, kept at that time and notifying nobody.</description>
         <in-parameters>
             <parameter name="chatBridgeId" required="true"/>
             <parameter name="eventId" required="true"/>
@@ -248,6 +255,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="text" allow-html="any"/>
             <parameter name="mediaList" type="List"/>
             <parameter name="originMillis" type="Long"/>
+            <parameter name="archived" type="Boolean" default="false"/>
             <parameter name="metadata" type="Map" allow-html="any"/>
             <parameter name="ownerEcho" type="Boolean" default="false"/>
             <parameter name="toAgent" type="Boolean" default="false"/>

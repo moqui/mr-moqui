@@ -221,6 +221,16 @@ client_test_components() {
     spec_components test/client "${COMPONENT_SETS[@]}"
 }
 
+# Components with sets of git repositories to mirror (git-mirrors.xml), in any set.
+mirror_set_components() {
+    local set d
+    for set in "${COMPONENT_SETS[@]}"; do
+        for d in "$RUNTIME_DIR/$set"/*; do
+            [ ! -f "$d/git-mirrors.xml" ] || component_name_of "$d"
+        done
+    done
+}
+
 # Candidate lists below come from $(...) and are split on purpose: names hold no spaces or glob characters.
 # shellcheck disable=SC2046
 complete_run_like() {
@@ -299,6 +309,17 @@ complete_task() {
                     ;;
             esac
             ;;
+        gate)
+            case $prev in
+                --commit | --base | --runs | --profiles | --only | --load-seconds) return ;;
+                --data | --out | --runtime | --chromium) echo @files; return ;;
+            esac
+            case $cur in
+                -*) filter_prefix "$cur" --commit --base --data --runtime --chromium --profiles --runs --only --load-seconds \
+                        --allow-outbound --write-ratchet --out --keep --nobuild --release --debug ;;
+                *) filter_prefix "$cur" $(test_components) ;;
+            esac
+            ;;
         test-load)
             case $prev in
                 --server | --ssh | --script | --param | --users | --ramp-up | --duration | --iterations | --scenario | --label | \
@@ -349,16 +370,30 @@ complete_task() {
             esac
             ;;
         opensearch-download) filter_prefix "$cur" -f --force --cache-only "$OPENSEARCH_VERSION" ;;
-        chromium-download) filter_prefix "$cur" --latest --cache-only ;;
-        desktop) filter_prefix "$cur" dev build --release --no-gpl-helper ;;
+        chromium-download) filter_prefix "$cur" --stable --latest --cache-only ;;
+        desktop)
+            case $prev in
+                --bundles) filter_prefix "$cur" deb appimage rpm app dmg; return ;;
+            esac
+            filter_prefix "$cur" dev build --release --no-gpl-helper --bundles
+            ;;
         android) filter_prefix "$cur" emulator init dev build --release --phone --no-speech --window ;;
-        test-all | test-apps | test-framework) filter_prefix "$cur" --lite --debug --release --enterprise --nobuild ;;
+        test-all | test-framework | test-apps) filter_prefix "$cur" --single-build --lite --debug --release --enterprise --nobuild ;;
+        test-limits)
+            case $prev in --junit | --out) echo @dirs; return ;; esac
+            filter_prefix "$cur" --junit --out --lite --debug --release --nobuild
+            ;;
         test-clients) filter_prefix "$cur" client tauri mobile desktop --nobuild ;;
         test-baseline) filter_prefix "$cur" --record ;;
         accept) filter_prefix "$cur" $(spec_components test/acceptance "${COMPONENT_SETS[@]}") --spec --junit \
             --lite --debug --release --enterprise --nobuild ;;
         accept-all) filter_prefix "$cur" --junit --lite --debug --release --enterprise --nobuild ;;
         release-audit) filter_prefix "$cur" --version ;;
+        sbom)
+            case $prev in --version) return ;; esac
+            filter_prefix "$cur" --version
+            ;;
+        advisories) filter_prefix "$cur" --release ;;
         release-test)
             case $prev in
                 --dir) echo @dirs; return ;;
@@ -367,6 +402,14 @@ complete_task() {
             esac
             filter_prefix "$cur" --version --skip --dir --prior-binary --prior-ref --lite --debug --release \
                 --enterprise --nobuild
+            ;;
+        release-archives)
+            case $prev in
+                --dir | --check) echo @dirs; return ;;
+                --sign) echo @files; return ;;
+                --skip) filter_prefix "$cur" $RELEASE_ARCHIVE_PARTS; return ;;
+            esac
+            filter_prefix "$cur" --version --dir --skip --untagged --check --check-homes --sign
             ;;
         compat-check)
             case $prev in
@@ -391,6 +434,7 @@ complete_task() {
             ;;
         release-version) filter_prefix "$cur" --check $(component_names_local) ;;
         release-tag) filter_prefix "$cur" --version --push --sign ;;
+        mirror-sets) filter_prefix "$cur" --check --check-urls $(mirror_set_components) ;;
         autodoc)
             case $prev in
                 --out | --templates | --project | --java) echo @dirs; return ;;
@@ -456,7 +500,7 @@ complete_task() {
             case $cur in
                 -*)
                     filter_prefix "$cur" --lite --debug --release --enterprise --nobuild -c --conf --tgz --with-save --with-tests --with-dev \
-                        --no-data --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
+                        --no-data --with-dir --no-downloads --no-gpl-helper -f --force --binary --embed --embed-opensearch --embed-chromium
                     ;;
                 *) echo @files ;;
             esac

@@ -240,24 +240,30 @@ fn a_rename_edits_the_definition_and_each_reference() {
     assert!(bed.rename(&uri, 8, 94, "two words").unwrap_err().contains("is no name"));
 }
 
-/// An entity field renamed from a find edits two components: refused while the conf does not say which are the
-/// site's, refused when the field is in an upstream one under the lock, and edited when both are the site's.
+/// An entity field renamed from a find edits two components: edited where every one is developed here (the default),
+/// and under the lock refused while the conf does not say which are the site's, refused when the field is in an upstream one under the lock, and edited when both are the site's.
 #[test]
 fn a_rename_into_an_upstream_component_is_refused_under_the_lock() {
-    let mut unknown = LspBed::new("unknown", "");
+    let mut developed = LspBed::new("developed", "");
+    let uri = developed.services_uri();
+    assert_eq!(developed.rename(&uri, 4, 87, "title").unwrap().len(), 2);
+    let mut unknown = LspBed::new(
+        "unknown",
+        r#"<moqui-conf><dev-aide developed-default="false"/></moqui-conf>"#,
+    );
     let uri = unknown.services_uri();
     let message = unknown.rename(&uri, 4, 87, "title").unwrap_err();
     assert!(message.contains("cannot tell which of them are upstream"), "{message}");
     let mut locked = LspBed::new(
         "locked",
-        r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#,
+        r#"<moqui-conf><dev-aide site-component="site" developed-default="false"/></moqui-conf>"#,
     );
     let uri = locked.services_uri();
     let message = locked.rename(&uri, 4, 87, "title").unwrap_err();
     assert!(message.contains("in the upstream component up"), "{message}");
     let mut both = LspBed::new(
         "both",
-        r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#,
+        r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#,
     );
     let uri = both.services_uri();
     assert_eq!(
@@ -374,7 +380,7 @@ fn a_rename_edits_a_key_maps_related_and_refuses_an_implied_one() {
     <field name="partId" type="id" is-pk="true"/><field name="partThing" type="id"/>
     <relationship type="one" related="up.Thing"><key-map field-name="partThing" related="thingId"/></relationship>
 </entity></entities>"#;
-    let conf = r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#;
+    let conf = r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#;
     let mut bed = LspBed::with("key-maps", conf, &[("site/entity/SiteEntities.xml", site)]);
     let uri = bed.uri("up/entity/UpEntities.xml");
     let (line, character) = position(UP_ENTITIES, "name=\"thingId\"", 7);
@@ -533,7 +539,7 @@ fn a_rename_goes_through_alias_all_auto_parameters_and_a_form_binding() {
 "#;
     let mut bed = LspBed::with(
         "through",
-        r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#,
+        r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#,
         &[
             ("up/entity/UpEntities.xml", entities),
             ("site/service/site/ThingServices.xml", services),
@@ -573,7 +579,7 @@ fn a_rename_goes_through_alias_all_auto_parameters_and_a_form_binding() {
 #[test]
 fn the_safety_scan_reaches_dependent_components_and_expressions() {
     let qvue = "<template><div>{{ row.heading }}</div></template>\n";
-    let conf = r#"<moqui-conf><dev-aide site-component="site,up,dep"/></moqui-conf>"#;
+    let conf = r#"<moqui-conf><dev-aide site-component="site,up,dep" developed-default="false"/></moqui-conf>"#;
     let mut bed = LspBed::with("dependents", conf, &[("dep/screen/Thing.qvue", qvue)]);
     let uri = bed.uri("up/entity/UpEntities.xml");
     let (line, character) = position(UP_ENTITIES, "name=\"heading\"", 7);
@@ -585,7 +591,7 @@ fn the_safety_scan_reaches_dependent_components_and_expressions() {
 /// related joins a field of its own name: renaming a field in such an implied map is refused, on either side.
 #[test]
 fn a_rename_is_refused_where_a_relationship_implies_the_key() {
-    let conf = r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#;
+    let conf = r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#;
     let thing_id = position(UP_ENTITIES, "name=\"thingId\"", 7);
     let refused = |name: &str, entities: &str| {
         let mut bed = LspBed::with(name, conf, &[("site/entity/SiteEntities.xml", entities)]);
@@ -628,7 +634,7 @@ fn a_rename_is_refused_where_a_relationship_implies_the_key() {
 /// yet each refuse the rename; a binary file is passed over, and a file that is not UTF-8 refuses it, named.
 #[test]
 fn the_safety_scan_reads_plain_text_everywhere() {
-    let conf = r#"<moqui-conf><dev-aide site-component="site,up,dep"/></moqui-conf>"#;
+    let conf = r#"<moqui-conf><dev-aide site-component="site,up,dep" developed-default="false"/></moqui-conf>"#;
     let heading = position(UP_ENTITIES, "name=\"heading\"", 7);
     let thing_id = position(UP_ENTITIES, "name=\"thingId\"", 7);
     let refused = |name: &str, path: &str, text: &str, (line, character): (u32, u32), new: &str| {
@@ -699,9 +705,9 @@ fn the_safety_scan_reads_plain_text_everywhere() {
     assert!(unsaved.contains("New.xml:1"), "{unsaved}");
 }
 
-// ---- HEMP links (plans/Dev-HEMP.md §3.5, H32) ----
+// ---- HEMP links (plans/archive/Dev-HEMP.md §3.5, H32) ----
 
-const HEMP_CONF: &str = r#"<moqui-conf><dev-aide site-component="site,up"/></moqui-conf>"#;
+const HEMP_CONF: &str = r#"<moqui-conf><dev-aide site-component="site,up" developed-default="false"/></moqui-conf>"#;
 
 /// An outline in `site` whose fields map the entity fields of `up.Thing`.
 const OUTLINE: &str = r#"<screen-outline title="Edit Thing">
@@ -1044,7 +1050,7 @@ fn a_rename_follows_a_hemp_file_changed_on_disk_and_the_upstream_lock() {
     // the site's service, linked from an upstream component's process outline
     let mut locked = LspBed::with(
         "hemp-locked",
-        r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#,
+        r#"<moqui-conf><dev-aide site-component="site" developed-default="false"/></moqui-conf>"#,
         &[("up/hemp/process/SaveThing.xml", PROCESS)],
     );
     let uri = locked.services_uri();
@@ -1176,7 +1182,7 @@ impl LspBed {
     }
 }
 
-const SITE_CONF: &str = r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#;
+const SITE_CONF: &str = r#"<moqui-conf><dev-aide site-component="site" developed-default="false"/></moqui-conf>"#;
 
 /// A field added in place to an upstream entity: an `upstream.edit` diagnostic at it, and Extend in site, which takes
 /// the entity file back to its committed text and makes the site's entity file with the field in an extend-entity.
@@ -1288,6 +1294,17 @@ fn a_field_and_a_column_added_to_upstream_forms_are_form_merges() {
         made.contains("xsi:noNamespaceSchemaLocation=\"http://moqui.org/xsd/mr-xml-screen.xsd\">\n    <form-single name=\"EditThing\">\n        <field name=\"note\" after=\"heading\"><default-field><text-area/></default-field></field>\n    </form-single>\n    <form-list name=\"ThingList\">\n        <field name=\"note\" after=\"heading\"><default-field><display/></default-field></field>\n    </form-list>\n</screen-extend>"),
         "{made}"
     );
+    // an extension the site has at the short path, which the render reads, gets the merge: no full one is made to hide it
+    let short = "<screen-extend>\n    <form-single name=\"EditThing\"/>\n</screen-extend>\n";
+    std::fs::create_dir_all(bed.dir.join("site/screen-extend")).unwrap();
+    std::fs::write(bed.dir.join("site/screen-extend/Things.xml"), short).unwrap();
+    let actions = bed.actions_at(path, 5);
+    let changes = actions[0]["edit"]["documentChanges"].as_array().unwrap();
+    assert_eq!(changes.len(), 2, "no file made: {changes:?}");
+    assert_eq!(
+        changes[1]["textDocument"]["uri"],
+        bed.uri("site/screen-extend/Things.xml")
+    );
     // a field put first, which a merge's after= cannot place, is not mechanical
     let first = UP_SCREEN.replace(
         "<form-single name=\"EditThing\" transition=\"update\">\n",
@@ -1304,7 +1321,8 @@ fn a_field_and_a_column_added_to_upstream_forms_are_form_merges() {
     assert!(bed.actions_at(path, 10).is_empty());
 }
 
-/// With no site component in the conf nothing is upstream: no diagnostic and no action, and the same with the lock off.
+/// With no site component in the conf nothing is upstream: no diagnostic and no action, and the same where the repositories are
+/// developed here (the default) or the lock is off.
 #[test]
 fn with_no_site_component_nothing_is_extended() {
     let path = "up/entity/UpEntities.xml";
@@ -1314,9 +1332,14 @@ fn with_no_site_component_nothing_is_extended() {
     );
     for (name, conf) in [
         ("extend-none", ""),
+        // by default every repository is developed here, with a site component too
+        (
+            "extend-developed",
+            r#"<moqui-conf><dev-aide site-component="site"/></moqui-conf>"#,
+        ),
         (
             "extend-unlocked",
-            r#"<moqui-conf><dev-aide site-component="site" allow-upstream-edits="true"/></moqui-conf>"#,
+            r#"<moqui-conf><dev-aide site-component="site" developed-default="false" allow-upstream-edits="true"/></moqui-conf>"#,
         ),
     ] {
         let mut bed = committed_bed(name, conf);

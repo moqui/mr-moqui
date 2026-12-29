@@ -69,17 +69,28 @@ impl Trie {
     fn build(items: &Items<'_>) -> Trie {
         let mut trie = Trie::default();
         trie.nodes.push((0, 0, 0, 0));
-        trie.fill(0, items, 0);
+        // one level for each byte of a token, and a token may be long: the nodes to fill wait in a list, not on the stack
+        let mut waiting: Vec<(usize, &Items<'_>, usize)> = vec![(0, items, 0)];
+        while let Some((node, items, depth)) = waiting.pop() {
+            trie.fill(node, items, depth, &mut waiting);
+        }
         trie
     }
 
-    fn fill(&mut self, node: usize, items: &Items<'_>, depth: usize) {
+    /// Node `node`, whose tokens `items` are the same in their first `depth` bytes; its children go in `waiting`.
+    fn fill<'a>(
+        &mut self,
+        node: usize,
+        items: &'a Items<'a>,
+        depth: usize,
+        waiting: &mut Vec<(usize, &'a Items<'a>, usize)>,
+    ) {
         // the tokens ending here come first in sorted order
         let ending = items.iter().take_while(|(b, _)| b.len() == depth).count();
         let token_start = self.tokens.len() as u32;
         self.tokens.extend(items[..ending].iter().map(|(_, id)| *id));
         let rest = &items[ending..];
-        let mut groups: Vec<(u8, &Items<'_>)> = Vec::new();
+        let mut groups: Vec<(u8, &'a Items<'a>)> = Vec::new();
         let mut i = 0;
         while i < rest.len() {
             let b = rest[i].0[depth];
@@ -88,16 +99,12 @@ impl Trie {
             i += n;
         }
         let edge_start = self.edges.len() as u32;
-        let mut children = Vec::with_capacity(groups.len());
-        for (b, _) in &groups {
-            let child = self.nodes.len() as u32;
-            self.nodes.push((0, 0, 0, 0));
-            self.edges.push((*b, child));
-            children.push(child);
-        }
         self.nodes[node] = (edge_start, groups.len() as u32, token_start, ending as u32);
-        for ((_, group), child) in groups.iter().zip(children) {
-            self.fill(child as usize, group, depth + 1);
+        for (b, group) in groups {
+            let child = self.nodes.len();
+            self.nodes.push((0, 0, 0, 0));
+            self.edges.push((b, child as u32));
+            waiting.push((child, group, depth + 1));
         }
     }
 
@@ -267,21 +274,23 @@ impl Grammar {
         } else {
             &self.vocab.all
         };
-        self.walk(trie, 0, &self.stacks, &mut allowed);
-        allowed
-    }
-
-    fn walk(&self, trie: &Trie, node: u32, stacks: &[Stack], allowed: &mut [bool]) {
-        for &(b, child) in trie.edges(node) {
-            let next = matcher::step(&self.nodes, stacks, b);
-            if next.is_empty() {
-                continue;
+        // the nodes reached and where the output is at each; a list, since a token may be long
+        let mut waiting = vec![(0, self.stacks.clone())];
+        while let Some((node, stacks)) = waiting.pop() {
+            for &(b, child) in trie.edges(node) {
+                let next = matcher::step(&self.nodes, &stacks, b);
+                if next.is_empty() {
+                    continue;
+                }
+                for &id in trie.tokens(child) {
+                    allowed[id as usize] = true;
+                }
+                if !trie.edges(child).is_empty() {
+                    waiting.push((child, next));
+                }
             }
-            for &id in trie.tokens(child) {
-                allowed[id as usize] = true;
-            }
-            self.walk(trie, child, &next, allowed);
         }
+        allowed
     }
 
     /// `logits` (a step's, one per token id; ids past the vocabulary are refused) with every token the grammar does

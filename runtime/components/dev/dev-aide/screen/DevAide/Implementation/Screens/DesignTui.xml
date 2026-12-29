@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     and its diff) and Extension points. An upstream screen opens in extension mode: every edit goes to the site's
     screen-extend of it, made on its first save. Edits are staged (GuidedEdit.js screenIntent, apply#EditBufferOps);
     Save writes them in kind order. -->
+<!-- hemp: dev-aide:outline/ScreenBuilder -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Design in the terminal" default-menu-include="false">
     <parameter name="rootId"/>
@@ -31,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="tab"/>
     <parameter name="previewQuery"/>
 
-    <transition name="saveBuffer">
+    <transition name="saveBuffer" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.save(guided.screenContext(rootId, path, page).target)
@@ -39,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="saveMine">
+    <transition name="saveMine" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.save(guided.screenContext(rootId, path, page).target, [{rootId: fileRootId, path: filePath}])
@@ -47,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="takeDisk">
+    <transition name="takeDisk" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.discard(guided.screenContext(rootId, path, page).target, {rootId: fileRootId, path: filePath})
@@ -56,7 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="../Design"/>
         <error-response url="../Design"/>
     </transition>
-    <transition name="discardBuffer">
+    <transition name="discardBuffer" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             guided.discard(guided.screenContext(rootId, path, page).target)
@@ -66,7 +67,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="../Design"/>
     </transition>
     <!-- the service a button calls: the index's services by name, and the name typed when the index has none of it -->
-    <transition name="serviceChoices" read-only="true">
+    <transition name="serviceChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'service', limit: 20}).call() || {}
@@ -80,7 +81,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- every intent: its operations for the selected element (GuidedEdit.js screenIntent), staged in the edit file -->
-    <transition name="designEdit">
+    <transition name="designEdit" method="post">
         <actions><script><![CDATA[
             const guided = ec.resource.script('component://dev-aide/service/org/moqui/devaide/GuidedEdit.js')
             const screen = guided.screenContext(rootId, path, page)
@@ -281,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field name="node" from="nodeValue"><default-field><hidden/></default-field></field>
                                         <field name="fieldName"><default-field title="Name"><text-line size="30"/></default-field></field>
                                         <field name="fieldTitle"><default-field title="Title"><text-line size="30"/></default-field></field>
-                                        <field name="widget" from="'display'"><default-field title="Widget"><drop-down allow-empty="false">
+                                        <field name="widget" from="'display'"><default-field title="Widget"><drop-down>
                                             <option key="display"/><option key="text-line"/><option key="text-area"/><option key="date-time"/>
                                             <option key="check"/><option key="drop-down"/><option key="link"/></drop-down></default-field></field>
                                         <field name="after"><default-field title="After"><drop-down allow-empty="true">
@@ -293,7 +294,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <form-single name="AddFilterForm" transition="designEdit">
                                         <field name="intent" from="'addFilter'"><default-field><hidden/></default-field></field>
                                         <field name="node" from="nodeValue"><default-field><hidden/></default-field></field>
-                                        <field name="fieldName"><default-field title="Column"><drop-down allow-empty="false">
+                                        <field name="fieldName"><default-field title="Column"><drop-down>
                                             <list-options list="formFieldOptions" key="${name}" text="${name}"/></drop-down></default-field></field>
                                         <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                                     </form-single>
@@ -313,7 +314,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <form-single name="InsertWidgetForm" transition="designEdit" body-parameters="rawXml">
                                         <field name="intent" from="'insert'"><default-field><hidden/></default-field></field>
                                         <field name="node" from="nodeValue"><default-field><hidden/></default-field></field>
-                                        <field name="where" from="'after'"><default-field title="Where"><drop-down allow-empty="false">
+                                        <field name="where" from="'after'"><default-field title="Where"><drop-down>
                                             <option key="before" text="Before it"/><option key="after" text="After it"/><option key="inside" text="Inside it, last"/></drop-down></default-field></field>
                                         <field name="snippet"><default-field title="Widget"><drop-down allow-empty="true">
                                             <list-options list="snippetOptions" key="${key}" text="${label}"/></drop-down></default-field></field>
@@ -325,7 +326,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <form-single name="AddSectionForm" transition="designEdit">
                                         <field name="intent" from="'addSection'"><default-field><hidden/></default-field></field>
                                         <field name="node" from="nodeValue"><default-field><hidden/></default-field></field>
-                                        <field name="sectionKind" from="'box'"><default-field title="Kind"><drop-down allow-empty="false">
+                                        <field name="sectionKind" from="'box'"><default-field title="Kind"><drop-down>
                                             <option key="box" text="A box"/><option key="related" text="A list of related records"/></drop-down></default-field></field>
                                         <field name="sectionName"><default-field title="Name"><text-line size="30"/></default-field></field>
                                         <field name="sectionTitle"><default-field title="Title"><text-line size="30"/></default-field></field>
@@ -340,7 +341,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field name="node" from="nodeValue"><default-field><hidden/></default-field></field>
                                         <field name="transitionName"><default-field title="Transition"><text-line size="30"/></default-field></field>
                                         <field name="serviceName"><default-field title="Service it calls">
-                                            <drop-down allow-empty="false"><dynamic-options transition="serviceChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
+                                            <drop-down><dynamic-options transition="serviceChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
                                         <field name="linkText"><default-field title="Text"><text-line size="30"/></default-field></field>
                                         <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                                     </form-single>

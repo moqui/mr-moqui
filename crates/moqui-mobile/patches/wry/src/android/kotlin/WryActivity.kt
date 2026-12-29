@@ -6,6 +6,7 @@ package {{package}}
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.webkit.WebView
@@ -43,7 +44,12 @@ abstract class WryActivity : AppCompatActivity() {
 
     open fun onWebViewCreate(webView: WebView) { }
 
-    fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    // The webview's history changed (a navigation, a pushState, back or forward),
+    // so `canGoBack()` may have changed.
+    open fun onWebViewHistoryChanged(webView: WebView) { }
+
+    // MR Moqui patch: open, so the app knows of a page's question while it is open (a call answered waits for it)
+    open fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
         permissionListener = listener
         permissionLauncher.launch(permissions)
     }
@@ -149,6 +155,17 @@ abstract class WryActivity : AppCompatActivity() {
     // MR Moqui patch (crates/moqui-mobile/patches/README.md): an app whose page plays media in the background keeps the
     // webview running as the activity pauses; the app's MainActivity says when
     open fun keepWebViewRunning(): Boolean = false
+
+    // MR Moqui patch: the page went with its renderer (RustWebViewClient.onRenderProcessGone), before the activity is
+    // made again or ends; the app does what the page no longer can
+    open fun onRendererGone() { }
+
+    // MR Moqui patch: whether a file another app answered a page's file field with goes to the page, which reads it with
+    // the app's own rights; the app's MainActivity says
+    open fun takesPicked(uri: Uri): Boolean = true
+
+    // MR Moqui patch: some of the files of one pick were refused by takesPicked
+    open fun pickedRefused() { }
 
     override fun onPause() {
         super.onPause()

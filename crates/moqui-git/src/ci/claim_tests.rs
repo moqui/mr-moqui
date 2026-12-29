@@ -65,7 +65,7 @@ fn fill(fixture: &Fixture) {
         &[
             ("pipelineRunId", s("R1")),
             ("repositoryId", s("app")),
-            ("statusId", s("queued")),
+            ("statusId", s("GciQueued")),
             ("trusted", s("Y")),
             ("commitId", s("0123456789012345678901234567890123456789")),
         ],
@@ -81,7 +81,7 @@ fn fill(fixture: &Fixture) {
                 ("jobName", s(job)),
                 ("poolName", s("mac")),
                 ("image", s("macos")),
-                ("statusId", s("queued")),
+                ("statusId", s("GciQueued")),
                 ("queuedDate", moqui_core::user::now_value()),
                 ("attempt", Value::I64(1)),
             ],
@@ -95,7 +95,7 @@ fn fill(fixture: &Fixture) {
                 ("runnerId", s(runner)),
                 ("runnerPoolId", s("P1")),
                 ("tokenHash", s(&token::hash(&runner_token(runner)))),
-                ("statusId", s("active")),
+                ("statusCode", s("active")),
             ],
         );
     }
@@ -134,7 +134,7 @@ fn status_of(fixture: &Fixture, job: &str) -> String {
     let _authz = fixture.context.disable_authz();
     super::one(&fixture.entity, JOB_RUN, "gitJobRunId", job)
         .unwrap()
-        .and_then(|row| super::field(&row, "statusId"))
+        .and_then(|row| crate::ci::word_of(&row))
         .unwrap_or_default()
 }
 
@@ -178,7 +178,7 @@ fn of_engines_racing_for_one_queued_job_exactly_one_starts_it() {
     assert_eq!(audits.len(), 1);
     assert_eq!(
         super::field(&audits.iter().next().unwrap().clone(), "newValueText").as_deref(),
-        Some("running")
+        Some("GciRunning")
     );
 }
 
@@ -195,7 +195,7 @@ fn a_claim_whose_later_writes_fail_is_queued_again_and_an_old_one_undoes_no_new_
         one(RUNNER_POOL, "runnerPoolId", "P1"),
     );
     let hash_of = || super::field(&one(JOB_RUN, "gitJobRunId", "J1"), "tokenHash").unwrap_or_default();
-    let status = || super::field(&one(JOB_RUN, "gitJobRunId", "J1"), "statusId").unwrap_or_default();
+    let status = || crate::ci::word_of(&one(JOB_RUN, "gitJobRunId", "J1")).unwrap_or_default();
 
     engine::FAIL_AFTER_CLAIM.with(|fail| fail.set(true));
     let failed = engine::claim_job(&fixture.entity, &run, &one(JOB_RUN, "gitJobRunId", "J1"), &pool, None);
@@ -249,6 +249,65 @@ fn registrations_at_once_do_not_pass_the_pools_runner_cap() {
     }
 }
 
+/// Jobs of runs without an owner leave a pool's other places to the owners' runs, also when more of them are queued
+/// than a claim reads.
+#[test]
+fn runs_without_an_owner_take_a_pools_places_up_to_their_limit() {
+    let fixture = fixture_with(
+        "ci-claim-unowned",
+        moqui_core::context::framework_dir(),
+        r#"<git-ci max-unowned-jobs-per-pool="1"/>"#,
+    );
+    fill(&fixture);
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut pool = super::one(&fixture.entity, RUNNER_POOL, "runnerPoolId", "P1")
+        .unwrap()
+        .unwrap();
+    pool.set("maxConcurrent", Value::I64(3));
+    pool.update(&fixture.entity).unwrap();
+    let claim = |runner: &str| {
+        registered::claim(&fixture.entity, &runner_token(runner), false)
+            .unwrap()
+            .map(|claimed| claimed.job_run_id)
+    };
+    assert_eq!(claim("RA").as_deref(), Some("J1"));
+    assert_eq!(claim("RB"), None, "its second job waits");
+
+    row(
+        &fixture,
+        PIPELINE_RUN,
+        &[
+            ("pipelineRunId", s("R2")),
+            ("repositoryId", s("app")),
+            ("statusId", s("GciQueued")),
+            ("trusted", s("Y")),
+            ("ownerId", s("team")),
+        ],
+    );
+    row(
+        &fixture,
+        JOB_RUN,
+        &[
+            ("gitJobRunId", s("J3")),
+            ("pipelineRunId", s("R2")),
+            ("repositoryId", s("app")),
+            ("jobName", s("J3")),
+            ("poolName", s("mac")),
+            ("image", s("macos")),
+            ("statusId", s("GciQueued")),
+            ("queuedDate", moqui_core::user::now_value()),
+        ],
+    );
+    let listed: Vec<String> = engine::queued_jobs(&fixture.entity, 1)
+        .unwrap()
+        .iter()
+        .filter_map(|job| super::field(job, "gitJobRunId"))
+        .collect();
+    assert_eq!(listed, ["J2", "J3"]);
+    assert_eq!(claim("RB").as_deref(), Some("J3"), "an owner's run has a place");
+}
+
 #[test]
 fn two_runners_of_a_pool_with_room_for_one_job_get_one_between_them() {
     let fixture = claims_fixture("ci-claim-pool");
@@ -280,7 +339,7 @@ fn the_token_of_an_ended_job_is_gone_and_an_unknown_one_is_not_valid() {
             let mut row = super::one(&fixture.entity, JOB_RUN, "gitJobRunId", job)
                 .unwrap()
                 .unwrap();
-            row.set("statusId", s(status));
+            row.set("statusId", super::status_value(JOB_RUN, status));
             row.set("tokenHash", s(&token::hash(token)));
             row.set("tokenExpireDate", moqui_core::user::stamp_value(expires));
             row.update(&fixture.entity).unwrap();
@@ -338,6 +397,42 @@ fn a_container_runner_is_given_an_https_url_or_a_loopback_one() {
         refused.contains("git-ci server-url") && refused.contains("git-server public-url") && refused.contains("linux"),
         "{refused}"
     );
+}
+
+/// A fault while a runner is answered goes to the server's log; the runner is told that there is one.
+#[test]
+fn a_fault_is_answered_without_its_text() {
+    let fixture = claims_fixture("ci-runner-fault");
+    let job_token = format!("{}{}", token::JOB_PREFIX, "cd".repeat(32));
+    let _entered = fixture.context.enter();
+    {
+        let _authz = fixture.context.disable_authz();
+        let mut job = super::one(&fixture.entity, JOB_RUN, "gitJobRunId", "J1")
+            .unwrap()
+            .unwrap();
+        job.set("statusId", super::status_value(JOB_RUN, "running"));
+        job.set("tokenHash", s(&token::hash(&job_token)));
+        job.set(
+            "tokenExpireDate",
+            moqui_core::user::stamp_value(crate::ci::now_millis() + 60_000),
+        );
+        job.set("jobSpecJson", s("no plan"));
+        job.update(&fixture.entity).unwrap();
+    }
+    let request = RunnerHttpRequest {
+        method: "GET".into(),
+        path: "jobs/J1/job".into(),
+        query: String::new(),
+        authorization: Some(format!("Bearer {job_token}")),
+        content_length: None,
+        secure: true,
+        client_ip: "127.0.0.1".into(),
+    };
+    let mut response = MemoryResponse::default();
+    runner_http::serve(&request, &mut std::io::empty(), &mut response);
+    assert_eq!(response.status, 500);
+    let answer: serde_json::Value = serde_json::from_slice(&response.body).unwrap();
+    assert_eq!(answer["error"], "the server could not do this; its log says why");
 }
 
 /// SEC-GIT-19: a pool of registered runners that takes untrusted runs gives a job only to a runner that runs its steps

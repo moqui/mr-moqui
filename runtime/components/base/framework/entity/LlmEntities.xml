@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     (SIM_PRODUCTION_ENTITIES in entity/cache.rs). -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmEndpoint" package="moqui.llm" use="configuration" cache="true">
         <description>A model server: its protocol (chat-completions, responses, anthropic-messages, fake, or local for the
             built-in engine in this process, which has no URL), base URL and
@@ -40,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authScheme" type="text-short"><description>The prefix of the key in the auth header, as Bearer; empty
             is the protocol's own</description></field>
         <field name="apiKey" type="text-medium" encrypt="true"/>
-        <field name="headersJson" type="text-very-long"><description>More request headers, a JSON object of name to value</description></field>
+        <field name="headersJson" type="text-very-long" encrypt="true"><description>More request headers, a JSON object of name to value</description></field>
         <field name="connectTimeout" type="number-integer"><description>Seconds; empty is 10</description></field>
         <field name="idleTimeout" type="number-integer"><description>Seconds without a byte of the response before the
             call fails as retryable; empty is 120</description></field>
@@ -49,11 +50,48 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="isLocal" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="many" related="moqui.llm.LlmModel" short-alias="models">
             <key-map field-name="llmEndpointId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dquu7 -->
+    <entity entity-name="LlmHelper" package="moqui.llm" use="configuration" cache="true">
+        <description>A managed helper. Its address is immutable after pairing. The manager keeps the two keys in
+            sealed storage, scoped to this address. Local Only routing requires explicit designation.</description>
+        <field name="helperId" type="id" is-pk="true"/>
+        <field name="description" type="text-medium"/>
+        <field name="baseUrl" type="text-medium"/>
+        <field name="appInstanceId" type="id"/>
+        <field name="environmentId" type="id"><description>Optional operational vault environment of a hand-installed helper</description></field>
+        <field name="isLocal" type="text-indicator" enable-audit-log="true"/>
+        <field name="localRole" type="text-indicator"><description>Y for this server's local helper in a container
+            (switch#LocalHelper): while it is ready it answers the chat models of the local endpoint that it serves, in
+            place of the server's own helper process</description></field>
+        <field name="disabled" type="text-indicator"/>
+        <field name="tlsCertificate" type="text-very-long"/>
+        <field name="state" type="text-short"/>
+        <field name="lastSeen" type="date-time"/>
+        <field name="statusJson" type="text-very-long"/>
+        <field name="catalogJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
+        <index name="LLM_HELPER_URL" unique="true"><index-field name="baseUrl"/></index>
+    </entity>
+
+    <entity entity-name="LlmModelServer" package="moqui.llm" use="configuration" cache="true">
+        <description>Pool membership and current availability. Discovery never overwrites an operator's routing choices.</description>
+        <field name="modelId" type="id" is-pk="true"/>
+        <field name="helperId" type="id" is-pk="true"/>
+        <field name="mode" type="text-short"/>
+        <field name="vision" type="text-indicator"/>
+        <field name="available" type="text-indicator"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="priority" type="number-integer"/>
+        <field name="weight" type="number-integer"/>
+        <relationship type="one" related="moqui.llm.LlmModel"/>
+        <relationship type="one" related="moqui.llm.LlmHelper"/>
+    </entity>
+
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmModel" package="moqui.llm" use="configuration" cache="true">
         <description>A model on an endpoint: providerModel is the name the provider knows it by. The prices are per million
             tokens in currencyUomId; cached input and cache writes cost the input price when theirs are empty. reasoningJson
@@ -93,11 +131,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="promptCacheKey" type="text-indicator"><description>Y: a call sends its conversation's id as
             prompt_cache_key (a moqui-ml-helper serve, OpenAI); N: never; empty: the protocol's own (Responses sends
             it, Chat Completions does not)</description></field>
+        <field name="cacheTtl" type="text-short"><description>1h or 5m: how long an Anthropic model's prompt cache
+            keeps a call's prefix; empty is 1h</description></field>
+        <field name="promptCacheTtl" type="text-short"><description>30m or 12h: OpenAI's prompt_cache_options.ttl
+            (GPT-5.6 and later; 12h on Responses only); empty sends none</description></field>
         <field name="imageMaxSide" type="number-integer"><description>The long side of an image sent to the model, in
             pixels; empty is 1568, and 2576 is the most (Claude 4.7 and later)</description></field>
         <field name="charsPerToken" type="number-decimal"/>
         <field name="disabled" type="text-indicator"/>
-        <field name="lastUpdatedByUserId" type="id"/>
         <relationship type="one-nofk" related="moqui.llm.LlmEndpoint" short-alias="endpoint"/>
         <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom" short-alias="currency">
             <key-map field-name="currencyUomId" related="uomId"/></relationship>
@@ -105,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="modelId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dcpzb -->
     <entity entity-name="LlmModelCapability" package="moqui.llm" use="configuration" cache="true">
         <description>What a model can do: tools, parallel-tools, json-schema, streaming, reasoning-replay, prompt-caching,
             vision (whether it is sent images; with no verdict a Claude model is and another is not).
@@ -119,9 +161,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#djxqy -->
     <entity entity-name="LlmFeatureBinding" package="moqui.llm" use="configuration" cache="true">
         <description>The model a feature uses (assist, title, summarize, classify, ai-field, embed, transcribe,
-            transcribe-live, speak, text-action, or a component's own),
+            transcribe-live, speak, image, image-edit, video, text-action, or a component's own),
             the model to fall back to when that one is disabled or not configured, the reasoning level, and whether the
             feature's calls keep to endpoints marked local (LlmEndpoint.isLocal).</description>
         <field name="featureId" type="id" is-pk="true"/>
@@ -136,6 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="fallbackModelId" related="modelId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dquu7 -->
     <entity entity-name="LlmLocalModel" package="moqui.llm" use="configuration" cache="true">
         <description>A model of the built-in engine (the local endpoint) beyond its catalog entry (plans/archive/Machine-Learning.md
             §2.3 "A model added by hand", §2.4, D13; crates/moqui-llm/src/local/rows.rs). localModelId is the engine's name
@@ -157,6 +201,8 @@ along with this software (see the LICENSE.md file). If not, see
             resolved; empty for a catalog model</description></field>
         <field name="filesLocation" type="text-long"><description>The directory a catalog model's files are read from in
             place of its entry in the store (ml@models-location/id), resolved; empty is the store</description></field>
+        <field name="filesInPlace" type="text-indicator"><description>Y reads filesLocation without changing files.
+            Remove detaches the directory. Empty or N keeps the writable custom download location.</description></field>
         <field name="filesMounted" type="text-indicator"><description>Y when filesLocation was a mount point (another
             disk's) when it was set: it is refused while nothing is mounted on it, so a download never fills the disk
             beneath</description></field>
@@ -171,7 +217,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="device" type="text-short"><description>cpu, metal, cuda, vulkan or auto (an ordinal after a colon, cuda:1); empty is ml@device</description></field>
         <field name="dtype" type="text-short"><description>f32, f16 or bf16; empty is the catalog's or the file's</description></field>
         <field name="idleUnloadMinutes" type="number-integer"/>
-        <field name="lastUpdatedByUserId" type="id"/>
+        <relationship type="one-nofk" title="ConfirmedBy" related="moqui.security.UserAccount">
+            <key-map field-name="confirmedByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="LlmLocalModelSpeed" package="moqui.llm" use="configuration" cache="never">
@@ -184,8 +231,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rateUnit" type="text-short"><description>texts/s, x real time or tokens/s</description></field>
         <field name="triedDate" type="date-time"/>
         <field name="triedByUserId" type="id"/>
+        <relationship type="one-nofk" title="TriedBy" related="moqui.security.UserAccount">
+            <key-map field-name="triedByUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/Model#dkguf -->
     <entity entity-name="LlmModelAlias" package="moqui.llm" use="configuration" cache="true">
         <description>A model name the OpenAI-compatible gateway answers to (/llm/v1), and the model it calls, or the
             feature whose binding (with its fallback and reasoning level) it follows when modelId is empty. A row
@@ -195,13 +245,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureId" type="id"/>
         <field name="description" type="text-medium"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
     </entity>
 
-    <entity entity-name="LlmApiClient" package="moqui.llm" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/Model#dbjvm -->
+    <entity entity-name="LlmApiClient" package="moqui.llm" use="transactional" cache="never" generic-access="read">
         <description>A program that calls the A2A server, the MCP server or the gateway as a user, with an app password or a
-            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAgents and allowedAliases are
-            comma lists, empty for all the user may use. The quota fields override the user's daily quota for this
+            login key of that user. scopes is a comma list of a2a, mcp and gateway; allowedAliases is a comma list, empty
+            for all the user may use; limitAgents and LlmApiClientAgent say the agents. The quota fields override the user's daily quota for this
             client.</description>
         <field name="llmApiClientId" type="id" is-pk="true"/>
         <field name="description" type="text-medium"/>
@@ -209,7 +261,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appPasswordId" type="id"/>
         <field name="loginKey" type="text-medium"><description>The hash a UserLoginKey is stored under</description></field>
         <field name="scopes" type="text-medium"/>
-        <field name="allowedAgents" type="text-long"/>
+        <field name="limitAgents" type="text-indicator"><description>Y: only the agents of LlmApiClientAgent (none without
+            one); empty or N: every agent the user may use</description></field>
         <field name="allowedAliases" type="text-long"/>
         <field name="dailyTokens" type="number-integer"/>
         <field name="dailyCost" type="currency-amount"/>
@@ -221,7 +274,16 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAppPassword" short-alias="appPassword"/>
         <index name="LLM_CLIENT_USER"><index-field name="userId"/></index>
     </entity>
+    <entity entity-name="LlmApiClientAgent" package="moqui.llm" use="transactional" cache="never" generic-access="read">
+        <description>An agent a client of limited agents (limitAgents) may call</description>
+        <field name="llmApiClientId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.llm.LlmApiClient" short-alias="client"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+    </entity>
 
+    <!-- hemp: framework:data-statement/Model#dbjvm -->
     <entity entity-name="LlmQuota" package="moqui.llm" use="configuration" cache="true">
         <description>A limit on a user (userId) or on the members of a group (userGroupId): tokens and cost per period (day
             or month) and requests per minute, for one scope (all, agent, gateway, api; empty is all). A user's own row
@@ -242,7 +304,8 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="LLM_QUOTA_GROUP"><index-field name="userGroupId"/></index>
     </entity>
 
-    <entity entity-name="LlmCall" package="moqui.llm" use="transactional" cache="never" sequence-bank-size="100">
+    <!-- hemp: framework:data-statement/Model#dene7 -->
+    <entity entity-name="LlmCall" package="moqui.llm" use="logging" cache="never" sequence-bank-size="100">
         <description>One provider request (one attempt). source is agent, gateway, api, probe, embed or test. inputTokens is
             all of the prompt; cachedInputTokens (read from the provider's cache) and cacheWriteTokens are parts of it;
             reasoningTokens is the part of outputTokens spent reasoning. cost is from the model's prices at the time of the
@@ -254,11 +317,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="featureId" type="id"/>
         <field name="modelId" type="id"/>
+        <field name="helperId" type="id"/>
+        <field name="helperQueue" type="number-integer"><description>Last observed queue depth at this helper within 30 seconds before dispatch</description></field>
         <field name="llmEndpointId" type="id"/>
         <field name="providerModel" type="text-medium"/>
         <field name="protocol" type="text-short"/>
         <field name="source" type="text-short"/>
         <field name="clientId" type="id"/>
+        <field name="pairedNodeId" type="id"><description>The paired node whose item the call was made for (a voicemail
+            or a call this server takes for it); empty for this server's own</description></field>
         <field name="startDate" type="date-time"/>
         <field name="firstTokenMs" type="number-integer"/>
         <field name="durationMs" type="number-integer"/>
@@ -278,10 +345,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="currencyUomId" type="id"/>
         <field name="requestJson" type="text-very-long"/>
         <field name="responseJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
         <relationship type="one-nofk" related="moqui.llm.LlmEndpoint" short-alias="endpoint"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" title="Client" related="moqui.llm.LlmApiClient">
+            <key-map field-name="clientId" related="llmApiClientId"/></relationship>
+        <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom">
+            <key-map field-name="currencyUomId" related="uomId"/></relationship>
         <index name="LLM_CALL_USER_DATE"><index-field name="userId"/><index-field name="startDate"/></index>
         <index name="LLM_CALL_DATE"><index-field name="startDate"/></index>
         <index name="LLM_CALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
@@ -302,12 +374,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="cost" type="currency-precise"/>
         <field name="createdDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Client" related="moqui.llm.LlmApiClient">
+            <key-map field-name="clientId" related="llmApiClientId"/></relationship>
         <index name="LLM_QRES_USER"><index-field name="userId"/><index-field name="expireDate"/></index>
         <index name="LLM_QRES_CLIENT"><index-field name="clientId"/><index-field name="expireDate"/></index>
     </entity>
     <!-- An admission locks a moqui.server.NamedLock row of scope LlmQuota (user:userId, client:clientId), so admissions
         of one user or client on any node check and reserve one at a time (crates/moqui-llm/src/usage.rs). -->
 
+    <!-- hemp: framework:data-statement/Model#dene7 -->
     <entity entity-name="LlmUsageDaily" package="moqui.llm" use="transactional" cache="never">
         <description>One day of server calls or native harness usage. Only server rows (no driver)
             are rebuilt from LlmCall and counted toward quotas. Calls without a user use _NA_.</description>
@@ -335,6 +411,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rolledUpDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.llm.LlmModel" short-alias="model"/>
+        <relationship type="one-nofk" title="Driver" related="moqui.basic.Enumeration">
+            <key-map field-name="driverEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="Currency" related="moqui.basic.Uom">
+            <key-map field-name="currencyUomId" related="uomId"/></relationship>
         <index name="LLM_USAGE_KEY" unique="true"><index-field name="usageKey"/></index>
         <index name="LLM_USAGE_USER_DAY"><index-field name="userId"/><index-field name="usageDate"/></index>
         <index name="LLM_USAGE_DATE"><index-field name="usageDate"/></index>
@@ -384,6 +464,47 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="LC" name="cost" function="sum"/>
         <alias entity-alias="LC" name="currencyUomId" function="min"/>
     </view-entity>
+    <!-- hemp: framework:data-statement/Model#dvq7m -->
+    <entity entity-name="LlmVideo" package="moqui.llm" use="transactional" cache="never">
+        <description>A video asked of the model bound to the video feature (org.moqui.agent.VideoServices; docs/ai/Built-In-Models.md,
+            "Making videos"), a job of the videos' drain: statusId LvdWaiting, LvdMaking (progress 0 to 1), LvdSaving (made, on
+            its way into the user's Files: too late to cancel), LvdDone (the file in the user's personal drive at driveId and
+            path when it was saved: they may move or delete it), LvdFailed (reasonCode, errorText) or LvdCanceled. The row goes 30 days after it ended, the file stays.</description>
+        <field name="llmVideoId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="prompt" type="text-long"/>
+        <field name="width" type="number-integer"/>
+        <field name="height" type="number-integer"/>
+        <field name="seconds" type="number-integer"/>
+        <field name="seed" type="number-integer"><description>The one asked for, then the one the model took</description></field>
+        <field name="modelName" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="progress" type="number-float"/>
+        <field name="attemptCount" type="number-integer"><description>How often a server began it: one cut off by its server's
+            stop is made once more</description></field>
+        <field name="driveId" type="id"/>
+        <field name="path" type="text-medium"/>
+        <field name="reasonCode" type="text-short"/>
+        <field name="errorText" type="text-long"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="startedDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <relationship type="one" title="LlmVideo" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.ResourceDrive"/>
+        <index name="LLM_VIDEO_USER"><index-field name="userId"/><index-field name="requestedDate"/></index>
+        <index name="LLM_VIDEO_STATUS"><index-field name="statusId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType description="Video Made by a Model" statusTypeId="LlmVideo"/>
+            <moqui.basic.StatusItem statusId="LvdWaiting" statusTypeId="LlmVideo" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="LvdMaking" statusTypeId="LlmVideo" sequenceNum="2" description="Making"/>
+            <moqui.basic.StatusItem statusId="LvdSaving" statusTypeId="LlmVideo" sequenceNum="3" description="Saving"/>
+            <moqui.basic.StatusItem statusId="LvdDone" statusTypeId="LlmVideo" sequenceNum="4" description="Done"/>
+            <moqui.basic.StatusItem statusId="LvdFailed" statusTypeId="LlmVideo" sequenceNum="5" description="Failed"/>
+            <moqui.basic.StatusItem statusId="LvdCanceled" statusTypeId="LlmVideo" sequenceNum="6" description="Canceled"/>
+        </seed-data>
+    </entity>
+
     <view-entity entity-name="LlmQuotaReservationSummary" package="moqui.llm">
         <description>LlmQuotaReservation summed for the quota checks: a find that selects only tokens and cost reads one
             row of the reservations its conditions match (on userId, clientId, source, expireDate).</description>

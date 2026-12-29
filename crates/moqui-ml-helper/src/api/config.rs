@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's settings (plans/Candle-Vulkan.md §6, RH2, RH3), read in this one place, in either of two forms:
+//! The serve mode's settings (plans/archive/Candle-Vulkan.md §6, RH2, RH3), read in this one place, in either of two forms:
 //!
 //! - **Standalone** (RH3, [`crate::standalone`]): a TOML file (`--config helper.toml`) and flags (`--models`,
 //!   `--model`, ...) naming catalog models with their own settings, which this builds into the `configure` and model
@@ -39,7 +39,14 @@ use moqui_ml_proto::types as w;
 use serde_json::{Map, Value as Json};
 
 /// The modes a model offered may be of, and the routes each answers.
-pub(crate) const SERVED: [Mode; 5] = [Mode::Chat, Mode::Embed, Mode::Stt, Mode::Tts, Mode::Classify];
+pub(crate) const SERVED: [Mode; 6] = [
+    Mode::Chat,
+    Mode::Embed,
+    Mode::Stt,
+    Mode::Tts,
+    Mode::Classify,
+    Mode::Image,
+];
 
 /// What a serve-mode helper runs with.
 #[derive(Clone, Debug)]

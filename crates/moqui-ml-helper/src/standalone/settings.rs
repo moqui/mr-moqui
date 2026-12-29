@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A standalone helper's settings (plans/Candle-Vulkan.md §6, RH3; docs/interfaces/Ml-Helper.md, Standalone): a TOML
+//! A standalone helper's settings (plans/archive/Candle-Vulkan.md §6, RH3; docs/interfaces/Ml-Helper.md, Standalone): a TOML
 //! file (`--config helper.toml`) and the command line's flags over it, read by `serve`, `pull` and `list` alike. The
 //! names are the server's `ml` conf attributes and `LlmLocalModel` fields, in the conf's kebab case; every setting has
 //! a default, so `--models <dir> --model <id>` is enough.
@@ -24,7 +24,9 @@
 //! threads = 0                       # compute threads; 0 is candle's own count
 //! max-concurrent = 4                # session threads, or "auto" (from the device)
 //! max-memory-mb = 0                 # what loaded models may hold in the host's memory; 0 is no limit but the free
-//! idle-unload-minutes = 30
+//! idle-unload-minutes = 120
+//! call-timeout-seconds = 120       # how long a call may take, its prompt included (ml@call-timeout-seconds)
+//! parked-mb = 8192                 # a Qwen4 model's RAM for parked conversations, unless its catalog entry sets one
 //! map-weights = true                # a GGUF's CPU tensors mapped from the file (ml@map-weights); false on a network fs
 //! listen = "127.0.0.1:8090"         # serve's --listen
 //! keys = "keys.txt"                 # serve's --keys
@@ -46,15 +48,16 @@
 //! that a default would serve better.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use moqui_ml_meta::device::DeviceKind;
-use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings};
+use moqui_ml_proto::types::{DownloadPolicy, EngineConfig, OwnSettings, DEFAULT_CALL_TIMEOUT_SECONDS};
 use serde::Deserialize;
 
 /// The default of `max-concurrent` (the server's `ml@max-concurrent`).
 pub const DEFAULT_MAX_CONCURRENT: usize = 4;
 /// The default of `idle-unload-minutes` (the server's `ml@idle-unload-minutes`).
-pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 30;
+pub const DEFAULT_IDLE_UNLOAD_MINUTES: u64 = 120;
 /// The default models location, in the settings file's directory, else the current one.
 pub const DEFAULT_MODELS_LOCATION: &str = "models";
 
@@ -123,6 +126,8 @@ struct File {
     max_concurrent: Option<Count>,
     max_memory_mb: Option<u64>,
     idle_unload_minutes: Option<u64>,
+    call_timeout_seconds: Option<u64>,
+    parked_mb: Option<u64>,
     map_weights: Option<bool>,
     listen: Option<String>,
     keys: Option<PathBuf>,
@@ -148,7 +153,7 @@ struct FileModel {
 }
 
 /// A model offered, by its catalog id, with its own settings.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, Deserialize)]
 pub struct Model {
     pub id: String,
     pub own: OwnSettings,
@@ -167,8 +172,12 @@ pub struct Settings {
     /// Where the binary's scripts may be written out, in order ([`super::scripts::places`]: the user's cache, then the
     /// models location's `.scripts`).
     pub script_places: Vec<PathBuf>,
+    /// Where compiled kernels are kept when the models location cannot be written: in the user's cache.
+    pub own_kernels: Option<PathBuf>,
     /// Catalogs beside the framework's.
     pub catalogs: Vec<PathBuf>,
+    /// The `parked_mb` of a catalog model that offers it and whose entry sets none (the server's `ml@parked-mb`).
+    pub parked_mb: u64,
     /// The models named; none offers every catalog model whose files are here.
     pub models: Vec<Model>,
     pub listen: Option<String>,
@@ -250,6 +259,10 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     let threads = usize::try_from(file.threads.unwrap_or(0)).map_err(|_| "threads is too large".to_string())?;
     let models_location = absolute(models_location);
     let script_places = super::scripts::places(&models_location);
+    let call_timeout_seconds = file.call_timeout_seconds.unwrap_or(DEFAULT_CALL_TIMEOUT_SECONDS);
+    if call_timeout_seconds == 0 {
+        return Err("call-timeout-seconds is 0: a call needs some time".to_string());
+    }
     let engine = EngineConfig {
         enabled: true,
         models_location,
@@ -264,6 +277,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
         max_concurrent,
         max_memory_mb,
         idle_unload_minutes: file.idle_unload_minutes.unwrap_or(DEFAULT_IDLE_UNLOAD_MINUTES),
+        call_timeout: Duration::from_secs(call_timeout_seconds),
         device,
         map_weights: file.map_weights.unwrap_or(true),
         ..EngineConfig::default()
@@ -302,6 +316,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
     Ok(Settings {
         engine,
         script_places,
+        own_kernels: super::scripts::user_cache().map(|cache| cache.join("kernels")),
         scripts: flags
             .scripts
             .clone()
@@ -313,6 +328,7 @@ fn resolve(file: File, base: &Path, flags: &Flags) -> Result<Settings, String> {
             .into_iter()
             .map(|path| absolute(within(base, path)))
             .collect(),
+        parked_mb: file.parked_mb.unwrap_or(moqui_ml_meta::catalog::DEFAULT_PARKED_MB),
         models,
         listen: file.listen,
         keys: file.keys.map(|path| absolute(within(base, path))),

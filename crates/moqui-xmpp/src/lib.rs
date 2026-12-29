@@ -29,6 +29,7 @@
 //! What is advertised is one list ([`features`]), so service discovery and the docs' XEP-0479 claims cannot drift
 //! apart from what the session answers.
 
+// hemp: framework:interface/ChatFederation
 /// The element type stanzas are, for the host's federation code (moqui-host links no XML crate of its own).
 pub use minidom;
 
@@ -73,7 +74,8 @@ pub struct Config {
     pub max_stanza_bytes: usize,
     /// How long a FAST token lasts.
     pub fast_token_lifetime: Duration,
-    /// The version answered to XEP-0092 software version queries; empty answers none.
+    /// The version answered to XEP-0092 software version queries; empty answers none, as the host leaves it: any user of a
+    /// federated server may ask (OWASP ASVS 13.4.6).
     pub software_version: String,
     /// Whether external services (XEP-0215) hand out TURN credentials (`xmpp-server@turn-enabled`, off by default). While off,
     /// the feature is not advertised and a request is answered with no services.
@@ -113,6 +115,10 @@ impl Config {
     }
 }
 
+/// The failed sign-ins by source address, which the servers of one node share ([`Server::sharing_guard`]).
+#[derive(Clone)]
+pub struct SignInGuard(Arc<Mutex<SourceGuard>>);
+
 /// What every session of the server shares.
 pub struct Server {
     /// The settings each session takes as it starts and keeps ([`Server::config`]), which [`Server::apply`] replaces.
@@ -122,7 +128,7 @@ pub struct Server {
     /// Failed sign-ins per source address (moqui-lib's guard, as the SIP engine counts failed digests). An account is
     /// never locked by them. The host shares one with each server it starts ([`Server::sharing_guard`]), so a source
     /// blocked before a new start stays blocked.
-    pub guard: Arc<Mutex<SourceGuard>>,
+    guard: SignInGuard,
     /// Stanzas to other servers (push notifications to app servers).
     pub outbound: Box<dyn Outbound>,
     /// Turns true when its sessions are to end ([`Server::stop_sessions`]).
@@ -144,11 +150,7 @@ impl Server {
 
     /// A server whose failed sign-ins are counted in `guard`, which an earlier server of the same node counted in too
     /// (plans/archive/Runtime-Config.md RC8: a new start for another domain or port blocks the sources the last one blocked).
-    pub fn sharing_guard(
-        config: Config,
-        backend: Arc<dyn backend::Backend>,
-        guard: Arc<Mutex<SourceGuard>>,
-    ) -> Arc<Server> {
+    pub fn sharing_guard(config: Config, backend: Arc<dyn backend::Backend>, guard: SignInGuard) -> Arc<Server> {
         Server::built(config, backend, Box::new(NoFederation), guard)
     }
 
@@ -158,21 +160,21 @@ impl Server {
         config: Config,
         backend: Arc<dyn backend::Backend>,
         outbound: Box<dyn Outbound>,
-        guard: Arc<Mutex<SourceGuard>>,
+        guard: SignInGuard,
     ) -> Arc<Server> {
         Server::built(config, backend, outbound, guard)
     }
 
     /// A guard of failed sign-ins with the server's policy, for [`Server::sharing_guard`].
-    pub fn new_guard() -> Arc<Mutex<SourceGuard>> {
-        Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default())))
+    pub fn new_guard() -> SignInGuard {
+        SignInGuard(Arc::new(Mutex::new(SourceGuard::new(GuardPolicy::default()))))
     }
 
     fn built(
         config: Config,
         backend: Arc<dyn backend::Backend>,
         outbound: Box<dyn Outbound>,
-        guard: Arc<Mutex<SourceGuard>>,
+        guard: SignInGuard,
     ) -> Arc<Server> {
         let registry = registry::Registry::with_limits(config.routed_rate, config.routed_burst);
         Arc::new(Server {
@@ -226,6 +228,11 @@ impl Server {
 /// [`NoFederation`].
 pub trait Outbound: Send + Sync {
     fn send(&self, stanza: minidom::Element) -> Result<(), String>;
+
+    /// Whether `domain` is reached without a new connection: its stream is open, or no stream is opened for it here.
+    fn reaches(&self, _domain: &str) -> bool {
+        true
+    }
 }
 
 /// No federation: a stanza for another server is not sent.
@@ -241,5 +248,35 @@ impl Outbound for NoFederation {
 /// the error returned for a stanza of ours that could not be sent, in the client namespace with the remote domain it
 /// came from. It is called on the stream's task, so it hands the stanza on rather than waiting.
 pub trait Router: Send + Sync {
-    fn route(&self, domain: &str, stanza: minidom::Element);
+    /// Hand on `stanza` from `domain`; `place` is kept until its work has ended.
+    fn route(&self, domain: &str, stanza: minidom::Element, place: Place);
+
+    /// Wait for a [`Place`] in the router's work for one more stanza. An inbound stream asks before it hands one on,
+    /// and reads nothing more until it has it, so what other servers send waits at their end while the work is full.
+    /// A router that keeps no count has always one.
+    fn place(&self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Place> + Send + '_>> {
+        Box::pin(async { Place::default() })
+    }
+}
+
+/// A stanza's place in the work of a [`Router`] that bounds it, given back when dropped; the default is none (a stanza
+/// that is not counted: an iq's answer).
+#[derive(Default)]
+pub struct Place {
+    _held: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// The next free place of `places`, waited for.
+    pub async fn of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Place {
+        Place {
+            _held: std::sync::Arc::clone(places).acquire_owned().await.ok(),
+        }
+    }
+
+    /// A place of `places` when one is free now.
+    pub fn try_of(places: &std::sync::Arc<tokio::sync::Semaphore>) -> Option<Place> {
+        let held = std::sync::Arc::clone(places).try_acquire_owned().ok()?;
+        Some(Place { _held: Some(held) })
+    }
 }

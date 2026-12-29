@@ -31,7 +31,7 @@
 //!
 //! The actions:
 //!
-//! - `restart` and `rollback` are instance actions ([`crate::actions::request`]): run now when they open no vault item
+//! - `restart` and `rollback` are instance actions ([`crate::actions::request_as`]): run now when they open no vault item
 //!   or the environment has machine access, else their lease is asked for and they wait for an approver, who opens it
 //!   from the incident (Approve goes on to the lease dialog). A rollback is the deploy path's (M3).
 //! - `isolate-instance` drains the instance over its manager link.
@@ -82,7 +82,7 @@ struct Step {
 fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibError> {
     let row = one(facade, RECOVERY_ACTION, "recoveryActionId", recovery_action_id)?
         .ok_or_else(|| fail(format!("No recovery action {recovery_action_id}")))?;
-    if !matches!(field(&row, "statusId").as_str(), "Persisted" | "Running") {
+    if !matches!(field(&row, "statusId").as_str(), "RcaPersisted" | "RcaRunning") {
         return Err(fail(format!(
             "Recovery action {recovery_action_id} is {}, not active",
             field(&row, "statusId")
@@ -91,7 +91,7 @@ fn step_of(facade: &EntityFacade, recovery_action_id: &str) -> Result<Step, LibE
     let decision_id = field(&row, "recoveryDecisionId");
     let decision = one(facade, RECOVERY_DECISION, "recoveryDecisionId", &decision_id)?
         .ok_or_else(|| fail(format!("Recovery action {recovery_action_id} names no decision")))?;
-    if field(&decision, "statusId") != "Approved"
+    if field(&decision, "statusId") != "RcdApproved"
         || ["monitorIncidentId", "action", "target", "recoveryAdapterId"]
             .iter()
             .any(|name| field(&decision, name) != field(&row, name))
@@ -198,7 +198,7 @@ pub fn run(
             }
             let instance_id = instance_of(facade, &step)?;
             authorize(&environment_of(facade, &instance(facade, &instance_id)?)?, &step)?;
-            let requested = actions::request(factory, facade, registry, &instance_id, verb, false)?;
+            let requested = actions::request_as(factory, facade, registry, &instance_id, verb, false, false)?;
             let waiting = requested.status == actions::WAITING;
             Ok(Answer {
                 status: if waiting { "waiting" } else { "done" }.to_string(),

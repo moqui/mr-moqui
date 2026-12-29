@@ -102,6 +102,12 @@ along with this software (see the LICENSE.md file). If not, see
                 table for moqui.basic.Enumeration). Empty or 'none' means load nothing, use 'all' to load all found
                 data files regardless of type.</xs:documentation></xs:annotation>
             </xs:attribute>
+            <xs:attribute name="demo-data-confirmed" type="xs:string" default="false"><xs:annotation><xs:documentation>
+                True for a server made to be a demo, whose instance@purpose is production: demo data, whose accounts have
+                published passwords, loads there without a confirmation, by empty-db-load too. False, the default: a load
+                with demo data on a production instance names those accounts and waits for a confirmation, and
+                empty-db-load leaves the demo data out.</xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="on-start-load-types" type="xs:string"><xs:annotation><xs:documentation>
                 Comma-separated list of data file types to load on start. Empty or 'none' means load nothing.
                 Does not run if empty-db-load runs.</xs:documentation></xs:annotation>
@@ -261,7 +267,11 @@ along with this software (see the LICENSE.md file). If not, see
                 the release is under watch-hours old, else the same version historical-offset-hours earlier. Error rate
                 (5xx), p95 request latency and the operation rollback rate are compared; too few samples give no
                 verdict, and gaps or lost telemetry mark a verdict degraded, never healthy. A regression at
-                incident-severity opens or joins the service's incident.</xs:documentation></xs:annotation>
+                incident-severity opens or joins the service's incident. Each client version with attempts or client
+                events in the last client-window-hours is compared too, per subject (a task, crashes, frustration, a
+                search scope): completion, crash_rate, cost_p50, frustration_rate and zero_result_rate, each with its
+                min-samples; its regressions open or join the service's client incident (source client).
+                </xs:documentation></xs:annotation>
             <xs:attribute name="enabled" type="boolean"><xs:annotation><xs:documentation>false stops the detector. Default true.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="window-minutes" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The candidate window. Default 60.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after a release its version is compared with the previous version. Default 24.</xs:documentation></xs:annotation></xs:attribute>
@@ -278,6 +288,20 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="incident-severity"><xs:annotation><xs:documentation>The least severity of a regression
                 that opens an incident: major (the default) or critical.</xs:documentation></xs:annotation>
                 <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="major"/><xs:enumeration value="critical"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="client-window-hours" type="xs:decimal"><xs:annotation><xs:documentation>A client version's candidate window, and the window before its release the version before is read over. Default 24.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-watch-hours" type="xs:decimal"><xs:annotation><xs:documentation>How long after its release (its marker, else when its records were first seen) a client version is compared with the version before. Default 168.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Attempts at a task each side needs for a completion verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="completion-drop" type="xs:decimal"><xs:annotation><xs:documentation>The least fall of a task's completion (ok attempts over attempts) that is a regression; 0.05 is five points. Default 0.05.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a crash_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of app.crash or device.anr the candidate needs for a crash regression. Default 3.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crash-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of crashes per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Ok attempts at a task each side needs for a cost_p50 verdict. Default 50.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cost-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the median time of ok attempts that is a regression. Default 1.2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Active sender-days each side needs for a frustration_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-min-senders" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The senders of frustration events the candidate needs for a frustration regression. Default 5.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="frustration-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of frustration events per active sender-day that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-min-samples" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>Searches of a scope each side needs for a zero_result_rate verdict. Default 20.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="zero-result-ratio" type="xs:decimal"><xs:annotation><xs:documentation>The least ratio of the share of searches with no result that is a regression. Default 2.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element>
         <xs:element name="recovery" minOccurs="0"><xs:complexType>
             <xs:annotation><xs:documentation>Recovery (plans/archive/Monitoring.md, Later: Recovery): for an open incident, the
@@ -390,6 +414,106 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="replay-unmask-selector" type="xs:string"><xs:annotation><xs:documentation>A CSS
                 selector whose text is recorded as is (menus and labels, say); all other text and every input is
                 masked.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="client" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>Client telemetry (docs/tools/Monitoring.md, Client events): the events
+                browsers, apps and other clients may send as OTel log records with an EventName, over /rum/logs or an
+                ingest key's /v1/logs, and their attempt spans (moqui.attempt). A record whose event is not declared
+                here, or whose level is above the sender's, is refused; an attribute not declared for its event, an
+                enum value not in its list, and a text value that looks like an e-mail address, phone number, card
+                number, IBAN, IP address, a run of 9 or more digits or is longer than max-string are dropped. Each
+                refusal is counted on /metrics (client_events_refused by reason, client_attributes_dropped). A
+                moqui.telemetry.deletion_request event deletes the records sent with its moqui.deletion.id and
+                refuses later records with that token for 7 days. Read on each batch.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="event" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One event a client may send. A component declares its own in its
+                        MoquiConf.xml, named in its own namespace. An ingest key's event in the namespace (the first
+                        name segment) of a declared event must be declared; a browser's must always be.
+                    </xs:documentation></xs:annotation>
+                    <xs:attribute name="name" type="xs:string" use="required"/>
+                    <xs:attribute name="level" use="required"><xs:annotation><xs:documentation>The lowest level that
+                        sends it: crash, error or interaction.</xs:documentation></xs:annotation>
+                        <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="crash"/>
+                            <xs:enumeration value="error"/><xs:enumeration value="interaction"/></xs:restriction>
+                        </xs:simpleType></xs:attribute>
+                    <xs:attribute name="attributes" type="xs:string"><xs:annotation><xs:documentation>Comma-separated
+                        attribute names the event keeps; every other is dropped. Empty keeps none.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="enums" type="xs:string"><xs:annotation><xs:documentation>The values an
+                        attribute may take, as name=value|value, separated by semicolons
+                        (moqui.frustration.type=rage|dead|error). A value not in the list is dropped.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-per-minute" type="xs:positiveInteger"><xs:annotation><xs:documentation>
+                        The records of this event one sender (an ingest key, or a user and visit) may send a minute;
+                        more are refused. No limit when empty.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="level" default="off"><xs:annotation><xs:documentation>The ceiling of what clients
+                collect on this instance: off (nothing), crash (crashes and hangs), error (and errors and failed
+                attempts) or interaction (and attempts, form, search and frustration events). Default off. A user's
+                preference telemetry.client.level may lower it, never raise it; get#BrowserSettings answers the
+                result.</xs:documentation></xs:annotation>
+                <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="off"/>
+                    <xs:enumeration value="crash"/><xs:enumeration value="error"/>
+                    <xs:enumeration value="interaction"/></xs:restriction></xs:simpleType></xs:attribute>
+            <xs:attribute name="user-may-lower" type="boolean" default="true"><xs:annotation><xs:documentation>Whether
+                a user's preference telemetry.client.level lowers their level, and off also ends browser tracing
+                (telemetry/browser) for them. False leaves the setting (Reports of errors and
+                use, in the account menu) out. Default true.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="session-id" type="boolean" default="false"><xs:annotation><xs:documentation>Whether a
+                client sends a random session.id, rotated after 30 minutes idle or 4 hours and never kept across
+                restarts, on its attempts. Default false: a client sends none. The server writes the user and the visit on
+                what a signed-in browser sends, whatever this says.</xs:documentation>
+            </xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-timeout-seconds" type="xs:positiveInteger" default="600"><xs:annotation>
+                <xs:documentation>Seconds after which a client ends an open attempt with outcome timeout. Default
+                600.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="small-group" type="xs:positiveInteger" default="5"><xs:annotation><xs:documentation>
+                The fewest people a group of the shipped client datasets (experience-*) shows, by the user.id of its records;
+                a smaller one is suppressed. A record with no user counts as nobody. Default 5.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-string" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>
+                The longest text attribute value, in characters, a client record keeps. Default 64.
+            </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="semconv-version" type="xs:string" default="1.40.0"><xs:annotation><xs:documentation>
+                The OTel semantic conventions version the declared events follow, which clients send as
+                telemetry.schema_url. Default 1.40.0.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="private-path" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+            <xs:annotation><xs:documentation>A part of the site where nobody's browser reports anything
+                (docs/tools/Monitoring.md, Private paths). On such a page js/WebrootRum.js records no click, form, attempt,
+                error, navigation, request or page load, and a session replay stops there for the rest of that page load.
+                The server drops each record, client event and replay chunk of a browser that names one, counted on
+                /metrics as client_events_refused with the reason private. The server's own traces of the requests for these
+                pages stay. The framework has none; a component adds its own in its MoquiConf.xml. Read on each
+                batch and for each page.</xs:documentation></xs:annotation>
+            <xs:attribute name="path" type="xs:string" use="required"><xs:annotation><xs:documentation>A path from the
+                root, such as /apps/village: it and all below it, by whole segments, so not /apps/villages. A path under
+                /apps is meant under /qapps and the other render mounts too, and with a render extension
+                (village.qvt).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType></xs:element>
+        <xs:element name="cases" minOccurs="0"><xs:complexType>
+            <xs:annotation><xs:documentation>The cases business dataset (docs/tools/Monitoring.md, Cases): each statusId
+                change of a case entity, from its EntityAuditLog rows, with the wait since its previous change, whether
+                the case was in the new status before (loop), whether StatusFlowTransition allows it, and the primary
+                user group of who made it (never the user). Indexed by index#BusinessDataset of the cases dataset, and
+                read only once that dataset is admitted. A component adds its own case entities in its
+                MoquiConf.xml.</xs:documentation></xs:annotation>
+            <xs:sequence>
+                <xs:element name="case" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>One entity whose statusId changes are a case's steps. Its
+                        statusId must be audited (enable-audit-log on the field).</xs:documentation></xs:annotation>
+                    <xs:attribute name="entity" type="xs:string" use="required"/>
+                    <xs:attribute name="key" type="xs:string" use="required"><xs:annotation><xs:documentation>The
+                        entity's primary key field, whose value is the case id (EntityAuditLog.pkPrimaryValue).
+                    </xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+            </xs:sequence>
+            <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether the
+                cases dataset is indexed. Default false: the history stays in the instance and no case event is
+                indexed until an administrator turns it on.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType></xs:element></xs:sequence>
         <xs:attribute name="enabled" type="boolean"/>
         <xs:attribute name="sample-ratio" type="xs:string"><xs:annotation><xs:documentation>The share of traces, 0 to
@@ -412,6 +536,34 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="tail-traces" type="xs:positiveInteger"><xs:annotation><xs:documentation>Traces whose
             unsampled spans wait for the root's tail decision; spans of further traces are dropped. Default 1024.
             </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="root-sample-ratio" type="xs:string"><xs:annotation><xs:documentation>The share of fast,
+            successful request and job roots stored, and of slow roots past their full trace, decided from the trace
+            id (0 to 1). A failed root is always stored. Default 0.01.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="visit-root-sample-ratio" type="xs:string"><xs:annotation><xs:documentation>root-sample-ratio
+            for a request root of a visit, which the Visit screens list and count, so their counts are a sample below 1.
+            Default 0.1.</xs:documentation>
+        </xs:annotation></xs:attribute>
+        <xs:attribute name="kept-trace-interval-seconds" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>A
+            failed or slow trace keeps its child spans only when no trace of the same root (kind, name and route,
+            digits ignored, and why it was kept) did within this many seconds; later ones keep their root and their
+            failed or slow spans. 0 keeps every one whole. Default 3600.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="kept-traces-per-hour" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The
+            most failed or slow traces kept whole in an hour, across roots; later ones keep their root and their failed
+            or slow spans. 0 has no bound. Default 4.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="kept-trace-spans" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>The most
+            child spans a kept trace that was not head-sampled stores: its failed spans first, then its slowest, each
+            with its parents; the rest are counted on the root (moqui.trace.omitted_spans). 0 has no bound. Default
+            32.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="slow-statement-ms" type="xs:nonNegativeInteger"><xs:annotation><xs:documentation>In a kept
+            trace that was not head-sampled, a statement span that succeeded faster than this is left out and counted
+            on the root (moqui.trace.omitted_spans). 0 keeps every statement. Default 10.</xs:documentation>
+        </xs:annotation></xs:attribute>
+        <xs:attribute name="retention-batch-rows" type="xs:positiveInteger"><xs:annotation><xs:documentation>The rows
+            one retention batch deletes, each batch its own transaction. Default 5000.</xs:documentation>
+        </xs:annotation></xs:attribute>
+        <xs:attribute name="retention-max-minutes" type="xs:positiveInteger"><xs:annotation><xs:documentation>How long
+            one retention run deletes from one index; the next run goes on. Default 30.</xs:documentation>
+        </xs:annotation></xs:attribute>
         <xs:attribute name="tail-trace-spans" type="xs:positiveInteger"><xs:annotation><xs:documentation>Spans one
             trace holds while its root decides, on the thread under an open root and in the export's buffer; past it a
             span is dropped and counted; on the thread a failed or slow frame takes the place of an ordinary one. Default
@@ -472,6 +624,11 @@ along with this software (see the LICENSE.md file). If not, see
             an open document that takes longer is slow. An author sees a warning with the time, and the server logs
             one line naming the document and the time. Default 250; a value that is not a positive number keeps the
             default.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="max-ms" type="xs:string" default="2000"><xs:annotation><xs:documentation>Milliseconds: how
+            long a calculation of an open document, a save or a refresh may take; 0 is no limit (an export has none). Past
+            it the formulas not done hold #CALC!, "not calculated in time", and so does a formula that reads one, the
+            others keep their values, and the views say which; such a formula is calculated again when its formula or
+            anything its formula names changes. A value that is not a number keeps the default.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="resource-watch"><xs:complexType>
         <xs:annotation><xs:documentation>When a reading of the machine or of the server process is a warning or
@@ -506,9 +663,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>Deprecated and ignored: ArtifactHitBin is gone, and artifact metrics
                     are minute documents rolled up to hours and days (see telemetry).</xs:documentation></xs:annotation>
             </xs:attribute>
-            <xs:attribute name="visit-enabled" type="boolean" default="true"/>
-            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"/>
-            <xs:attribute name="visitor-enabled" type="boolean" default="true"/>
+            <xs:attribute name="visit-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false keeps no moqui.server.Visit: a session has a key of its own in its place, by which it is listed while it lives and ended, with no device or address, and no notice of a sign-in from a new device is sent.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visit-ip-info-on-login" type="boolean" default="true"><xs:annotation><xs:documentation>A sign-in calls org.moqui.impl.ServerServices.get#VisitClientIpData for its visit, on a service worker, when the visit has an address and no place. The framework's own service asks nobody; a component's of the same name may.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="visitor-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>false makes no moqui.server.Visitor and no moqui.visitor cookie, and reads none that a browser sends.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stats-skip-condition" type="xs:string">
                 <xs:annotation><xs:documentation>Not read; deprecated, and a warning is logged at startup when it is
                     set. Configure artifact telemetry with telemetry/artifact.</xs:documentation></xs:annotation>
@@ -635,6 +792,11 @@ along with this software (see the LICENSE.md file). If not, see
                             <xs:annotation><xs:documentation>Literal segments, then {token}: /preview/{token} at the root
                                 only, /**/held-mail/{token} after any segments (a mount's). The token is a segment of 8 to
                                 200 letters, digits, '.', '_', '~' and '-'; what follows it is kept.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="min-length" type="xs:positiveInteger" default="8">
+                            <xs:annotation><xs:documentation>The fewest characters of a segment that is taken for the token. A
+                                shorter one is kept, as an operation's name in the same place. Set it lower for ids that are short,
+                                such as a record's: then each name of that length in its place is left out as well.
+                                Default 8.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" name="first-hit-in-visit"><xs:complexType><xs:sequence><xs:element ref="actions"/></xs:sequence></xs:complexType></xs:element>
@@ -725,12 +887,21 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" name="session-config"><xs:complexType>
                     <xs:attribute name="timeout" type="non-neg-int-expandable" use="required"><xs:annotation><xs:documentation>
                         Minutes without a request before a web session expires; 0 never expires.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="absolute-hours" type="xs:string" default=""><xs:annotation><xs:documentation>
+                        Hours after its sign-in at which a session ends however much it is used, and with it the login keys
+                        made in it: an installed app's, renewed or not (a fraction is allowed). Confirming who you are does
+                        not extend it. Empty, the default, or 0: no such limit. No Java counterpart.
+                    </xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-per-user" type="xs:string" default=""><xs:annotation><xs:documentation>
+                        Most browser sessions one account may have: a sign-in on a page over it ends those used longest
+                        ago. Empty, the default, or 0: no limit. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="flush" type="xs:string" default="eventual"><xs:annotation><xs:documentation>
                         eventual writes a changed session after the response; guarantee writes it before. No Java
                         counterpart.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="max" type="non-neg-int-expandable" default="10000"><xs:annotation><xs:documentation>
-                        Most web sessions kept in memory. Over it, the sessions used longest ago are written and dropped,
-                        and reload from HttpSession when they come back. 0 keeps every session. No Java counterpart.
+                        Most web sessions kept in memory, and at 16 KiB each the most they hold together. Over either, the
+                        sessions used longest ago are written and dropped, and reload from HttpSession when they come
+                        back. 0 keeps every session. No Java counterpart.
                     </xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="cookie-key" type="xs:string"><xs:annotation><xs:documentation>The HMAC key of the session cookie, 32 random bytes in base64: at CHANGEME generated at the first start into runtime/.env (moqui_conf__webapp_list__webapp__WEBROOT__session_config__cookie_key), and the same on every member of a cluster. A secret, read at boot.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
@@ -746,6 +917,28 @@ along with this software (see the LICENSE.md file). If not, see
                             executionContextFactory, and maxIdleTimeout (set to value of @timeout).</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="timeout" type="xs:integer"><xs:annotation><xs:documentation>
                             Milliseconds with nothing from the client before the socket closes.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="rooms" type="boolean" default="true"><xs:annotation><xs:documentation>
+                            /notws: whether people see each other in the places of the shell-providers' socket-room; false puts
+                            everyone out at once. This and the limits below are read while the server runs. No Java
+                            counterpart.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="rooms-open" type="xs:positiveInteger" default="200"><xs:annotation><xs:documentation>
+                            /notws: the most places with people in them on this server.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-people" type="xs:positiveInteger" default="200"><xs:annotation><xs:documentation>
+                            /notws: the most pages in one place, those on the other members of the cluster
+                            counted.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-frame-bytes" type="xs:positiveInteger" default="512"><xs:annotation><xs:documentation>
+                            /notws: the longest room frame of a page; a longer one is not taken.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-moves-per-second" type="xs:positiveInteger" default="10"><xs:annotation><xs:documentation>
+                            /notws: the positions of one page taken in a second.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voices" type="boolean" default="true"><xs:annotation><xs:documentation>
+                            /notws: whether the people of a place talk to each other in the zones its component gives a sound;
+                            false silences everyone at once. There are none without call media (media-server) on this
+                            server, nor beside another live member of a cluster.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-people" type="xs:positiveInteger" default="50"><xs:annotation><xs:documentation>
+                            /notws: the most pages with a voice line in one space.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="room-voice-lines" type="xs:positiveInteger" default="100"><xs:annotation><xs:documentation>
+                            /notws: the most voice lines of this server. They do not count among its
+                            calls.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="enabled" type="switch" default="true"><xs:annotation><xs:documentation>
                             true, false, or dev: on only on a dev instance (the default of /agentws, plans/agent-code/14-Security.md
                             section 1); empty is the endpoint's own default. Any other value is logged as an error and
@@ -762,6 +955,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:enumeration value="screen-resource-template"/>
                         <xs:enumeration value="screen-render"/>
                         <xs:enumeration value="screen-secure"/>
+                        <xs:enumeration value="screen-signed-in"/>
                         <xs:enumeration value="screen-server-static"/>
                         <xs:enumeration value="screen-transition"/>
                         <xs:enumeration value="cors-actual"/>
@@ -850,15 +1044,19 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="https-listen-enabled" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the built-in HTTPS listener is on: on by default, with SSH the only listener a server opens (plans/archive/Runtime-Config.md 3.9). With no certificate of its own in runtime/cert a production server makes a self-signed one there, which gives way to an installed or ACME certificate. Turning it off keeps https-listen-port. https-enabled is apart: the scheme of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="https-listen-port" type="port" default="8443"><xs:annotation><xs:documentation>The port the built-in HTTPS listener binds when https-listen-enabled is true, with certificates from runtime/cert; 0 is one of the kernel's choosing. off or empty is refused: set https-listen-enabled="false". https-port is the port clients see in generated URLs, which differs behind a reverse proxy.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="http-bind" type="xs:string"><xs:annotation><xs:documentation>The IP address the HTTP and HTTPS listeners bind, and the gRPC listener's when grpc-listen-bind is empty: every address when empty; 127.0.0.1 (or localhost) keeps them local. http-host stays the host name of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="allowed-hosts" type="xs:string"><xs:annotation><xs:documentation>The Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a listener must name, comma separated, or it is answered 421; empty takes any.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="csp-append" type="xs:string" default=""><xs:annotation><xs:documentation>Directives added to every screen response's Content-Security-Policy, or the whole policy where none is set; empty adds none (the Desktop app's sidecar: upgrade-insecure-requests).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="http-bind" type="xs:string"><xs:annotation><xs:documentation>The IP address the HTTP and HTTPS listeners bind, and the gRPC listener's when grpc-listen-bind is empty: every address when empty; 127.0.0.1 (or localhost) keeps them local, as the dev conf does. http-host stays the host name of the URLs the server writes.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allowed-hosts" type="xs:string"><xs:annotation><xs:documentation>The Host names (with the port, as the header gives it: 127.0.0.1:8080) a request straight to a listener must name, comma separated, or it is answered 421; empty takes any. loopback: a plain HTTP request from this machine names localhost, 127.0.0.1 or [::1], at any port, and any other is taken.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="csp-append" type="xs:string" default=""><xs:annotation><xs:documentation>Directives added to every screen response's Content-Security-Policy, or the whole policy where none is set; empty adds none (the Desktop app's sidecar: upgrade-insecure-requests). report-uri and an https address has browsers report there what the policy refused.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="static-types-append" type="xs:string" default=""><xs:annotation><xs:documentation>File extensions, comma separated (csv,zip), served from beside a screen besides those a page loads: styles, scripts, fonts, images, audio, video, html, txt, json, pdf, wasm. A file of any other type there, or with no extension, is a 404. A source (xml, sql, properties, a template) is refused even when it is named here.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="show-version" type="boolean" default="true"><xs:annotation><xs:documentation>Whether the account menu shows the version of MR Moqui and the browser and desktop clients are given it. false leaves it out for every user; the System screens show it to those who may open them.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="leave-notice" type="boolean" default="false"><xs:annotation><xs:documentation>true asks before a link in the browser client goes to another site: it names the host, and the user goes on or stays. A link that opens this server is never asked about. Not asked for: a sign-in at another provider, which the user chose, an address a script opens by itself, or a page outside the client (/apps, a public page).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="http2" type="boolean" default="true"><xs:annotation><xs:documentation>HTTP/2 on the HTTPS listener, chosen by ALPN beside HTTP/1.1: true, or false for HTTP/1.1 only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls12" type="boolean" default="true"><xs:annotation><xs:documentation>TLS 1.2 beside TLS 1.3 on the HTTPS listener (and on TURN's and XMPP's TLS): true, or false for TLS 1.3 only, where every handshake can take the hybrid post-quantum key exchange (X25519MLKEM768), which TLS 1.2 does not have.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="dev-marker-color" type="xs:string"><xs:annotation><xs:documentation>The color of the dev/test instance marker of the Quasar shell, a CSS color; empty turns it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="qvt-static-only" type="boolean" default="false"><xs:annotation><xs:documentation>true sends the qvt pages with the Vue build that has no template compiler, for a deployment whose pages are all server-static and whose CSP has no unsafe-eval.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="status-ips" type="xs:string"><xs:annotation><xs:documentation>
-                Comma separated addresses that may read /health and /metrics, besides loopback. No Java counterpart.
+                Comma separated addresses, or patterns such as 10.0.0.*, that may read /health, /metrics and /status, besides
+                loopback. The monitors' own, never that of a proxy or a container bridge, which all of its clients come
+                from. Java's webapp_status_ips, for /status only.
             </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="transfer-workers" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>
                 A file response over 256 KiB streams, read a window at a time as the client takes it; at most this many
@@ -1122,6 +1320,21 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="authz-enabled" type="boolean" default="true"/>
             <xs:attribute name="tarpit-enabled" type="boolean" default="true"/>
+            <xs:attribute name="write-filters" default="refuse">
+                <xs:annotation><xs:documentation>For AT_ENTITY: how a write is held to the entity filters (EntityFilter) of
+                    the grant that authorizes it, as every find is. An update or a delete is held to them by the row as it
+                    is stored, a create, or an update of a field they read, by the row as it is written. log: it goes on,
+                    with a warning in the log. refuse: an update or a delete of a row outside them fails as one of a row
+                    that is not there, a create or an update of a field they read as one the user is not authorized for.
+                    off: not at all. No Java counterpart.</xs:documentation></xs:annotation>
+                <xs:simpleType>
+                    <xs:restriction base="xs:token">
+                        <xs:enumeration value="off"/>
+                        <xs:enumeration value="log"/>
+                        <xs:enumeration value="refuse"/>
+                    </xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -1132,14 +1345,70 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" ref="password"/>
                 <xs:element minOccurs="0" ref="login-key"/>
                 <xs:element minOccurs="0" ref="login"/>
+                <xs:element minOccurs="0" ref="factor-recovery"/>
+                <xs:element minOccurs="0" ref="account-notices"/>
                 <xs:element minOccurs="0" ref="authz"/>
             </xs:sequence>
         </xs:complexType>
     </xs:element>
+    <xs:element name="factor-recovery">
+        <xs:annotation><xs:documentation>The recovery of a lost second factor (docs/security/Factor-Recovery.md). No Java
+            counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="customer-wait-hours" type="xs:positiveInteger" default="72">
+                <xs:annotation><xs:documentation>Hours between a customer's request on a PASS site and the mail with its code,
+                    in which the owner of the account can cancel it by the notices; less than 24 counts as 24</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="staff-code-minutes" type="xs:positiveInteger" default="60">
+                <xs:annotation><xs:documentation>Minutes the code is good for that an administrator hands to a user whose
+                    identity they verified; 5 to 1440</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="customer-enabled" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a customer may start a recovery on a PASS site; false leaves every
+                    account to an administrator, as a second factor required of ALL_USERS does</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="approver-scope-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>The service of a component that limits administrators to organizations: of
+                    administratorIds, those who reach the account userId (out administratorIds). moqui operator acts only where
+                    none is left</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="account-notices">
+        <xs:annotation><xs:documentation>What an account's owner is told about its sign-in, in the application and by mail
+            (docs/security/Account-Notices.md). No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="enabled" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether suspicious attempts, changed sign-in details and credentials that end
+                    soon are told; the notice of a sign-in from a new device does not depend on it</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="attempt-hours" type="xs:positiveInteger" default="24">
+                <xs:annotation><xs:documentation>Hours in which one mail of a kind of suspicious attempt goes to an account; those
+                    after it are counted and told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="failures-before" type="xs:positiveInteger" default="3">
+                <xs:annotation><xs:documentation>How many failed attempts before a sign-in with a password are told
+                    of</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="change-minutes" type="xs:positiveInteger" default="15">
+                <xs:annotation><xs:documentation>Minutes in which one mail of a kind of change goes to an account; those after it
+                    are told together at their end</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prior-address-days" type="xs:nonNegativeInteger" default="30">
+                <xs:annotation><xs:documentation>Days after a changed email address in which the one before it is told of other
+                    changes too, at most 179; 0 tells it of the change of the address alone</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="address-mails-per-day" type="xs:positiveInteger" default="8">
+                <xs:annotation><xs:documentation>The most mails in a day to one address, but to one its owner verified or proved
+                    as a second factor: over all accounts for one given to an account in the last 30 days, else from the account</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="lock-mails-per-hour" type="xs:nonNegativeInteger" default="500">
+                <xs:annotation><xs:documentation>The most mails of locked accounts sent in an hour, to all accounts together; more
+                    wait for the next hour, told in the application meanwhile; 0 sends none</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="reminder-days" type="xs:string" default="30,7,1">
+                <xs:annotation><xs:documentation>How many days before a password, printed code, access token or SSH key ends its
+                    owner is reminded, comma separated, 1 to 150; empty for never</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="site-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>The service of a component that answers the site of a customer's account: in
+                    userId; out siteName, accountUrl and resetUrl, or nothing for an account of this server's own
+                    applications</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
     <xs:element name="authz">
         <xs:annotation><xs:documentation>Grants that only a holder may make. No Java counterpart. The attributes hold the
-            framework's lists; a component adds to them with privileged-group and sealed-permission elements, which the
-            conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
+            framework's lists; a component adds to them with privileged-group and sealed-permission elements, and names its
+            services that ask for a recent sign-in and run as a job with recent-auth-job elements and the preferences
+            that only their user sets with own-preference elements, which the conf merge adds to the others by name and never replaces. Setting an attribute replaces its list.
         </xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -1151,7 +1420,32 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:annotation><xs:documentation>A UserPermission added to sealed-permissions.</xs:documentation></xs:annotation>
                     <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
                 </xs:element>
+                <xs:element name="recent-auth-job">
+                    <xs:annotation><xs:documentation>A service (its full name) that asks a person for a recent sign-in
+                        (UserSecurityChecks.assertRecentAuth) and also runs as a job, whose run has no session to ask: who
+                        starts or changes a job of it is asked instead. The schedule is not asked.</xs:documentation></xs:annotation>
+                    <xs:complexType><xs:attribute name="name" type="xs:string" use="required"/></xs:complexType>
+                </xs:element>
+                <xs:element name="own-preference">
+                    <xs:annotation><xs:documentation>The key of a user preference that is a consent or a decision of the
+                        person's own, such as who may see them. ec.user.setPreference, and what calls it
+                        (/apps/setPreference), refuses it in what an agent does for the user, under an access token, an app
+                        password or a key made for one use, in a presenter's session, and in the session of someone who
+                        signed in as another user (Login as). A write of the entity UserPreference by anybody else is
+                        refused it too, but for a load, an import and an entity sync.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="name" type="xs:string" use="required"/>
+                        <xs:attribute name="others-may-set" type="xs:string" default=""><xs:annotation><xs:documentation>
+                            Comma separated values that all of these may set for the user too, such as the one that shares
+                            nothing.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
             </xs:choice>
+            <xs:attribute name="queued-context-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>Local service that captures application scope on submission and
+                    reconstructs it before executing delegated work. Its scope map must match on both calls.
+                </xs:documentation></xs:annotation>
+            </xs:attribute>
             <xs:attribute name="privileged-groups" type="xs:string" default="ADMIN,ADMIN_ADV,SYSMSG_RECEIVE"><xs:annotation><xs:documentation>
                 Comma separated UserGroup IDs. UserGroupMember create, update and delete for these groups is allowed
                 only if the caller is already a member (seed/install and disableAuthz skip the check). An administrator
@@ -1176,16 +1470,36 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="min-length" type="xs:nonNegativeInteger" default="8">
                 <xs:annotation><xs:documentation>Minimum length of password</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="min-digits" type="xs:nonNegativeInteger" default="1">
-                <xs:annotation><xs:documentation>Minimum number of digits (numeric characters) in the password</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="min-others" type="xs:nonNegativeInteger" default="1">
-                <xs:annotation><xs:documentation>Minimum number of other (non-alpha/numeric, not letters or digits) characters in the password</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="min-digits" type="xs:nonNegativeInteger" default="0">
+                <xs:annotation><xs:documentation>Minimum number of digits (numeric characters) in the password; none by default</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="min-others" type="xs:nonNegativeInteger" default="0">
+                <xs:annotation><xs:documentation>Minimum number of other (non-alpha/numeric, not letters or digits) characters in the password; none by default</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="screen" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Refuse a new password that is on the shipped list of common and breached
+                    passwords, or contains the account's user name, email name or name, or a name of the host or the
+                    organization</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="refuse-words" type="xs:string" default="">
+                <xs:annotation><xs:documentation>Further words a new password may not contain (product names, sites,
+                    abbreviations), comma separated, three characters or more, in any case</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="refuse-words-service" type="xs:string" default="">
+                <xs:annotation><xs:documentation>A service that answers the names of the organization as the list words
+                    (parameter userId), called with authorization disabled when screen is true; a failure is logged and
+                    adds no word</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="history-limit" type="xs:nonNegativeInteger" default="5">
                 <xs:annotation><xs:documentation>Number of old passwords to save that cannot be reused (0 means don't save any history)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="change-weeks" type="xs:decimal" default="104">
                 <xs:annotation><xs:documentation>Require password change after this many weeks (0 means don't ever require change)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-require-change" type="boolean" default="false">
                 <xs:annotation><xs:documentation>Require password change after a password reset email?</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="admin-reset-only" type="boolean" default="false">
+                <xs:annotation><xs:documentation>An administrator chooses no password for another account, a new one
+                    included: they have a reset password mailed to its address, which nobody else sees, and the screens
+                    offer that alone. A user's change of their own password, a registration and the first administrator's
+                    setup are as before</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sign-in-codes" type="boolean" default="false">
+                <xs:annotation><xs:documentation>Whether sign-in codes are made here: a code that somebody who helps a user with
+                    no mailbox hands them, to set one new password with (org.moqui.impl.UserServices issue#SignInCode). The
+                    application that makes them sets it; the password form then says where a code goes</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="email-expire-hours" type="xs:nonNegativeInteger" default="48">
                 <!-- TODO use in impl -->
                 <xs:annotation><xs:documentation>How long will the new password be valid from the password reset email?</xs:documentation></xs:annotation></xs:attribute>
@@ -1223,10 +1537,30 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>How long to disable the account (0 means no limit, ie forever)</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="history-store" type="boolean" default="true">
                 <xs:annotation><xs:documentation>Store records of login attempts?</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sent-code-minutes" type="xs:positiveInteger" default="10">
+                <xs:annotation><xs:documentation>How long a second factor's code sent by email or text message is good
+                    for: 10 at most, a higher value counts as 10</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sent-codes-per-hour" type="xs:positiveInteger" default="10">
+                <xs:annotation><xs:documentation>The second factor's codes an account may have sent in an hour, to all its
+                    addresses and phones, whoever asks; past it one is refused. Also one each half minute for each address or
+                    phone.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="authenticator-drift-steps" type="xs:nonNegativeInteger" default="1">
+                <xs:annotation><xs:documentation>The steps of 30 seconds before and after the present one whose authenticator
+                    app code is taken: 1 at most, a higher value counts as 1. 0 takes the present code only, so a phone whose
+                    clock is off cannot sign in.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="phone-codes" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a text message to a phone may be a second factor. False sets up and
+                    sends none; an account with a phone still needs its second factor, by its other factors or, with none,
+                    a code to its email address</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="email-codes" type="boolean" default="true">
+                <xs:annotation><xs:documentation>Whether a code sent by email may be a second factor, stand in for one an
+                    account owes and does not have, or confirm an account with no password. False sets up and sends none; an
+                    account that owes a second factor and has no other cannot sign in until it is
+                    recovered.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="reauth-email-codes-per-hour" type="xs:nonNegativeInteger" default="5">
                 <xs:annotation><xs:documentation>The re-authentication codes mailed to an account's verified address
                     (send#ReauthEmailCode, for an account with no password) in an hour, whoever asks; past it one is
-                    refused. Each such code is good for ten minutes.</xs:documentation></xs:annotation></xs:attribute>
+                    refused. Each such code is good for ten minutes at most.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="initial-admin-enabled" type="boolean-expandable" default="false">
                 <xs:annotation><xs:documentation>The Login page's Create Initial Admin Account form and
                     create#InitialAdminAccount, while no account exists but the seed ones.</xs:documentation></xs:annotation></xs:attribute>
@@ -1319,7 +1653,7 @@ along with this software (see the LICENSE.md file). If not, see
                         upload#PublicShare; SEC-BOS-83, SEC-FIL-06), per link and per requester. No Java counterpart.</xs:documentation></xs:annotation>
                     <xs:complexType>
                         <xs:attribute name="folder-zip-max-bytes" type="non-neg-int-expandable" default="1073741824"><xs:annotation><xs:documentation>The most bytes a folder's zip holds; a larger folder is refused, not cut.</xs:documentation></xs:annotation></xs:attribute>
-                        <xs:attribute name="folder-zip-max-files" type="non-neg-int-expandable" default="20000"><xs:annotation><xs:documentation>The most files a folder's zip holds; a folder with more is refused.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="folder-zip-max-files" type="non-neg-int-expandable" default="20000"><xs:annotation><xs:documentation>The most files a folder's zip holds, and the most folders below it; a folder with more, or deeper than 32, is refused.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="folder-zip-builds-per-link" type="non-neg-int-expandable" default="20"><xs:annotation><xs:documentation>The folder zips made for one link in ten minutes; a zip kept and sent again counts nothing.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="folder-zip-downloads-per-requester" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>The folder zips one requester asks for in ten minutes.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="upload-max-files" type="non-neg-int-expandable" default="20"><xs:annotation><xs:documentation>Files in one upload through a link.</xs:documentation></xs:annotation></xs:attribute>
@@ -1328,6 +1662,15 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="upload-link-max-bytes" type="non-neg-int-expandable" default="2147483648"><xs:annotation><xs:documentation>Bytes uploaded through one link in all.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="upload-calls-per-link" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Upload calls through one link in an hour.</xs:documentation></xs:annotation></xs:attribute>
                         <xs:attribute name="upload-calls-per-requester" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>Upload calls from one requester in an hour.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="document-reader">
+                    <xs:complexType>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="16777216"/>
+                        <xs:attribute name="result-chars" type="non-neg-int-expandable" default="12000"/>
+                        <xs:attribute name="max-concurrent" type="non-neg-int-expandable" default="4"/>
+                        <xs:attribute name="max-per-user" type="non-neg-int-expandable" default="2"/>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="30"/>
                     </xs:complexType>
                 </xs:element>
                 <xs:element minOccurs="0" maxOccurs="1" name="rich-text-images">
@@ -1339,6 +1682,40 @@ along with this software (see the LICENSE.md file). If not, see
                         <xs:attribute name="max-bytes-per-user" type="non-neg-int-expandable" default="209715200"><xs:annotation><xs:documentation>The most bytes of rich-text images one user stores in all, as stored (after the metadata is taken out); empty or 0 is the default.</xs:documentation></xs:annotation></xs:attribute>
                     </xs:complexType>
                 </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="malware-scan">
+                    <xs:annotation><xs:documentation>The scan for malware of files that people and other systems give the
+                        server, by a clamd the deployer runs (docs/Run-Deploy.md, Malware scan). Read at each file. No Java
+                        counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="address" type="xs:string" default=""><xs:annotation><xs:documentation>The scanner's host:port, or the path of its Unix socket. Empty: no file is scanned.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="timeout-seconds" type="non-neg-int-expandable" default="60"><xs:annotation><xs:documentation>The longest the scan of a request's files takes in all, its wait for a place among the scans included; of a mail or a git push, that of each file. With no answer by then the file is refused.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="max-bytes" type="non-neg-int-expandable" default="104857600"><xs:annotation><xs:documentation>The largest file sent to the scanner; no more than the scanner's own limit (clamd's StreamMaxLength).</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="over-size" default="refuse"><xs:annotation><xs:documentation>What becomes of a file over max-bytes, or over the scanner's own limit: refuse, or allow, which lets it through unscanned and names it in the log.</xs:documentation></xs:annotation>
+                            <xs:simpleType><xs:restriction base="xs:string"><xs:enumeration value="refuse"/><xs:enumeration value="allow"/></xs:restriction></xs:simpleType>
+                        </xs:attribute>
+                        <xs:attribute name="max-scans" type="non-neg-int-expandable" default="8"><xs:annotation><xs:documentation>The files that are with the scanner at a time, at most 128; no more than the scanner's own threads (clamd's MaxThreads). One user or address has at most half of them, and the others wait.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="uploads">
+                    <xs:annotation><xs:documentation>What is asked of each file a person gives the server by a form, DAV or SFTP, as
+                        it arrives, and what a user's own drive may hold (docs/security/Attack-Surface-Files.md). Read at each
+                        file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="refuse-archive-links" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true refuses a zip, tar or tar.gz that holds a symbolic or hard link, that cannot be read, or that unpacks to over 1 GB. Archives in archives and other formats are not opened.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="remove-image-metadata" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true keeps a jpeg, png or webp without its EXIF, XMP, IPTC and comments, such as where a photo was taken; the picture, its color profile and the way up it is shown stay as they are. One whose metadata cannot be taken off, or of over 128 MB, is refused. Other kinds of files (gif, tiff, heic, avif, svg, video, PDF, Office) are kept as they came.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="image-max-pixels" type="xs:string" default=""><xs:annotation><xs:documentation>The most pixels, width times height, of a jpeg, png, gif, webp, bmp, tiff, heic or avif, read from its header; one of more, or whose size cannot be read, is refused. A whole number; with any other text no picture is taken. Empty: no limit. An image is decoded here only up to 64000000 pixels whatever this says.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-bytes" type="xs:string" default=""><xs:annotation><xs:documentation>The most bytes a user's own drive may hold, their call recordings with it, also when its own quotaBytes is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                        <xs:attribute name="personal-drive-max-files" type="xs:string" default=""><xs:annotation><xs:documentation>The most files a user's own drive may hold, also when its own quotaFiles is higher or empty. A whole number; with any other text nothing more is taken. Empty: no limit but the drive's.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="1" name="parsers">
+                    <xs:annotation><xs:documentation>Where a file that someone else wrote is read (docs/security/Attack-Surface-Files.md).
+                        Read at each file. No Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:complexType>
+                        <xs:attribute name="apart" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>true reads an Office file, a workbook, mail, an archive, a SQLite file or a picture in a process of its own, started for that file and ended with it, held to a time and 1.5 GB of memory and on Linux to no file of the server and no connection. false reads it in the server's process. A mobile app can start no process and always does the latter.</xs:documentation></xs:annotation></xs:attribute>
+                    </xs:complexType>
+                </xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="object-store"/>
             </xs:sequence>
             <xs:attribute name="xml-actions-template-location" type="xs:string"/>
             <xs:attribute name="xsl-fo-handler-factory" type="xs:string"><xs:annotation><xs:documentation>
@@ -1351,6 +1728,10 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="image-max-concurrent" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>Image conversions (convert#Image) and rich-text image uploads (upload#RichTextImage) that may run at once; a decoded image may take hundreds of MB. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sftp-max-read" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>The largest file, in bytes, the SFTP client (SftpClient getText and getBinary, poll#SystemMessageSftp) reads from a remote server; a larger one is refused. 0 is the default, 64 MiB: there is no setting for no limit. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="pinned-max-age" type="non-neg-int-expandable" default="86400"><xs:annotation><xs:documentation>Seconds a browser keeps a file sent at a pinned revision (ec.web.sendPinnedResourceResponse, a map archive's ranges) without asking again: Cache-Control private, max-age, immutable. After access is taken away the ranges a browser already has stay readable in it until then; any other is refused at once. 0 asks the server each time (private, no-cache). Read on each response. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="outbound-hosts" type="xs:string"><xs:annotation><xs:documentation>The hosts the server may call when a user or a stored row gives the address: host, host:port, *.domain or a URL, apart by commas or white space. It holds on a production instance, and also for a row or setting that allows the private network. Empty is no list, only the refusal of internal addresses. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="outbound-max-uri-length" type="non-neg-int-expandable" default="16384"><xs:annotation><xs:documentation>The characters a URL the server calls may have; a longer one fails before a connection is made for it. 0 is no limit. Read at each request. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="outbound-max-header-bytes" type="non-neg-int-expandable" default="65536"><xs:annotation><xs:documentation>The bytes the headers of a request to another server may have, names and values together; more fail before a connection is made. 0 is no limit. Read at each request. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="outbound-max-connections" type="non-neg-int-expandable" default="512"><xs:annotation><xs:documentation>The requests to other servers open at once in this process, each until its answer is read. One more waits for a place as long as it would for a connection (10 seconds), then fails. 0 is no limit. Read at each request. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="script-recheck" type="boolean" default="false"><xs:annotation><xs:documentation>true has a production server check its script files' modified times as a development one does (every few seconds), so a deploy of script files only takes effect with no restart; false reads each file once. Read once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="script-heap-cap-mib" type="xs:positiveInteger" default="64"><xs:annotation><xs:documentation>Each thread's script runtime's heap cap in MiB, from 1 to 65536; a script past it fails with out of memory. A bad value is logged and the cap stays 64. Read once.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="script-module-cache" type="boolean" default="true"><xs:annotation><xs:documentation>A module ec.resource.script loads whose top level only declares gives the same value for the rest of the outermost script run, made once; false makes it again at each load. Read once.</xs:documentation></xs:annotation></xs:attribute>
@@ -1414,6 +1795,24 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
         </xs:complexType>
     </xs:element>
+    <xs:element name="object-store">
+        <xs:annotation><xs:documentation>A named server-side object storage profile used by
+            org.moqui.storage.ObjectStoreServices: a local directory (file:///path) or an S3 / S3-compatible bucket
+            (s3://bucket?region=...&amp;endpoint=...). Credentials stay server-side only and are never returned to callers
+            or scripts. No Java counterpart.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:attribute name="name" type="xs:string" use="required"><xs:annotation><xs:documentation>Unique profile name passed as storeName to ObjectStoreServices.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="url" type="xs:string"><xs:annotation><xs:documentation>Store location: file:///abs/dir for local filesystem storage, or s3://bucket[?region=...&amp;endpoint=...] for S3 / S3-compatible storage.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="region" type="xs:string"><xs:annotation><xs:documentation>Optional S3 region overriding the URL query parameter (default us-east-1).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="endpoint" type="xs:string"><xs:annotation><xs:documentation>Optional S3-compatible http(s) endpoint overriding the URL query parameter.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="prefix" type="xs:string"><xs:annotation><xs:documentation>Optional key prefix applied server-side to isolate this profile within a shared bucket.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="access-key" type="xs:string"><xs:annotation><xs:documentation>S3 access key ID (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="secret-key" type="xs:string"><xs:annotation><xs:documentation>S3 secret access key (secret; never exposed to scripts or service callers).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-private-network" type="boolean" default="false"><xs:annotation><xs:documentation>Allow an S3-compatible endpoint on loopback or private LAN addresses (link-local and cloud metadata addresses remain refused).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-read-bytes" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>Maximum bytes returned by a single get#ObjectRange call (default 16 MiB).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-part-bytes" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>Maximum bytes accepted by a single put#Object or put#MultipartPart call (default 64 MiB).</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
 
     <!-- ====================== Screen Facade Conf Root =================== -->
     <xs:element name="screen-facade">
@@ -1456,12 +1855,28 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="location" type="xs:string" use="required"/>
                     <xs:attribute name="default-subscreen" type="xs:string"/>
                 </xs:complexType></xs:element>
+                <xs:element minOccurs="0" maxOccurs="unbounded" name="custom-field-record"><xs:complexType>
+                    <xs:annotation><xs:documentation>What a custom field of a user or a party (moqui.entity.CustomField,
+                        docs/data/Custom-Fields.md) is a record of. Without it such a field shows its ID. Merged by type. No
+                        Java counterpart.</xs:documentation></xs:annotation>
+                    <xs:attribute name="type" use="required"><xs:annotation><xs:documentation>The type of the
+                        field.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="CftUser"/>
+                        <xs:enumeration value="CftParty"/>
+                    </xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="entity-name" type="xs:string" use="required"><xs:annotation><xs:documentation>The
+                        entity, of one key field, that the value is a key of.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="text" type="xs:string"><xs:annotation><xs:documentation>The text shown for a record,
+                        as the text of a display-entity: the name of a LocalizedMessage such as
+                        PartyNameTemplate.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="shell-providers"><xs:complexType>
                     <xs:annotation><xs:documentation>Providers of the hooks the framework asks for whoever acts, the system
                         with no user included, registered by a component apart from any app root (an app root's
                         shell-providers are in mr-xml-screen.xsd): asked by call#Providers after the apps' providers, for
-                        every caller, with authorization disabled, since this conf names them. Only sms-consent and
-                        shell-indicator; another element is logged and left out. Merged by hook and name. No Java
+                        every caller, with authorization disabled, since this conf names them. Only sms-consent,
+                        shell-indicator, same-organization and socket-room, which alone runs as the user with authorization on
+                        and is asked by the notification socket; another element is logged and left out. Merged by hook and name. No Java
                         counterpart.</xs:documentation></xs:annotation>
                     <xs:sequence>
                         <xs:element minOccurs="0" maxOccurs="unbounded" name="sms-consent"><xs:complexType>
@@ -1478,6 +1893,25 @@ along with this software (see the LICENSE.md file). If not, see
                                 apps they may open (the provider hook of mr-xml-screen.xsd's shell-indicator). Run with
                                 authorization disabled, so its service reads only the caller's own rows: the framework's
                                 answers live location's "Sharing location".</xs:documentation></xs:annotation>
+                            <xs:attribute name="name" type="xs:string" use="required"/>
+                            <xs:attribute name="service" type="xs:string" use="required"/>
+                            <xs:attribute name="sequence" type="xs:integer"/>
+                        </xs:complexType></xs:element>
+                        <xs:element minOccurs="0" maxOccurs="unbounded" name="same-organization"><xs:complexType>
+                            <xs:annotation><xs:documentation>Which users are of the current user's organization
+                                (org.moqui.comms.ProviderInterfaces.same#Organization), for whom their full names are shown.
+                                Run with authorization disabled, so its service answers only ids it was asked of. Mantle
+                                answers from who works for which internal organization.</xs:documentation></xs:annotation>
+                            <xs:attribute name="name" type="xs:string" use="required"/>
+                            <xs:attribute name="service" type="xs:string" use="required"/>
+                            <xs:attribute name="sequence" type="xs:integer"/>
+                        </xs:complexType></xs:element>
+                        <xs:element minOccurs="0" maxOccurs="unbounded" name="socket-room"><xs:complexType>
+                            <xs:annotation><xs:documentation>Who may be in the places name/... of the notification socket, where in
+                                them, and what they see of the others there (org.moqui.comms.ProviderInterfaces.socket#Room). Run as
+                                the user with authorization on, unlike the other hooks here, and asked again within a
+                                minute for as long as they are there. Only here: an app root does not declare
+                                it.</xs:documentation></xs:annotation>
                             <xs:attribute name="name" type="xs:string" use="required"/>
                             <xs:attribute name="service" type="xs:string" use="required"/>
                             <xs:attribute name="sequence" type="xs:integer"/>
@@ -1567,7 +2001,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="job-queue-max" type="xs:integer"><xs:annotation><xs:documentation>
                 The maximum number of jobs to queue when job-pool-max is reached.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-pool-core" type="xs:integer"><xs:annotation><xs:documentation>
-                The core (minimum) size of the service job thread pool.</xs:documentation></xs:annotation></xs:attribute>
+                The core (minimum) size of the service job thread pool. The runs of one job take all its threads but
+                one, and one at least.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-pool-max" type="xs:integer"><xs:annotation><xs:documentation>
                 The maximum size of the service job thread pool.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-pool-alive" type="xs:integer"><xs:annotation><xs:documentation>
@@ -1667,10 +2102,19 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:complexType></xs:element>
             <xs:element name="semantic" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>Semantic and hybrid retrieval on the postgres backend. Off unless enabled;
-                    needs the pgvector extension (not bundled with embedded Postgres) and an embedder. Enabling it
-                    rebuilds the search tables. The embed#PendingDocuments service fills the embeddings. The embedder
-                    also ranks the texts of a page's semantic find (rank#Texts, docs/ui/Semantic-Find.md), on any
-                    backend and without pgvector.</xs:documentation></xs:annotation>
+                    needs the pgvector extension (built into embedded Postgres; on a server Postgres install it, see
+                    docs/data/Vector-Search.md) and an embedder. Enabling it, turning it off, or changing dimensions or
+                    representation keeps the search tables and their documents: only the vector columns change, and
+                    the documents whose vector is gone are embedded again. The seeded job
+                    embed_PendingDocuments_frequent (embed#PendingDocuments) fills the embeddings. Each vector is
+                    stored with a stamp of the embedder, the document-prefix and max-chars, and a search compares only
+                    with vectors of the current stamp, so after one of them changes the documents are embedded again
+                    and are found by meaning as their new vectors are made. The embedder also ranks the texts of a
+                    page's semantic find (rank#Texts, docs/ui/Semantic-Find.md), on any backend and without
+                    pgvector.</xs:documentation></xs:annotation>
+                <xs:attribute name="allow-remote" type="boolean" default="false"><xs:annotation><xs:documentation>
+                    Permit a remote model to receive search text and indexed documents, including scheduled fills.
+                    </xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="enabled" type="boolean" default="false"/>
                 <xs:attribute name="dimensions" type="xs:positiveInteger" default="1024"><xs:annotation><xs:documentation>
                     The embedder's vector size.</xs:documentation></xs:annotation></xs:attribute>
@@ -1684,13 +2128,21 @@ along with this software (see the LICENSE.md file). If not, see
                     (a model's api-config may ask for them). hash installs a deterministic word-hash embedder for
                     development and tests; it has no semantic quality. With none, an application installs its model on
                     the search facade.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="shorten" type="boolean" default="false"><xs:annotation><xs:documentation>
+                    For a model whose vectors may be cut short (Qwen3-Embedding, and other Matryoshka-trained models):
+                    the model is asked for its full vectors, and each is cut to the first dimensions values and scaled
+                    to unit length again. Smaller vectors make a smaller, faster index at a small cost in quality.
+                    The embedder's name then ends in @dimensions. Without it the model must answer vectors of
+                    dimensions itself.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="query-prefix" type="xs:string"><xs:annotation><xs:documentation>
                     Text put before a query when it is embedded: the instruction the model was trained with ("task:
-                    search result | query: " for EmbeddingGemma). Kept as written, with its last space.</xs:documentation></xs:annotation></xs:attribute>
+                    search result | query: " for EmbeddingGemma). Kept as written, with its last space. With none, a
+                    model run by the built-in engine is told the text is a query and adds its own instruction
+                    (Qwen3-Embedding); a model behind an embeddings API gets the text as it is.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="document-prefix" type="xs:string"><xs:annotation><xs:documentation>
                     Text put before a document, and before a text ec.search.rankTexts ranks, when it is embedded ("title:
-                    none | text: " for EmbeddingGemma). Stored documents get it when they are indexed
-                    again.</xs:documentation></xs:annotation></xs:attribute>
+                    none | text: " for EmbeddingGemma). It is part of the stamp of each stored vector, so after a change
+                    every stored document is embedded again.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
         </xs:sequence>
         <xs:attribute name="backend" type="xs:string" default="postgres"><xs:annotation><xs:documentation>
@@ -1709,7 +2161,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>The model endpoints, models and feature bindings of the agents and the LLM
             services (crates/moqui-core/src/llm, plans/archive/LLM-A2A-Assist.md section 6). LlmEndpoint, LlmModel and
             LlmFeatureBinding rows override the entries here with the same id. A component or runtime conf merges by
-            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, auto-approve, content-log, retention, screen-sessions, a2a, mcp and gateway merge
+            endpoint id, model id, bind feature, data-entity package and entity, user-facts service, and ai-task name; limits, auto-approve, content-log, retention, outside-answers, screen-sessions, a2a, mcp and gateway merge
             their attributes.</xs:documentation></xs:annotation>
         <xs:sequence>
             <xs:element name="endpoint" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
@@ -1744,8 +2196,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="auth-scheme" type="xs:string"><xs:annotation><xs:documentation>The prefix of the key,
                     Bearer by default; none for anthropic-messages</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="connect-timeout-seconds" type="xs:string" default="10"><xs:annotation><xs:documentation>
-                    Seconds a connection may take to open (was connect-timeout). Not applied yet: a call's connection
-                    opens within the call's own time.</xs:documentation></xs:annotation></xs:attribute>
+                    Seconds a connection to the endpoint may take to open, at least 1 (was connect-timeout), within the
+                    call's whole time: model calls, speech, transcription and the server's reported limits.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="idle-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>
                     Seconds without a byte of the response before the call fails as retryable.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="max-concurrent" type="xs:string"/>
@@ -1817,6 +2269,19 @@ along with this software (see the LICENSE.md file). If not, see
                     true: a call sends its conversation's id as prompt_cache_key, which a server keys its prompt cache
                     by (a moqui-ml-helper serve, OpenAI); false: never. Unset is the protocol's own: responses sends
                     it, chat-completions does not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="cache-ttl" default="1h"><xs:annotation><xs:documentation>How long the prompt cache
+                    of an anthropic-messages model keeps a call's prefix: 1h or 5m. A 1-hour write costs twice the input
+                    price, a 5-minute one 1.25 times; a read costs the same either way and starts the time again.
+                    </xs:documentation></xs:annotation><xs:simpleType><xs:restriction base="xs:token">
+                    <xs:enumeration value="1h"/><xs:enumeration value="5m"/>
+                </xs:restriction></xs:simpleType></xs:attribute>
+                <xs:attribute name="prompt-cache-ttl"><xs:annotation><xs:documentation>OpenAI's prompt cache lifetime,
+                    sent as prompt_cache_options.ttl by chat-completions and responses: 30m or 12h (Responses only: on
+                    chat-completions it is a conf problem and not sent). Unset sends none: a model that does not take it (before GPT-5.6) refuses the
+                    call. A 12-hour write costs 2.5 times the input price where the usage counts it apart, else it is
+                    costed at price-cache-write.</xs:documentation></xs:annotation><xs:simpleType><xs:restriction
+                    base="xs:token"><xs:enumeration value="30m"/><xs:enumeration value="12h"/>
+                </xs:restriction></xs:simpleType></xs:attribute>
                 <xs:attribute name="image-max-side" type="xs:string" default="1568"><xs:annotation><xs:documentation>The
                     long side of an image sent to the model, in pixels: a larger image is scaled down to it. 256 to
                     2576, what Claude 4.7 and later take.</xs:documentation></xs:annotation></xs:attribute>
@@ -1887,6 +2352,10 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:annotation><xs:documentation>Denials in a conversation that put it back in Manual; 0 never.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="timeout-seconds" type="xs:string" default="20">
                     <xs:annotation><xs:documentation>How long the classifier has; past it the user is asked.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="load-timeout-seconds" type="xs:string" default="120">
+                    <xs:annotation><xs:documentation>How long a judgment first waits for the classifier's model to load, where
+                        it is a built-in one of this server; timeout-seconds counts from then, and past it the user is
+                        asked.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="environment" type="xs:string">
                     <xs:annotation><xs:documentation>What the classifier is told of this server, in the administrator's words:
                         what it is for, which accounts and remotes are yours.</xs:documentation></xs:annotation></xs:attribute>
@@ -1904,10 +2373,63 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:annotation><xs:documentation>How long the run engine's data is kept (clean#AgentData, the daily job
                     clean_AgentData_daily, read when it runs): a conversation of the native engine goes conversation-days
                     after its last message with its runs, messages and files, unless a run of it has not ended or an
-                    evaluation cites one; a run with no conversation goes run-days after it ended. The audit log,
+                    evaluation cites one; a private one goes private-days after its last message, or after it was made
+                    private when that is later, whatever cites it; a run with no conversation goes run-days after it ended. The audit log,
                     lessons, memories and usage are kept. 0 keeps them.</xs:documentation></xs:annotation>
                 <xs:attribute name="run-days" type="xs:string" default="90"/>
                 <xs:attribute name="conversation-days" type="xs:string" default="365"/>
+                <xs:attribute name="private-days" type="xs:string" default="7"/>
+            </xs:complexType></xs:element>
+            <xs:element name="outside-answers" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>Answers from published articles for accounts from outside the organization
+                    (docs/ai/Outside-Answers.md), read at each question. Each limit counts accepted questions, over all
+                    servers; 0, or what is no number, allows nothing.</xs:documentation></xs:annotation>
+                <xs:attribute name="enabled" type="boolean-expandable" default="false"/>
+                <xs:attribute name="sources-service" type="xs:string">
+                    <xs:annotation><xs:documentation>The service that finds the articles, an implementation of
+                        org.moqui.agent.OutsideServices.find#Sources. It runs as the person who asks.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="brief" type="xs:string">
+                    <xs:annotation><xs:documentation>The location of the text that says who answers and how, after the framework's
+                        fixed rules (prompt/outside-answer.md). Fit to publish: a person may get the model to say it.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="remote-origin" type="xs:string">
+                    <xs:annotation><xs:documentation>Empty: only a model inside this organization's network is asked. Else the one
+                        https origin outside it that questions may be sent to too, as https://api.example.com; the asker is
+                        told of its host.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="user-per-minute" type="xs:string" default="3"/>
+                <xs:attribute name="user-daily" type="xs:string" default="20"/>
+                <xs:attribute name="site-daily" type="xs:string" default="300"/>
+                <xs:attribute name="max-concurrent" type="xs:string" default="2"/>
+            </xs:complexType></xs:element>
+            <xs:element name="agent-watch" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>The watch tool (docs/ai/Assist.md, Watching for changes): agents are told of changes
+                    of records, pages, sheets and screens they watch. It works where entity-watch does.</xs:documentation></xs:annotation>
+                <xs:attribute name="enabled" type="boolean-expandable" default="true"/>
+                <xs:attribute name="quiet-seconds" type="xs:string" default="5">
+                    <xs:annotation><xs:documentation>How long nothing else changes before a change is told.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="longest-quiet-seconds" type="xs:string" default="60">
+                    <xs:annotation><xs:documentation>When a change is told though more keep coming.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="hours" type="xs:string" default="24">
+                    <xs:annotation><xs:documentation>How long a watch lasts that names no time.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="max-hours" type="xs:string" default="168"/>
+                <xs:attribute name="max-per-user" type="xs:string" default="50">
+                    <xs:annotation><xs:documentation>The most watches of one user's agents at once.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-per-hour" type="xs:string" default="6">
+                    <xs:annotation><xs:documentation>How often in an hour a change starts a turn of one conversation, and wakes an
+                        agent of another program at one endpoint; 0 never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-per-day" type="xs:string" default="24">
+                    <xs:annotation><xs:documentation>How often in a day a change wakes an agent of another program at one endpoint; 0
+                        never.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="wakes-unattended" type="xs:string" default="20">
+                    <xs:annotation><xs:documentation>How many such turns follow each other with nothing written by the user; after that
+                        changes wait for them. 0 none.</xs:documentation></xs:annotation></xs:attribute>
+            </xs:complexType></xs:element>
+            <xs:element name="self-audit" minOccurs="0"><xs:complexType>
+                <xs:annotation><xs:documentation>Self audits (docs/ai/Self-Audit.md). One is deleted days after it started, with
+                    its findings and reports; 0 keeps them. A person files its reports: the one for the project at issue-url,
+                    the one of security problems by mail to security-address. The server sends nothing to either.</xs:documentation></xs:annotation>
+                <xs:attribute name="days" type="xs:string" default="365"/>
+                <xs:attribute name="issue-url" type="xs:string"/>
+                <xs:attribute name="security-address" type="xs:string"/>
             </xs:complexType></xs:element>
             <xs:element name="constitution" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The Constitution in an agent's prompt: on a model whose context window is
@@ -2050,6 +2572,12 @@ along with this software (see the LICENSE.md file). If not, see
                     The hosts, comma separated, a client's https redirect URI may name; empty for none. A redirect URI to
                     loopback (127.0.0.1, [::1], localhost; Claude Code and other clients on the user's computer) is always
                     taken.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-dpop" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Give and take only tokens bound to a key of the client (DPoP, RFC 9449), which are of no use to whoever
+                    copies one. Any client may ask for them; true refuses the clients that do not.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="oauth-require-client-key" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                    Take only clients that sign their token requests with a key (private_key_jwt, RFC 7523), registered with
+                    a jwks or a jwks_uri. Any client may register so; true refuses the public ones.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
             <xs:element name="gateway" minOccurs="0"><xs:complexType>
                 <xs:annotation><xs:documentation>The OpenAI-compatible gateway at /llm/v1 (docs/ai/Gateway.md), off by
@@ -2100,7 +2628,9 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:complexType>
             <xs:sequence>
                 <xs:element name="decrypt-alt" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
-                    <xs:annotation><xs:documentation>Alternate settings for decryption only; useful for migrating keys, supporting data imported from other systems, etc</xs:documentation></xs:annotation>
+                    <xs:annotation><xs:documentation>Alternate settings for decryption only; useful for migrating keys, supporting data imported from other systems, etc.
+                        The formats of Moqui Java are read only with entity-facade@crypt-read-java; the pass also opens v2 values
+                        written under it, always.</xs:documentation></xs:annotation>
                     <xs:attribute name="crypt-pass" type="xs:string"><xs:annotation><xs:documentation>
                         Left out, the entity-facade's crypt-pass, or with old="true" its crypt-pass-old.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="old" default="false" type="boolean"><xs:annotation><xs:documentation>
@@ -2116,6 +2646,68 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="datasource"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-entity"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="load-data"/>
+                <xs:element name="entity-watch" minOccurs="0"><xs:complexType>
+                    <xs:annotation><xs:documentation>Entity Watch (docs/logic/Entity-Watch.md): the records each open
+                        browser tab shows are kept in memory, so the tab is told when one is changed elsewhere, and who
+                        else has it open. What is watched of an entity is its watch attribute. No Java
+                        counterpart.</xs:documentation></xs:annotation>
+                    <xs:attribute name="enabled" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
+                        False turns it off for everyone and drops what is held. Each user can turn it off for
+                        themselves (the preference ENTITY_WATCH).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="expire-minutes" type="non-neg-int-expandable" default="15"><xs:annotation><xs:documentation>
+                        How long a record is watched from the read that began it, whatever the tab does. A tab in use
+                        reads its screen again shortly before, which begins it anew.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-records" type="xs:string"><xs:annotation><xs:documentation>The most
+                        records watched, those of every tab counted; past it the user who holds the most loses the
+                        ones read longest ago. Empty is 1% of the memory this process may use at 48 bytes each, and
+                        from 50,000 to 2,000,000.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-user-percent" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>
+                        The most of max-records one user may hold, in percent.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-tab-records" type="non-neg-int-expandable" default="2000"/>
+                    <xs:attribute name="max-user-tabs" type="non-neg-int-expandable" default="50"/>
+                    <xs:attribute name="max-find-rows" type="non-neg-int-expandable" default="250"><xs:annotation><xs:documentation>
+                        The rows of one find that are watched; those after them are not.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="co-edit" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>
+                        False turns off editing one form together. Pages, whiteboards and sheets are edited together all the same.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
+                <xs:element name="embedding-profile" minOccurs="0" maxOccurs="unbounded"><xs:complexType>
+                    <xs:annotation><xs:documentation>How the vectors of the entities' type="vector" fields are made and
+                        stored (docs/data/Vector-Search.md). A field names a profile with embed-profile; with no profile
+                        named "default" in the conf, the default is 1024 dimensions as halfvec with the
+                        search-facade's embedder. A change in size or representation rebuilds framework-filled
+                        fields only. Application-filled fields require explicit migration. A changed embedder, shorten,
+                        document-prefix or max-chars changes the stamp, and the rows are embedded again as the job
+                        reaches them, found by nearest only once they are.</xs:documentation></xs:annotation>
+                    <xs:attribute name="name" type="xs:string" use="required"/>
+                    <xs:attribute name="embedder" type="xs:string"><xs:annotation><xs:documentation>
+                        llm (the model the llm-facade binds to the embed feature), llm:modelId, or hash (a
+                        deterministic word-hash embedder for development and tests, with no semantic quality). With
+                        none, the search-facade's embedder.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="dimensions" type="xs:positiveInteger" default="1024"><xs:annotation><xs:documentation>
+                        The length of the stored vectors: at most 4000 as halfvec and 2000 as vector, what an index
+                        takes.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="representation" default="halfvec"><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="halfvec"/><xs:enumeration value="vector"/></xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="distance" default="cosine"><xs:simpleType><xs:restriction base="xs:token">
+                        <xs:enumeration value="cosine"/></xs:restriction></xs:simpleType></xs:attribute>
+                    <xs:attribute name="shorten" type="boolean" default="false"><xs:annotation><xs:documentation>
+                        For a model whose vectors may be cut short (Qwen3-Embedding and other Matryoshka-trained
+                        models): each vector is cut to the first dimensions values and scaled to unit length again,
+                        for a smaller and faster index on a large table (256 or 512) at a small cost in quality.
+                        Without it the model must answer vectors of dimensions itself.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="allow-remote" type="boolean" default="false"><xs:annotation><xs:documentation>
+                        Whether the rows' text may go to an embedder that is not on this machine. Without it only a
+                        local embedder is installed for the profile, and one that is not is refused with an
+                        error in the log.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="max-chars" type="xs:positiveInteger" default="2000"><xs:annotation><xs:documentation>
+                        Characters of a row's text an embedding is made from; longer text is cut off there.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="query-prefix" type="xs:string"><xs:annotation><xs:documentation>
+                        Text put before the text of a nearest find when it is embedded. With none, the embedder is
+                        told the text is a query (the built-in engine then adds a Qwen3-Embedding model's own
+                        instruction).</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="document-prefix" type="xs:string"><xs:annotation><xs:documentation>
+                        Text put before a row's text when it is embedded. Part of the stamp.</xs:documentation></xs:annotation></xs:attribute>
+                </xs:complexType></xs:element>
             </xs:sequence>
             <xs:attribute name="entity-eca-enabled" default="true" type="boolean-expandable"/>
             <xs:attribute name="distributed-cache-invalidate" default="false" type="boolean">
@@ -2149,7 +2741,21 @@ along with this software (see the LICENSE.md file). If not, see
                 _DECRYPT_FAILED_, so a writer of the database cannot set a secret field to a value of their choice; in an
                 entity the rewrap marked v2 only it reads so either way. No Java counterpart.
             </xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="crypt-read-java" default="false" type="boolean-expandable"><xs:annotation><xs:documentation>
+                True to read values in the formats of Moqui Java (AES-CBC and DES-CBC under crypt-pass and the decrypt-alt
+                entries, which have no integrity check): only for a migration (run
+                org.moqui.impl.EntityServices.rewrap#EncryptedFields, then turn it off). False, such a value reads as
+                _DECRYPT_FAILED_, with an error naming this setting, and is kept as it is stored; a server that holds some
+                logs an error when it starts. In an entity the rewrap marked v2 only it reads so either way. No Java
+                counterpart.
+            </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="query-stats" default="false" type="boolean-expandable"/>
+            <xs:attribute name="sync-account-identity" default="false" type="boolean-expandable"><xs:annotation><xs:documentation>
+                True lets an entity sync (put#EntitySyncData, a push received here or a pull made here) change who an
+                account that is here is: its username, email address, external id, end date, disabled flag and the rest.
+                Only for a replica that follows the accounts of its source, which then decides who signs in here too.
+                False, an account here keeps its own, which the log says, and the rest of the sync is stored. A password is never taken. No Java counterpart.
+            </xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rest-max-page-size" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>
                 The most rows a page returns: of the entity and service REST APIs, and of a find whose page a request names
                 (a screen's pageSize, search-form-inputs). No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
@@ -2161,6 +2767,12 @@ along with this software (see the LICENSE.md file). If not, see
                 The most bytes of rows one Postgres reply may bring to this server: past it the rest of the reply is read
                 and dropped and the query fails, so a server (or a query) cannot hold this process's memory with one
                 result (SEC-DAT-94). Read when a connection opens. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="csv-formula-guard" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+                True: a text that a spreadsheet would run as a formula gets a leading apostrophe in an entity CSV sent to a
+                person or a client (the Tools export downloaded in the browser, the entity REST API's CSV). Off by default,
+                as such a file is a data format: one loaded back holds the apostrophe as text. Snapshots, and exports written
+                to a file on the server, are never changed. The CSV of screens, reports and data grids always has
+                it. No Java counterpart.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2183,6 +2795,10 @@ along with this software (see the LICENSE.md file). If not, see
                 models arrive: ask (an administrator fetches one, moqui models fetch), auto (fetched in the background at
                 first use; the call answers notDownloaded until it is done) or never (air-gapped: the files are copied
                 in).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="download-endpoint" type="xs:string" default="https://huggingface.co"><xs:annotation><xs:documentation>Where
+                the catalog's Hugging Face files are asked for: an https address with the same paths below it
+                (REPOSITORY/resolve/REVISION/PATH), such as a mirror or a company's proxy repository. Its redirects are
+                followed, and every file is checked against the catalog's SHA-256.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threads" type="xs:string" default="0"><xs:annotation><xs:documentation>Compute threads,
                 one pool for the process sized at boot. 0 is candle's own count (RAYON_NUM_THREADS, else the physical cores, the
                 performance cores on Apple silicon) when that leaves at least two logical cores free, else half the logical
@@ -2197,8 +2813,15 @@ along with this software (see the LICENSE.md file). If not, see
                 and two more, at least 4; 4 on a CPU.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-memory-mb" type="xs:string" default="0"><xs:annotation><xs:documentation>What loaded
                 models may hold in all in the host's memory (a GPU's weights are the GPU's, not counted here); 0 is no cap beyond the free memory, against which every load is checked.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="idle-unload-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
+            <xs:attribute name="idle-unload-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
                 long a model with no caller stays loaded; 0 unloads it at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="call-timeout-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>How
+                long a call may take that brings no deadline of its own, its prompt included; at least 10. An agent's
+                run and the gateway bring theirs.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="parked-mb" type="xs:string" default="8192"><xs:annotation><xs:documentation>The RAM, in
+                MiB, a model that parks conversations off its GPUs (Qwen4) may park them in, past which the one used
+                longest ago goes: the parked_mb of a catalog model whose entry sets none. A model's Set up page sets
+                its own over it; 0 parks none.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="device" type="xs:string" default="auto"><xs:annotation><xs:documentation>cpu, metal, cuda,
                 vulkan (metal:1, cuda:1, vulkan:1 for another; Vulkan's discrete GPUs are numbered first) or auto (the
                 best GPU the helper has: CUDA, then Metal, which every macOS build has, then a discrete Vulkan GPU, then
@@ -2213,9 +2836,10 @@ along with this software (see the LICENSE.md file). If not, see
                 binary, else on the PATH) and its hello reports a working CUDA GPU, else moqui-ml-helper (the CPU; Metal
                 on a Mac; candle's Vulkan where it was built with glslc). Any other value is a program's name on the
                 PATH or a path (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="30"><xs:annotation><xs:documentation>How
-                long the helper runs with no session open and no call before it is stopped, giving its memory back; it is
-                started again at the next use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="helper-idle-exit-minutes" type="xs:string" default="120"><xs:annotation><xs:documentation>How
+                long the helper runs with no session open and no call before it is stopped, once it holds no loaded
+                model (each goes at its idle-unload-minutes), giving its memory back; it is started again at the next
+                use. 0 never stops it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="map-weights" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Whether
                 a GGUF's tensors held on the CPU, or on a Mac's GPU, are mapped from their file (its pages in the page
                 cache, read at their first use) rather than copied into the helper's memory; Unix only. false for model
@@ -2236,12 +2860,16 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="helper-command" type="xs:string" default="moqui-gpl-helper"><xs:annotation><xs:documentation>The
                 helper's program: by default moqui-gpl-helper beside the server's own executable, else on the PATH; any other
                 value is used as it is (a program alone, no arguments).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="require-sandbox" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Convert
+                nothing unless the kernel holds the helper to its directory (Landlock) and from new sockets (seccomp), which is
+                Linux on a 64-bit machine; off, a system without them is a warning in the helper's log.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="workers" type="non-neg-int-expandable" default="2"><xs:annotation><xs:documentation>The
                 helpers, each a long-running process running one job at a time.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threads" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
                 threads a job may use; 0 is FFmpeg's own count.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue" type="non-neg-int-expandable" default="32"><xs:annotation><xs:documentation>The
-                jobs that may wait for a helper; past it a job is refused busy.</xs:documentation></xs:annotation></xs:attribute>
+                jobs that may wait for a helper; past it a job is refused busy. One user's take at most half of it, and the
+                rest of theirs wait beside it.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="job-timeout-seconds" type="non-neg-int-expandable" default="1800"><xs:annotation><xs:documentation>A
                 job's time limit, and the longest it waits in the queue; past it the helper is ended and started again.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="memory-limit-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>A
@@ -2277,6 +2905,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="options" type="xs:string"><xs:annotation><xs:documentation>FFmpeg options as name=value pairs
                 apart by spaces (crf=40 b:v=0), applied through its typed option calls.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="filter" type="xs:string"><xs:annotation><xs:documentation>A filter graph (at most 1,024 bytes).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-output-mb" type="non-neg-int-expandable" default="0"><xs:annotation><xs:documentation>The
+                most a job of it writes, for a preset that makes files larger than their source (lossless video); 0 is what
+                every other preset has, four times the source and 1 GiB.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2301,8 +2932,9 @@ along with this software (see the LICENSE.md file). If not, see
                 {domain} and {email}; empty for autoconfig.{domain}, the domain's .well-known URL and the Thunderbird ISPDB.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="dns-server" type="xs:string"><xs:annotation><xs:documentation>The DNS server (host:port) for discover#EmailServer's SRV lookups; empty for the first in /etc/resolv.conf.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tls-ca-file" type="xs:string"><xs:annotation><xs:documentation>A PEM file of more certificate authorities to trust, for a mail server with its own.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="oauth-redirect-uri" type="xs:string"><xs:annotation><xs:documentation>The callback the OAuth provider sends the browser back to, exactly as
-                registered there; empty for the webroot webapp's URL and /emailOAuth/callback.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="oauth-redirect-uri" type="xs:string"><xs:annotation><xs:documentation>The address the OAuth providers send the browser back to; empty for the
+                webroot webapp's URL and /emailOAuth/callback. Each provider's own is this with / and its id (EopGoogle,
+                EopMicrosoft), which is what is registered there.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="capture-sends" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Keep each send in memory instead of connecting, for specs (the MailCapture tool); ignored outside a moqui test run.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
@@ -2425,7 +3057,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="lfs-token-key" type="xs:string"><xs:annotation><xs:documentation>The key Git LFS action tokens are signed with.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="lfs-token-key-previous" type="xs:string"><xs:annotation><xs:documentation>A key that still reads while lfs-token-key is changed.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-concurrent" type="non-neg-int-expandable" default="4"><xs:annotation><xs:documentation>Clones and pushes that run at once, on threads of their own.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="anonymous-max-concurrent" type="xs:string"><xs:annotation><xs:documentation>Of those, the clones, fetches and LFS downloads that run at once for requests with no credentials (repositories anyone may view); one more is answered 503 with Retry-After. Half of max-concurrent, at least 1, when empty.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="anonymous-max-concurrent" type="xs:string"><xs:annotation><xs:documentation>Of those, the clones, fetches and LFS downloads that run at once for requests with no credentials (repositories anyone may view); one more is answered 503 with Retry-After. As many comparisons (get#GitCompare with forVisitor) run at once for visitors who are not signed in, counted apart. Half of max-concurrent, at least 1, when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-queued" type="non-neg-int-expandable" default="16"><xs:annotation><xs:documentation>Clones and pushes that wait for one of those threads.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-request" type="non-neg-int-expandable" default="67108864"><xs:annotation><xs:documentation>Bytes of an upload-pack request, as sent and, for a gzip body, as inflated; over SSH, of the whole conversation's input. More is refused.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="fetch-max-lines" type="non-neg-int-expandable" default="1000000"><xs:annotation><xs:documentation>The most want, have, shallow, deepen and argument lines of one upload-pack request (a v0 conversation, a v2 command), each capability on a want line counted as a line; more is refused (GitFetchRequestTooLarge).</xs:documentation></xs:annotation></xs:attribute>
@@ -2480,11 +3112,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="committer-email" type="xs:string"><xs:annotation><xs:documentation>The address of that committer; moqui@localhost when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-webhooks" type="non-neg-int-expandable" default="20"><xs:annotation><xs:documentation>The most webhooks a repository has; store#GitWebhook refuses one more. 0: no cap.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-mirrors" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>The most push mirrors a repository has; store#GitRepositoryMirror refuses one more. 0: no cap.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="queue-pass-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>How long one pass of retry#GitWebhookDeliveries or run#GitRepositoryMirrors starts sends; the rest wait for the next run of its job. 0: no bound.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="queue-pass-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>How long one pass of retry#GitWebhookDeliveries or run#GitRepositoryMirrors starts sends, or one of fetch#AllGitRepositories fetches; the rest wait for the next run of its job. 0: no bound.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="queue-pass-gap-seconds" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>How long after a pass of retry#GitWebhookDeliveries or run#GitRepositoryMirrors (all due mirrors; a push's own mirror is not held) starts the next pass on the same node may; the job runs each minute and skips a run before then. 0: no gap.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="remote-fetch-max-seconds" type="non-neg-int-expandable" default="7200"><xs:annotation><xs:documentation>How long a fetch from another server (a mirror's, an import) may take; past it the fetch ends with an error and what it had brought is removed. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="remote-fetch-max-bytes" type="non-neg-int-expandable" default="8589934592"><xs:annotation><xs:documentation>The most bytes of the pack such a fetch may bring; past it the fetch ends as after remote-fetch-max-seconds. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="merge-requests-max-page" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>The most merge requests one page of the REST find#MergeRequests gives.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="merge-requests-max-repositories" type="non-neg-int-expandable" default="500"><xs:annotation><xs:documentation>A REST find#MergeRequests that names no repository looks in the first this many repositories the caller may view, by id.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="webhook-private-network" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Deliver repository webhooks to loopback, private and link-local addresses too (a CI server on the same network). Off by default: a webhook URL is a user's.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="webhook-private-network" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Deliver repository webhooks to loopback and private addresses too, never to link-local ones (a CI server on the same network). Off by default: a webhook URL is a user's.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="db-delta-depth" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>Deltas at most from an object to a whole one.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="db-delta-max-size" type="non-neg-int-expandable" default="16777216"><xs:annotation><xs:documentation>Objects up to this many bytes may be stored as deltas.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="db-large-object" type="non-neg-int-expandable" default="8388608"><xs:annotation><xs:documentation>An object over this many bytes is a content blob, read and sent a window at a time.</xs:documentation></xs:annotation></xs:attribute>
@@ -2542,6 +3176,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="runner-max-requests-per-minute" type="non-neg-int-expandable" default="1200"><xs:annotation><xs:documentation>Runner REST requests of one job, or one registered runner, in a minute.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="runner-max-registrations-per-minute" type="non-neg-int-expandable" default="10"><xs:annotation><xs:documentation>Runner registrations of one pool (its pool token found good) in a minute; past it 429. Counted by each cluster member for the requests it serves (in memory), so a cluster of n members allows up to n times it; max-runners-per-pool is the cap across the cluster.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-runners-per-pool" type="non-neg-int-expandable" default="50"><xs:annotation><xs:documentation>The most active runners a pool of registered runners holds; a registration past it is refused (409) until one is revoked, so a pool token that leaked mints only so many runner tokens. Counted under the pool's lease, across the cluster. 0 is no cap.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unowned-jobs-per-pool" type="xs:string" default=""><xs:annotation><xs:documentation>The most jobs of runs without an owner a pool runs at once; the others wait. Empty: half the pool's maxConcurrent, one at least, on a server with a run-check-service, and no limit on one without; 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="runner-command" type="xs:string" default="moqui ci-run"><xs:annotation><xs:documentation>The command of a job's container, split at spaces.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="start-inline" type="boolean-expandable" default="true"><xs:annotation><xs:documentation>Start a run's jobs soon after it is queued; false leaves them to the start job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="container-user" type="xs:string" default="1000:1000"><xs:annotation><xs:documentation>The user of a job's container and its services; image for the image's own, which is then inspected before the container starts and refused unless its USER is a numeric uid other than 0 (no USER, uid 0, root, or a name, which the image may map to uid 0). Never root.</xs:documentation></xs:annotation></xs:attribute>
@@ -2550,7 +3185,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="container-tmp-mb" type="non-neg-int-expandable" default="1024"><xs:annotation><xs:documentation>The size of the tmpfs at /tmp of a job's container and of its service containers.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="container-workspace-mb" type="non-neg-int-expandable" default="4096"><xs:annotation><xs:documentation>The size of the tmpfs of a job's working directory when its pool sets no diskMb; it counts toward the pool's memoryMb.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="deploy-timeout-seconds" type="non-neg-int-expandable" default="600"><xs:annotation><xs:documentation>How long a deployment's target is given to fetch and deploy a commit (docs/interfaces/Pipelines.md "Deployments").</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="deploy-private-network" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true: a deployment may call a target at a loopback, private or link-local address (an internal staging host, the instance and itself); refused otherwise, as webhooks are.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="deploy-private-network" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>true: a deployment may call a target at a loopback or private address, never at a link-local one (an internal staging host, the instance and itself); refused otherwise, as webhooks are.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -2584,6 +3219,9 @@ along with this software (see the LICENSE.md file). If not, see
                 cluster member keeps in runtime/db/instance_id.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="node-role" type="xs:string"><xs:annotation><xs:documentation>Empty for a normal node, else
                 front, front_edge, edge or all-in-one (plans/archive/Edge-Node2.md §4.3).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="host-app" type="xs:string"><xs:annotation><xs:documentation>The app that hosts this node
+                and shows it in its own window (desktop, which the desktop app sets), or empty. The window is a way in
+                whatever the listeners do.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="default-locale" type="xs:string" default="en_US"/>
             <xs:attribute name="default-time-zone" type="xs:string" default="UTC"/>
         </xs:complexType>
@@ -2601,9 +3239,9 @@ along with this software (see the LICENSE.md file). If not, see
                 the runtime; empty for db/operator.sock. A development setup, not a protection boundary. Read from the
                 conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shares" type="non-neg-int-expandable" default="5"><xs:annotation><xs:documentation>The
-                recovery shares made at init, and the shamir method's.</xs:documentation></xs:annotation></xs:attribute>
+                recovery shares made at init, and the shamir method's. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="threshold" type="non-neg-int-expandable" default="3"><xs:annotation><xs:documentation>How
-                many shares recover the root key: at least 2, at most shares.</xs:documentation></xs:annotation></xs:attribute>
+                many shares recover the root key: at least 2, at most shares. Read from the conf files only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="systemd-creds-command" type="xs:string"><xs:annotation><xs:documentation>The
                 tpm method's program, an absolute path; empty for /usr/bin/systemd-creds or /bin/systemd-creds. Read from
                 the conf files only.</xs:documentation></xs:annotation></xs:attribute>
@@ -2626,7 +3264,13 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="key-rotation-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>The
                 rotation policy of the keyring's keys (plans/archive/Sealed-Secrets.md §3.11): System › Security › Keys warns of a
-                key whose active version is older; 0 warns of none. Read at each view of the screen.</xs:documentation></xs:annotation></xs:attribute>
+                key whose active version is older, and System › Operations › Health of the secrets the server keeps too, one
+                period or three by their class (docs/security/Key-Policy.md); 0 warns of none. Read at each view of the
+                screens.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="rotate-due-keys" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Whether
+                the daily job rotate_DueKeys_daily rotates each key of the keyring past key-rotation-days, or that has sealed a
+                quarter of the values one key may, as Rotate on System › Security › Keys does, and tells the administrators (topic KeyRotation). Read at each run of the
+                job.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="secret-access-retention-days" type="non-neg-int-expandable" default="365"><xs:annotation><xs:documentation>How
                 long the decrypt log and the use log of secrets (moqui.security.SecretAccessLog, plans/archive/Sealed-Secrets.md
                 §3.10) keep a row: the daily job purge_SecretAccessLog_daily deletes older ones; 0 keeps them. Read at each
@@ -2695,23 +3339,28 @@ along with this software (see the LICENSE.md file). If not, see
                 moquiDesktop.webRequest, a server page's request to the web through the mobile app.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="media-hosts" type="xs:string" default=""><xs:annotation><xs:documentation>The hosts of
                 the media a server page plays through the mobile app's media relay (moquiDesktop.mediaRelay).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="oldest-client" type="xs:string" default=""><xs:annotation><xs:documentation>The oldest
+                version of the mobile and desktop apps this server takes, such as 0.2.0; empty takes every one. An older
+                app is refused on every request but its sign-out, says to update, and keeps its data and unsent work.
+                It goes by the version the app says of itself, so it is no access check.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="client-lan">
         <xs:annotation><xs:documentation>The apps' LAN path (plans/archive/Chat-Mesh.md §4.8, docs/ui/Desktop-Client.md): an app
             that cannot reach this server by its public name connects to one of its local addresses with the ALPN
             moqui-lan/1, and this server presents its link key (edge@link-key) there, which the app pinned from
-            /qapps/clientConfig (server.features.lan: the pin and these addresses). The browser has no part. Read when the
-            HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
+            /qapps/clientConfig (server.features.lan: the pins of the nodes behind this name, which an app keeps as last
+            listed, each for 30 days after it was last named, and these addresses). The browser has no part. Read when
+            the HTTPS listener starts, but addresses at each client config.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="enabled" type="xs:string" default="true"><xs:annotation><xs:documentation>The LAN
-                path: true (the link key's certificate for moqui-lan/1, the pin and addresses in the client config) or
+                path: true (the link key's certificate for moqui-lan/1, the pins and addresses in the client config) or
                 false (none: an app stays on the public name).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="discovery" type="switch" default="dev"><xs:annotation><xs:documentation>The DNS-SD
                 responder for _moqui._tcp on the LAN, with this server's name and its link key's fingerprint in TXT: dev
-                (on a dev instance), true (on for any purpose) or false (off); any other value, empty included, is off and
-                logged as an error. The apps also try the addresses they remember and those announced or entered, which
-                need no multicast.</xs:documentation></xs:annotation></xs:attribute>
+                (on a dev instance whose web listeners are not kept on loopback by http-bind), true (on for any purpose)
+                or false (off); any other value, empty included, is off and logged as an error. The apps also try the
+                addresses they remember and those announced or entered, which need no multicast.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="addresses" type="xs:string" default=""><xs:annotation><xs:documentation>Local addresses
                 to announce, comma or space separated: host or host:port (the HTTPS listen port when none), for a routed
                 private network or a name on a site's DNS. The host's own interface addresses (virtual ones left out)
@@ -2794,6 +3443,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="jmp-client-node-max" type="non-neg-int-expandable" default="50">
                 <xs:annotation><xs:documentation>The JMP numbers whose JID is kept on another server (adapter sms-jmp-client)
                     one node holds a session of at once; the others go to another node of the cluster.</xs:documentation></xs:annotation>
+            </xs:attribute>
+            <xs:attribute name="jmp-sip-hosts" type="xs:string" default="auth.bandwidth.com">
+                <xs:annotation><xs:documentation>The host names, comma separated, that a SIP account a JMP command answers over a
+                    JID kept on another server (adapter sms-jmp-client) may be at, one of them or a name under it, to become the
+                    number's trunk; a voice administrator adds a trunk at any other host. An account answered over this
+                    server's own federation, where JMP's gateway is authenticated, is not held to them.</xs:documentation></xs:annotation>
             </xs:attribute>
             <xs:attribute name="jmp-self-service" type="boolean-expandable" default="true">
                 <xs:annotation><xs:documentation>Whether users connect the texts of their own JMP number (one routed to them)
@@ -2987,9 +3642,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="s2s-port" type="port-optional" default="5269"><xs:annotation><xs:documentation>The port other servers connect on (STARTTLS); empty leaves it closed while outbound streams still go.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-host" type="xs:string"><xs:annotation><xs:documentation>The address the s2s port binds; empty takes host.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="dialback-secret" type="xs:string"><xs:annotation><xs:documentation>A secret: the key of dialback keys (XEP-0185), the same on every node of the domain.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="s2s-rate" type="xs:string" default="50"><xs:annotation><xs:documentation>The stanzas a remote domain may send a second.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="s2s-rate" type="xs:string" default="50"><xs:annotation><xs:documentation>The stanzas a remote domain may send a second. The domains of one parent domain together, and those at one source address, may send 4 times as many, all domains 20 times.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-burst" type="xs:string" default="500"><xs:annotation><xs:documentation>The stanzas a remote domain may send at once.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="s2s-max-domains" type="xs:string" default="1000"><xs:annotation><xs:documentation>The most remote domains with an outbound stream at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="s2s-max-domains" type="xs:string" default="1000"><xs:annotation><xs:documentation>The most remote domains with an outbound stream at once. The subdomains of one domain have at most a quarter of them; at the limit the stream unused the longest closes for a new one.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-idle-seconds" type="xs:string" default="600"><xs:annotation><xs:documentation>A stream with nothing on it this long is closed.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-allow-internal" type="boolean" default="false"><xs:annotation><xs:documentation>true lets outbound streams go to internal addresses (never link-local or a cloud metadata address): a private federation or a test.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="s2s-ca-file" type="xs:string"><xs:annotation><xs:documentation>A PEM file of CA certificates peers' certificates are checked against besides the public roots.</xs:documentation></xs:annotation></xs:attribute>
@@ -3047,6 +3702,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="rtp-host" type="xs:string"/>
             <xs:attribute name="public-address" type="xs:string"/>
             <xs:attribute name="domain" type="xs:string"/>
+            <xs:attribute name="md5-digest" type="boolean" default="true"><xs:annotation><xs:documentation>Whether phones and trunks that know only the MD5 digest are taken, after SHA-256, which is offered first. False where every phone and trunk knows SHA-256: MD5 is then neither offered, taken nor answered, and no phone of the legacy profile is made.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="stun-server" type="xs:string"><xs:annotation><xs:documentation>A STUN server (host or host:port, 3478 by default) for a Jingle call's server-reflexive candidate behind a NAT; none when empty.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
@@ -3073,6 +3729,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="enabled" type="boolean" default="false"><xs:annotation><xs:documentation>Whether call media is on (plans/archive/Runtime-Config.md 3.2).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="port" default="10000"><xs:annotation><xs:documentation>The UDP port of the browser legs' media; 0 is a free port. Empty is refused: set enabled="false".</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="host" type="xs:string" default="127.0.0.1"/>
+            <xs:attribute name="leg-packets-per-second" type="non-neg-int-expandable" default="5000"><xs:annotation><xs:documentation>The packets taken of one leg of a call in a second; more are dropped, so a participant that floods does not take the others' turns. 5000 is about 45 Mbit/s, several times a 4K screen share. 0 is no limit. Read when the media server starts.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="tcp-port" type="port-optional"><xs:annotation><xs:documentation>ICE-TCP; empty (the default) leaves it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="public-address" type="xs:string"/>
             <xs:attribute name="cascade-enabled" type="xs:string" default="false"/>
@@ -3088,6 +3745,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:attribute name="token-file" type="xs:string"><xs:annotation><xs:documentation>A file with the token, used when token is empty; ~/ is the home directory.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="local-legs" type="xs:string" default="1"><xs:annotation><xs:documentation>The most agent legs on the built-in worker (url local:) one node runs at once; a further one is refused (session.error busy). Each holds its speech models' compute for the length of the call. auto: on the built-in engine's GPU helper two per 16 GB of the GPU, no more than its memory holds at the speech families' GPU variants and Assist's chat model when it is a built-in model on that GPU; 1 on a CPU.</xs:documentation></xs:annotation></xs:attribute>
                     <xs:attribute name="services" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of the services an agent user's moqui.call.agentService preference may name; a preference naming another service is ignored. Empty: no agent is asked to join a call.</xs:documentation></xs:annotation></xs:attribute>
+                    <xs:attribute name="event-services" type="xs:string" default=""><xs:annotation><xs:documentation>A comma list of the services join#AgentLeg's eventService may name, besides those of services: the media node calls it for each of the agent's events as internal work. Another one is refused and the agent does not join. For a paired node's call it must be one of edge's delegate elements instead.</xs:documentation></xs:annotation></xs:attribute>
                 </xs:complexType></xs:element>
                 <xs:element minOccurs="0" name="presenter"><xs:annotation><xs:documentation>The Assist presenter: a browser worker's Chromium on a call's stage, worked by an agent (plans/archive/Assist-Presenter.md).</xs:documentation></xs:annotation><xs:complexType>
                     <xs:attribute name="enabled" type="xs:string" default="false"><xs:annotation><xs:documentation>Whether hosts may start a presenter; false ends live ones at the next check.</xs:documentation></xs:annotation></xs:attribute>
@@ -3162,6 +3820,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>Voicemail (docs/interfaces/Voicemail.md).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="max-seconds" type="xs:string" default="120"/>
+            <xs:attribute name="max-messages" type="xs:string" default="500"><xs:annotation><xs:documentation>The most messages a box holds, its trash not counted; a full box tells the caller so and takes no more until some are deleted. 0: no limit.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="prompt-location" type="xs:string"/>
             <xs:attribute name="trash-days" type="xs:string" default="30"/>
             <xs:attribute name="transcribe" type="xs:string" default="false"/>
@@ -3197,14 +3856,31 @@ along with this software (see the LICENSE.md file). If not, see
                 kept for years needs to stay sealed) each dump of backup#EmbeddedDatabase is sealed to as it is written, as name.dump.age; empty
                 writes them as they are. A recipient that does not parse fails the backup. No Java
                 counterpart.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="cron" type="xs:string"><xs:annotation><xs:documentation>The cron expression of the
+                seed job backup_EmbeddedDatabase_daily, set at each boot, such as "0 0 5 * * ?" for 5 am in the
+                instance's time zone; empty leaves the job's own (02:00). An expression that does not parse is warned
+                about and the job keeps its own.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="alert-webhook" type="xs:string"><xs:annotation><xs:documentation>Public HTTPS
+                endpoint for backup and mirror failure counts. Empty disables alerts.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="exclude-table-data" type="xs:string"><xs:annotation><xs:documentation>Comma-separated
+                pg_dump --exclude-table-data patterns: a dump keeps these tables' definitions and none of their rows.
+                Empty: the bulk telemetry tables (search.otel_spans*, search.otel_logs*, search.otel_metrics*,
+                search.browser_replays*), kept only days and often most of the database; "none" dumps every
+                row.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="comms">
         <xs:annotation><xs:documentation>The basic-comms component's settings, set in its MoquiConf.xml.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:attribute name="app-root" type="xs:string" default="/qapps/BasicComms"><xs:annotation><xs:documentation>Where
-                links to the Comms screens go in notifications, mail and push: an app that mounts the BasicComms screens
-                under its own root (IronStone BOSS: /qapps/Comms) sets it to that root.</xs:documentation></xs:annotation></xs:attribute>
+                links to the Comms screens go in notifications, mail and push for a person who may open more than one Comms
+                app where no suite decides, and who may open none: an app that mounts the BasicComms screens under its own
+                root (IronStone BOSS: /qapps/Comms) sets it to that root.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="room-suite-service" type="xs:string" default=""><xs:annotation><xs:documentation>A service that
+                says which suite of apps a chat room is of (in: chatRoomId; out: suite, empty where it does not know, and
+                pageParameters, a Map of what the room's page there is to have beside the room), so a notice
+                of the room opens in that suite's Comms app for who may open several. Run with authorization disabled. Empty asks
+                none.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
     <xs:element name="agent-code">
@@ -3238,12 +3914,13 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="allowed-addresses" type="xs:string"><xs:annotation><xs:documentation>The gateway's IPs and CIDRs, comma separated; an empty list does not start the listener, except in internet mode, where it takes any address.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="hostname" type="xs:string"><xs:annotation><xs:documentation>The name in the greeting and the Received field; the webapp host when empty.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="authserv-id" type="xs:string"><xs:annotation><xs:documentation>The authserv-id of the gateway's Authentication-Results; only those are kept.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="proxy-protocol" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Each connection starts with a PROXY v1 or v2 header, whose address must be allowed too.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="proxy-protocol" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Each connection starts with a PROXY v1 or v2 header, whose address must be allowed.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="proxy-addresses" type="xs:string"><xs:annotation><xs:documentation>With proxy-protocol, the IPs and CIDRs of the proxies, comma separated, the only peers taken; empty for allowed-addresses. With neither the listener does not start.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="spam-headers" type="xs:string" default="X-Spam-Flag,X-Spam-Status,X-Spam"><xs:annotation><xs:documentation>The gateway's spam verdict fields; mail one of them says yes to goes to Junk.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="plus-separator" type="xs:string" default="+"><xs:annotation><xs:documentation>The plus-addressing characters (sales+news@ is sales@); none turns it off.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-message-size" type="non-neg-int-expandable" default="26214400"><xs:annotation><xs:documentation>The largest message, in bytes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-recipients" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>The most recipients of one message.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="max-connections" type="non-neg-int-expandable" default="20"><xs:annotation><xs:documentation>The most connections at once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-connections" type="non-neg-int-expandable" default="20"><xs:annotation><xs:documentation>The most connections at once; in internet mode one network (an IPv4 /24, an IPv6 /48) holds at most a quarter of them.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="command-timeout" type="non-neg-int-expandable" default="300"><xs:annotation><xs:documentation>Seconds for each command or data chunk.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="session-timeout" type="non-neg-int-expandable" default="1800"><xs:annotation><xs:documentation>Seconds for a whole session.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="protocol" default="smtp"><xs:annotation><xs:documentation>smtp, or lmtp (RFC 2033): LHLO, and a reply per recipient after the data.</xs:documentation></xs:annotation>
@@ -3257,8 +3934,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="internet" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>Take mail from the internet (port 25, the MTA in moqui): no allowed-addresses needed, STARTTLS on by default, per-address limits, and after the data SPF, DKIM, DMARC and ARC checked with an Authentication-Results of its own (forged ones removed), the Rspamd verdict when rspamd-url is set, a DMARC reject policy refused with 550 and quarantine to Junk (RFC 9989: t=y lowers the policy, no pct; a passing ARC seal of arc-trusted-sealers overrides it). Rspamd not reached fails open (logged, not spam); checks that do not finish in 45 seconds answer 451.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-connections-per-ip" type="non-neg-int-expandable" default="5"><xs:annotation><xs:documentation>In internet mode, the most connections at once from one address.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="connections-per-minute" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>In internet mode, the most new connections a minute from one address.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="internet-messages-per-hour" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>In internet mode, the most messages stored in an hour from one client address (IPv6 by its /64) and from one envelope sender, whichever is reached first; a MAIL past it is answered 451 4.7.1. A message counts once, whatever its recipients.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="internet-bytes-per-hour" type="non-neg-int-expandable" default="1073741824"><xs:annotation><xs:documentation>In internet mode, the most bytes of messages stored in an hour from one client address and from one envelope sender, with a MAIL's SIZE counted; past it a MAIL is answered 451 4.7.1.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="internet-messages-per-hour" type="non-neg-int-expandable" default="1000"><xs:annotation><xs:documentation>In internet mode, the most messages in an hour from one client address (IPv6 by its /64; stored, or refused once their data was read) and stored from one envelope sender (one SPF passed for, else by the client's network too), whichever is reached first; a MAIL past it is answered 451 4.7.1. A message counts once, whatever its recipients.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="internet-bytes-per-hour" type="non-neg-int-expandable" default="1073741824"><xs:annotation><xs:documentation>In internet mode, the most bytes of those messages in an hour from one client address and from one envelope sender, with a MAIL's SIZE counted; past it a MAIL is answered 451 4.7.1.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rspamd-url" type="xs:string"><xs:annotation><xs:documentation>In internet mode, Rspamd's HTTP API (http://127.0.0.1:11333); no spam check when empty. Rspamd not reached fails open: the mail is taken as not spam, logged.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="arc-trusted-sealers" type="xs:string"><xs:annotation><xs:documentation>In internet mode, the domains whose passing ARC seal overrides a DMARC reject or quarantine (forwarders and lists this node trusts), comma separated, only when that sealer's ARC-Authentication-Results records dmarc=pass for the From domain; empty for no ARC exception.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
@@ -3528,6 +4205,8 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="max-size-mb" type="non-neg-int-expandable" default="100"><xs:annotation><xs:documentation>A file rolls over to moqui.yyyy-MM-dd.N.log (UTC) at this size or when the day changes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-files" type="non-neg-int-expandable" default="30"><xs:annotation><xs:documentation>Only this many of the newest rolled files of each kind are kept.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="request-log" type="boolean" default="false"><xs:annotation><xs:documentation>true logs one info line per HTTP request (target moqui_host::request_log): method, path redacted as the request span's, status, milliseconds, user, client address and route; no query and no headers. For tracing a client's failing calls. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="client-address" type="boolean" default="true"><xs:annotation><xs:documentation>false writes "hidden" for each IP address in a log line (stderr, the files, the telemetry's logs) but loopback's, and in the spans of a request trace, for a server that is to keep none of its clients' there, such as a public demo. Read once.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="personal-data" type="boolean" default="true"><xs:annotation><xs:documentation>false masks each mail address (all but its domain) and each phone, card, account and identity number (all but its last two digits) in a log line (stderr, the files, the telemetry's logs) and in the root span of a request trace, by their shape; any other number of nine digits or more loses its digits too, but for a time in milliseconds. Names and other words stay. Read once.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -3548,7 +4227,7 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:attribute>
             <xs:attribute name="host" type="xs:string"><xs:annotation><xs:documentation>The server's host name or
                 address, or a Unix socket directory for Postgres. For a group other than transactional, empty is the
-                transactional datasource's, as are port, user, password, sslmode and sslrootcert. The datasource's own
+                transactional datasource's, as are port, user, password, sslmode, sslrootcert, sslcert and sslkey. The datasource's own
                 inline-jdbc xa-properties or jdbc-uri (a conf from Java) replace these
                 attributes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="port" type="xs:string"><xs:annotation><xs:documentation>Empty is the server's
@@ -3564,6 +4243,8 @@ along with this software (see the LICENSE.md file). If not, see
                 reached over TLS: disable connects without it, require encrypts without checking the certificate,
                 verify-ca checks its authority, and empty or verify-full its authority and
                 name.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sslcert" type="xs:string"><xs:annotation><xs:documentation>A PEM file of the certificate this server shows a Postgres server, the chain after it, for a role that signs in by certificate (pg_hba.conf hostssl ... cert). With sslkey, and read at the start. Not for MySQL.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="sslkey" type="xs:string"><xs:annotation><xs:documentation>The PEM file of the key of sslcert.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="sslrootcert" type="xs:string"><xs:annotation><xs:documentation>A PEM file of the
                 authorities to trust in place of the public ones.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="schema-name" type="xs:string"/>
@@ -3716,6 +4397,15 @@ along with this software (see the LICENSE.md file). If not, see
                 size cap of an account's offline map packages on the device, in MB, outside store-max-mb
                 (plans/archive/Maps-Offline.md §2.4): a download that would pass it is refused. At least 1.</xs:documentation>
                 </xs:annotation></xs:attribute>
+            <xs:attribute name="pin-host" type="xs:string" default=""><xs:annotation><xs:documentation>The host name
+                (no port) of the one server whose public key this build of the apps knows, with pin-keys; empty for no
+                pin.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="pin-keys" type="xs:string" default=""><xs:annotation><xs:documentation>The SHA-256 of
+                each public key (SubjectPublicKeyInfo) the certificate of pin-host may have, in hex or base64, space or
+                comma separated: at least two, the one in use and a backup. Checked beside the usual check of the
+                certificate, never in place of it. A pin that is not set right refuses the server, or every server
+                when pin-host is not a host name (docs/ui/Desktop-Client.md, "A pin of the server's
+                key").</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -3892,6 +4582,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="sql-type" type="xs:string" use="required"/>
             <xs:attribute name="sql-type-alias" type="xs:string"/>
             <xs:attribute name="java-type" type="xs:string"/>
+            <xs:attribute name="collate" type="xs:string">
+                <xs:annotation><xs:documentation>The collation of a column of this type, as the database writes it
+                    (&quot;C&quot; with its quotes on Postgres), in place of the database's own. Not used where the
+                    database element has a collate.</xs:documentation></xs:annotation>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -3958,6 +4653,32 @@ along with this software (see the LICENSE.md file). If not, see
                 The longest a desktop or mobile app may remember a user's open personal key (plans/archive/Vault-Instances.md
                 §3.5, V5), in hours, at most 24; 0 offers no device memory. A device asks for its time and gets the
                 shorter. Read at each remember#VaultDeviceMemory.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-vaults" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                personal vaults one user owns; 0 is no limit. An operational vault counts for nobody. Read at each
+                create#Vault.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-items" type="xs:string" default="5000"><xs:annotation><xs:documentation>The most items
+                in the personal vaults one user owns, whoever wrote them; 0 is no limit. Read at each write of an
+                item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-revisions" type="xs:string" default="50"><xs:annotation><xs:documentation>The most
+                earlier revisions kept of an item of any vault, the oldest deleted first, but none replaced within
+                keep-revision-days: up to four times as many are kept then, and a further write is refused; 0 is no limit.
+                Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="keep-revision-days" type="xs:string" default="30"><xs:annotation><xs:documentation>The
+                days an earlier revision of an item stays after it was replaced, before max-revisions or max-megabytes
+                deletes it, so that nobody who may write writes it away at once; 0 keeps none for its age. Read at each
+                write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-megabytes" type="xs:string" default="100"><xs:annotation><xs:documentation>The most
+                megabytes of sealed items and their earlier revisions in the personal vaults one user owns; 0 is no limit.
+                Above it a new item is refused, and a new revision of one when the item's own oldest revisions (past
+                keep-revision-days) do not make room; the first write of an item after a member was removed is not. What is
+                stored stays readable and removable. Read at each write of an item.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-unfiled-deliveries" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most deliveries of one sender that wait unfiled with one recipient; 0 is no limit. Read at each
+                send#VaultDelivery.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="max-waiting-leases" type="xs:string" default="20"><xs:annotation><xs:documentation>The
+                most leases one user asked for that wait for an approval at once, in all vaults, a deploy's and a
+                rotation's too; 0 is no limit. A lease of machine access waits for nobody and is not counted. Read at each
+                lease asked for.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="screen-names" type="xs:string" default="Vault,Vaults,VaultKey,VaultContacts,RecoveryKeys">
                 <xs:annotation><xs:documentation>The screen names, comma-separated, of the vault screens: a request whose
                 path resolves to one (not an extra-path name) gets screen-policy, and the /qapps shell loads a vault screen
@@ -3990,7 +4711,7 @@ along with this software (see the LICENSE.md file). If not, see
                 within 15 minutes, for that instance only.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="key-store" type="xs:string" default="file"><xs:annotation><xs:documentation>Where the
                 link key is kept: file (runtime/db/manage_link_key, mode 0600) or systemd-creds (a credential bound to
-                the host's TPM2). It works while the server is sealed, so it is not under the root
+                the host's TPM2 and its Secure Boot state). It works while the server is sealed, so it is not under the root
                 key.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="bootstrap-wait-seconds" type="xs:string" default="120"><xs:annotation>
                 <xs:documentation>How long a managed instance's first start, once unsealed, waits for its bootstrap
@@ -4005,6 +4726,9 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:documentation>On a manager: how long after an instance's link went down a link of it from another
                 address is refused (and told to the administrators) unless an operator confirms the move; while its link
                 is live, such a link is always refused unless confirmed.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="address-confirm-hours" type="xs:string" default="24"><xs:annotation><xs:documentation>On a
+                manager: how long an operator's confirmation that an instance moves (or a pairing) lets its next link
+                come from a new address when no link uses it. 0: until one does.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="monitor-url" type="xs:string" default=""><xs:annotation><xs:documentation>On a manager:
                 where its mr-moqui instances send their telemetry (OTLP/HTTP, telemetry@otlp-endpoint), which a
                 provision gives each with its ingest key (plans/archive/Vault-Instances.md §4.8). Empty: the origin of link-url,
@@ -4027,7 +4751,8 @@ along with this software (see the LICENSE.md file). If not, see
                 refused.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="rotate-retry-days" type="xs:string" default="7"><xs:annotation><xs:documentation>On a
                 manager: how many days the rotation job (rotate#DueCredentials) leaves a due item whose last rotation
-                failed, telling the administrators (topic InstanceRotationFailed) instead of trying it each night
+                failed, telling the administrators (topic InstanceRotationFailed) instead of trying it each night, and
+                after how many it asks and tells again of one that waits for an approval (InstanceRotationWaiting)
                 (plans/archive/Vault-Instances.md §4.7). Read at each run of the job.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
@@ -4089,15 +4814,26 @@ along with this software (see the LICENSE.md file). If not, see
                 upstream: read only unless a DEV_AIDE user turns on editing upstream components.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="shared" type="xs:string" default="false"><xs:annotation><xs:documentation>A team dev
                 server: network git commands are off until an admin enables them.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"/>
+            <xs:attribute name="developed-default" type="xs:string" default=""><xs:annotation><xs:documentation>Whether a
+                repository (a root) that Settings says nothing of is developed here, its components written in place by the
+                full tier: true, false, or empty for true but on a shared dev server. False locks every component but the
+                site's: a change to one of them is then an extension in the site component.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="allow-upstream-edits" type="xs:string" default="false"><xs:annotation><xs:documentation>The
+                default of a full-tier user's Allow editing upstream components, which lifts the lock of the roots that are
+                not developed here.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-command" type="xs:string" default="git"/>
-            <xs:attribute name="git-read-timeout" type="xs:string" default="15"><xs:annotation><xs:documentation>Seconds
-                a git read may run.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-read-timeout-seconds" type="xs:string" default="15"><xs:annotation><xs:documentation>
+                Seconds a git read may run (was git-read-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="git-network-timeout-seconds" type="xs:string" default="300"><xs:annotation><xs:documentation>
                 Seconds a git command over the network (a fetch, pull or push) may run (was git-network-timeout).</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="git-write-timeout" type="xs:string" default="120"><xs:annotation><xs:documentation>Seconds a write (which may run hooks) may take.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="git-write-timeout-seconds" type="xs:string" default="120"><xs:annotation><xs:documentation>
+                Seconds a write (which may run hooks) may take (was git-write-timeout).</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="max-edit-bytes" type="xs:string" default="2097152"><xs:annotation><xs:documentation>A
                 text over this many bytes opens read only.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="generated-max-bytes" type="xs:string" default="16777216"><xs:annotation><xs:documentation>
+                The most bytes of a file that git marks generated (linguist-generated), which its generator writes whole:
+                a command in an agent's container brings it back and a change set writes it, where another file is held
+                to max-edit-bytes.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-memory-mb" type="xs:string" default="4096"><xs:annotation><xs:documentation>Run
                 locally in a job's image: the memory of its container, in MB.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="local-run-pids" type="xs:string" default="1024"><xs:annotation><xs:documentation>The
@@ -4141,7 +4877,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="agent-build-slots" type="xs:string" default="2"><xs:annotation><xs:documentation>The agents' builds that
                 go at once on the server, the others waiting in line, and the volumes that are kept for their target: each is one
                 user's for one repository, and the one longest unused makes place for another's. 0 for no builds.</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="agent-build-target-mb" type="xs:string" default="40960"><xs:annotation><xs:documentation>The most one
+            <xs:attribute name="agent-build-target-mb" type="xs:string" default="81920"><xs:annotation><xs:documentation>The most one
                 of those volumes may take on the container engine's disk; a build that passes it is stopped, and the volume is
                 emptied.</xs:documentation></xs:annotation></xs:attribute>
             <xs:attribute name="coedit-max-rooms" type="xs:string" default="20"><xs:annotation><xs:documentation>In
@@ -4153,6 +4889,12 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="hosted-max-deleted" type="xs:string" default="2000"><xs:annotation><xs:documentation>The
                 most files a delete of a folder of a hosted root removes in its one commit; a folder with more is
                 refused, never deleted in part.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agents-file-max-chars" type="xs:string" default="16000"><xs:annotation><xs:documentation>
+                The most characters of the followed roots' AGENTS.md that the agents of Dev Assist are told in a
+                conversation, all of them together, shared out alike; each is cut at its share, with where to read on.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="agents-file-min-window" type="xs:string" default="100000"><xs:annotation><xs:documentation>
+                The model context window, in tokens, below which a root's AGENTS.md that is followed is only named for the
+                agent to read, not told whole.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 

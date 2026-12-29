@@ -12,13 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: framework:outline/SystemMails -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
     <actions>
         <set field="title" from="title || 'Rendered screen attached'"/>
         <set field="bodyParmKeys" from="[]"/>
         <if condition="bodyParameters &amp;&amp; Object.keys(bodyParameters).length">
             <set field="excludeParmKeys" from="['moquiSessionToken', 'screenRenderMode', 'moquiFormName', 'title', 'emailSubject',
-                    'toAddresses', 'findButton', 'submitButton', 'lastStandalone', 'pageNoLimit', 'screenPath', 'webHostName']"/>
+                    'toAddresses', 'findButton', 'submitButton', 'lastStandalone', 'pageNoLimit', 'screenPath', 'webHostName', 'pageParameters']"/>
             <script>bodyParmKeys = Object.keys(bodyParameters).filter(key => !excludeParmKeys.includes(key)).sort()</script>
         </if>
         <if condition="webHostName &amp;&amp; screenPath">
@@ -27,6 +28,8 @@ along with this software (see the LICENSE.md file). If not, see
                 screenPath = screenPath.replaceAll('/apps/', '/qapps/')
                 curScreenUrl = "https://" + webHostName + screenPath
                 const parms = bodyParmKeys.map(key => encodeURIComponent(key) + '=' + encodeURIComponent(bodyParameters[key] ?? ''))
+                // a query string already (ScreenScheduled.pageParameters)
+                if (bodyParameters?.pageParameters) parms.push(bodyParameters.pageParameters)
                 if (parms.length) curScreenUrl += '?' + parms.join('&')
             ]]></script>
         </if>

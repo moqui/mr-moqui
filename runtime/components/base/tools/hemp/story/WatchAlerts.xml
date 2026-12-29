@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Analyst and Operator are told when a figure is out of bounds"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md, Alerts and Business alerts.</description>
+    <activity id="aafza" actors="Analyst">
+        <action>records the figure to watch, its limit and how long it must be crossed</action>
+    </activity>
+    <activity id="a5bad" actors="framework:Operator">
+        <condition>If a shipped rule fits</condition>
+        <action>begins from a copy of it</action>
+    </activity>
+    <activity id="aekgb" actors="Analyst framework:Operator">
+        <action>choose who is told, and how</action>
+    </activity>
+    <activity id="ayiyb" actors="framework:Operator">
+        <condition>If several rules tell the same people</condition>
+        <action>keeps the recipients and the quiet hours the rules share</action>
+    </activity>
+    <activity id="aw45v" actors="Analyst">
+        <action>reviews what the rule would say to the figures of now</action>
+    </activity>
+    <activity id="aw1f1" actors="Analyst framework:Operator">
+        <action>put the rule in force</action>
+    </activity>
+    <break/>
+    <activity id="anabl" actors="Analyst framework:Operator">
+        <condition>If the limit is crossed</condition>
+        <action>hear of it, and hear again when it is over</action>
+    </activity>
+    <activity id="aaqjo" actors="Analyst framework:Operator">
+        <action>review the state of each figure watched, and whom it told</action>
+    </activity>
+    <activity id="a8msm" actors="framework:Operator">
+        <condition>If the cause is known</condition>
+        <action>silences the alert for a time</action>
+    </activity>
+    <activity id="az7w8" actors="framework:Operator">
+        <condition>If nobody is to be told at certain hours</condition>
+        <action>records those hours</action>
+    </activity>
+    <activity id="a5rqt" actors="Analyst framework:Operator">
+        <condition>If a rule is not needed</condition>
+        <action>pause it, or delete it</action>
+    </activity>
+</process-story>

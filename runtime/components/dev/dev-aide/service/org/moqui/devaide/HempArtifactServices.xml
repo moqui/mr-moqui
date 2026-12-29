@@ -1,0 +1,347 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The last artifacts of the book's diagram (plans/archive/Dev-HEMP.md H38) over a component's hemp/ set, in Rust (src/hemp/):
+    the Graphic Design (graphic-design/), the Deployment and Migration Plan (deployment/) and the End User Documentation
+    (the Markdown pages of the component's docs/). A set is named, a write is made and answered, and `hash` is checked as
+    HempServices.xml says. What these share with every other HEMP file is there too: delete#HempItem and
+    restore#HempItem for an item, add#HempLink and remove#HempLink for a link with no tag (styles, maps, serves),
+    link#HempBuilt and unlink#HempBuilt for one with its tag (implements, code, documents), move#HempFile to rename or
+    move the file, its mockups with it. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+
+    <!-- ===== Graphic Design ===== -->
+
+    <service verb="get" noun="HempGraphicDesigns" type="rust" location="dev_aide::hemp::graphic::get_graphic_designs" allow-remote="false" read-only="true">
+        <description>The Graphic Designs of a component, each with the outlines it is for, its style rules counted, its
+            mockups and what was made from it, and the outlines with none; with design, that design's rules in order and
+            its removed ones.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="design"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="files" type="List"><description>Maps: name, title, description, reference, path, hash,
+                itemCount, outlines (references), outlinesText, madeText, images (file names), imageCount, links (as
+                get#HempLinks gives them); error for one that does not read.</description></parameter>
+            <parameter name="withoutDesign" type="List"><description>The outlines no graphic design is for: reference,
+                name, title.</description></parameter>
+            <parameter name="design"/><parameter name="file" type="Map"/>
+            <parameter name="rules" type="List"><description>The style rules: number, id, what, reference, title, text,
+                reason, links, changed, removed.</description></parameter>
+            <parameter name="removedItems" type="List"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempGraphicDesign" type="rust" location="dev_aide::hemp::graphic::create_graphic_design" allow-remote="false">
+        <description>A Graphic Design, graphic-design/(name).xml named from the title when none is given, with what it
+            covers.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/><parameter name="name"/>
+            <parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="reference"/><parameter name="design"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempGraphicDesign" type="rust" location="dev_aide::hemp::graphic::update_graphic_design" allow-remote="false">
+        <description>A Graphic Design's title and what it covers, those given; an empty description is cleared (the
+            title is required).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="design" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempStyleRule" type="rust" location="dev_aide::hemp::graphic::create_style_rule" allow-remote="false">
+        <description>A style rule of a Graphic Design: what it is of (title), the rule (text) and why (reason), below
+            the rule after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="design" required="true"/>
+            <parameter name="title" required="true"/>
+            <parameter name="text" allow-html="any"/><parameter name="reason" allow-html="any"/>
+            <parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempStyleRule" type="rust" location="dev_aide::hemp::graphic::update_style_rule" allow-remote="false">
+        <description>A style rule's title, text and reason, those given; an empty text or reason is cleared.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="design" required="true"/>
+            <parameter name="ruleId" required="true"/>
+            <parameter name="title"/>
+            <parameter name="text" allow-html="any"/><parameter name="reason" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="move" noun="HempStyleRule" type="rust" location="dev_aide::hemp::graphic::move_style_rule" allow-remote="false">
+        <description>A style rule one place up or down among its own kind.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="design" required="true"/>
+            <parameter name="ruleId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="HempMockup" type="rust" location="dev_aide::hemp::graphic::get_mockup" allow-remote="false" read-only="true">
+        <description>A mockup's bytes and content type, for the screen to send with the policy that runs nothing in an
+            SVG.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="design" required="true"/>
+            <parameter name="name" required="true"><description>The image's file name (Look.png, Look-2.svg).</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="bytes" type="Object"/><parameter name="contentType"/><parameter name="name"/>
+        </out-parameters>
+    </service>
+    <service verb="upload" noun="HempMockup" type="rust" location="dev_aide::hemp::graphic::upload_mockup" allow-remote="false">
+        <description>A mockup: an image drawn elsewhere kept beside its design, graphic-design/(Design).png or (Design)-2.svg
+            and on for another; PNG, JPEG, GIF, WebP or SVG checked by its first bytes, at most the editor's size limit,
+            never over another file.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="design" required="true"/>
+            <parameter name="file" type="Object" required="true"><description>The uploaded file, or its bytes with fileName.</description></parameter>
+            <parameter name="fileName"/>
+        </in-parameters>
+        <out-parameters><parameter name="name"/><parameter name="path"/><parameter name="hash"/></out-parameters>
+    </service>
+    <service verb="remove" noun="HempMockup" type="rust" location="dev_aide::hemp::graphic::remove_mockup" allow-remote="false">
+        <description>A mockup taken away (git has it), refused when it changed since it was read (hash, when
+            given).</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="design" required="true"/><parameter name="name" required="true"/><parameter name="hash"/>
+        </in-parameters>
+        <out-parameters><parameter name="name"/></out-parameters>
+    </service>
+
+    <!-- ===== Deployment and Migration Plan ===== -->
+
+    <service verb="get" noun="HempDeploymentPlans" type="rust" location="dev_aide::hemp::deployment::get_deployment_plans" allow-remote="false" read-only="true">
+        <description>The Deployment and Migration Plans of a component, each with its items counted; with plan, that
+            plan's environments, migration items and cut-over steps in order, and its removed ones.</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/><parameter name="plan"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="files" type="List"><description>Maps: name, title, description, reference, path, hash,
+                environmentCount, migrationCount, migrationMade (how many have a service or a data file), stepCount,
+                changed (how many of its steps' activities are changed since); error for one that does not
+                read.</description></parameter>
+            <parameter name="plan"/><parameter name="file" type="Map"/>
+            <parameter name="environments" type="List"><description>Maps: number, id, what, reference, title, text (what
+                it is for), notes, links, changed, removed.</description></parameter>
+            <parameter name="migrations" type="List"><description>The same with text (how it is moved) and check (how it
+                is checked).</description></parameter>
+            <parameter name="steps" type="List"><description>The same with text, actors (ids separated by spaces) and
+                actorNames, and no title.</description></parameter>
+            <parameter name="removedItems" type="List"/>
+            <parameter name="actors" type="List"><description>The actors a step may name: id, name.</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempDeploymentPlan" type="rust" location="dev_aide::hemp::deployment::create_deployment_plan" allow-remote="false">
+        <description>A Deployment and Migration Plan, deployment/(name).xml named from the title when none is given,
+            with its description.</description>
+        <in-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="title" required="true"/><parameter name="name"/>
+            <parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="reference"/><parameter name="plan"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempDeploymentPlan" type="rust" location="dev_aide::hemp::deployment::update_deployment_plan" allow-remote="false">
+        <description>A plan's title and description, those given; an empty description is cleared (the title is
+            required).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="title"/><parameter name="description" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempEnvironment" type="rust" location="dev_aide::hemp::deployment::create_environment" allow-remote="false">
+        <description>An environment of a plan: its name (title), what it is for (text) and notes, below the environment
+            after or at the end. Never a password, a key or an address with one: the check warns on what looks
+            like a secret.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="title" required="true"/>
+            <parameter name="text" allow-html="any"/><parameter name="notes" allow-html="any"/>
+            <parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempEnvironment" type="rust" location="dev_aide::hemp::deployment::update_environment" allow-remote="false">
+        <description>An environment's name, what it is for and notes, those given; an empty text or notes is cleared.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="environmentId" required="true"/>
+            <parameter name="title"/>
+            <parameter name="text" allow-html="any"/><parameter name="notes" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="move" noun="HempEnvironment" type="rust" location="dev_aide::hemp::deployment::move_environment" allow-remote="false">
+        <description>An environment one place up or down among its own kind.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="environmentId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempMigrationItem" type="rust" location="dev_aide::hemp::deployment::create_migration_item" allow-remote="false">
+        <description>A migration item of a plan: what comes from the old source (title), how it is moved (text) and how
+            it is checked (check), below the item after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="title" required="true"/>
+            <parameter name="text" allow-html="any"/><parameter name="check" allow-html="any"/>
+            <parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempMigrationItem" type="rust" location="dev_aide::hemp::deployment::update_migration_item" allow-remote="false">
+        <description>A migration item's title, text and check, those given; an empty text or check is cleared.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="migrationId" required="true"/>
+            <parameter name="title"/>
+            <parameter name="text" allow-html="any"/><parameter name="check" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="move" noun="HempMigrationItem" type="rust" location="dev_aide::hemp::deployment::move_migration_item" allow-remote="false">
+        <description>A migration item one place up or down among its own kind.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="migrationId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempCutoverStep" type="rust" location="dev_aide::hemp::deployment::create_cutover_step" allow-remote="false">
+        <description>A step of the cut-over (text) and who does it (actors, ids separated by spaces), below the step
+            after or at the end.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="text" required="true" allow-html="any"/>
+            <parameter name="actors"/>
+            <parameter name="after"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="id"/>
+        </out-parameters>
+    </service>
+    <service verb="update" noun="HempCutoverStep" type="rust" location="dev_aide::hemp::deployment::update_cutover_step" allow-remote="false">
+        <description>A step's text and actors, those given; empty actors are cleared.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="stepId" required="true"/>
+            <parameter name="text" allow-html="any"/>
+            <parameter name="actors"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+    <service verb="move" noun="HempCutoverStep" type="rust" location="dev_aide::hemp::deployment::move_cutover_step" allow-remote="false">
+        <description>A step one place up or down among its own kind.</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/><parameter name="plan" required="true"/>
+            <parameter name="stepId" required="true"/><parameter name="direction" required="true"><description>up or down.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+        </out-parameters>
+    </service>
+
+    <!-- ===== End User Documentation ===== -->
+
+    <service verb="get" noun="HempDocumentation" type="rust" location="dev_aide::hemp::documentation::get_documentation" allow-remote="false" read-only="true">
+        <description>The pages of a component's documentation (the Markdown files of its docs/, but plans), each with the
+            stories, activities and outlines it documents, of any component in scope; and the component's stories and
+            outlines with no page (a story has one when one of its activities does).</description>
+        <in-parameters><parameter name="component"/><parameter name="rootId"/></in-parameters>
+        <out-parameters>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="readOnly" type="Boolean"/><parameter name="readOnlyReason"/><parameter name="path"/>
+            <parameter name="pages" type="List"><description>Maps: file (docs/Packing.md), title, rootId, path (in the
+                root, for the Workspace), missing (a design names it and it is not there), documentsCount, documentsText,
+                documents (maps: reference, kind (story, activity, outline), summary, linked and tagged: a link names the
+                page, the page's tag names it back).</description></parameter>
+            <parameter name="without" type="List"><description>The stories and outlines with no page: reference, kind,
+                name, title.</description></parameter>
+            <parameter name="storyCount" type="Integer"/><parameter name="storyDocumented" type="Integer"/>
+            <parameter name="outlineCount" type="Integer"/><parameter name="outlineDocumented" type="Integer"/>
+        </out-parameters>
+    </service>
+    <service verb="create" noun="HempPage" type="rust" location="dev_aide::hemp::documentation::create_page" allow-remote="false">
+        <description>A page made from a story or an outline: its title (the design's when none is given), a heading for
+            each activity or section, and at file (docs/(Name).md when none is given), with the documents link and its tag
+            in one change set. Refused when the file is there: link that page instead (link#HempBuilt).</description>
+        <in-parameters>
+            <parameter name="hash"/>
+            <parameter name="component"/><parameter name="rootId"/>
+            <parameter name="reference" required="true"><description>story/Name or outline/Name.</description></parameter>
+            <parameter name="file"/><parameter name="title"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="saved" type="List"/><parameter name="problems" type="List"/><parameter name="restart" type="Boolean"/>
+            <parameter name="file"/><parameter name="rootId"/><parameter name="path"/>
+        </out-parameters>
+    </service>
+</services>

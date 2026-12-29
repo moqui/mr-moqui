@@ -637,7 +637,7 @@ impl<'a> Inbound<'a> {
             .and_then(|find| {
                 find.eq("chatBridgeId", Value::string(self.id()))
                     .eq("chatRoomId", Value::string(&room_id))
-                    .eq("statusEnumId", Value::string("CdsUncertain"))
+                    .eq("statusId", Value::string("CdsUncertain"))
                     .disable_authz()
                     .list()
             })

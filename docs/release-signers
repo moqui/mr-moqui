@@ -1,0 +1,4 @@
+# The public key of MR Moqui's releases, as ssh-keygen -Y verify reads it (docs/Downloads.md, "Check what you
+# downloaded"). ./moq release-archives --sign makes SHA256SUMS.sig with its private key, which is in no repository and
+# on no build server. One line: the signer, what the key may sign, the key:
+#   mr-moqui namespaces="mr-moqui-release" ssh-ed25519 AAAA...

@@ -391,6 +391,9 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
         matches!(&refused, LocalError::NotBuiltIn(why) if why.contains("is not confirmed")),
         "{refused}"
     );
+    // its user is not told where the file is, and the Built-in page is
+    assert!(!refused.message().contains("run.js"), "{refused}");
+    assert!(crate::local::engine::last_failure("tiny").unwrap().contains("run.js"));
     assert!(engine.status(&model).built_in && engine.status(&model).downloaded);
 
     // a hash that is not the file's is refused; the file's confirms it, and it runs
@@ -452,6 +455,10 @@ fn a_model_added_from_disk_is_held_to_the_roots_and_its_script_runs_only_while_c
     let refused = engine.embed(&model, &texts, EmbedKind::Document, &within).unwrap_err();
     assert!(
         matches!(&refused, LocalError::NotBuiltIn(why) if why.contains("changed since it was confirmed")),
+        "{refused}"
+    );
+    assert!(
+        !refused.message().contains("run.js") && !refused.message().contains("SHA-256"),
         "{refused}"
     );
 
@@ -734,7 +741,7 @@ fn try_answers_each_mode_on_the_fake_engine() {
 
 #[test]
 fn a_try_file_is_named_by_a_hash_of_its_user() {
-    let (dotted, underscored) = (try_audio_path("a.b"), try_audio_path("a_b"));
+    let (dotted, underscored) = (try_file_path("a.b", "wav"), try_file_path("a_b", "wav"));
     assert_ne!(dotted, underscored);
     assert!(dotted.starts_with("tmp/ml-try/") && dotted.ends_with(".wav") && dotted.len() == "tmp/ml-try/".len() + 36);
 }
@@ -959,4 +966,26 @@ fn the_page_says_what_a_model_holds_and_moved() {
         aside_text(&aside),
         "The experts of 12 of its 40 layers are in RAM for want of room on its GPU: its replies are slower for it"
     );
+}
+
+#[test]
+fn nemochonk_try_hides_reasoning_even_when_truncated() {
+    assert_eq!(nemochonk_answer("[THINK]private[/THINK]42"), "42");
+    assert!(!nemochonk_answer("[THINK]private").contains("private"));
+}
+
+#[test]
+fn glimmer_try_hides_reasoning_and_only_shows_the_final_channel() {
+    let response = " to=self<|message|>private<|eom|><|start|>assistant to=user<|message|>42<|eot|>";
+    assert_eq!(glimmer_answer(response), "42");
+    assert!(!glimmer_answer(" to=self<|message|>private").contains("private"));
+}
+
+#[test]
+fn only_compatible_bindings_and_comfortable_fits_are_suggested() {
+    assert!(mode_problem("speak", "chat").is_some());
+    assert!(mode_problem("transcribe-live", "stt").is_none());
+    assert!(mode_problem("custom", "embed").is_none());
+    let note = comparison_note(&[("heavy", 3, true), ("medium", 2, true), ("small", 1, false)]);
+    assert!(note.contains("choose medium"), "{note}");
 }

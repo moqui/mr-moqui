@@ -144,7 +144,7 @@ fn a_chosen_key_is_never_one_people_type() {
     assert_eq!(kept.call, CALL, "an invalid key is its default");
     assert_eq!(kept.fill, "Ctrl+Alt+P");
     assert_eq!(kept.quick_access, QUICK_ACCESS);
-    let settings = crate::browser::store::Settings::from_json(&serde_json::json!({ "linksInTabs": false }));
+    let settings = crate::browser::store::Settings::from_json(&serde_json::json!({ "linksInTabs": true }));
     assert_eq!(settings.keys, crate::browser::store::Keys::default());
     assert_eq!(
         crate::browser::store::Settings::from_json(&settings.to_json()),

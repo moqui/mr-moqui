@@ -2838,6 +2838,101 @@ fn a_run_whose_agent_is_disabled_or_whose_user_lost_agent_use_ends_at_its_next_s
     );
 }
 
+/// Whom an agent is offered to (`usePermissionId`): to anyone else a start answers as for an agent that is not there,
+/// and a grant withdrawn ends the run at its next step. Runs that another agent, a trigger as a service account, or a
+/// call's request for a presenter start ask nothing of whom they run as.
+#[test]
+fn an_agent_is_offered_to_those_its_permission_names_and_a_grant_withdrawn_ends_the_run() {
+    let bed = bed("offered");
+    let _entered = bed.ctx.enter();
+    let mut agent = bed
+        .facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", Value::string("TestOffer"));
+    agent.set("surfaces", Value::string("drawer,job,presenter"));
+    agent.set("runAsUserId", Value::string("svc.offer"));
+    agent.update(&bed.facade).unwrap();
+    let why = |request: StartRequest| match start_run(&bed.factory, &request) {
+        Ok(started) => panic!("started {}", started.run_id),
+        Err(error) => error.to_string(),
+    };
+    let unknown = why(StartRequest {
+        agent_id: "nothing".to_string(),
+        ..request("Go")
+    });
+    let not_offered = why(StartRequest {
+        agent_id: "assist".to_string(),
+        ..request("Go")
+    });
+    assert_eq!(not_offered, unknown.replace("nothing", "assist"));
+
+    // one who asks for a presenter in a call need not be one who may pick it for the call
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Presented.")]);
+    let presented = start_run(
+        &bed.factory,
+        &StartRequest {
+            surface: Surface::Presenter,
+            ..request("Show the page")
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &presented.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    assert!(offer_asked(Surface::Drawer, None, || false) && offer_asked(Surface::Job, None, || false));
+    assert!(!offer_asked(Surface::Presenter, None, || false), "a presenter's");
+    assert!(!offer_asked(Surface::Drawer, Some("R1"), || false), "a worker's");
+    assert!(!offer_asked(Surface::Job, None, || true), "a service account's");
+    let by_trigger = |by_trigger: bool| StartRequest {
+        user_id: "svc.offer".to_string(),
+        surface: Surface::Job,
+        by_trigger,
+        defer_submit: true,
+        ..request("Go")
+    };
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[("userId", "svc.offer"), ("username", "svc.offer")],
+    );
+    assert_eq!(why(by_trigger(false)), not_offered, "only the trigger says so");
+    start_run(&bed.factory, &by_trigger(true)).unwrap();
+
+    // held: it starts, and withdrawn while it waits for the user it ends
+    crate::run::test_support::grant(&bed.facade, USER, "TestOffer");
+    fake::script(
+        &bed.endpoint,
+        vec![tools(vec![tool("a1", "test_ask", json!({"key": "color"}))])],
+    );
+    let started = start_run(&bed.factory, &request("Ask me")).unwrap();
+    assert_eq!(
+        wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::InputRequired
+    );
+    let mut member = bed
+        .facade
+        .find("moqui.security.UserGroupMember")
+        .unwrap()
+        .eq("userGroupId", Value::string("TEST_TestOffer"))
+        .one()
+        .unwrap()
+        .unwrap();
+    member.set("thruDate", Value::string("1265184000001"));
+    member.update(&bed.facade).unwrap();
+    submit_input(&bed.factory, &started.run_id, USER, "answer", "blue", None).unwrap();
+    assert_eq!(wait_for(&bed.factory, &started.run_id, WAIT).unwrap(), RunState::Failed);
+    assert_eq!(
+        text_of(&run_row(&bed, &started.run_id), "errorCode").as_deref(),
+        Some("no_agent")
+    );
+}
+
 /// SEC-AI-90: a trigger's run is exempt from `AgentUse` only when it runs as an agent's own account (a `runAsUserId`
 /// or `chatUserId`); a trigger that runs as a person is held to theirs. A user made external after a run started ends
 /// it at its next step.
@@ -2845,7 +2940,7 @@ fn a_run_whose_agent_is_disabled_or_whose_user_lost_agent_use_ends_at_its_next_s
 fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a_run() {
     let bed = bed("trigger-standing");
     let _entered = bed.ctx.enter();
-    for user in ["svc.user", "person.user", "ext.user"] {
+    for user in ["svc.user", "person.user", "ext.user", "sam.user"] {
         row(
             &bed.facade,
             "moqui.security.UserAccount",
@@ -2853,6 +2948,7 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         );
     }
     grant_agent_use(&bed.facade, "ext.user");
+    grant_agent_use(&bed.facade, "sam.user");
     row(
         &bed.facade,
         "moqui.agent.AgentDefinition",
@@ -2884,6 +2980,9 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         if user == "ext.user" {
             crate::run::test_support::grant(&bed.facade, user, "EXTERNAL_USER");
         }
+        if user == "sam.user" {
+            crate::run::test_support::grant(&bed.facade, user, moqui_core::user::GUARDED_ACCOUNT);
+        }
         submit_started(&bed.factory, &started).unwrap();
         let state = wait_for(&bed.factory, &started.run_id, WAIT).unwrap();
         (state, text_of(&run_row(&bed, &started.run_id), "errorCode"))
@@ -2899,6 +2998,21 @@ fn a_trigger_run_is_exempt_only_as_an_agents_account_and_an_external_user_ends_a
         (RunState::Failed, Some("not_permitted".to_string())),
         "a user made external"
     );
+    assert_eq!(
+        run("sam.user", false),
+        (RunState::Failed, Some("not_permitted".to_string())),
+        "a user made a guarded account"
+    );
+    // and one who is starts none
+    let refused = start_run(
+        &bed.factory,
+        &StartRequest {
+            user_id: "sam.user".to_string(),
+            ..request("Go")
+        },
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains("not available to this user"), "{refused}");
 }
 
 /// SEC-AI-91: a step that fails for an error of its own (here, a run whose user does not exist) ends the run with a fixed

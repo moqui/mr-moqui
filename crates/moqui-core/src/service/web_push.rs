@@ -17,7 +17,9 @@
 //!
 //! - `store#WebPushSubscription`, `delete#WebPushSubscription` and `get#WebPushStatus` work on the current user's
 //!   subscriptions only. A browser's endpoint stored for another user moves to them, so a push never crosses an
-//!   account switch; logout deletes the visit's subscriptions ([`forget_visit`]).
+//!   account switch; logout deletes the visit's subscriptions ([`forget_visit`]), and so does the end of its session by
+//!   a password change, a revoke or a limit ([`forget_sessions`]); one that only timed out keeps them, and its browser
+//!   stores its own again after the next sign-in ([`get_status`]).
 //! - [`queue`], from [`crate::notify::NotificationMessage::send`] once a persisted message's rows are written, runs
 //!   `send#WebPush` on a service worker for the recipients who want push on the topic and have a subscription.
 //! - `send#WebPush` encrypts a small payload (title, link, topic, the message id; never the message body) for each
@@ -37,7 +39,7 @@
 //! reconnects. Without the `web-push` feature the Web Push services answer that push is not supported; FCM needs only
 //! HTTP.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "web-push")]
 use std::time::Duration;
 
@@ -190,8 +192,12 @@ fn get_status(
     if let Some(endpoint) = text(parameters, "endpoint") {
         let found = active()?
             .eq("endpointHash", Value::string(endpoint_hash(&endpoint)))
-            .count()?;
-        out.insert("subscribed".to_string(), Value::Bool(found > 0));
+            .one()?;
+        // one its browser stored in an earlier session is not this session's: the browser stores it again, so it ends with
+        // the session the browser has now
+        let visit_id = crate::user::session_key().unwrap_or_default();
+        let subscribed = found.is_some_and(|row| field(&row, "visitId") == visit_id);
+        out.insert("subscribed".to_string(), Value::Bool(subscribed));
     }
     Ok(out)
 }
@@ -229,7 +235,7 @@ fn store_subscription(
         .chars()
         .take(250)
         .collect();
-    let visit_id = crate::user::visit_id().ok().flatten().unwrap_or_default();
+    let visit_id = crate::user::session_key().unwrap_or_default();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let existing = facade
         .find(SUBSCRIPTION)?
@@ -663,26 +669,22 @@ pub(crate) fn forget_device_key(facade: &EntityFacade, hashed_key: &str) {
 }
 
 /// Move the registrations of the device key `old_key` to its renewal `new_key` (both stored hashes), so the device keeps
-/// its push past the old key's end. In a transaction of its own, after the new key is made in one too (so the key it
-/// points to exists); if the renewal's transaction then rolls back, the registration points at a key the device never
-/// got and is deleted at a push once the old key ends. Logged: the app registers again with its key when it next
-/// starts.
-pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) {
-    if old_key.is_empty() || new_key.is_empty() || !defined(facade) {
-        return;
+/// its push past the old key's end. In the renewal's transaction: a registration never names a key that is not there,
+/// which would end it ([`with_live_keys`]).
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be read or written; the renewal then fails.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), LibError> {
+    if !defined(facade) {
+        return Ok(());
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let moved = facade.transactions_for(SUBSCRIPTION).and_then(|tx| {
-        tx.run(TransactionAttribute::ForceNew, None, || {
-            facade
-                .find(SUBSCRIPTION)?
-                .eq("loginKey", Value::string(old_key))
-                .update_all([("loginKey".to_string(), Value::string(new_key))])
-        })
-    });
-    if let Err(err) = moved {
-        tracing::warn!(error = %err, "the push registrations of a renewed device key were not moved");
-    }
+    facade
+        .find(SUBSCRIPTION)?
+        .eq("loginKey", Value::string(old_key))
+        .update_all([("loginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
 }
 
 /// Delete the subscriptions the visit stored, at logout. A failure is logged: the browser's own unsubscribe and the
@@ -703,6 +705,41 @@ pub(crate) fn forget_visit(facade: &EntityFacade, user_id: &str, visit_id: &str)
     });
     if let Err(err) = deleted {
         tracing::warn!(error = %err, "the visit's Web Push subscriptions were not deleted at logout");
+    }
+}
+
+/// Delete the browser subscriptions of the sessions of `user_id` that are ended: those the `visits` stored, or with none
+/// every one but the `kept` visit's, one that names no visit too. A native app's registration ends with its device key.
+/// In the caller's transaction, as the end of the visits; a failure is logged.
+pub(crate) fn forget_sessions(
+    facade: &EntityFacade,
+    user_id: &str,
+    visits: Option<&BTreeSet<String>>,
+    kept: Option<&str>,
+) {
+    use moqui_db::sql::Condition;
+    if visits.is_some_and(BTreeSet::is_empty) || !defined(facade) {
+        return;
+    }
+    let of_sessions = match (visits, kept) {
+        (Some(visits), _) => Some(Condition::is_in("visitId", visits.iter().map(Value::string).collect())),
+        (None, Some(kept)) => Some(Condition::or(vec![
+            Condition::is_null("visitId"),
+            Condition::not_equals("visitId", Value::string(kept)),
+        ])),
+        (None, None) => None,
+    };
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let deleted = facade.find(SUBSCRIPTION).and_then(|find| {
+        let find = find.eq("userId", Value::string(user_id)).condition(web_provider());
+        match of_sessions {
+            Some(condition) => find.condition(condition),
+            None => find,
+        }
+        .delete_all()
+    });
+    if let Err(err) = deleted {
+        tracing::error!(user_id, error = %err, "the Web Push subscriptions of ended sessions were not deleted");
     }
 }
 
@@ -815,9 +852,9 @@ struct Push {
     notice: super::fcm::Notice,
 }
 
-fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
+fn push_of(parameters: &BTreeMap<String, Value>, link: &str) -> Push {
     let title = truncated(&text(parameters, "title").unwrap_or_default(), MAX_TITLE);
-    let link = truncated(&text(parameters, "link").unwrap_or_default(), MAX_LINK);
+    let link = truncated(link, MAX_LINK);
     let topic = truncated(&text(parameters, "topic").unwrap_or_default(), MAX_TITLE);
     let tag = truncated(&text(parameters, "tag").unwrap_or_default(), MAX_TITLE);
     let payload = serde_json::json!({"title": title, "link": link, "topic": topic, "tag": tag}).to_string();
@@ -886,24 +923,42 @@ fn push_of(parameters: &BTreeMap<String, Value>) -> Push {
 }
 
 /// `send#WebPush`: push the notice to every active subscription and FCM registration of `userIdList`. Internal: run by
-/// [`queue`] and by a call's ring. Each provider and each device fails on its own: a server without its VAPID key still
-/// sends FCM, and the other way around.
+/// [`queue`] and by a call's ring. With a `linkList` in place of `link` each user gets the first they may open. Each provider and
+/// each device fails on its own: a server without its VAPID key still sends FCM, and the other way around.
 fn send_web_push(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let mut tally = Tally::default();
-    let summary = |tally: &Tally| {
-        BTreeMap::from([
-            ("sentCount".to_string(), Value::I64(tally.sent)),
-            ("failedCount".to_string(), Value::I64(tally.failed)),
-        ])
-    };
     let users = super::shell::user_ids(parameters.get("userIdList"));
-    if users.is_empty() {
-        return Ok(summary(&tally));
+    if !users.is_empty() {
+        let links = super::shell::user_ids(parameters.get("linkList"));
+        if links.is_empty() {
+            let link = text(parameters, "link").unwrap_or_default();
+            push_to(parameters, facade, &users, &link, &mut tally)?;
+        } else {
+            for group in crate::notify::for_recipients(facade, links, &users) {
+                if let Err(err) = push_to(parameters, facade, &group.users, &group.link, &mut tally) {
+                    tracing::error!(link = %group.link, error = %err, "The push to the users of one link was not sent");
+                }
+            }
+        }
     }
-    let push = push_of(parameters);
+    Ok(BTreeMap::from([
+        ("sentCount".to_string(), Value::I64(tally.sent)),
+        ("failedCount".to_string(), Value::I64(tally.failed)),
+    ]))
+}
+
+/// The push of [`send_web_push`] to `users`, with `link` as its link.
+fn push_to(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+    users: &[String],
+    link: &str,
+    tally: &mut Tally,
+) -> Result<(), LibError> {
+    let push = push_of(parameters, link);
     // only the registrations of these device keys (stored hashes), when given; a contacts change goes to none without
     let login_keys = parameters
         .get("loginKeyList")
@@ -916,7 +971,7 @@ fn send_web_push(
     );
     if keyed && login_keys.as_ref().is_none_or(Vec::is_empty) {
         tracing::debug!("send#WebPush of a device's own kind with no loginKeyList: nothing sent");
-        return Ok(summary(&tally));
+        return Ok(());
     }
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let mut find = facade
@@ -932,7 +987,16 @@ fn send_web_push(
             keys.iter().map(Value::string).collect(),
         ));
     }
-    let rows = find.list()?;
+    let mut rows = find.list()?.into_values();
+    // a registration whose secret could not be decrypted is sent nothing for now, and it is no failure of its own
+    rows.retain(|row| match row.secret_text("authSecret") {
+        Ok(_) => true,
+        Err(err) => {
+            tracing::warn!("Push not sent: {err}");
+            tally.count(false);
+            false
+        }
+    });
     let (native, rest): (Vec<&EntityValue>, Vec<&EntityValue>) = rows
         .iter()
         .partition(|row| field(row, "pushProviderEnumId") == PROVIDER_FCM);
@@ -947,16 +1011,16 @@ fn send_web_push(
     );
     let mut results = Results::default();
     if push_crypto::BUILT && !app_only && !browsers.is_empty() {
-        send_browsers(&browsers, &push, &mut tally, &mut results);
+        send_browsers(&browsers, &push, tally, &mut results);
     }
     if !native.is_empty() {
-        send_native(facade, &native, &push.notice, &mut tally, &mut results);
+        send_native(facade, &native, &push.notice, tally, &mut results);
     }
     if push_crypto::BUILT && !unified.is_empty() {
-        send_unified(facade, &unified, &push, &mut tally, &mut results);
+        send_unified(facade, &unified, &push, tally, &mut results);
     }
     results.store(facade);
-    Ok(summary(&tally))
+    Ok(())
 }
 
 /// What the pushes came to, written after them: the service holds no transaction across its HTTP calls, and the rows

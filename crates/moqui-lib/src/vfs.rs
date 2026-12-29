@@ -19,7 +19,8 @@
 //! The functions mirror `std::fs`, and readers of runtime artifacts (conf, components, entity, service and screen
 //! definitions, data files, scripts, templates, static files) use them in place of it. The disk comes first; an
 //! overlay is asked only when the disk has no such file or directory, and a directory lists the disk's entries and the
-//! overlay's together. With nothing mounted each one is the `std::fs` call.
+//! overlay's together. With nothing mounted each one is the `std::fs` call. A thread that runs proposed code reads only what
+//! it is held to ([`crate::proposal`]).
 
 use std::ffi::OsString;
 use std::io::{self, Read};
@@ -213,6 +214,7 @@ fn overlay_is_dir(path: &Path) -> bool {
 /// The `std::fs::read` error when neither has the file, or the overlay's when it cannot read it.
 pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
     let path = path.as_ref();
+    crate::proposal::check(path)?;
     match std::fs::read(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => overlay_read(path)?.ok_or(err),
         other => other,
@@ -226,6 +228,7 @@ pub fn read(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
 /// As [`read`], and `InvalidData` when the file is not UTF-8.
 pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
     let path = path.as_ref();
+    crate::proposal::check(path)?;
     match std::fs::read_to_string(path) {
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
             let bytes = overlay_read(path)?.ok_or(err)?;
@@ -242,6 +245,7 @@ pub fn read_to_string(path: impl AsRef<Path>) -> io::Result<String> {
 /// As [`read`].
 pub fn open(path: impl AsRef<Path>) -> io::Result<Box<dyn Read + Send>> {
     let path = path.as_ref();
+    crate::proposal::check(path)?;
     match std::fs::File::open(path) {
         Ok(file) => Ok(Box::new(file)),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -257,6 +261,20 @@ pub fn open(path: impl AsRef<Path>) -> io::Result<Box<dyn Read + Send>> {
 pub fn exists(path: impl AsRef<Path>) -> bool {
     let path = path.as_ref();
     path.exists() || overlay_is_file(path) || overlay_is_dir(path)
+}
+
+/// [`exists`], or the error when it cannot be told: a path the process may not look at (EACCES) or a disk that failed
+/// to answer (EIO, a network file system's timeout) is not taken for one that is not there.
+///
+/// # Errors
+///
+/// When the file system cannot say whether `path` is there.
+pub fn try_exists(path: impl AsRef<Path>) -> io::Result<bool> {
+    let path = path.as_ref();
+    if path.try_exists()? {
+        return Ok(true);
+    }
+    Ok(overlay_is_file(path) || overlay_is_dir(path))
 }
 
 /// Whether `path` is a file, on disk or in an overlay where the disk has nothing there.
@@ -350,6 +368,7 @@ impl DirEntry {
 /// The `std::fs::read_dir` error when the disk cannot list `dir` and no overlay has it as a directory.
 pub fn read_dir(dir: impl AsRef<Path>) -> io::Result<Vec<DirEntry>> {
     let dir = dir.as_ref();
+    crate::proposal::check(dir)?;
     let mut entries: Vec<DirEntry> = Vec::new();
     let disk_err = match std::fs::read_dir(dir) {
         Ok(listed) => {

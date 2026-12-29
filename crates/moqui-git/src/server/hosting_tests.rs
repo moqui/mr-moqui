@@ -208,6 +208,20 @@ pub(crate) fn text_of(value: &Value) -> String {
     to_plain_string(value)
 }
 
+/// How many refused uses of `repository` by `user` are recorded.
+pub(crate) fn refusals(fixture: &Fixture, repository: &str, user: &str) -> i64 {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    fixture
+        .entity
+        .find("moqui.security.ArtifactAuthzFailure")
+        .unwrap()
+        .eq("artifactName", s(repository))
+        .eq("userId", s(user))
+        .count()
+        .unwrap()
+}
+
 fn row(fixture: &Fixture, entity: &str, field: &str, id: &str) -> EntityValue {
     let _entered = fixture.context.enter();
     let _authz = fixture.context.disable_authz();
@@ -606,6 +620,24 @@ fn the_tree_refs_compare_and_merge_methods_through_services() {
     assert_eq!(text_of(compared.get("behindBy").unwrap()), "1");
     assert_eq!(get(&compared, "mergeBaseId"), second);
     assert_eq!(compared.get("mergeable"), Some(&Value::Bool(true)));
+    assert_eq!(compared.get("filesTruncated"), Some(&Value::Bool(false)));
+    // the commits alone, for a list of branches
+    let counted = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitCompare",
+        &[
+            ("repositoryId", s("code")),
+            ("base", s("main")),
+            ("head", s("feature")),
+            ("withFiles", Value::Bool(false)),
+            // as a page asks for a visitor: the same answer
+            ("forVisitor", Value::Bool(true)),
+        ],
+    );
+    assert_eq!(text_of(counted.get("aheadBy").unwrap()), "1");
+    assert_eq!(text_of(counted.get("behindBy").unwrap()), "1");
+    assert!(list(&counted, "fileList").is_empty());
     let files = list(&compared, "fileList");
     assert_eq!(files.len(), 1);
     assert_eq!(text_of(entry(&files[0], "path")), "a.txt");
@@ -996,17 +1028,23 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &[
             ("mergeRequestId", s(&mr_id)),
             ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
             ("note", s("Looks good")),
         ],
     );
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    let approvers: Vec<String> = list(&approvals, "approverUserIdList").iter().map(text_of).collect();
-    assert_eq!(approvers, vec![APPROVER.to_string()]);
+    let approvers = || -> Vec<String> {
+        let approvals = ok(
+            &fixture,
+            READER,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &[("mergeRequestId", s(&mr_id))],
+        );
+        list(&approvals, "approverUserIdList").iter().map(text_of).collect()
+    };
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
+    // it counts while its reviewer's account is locked for a while after failed sign-ins
+    super::tests::lock_for_a_while(&fixture, APPROVER);
+    assert_eq!(approvers(), vec![APPROVER.to_string()]);
     // SEC-GIT-13: an approval was for the merge into main; moved to another branch and back, it is asked again
     for target in ["other", "main"] {
         ok(
@@ -1016,21 +1054,16 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
             &[("mergeRequestId", s(&mr_id)), ("targetRef", s(target))],
         );
     }
-    let approvals = ok(
-        &fixture,
-        READER,
-        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
-        &[("mergeRequestId", s(&mr_id))],
-    );
-    assert!(
-        list(&approvals, "approverUserIdList").is_empty(),
-        "the approval is asked again for a new target"
-    );
+    assert!(approvers().is_empty(), "the approval is asked again for a new target");
     ok(
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let (_, errors) = call(
         &fixture,
@@ -1110,7 +1143,11 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
         &fixture,
         APPROVER,
         "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
-        &[("mergeRequestId", s(&mr_id)), ("decision", s("approve"))],
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
     );
     let detail = ok(
         &fixture,
@@ -1205,8 +1242,640 @@ fn merge_requests_follow_reviews_checks_and_pushes() {
     assert_eq!(field(&second, "mergeableEnumId"), "GmaMerged");
 }
 
+/// Put `user` in `group` from long ago.
+fn join_group(fixture: &Fixture, user: &str, group: &str) {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let mut row = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
+    row.set("userId", s(user));
+    row.set("userGroupId", s(group));
+    row.set(
+        "fromDate",
+        moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+    );
+    row.create(&fixture.entity).unwrap();
+}
+
+/// A user who may push to every repository and not maintain it (no delete right).
+const PUSHER: &str = "git.pusher";
+
+/// Make [`PUSHER`], after [`grant_entities`].
+fn pusher(fixture: &Fixture) {
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        user(&fixture.entity, PUSHER);
+        create(
+            &fixture.entity,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "GIT_PUSHERS")],
+        );
+        for (artifacts, action) in [
+            ("ENTITY_ALL", "AUTHZA_ALL"),
+            ("GIT_ALL", "AUTHZA_VIEW"),
+            ("GIT_ALL", "AUTHZA_CREATE"),
+            ("GIT_ALL", "AUTHZA_UPDATE"),
+        ] {
+            create(
+                &fixture.entity,
+                "moqui.security.ArtifactAuthz",
+                &[
+                    ("artifactAuthzId", &format!("PUSH_{artifacts}_{action}")),
+                    ("userGroupId", "GIT_PUSHERS"),
+                    ("artifactGroupId", artifacts),
+                    ("authzTypeEnumId", "AUTHZT_ALWAYS"),
+                    ("authzActionEnumId", action),
+                ],
+            );
+        }
+    }
+    join_group(fixture, PUSHER, "GIT_PUSHERS");
+}
+
+#[test]
+fn a_protected_path_merges_only_with_an_approval_of_the_head_by_the_rules_group_or_a_maintainer() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_in("hosting-paths", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    framework_rules(&fixture);
+    define(&fixture, "paths", "db");
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        user(&fixture.entity, APPROVER);
+        create(
+            &fixture.entity,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "RELEASE_OWNERS"), ("description", "Release Owners")],
+        );
+    }
+    join_group(&fixture, APPROVER, "GIT_WRITERS");
+    let base = http_server(fixture.context.factory());
+    let work = Work::clone(&fixture, &base, "paths", WRITER);
+    work.commit(
+        &[("a.txt", BASE), ("test/journeys/Sales/Lead.transcript.txt", "step 1\n")],
+        "First",
+    );
+    work.ok(&["push", "origin", "main"]);
+    // stale approvals are kept by this rule: the path lock still asks for the current head
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("repositoryId", s("paths")),
+            ("refPattern", s("main")),
+            ("protectedPaths", s("test/journeys/*, ci.xml")),
+            ("pathApproverGroupId", s("RELEASE_OWNERS")),
+            ("pushUserGroupId", s("GIT_WRITERS")),
+        ],
+    );
+    let rules = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitBranchRules",
+        &[("repositoryId", s("paths")), ("refName", s("main"))],
+    );
+    let patterns: Vec<String> = list(&rules, "protectedPaths").iter().map(text_of).collect();
+    assert_eq!(patterns, vec!["test/journeys/*", "ci.xml"]);
+    // a change of the rule by a caller that does not name the protected paths and the groups leaves them
+    let Value::Map(rule) = &list(&rules, "ruleList")[0] else {
+        panic!("a rule is a map: {rules:?}");
+    };
+    let rule = text_of(&rule["branchRuleId"]);
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("branchRuleId", s(&rule)),
+            ("repositoryId", s("paths")),
+            ("refPattern", s("main")),
+        ],
+    );
+    let rules = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitBranchRules",
+        &[("repositoryId", s("paths")), ("refName", s("main"))],
+    );
+    assert_eq!(list(&rules, "protectedPaths").len(), 2, "{rules:?}");
+    // which group is told to who maintains the repository, and to who views it that there is one
+    let groups = |user: &str| {
+        let rules = ok(
+            &fixture,
+            user,
+            "org.moqui.git.GitServices.get#GitBranchRules",
+            &[("repositoryId", s("paths")), ("refName", s("main"))],
+        );
+        let rule = &list(&rules, "ruleList")[0];
+        [
+            "pathApproverGroupSet",
+            "pathApproverGroupId",
+            "pushGroupSet",
+            "pushUserGroupId",
+        ]
+        .map(|name| text_of(entry(rule, name)))
+    };
+    assert_eq!(groups(WRITER), ["true", "RELEASE_OWNERS", "true", "GIT_WRITERS"]);
+    assert_eq!(groups(READER), ["true", "", "true", ""]);
+
+    work.ok(&["checkout", "-b", "locked"]);
+    work.commit(
+        &[("test/journeys/Sales/Lead.transcript.txt", "step 1 changed\n")],
+        "Change a transcript",
+    );
+    work.ok(&["push", "origin", "locked"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("locked")),
+            ("title", s("Locked")),
+        ],
+    );
+    let mr_id = get(&created, "mergeRequestId").to_string();
+    let merge = |user: &str| {
+        call(
+            &fixture,
+            user,
+            "org.moqui.git.GitReviewServices.merge#MergeRequest",
+            &[("mergeRequestId", s(&mr_id))],
+        )
+        .1
+    };
+    // no approval: refused, naming the path and that a group approves it
+    let errors = merge(WRITER);
+    assert!(
+        errors.contains(
+            "GitProtectedPath: merge request !1 cannot merge yet: test/journeys/Sales/Lead.transcript.txt needs an \
+             approval of the head from a member of the group the branch rule names"
+        ),
+        "{errors}"
+    );
+    // the page's words have no code, and name the group to who maintains the repository
+    for (user, told, words) in [
+        (WRITER, "RELEASE_OWNERS", "a member of Release Owners"),
+        (READER, "", "a member of the group the branch rule names"),
+    ] {
+        let mr = [("mergeRequestId", s(&mr_id))];
+        let approvals = ok(
+            &fixture,
+            user,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &mr,
+        );
+        assert!(
+            get(&approvals, "protectedPathRefusal").starts_with("GitProtectedPath"),
+            "{approvals:?}"
+        );
+        let detail = ok(&fixture, user, "org.moqui.git.GitReviewServices.get#MergeRequest", &mr);
+        for answer in [&approvals, &detail] {
+            assert_eq!(text_of(&answer["protectedPathGroupSet"]), "true", "{user}");
+            assert_eq!(get(answer, "protectedPathGroupId"), told, "{user}");
+        }
+        let reason =
+            format!("test/journeys/Sales/Lead.transcript.txt needs an approval of the newest commit by {words}");
+        assert_eq!(get(&detail, "protectedPathReason"), reason);
+        assert!(
+            list(&detail, "missingList").iter().any(|text| text_of(text) == reason),
+            "{detail:?}"
+        );
+    }
+    // what a reader is told by their rights is no refusal of theirs; a change they may not make is one
+    ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.get#GitRepositoryAccess",
+        &[("repositoryId", s("paths"))],
+    );
+    assert_eq!(refusals(&fixture, "paths", READER), 0);
+    let (_, errors) = call(
+        &fixture,
+        READER,
+        "org.moqui.git.GitServices.delete#GitRef",
+        &[("repositoryId", s("paths")), ("refName", s("locked"))],
+    );
+    assert!(errors.contains("you may not delete"), "{errors}");
+    assert_eq!(refusals(&fixture, "paths", READER), 1);
+    // an approval of the head by one outside the group: refused
+    ok(
+        &fixture,
+        APPROVER,
+        "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
+    );
+    assert!(merge(WRITER).contains("GitProtectedPath"));
+    // in the group, but the approval is of an older head
+    join_group(&fixture, APPROVER, "RELEASE_OWNERS");
+    work.commit(&[("b.txt", "more\n")], "More work");
+    work.ok(&["push", "origin", "locked"]);
+    settled(&fixture);
+    assert!(
+        merge(WRITER).contains("GitProtectedPath"),
+        "an approval of an older head does not count"
+    );
+    // the group member approves the current head: it merges
+    ok(
+        &fixture,
+        APPROVER,
+        "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+        &[
+            ("mergeRequestId", s(&mr_id)),
+            ("decision", s("approve")),
+            ("expectedHeadCommitId", s(&work.head())),
+        ],
+    );
+    let approvals = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    assert_eq!(get(&approvals, "protectedPathRefusal"), "", "{approvals:?}");
+    let errors = merge(WRITER);
+    assert!(errors.trim().is_empty(), "{errors}");
+
+    // the approvals of one whose target is gone since are told, and that it cannot be compared
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("repositoryId", s("paths")),
+            ("refPattern", s("release/*")),
+            ("allowDelete", s("Y")),
+            ("protectedPaths", s("ci.xml")),
+            ("pathApproverGroupId", s("RELEASE_OWNERS")),
+        ],
+    );
+    work.ok(&["push", "origin", "HEAD~1:refs/heads/release/1"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("locked")),
+            ("targetRef", s("release/1")),
+            ("title", s("For a release")),
+        ],
+    );
+    work.ok(&["push", "origin", "--delete", "release/1"]);
+    settled(&fixture);
+    let approvals = ok(
+        &fixture,
+        READER,
+        "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+        &[("mergeRequestId", s(get(&created, "mergeRequestId")))],
+    );
+    assert!(
+        get(&approvals, "protectedPathRefusal").contains("is gone"),
+        "{approvals:?}"
+    );
+
+    // a change of no protected path merges with no approval
+    work.ok(&["fetch", "origin"]);
+    work.ok(&["checkout", "-b", "free", "origin/main"]);
+    work.commit(&[("c.txt", "free\n")], "Free work");
+    work.ok(&["push", "origin", "free"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("free")),
+            ("title", s("Free")),
+        ],
+    );
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.merge#MergeRequest",
+        &[("mergeRequestId", s(get(&created, "mergeRequestId")))],
+    );
+
+    // the rule's group taken out: who maintains the repository approves, and who may only push does not
+    pusher(&fixture);
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitServices.store#GitBranchRule",
+        &[
+            ("branchRuleId", s(&rule)),
+            ("repositoryId", s("paths")),
+            ("refPattern", s("main")),
+            ("pathApproverGroupId", s("")),
+        ],
+    );
+    work.ok(&["fetch", "origin"]);
+    work.ok(&["checkout", "-b", "maintained", "origin/main"]);
+    work.commit(&[("ci.xml", "<ci/>\n")], "Pipeline");
+    work.ok(&["push", "origin", "maintained"]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("paths")),
+            ("sourceRef", s("maintained")),
+            ("title", s("Maintained")),
+        ],
+    );
+    let mr_id = get(&created, "mergeRequestId").to_string();
+    let approve = |user: &str| {
+        ok(
+            &fixture,
+            user,
+            "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+            &[
+                ("mergeRequestId", s(&mr_id)),
+                ("decision", s("approve")),
+                ("expectedHeadCommitId", s(&work.head())),
+            ],
+        )
+    };
+    let merge = || {
+        call(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.merge#MergeRequest",
+            &[("mergeRequestId", s(&mr_id))],
+        )
+        .1
+    };
+    let detail = || {
+        ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.get#MergeRequest",
+            &[("mergeRequestId", s(&mr_id))],
+        )
+    };
+    approve(PUSHER);
+    let waiting = detail();
+    assert_eq!(text_of(&waiting["approvalCount"]), "1", "{waiting:?}");
+    let reason = "ci.xml needs an approval of the newest commit by a maintainer of the repository";
+    assert_eq!(get(&waiting, "protectedPathReason"), reason, "{waiting:?}");
+    assert_eq!(
+        list(&waiting, "missingList").iter().map(text_of).collect::<Vec<_>>(),
+        [reason]
+    );
+    let errors = merge();
+    assert!(
+        errors.contains("ci.xml needs an approval of the head from a maintainer of the repository"),
+        "{errors}"
+    );
+    approve(APPROVER);
+    assert_eq!(list(&detail(), "missingList").len(), 0);
+    let errors = merge();
+    assert!(errors.trim().is_empty(), "{errors}");
+}
+
+/// The check of a merge's result is asked, by every method, for the paths the target would change by, and before anything
+/// is written.
+#[test]
+fn a_merge_is_asked_for_the_paths_it_changes_on_the_target() {
+    use crate::hosting::{MergeOutcome, MergeSource};
+    use crate::merge::Method;
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_in("hosting-result", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    define(&fixture, "result", "db");
+    let base = http_server(fixture.context.factory());
+    let work = Work::clone(&fixture, &base, "result", WRITER);
+    work.commit(&[("a.txt", BASE), ("ci.xml", "<ci/>\n")], "First");
+    work.ok(&["push", "origin", "main"]);
+    work.ok(&["checkout", "-b", "topic"]);
+    work.commit(&[("t.txt", "topic\n")], "Topic");
+    work.commit(&[("ci.xml", "<ci name=\"b\"/>\n")], "Pipeline");
+    work.ok(&["push", "origin", "topic"]);
+    work.ok(&["checkout", "main"]);
+    work.commit(&[("m.txt", "main\n")], "The target goes on");
+    work.ok(&["push", "origin", "main"]);
+    settled(&fixture);
+    let target = head_of(&fixture, "result", "refs/heads/main");
+
+    let _entered = fixture.context.enter();
+    moqui_core::user::internal_login_user(WRITER).unwrap();
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let merge = |method: Method, passes: bool| {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let check = |paths: Vec<String>, cut: bool| {
+            assert!(!cut);
+            *asked.borrow_mut() = paths;
+            if passes {
+                Ok(())
+            } else {
+                Err("not these".to_string())
+            }
+        };
+        let outcome = provider
+            .merge_refs(
+                "result",
+                MergeSource::Revision("topic"),
+                "main",
+                method,
+                None,
+                None,
+                false,
+                None,
+                None,
+                Some(&check),
+            )
+            .unwrap();
+        (outcome, asked.into_inner())
+    };
+    for method in [Method::Merge, Method::Squash, Method::Rebase] {
+        let (outcome, asked) = merge(method, false);
+        assert!(
+            matches!(&outcome, MergeOutcome::Refused { reason, .. } if reason == "not these"),
+            "{}",
+            method.enum_id()
+        );
+        assert_eq!(asked, ["ci.xml", "t.txt"], "{}", method.enum_id());
+        assert_eq!(head_of(&fixture, "result", "refs/heads/main"), target);
+    }
+    assert!(matches!(merge(Method::Rebase, true).0, MergeOutcome::Merged(_)));
+    assert_ne!(head_of(&fixture, "result", "refs/heads/main"), target);
+}
+
 /// A user with no right on any repository.
 const OUTSIDER: &str = "git.outsider";
+
+/// With `excludePusherApprovals` the approval of who pushed commits to a merge request counts once another reviewer has
+/// approved these commits; without it, as any.
+#[test]
+fn an_approval_of_who_pushed_counts_once_another_covers_the_commits() {
+    const SECOND: &str = "git.second";
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let fixture = fixture_in("hosting-pushers", moqui_core::context::framework_dir());
+    grant_entities(&fixture);
+    framework_rules(&fixture);
+    define(&fixture, "review", "db");
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        for name in [APPROVER, SECOND] {
+            user(&fixture.entity, name);
+            let mut row = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
+            row.set("userId", s(name));
+            row.set("userGroupId", s("GIT_WRITERS"));
+            row.set(
+                "fromDate",
+                moqui_lib::object::basic_convert(&Value::I64(1_000), "Timestamp").value,
+            );
+            row.create(&fixture.entity).unwrap();
+        }
+    }
+    let base = http_server(fixture.context.factory());
+    let work = Work::clone(&fixture, &base, "review", WRITER);
+    work.commit(&[("a.txt", BASE)], "First");
+    work.ok(&["push", "origin", "main"]);
+    work.ok(&["checkout", "-b", "topic"]);
+    work.commit(&[("t.txt", "topic\n")], "Topic work");
+    work.ok(&["push", "origin", "topic"]);
+    settled(&fixture);
+    let rule = |more: &[(&str, Value)]| {
+        let mut parameters = vec![
+            ("repositoryId", s("review")),
+            ("refPattern", s("main")),
+            ("requiredApprovals", Value::I64(1)),
+        ];
+        parameters.extend(more.iter().cloned());
+        let stored = ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitServices.store#GitBranchRule",
+            &parameters,
+        );
+        get(&stored, "branchRuleId").to_string()
+    };
+    let rule_id = rule(&[]);
+    let created = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.create#MergeRequest",
+        &[
+            ("repositoryId", s("review")),
+            ("sourceRef", s("topic")),
+            ("title", s("Topic work")),
+        ],
+    );
+    let mr_id = get(&created, "mergeRequestId").to_string();
+    // another person adds to the author's branch
+    let theirs = Work::clone(&fixture, &base, "review", APPROVER);
+    theirs.ok(&["checkout", "topic"]);
+    theirs.commit(&[("more.txt", "more\n")], "More of it");
+    theirs.ok(&["push", "origin", "topic"]);
+    settled(&fixture);
+    let head = theirs.head();
+    let approve = |who: &str| {
+        ok(
+            &fixture,
+            who,
+            "org.moqui.git.GitReviewServices.submit#MergeRequestReview",
+            &[
+                ("mergeRequestId", s(&mr_id)),
+                ("decision", s("approve")),
+                ("expectedHeadCommitId", s(&head)),
+            ],
+        );
+    };
+    let counted = || {
+        let out = ok(
+            &fixture,
+            WRITER,
+            "org.moqui.git.GitReviewServices.get#MergeRequestApprovals",
+            &[("mergeRequestId", s(&mr_id))],
+        );
+        let names = |name: &str| list(&out, name).iter().map(text_of).collect::<Vec<String>>();
+        (names("approverUserIdList"), names("pusherUserIdList"))
+    };
+    let none: Vec<String> = Vec::new();
+    approve(APPROVER);
+    assert_eq!(counted(), (vec![APPROVER.to_string()], none.clone()), "the rule is off");
+    rule(&[("branchRuleId", s(&rule_id)), ("excludePusherApprovals", s("Y"))]);
+    // a change of the rule that does not name the setting keeps it
+    rule(&[("branchRuleId", s(&rule_id)), ("allowDelete", s("Y"))]);
+    let left_out = (none.clone(), vec![APPROVER.to_string()]);
+    assert_eq!(counted(), left_out);
+    // a change whose note is not whole (more commits than are noted, or one that failed) is read from its refs; without
+    // that the commits are nobody's, as a mirror's are
+    let change = |fields: &[(&str, Value)]| {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let theirs = fixture
+            .entity
+            .find("moqui.resource.GitUpdate")
+            .unwrap()
+            .eq("repositoryId", s("review"))
+            .eq("userId", s(APPROVER));
+        let fields = fields.iter().map(|(name, value)| (name.to_string(), value.clone()));
+        assert_eq!(theirs.update_all(fields).unwrap(), 1);
+    };
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        let noted = fixture.entity.find("moqui.resource.GitCommitPush").unwrap();
+        assert!(noted.eq("userId", s(APPROVER)).delete_all().unwrap() > 0);
+    }
+    // the note was whole, whatever became of the rules after it
+    let not_theirs = (vec![APPROVER.to_string()], none.clone());
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), not_theirs);
+    change(&[("ecaStatus", s("done")), ("pushersLeftOut", s("Y"))]);
+    assert_eq!(counted(), left_out);
+    change(&[("pushersLeftOut", Value::Null), ("ecaStatus", s("failed"))]);
+    assert_eq!(counted(), left_out);
+    let shown = ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.get#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    let reviewer = &list(&shown, "reviewerList")[0];
+    let Value::Map(reviewer) = reviewer else {
+        panic!("{reviewer:?}")
+    };
+    assert_eq!(
+        reviewer.get("pushedUncovered"),
+        Some(&Value::Bool(true)),
+        "{reviewer:?}"
+    );
+    let (_, errors) = call(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.merge#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+    assert!(errors.contains("0 of 1 approvals"), "{errors}");
+    approve(SECOND);
+    assert_eq!(counted(), (vec![APPROVER.to_string(), SECOND.to_string()], none));
+    ok(
+        &fixture,
+        WRITER,
+        "org.moqui.git.GitReviewServices.merge#MergeRequest",
+        &[("mergeRequestId", s(&mr_id))],
+    );
+}
 
 /// The reviewer rows of a merge request, by user.
 fn reviewers_of(fixture: &Fixture, mr_id: &str) -> Vec<String> {

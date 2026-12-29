@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Self audits (entity/SelfAuditEntities.xml, SelfAudit.js; docs/ai/Self-Audit.md). What a person calls asks for the caller's
+    own grant of SELF_AUDIT (the tools component's SelfAuditSecurityData.xml) and refuses an agent's call. -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="estimate" noun="SelfAudit" allow-remote="false">
+        <description>What a self audit of a period would read and about what it would cost, with no call made. The period is fromDate to
+            thruDate (now), else since the last one (sinceLast Y), else the last 30 days; sources a list or comma list of
+            conversations, lessons and errors; modelId, else the model of the self-audit feature.</description>
+        <in-parameters><parameter name="fromDate" type="Timestamp"/><parameter name="thruDate" type="Timestamp"/><parameter name="sinceLast"/>
+            <parameter name="sources" type="Object"/><parameter name="modelId"/></in-parameters>
+        <out-parameters><parameter name="fromDate" type="Timestamp"/><parameter name="thruDate" type="Timestamp"/><parameter name="sources"/><parameter name="modelId"/><parameter name="modelName"/><parameter name="isLocal" type="Boolean"/>
+            <parameter name="conversationCount" type="Integer"/><parameter name="userCount" type="Integer"/><parameter name="wholeCount" type="Integer"/><parameter name="reusedCount" type="Integer"/>
+            <parameter name="leftOut" type="Map"/><parameter name="estimatedTokens" type="Long"/><parameter name="estimatedCost" type="BigDecimal"/><parameter name="isFew" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('estimate', context))</script></actions>
+    </service>
+    <service verb="start" noun="SelfAudit" allow-remote="false">
+        <description>Start a self audit, one at a time; the job advance_SelfAudits_frequent works on it. It stops before a call that would
+            go over maxCost (the double of the estimate when empty).</description>
+        <in-parameters><parameter name="fromDate" type="Timestamp"/><parameter name="thruDate" type="Timestamp"/><parameter name="sinceLast"/>
+            <parameter name="sources" type="Object"/><parameter name="modelId"/><parameter name="forUpstream"/><parameter name="maxCost" type="BigDecimal"/></in-parameters>
+        <out-parameters><parameter name="selfAuditId"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('start', context))</script></actions>
+    </service>
+    <service verb="cancel" noun="SelfAudit" allow-remote="false">
+        <description>Stop a self audit after the call it is at. What it has is kept, and it can go on.</description>
+        <in-parameters><parameter name="selfAuditId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('cancel', context))</script></actions>
+    </service>
+    <service verb="resume" noun="SelfAudit" allow-remote="false">
+        <description>Go on with a self audit that stopped or failed, with another maxCost when given.</description>
+        <in-parameters><parameter name="selfAuditId" required="true"/><parameter name="maxCost" type="BigDecimal"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('goOn', context))</script></actions>
+    </service>
+    <service verb="update" noun="Finding" allow-remote="false">
+        <description>What a person says of a finding: its state and a note, whether it may go to the project, and its words for it. The
+            reports are made again from the findings. internalReason says why the checks keep it out of the project's report.</description>
+        <in-parameters><parameter name="selfAuditId" required="true"/><parameter name="findingSeqId" required="true"/><parameter name="statusId"/><parameter name="statusNote" allow-html="any"/>
+            <parameter name="toUpstream"/><parameter name="componentName"/><parameter name="upstreamTitle" allow-html="any"/><parameter name="upstreamText" allow-html="any"/><parameter name="reproduceText" allow-html="any"/></in-parameters>
+        <out-parameters><parameter name="internalReason"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('updateFinding', context))</script></actions>
+    </service>
+    <service verb="store" noun="Report" allow-remote="false">
+        <description>Keep a report (internal, upstream or security) as a person edited it, until a finding changes.</description>
+        <in-parameters><parameter name="selfAuditId" required="true"/><parameter name="reportName" required="true"/><parameter name="reportText" allow-html="any"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('storeReport', context))</script></actions>
+    </service>
+    <service verb="make" noun="UpstreamReport" allow-remote="false">
+        <description>Make the reports for the project from the findings of a completed audit.</description>
+        <in-parameters><parameter name="selfAuditId" required="true"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('makeUpstream', context))</script></actions>
+    </service>
+    <service verb="get" noun="Instructions" allow-remote="false">
+        <description>The instructions of the self audit in effect (instructionText), the shipped ones, whether the site has its own (isOwn),
+            and whether the shipped ones changed since that was saved (isNewer).</description>
+        <out-parameters><parameter name="instructionText"/><parameter name="shippedText"/><parameter name="isOwn" type="Boolean"/><parameter name="isNewer" type="Boolean"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('getInstructions', context))</script></actions>
+    </service>
+    <service verb="store" noun="Instructions" allow-remote="false">
+        <description>Save the site's own instructions, a site skill that overrides the shipped one; it needs AgentAdmin too, as every skill.</description>
+        <in-parameters><parameter name="instructionText" required="true" allow-html="any"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('storeInstructions', context))</script></actions>
+    </service>
+    <service verb="reset" noun="Instructions" allow-remote="false">
+        <description>Go back to the shipped instructions: the site's own is retired.</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('resetInstructions', context))</script></actions>
+    </service>
+    <service verb="advance" noun="SelfAudits" allow-remote="false" transaction="ignore"
+            semaphore="wait" semaphore-sleep="1" semaphore-timeout="700" semaphore-ignore="1200">
+        <description>Work on the self audits that run, for up to ten minutes (the job advance_SelfAudits_frequent, whose lock keeps two
+            runs apart; the semaphore does so for a call from anywhere else, which waits and then finds what is left).</description>
+        <out-parameters><parameter name="selfAuditCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('advance', context))</script></actions>
+    </service>
+    <service verb="wake" noun="SelfAudits" allow-remote="false" transaction="ignore">
+        <description>Run that job now, with its lock; called when a start or a resume commits.</description>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('wake', context))</script></actions>
+    </service>
+    <service verb="clean" noun="SelfAudits" allow-remote="false" transaction="ignore">
+        <description>Delete the self audits older than llm-facade/self-audit@days (the job clean_SelfAudits_daily).</description>
+        <out-parameters><parameter name="deletedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/agent/SelfAudit.js').execute('clean', context))</script></actions>
+    </service>
+    <service verb="get" noun="BuildRevision" type="rust" location="moqui_llm::services::get_build_revision" allow-remote="false">
+        <description>The commit this server was built from; empty when the build does not know it.</description>
+        <out-parameters><parameter name="gitRevision"/></out-parameters>
+    </service>
+</services>

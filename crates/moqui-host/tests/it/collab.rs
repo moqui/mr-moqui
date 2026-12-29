@@ -150,19 +150,20 @@ fn dav_routes_and_coediting_over_the_socket() {
     let (page_id, password) = {
         let context = factory.new_context();
         let _entered = context.enter();
-        moqui_core::user::internal_login_user("john.doe").unwrap();
+        moqui_core::user::login_user("john.doe", "moqui").unwrap();
         let call = |name: &str, parameters: &[(&str, Value)]| {
             let parameters = parameters
                 .iter()
                 .map(|(key, value)| ((*key).to_string(), value.clone()))
                 .collect();
-            let out = moqui_core::service::sync(name, &parameters).unwrap();
+            let out = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+                moqui_core::service::sync(name, &parameters).unwrap()
+            });
             moqui_core::context::ExecutionContext::with_current(|ec| {
                 assert!(ec.message().errors().is_empty(), "{name}: {:?}", ec.message().errors())
             });
             out
         };
-        let _authz = context.disable_authz();
         call(
             "org.moqui.resource.WikiServices.create#WikiSpace",
             &[
@@ -295,7 +296,9 @@ fn dav_routes_and_coediting_over_the_socket() {
         .transact_mut()
         .apply_update(Update::decode_v1(&b64().decode(got["update"].as_str().unwrap()).unwrap()).unwrap())
         .unwrap();
-    assert!(moqui_collab::markdown::render(&bob_doc).contains("Typed together."));
+    assert!(moqui_collab::markdown::render(&bob_doc)
+        .unwrap()
+        .contains("Typed together."));
     // presence goes to the other
     send(
         &mut alice,
@@ -359,7 +362,9 @@ fn dav_routes_and_coediting_over_the_socket() {
         .transact_mut()
         .apply_update(Update::decode_v1(&b64().decode(recovered["update"].as_str().unwrap()).unwrap()).unwrap())
         .unwrap();
-    assert!(moqui_collab::markdown::render(&bob_doc).contains("From the other server."));
+    assert!(moqui_collab::markdown::render(&bob_doc)
+        .unwrap()
+        .contains("From the other server."));
     assert!(frame(&mut alice, "update", Duration::from_secs(5)).is_some());
     {
         let context = factory.new_context();

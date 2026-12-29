@@ -366,6 +366,8 @@ pub struct Inbound {
     /// in its room as the bridge owner's message, never judged, keyword-checked or delivered back (`ingest#Event`'s
     /// `ownerEcho`, honoured only on a bridge with an owner).
     pub owner_echo: bool,
+    /// A text an archive gave: kept at its [`Self::origin_millis`], unread as any other (`ingest#Event`'s `archived`).
+    pub archived: bool,
 }
 
 /// A file a text that came in names, for the core to fetch ([`SmsProvider::media_auth`]).
@@ -1654,7 +1656,7 @@ fn messaged(bridge_id: &str, external_room_id: &str) -> Result<bool, String> {
             let accepted = facade
                 .find("moqui.chat.ChatBridgeDelivery")?
                 .eq("chatRoomBridgeId", Value::string(&id))
-                .eq("statusEnumId", Value::string("CdsAccepted"))
+                .eq("statusId", Value::string("CdsAccepted"))
                 .disable_authz()
                 .count()?;
             if accepted > 0 {

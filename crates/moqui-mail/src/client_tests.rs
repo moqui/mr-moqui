@@ -1137,12 +1137,12 @@ fn drafts_send_now_scheduled_held_and_failed() {
             ("subject", text("Order 7")),
         ],
     );
-    let dir = std::env::temp_dir().join(format!("moqui-email-client-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("note.txt"), b"attached text").unwrap();
-    std::fs::write(dir.join("logo.png"), b"\x89PNG not really").unwrap();
-    let note = format!("file:{}", dir.join("note.txt").display());
-    let logo = format!("file:{}", dir.join("logo.png").display());
+    facade.assume_db_tables();
+    let resource = ctx.factory().resource();
+    let note = "dbresource://test/client/note.txt".to_string();
+    let logo = "dbresource://test/client/logo.png".to_string();
+    resource.write_bytes(&note, b"attached text").unwrap();
+    resource.write_bytes(&logo, b"\x89PNG not really").unwrap();
     let sink = crate::SinkGuard::install();
 
     // the Internal account takes no email draft
@@ -1534,7 +1534,6 @@ fn drafts_send_now_scheduled_held_and_failed() {
     assert_eq!(out_number(&due, "sentCount"), 0, "{due:?}");
     assert_eq!(message_field(&facade, &orphan, "statusId"), "ES_SCHEDULED");
     assert_eq!(sink.sent().len(), 6);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A due send commits its claim before the SMTP session and records its result after it, each in its own transaction
@@ -2534,6 +2533,16 @@ fn the_automatic_reply_goes_once_to_each_sender_it_is_for() {
     };
     received("O1", "ada@math.example.org", "EfkInbox", &[]);
     received("O2", "ADA@math.example.org", "EfkInbox", &[]);
+    // the name of the one sender has a comma of its own
+    received(
+        "O15",
+        "jane@math.example.org",
+        "EfkInbox",
+        &[(
+            "headersString",
+            text("From: \"Doe, Jane\" <jane@math.example.org>\nTo: alice@home.example.net"),
+        )],
+    );
     received("O3", "dave@acme.example.com", "EfkInbox", &[]);
     received("O4", "bob@example.com", "EfkInbox", &[]);
     received(
@@ -2615,20 +2624,23 @@ fn the_automatic_reply_goes_once_to_each_sender_it_is_for() {
     // the mail answered is not marked answered, and the reply is not in its thread
     assert_eq!(message_field(&facade, "O1", "isAnswered"), "");
 
+    assert_eq!(out_number(&reply(&["O15"]), "sentCount"), 1);
+    assert_eq!(sink.sent()[3].to, ["jane@math.example.org"]);
+
     // once per sender in its days; a new automatic reply goes to everyone again
     received("O12", "ada@math.example.org", "EfkInbox", &[]);
     assert_eq!(out_number(&reply(&["O12"]), "sentCount"), 0);
     store();
     assert_eq!(out_number(&reply(&["O12"]), "sentCount"), 1);
-    assert_eq!(sink.sent().len(), 4);
+    assert_eq!(sink.sent().len(), 5);
 
-    // SEC-MAIL-05: at most 30 replies an hour from the account, however many senders write: 4 sent above, 26 more now
+    // SEC-MAIL-05: at most 30 replies an hour from the account, however many senders write: 5 sent above, 25 more now
     let many: Vec<String> = (1..=30).map(|n| format!("H{n}")).collect();
     for (n, id) in many.iter().enumerate() {
         received(id, &format!("writer{n}@many.example.org"), "EfkInbox", &[]);
     }
     let ids: Vec<&str> = many.iter().map(String::as_str).collect();
-    assert_eq!(out_number(&reply(&ids), "sentCount"), 26);
+    assert_eq!(out_number(&reply(&ids), "sentCount"), 25);
     assert_eq!(sink.sent().len(), 30);
 
     // off: nothing
@@ -2677,7 +2689,7 @@ fn unsubscribe_one_click_mailto_and_url() {
     let _entered = ctx.enter();
     install();
     let account = shared_account(&facade, "smtp.example.com");
-    let both = "List-Unsubscribe: <mailto:leave@lists.example.org?subject=leave%20now>,\n <https://lists.example.org/u/1>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click";
+    let both = "List-Unsubscribe: <mailto:leave+u7@lists.example.org?subject=leave%20now>,\n <https://lists.example.org/u/1>\nList-Unsubscribe-Post: List-Unsubscribe=One-Click";
     message(
         &facade,
         &account,
@@ -2747,15 +2759,37 @@ fn unsubscribe_one_click_mailto_and_url() {
     }
     assert!(sink.sent().is_empty());
 
-    // the POST fails: the mailto goes from the account
+    // the POST fails: the message for the mailto address is answered for the user to see, then sent from the account
     server.status.store(500, std::sync::atomic::Ordering::SeqCst);
-    let mailto = ok("unsubscribe#Message", &[("emailMessageId", text("U2"))]);
+    let shown = ok("unsubscribe#Message", &[("emailMessageId", text("U2"))]);
+    let of = |out: &BTreeMap<String, Value>| {
+        ["method", "mailtoAddress", "mailtoSubject", "mailtoBody"].map(|name| out_text(out, name))
+    };
+    let mail = ["mailto", "leave+u7@lists.example.org", "leave now", "unsubscribe"].map(str::to_string);
+    assert_eq!(of(&shown), mail);
+    assert_eq!(shown.get("unsubscribed"), Some(&Value::Bool(false)));
+    assert_eq!(shown.get("mailtoOwnDomain"), Some(&Value::Bool(false)));
+    assert!(sink.sent().is_empty());
+    let asked = ok(
+        "unsubscribe#Message",
+        &[("emailMessageId", text("U2")), ("onlyMailto", Value::Bool(true))],
+    );
+    assert_eq!(of(&asked), mail);
+    assert_eq!(asked.get("unsubscribed"), Some(&Value::Bool(true)));
+    assert_eq!(sink.sent().len(), 1);
+    assert_eq!(server.seen.lock().unwrap().len(), 2, "no other way is tried");
+    let mailto = ok(
+        "unsubscribe#Message",
+        &[("emailMessageId", text("U2")), ("allowMailto", Value::Bool(true))],
+    );
     assert_eq!(out_text(&mailto, "method"), "mailto");
     assert!(out_text(&mailto, "postError").contains("HTTP 500"), "{mailto:?}");
     let sent = sink.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].to, ["leave@lists.example.org"]);
-    assert_eq!(sent[0].subject, "leave now");
+    assert_eq!(sent.len(), 2);
+    for one in &sent {
+        assert_eq!(one.to, ["leave+u7@lists.example.org"]);
+        assert_eq!(one.subject, "leave now");
+    }
 
     // no one-click: the page for the client to open, nothing sent
     let url = ok("unsubscribe#Message", &[("emailMessageId", text("U3"))]);
@@ -2765,7 +2799,7 @@ fn unsubscribe_one_click_mailto_and_url() {
     let private = ok("unsubscribe#Message", &[("emailMessageId", text("U4"))]);
     assert_eq!(out_text(&private, "method"), "url");
     assert!(out_text(&private, "postError").contains("public host"), "{private:?}");
-    assert_eq!(server.seen.lock().unwrap().len(), 2);
+    assert_eq!(server.seen.lock().unwrap().len(), 3);
     refused(
         "unsubscribe#Message",
         &[("emailMessageId", text("U5"))],

@@ -95,6 +95,11 @@ fn named_user(parameters: &BTreeMap<String, Value>, facade: &EntityFacade) -> Re
     }
 }
 
+/// Whether a person's host sessions may run as the OS account of this name: one that reads as a name, and never root.
+pub(crate) fn os_account_ok(name: &str) -> bool {
+    name_ok(name) && name != "root"
+}
+
 /// `store#TerminalOsAccount`: the host sessions of the account `username` names now run as `osUsername` from now on.
 /// The row is the account's (by its id), so a later change of the username keeps it and another account given the old
 /// username does not get it.
@@ -103,7 +108,7 @@ pub fn store_terminal_os_account(parameters: &BTreeMap<String, Value>, facade: &
         return refuse("notAllowed", "Not allowed");
     }
     let os_username = text(parameters, "osUsername");
-    if text(parameters, "username").is_empty() || !name_ok(&os_username) || os_username == "root" {
+    if text(parameters, "username").is_empty() || !os_account_ok(&os_username) {
         return refuse(
             "badAccount",
             "Name a user and an OS account (letters, digits, . _ -; never root)",

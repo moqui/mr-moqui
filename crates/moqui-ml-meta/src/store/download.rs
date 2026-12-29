@@ -14,7 +14,7 @@
 
 //! A catalog model's files downloaded for [`super::Store::fetch`] (plans/archive/Machine-Learning.md §2.3, "How catalog
 //! models arrive"), over the HTTP client a host supplies as a [`Transport`]: the server's outbound client (moqui-llm's
-//! `HttpFetch`) and the standalone helper's `moqui-ml-helper pull` (plans/Candle-Vulkan.md §6, RH3) share this one
+//! `HttpFetch`) and the standalone helper's `moqui-ml-helper pull` (plans/archive/Candle-Vulkan.md §6, RH3) share this one
 //! [`Download`]. Reference: docs/ai/Built-In-Models.md, `moqui models`.
 //!
 //! - One file at a time as a stream, resumed with a `Range` request; a `206` whose `Content-Range` starts elsewhere is
@@ -226,7 +226,8 @@ impl<T: Transport> Fetch for Download<T> {
                 what
             }
         };
-        for _ in 0..=MAX_REDIRECTS + 1 {
+        let mut redirects = 0;
+        loop {
             if !at.starts_with("https://") {
                 return Err(format!("{} is not https", transport.redacted(&at)));
             }
@@ -245,7 +246,13 @@ impl<T: Transport> Fetch for Download<T> {
                 .map_err(why)?;
             match answer.status {
                 206 if range_start(&answer.headers) != Some(offset) => {
-                    // a range other than the one asked for: ask again for the whole file
+                    // a range other than the one asked for: ask again for the whole file, once
+                    if offset == 0 {
+                        return Err(format!(
+                            "{} answered with a part that is not the file's start",
+                            transport.redacted(&at)
+                        ));
+                    }
                     offset = 0;
                 }
                 200 | 206 => {
@@ -274,6 +281,13 @@ impl<T: Transport> Fetch for Download<T> {
                         .find(|(name, _)| name.eq_ignore_ascii_case("location"))
                         .map(|(_, value)| value.trim().to_string())
                         .ok_or_else(|| format!("{} redirected with no Location", transport.redacted(&at)))?;
+                    redirects += 1;
+                    if redirects > MAX_REDIRECTS {
+                        return Err(format!(
+                            "{} redirected more than {MAX_REDIRECTS} times",
+                            transport.redacted(url)
+                        ));
+                    }
                     at = joined(&at, &location)?;
                 }
                 status => {
@@ -285,10 +299,6 @@ impl<T: Transport> Fetch for Download<T> {
                 }
             }
         }
-        Err(format!(
-            "{} redirected more than {MAX_REDIRECTS} times",
-            transport.redacted(url)
-        ))
     }
 }
 

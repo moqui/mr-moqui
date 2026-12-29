@@ -19,16 +19,17 @@
 //! inside that window is folded into one send at its end. The sends are made on a thread of the factory's after the
 //! caller's transaction commits, so the caller never waits for them.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
-use moqui_lib::sync::{lock, wait_timeout};
+use moqui_lib::sync::lock;
 
+pub use super::sends::would_deliver;
+use super::sends::Sends;
 use crate::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::entity::EntityFacade;
 use crate::screen::sri::{
@@ -39,6 +40,10 @@ pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
 ) -> Result<(), String> {
     rust_service!(map, get_shell_counts)?;
+    rust_service!(map, get_other_suite_topics)?;
+    rust_service!(map, get_other_suite_apps)?;
+    rust_service!(map, get_comms_root)?;
+    rust_service!(map, get_comms_links)?;
     rust_service!(map, publish_shell_counts)?;
     rust_service!(map, call_providers)?;
     rust_service!(map, get_providers)?;
@@ -54,8 +59,6 @@ pub(in crate::service) fn register(
 pub(crate) const COUNTS_TOPIC: &str = "shellCounts";
 /// The theme value that names the counts service.
 const COUNTS_SERVICE: &str = "STRT_SHELL_COUNTS_SERVICE";
-/// At most one send of a user's counts in this time.
-const WINDOW: Duration = Duration::from_secs(2);
 
 // ---- the counts ----
 
@@ -115,6 +118,37 @@ fn factory_now() -> Result<Arc<ExecutionContextFactory>, LibError> {
     ExecutionContext::with_current(|ec| Arc::clone(ec.factory())).ok_or_else(|| LibError::new("no execution context"))
 }
 
+/// Refuses a call of a guarded hook that would let a reading act or an act pass for a reading
+/// ([`crate::screen::shell::GUARDED_HOOKS`]): a `world-source` is never called as a `mutation`, and a `world-act` only as
+/// one, by its name, so nobody runs every act of an app by asking for the hook.
+fn check_call(hook: &str, mutation: bool, source_id: Option<&str>) -> Result<(), LibError> {
+    use crate::screen::shell::{ACT_HOOK, READING_HOOK};
+    match hook {
+        READING_HOOK if mutation => Err(LibError::new(format!(
+            "a {READING_HOOK} only reads: call it without mutation, or declare a {ACT_HOOK}"
+        ))),
+        ACT_HOOK if !mutation || source_id.is_none() => Err(LibError::new(format!(
+            "a {ACT_HOOK} is called with mutation and the sourceId of one act"
+        ))),
+        _ => Ok(()),
+    }
+}
+
+/// Refuses an act whose service would run for a user who may only view the app: one authorized as a view, or one that asks
+/// for no authorization. A service that does not exist is left to the call, which says so.
+fn check_act(name: &str, service: &str) -> Result<(), Error> {
+    let changes = super::call::service_authz_action(service) != "view";
+    let asks =
+        super::call::service_authenticate(service).is_none_or(|kind| kind == super::define::Authenticate::Required);
+    if changes && asks {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "the act {name} is refused: its service {service} is not authorized as a change"
+        )))
+    }
+}
+
 /// `get#Providers`: the providers of `hook` that the apps the current user may open declare, in order, then those the
 /// conf registers: `sourceId` (the provider's name), `app` (null for a conf's) and `service`. A screen shows a feature that needs a provider only when there is one.
 fn get_providers(
@@ -125,7 +159,7 @@ fn get_providers(
     // the apps the user may open, even for a caller that disabled authorization
     let _authz = ExecutionContext::with_current(ExecutionContext::require_authz);
     let factory = factory_now()?;
-    let declared = crate::screen::shell::declared_providers(&factory, &hook);
+    let declared = crate::screen::shell::declared_providers(&factory, &hook, false);
     let entry = |name: &str, app: Value, service: &str| {
         let mut row = IndexMap::default();
         row.insert("sourceId".to_string(), Value::string(name));
@@ -138,7 +172,7 @@ fn get_providers(
         .map(|declared| {
             entry(
                 &declared.provider.name,
-                Value::string(&declared.app),
+                Value::string(&declared.app.name),
                 &declared.provider.service,
             )
         })
@@ -158,9 +192,23 @@ fn get_providers(
 ///   as the trusted conf that names it is (Mantle's `sms-consent` answer, read only). It is asked even when an app's
 ///   provider has the same name, so no app stands in for its answer.
 ///
+/// - A provider of a guarded hook ([`crate::screen::shell::GUARDED_HOOKS`]) names the screen that guards it. One whose
+///   screen the user may not view is left out, as if it were not declared, and the others run in that screen's frame, so
+///   what the screen's record grants (view only, say) and filters is what the provider gets. A reading (`world-source`)
+///   is refused as a `mutation`, and an act (`world-act`) without it or without its `sourceId` ([`check_call`]); an act
+///   whose service is not authorized as a change is refused too ([`check_act`]).
+///
 /// - Each provider's authorization toggles end with its call: what its scripts, or the services it calls, do with
 ///   `disableAuthz()` and `enableAuthz()` reaches neither the caller nor the next provider, on any exit
 ///   ([`crate::screen::shell::run_in_app`]).
+///
+/// - On a page of a suite the providers of the suite and of the apps of no suite are asked, or with `everySuite` all
+///   ([`crate::screen::shell::declared_providers`]). An app whose `context-service` says it has nothing for the user now is
+///   left out, as if it declared none.
+///
+/// - Of a hook that refuses users ([`crate::screen::shell::REFUSAL_HOOKS`]) `refusedUserIdList` is the answer of all of them
+///   together ([`Refusals`]), and `allowedUserIdList` whom one of them says the user may reach though the framework would
+///   refuse them, a guarded account they share no room with (`ChatServices.get#RefusedUsers`).
 /// - A read (the default) runs each provider in a transaction of its own; one that fails is logged by name and listed
 ///   in `failedParts`, and the others still answer. Each answer is in `results` with its `sourceId`, in order; the
 ///   pages of several sources are never joined into one.
@@ -172,10 +220,14 @@ fn call_providers(
     _facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let hook = hook_of(parameters)?;
-    let mutation = parameters
-        .get("mutation")
-        .is_some_and(|value| to_plain_string(value) == "true");
+    let is_true = |name: &str| {
+        parameters
+            .get(name)
+            .is_some_and(|value| to_plain_string(value) == "true")
+    };
+    let mutation = is_true("mutation");
     let only = text(parameters, "sourceId");
+    check_call(&hook, mutation, only.as_deref())?;
     let input: BTreeMap<String, Value> = match parameters.get("parameters") {
         Some(Value::Map(map)) => map.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
         _ => BTreeMap::new(),
@@ -184,7 +236,9 @@ fn call_providers(
     // caller that disabled authorization, so a provider never reaches past the user.
     let _authz = ExecutionContext::with_current(ExecutionContext::require_authz);
     let factory = factory_now()?;
-    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook)
+    // a change goes to the provider of the page's own suite, whatever the caller asked to read of all
+    let every_suite = is_true("everySuite") && !mutation;
+    let declared: Vec<_> = crate::screen::shell::declared_providers(&factory, &hook, every_suite)
         .into_iter()
         .filter(|declared| only.as_deref().is_none_or(|only| declared.provider.name == only))
         .collect();
@@ -195,7 +249,11 @@ fn call_providers(
         .collect();
     let mut results = Vec::new();
     let mut failed = Vec::new();
-    let unavailable = declared.is_empty() && from_conf.is_empty();
+    let mut refusals = crate::screen::shell::REFUSAL_HOOKS
+        .contains(&hook.as_str())
+        .then(|| Refusals::of(&user_ids(input.get("userIdList"))));
+    let mut asked = 0_usize;
+    let contexts = crate::screen::shell::AppContexts::default();
     let options = super::call::CallOptions {
         require_new_transaction: Some(!mutation),
         ..Default::default()
@@ -205,23 +263,35 @@ fn call_providers(
     let all: Vec<_> = in_apps.chain(in_conf).collect();
     for (provider, declared) in all {
         let name = &provider.name;
+        let suite = declared.map_or("", |declared| declared.app.suite.as_str());
         let answer = match declared {
-            Some(declared) => {
-                crate::screen::shell::run_in_app(&declared.app_location, declared.app_requires_authentication, || {
-                    call_tolerant_with(&provider.service, &input, &options)
-                })
-            }
+            Some(declared) => crate::screen::shell::run_in_provider(declared, &contexts, || {
+                if hook == crate::screen::shell::ACT_HOOK {
+                    check_act(name, &provider.service)?;
+                }
+                call_tolerant_with(&provider.service, &input, &options)
+            }),
             None => {
                 // its toggles end with its call, as an app's provider's do in run_in_app. _kept is made before _authz so
                 // it drops after it: the caller's state is put back last, as it was before the disable, rather than
                 // depending on _authz's guard counting down after the depth was set back with it counted in.
                 let _kept = ExecutionContext::with_current(ExecutionContext::keep_authz);
                 let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-                call_tolerant_with(&provider.service, &input, &options)
+                call_tolerant_with(&provider.service, &input, &options).map(Some)
             }
         };
+        if let Some(refusals) = &mut refusals {
+            let users_of = |name: &str| match &answer {
+                Ok(Some(out)) => Some(user_ids(out.get(name))),
+                _ => None,
+            };
+            refusals.add(suite, users_of("refusedUserIdList"));
+            refusals.allow(suite, users_of("allowedUserIdList").unwrap_or_default());
+        }
+        asked += usize::from(!matches!(answer, Ok(None)));
         match answer {
-            Ok(out) => {
+            Ok(None) => {}
+            Ok(Some(out)) => {
                 let mut row: moqui_lib::object::ValueMap = out.into_iter().collect();
                 row.insert("sourceId".to_string(), Value::string(name));
                 results.push(Value::Map(row));
@@ -240,11 +310,87 @@ fn call_providers(
             }
         }
     }
-    Ok(BTreeMap::from([
+    // of a refusal hook an app with nothing for the user now answers too: it refuses everyone (Refusals)
+    let unavailable = asked == 0 && refusals.as_ref().is_none_or(|refusals| refusals.by_suite.is_empty());
+    let mut out = BTreeMap::from([
         ("results".to_string(), Value::List(results)),
         ("failedParts".to_string(), Value::List(failed)),
         ("unavailable".to_string(), Value::Bool(unavailable)),
-    ]))
+    ]);
+    if let Some(refusals) = refusals {
+        let refused = refusals.combined().into_iter().map(Value::String).collect();
+        out.insert("refusedUserIdList".to_string(), Value::List(refused));
+        let allowed = refusals.vouched().into_iter().map(Value::String).collect();
+        out.insert("allowedUserIdList".to_string(), Value::List(allowed));
+    }
+    Ok(out)
+}
+
+/// Whom the providers of a refusal hook refuse, together. Two apps of one suite each may refuse, so a user either one refuses is
+/// refused in the suite. Two suites are two ways to reach a person, a colleague in one and a relative in the other: with both
+/// asked (no page, or a page of no suite) only a user every suite refuses is refused. An app of no suite, and a conf's provider,
+/// refuse for every suite. A provider that fails, or whose app has nothing for the user now, refuses all it was asked for.
+///
+/// Not to refuse a user says nothing for them. A provider that says they may be reached names them (`allowedUserIdList`),
+/// which counts unless its own suite, or an app of none, refuses them.
+struct Refusals {
+    asked: Vec<String>,
+    /// By suite, empty for what holds in each.
+    by_suite: BTreeMap<String, HashSet<String>>,
+    /// Whom the providers of a suite name as users who may be reached.
+    allowed: BTreeMap<String, HashSet<String>>,
+}
+
+impl Refusals {
+    fn of(asked: &[String]) -> Self {
+        Self {
+            asked: asked.to_vec(),
+            by_suite: BTreeMap::new(),
+            allowed: BTreeMap::new(),
+        }
+    }
+
+    /// One provider's answer, None when it gave none.
+    fn add(&mut self, suite: &str, refused: Option<Vec<String>>) {
+        let refused = refused.unwrap_or_else(|| self.asked.clone());
+        self.by_suite.entry(suite.to_string()).or_default().extend(refused);
+    }
+
+    /// Whom one provider names as users who may be reached.
+    fn allow(&mut self, suite: &str, allowed: Vec<String>) {
+        self.allowed.entry(suite.to_string()).or_default().extend(allowed);
+    }
+
+    /// The users asked for whom a suite allows and does not refuse.
+    fn vouched(&self) -> Vec<String> {
+        let refuses = |suite: &str, user: &str| self.by_suite.get(suite).is_some_and(|refused| refused.contains(user));
+        self.asked
+            .iter()
+            .filter(|user| {
+                !refuses("", user)
+                    && self
+                        .allowed
+                        .iter()
+                        .any(|(suite, allowed)| allowed.contains(*user) && !refuses(suite, user))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn combined(&self) -> Vec<String> {
+        let in_every = self.by_suite.get("");
+        let mut suites = self.by_suite.iter().filter(|(suite, _)| !suite.is_empty()).peekable();
+        let has_suites = suites.peek().is_some();
+        let suites: Vec<&HashSet<String>> = suites.map(|(_, refused)| refused).collect();
+        self.asked
+            .iter()
+            .filter(|user| {
+                in_every.is_some_and(|refused| refused.contains(*user))
+                    || (has_suites && suites.iter().all(|refused| refused.contains(*user)))
+            })
+            .cloned()
+            .collect()
+    }
 }
 
 /// The counts services that failed, kept for the factory.
@@ -261,7 +407,43 @@ fn first_failure(service: &str) -> bool {
     .unwrap_or(true)
 }
 
-/// The counts of `user_id`: the `counts` map of the service the user's qapps theme names in `STRT_SHELL_COUNTS_SERVICE`
+/// The counts of a user's badges.
+#[derive(Default)]
+pub(crate) struct Counts {
+    /// Those of the theme's shell, None without any.
+    pub(crate) theme: Option<moqui_lib::object::ValueMap>,
+    /// Those of each suite with a shell and counts of its own (`screen/suites.rs`), by its name.
+    pub(crate) suites: moqui_lib::object::ValueMap,
+}
+
+/// All the counts of `user_id`: of the suites with a shell of their own only those the user has.
+pub(crate) fn shell_counts(user_id: &str) -> Counts {
+    let own_shells = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
+        .map(|factory| crate::screen::suites::shells_for(&factory, user_id))
+        .unwrap_or_default();
+    counts_with(user_id, &own_shells)
+}
+
+/// [`shell_counts`] with the suites the user has, each with its counts service, known. Each service counts for a page of its
+/// suite, so what it asks of the notifications and the providers is that suite's.
+pub(crate) fn counts_with(user_id: &str, own_shells: &[(String, String)]) -> Counts {
+    use crate::screen::suites::counting_for;
+    Counts {
+        theme: counting_for("", own_shells, || theme_counts(user_id)),
+        suites: own_shells
+            .iter()
+            .filter(|(_, service)| !service.is_empty())
+            .filter_map(|(suite, service)| {
+                let counts = counting_for(suite, own_shells, || {
+                    counts_of(service, &format!("suite {suite}"), user_id)
+                });
+                counts.map(|counts| (suite.clone(), Value::Map(counts)))
+            })
+            .collect(),
+    }
+}
+
+/// The counts of `user_id` for the theme's shell: the `counts` map of the service the user's qapps theme names in `STRT_SHELL_COUNTS_SERVICE`
 /// (the theme as a render finds it, else `DEFAULT_QUASAR`), called with `userId`. None when the theme names no service,
 /// and when the service is missing, fails or answers no map, which is logged once per service name.
 ///
@@ -269,7 +451,7 @@ fn first_failure(service: &str) -> bool {
 /// rows, and no app's authorization covers it (the webroot transitions are not under an app root). So this is only for
 /// the current user's counts, or for internal work; `get#ShellCounts` refuses another user's to a caller with
 /// authorization on.
-pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap> {
+fn theme_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap> {
     let theme = user_theme_id(Some(user_id), QUASAR_THEME_TYPE, DEFAULT_QUASAR_THEME);
     let service = match theme_resource_values(&theme, COUNTS_SERVICE) {
         Ok(values) => values.into_iter().next()?,
@@ -278,15 +460,23 @@ pub(crate) fn shell_counts(user_id: &str) -> Option<moqui_lib::object::ValueMap>
             return None;
         }
     };
+    counts_of(&service, &format!("theme {theme}"), user_id)
+}
+
+/// The `counts` map of `service`, which `named_by` names.
+fn counts_of(service: &str, named_by: &str, user_id: &str) -> Option<moqui_lib::object::ValueMap> {
     let failed = |problem: &str| {
-        if first_failure(&service) {
-            tracing::error!("The shell counts service {service} (theme {theme}) {problem}; the shell shows no counts");
+        if first_failure(service) {
+            tracing::error!("The shell counts service {service} ({named_by}) {problem}; the shell shows no counts");
         }
         None
     };
     let parameters = BTreeMap::from([("userId".to_string(), Value::string(user_id))]);
-    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    match call_tolerant(&service, &parameters) {
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    match call_tolerant_with(service, &parameters, &options) {
         Ok(out) => match out.get("counts") {
             Some(Value::Map(counts)) => Some(counts.clone()),
             _ => failed("answered no counts map"),
@@ -304,7 +494,7 @@ fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<String> {
 }
 
 /// `get#ShellCounts`: the counts of `userId`, the current user when it is empty. Out: `counts`, null when there are
-/// none. Another user's counts are only for internal work, with authorization disabled.
+/// none, and `suites`, those of each suite with counts of its own, by its name. Another user's counts are only for internal work, with authorization disabled.
 fn get_shell_counts(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -324,8 +514,108 @@ fn get_shell_counts(
         });
         return Ok(BTreeMap::new());
     }
-    let counts = shell_counts(&user_id).map_or(Value::Null, Value::Map);
-    Ok(BTreeMap::from([("counts".to_string(), counts)]))
+    let counts = shell_counts(&user_id);
+    Ok(BTreeMap::from([
+        ("counts".to_string(), counts.theme.map_or(Value::Null, Value::Map)),
+        ("suites".to_string(), Value::Map(counts.suites)),
+    ]))
+}
+
+/// `get#OtherSuiteTopics`: the notification topics the user finds in another shell than the page's
+/// ([`crate::screen::suites::topics_of_others`]), for what lists or counts notifications. In: `userId`, the current user when empty.
+/// Out: `topicList`. It says which topics apps offer, so another user's is only for work with authorization disabled.
+fn get_other_suite_topics(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let current = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let asked = text(parameters, "userId").or_else(|| current.clone());
+    let internal = ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(true);
+    let topics = match asked {
+        Some(user_id) if internal || current.as_deref() == Some(user_id.as_str()) => {
+            crate::screen::suites::topics_of_others(&factory_now()?, &user_id)
+        }
+        _ => Vec::new(),
+    };
+    let topics = topics.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("topicList".to_string(), Value::List(topics))]))
+}
+
+/// `get#OtherSuiteApps`: the names under the apps root of the current user's apps of another suite than the page's
+/// ([`crate::screen::suites::apps_of_others`]), for a list over all apps. Out: `appNameList`.
+fn get_other_suite_apps(
+    _parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let names = crate::screen::suites::apps_of_others(&factory_now()?);
+    let names = names.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("appNameList".to_string(), Value::List(names))]))
+}
+
+// ---- the Comms apps ----
+
+/// `get#CommsRoot`: the Comms app for links the current user follows ([`crate::screen::comms_roots::own`]). Out: `appRoot`, its path,
+/// and `appRootList`, those they may open, each its `path` and `suite`, in the order for the page. In: `userId`, another user whose
+/// `appRoot` alone is answered, only with authorization disabled.
+fn get_comms_root(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let current = crate::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let other = text(parameters, "userId").filter(|asked| current.as_deref() != Some(asked.as_str()));
+    if let Some(user_id) = other {
+        if !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+            return Err(LibError::new(
+                "get#CommsRoot answers for another user only with authorization disabled",
+            ));
+        }
+        return Ok(BTreeMap::from([(
+            "appRoot".to_string(),
+            Value::String(comms_roots::root_of(&factory, &user_id)),
+        )]));
+    }
+    let (first, roots) = comms_roots::own(&factory);
+    let list = roots
+        .into_iter()
+        .map(|root| {
+            let mut entry = moqui_lib::object::ValueMap::default();
+            entry.insert("path".to_string(), Value::String(root.path));
+            entry.insert("suite".to_string(), Value::String(root.suite));
+            Value::Map(entry)
+        })
+        .collect();
+    Ok(BTreeMap::from([
+        ("appRoot".to_string(), Value::String(first)),
+        ("appRootList".to_string(), Value::List(list)),
+    ]))
+}
+
+/// `get#CommsLinks`: the links of `path` under each Comms app, for a notice or push to others
+/// ([`crate::screen::comms_roots::links`]). In: `path`, `chatRoomId` (the room it is about, whose suite's app goes first), `userIdList`
+/// (then only the links that every one of them may open). Out: `linkList`.
+fn get_comms_links(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    use crate::screen::comms_roots;
+    let factory = factory_now()?;
+    let path = text(parameters, "path").unwrap_or_default();
+    let room_id = text(parameters, "chatRoomId").unwrap_or_default();
+    let mut links = comms_roots::room_links(&factory, &path, &room_id);
+    let readers = user_ids(parameters.get("userIdList"));
+    if !readers.is_empty() {
+        links = comms_roots::for_all(&factory, links, &readers);
+    }
+    let links = links.into_iter().map(Value::String).collect();
+    Ok(BTreeMap::from([("linkList".to_string(), Value::List(links))]))
 }
 
 // ---- the appearance ----
@@ -500,228 +790,30 @@ pub(crate) fn user_ids(value: Option<&Value>) -> Vec<String> {
     out
 }
 
-/// `publish#ShellCounts`: send each user of `userIdList` their counts on the `shellCounts` topic, coalesced per user
-/// ([`Coalescer`]). In a transaction the request waits for the commit, so the counts read what the caller wrote, and a
-/// rollback sends nothing. It returns at once. Refused by the read fence, and nothing in a sim, as `push#Signal`.
+/// `publish#ShellCounts`: send each user of `userIdList` their counts on the `shellCounts` topic, at most once per user
+/// in a window ([`Sends`]). In a transaction the request waits for the commit, so the counts read what the caller
+/// wrote, and a rollback sends nothing. It returns at once. Refused by the read fence, and nothing in a sim, as
+/// `push#Signal`.
 fn publish_shell_counts(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let users = user_ids(parameters.get("userIdList"));
-    let Some(current) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
-        return Ok(BTreeMap::new());
-    };
-    if users.is_empty() || facade.sim_active() {
-        return Ok(BTreeMap::new());
-    }
-    crate::entity::fence::check_effect(crate::entity::fence::Effect::Notify, "shellCounts")?;
-    if !would_deliver(
-        current.is_shutting_down(),
-        crate::notify::has_listeners(crate::notify::NOTIFICATION_MESSAGE),
-        crate::cluster::is_linked(facade),
-    ) {
-        tracing::debug!(
-            users = users.len(),
-            "no notification socket or peer to send shell counts to, or shutting down"
-        );
-        return Ok(BTreeMap::new());
-    }
-    let factory = Arc::downgrade(&current);
-    drop(current);
-    let requester = |factory: Weak<ExecutionContextFactory>, users: Vec<String>| {
-        move || {
-            if let Some(factory) = factory.upgrade() {
-                request_sends(&factory, &users);
-            }
-        }
-    };
-    match facade.default_transactions() {
-        Ok(tx) if tx.in_transaction() => {
-            if let Err(err) = tx.on_commit(requester(factory.clone(), users.clone())) {
-                tracing::error!("Could not wait for the commit to publish shell counts, publishing now: {err}");
-                requester(factory, users)();
-            }
-        }
-        _ => requester(factory, users)(),
-    }
+    super::sends::request_after_commit(facade, sends, users, true, COUNTS_TOPIC)?;
     Ok(BTreeMap::new())
 }
 
-/// Whether the counts would reach anyone: not while the factory shuts down (its database is closing), and only with a
-/// notification socket in this process or cluster peers to post to. A command such as `moqui load` has neither, so the
-/// EECAs of the records it loads send nothing (and nothing runs after its database closes).
-pub fn would_deliver(shutting_down: bool, listening: bool, linked: bool) -> bool {
-    !shutting_down && (listening || linked)
-}
-
-// ---- coalescing ----
-
-/// What a request for a user's send comes to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Decision {
-    /// No send in the last window: due now.
-    Now,
-    /// Due at the end of the window of the last send.
-    At(Instant),
-    /// A send is already due, and covers this request.
-    Folded,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-struct Slot {
-    sent: Option<Instant>,
-    due: Option<Instant>,
-}
-
-/// The sends due for each user, at most one per user in a window. Times are given, so it is tested without a clock.
-#[derive(Debug, Default)]
-pub(crate) struct Coalescer {
-    users: HashMap<String, Slot>,
-}
-
-impl Coalescer {
-    /// A request at `now` for `user`'s send.
-    pub(crate) fn request(&mut self, user: &str, now: Instant, window: Duration) -> Decision {
-        let slot = self.users.entry(user.to_string()).or_default();
-        if slot.due.is_some() {
-            return Decision::Folded;
-        }
-        let due = match slot.sent.and_then(|sent| sent.checked_add(window)) {
-            Some(end) if now < end => end,
-            _ => now,
-        };
-        slot.due = Some(due);
-        if due <= now {
-            Decision::Now
-        } else {
-            Decision::At(due)
-        }
-    }
-
-    /// The users whose send is due at `now`, in id order; each counts as sent now.
-    pub(crate) fn take_due(&mut self, now: Instant) -> Vec<String> {
-        let mut out = Vec::new();
-        for (user, slot) in &mut self.users {
-            if slot.due.is_some_and(|due| due <= now) {
-                slot.due = None;
-                slot.sent = Some(now);
-                out.push(user.clone());
-            }
-        }
-        out.sort_unstable();
-        out
-    }
-
-    /// When the next send is due.
-    pub(crate) fn next_due(&self) -> Option<Instant> {
-        self.users.values().filter_map(|slot| slot.due).min()
-    }
-
-    /// Forget the users with nothing due whose last send is a window old, so only recent ones are kept.
-    pub(crate) fn forget_old(&mut self, now: Instant, window: Duration) {
-        self.users.retain(|_, slot| {
-            slot.due.is_some()
-                || slot
-                    .sent
-                    .and_then(|sent| sent.checked_add(window))
-                    .is_some_and(|end| now < end)
-        });
-    }
-}
-
-/// The sends of a factory: the coalescer and the thread that makes them, which runs while one is due.
-struct Publisher {
-    state: Mutex<PublisherState>,
-    wake: Condvar,
-}
-
-struct PublisherState {
-    coalescer: Coalescer,
-    window: Duration,
-    running: bool,
-    factory: Weak<ExecutionContextFactory>,
-}
-
-impl Default for Publisher {
-    fn default() -> Self {
-        Self {
-            state: Mutex::new(PublisherState {
-                coalescer: Coalescer::default(),
-                window: WINDOW,
-                running: false,
-                factory: Weak::new(),
-            }),
-            wake: Condvar::new(),
-        }
-    }
-}
-
-fn publisher(factory: &ExecutionContextFactory) -> Arc<Publisher> {
-    factory.extension(|_| Publisher::default())
+/// The factory's sends of counts, a user each.
+fn sends(factory: &ExecutionContextFactory) -> Arc<Sends> {
+    struct CountSends(Arc<Sends>);
+    let kept = factory.extension(|_| CountSends(Arc::new(Sends::new("moqui-shell-counts", send_counts))));
+    Arc::clone(&kept.0)
 }
 
 /// A shorter window, for tests of the sends.
 #[cfg(test)]
-pub(crate) fn set_window(factory: &ExecutionContextFactory, window: Duration) {
-    lock(&publisher(factory).state).window = window;
-}
-
-/// Ask for a send of each user's counts: now when none was sent in the last window, else once at its end. It does not
-/// wait: the sends are made on the factory's sender thread, started when one is due and ended when none is.
-pub(crate) fn request_sends(factory: &Arc<ExecutionContextFactory>, users: &[String]) {
-    let publisher = publisher(factory);
-    let mut state = lock(&publisher.state);
-    state.factory = Arc::downgrade(factory);
-    let now = Instant::now();
-    let window = state.window;
-    for user in users {
-        state.coalescer.request(user, now, window);
-    }
-    if !state.running {
-        state.running = true;
-        let worker = Arc::clone(&publisher);
-        let started = std::thread::Builder::new()
-            .name("moqui-shell-counts".to_string())
-            .spawn(crate::context::framework_thread(move || run_sends(&worker)));
-        if let Err(err) = started {
-            state.running = false;
-            tracing::error!("Could not start the shell counts sender: {err}");
-        }
-    }
-    drop(state);
-    publisher.wake.notify_all();
-}
-
-/// The sender thread: send what is due, wait for the next, end when nothing is due or the factory is gone.
-fn run_sends(publisher: &Publisher) {
-    loop {
-        let (due, factory) = {
-            let mut state = lock(&publisher.state);
-            loop {
-                let now = Instant::now();
-                let due = state.coalescer.take_due(now);
-                if !due.is_empty() {
-                    break (due, state.factory.clone());
-                }
-                let window = state.window;
-                state.coalescer.forget_old(now, window);
-                let Some(next) = state.coalescer.next_due() else {
-                    state.running = false;
-                    return;
-                };
-                state = wait_timeout(&publisher.wake, state, next.saturating_duration_since(now)).0;
-            }
-        };
-        let Some(factory) = factory.upgrade().filter(|factory| !factory.is_shutting_down()) else {
-            let mut state = lock(&publisher.state);
-            state.coalescer = Coalescer::default();
-            state.running = false;
-            return;
-        };
-        for user in &due {
-            send_counts(&factory, user);
-        }
-    }
+pub(crate) fn set_window(factory: &ExecutionContextFactory, window: std::time::Duration) {
+    sends(factory).set_window(window);
 }
 
 /// Send one user's counts, in an execution context of its own with authorization disabled, as internal work. A user
@@ -730,17 +822,23 @@ fn send_counts(factory: &Arc<ExecutionContextFactory>, user_id: &str) {
     let _cleanup = super::pool::WorkCleanup::new(Some(Arc::clone(factory)));
     let outcome = catch_unwind(AssertUnwindSafe(|| -> Result<(), Error> {
         let ctx = factory.new_context();
-        // a framework thread (request_sends): leaving runs none of an inline factory's queued work
+        // a framework thread (Sends): leaving runs none of an inline factory's queued work
         let _entered = ctx.enter();
         let _authz = ctx.disable_authz();
         use_user_locale(user_id);
-        let Some(counts) = shell_counts(user_id) else {
+        let counts = shell_counts(user_id);
+        if counts.theme.is_none() && counts.suites.is_empty() {
             return Ok(());
-        };
+        }
+        // the theme's own as they are, for a client that knows no suites
+        let mut message = counts.theme.unwrap_or_default();
+        if !counts.suites.is_empty() {
+            message.insert("suites".to_string(), Value::Map(counts.suites));
+        }
         crate::notify::NotificationMessage::new()
             .topic(COUNTS_TOPIC)
             .user_id(user_id)
-            .message_map(counts)
+            .message_map(message)
             .persist(false)
             .show_alert(false)
             .send()
@@ -783,62 +881,4 @@ fn use_user_locale(user_id: &str) {
     };
     crate::user::session::set_locale(field("locale").as_deref());
     crate::user::session::set_time_zone(field("timeZone").as_deref());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{would_deliver, Coalescer, Decision};
-    use std::time::{Duration, Instant};
-
-    const WINDOW: Duration = Duration::from_secs(2);
-
-    /// The counts go to a socket of this process or to cluster peers, and never while the factory shuts down: a command
-    /// such as `moqui load` (no socket, no peers) sends nothing for the records it loads.
-    #[test]
-    fn counts_are_sent_only_where_a_socket_or_a_peer_can_take_them() {
-        assert!(would_deliver(false, true, false));
-        assert!(would_deliver(false, false, true));
-        assert!(!would_deliver(false, false, false), "a command: no socket, no peers");
-        assert!(!would_deliver(true, true, true), "shutting down");
-    }
-
-    #[test]
-    fn a_user_gets_one_send_per_window_and_a_later_request_is_folded_into_one_at_its_end() {
-        let start = Instant::now();
-        let at = |millis: u64| start + Duration::from_millis(millis);
-        let mut coalescer = Coalescer::default();
-        assert_eq!(coalescer.request("alice", at(0), WINDOW), Decision::Now);
-        // a request before the send is made is the same send
-        assert_eq!(coalescer.request("alice", at(10), WINDOW), Decision::Folded);
-        assert_eq!(coalescer.take_due(at(20)), ["alice"]);
-        assert_eq!(coalescer.next_due(), None);
-        // inside the window of that send: due at its end, and the next requests fold into it
-        assert_eq!(coalescer.request("alice", at(500), WINDOW), Decision::At(at(2020)));
-        assert_eq!(coalescer.request("alice", at(900), WINDOW), Decision::Folded);
-        assert_eq!(coalescer.request("alice", at(1900), WINDOW), Decision::Folded);
-        assert!(coalescer.take_due(at(1500)).is_empty());
-        assert_eq!(coalescer.next_due(), Some(at(2020)));
-        assert_eq!(coalescer.take_due(at(2020)), ["alice"]);
-        // after a quiet window the next request is due at once
-        assert_eq!(coalescer.request("alice", at(5000), WINDOW), Decision::Now);
-    }
-
-    #[test]
-    fn users_are_coalesced_apart_and_old_ones_are_forgotten() {
-        let start = Instant::now();
-        let at = |millis: u64| start + Duration::from_millis(millis);
-        let mut coalescer = Coalescer::default();
-        assert_eq!(coalescer.request("bob", at(0), WINDOW), Decision::Now);
-        assert_eq!(coalescer.request("alice", at(0), WINDOW), Decision::Now);
-        assert_eq!(coalescer.take_due(at(0)), ["alice", "bob"]);
-        assert_eq!(coalescer.request("bob", at(100), WINDOW), Decision::At(at(2000)));
-        // alice's window is not bob's
-        assert_eq!(coalescer.take_due(at(100)), Vec::<String>::new());
-        coalescer.forget_old(at(3000), WINDOW);
-        // bob still has a send due, alice is forgotten
-        assert_eq!(coalescer.users.len(), 1);
-        assert_eq!(coalescer.take_due(at(3000)), ["bob"]);
-        coalescer.forget_old(at(6000), WINDOW);
-        assert!(coalescer.users.is_empty());
-    }
 }

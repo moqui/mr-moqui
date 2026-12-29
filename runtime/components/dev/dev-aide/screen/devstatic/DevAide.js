@@ -211,7 +211,7 @@
         return "M" + x1 + " " + y1 + " C" + (x1 + bend) + " " + y1 + " " + (x2 - bend) + " " + y2 + " " + x2 + " " + y2;
     };
 
-    // ---- the Overview's map (plans/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
+    // ---- the Overview's map (plans/archive/Dev-HEMP.md 6, H8): the book's artifact diagram for one component ----
 
     // Fixed places on a pan-and-zoom layer, as the book draws them (book/figures/HempArtifactDiagram.svg at 2.4 times,
     // the cards sized for a count and a coverage line): no layout library. The groups' boxes, the role legend top right,
@@ -243,7 +243,8 @@
         // the dashed line between the user interface and the technical designs
         separator: [[612, 862], [1200, 862]],
         // a card is wide enough for its name on one line: Screen Flow Diagram, Functional Wireframe and the Low Level (Task)
-        // Test Scenario are wider than the rest (Graphic Design narrower to make room), or their names were cut
+        // Test Scenario are wider than the rest (Graphic Design and Screen Outline narrower to make room), or their names
+        // were cut
         cards: [
             { name: "Requirement Statement", role: "BA", x: 139, y: 49, width: 392, height: 84 },
             { name: "Business Case", role: "EU", x: 235, y: 163, width: 200, height: 92 },
@@ -253,9 +254,9 @@
             { name: "Gap Description", role: "BA", x: 752, y: 348, width: 200, height: 92 },
             { name: "Overlap Description", role: "BA", x: 752, y: 466, width: 200, height: 92 },
             { name: "Screen Flow Diagram", role: "UI", x: 775, y: 595, width: 240, height: 92 },
-            { name: "Functional Wireframe", role: "UI", x: 778, y: 735, width: 229, height: 92 },
-            { name: "Screen Outline", role: "UI", x: 1017, y: 735, width: 200, height: 92 },
-            { name: "Graphic Design", role: "UI", x: 612, y: 767, width: 156, height: 84 },
+            { name: "Functional Wireframe", role: "UI", x: 800, y: 735, width: 229, height: 92 },
+            { name: "Screen Outline", role: "UI", x: 1039, y: 735, width: 178, height: 92 },
+            { name: "Graphic Design", role: "UI", x: 612, y: 759, width: 178, height: 92 },
             { name: "System Interface", role: "SA", x: 826, y: 878, width: 200, height: 92 },
             { name: "Data Mapping", role: "SA", x: 827, y: 1004, width: 200, height: 92 },
             { name: "Data Model", role: "SA", x: 620, y: 1104, width: 200, height: 92 },
@@ -264,8 +265,8 @@
             { name: "Initial Data", role: "SA", x: 630, y: 1272, width: 200, height: 92 },
             { name: "Screen", role: "SD", x: 174, y: 731, width: 200, height: 92 },
             { name: "Service & API", role: "SD", x: 174, y: 895, width: 200, height: 92 },
-            { name: "End User Documentation", role: "UI", x: 151, y: 1108, width: 260, height: 84 },
-            { name: "Deployment and Migration Plan", role: "SA", x: 151, y: 1226, width: 260, height: 84 },
+            { name: "End User Documentation", role: "UI", x: 125, y: 1108, width: 300, height: 92 },
+            { name: "Deployment and Migration Plan", role: "SA", x: 125, y: 1226, width: 300, height: 92 },
             { name: "Low Level (Task) Test Scenario", role: "SA", x: 470, y: 1472, width: 300, height: 92 },
             { name: "High Level Test Scenario", role: "BA", x: 877, y: 1472, width: 260, height: 92 }
         ],
@@ -287,8 +288,8 @@
             { from: "and", to: "System Interface", points: [[1148, 398], [1252, 398], [1252, 924], [1026, 924]] },
             { from: "and", to: "Screen Outline", points: [[1148, 416], [1236, 416], [1236, 781], [1217, 781]] },
             { from: "Screen Outline", to: "Screen Flow Diagram", dashed: true, points: [[1117, 735], [1117, 641], [1015, 641]] },
-            { from: "Screen Outline", to: "Functional Wireframe", points: [[1017, 781], [1007, 781]] },
-            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[778, 797], [768, 797]] },
+            { from: "Screen Outline", to: "Functional Wireframe", points: [[1039, 781], [1029, 781]] },
+            { from: "Functional Wireframe", to: "Graphic Design", dashed: true, points: [[800, 797], [790, 797]] },
             { from: "System Interface", to: "Data Mapping", points: [[926, 970], [926, 1004]] },
             { from: "Data Statement", to: "Data Model", points: [[984, 1269], [940, 1269], [940, 1160], [820, 1160]] },
             { from: "Data Model", to: "Data Mapping", points: [[820, 1130], [900, 1130], [900, 1096]] },
@@ -298,7 +299,7 @@
             { from: "High Level Test Scenario", to: "Low Level (Task) Test Scenario", points: [[877, 1518], [770, 1518]] },
             { from: "Initial Data", to: "Low Level (Task) Test Scenario", points: [[700, 1364], [700, 1472]] },
             { from: "Data Mapping", to: "Low Level (Task) Test Scenario", points: [[827, 1076], [560, 1076], [560, 1472]] },
-            { from: "Functional Wireframe", to: "Screen", points: [[778, 755], [374, 755]] },
+            { from: "Functional Wireframe", to: "Screen", points: [[800, 755], [374, 755]] },
             { from: "System Interface", to: "Service & API", points: [[826, 924], [374, 924]] },
             { from: "Screen", to: "Service & API", points: [[274, 823], [274, 895]] },
             { from: "Graphic Design", to: "Screen", points: [[612, 797], [374, 797]] },
@@ -361,7 +362,7 @@
     };
 
     // The map's cards with the Overview's counts (get#HempOverview's cards by name, as Hemp.js's overview rows carry
-    // them): each with its role, its count and coverage lines, and where it goes: its screen, else its book section.
+    // them): each with its role, its count and coverage lines, its screen and its section of the book.
     pure.hempCards = (map, rows) => {
         const byName = {};
         for (const row of rows || []) byName[row.name] = row;
@@ -372,8 +373,8 @@
             return Object.assign({}, card, {
                 roleName: roles[card.role] ? roles[card.role].name : "",
                 fill: roles[card.role] ? roles[card.role].fill : "", ink: roles[card.role] ? roles[card.role].ink : "",
-                countText: row.countText || "", coverageText: row.coverageText || "", splitText: row.splitText || "",
-                dimmed: !!row.dimmed, url: row.url || row.bookUrl || "", bookUrl: row.bookUrl || "", hasScreen: !!row.url
+                countText: row.countText || "", coverageText: row.coverageText || "", changedText: row.changedText || "", splitText: row.splitText || "",
+                url: row.url || "", bookUrl: row.bookUrl || ""
             });
         });
     };
@@ -618,9 +619,9 @@
         if (last && last === trailer) lines.pop();
         return lines.join("\n").replace(/\n+$/, "");
     };
-    // Publish's activity picker (plans/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each activity
-    // offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the message
-    // with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
+    // Publish's activity picker (plans/archive/Dev-HEMP.md H21) from get#PublishActivities: a checkbox for each
+    // activity offered, its reference and sentence with why it was offered (file:line → artifact), all checked; and the
+    // message with the files that gave no activity. The ones left checked go in the commit as Activity: trailers.
     pure.publishChoices = (offer) => {
         const activities = (offer && offer.activities) || [];
         const items = activities.map((activity) => ({
@@ -719,10 +720,10 @@
         return { file, rootId: place.rootId, relativePath: place.relativePath, line: problem.line || 0,
             name: (file || path) + (problem.line ? ":" + problem.line : "") };
     };
-    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/Dev-HEMP.md §3.5, H32) as items of the
-    // References panel: what each names and the target the pull removed or renamed, worded as a save's problem is, and
-    // where it is. The links come from the whole index, so a pull of an upstream root breaks links in the site's: each is
-    // placed in its root (pure.rootPlace).
+    // The HEMP links and tags a pull broke (pull#Remote's brokenHempLinks, plans/archive/Dev-HEMP.md §3.5, H32) as
+    // items of the References panel: what each names and the target the pull removed or renamed, worded as a save's
+    // problem is, and where it is. The links come from the whole index, so a pull of an upstream root breaks links in
+    // the site's: each is placed in its root (pure.rootPlace).
     pure.brokenHempLinks = (links, roots) => {
         return (links || []).map((link) => {
             const path = String(link.path || "").replace(/\\/g, "/");
@@ -824,6 +825,12 @@
         };
     };
 
+    // Keep a preferred width independent of the frame. A smaller frame can temporarily narrow the
+    // tree or stack it without replacing that preference or remounting the editor.
+    pure.treeLayout = (available, minimum, preferred, narrow) => {
+        const min = Math.max(200, Math.ceil(minimum)), max = Math.floor(available) - 480;
+        return { min, max, stacked: narrow || max < min, width: Math.max(min, Math.min(preferred || 280, max)) };
+    };
     const workspace = {
         name: "mDevWorkspace",
         // mode "guided" (D18): one artifact in its view, with no tree, tabs or repository bar
@@ -843,12 +850,14 @@
                 refs: { title: "", items: [], loading: false }, artifactGoto: { open: false, text: "", results: [], loading: false, error: "" },
                 // an agent's change set under review (?review=<approvalId>): its files with their texts on disk and as proposed
                 review: null, editorView: null, viewsLoaded: {},
+                treeAvailable: 0, treeMinimum: 280, treePreferred: 0, treeDragging: false,
                 narrow: !!(root.innerWidth && root.innerWidth < 1024), offReload: null, reloadTimer: null,
                 // shared mode (D19): the other users with files of this root open
                 editors: [],
                 // the editor setting typeCheck: a server script's tab checked by TypeScript (5.4)
                 typeCheck: false,
-                // the reload log (plans/Dev-HEMP.md H16): what each save or outside edit reloaded, and its problems
+                // the reload log (plans/archive/Dev-HEMP.md H16): what each save or outside edit reloaded, and its
+                // problems
                 reloadLog: { rows: [], loading: false, error: "" },
                 // the task panel (14): the user's open tasks from their source, and the open issues of the root's
                 // hosted repository (21.6)
@@ -897,6 +906,7 @@
                         : "Editing them in place needs the full Dev AIDE tier; Dev AIDE › Settings has the site components.");
             },
             guided() { return this.mode === "guided"; },
+            treeLayout() { return pure.treeLayout(this.treeAvailable, this.treeMinimum, this.treePreferred, this.narrow); },
             siteComponent() { const root = this.roots.find((item) => !item.upstream); return root ? ((root.components || []).find((c) => c.site) || {}).name : null; },
             currentViews() { return this.current ? pure.viewsFor(devAide.viewSpecs, this.current.path, pure.rootElement(this.current.saved || this.current.text)) : []; },
             currentSpec() { return this.current && this.current.view !== "text" ? devAide.viewSpecs.find((spec) => spec.name === this.current.view) || null : null; },
@@ -924,7 +934,15 @@
                 });
             }
             this.presenceTimer = setInterval(() => this.tellPresence(true), 60000);
-            this.onResize = () => { this.narrow = root.innerWidth < 1024; };
+            this.onResize = () => { this.narrow = root.innerWidth < 1024; this.measureTree(); };
+            if (!this.guided) {
+                this.treeKeyName = moqui.scopedKey("moqui.devAide.treeWidth." + (this.$root.userId || ""));
+                try { this.treePreferred = Number(root.sessionStorage.getItem(this.treeKeyName)) || 0; } catch (err) { /* session storage disabled */ }
+                this.measureTree();
+                this.treeObserver = new root.ResizeObserver(() => this.measureTree());
+                this.treeObserver.observe(this.$refs.code);
+                this.treeObserver.observe(this.$refs.railHead.firstElementChild);
+            }
             root.addEventListener("resize", this.onResize);
             this.keysOff = this.registerKeys();
             this.loadEditorSettings();
@@ -972,6 +990,7 @@
             root.removeEventListener("pagehide", this.onPageHide);
             if (this.rootId) this.post("presence", { rootId: this.rootId, paths: [] }).catch(() => {});
             root.removeEventListener("resize", this.onResize);
+            if (this.treeObserver) this.treeObserver.disconnect();
             if (this.restoreDrawer) this.restoreDrawer();
             this.unmounted = true;
             if (this.keysOff) this.keysOff();
@@ -997,7 +1016,41 @@
         methods: {
             t(text) { return moqui.t(text); },
             get(name, params) { return moqui.request(this.base + "/" + name, { params: params || {} }).then((result) => result.json || {}); },
-            post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", params: params || {} }).then((result) => result.json || {}); },
+            // reauth: a write of conf asks for a recent sign-in (docs/security/Recent-Auth.md) and is sent again
+            post(name, params) { return moqui.request(this.base + "/" + name, { method: "POST", reauth: true, params: params || {} }).then((result) => result.json || {}); },
+            measureTree() {
+                const head = this.$refs.railHead, code = this.$refs.code;
+                if (!head || !code.clientWidth) return;
+                const style = root.getComputedStyle(head), side = root.getComputedStyle(head.parentElement);
+                this.treeMinimum = head.firstElementChild.getBoundingClientRect().width +
+                    parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(side.borderRightWidth) + parseFloat(side.borderLeftWidth);
+                this.treeAvailable = code.clientWidth;
+            },
+            treeSave(width) {
+                this.treePreferred = width;
+                try { root.sessionStorage.setItem(this.treeKeyName, String(width)); } catch (err) { /* session storage disabled */ }
+            },
+            treeAdjust(event) {
+                const {min, max, width} = this.treeLayout;
+                const next = {ArrowLeft: width - 16, ArrowRight: width + 16, Home: min, End: max, Enter: 0}[event.key];
+                if (next === undefined) return;
+                event.preventDefault();
+                this.treeSave(next === 0 ? 0 : Math.max(min, Math.min(next, max)));
+            },
+            treeStart(event) {
+                if (!moqui.pointer.primary(event) || this.treeDragging) return;
+                event.preventDefault();
+                const initial = this.treePreferred, left = event.clientX, width = this.treeLayout.width;
+                this.treeDragging = true;
+                moqui.pointer.track(event, {
+                    move: (x) => {
+                        const {min, max} = this.treeLayout;
+                        this.treePreferred = Math.max(min, Math.min(max, Math.round(width + x - left)));
+                    },
+                    cancel: () => { this.treeDragging = false; this.treePreferred = initial; },
+                    end: () => { this.treeDragging = false; this.treeSave(this.treePreferred); }
+                });
+            },
             // Notes and failures at the bottom: at the app's top right they would cover the editor's toolbar (Save) while shown.
             fail(error) { this.busy = ""; this.$q.notify({ type: "negative", message: pure.errorText(error), timeout: 8000, position: "bottom-right" }); },
             openSettings() { root.location.assign("/qapps/dev/Settings"); },
@@ -1124,7 +1177,9 @@
                 if (!tab.loading || tab.reading) {
                     if (line) tab.line = line;
                     if (how.artifact) tab.artifact = how.artifact;
-                    if (how.view && !tab.loading) this.setView(tab, how.view);
+                    // a tab kept from an earlier visit is still being read when a link asks for a view of its file: shown once it is here
+                    if (how.view && tab.loading) tab.askedView = how.view;
+                    else if (how.view) this.setView(tab, how.view);
                     return;
                 }
                 tab.reading = true;
@@ -1140,7 +1195,9 @@
                     this.loadSchema(tab);
                     this.loadThreads(tab);
                     this.takeDraft(tab, this.rootId);
-                    if (how.view && how.view !== "text") this.setView(tab, how.view);
+                    const view = tab.askedView || how.view;
+                    tab.askedView = "";
+                    if (view && view !== "text") this.setView(tab, view);
                 }, (error) => { tab.reading = false; this.tabs = pure.closeTab(this.tabs, path, this.active).tabs; this.fail(error); });
             },
             // An artifact by its id, opened in its file at its line (in a view when one is asked for).
@@ -2233,7 +2290,7 @@
     <q-space></q-space>
     <q-btn dense flat no-caps icon="sym_o_code" label="Open in Workspace" :href="workspaceLink" type="a" id="DevOpenInWorkspace"></q-btn>
   </div>
-  <div v-else class="m-dev-repo-bar row items-center no-wrap q-gutter-x-sm q-px-sm q-py-xs">
+  <div v-else class="m-dev-repo-bar row items-center q-gutter-x-sm q-px-sm q-py-xs">
     <q-select dense outlined emit-value map-options options-dense style="min-width: 14rem" :model-value="rootId" @update:model-value="selectRoot"
         :options="roots.map(r => ({ label: r.label + (r.upstream ? '' : ' (site)'), value: r.id, upstream: r.upstream }))" id="DevRootSelect">
       <template v-slot:prepend><q-icon :name="root && root.upstream ? 'sym_o_lock' : 'sym_o_folder'" size="18px"><q-tooltip v-if="root && root.upstream" max-width="24rem">{{upstreamHint}}</q-tooltip></q-icon></template>
@@ -2307,16 +2364,21 @@
     <m-dev-git-sessions v-if="tab === 'sessions'" :ws="this" :key="'w' + rootId"></m-dev-git-sessions>
   </template>
   <q-separator></q-separator>
-  <div class="col row no-wrap m-dev-body" v-show="tab === 'code'">
-    <div class="m-dev-side column no-wrap" v-if="!guided">
-      <div class="row no-wrap items-center q-px-xs">
+  <div class="col row no-wrap m-dev-body" ref="code" v-show="tab === 'code'" :class="{'m-dev-stack': !guided && treeLayout.stacked}">
+    <div class="m-dev-side column no-wrap relative-position" v-if="!guided" :style="treeLayout.stacked ? null : {width: treeLayout.width + 'px'}">
+      <div v-if="!treeLayout.stacked" class="m-drawer-resize" :class="{'m-drawer-resize-active': treeDragging}"
+          role="separator" aria-orientation="vertical" tabindex="0" :aria-label="t('File tree width')"
+          :aria-valuemin="treeLayout.min" :aria-valuemax="treeLayout.max" :aria-valuenow="treeLayout.width"
+          @pointerdown="treeStart" @keydown="treeAdjust" @dblclick="treeSave(0)"></div>
+      <div class="row items-center q-px-xs" ref="railHead">
         <q-btn-toggle dense flat no-caps v-model="rail" :options="[{ label: 'Files', value: 'files' }, { label: 'Search', value: 'search' }, { label: 'Tasks', value: 'tasks' }, { label: 'Reloads', value: 'reloads' }]"
             @update:model-value="$event === 'tasks' && loadTasks(); $event === 'reloads' && loadReloads()" id="DevRail"></q-btn-toggle>
-        <q-space></q-space>
-        <q-btn dense flat round size="sm" icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_search" :aria-label="t('Go to file')" @click="openGoto"><q-tooltip>Go to file (Ctrl+P)</q-tooltip></q-btn>
-        <q-btn dense flat round size="sm" icon="sym_o_data_object" aria-label="Go to artifact" @click="openArtifactGoto" id="DevGotoArtifact"><q-tooltip>Go to artifact (Ctrl+Shift+O)</q-tooltip></q-btn>
+        <div class="row q-ml-auto">
+          <q-btn dense flat round icon="sym_o_note_add" aria-label="New file" :disable="!canWrite" @click="newFile(null)"><q-tooltip>New file</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_create_new_folder" aria-label="New folder" :disable="!canWrite" @click="newFolder(null)"><q-tooltip>New folder</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_search" :aria-label="t('Go to file')" @click="openGoto"><q-tooltip>Go to file (Ctrl+P)</q-tooltip></q-btn>
+          <q-btn dense flat round icon="sym_o_data_object" aria-label="Go to artifact" @click="openArtifactGoto" id="DevGotoArtifact"><q-tooltip>Go to artifact (Ctrl+Shift+O)</q-tooltip></q-btn>
+        </div>
       </div>
       <div v-show="rail === 'files'" class="col scroll">
         <m-file-tree v-if="rootId" :key="rootId" :load="loadDir" :reload-key="treeKey" v-model:selected="selected" @open="openFile" @menu="treeMenu"></m-file-tree>
@@ -2819,9 +2881,9 @@
     };
 
     // hemp: dev-aide:outline/DesignedBy
-    // "Designed by" on the entity, service and screen views (plans/Dev-HEMP.md 3.5, 6): the design items that name the
-    // artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy transition),
-    // each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
+    // "Designed by" on the entity, service and screen views (plans/archive/Dev-HEMP.md 3.5, 6): the design items that
+    // name the artifact or one of its parts (get#HempDesignedBy over the index, through the Workspace's designedBy
+    // transition), each with how it names it and Trace, the Artifact Browser on it; nothing shown while none does.
     const designedBy = {
         name: "mDevDesignedBy",
         props: { base: { type: String, required: true }, artifactId: String },
@@ -2861,14 +2923,18 @@
                 const style = root.document.createElement("style");
                 style.id = "m-dev-aide-style";
                 // from 1024 px the workspace fills the page to the footer: the page is held at its min-height (the window
-                // less the header and footer, which Quasar sets), and each element between it and the workspace is a
+                // less the header and any reserved space), and each element between it and the workspace is a
                 // column that fills it, its other children keeping their height; no guess at the header's height
                 style.textContent = ".m-dev-workspace{min-height:28rem}" +
-                    "@media (min-width:1024px){.q-page:has(.m-dev-workspace){display:flex;flex-direction:column;height:0}" +
-                    ".q-page :has(.m-dev-workspace){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}" +
-                    ".q-page :has(.m-dev-workspace)>:not(.m-dev-workspace):not(:has(.m-dev-workspace)){flex-shrink:0}" +
+                    "@media (min-width:1024px){:is(.q-page,.m-float-screen):has(.m-dev-workspace){display:flex;flex-direction:column;height:0}" +
+                    ":is(.q-page,.m-float-screen) :has(.m-dev-workspace){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}" +
+                    ":is(.q-page,.m-float-screen) :has(.m-dev-workspace)>:not(.m-dev-workspace):not(:has(.m-dev-workspace)){flex-shrink:0}" +
                     ".m-dev-workspace{flex:1 1 auto}}" +
-                    ".m-dev-side{width:280px;min-width:200px;border-right:1px solid var(--m-border,rgba(0,0,0,.12))}" +
+                    ".m-dev-repo-bar{row-gap:4px}.m-dev-side{width:280px;min-width:200px;border-right:1px solid var(--m-border,rgba(0,0,0,.12))}" +
+                    ".m-dev-side .m-drawer-resize{right:0}.m-dev-side .m-drawer-resize:after{left:6px}" +
+                    "#DevRail{flex:none;width:max-content;flex-wrap:nowrap}#DevRail .q-btn{flex:auto}" +
+                    ".m-dev-stack.row{flex-direction:column;overflow:auto}.m-dev-stack .m-dev-side{width:auto;max-height:40vh;min-height:12rem}" +
+                    ".m-dev-stack .m-dev-main{min-height:60vh}.m-dev-stack #DevRail{max-width:100%;flex-wrap:wrap}" +
                     ".m-dev-editor-tabs{overflow-x:auto;border-bottom:1px solid var(--m-border,rgba(0,0,0,.12))}" +
                     ".m-dev-editor-tab{padding:2px 4px 2px 10px;cursor:pointer;max-width:14rem;border-right:1px solid var(--m-border,rgba(0,0,0,.08))}" +
                     ".m-dev-editor-tab.active{background:var(--m-surface-2,rgba(127,127,127,.12))}.m-dev-dirty{margin-left:4px;color:#e2a400}" +
@@ -2881,7 +2947,7 @@
                     // below 1024 px it reads only: the tree above the file, the bar wrapping
                     "@media (max-width:1023px){.m-dev-body.row{flex-direction:column}.m-dev-workspace{height:auto}" +
                     ".m-dev-side{width:auto;max-height:40vh;border-right:none;border-bottom:1px solid var(--m-border,rgba(0,0,0,.12))}" +
-                    ".m-dev-main{min-height:60vh}.m-dev-repo-bar{flex-wrap:wrap;row-gap:4px}.m-dev-repo-bar .q-select{min-width:0!important;flex:1 1 12rem}}";
+                    ".m-dev-main{min-height:60vh}.m-dev-repo-bar .q-select{min-width:0!important;flex:1 1 12rem}}";
                 root.document.head.appendChild(style);
             }
         });

@@ -34,7 +34,17 @@ object Native {
     @JvmStatic external fun init(context: Context, dataDir: String): Boolean
     @JvmStatic external fun pushToken(dataDir: String, token: String)
     @JvmStatic external fun decline(dataDir: String, callSessionId: String, account: String): String?
+    /** The person tapped the page ([MainActivity.dispatchTouchEvent]): it may save one file with no question. */
+    @JvmStatic external fun pageTapped()
+    /** The activity has a new WebView, which loads the shell ([MainActivity.onWebViewCreate]). */
+    @JvmStatic external fun webViewMade()
+    /** The page went with its renderer: whether it had a call, which [leaveLost] then leaves. */
+    @JvmStatic external fun rendererGone(): Boolean
+    /** Leave the calls of the page that went, on their account's server: what happened. */
+    @JvmStatic external fun leaveLost(dataDir: String): String?
     @JvmStatic external fun ringAccount(dataDir: String, pushId: String): String?
+    /** How far the clock of `account`'s server was ahead of the phone's at its last answer, ms; `Long.MIN_VALUE`: not known. */
+    @JvmStatic external fun clockOffset(dataDir: String, account: String): Long
     @JvmStatic external fun callLink(callSessionId: String, account: String, video: Boolean, hangUp: Boolean): String?
     @JvmStatic external fun hangUp(callSessionId: String)
     /** A number the phone's dialer handed the app ([DialAccount]): the nonce of its link, or null for no number. */
@@ -54,6 +64,12 @@ object Native {
     /** The account of a UnifiedPush `instance` made by [instanceOf], or null (an account id is no instance). */
     @JvmStatic external fun accountOf(dataDir: String, instance: String): String?
     @JvmStatic external fun accountIds(dataDir: String): String?
+    /**
+     * The shell's telemetry level and server as JSON (`{"level", "server", "account", "optedOut"}`): the current account's
+     * id and server, the level its kept client config gives (get#BrowserSettings) and whether its user chose `off`; level
+     * `off` with no account (Measure.kt).
+     */
+    @JvmStatic external fun telemetrySettings(dataDir: String): String?
     @JvmStatic external fun pushKnown(dataDir: String, pushId: String): Boolean
     @JvmStatic external fun roomLink(dataDir: String, account: String, chatRoomId: String, eventSeq: Long): String?
     @JvmStatic external fun chatReply(dataDir: String, account: String, chatRoomId: String, text: String): String?
@@ -146,6 +162,16 @@ object Native {
             vaultLock()
         } catch (err: Throwable) {
             Log.e(TAG, "The vault was not locked", err)
+        }
+    }
+
+    /** [pageTapped], once the library is loaded. */
+    fun pageTappedSafe() {
+        if (ready != true) return
+        try {
+            pageTapped()
+        } catch (err: Throwable) {
+            Log.w(TAG, "A tap was not told", err)
         }
     }
 

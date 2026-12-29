@@ -414,7 +414,131 @@ fn the_framework_catalog_offers_qwen4_its_settings() {
         .find(|s| s.name == "kv_cache")
         .expect("kv_cache offered");
     assert_eq!(kv.choices, ["auto", "f32", "f16", "fp8"]);
+    for entry in [qwen4, catalog.get("qwen4-35b-a3b-gsq-rco-iq3_s").expect("Qwen4 IQ3_S")] {
+        let second = entry
+            .settings_offered
+            .iter()
+            .find(|s| s.name == "second_device")
+            .expect("second GPU");
+        assert_eq!(entry.settings["second_device"], "auto");
+        for choice in ["auto", "none", "cuda:1", "vulkan:1"] {
+            assert!(second.choices.iter().any(|name| name == choice), "{choice} offered");
+        }
+    }
     assert_eq!(qwen4.keeps_up_on, ["cuda"]);
     let agent = qwen4.agent.as_ref().expect("its agent defaults");
     assert_eq!(agent.reasoning.len(), 5);
+}
+
+#[test]
+fn nemochonk_pins_the_original_and_the_concise_variant_with_optional_mtp() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(&std::fs::read_to_string(path).unwrap(), "framework").unwrap();
+    let model = catalog.get("nemochonk-nano-95b-a7b-preview-mxfp4_moe").unwrap();
+    let q3 = catalog.get("nemochonk-nano-95b-a7b-concise-v2-q3_k").unwrap();
+    assert_eq!(q3.settings["expert_quant"], "Q3_K");
+    assert_eq!(q3.files.len(), 2);
+    assert_eq!(q3.download_bytes(), 44_967_374_912 + 727_649_216);
+    for (i, f) in q3.files.iter().enumerate() {
+        assert!(f.path.ends_with(&format!("Q3_K-{:05}-of-00002.gguf", i + 1)));
+        assert!(f.url.ends_with(&format!("/Q3_K/{}", f.path)));
+    }
+    for entry in [q3, model] {
+        assert_eq!(entry.settings["mtp_drafts"], 0);
+        assert_eq!(entry.script, model.script);
+    }
+    assert_eq!(model.download_bytes(), 39_453_921_216 + 15_728_618_464);
+    assert_eq!(model.files.len(), 2);
+    assert!(model.files[0].path.ends_with("MXFP4_MOE-00001-of-00002.gguf"));
+    assert!(model.files[1].path.ends_with("MXFP4_MOE-00002-of-00002.gguf"));
+    assert!(model.vision.is_none());
+    assert!(model.notice.as_deref().unwrap().contains("LICENSE.md"));
+    let levels = &model.agent.as_ref().unwrap().reasoning;
+    assert_eq!(levels["none"]["reasoning_effort"], "low");
+    assert_eq!(levels["medium"]["reasoning_effort"], "high");
+    assert_eq!(levels["max"]["reasoning_effort"], "max");
+}
+
+#[test]
+fn glimmer_pins_a_target_drafter_and_optional_vision_with_a_usage_notice() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog = Catalog::parse(&std::fs::read_to_string(path).unwrap(), "framework").unwrap();
+    for (id, target, draft, vision, bytes) in [
+        (
+            "muse-glimmer-1.5-30b-int4",
+            "INT4-Q4_K",
+            "INT4-Q4_K",
+            "INT4",
+            15_686_273_440 + 1_883_980_192,
+        ),
+        (
+            "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs",
+            "GSQ-RCO-IQ3_XXS",
+            "Q4_K",
+            "BF16",
+            12_627_774_976 + 1_645_665_280,
+        ),
+    ] {
+        let m = catalog.get(id).expect("Glimmer");
+        assert_eq!(m.comparison_group.as_deref(), Some("muse-glimmer-1.5-30b"));
+        assert_eq!(m.download_bytes(), bytes);
+        assert_eq!(m.files.len(), 2);
+        assert_eq!(m.files[0].path, format!("Muse-Glimmer-1.5-30B-{target}.gguf"));
+        assert_eq!(m.files[1].path, format!("dflash-Muse-Glimmer-1.5-30B-{draft}.gguf"));
+        assert_eq!(
+            m.vision.as_ref().unwrap().path,
+            format!("mmproj-Muse-Glimmer-1.5-30B-{vision}.gguf")
+        );
+        assert!(m.notice.as_deref().unwrap().contains("USAGE_POLICY.md"));
+        let levels = &m.agent.as_ref().unwrap().reasoning;
+        assert_eq!(levels["none"]["reasoning_effort"], "low");
+        assert_eq!(levels["medium"]["reasoning_effort"], "medium");
+        assert_eq!(levels["max"]["reasoning_effort"], "xhigh");
+        assert_eq!(m.settings["drafts"], 15);
+        assert_eq!(m.settings["kv_cache"], "auto");
+    }
+}
+
+/// A model's `gpu_working_mb` is what admission charges a GPU only up to its `working_memory_mb`: one above it would be
+/// charged too little, and its calls run out of memory beside another model.
+#[test]
+fn no_framework_model_asks_more_of_a_gpu_than_its_working_memory() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../runtime/components/base/framework/ml/catalog.json");
+    let catalog: serde_json::Value = serde_json::from_slice(&std::fs::read(path).expect("read")).expect("JSON");
+    let models = catalog["models"].as_array().expect("models");
+    for model in models {
+        let on_gpu = model["settings"]["gpu_working_mb"].as_u64().unwrap_or(0);
+        let whole = model["working_memory_mb"].as_u64().unwrap_or(256);
+        assert!(on_gpu <= whole, "{}: {on_gpu} MB of {whole}", model["id"]);
+    }
+    assert!(models.iter().any(|m| m["settings"]["gpu_working_mb"].is_u64()));
+}
+
+#[test]
+fn hugging_faces_files_move_to_the_download_endpoint_and_no_others() {
+    let weights = serde_json::json!({"path": "a/model.gguf", "sha256": SHA, "size": 9});
+    let own = "https://models.example/huggingface.co/config.json";
+    let near = "https://huggingface.community/config.json";
+    let text = serde_json::json!({"format": 1, "models": [entry("m", serde_json::json!({
+        "mode": "chat",
+        "embedding": null,
+        "vision": {"path": "mmproj.gguf", "sha256": SHA, "size": 9},
+        "files": [weights, {"path": "own.json", "url": own, "sha256": SHA, "size": 9},
+                  {"path": "near.json", "url": near, "sha256": SHA, "size": 9}],
+    }))]});
+    let mut catalog = Catalog::default();
+    catalog.add(&text.to_string(), "test").unwrap();
+    assert_eq!(catalog.models.len(), 1, "{catalog:?}");
+    // a proxy's address may have a path of its own
+    catalog.download_endpoint("https://proxy.example/api/hf");
+    let model = &catalog.models[0];
+    let at = |path: &str| format!("https://proxy.example/api/hf/Qwen/Qwen3-Embedding-0.6B/resolve/{REV}/{path}");
+    assert_eq!(model.files[0].url, at("a/model.gguf"));
+    assert_eq!(model.files[1].url, own);
+    assert_eq!(model.files[2].url, near);
+    assert_eq!(model.of_vision().unwrap().files[0].url, at("mmproj.gguf"));
+    assert_eq!(model.files[0].sha256, SHA);
 }

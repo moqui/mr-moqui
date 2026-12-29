@@ -271,6 +271,7 @@ fn answer(request: &GitHttpRequest, grant: &Grant, body: &mut dyn Read, out: &mu
             peeled: None,
         }],
         review: Vec::new(),
+        shallow: grant.repo.store.shallow_commits().unwrap_or_default(),
     };
     // what the token reads: the commit and its ancestors within the grant's depth (a job's `max-fetch-depth`; a
     // deployment's, the commit's whole history), the most a fetch of it gives. Only the commit is wanted
@@ -283,7 +284,7 @@ fn answer(request: &GitHttpRequest, grant: &Grant, body: &mut dyn Read, out: &mu
         }
         let near = within.get_or_init(|| {
             let depth = grant.max_depth.unwrap_or(u32::MAX).max(1);
-            super::plan::by_depth(repo.store.as_ref(), &[commit], depth)
+            super::plan::by_depth(repo.store.as_ref(), &[commit], depth, &HashSet::new())
                 .map(|(boundary, inside)| inside.into_iter().chain(boundary).collect())
                 .map_err(|err| err.message().to_string())
         });

@@ -90,24 +90,32 @@ fn may_conflict(context: &Context, root: &Root, output: git::Output, what: &str)
         out.insert("conflict".into(), Value::Bool(false));
         return Ok(out);
     }
-    let unmerged = git::parse_status(
+    let entries = git::parse_status(
         &context
             .git()
             .read(&root.path, &["status", "--porcelain=v2", "-z"])
             .unwrap_or_default(),
     )
-    .entries
-    .iter()
-    .any(|entry| entry.conflicted);
-    if unmerged {
+    .entries;
+    if entries.iter().any(|entry| entry.conflicted) {
         out.insert("conflict".into(), Value::Bool(true));
-        Ok(out)
-    } else {
-        Err(output
-            .checked(what)
-            .err()
-            .unwrap_or_else(|| LibError::new(format!("git {what} failed"))))
+        return Ok(out);
     }
+    // git asks who commits before it merges, as a rule, and once it has applied another commit
+    let staged = || entries.iter().any(|entry| !matches!(entry.index, '.' | '?' | '!'));
+    let (kept, then) = if operation(context, root, false).is_some() || (what != "merge" && staged()) {
+        ("The change is there, staged and not committed.", "commit it")
+    } else {
+        ("Nothing was changed.", "try again")
+    };
+    let env = crate::vcs::author_env(context);
+    if let Some(why) = crate::identity::refusal(&context.git(), &root.path, &env, &output, kept, then) {
+        return Err(LibError::new(format!("Not committed: {why}")));
+    }
+    Err(output
+        .checked(what)
+        .err()
+        .unwrap_or_else(|| LibError::new(format!("git {what} failed"))))
 }
 
 /// A commit id or a ref name a read takes: hexadecimal, or a branch or tag name, with `~n` or `^` after it.
@@ -170,6 +178,7 @@ fn apply_hunks(ec: &ExecutionContext, parameters: &Parameters, how: HunkWrite) -
     let root = crate::vcs::git_write_root(&context, parameters, "stages and discards")?;
     let path = context.resolve(root, &text(parameters, "path"))?.relative;
     if how == HunkWrite::Discard {
+        crate::worktree::may_discard(root)?;
         context.may_write(root, &path)?;
     }
     // the diff is of the file as it lies there: what its filter takes out of it would be staged with a hunk
@@ -1002,7 +1011,11 @@ fn clone_repository(
             ..Write::default()
         },
     );
-    let output = output.checked("clone")?;
+    let mut output = output.checked("clone")?;
+    output.stderr = crate::vcs::hide_logins(&output.stderr);
+    // a clone is another's repository: its AGENTS.md is not followed by itself once it loads as a component, until an
+    // administrator says so
+    crate::roots::not_followed(&context.facade, &parent.join(&name))?;
     let mut out = answer(&output);
     out.insert(
         "location".into(),

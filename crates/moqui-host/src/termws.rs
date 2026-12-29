@@ -15,7 +15,7 @@
 //! `GET /termws`: the terminal client in the browser (plans/archive/Screen-TUI-Impl.md 4.4), for the Terminal screen's
 //! xterm.js (`/qapps/Terminal`). The socket is checked as `/notws` checks it, by origin and session cookie, and the
 //! session runs as that user ([`crate::term`]), as `apps` does over SSH, with no permission of its own: every screen is
-//! still checked as the user.
+//! still checked as the user. An account from outside gets no socket (403).
 //!
 //! Binary messages are the terminal's bytes, both ways. A text message from the page is JSON control, of which there is
 //! one, `{"type":"resize","cols":N,"rows":N}`; the session starts on the first. The server ends the socket with a close
@@ -23,10 +23,12 @@
 //! stopping. The HTTP session is checked again each minute, so a logout closes the terminal too.
 //!
 //! `?session=<id>` attaches to a kept session the Terminal screen opened (plans/archive/Terminal-Fancy.md §5.3), one of
-//! the cookie's user's own: the first message is `{"type":"attach","cols","rows","have"}`, with how many of the
-//! session's bytes the page already drew, and the server answers `{"type":"attached",...}`, then the bytes, `state`
-//! changes and `ended`. The page acknowledges what it drew (`{"type":"ack","count"}`). The socket closing leaves the session; a
-//! logout closes the socket and leaves it too (D2). Input on the socket counts as use of the HTTP session.
+//! the cookie's user's own: the first message is `{"type":"attach","cols","rows","have","ticket"}`, with how many of the
+//! session's bytes the page already drew and, from a program signed in by a device key, its ticket of a recent sign-in
+//! (never in the address, which logs and proxies keep; ASVS 14.2.1), and the server answers `{"type":"attached",...}`,
+//! then the bytes, `state` changes and `ended`. The page acknowledges what it drew (`{"type":"ack","count"}`). The
+//! socket closing leaves the session; a logout closes the socket and leaves it too (D2). Input on the socket counts as
+//! use of the HTTP session.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -48,7 +50,7 @@ use crate::http::{plain, Closing, HttpState, OnListener};
 use crate::notws::{origin_allowed, session_cookie, session_user, RequestSite};
 use crate::term::access::{self, Facts, Refusal};
 use crate::term::registry::Registry;
-use crate::term::session::{Kind, Out};
+use crate::term::session::{Account, Kind, Out};
 use crate::term::{Sessions, Start, Terminal, Who};
 
 type CoreError = moqui_core::context::Error;
@@ -58,8 +60,6 @@ pub(crate) const ENDPOINT_PROPERTY: &str = "webapp_terminal_endpoint";
 
 /// A ping goes out this often, so a dead peer is noticed and proxies keep the connection.
 const PING_EVERY: Duration = Duration::from_secs(30);
-/// How often the HTTP session is checked for a logout.
-const SESSION_CHECK: Duration = Duration::from_secs(60);
 /// How long the page has to send its first size.
 const FIRST_SIZE_WAIT: Duration = Duration::from_secs(30);
 /// The pipe between the socket and the session, each way. A paste larger than this waits for the session to read it.
@@ -89,7 +89,10 @@ impl FromRequestParts<Arc<HttpState>> for UpgradeFacts {
         let listener = parts.extensions.get::<OnListener>().map(|on| on.name);
         Ok(Self(
             Facts::of(peer, via, https, addressing.header(), client_ip, |name| {
-                headers.get(name).and_then(|value| value.to_str().ok())
+                let value = headers.get(name)?;
+                // a forwarding header that is not ASCII is still there: the request came through a proxy
+                let forwarding = moqui_core::web::address::is_forwarding(name, addressing.header());
+                value.to_str().ok().or_else(|| forwarding.then_some("?"))
             }),
             listener,
         ))
@@ -135,17 +138,29 @@ pub(crate) async fn upgrade(
     let factory = Arc::clone(&state.factory);
     let lookup_id = session_id.clone();
     let client = site.client_text();
-    let loaded = tokio::task::spawn_blocking(move || -> Result<Option<(String, String)>, CoreError> {
-        let user_id = match key {
-            Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?.0,
-            None => session_user(Arc::clone(&factory), lookup_id)?,
+    // the user, and whether the attempt counts as an authentication failure (a bad key, as `/notws` counts it)
+    let loaded = tokio::task::spawn_blocking(move || -> Result<(Option<(String, String)>, bool), CoreError> {
+        let (user_id, failed) = match key {
+            Some(key) => crate::notws::key_user(Arc::clone(&factory), key, client)?,
+            None => (session_user(Arc::clone(&factory), lookup_id, client)?, false),
         };
         let Some(user_id) = user_id else {
-            return Ok(None);
+            return Ok((None, failed));
         };
-        Ok(username_of(&factory, &user_id)?.map(|username| (user_id, username)))
+        Ok((
+            username_of(&factory, &user_id)?.map(|username| (user_id, username)),
+            failed,
+        ))
     })
     .await;
+    let loaded = loaded.map(|result| {
+        result.map(|(found, failed)| {
+            if failed {
+                site.record_auth_failure(&state);
+            }
+            found
+        })
+    });
     let (user_id, username) = match loaded {
         Ok(Ok(Some(found))) => found,
         Ok(Ok(None)) => return plain(401, "unauthorized"),
@@ -153,9 +168,14 @@ pub(crate) async fn upgrade(
         Ok(Err(err)) => return crate::http::internal_error(err.message()),
         Err(_) => return plain(500, "request worker stopped"),
     };
+    // whatever the socket is for, a session of its own, one it attaches to or one shared with the user
+    if crate::term::refused_to(&Arc::downgrade(&state.factory), &user_id).await {
+        tracing::info!("browser terminal of {username} refused: the account is one from outside");
+        return plain(403, crate::term::NOT_OPEN);
+    }
     // the socket closes with the listener it came over, or with the process when it came over none
     let factory = Arc::clone(&state.factory);
-    ws.on_upgrade(move |socket| {
+    ws.max_message_size(MAX_MESSAGE).on_upgrade(move |socket| {
         run_socket(
             socket,
             Opened {
@@ -166,10 +186,6 @@ pub(crate) async fn upgrade(
                 session,
                 facts,
                 key_hash,
-                ticket: query
-                    .as_deref()
-                    .and_then(|query| query_value(query, "ticket"))
-                    .unwrap_or_default(),
                 observe: query
                     .as_deref()
                     .and_then(|query| query_value(query, "observe"))
@@ -181,6 +197,10 @@ pub(crate) async fn upgrade(
         )
     })
 }
+
+/// The largest message a terminal's window may send (SEC-FIL-201): keys, a resize, or a piece of a paste, which the
+/// page sends in pieces of 256 KiB (WebrootTerminal.js `send`). A larger one closes the socket.
+const MAX_MESSAGE: usize = 1024 * 1024;
 
 /// The `session` of the query: a kept session's id, URL-safe characters only.
 fn session_of(query: &str) -> Option<String> {
@@ -240,8 +260,6 @@ struct Opened {
     facts: Facts,
     /// The hash of the device key the socket signed in with, which it is rechecked by; none for a session cookie's.
     key_hash: Option<String>,
-    /// A ticket of a recent sign-in, from `confirm#TerminalUser`.
-    ticket: String,
     /// `observe=1`: to watch the session, not type in it (plans/archive/Terminal-Fancy2.md §4.4).
     observe: bool,
     /// The listener the upgrade request came over (`OnListener`), which a session of its own says its calls came over
@@ -255,22 +273,27 @@ struct SignIn {
     session_id: String,
     user_id: String,
     key_hash: Option<String>,
+    /// The address the socket came from.
+    client: String,
 }
 
 impl SignIn {
     /// Whether the socket's user is still signed in: its HTTP session's user, or its device key's.
-    async fn still_signed_in(&self) -> bool {
+    async fn still_signed_in(&mut self) -> bool {
+        // a re-authentication gives the session a new id, which the socket stands on from then
+        self.session_id = moqui_core::user::session::current_id(&self.factory, &self.session_id);
+        let client = self.client.clone();
         let current = match &self.key_hash {
             Some(hash) => {
                 let hash = hash.clone();
                 crate::worker::on_pool(&Arc::downgrade(&self.factory), move |_| {
-                    moqui_core::user::login_key_user_by_hash(&hash)
+                    crate::notws::key_user_of(&hash, &client)
                 })
                 .await
             }
             None => {
                 let lookup = (Arc::clone(&self.factory), self.session_id.clone());
-                match tokio::task::spawn_blocking(move || session_user(lookup.0, lookup.1)).await {
+                match tokio::task::spawn_blocking(move || session_user(lookup.0, lookup.1, client)).await {
                     Ok(result) => result,
                     Err(_) => return true,
                 }
@@ -281,6 +304,17 @@ impl SignIn {
             Ok(current) => current.as_deref() == Some(self.user_id.as_str()),
             Err(_) => true,
         }
+    }
+
+    /// Whether the socket's user may still type in an open session of `kind` ([`access::still_open_to`]); a busy pool or a
+    /// failed read changes nothing.
+    async fn still_permitted(&self, kind: Kind) -> bool {
+        let user_id = self.user_id.clone();
+        crate::worker::on_pool(&Arc::downgrade(&self.factory), move |factory| {
+            access::still_open_to(factory, kind, &user_id)
+        })
+        .await
+        .unwrap_or(true)
     }
 }
 
@@ -319,7 +353,7 @@ struct Attach<'a> {
     /// By a device key: no HTTP session keeps a sign-in, so only a ticket shows a recent one (§12).
     by_key: bool,
     ticket: &'a str,
-    username: &'a str,
+    user: &'a Account,
     /// The window only watches (plans/archive/Terminal-Fancy2.md §4.4).
     viewer: bool,
 }
@@ -335,14 +369,14 @@ async fn may_attach(
 ) -> Result<(), Refusal> {
     let viewer = attach.viewer;
     let session_id = attach.session_id.to_string();
-    let (by_key, ticket, username) = (attach.by_key, attach.ticket.to_string(), attach.username.to_string());
+    let (by_key, ticket, user) = (attach.by_key, attach.ticket.to_string(), attach.user.clone());
     let https = facts.https;
     let registry = Registry::of(factory);
     let checked = crate::worker::on_pool(&Arc::downgrade(factory), move |factory| {
         let strong = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
             .ok_or_else(|| CoreError::new("no execution context is entered"))?;
         let _bound = if by_key {
-            moqui_core::user::internal_login_user(&username)?;
+            user.log_in()?;
             None
         } else {
             Some(moqui_core::user::session::bind_id(&strong, Some(&session_id), https)?)
@@ -350,15 +384,13 @@ async fn may_attach(
         // a window that only watches needs the place's rules, not the kind's permission, which is for typing (D3)
         let permitted = |permission: &str| viewer || moqui_core::user::has_permission(permission).unwrap_or(false);
         let recent = |millis: i64| {
-            (!by_key && moqui_core::user::recent_auth(millis)) || registry.ticket_holds(&ticket, &username, millis)
+            (!by_key && moqui_core::user::recent_auth(millis)) || registry.ticket_holds(&ticket, &user.id, millis)
         };
-        Ok(access::check(
-            access::Switches::of(factory),
-            kind,
-            &facts,
-            &permitted,
-            &recent,
-        ))
+        let checked = access::check(access::Switches::of(factory), kind, &facts, &permitted, &recent);
+        if viewer {
+            return Ok(checked);
+        }
+        Ok(checked.and_then(|()| access::check_opened(kind, &facts, &recent)))
     })
     .await;
     checked.unwrap_or(Err(Refusal::NotAvailable))
@@ -385,18 +417,24 @@ fn parse_attach(text: &str) -> Option<AttachAsk> {
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false),
         max_history: value.get("maxHistory").and_then(serde_json::Value::as_u64),
+        ticket: value
+            .get("ticket")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
     })
 }
 
 /// An attach: the page's size and what it drew; for a thread terminal (plans/archive/Terminal-Fancy2.md §4.7) whether to start
-/// an ended one again, and the most history it wants replayed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// an ended one again, and the most history it wants replayed; a ticket of a recent sign-in, from `confirm#TerminalUser`.
+#[derive(Debug, PartialEq, Eq)]
 struct AttachAsk {
     cols: u16,
     rows: u16,
     have: Option<u64>,
     restart: bool,
     max_history: Option<u64>,
+    ticket: String,
 }
 
 /// Whether the page looks at the session: `{"type":"view","visible":true}`.
@@ -454,27 +492,33 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         session,
         facts,
         key_hash,
-        ticket,
         observe,
         listener,
     } = opened;
     let by_key = key_hash.is_some();
-    let sign_in = SignIn {
+    let user = Account {
+        id: user_id.clone(),
+        name: username,
+        // a session's cookie, a signed-in session's key or a device's: whole sign-ins
+        scope: None,
+    };
+    let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
         session_id: session_id.clone(),
         user_id,
         key_hash,
+        client: facts.client_ip.clone(),
     };
     let id = session.unwrap_or_default();
-    let label = format!("browser terminal {id} of {username}");
+    let label = format!("browser terminal {id} of {}", user.name);
     // a session the holder kept from the server before is found once it is taken back
     #[cfg(all(feature = "devtools", unix))]
-    if Registry::of(&factory).find_for(&id, &username).is_none() {
+    if Registry::of(&factory).find_for(&id, &user.id).is_none() {
         let holder = crate::term::held::Holder::of(&factory);
         holder.adopt(Arc::downgrade(&factory)).await;
     }
     // Another user's id answers as one that does not exist, unless the owner shared it with this user (§4.4).
-    let Some((kept, may_type)) = Registry::of(&factory).find_for(&id, &username) else {
+    let Some((kept, may_type)) = Registry::of(&factory).find_for(&id, &user.id) else {
         close(&mut socket, "no such terminal session").await;
         return;
     };
@@ -486,21 +530,6 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     }
     #[cfg(all(feature = "devtools", unix))]
     let facts_for_restart = facts.clone();
-    // an attach to a running command line or shell is worth as much as a new one: asked again (§8.2)
-    if kept.kind != Kind::Apps {
-        let attach = Attach {
-            session_id: &session_id,
-            by_key,
-            ticket: &ticket,
-            username: &username,
-            viewer,
-        };
-        if let Err(refusal) = may_attach(&factory, &attach, kept.kind, facts).await {
-            tracing::info!("{label}: attach refused: {refusal:?}");
-            close(&mut socket, refusal.code()).await;
-            return;
-        }
-    }
     let first = match first_message(&mut socket, &mut shutdown, parse_attach).await {
         Ok(Some(first)) => first,
         Ok(None) => {
@@ -518,13 +547,31 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
         have,
         restart,
         max_history,
+        ticket,
     } = first;
+    // the owner may have made the share one to watch while the page took its time
+    let viewer = viewer || !kept.may_type(&user.id);
+    // an attach to a running command line or shell is worth as much as a new one: asked again (§8.2)
+    if kept.kind != Kind::Apps {
+        let attach = Attach {
+            session_id: &session_id,
+            by_key,
+            ticket: &ticket,
+            user: &user,
+            viewer,
+        };
+        if let Err(refusal) = may_attach(&factory, &attach, kept.kind, facts).await {
+            tracing::info!("{label}: attach refused: {refusal:?}");
+            close(&mut socket, refusal.code()).await;
+            return;
+        }
+    }
     // a thread terminal whose program ended, asked to start again: under the same id, its history first (§4.7)
     #[cfg(all(feature = "devtools", unix))]
     let kept = if restart && kept.kind == Kind::Thread && kept.info().ended.is_some() && !viewer {
-        let (id, user, facts) = (id.clone(), username.clone(), facts_for_restart.clone());
+        let (id, user, facts) = (id.clone(), user.clone(), facts_for_restart.clone());
         let restarted = crate::worker::on_pool(&Arc::downgrade(&factory), move |factory| {
-            moqui_core::user::internal_login_user(&user)?;
+            user.log_in()?;
             let strong = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))
                 .ok_or_else(|| CoreError::new("no execution context is entered"))?;
             let registry = Registry::of(factory);
@@ -557,7 +604,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     }
     let joining = crate::term::session::Joining {
         observe: viewer,
-        username: username.clone(),
+        user: user.clone(),
         max_history,
     };
     let Some(attached) = kept.attach_as(have, cols, rows, joining).await else {
@@ -569,7 +616,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
     let mut out = attached.out;
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut typed = false;
     let mut reason = String::new();
@@ -597,10 +644,10 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                     reason = why;
                     break;
                 }
-                // another window took it (D7): this one watches on, and the page offers Take it back
-                Some(Out::Viewer(watching)) => {
-                    viewer = watching;
-                    let role = serde_json::json!({"type": "role", "viewer": watching, "reason": "opened elsewhere"});
+                // another window took it (D7), when the page offers Take it back, or its share is one to watch now
+                Some(Out::Watch(why)) => {
+                    viewer = true;
+                    let role = serde_json::json!({"type": "role", "viewer": true, "reason": why});
                     if !crate::notws::send_within(&mut socket, Message::Text(role.to_string().into())).await {
                         break;
                     }
@@ -615,7 +662,7 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                 Some(Ok(Message::Binary(_))) if viewer => {}
                 Some(Ok(Message::Binary(bytes))) => {
                     typed = true;
-                    if !kept.write(bytes.to_vec()).await {
+                    if !kept.write(&user.id, bytes.to_vec()).await {
                         // the program no longer reads: its end comes through `out`
                     }
                 }
@@ -645,9 +692,21 @@ async fn run_attached(mut socket: WebSocket, opened: Opened, mut shutdown: tokio
                     reason = if by_key { "authentication is no longer valid" } else { "logged out" }.to_string();
                     break;
                 }
+                // a window that only watches too: the terminal is not open to an account from outside at all
+                if crate::term::now_outside(&Arc::downgrade(&factory), &user.id).await {
+                    tracing::info!("{label} closed: its account is one from outside now; the session is kept");
+                    reason = crate::term::NOT_OPEN.to_string();
+                    break;
+                }
+                // a window that only watches needs no permission of the kind, as when it attached (`may_attach`)
+                if !viewer && kept.kind != Kind::Apps && !sign_in.still_permitted(kept.kind).await {
+                    tracing::info!("{label} closed: its user may no longer open it; the session is kept");
+                    reason = Refusal::NotAvailable.code().to_string();
+                    break;
+                }
                 // Typing is use: a developer in a terminal all afternoon is not logged out for it (§5.2).
                 if std::mem::take(&mut typed) && !by_key {
-                    moqui_core::user::session::note_use(&factory, &session_id);
+                    moqui_core::user::session::note_use(&factory, &sign_in.session_id);
                 }
             }
         }
@@ -668,16 +727,24 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         username,
         key_hash,
         listener,
+        facts,
         ..
     } = opened;
     let by_key = key_hash.is_some();
-    let sign_in = SignIn {
+    let user = Account {
+        id: user_id.clone(),
+        name: username,
+        // a session's cookie, a signed-in session's key or a device's: whole sign-ins
+        scope: None,
+    };
+    let mut sign_in = SignIn {
         factory: Arc::clone(&factory),
         session_id,
         user_id,
         key_hash,
+        client: facts.client_ip.clone(),
     };
-    let label = format!("browser terminal of {username}");
+    let label = format!("browser terminal of {}", user.name);
     // The session starts at the page's first size.
     // A stop does not wait for the page's size either: the HTTP listener's drain waits for this socket (HL-027).
     let first = match first_message(&mut socket, &mut shutdown, parse_resize).await {
@@ -697,7 +764,7 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
     let mut start = Start {
         factory: Arc::downgrade(&factory),
         sessions: Sessions::of(&factory),
-        who: Who::User(username.clone()),
+        who: Who::User(user),
         terminal: Terminal {
             term: "xterm-256color".to_string(),
             env: BTreeMap::from([
@@ -709,15 +776,17 @@ async fn run_ephemeral(mut socket: WebSocket, opened: Opened, mut shutdown: toki
         label: label.clone(),
         // The user logged in over HTTP, so this session has no login dialog to check an address for.
         client_ip: String::new(),
+        via_edge: false,
         admission: crate::term::Admission::Take,
         redraw: None,
+        window: None,
         listener: crate::term::Origin::of(listener),
     };
     let session = tokio::spawn(async move { crate::term::serve(&mut theirs, &mut start).await });
     let mut buffer = vec![0u8; 64 * 1024];
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
-    let mut check = tokio::time::interval(SESSION_CHECK);
+    let mut check = tokio::time::interval(crate::recheck::every());
     check.tick().await;
     let mut reason: Option<String> = None;
     // Until the page closes, input goes to the session; after, the session's output is still read to its end.

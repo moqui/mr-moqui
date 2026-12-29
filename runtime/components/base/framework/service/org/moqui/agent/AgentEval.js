@@ -2,8 +2,9 @@
 // live scoring scores a sample of an agent's finished runs. One item or run that fails is logged and the rest go on.
 const P='moqui.agent.'
 const find=(n,c={})=>ec.entity.find(P+n).condition(c).disableAuthz(),one=(n,c)=>find(n,c).one(),rows=(n,c={},order)=>Array.from((order?find(n,c).orderBy(order):find(n,c)).list())
-const map=r=>r?.getMap?r.getMap():Object.assign({},r||{}),num=v=>v==null||v===''?null:typeof v=='object'&&v.toNumber?v.toNumber():Number(String(v))
-const ms=v=>v==null||v===''?null:Number.isFinite(Number(String(v)))?Number(String(v)):Date.parse(String(v)),now=()=>ec.user.nowTimestamp
+const {map,toMillis:ms}=ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const num=v=>v==null||v===''?null:typeof v=='object'&&v.toNumber?v.toNumber():Number(String(v))
+const now=()=>ec.user.nowTimestamp
 // The errors a call left, taken off ec.message into the Error thrown, so the writes after it (the catch that marks a
 // result failed) are not refused by them; an Error the call threw keeps its own text.
 function taken(err){const text=ec.message.hasError()?ec.message.getErrorsString():'';ec.message.clearErrors();return err||new Error(text)}
@@ -57,10 +58,11 @@ function attach(p){need('MONITOR_EVAL');const s=one('AgentScorer',{scorerId:p.sc
 function dataset(id){const d=one('AgentDataset',{agentDatasetId:id});if(!d)throw new Error('Dataset '+id+' is not available');return d}
 function bump(d){const v=(num(d.versionNum)||0)+1;update('AgentDataset',{agentDatasetId:d.agentDatasetId,versionNum:v});return v}
 function itemsAt(datasetId,version){return rows('AgentDatasetItem',{agentDatasetId:datasetId},'createdDate').filter(i=>(num(i.fromVersion)||0)<=version&&(i.thruVersion==null||num(i.thruVersion)>version))}
-function addItem(p){need('MONITOR_EVAL');const d=dataset(p.datasetId);if(!String(p.inputText||'').trim())throw new Error(ec.l10n.localize('Give the input'));const v=bump(d)
- const out=create('AgentDatasetItem',{agentDatasetId:d.agentDatasetId,inputText:p.inputText,groundTruth:p.groundTruth||null,metadataJson:p.metadataJson||null,sourceRunId:p.sourceRunId||null,fromVersion:v,createdDate:now()});return{itemId:out.itemId,versionNum:v}}
+// localOnly: its words are of a conversation that keeps to local models, and so does what is done with it
+function addItem(p,localOnly){need('MONITOR_EVAL');const d=dataset(p.datasetId);if(!String(p.inputText||'').trim())throw new Error(ec.l10n.localize('Give the input'));const v=bump(d)
+ const out=create('AgentDatasetItem',{agentDatasetId:d.agentDatasetId,inputText:p.inputText,groundTruth:p.groundTruth||null,metadataJson:p.metadataJson||null,sourceRunId:p.sourceRunId||null,localOnly:localOnly?'Y':null,fromVersion:v,createdDate:now()});return{itemId:out.itemId,versionNum:v}}
 function updateItem(p){need('MONITOR_EVAL');const old=one('AgentDatasetItem',{itemId:p.itemId});if(!old||old.thruVersion!=null)throw new Error(ec.l10n.localize('Item is not current'));const d=dataset(old.agentDatasetId),v=bump(d)
- update('AgentDatasetItem',{itemId:old.itemId,thruVersion:v});const out=create('AgentDatasetItem',{agentDatasetId:d.agentDatasetId,inputText:p.inputText??old.inputText,groundTruth:p.groundTruth??old.groundTruth,metadataJson:p.metadataJson??old.metadataJson,sourceRunId:old.sourceRunId,fromVersion:v,createdDate:now()});return{itemId:out.itemId,versionNum:v}}
+ update('AgentDatasetItem',{itemId:old.itemId,thruVersion:v});const out=create('AgentDatasetItem',{agentDatasetId:d.agentDatasetId,inputText:p.inputText??old.inputText,groundTruth:p.groundTruth??old.groundTruth,metadataJson:p.metadataJson??old.metadataJson,sourceRunId:old.sourceRunId,localOnly:old.localOnly,fromVersion:v,createdDate:now()});return{itemId:out.itemId,versionNum:v}}
 function removeItem(p){need('MONITOR_EVAL');const old=one('AgentDatasetItem',{itemId:p.itemId});if(!old||old.thruVersion!=null)throw new Error(ec.l10n.localize('Item is not current'));const v=bump(dataset(old.agentDatasetId));update('AgentDatasetItem',{itemId:old.itemId,thruVersion:v});return{versionNum:v}}
 
 // ---- runs: the user's message and the reply
@@ -72,17 +74,20 @@ function runOutput(run){const r=json(run.resultJson);return r?.text??r?.output??
 // Whether the current user reads the content of run (its user's message, its reply, a judge's reasons): their own run, or
 // with AgentAudit another's, each such read written to AgentAuditLog with why, as get#AgentAuditView and
 // get#LlmCallContent do. AgentAdmin or MONITOR_EVAL alone does not show another user's content (SEC-AI-83).
-// An agent on a model elsewhere reads none of a conversation that keeps to local ones.
+// An agent on a model elsewhere reads none of a conversation that keeps to local ones, and nobody evaluates a private one.
+// keepsLocal: a judge of the run keeps to local models as its own calls do.
+const standing=run=>call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId:run.conversationId,agentRunId:run.agentRunId})
 function readsRun(run,why){const me=ec.user.userId;if(!me||!run)return false
- if(run.conversationId&&call('org.moqui.agent.AgentAdminServices.check#ConversationClosed',{conversationId:run.conversationId}).closed)return false
+ const state=standing(run);if(state.closed||state.isPrivate)return false
  if(run.userId!=null&&run.userId===me)return true
  if(!ec.user.hasPermission('AgentAudit'))return false
  create('AgentAuditLog',{auditorUserId:me,targetUserId:run.userId||null,conversationId:run.conversationId||null,agentRunId:run.agentRunId,reason:why,auditDate:now()});return true}
 function runReadable(p){return{readable:readsRun(one('AgentRun',{agentRunId:p.runId}),p.reason||'an agent run in Evals')}}
-function otherUsers(runId){return new Error('Run '+runId+' is another user\'s: its content needs the AgentAudit permission')}
+function otherUsers(runId){const run=one('AgentRun',{agentRunId:runId});if(run&&standing(run).isPrivate)return new Error(ec.l10n.localize('The conversation is private, so it is not evaluated'))
+ return new Error('Run '+runId+' is another user\'s: its content needs the AgentAudit permission')}
 function saveRun(p){need('MONITOR_EVAL');const run=one('AgentRun',{agentRunId:p.runId});if(!run)throw new Error('Run '+p.runId+' is not available')
  if(!readsRun(run,'saved as a dataset item in Evals'))throw otherUsers(run.agentRunId)
- return addItem({datasetId:p.datasetId,inputText:runInput(run.agentRunId),groundTruth:p.groundTruth||(p.useOutput==='Y'?runOutput(run):null),metadataJson:JSON.stringify({agentId:run.agentId,runUserId:run.userId}),sourceRunId:run.agentRunId})}
+ return addItem({datasetId:p.datasetId,inputText:runInput(run.agentRunId),groundTruth:p.groundTruth||(p.useOutput==='Y'?runOutput(run):null),metadataJson:JSON.stringify({agentId:run.agentId,runUserId:run.userId}),sourceRunId:run.agentRunId},standing(run).keepsLocal)}
 
 // ---- scoring
 const JUDGE='You grade the output of an AI agent. Read the rubric, the input, the expected answer (if any) and the output. Think about it in reasoning, then give score: a number from 0 (fails the rubric) to 1 (fully meets it).'
@@ -90,12 +95,15 @@ function judge(s,c){
  const prompt=['## Rubric',s.rubric||'Is the output correct and helpful for the input?','## Input',c.input,c.groundTruth?'## Expected\n'+c.groundTruth:'','## Output',c.output].filter(Boolean).join('\n\n')
  // the eval-judge feature's model when bound (System › LLM), else config.model, else the default model
  const conf=json(s.configJson)||{},bound=ec.entity.find('moqui.llm.LlmFeatureBinding').condition({featureId:'eval-judge'}).disableAuthz().one()
- const r=ec.llm.complete({system:JUDGE,prompt,feature:bound?'eval-judge':undefined,model:bound?undefined:conf.model,schemaName:'score',schema:{type:'object',properties:{reasoning:{type:'string'},score:{type:'number'}},required:['reasoning','score'],additionalProperties:false}})
+ const r=ec.llm.complete({system:JUDGE,prompt,feature:bound?'eval-judge':undefined,model:bound?undefined:conf.model,localOnly:!!c.keepsLocal,schemaName:'score',schema:{type:'object',properties:{reasoning:{type:'string'},score:{type:'number'}},required:['reasoning','score'],additionalProperties:false}})
  const j=r.json||json(r.text)||{};return{score:num(j.score),reason:j.reasoning,judgeJson:JSON.stringify(j),cost:num(r.cost)}
 }
+// What keeps to local models goes to the evals' own scorers and to no other service, whose calls are not held to them.
+function noServiceFor(name){if(!SERVICE_SCORERS.includes(name))throw new Error(ec.resource.expand('This keeps to local models, so the service ${name} is not given it','',{name}))}
 function scoreOne(s,c){
  if(s.scorerTypeEnumId==='AgstJudge')return judge(s,c)
- if(s.scorerTypeEnumId==='AgstService'){const p={input:c.input,output:c.output,groundTruth:c.groundTruth,runId:c.runId,metadata:json(c.metadataJson),config:json(s.configJson)||{}}
+ if(s.scorerTypeEnumId==='AgstService'){if(c.keepsLocal)noServiceFor(s.serviceName)
+  const p={input:c.input,output:c.output,groundTruth:c.groundTruth,runId:c.runId,metadata:json(c.metadataJson),config:json(s.configJson)||{}}
   // a built-in scorer runs as the evals do; any other service as a person (asPerson), never as the system for whoever
   // named it (SEC-AI-83)
   const out=SERVICE_SCORERS.includes(s.serviceName)?call(s.serviceName,p):asPerson(s.serviceName,p)
@@ -120,7 +128,7 @@ function scoreRun(p){need('MONITOR_EVAL');const run=one('AgentRun',{agentRunId:p
  if(!readsRun(run,'scored in Evals'))throw otherUsers(run.agentRunId)
  const ids=p.scorerId?[p.scorerId]:[],scorers=ids.length?ids.map(id=>one('AgentScorer',{scorerId:id})).filter(Boolean):scorersOf({agentId:run.agentId})
  if(!scorers.length)throw new Error('Choose a scorer, or attach one to agent '+run.agentId)
- const rows_=score(scorers,{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run),groundTruth:p.groundTruth||null},'AgssTrace');return{scoredCount:rows_.length}}
+ const rows_=score(scorers,{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run),groundTruth:p.groundTruth||null,keepsLocal:standing(run).keepsLocal},'AgssTrace');return{scoredCount:rows_.length}}
 function review(p){need('MONITOR_EVAL');const s=one('AgentScorer',{scorerId:p.scorerId});if(!s)throw new Error('Choose a scorer');const v=num(p.score);if(v==null||v<0||v>1)throw new Error(ec.l10n.localize('A score is from 0 to 1'))
  let c={runId:p.runId||null};if(p.resultId){const r=one('AgentExperimentResult',{resultId:p.resultId});if(!r)throw new Error(ec.l10n.localize('Result is not available'));c={runId:r.agentRunId,experimentId:r.experimentId,resultId:r.resultId,itemId:r.itemId}}
  const out=create('AgentScore',Object.assign(c,{scorerId:s.scorerId,sourceEnumId:'AgssReview',score:v,passed:v>=(num(s.passThreshold)??0.5)?'Y':'N',reason:p.reason||null,scoredByUserId:ec.user.userId,scoredDate:now()}))
@@ -132,46 +140,47 @@ function start(p){
  const agentId=p.serviceName?null:(p.agentId||d.agentId);if(!agentId&&!p.serviceName)throw new Error(ec.l10n.localize('Choose an agent or a service to run'))
  if(agentId&&!one('AgentDefinition',{agentId}))throw new Error('Agent '+agentId+' is not available')
  if(!items.length)throw new Error(ec.l10n.localize('The dataset has no items'));if(items.length*trials>200)throw new Error(ec.l10n.localize('An experiment runs at most 200 items × trials'))
- const e=create('AgentExperiment',{experimentName:p.experimentName||d.datasetName+' v'+version,agentDatasetId:d.agentDatasetId,datasetVersion:version,agentId,serviceName:p.serviceName||null,trials,statusId:'EvRunning',startedByUserId:ec.user.userId,startedDate:now(),resultCount:items.length*trials,doneCount:0,failedCount:0,notes:p.notes||null})
+ const e=create('AgentExperiment',{experimentName:p.experimentName||d.datasetName+' v'+version,agentDatasetId:d.agentDatasetId,datasetVersion:version,agentId,serviceName:p.serviceName||null,trials,statusId:'EvRunning',startedByUserId:ec.user.userId,startedDate:now(),resultCount:items.length*trials,doneCount:0,failedCount:0,comments:p.notes||null})
  for(const item of items)for(let t=1;t<=trials;t++){
-  const r=create('AgentExperimentResult',{experimentId:e.experimentId,itemId:item.itemId,trialNum:t,statusId:'EvrPending'})
+  const r=create('AgentExperimentResult',{experimentId:e.experimentId,itemId:item.itemId,trialNum:t,statusId:'AerPending'})
   if(!agentId)continue
   // agent runs start now, as this user (a job run needs AgentUse and AgentAdmin); the job reads them as they end. An
   // item's text may be another user's (a saved run), so its agent's policy approves no write unless the starter said
   // policyWrites=Y: the run is asked without approval.policy, and a write it needs a person for is refused (SEC-AI-96)
-  try{const runId=call('org.moqui.agent.AgentServices.start#AgentRun',{agentId,messageText:item.inputText,surface:'job',clientCaps:p.policyWrites==='Y'?null:'screen'}).runId
-   update('AgentExperimentResult',{resultId:r.resultId,agentRunId:runId,statusId:'EvrRunning',startedDate:now()})}
-  catch(err){ec.logger.error('Experiment '+e.experimentId+' item '+item.itemId+' did not start: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
+  try{const runId=call('org.moqui.agent.AgentServices.start#AgentRun',{agentId,messageText:item.inputText,surface:'job',clientCaps:p.policyWrites==='Y'?null:'screen',localOnly:item.localOnly==='Y'}).runId
+   update('AgentExperimentResult',{resultId:r.resultId,agentRunId:runId,statusId:'AerRunning',startedDate:now()})}
+  catch(err){ec.logger.error('Experiment '+e.experimentId+' item '+item.itemId+' did not start: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
  }
  const x=one('AgentExperiment',{experimentId:e.experimentId});if(!agentId)advanceOne(x,5);else summarize(x)
  return{experimentId:e.experimentId}
 }
-function finishResult(e,r,item,output,cost,scorers){
- update('AgentExperimentResult',{resultId:r.resultId,outputText:output,cost:cost??null,statusId:'EvrScored',endedDate:now()})
- score(scorers,{experimentId:e.experimentId,resultId:r.resultId,itemId:r.itemId,runId:r.agentRunId,input:item?.inputText||'',output,groundTruth:item?.groundTruth,metadataJson:item?.metadataJson},'AgssExperiment')
+function finishResult(e,r,item,output,cost,scorers,run){
+ update('AgentExperimentResult',{resultId:r.resultId,outputText:output,cost:cost??null,statusId:'AerScored',endedDate:now()})
+ score(scorers,{experimentId:e.experimentId,resultId:r.resultId,itemId:r.itemId,runId:r.agentRunId,input:item?.inputText||'',output,groundTruth:item?.groundTruth,metadataJson:item?.metadataJson,
+  keepsLocal:item?.localOnly==='Y'||(!!run&&standing(run).keepsLocal)},'AgssExperiment')
 }
 // Reads the runs that ended, calls up to serviceLimit service targets, scores, and ends the experiment when all are done.
 function advanceOne(e,serviceLimit){
  const scorers=scorersOf({agentDatasetId:e.agentDatasetId});let calls=0
  for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId})){
-  if(r.statusId!=='EvrRunning'&&r.statusId!=='EvrPending')continue
+  if(r.statusId!=='AerRunning'&&r.statusId!=='AerPending')continue
   const item=one('AgentDatasetItem',{itemId:r.itemId})
   try{
    if(r.agentRunId){const run=one('AgentRun',{agentRunId:r.agentRunId});if(!run||!TERMINAL[run.statusId])continue
-    if(run.statusId!=='AgrCompleted'){update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:(run.statusId+': '+(run.errorText||run.statusReason||'')).slice(0,4000),cost:num(run.cost),endedDate:now()});continue}
-    finishResult(e,r,item,runOutput(run),num(run.cost),scorers)
-   }else if(e.serviceName&&r.statusId==='EvrPending'){if(calls++>=serviceLimit)continue
-    update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrRunning',startedDate:now()})
+    if(run.statusId!=='AgrCompleted'){update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:(run.statusId+': '+(run.errorText||run.statusReason||'')).slice(0,4000),cost:num(run.cost),endedDate:now()});continue}
+    finishResult(e,r,item,runOutput(run),num(run.cost),scorers,run)
+   }else if(e.serviceName&&r.statusId==='AerPending'){if(item?.localOnly==='Y')noServiceFor(e.serviceName);if(calls++>=serviceLimit)continue
+    update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerRunning',startedDate:now()})
     const out=asPerson(e.serviceName,{input:item?.inputText,metadata:json(item?.metadataJson)})
     finishResult(e,r,item,text(out.output??out.text??out),null,scorers)
    }
-  }catch(err){ec.logger.error('Experiment '+e.experimentId+' result '+r.resultId+' failed: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
+  }catch(err){ec.logger.error('Experiment '+e.experimentId+' result '+r.resultId+' failed: '+err);update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:String(err).slice(0,4000),endedDate:now()})}
  }
  summarize(one('AgentExperiment',{experimentId:e.experimentId}))
 }
 function summarize(e){
  const res=rows('AgentExperimentResult',{experimentId:e.experimentId}),scores=rows('AgentScore',{experimentId:e.experimentId}).filter(s=>s.score!=null)
- const done=res.filter(r=>r.statusId==='EvrScored').length,failed=res.filter(r=>r.statusId==='EvrFailed').length,open=res.length-done-failed
+ const done=res.filter(r=>r.statusId==='AerScored').length,failed=res.filter(r=>r.statusId==='AerFailed').length,open=res.length-done-failed
  const mean=scores.length?scores.reduce((a,s)=>a+num(s.score),0)/scores.length:null,pass=scores.length?scores.filter(s=>s.passed==='Y').length/scores.length:null
  const cost=res.reduce((a,r)=>a+(num(r.cost)||0),0),f={experimentId:e.experimentId,doneCount:done,failedCount:failed,meanScore:mean,passRate:pass,cost}
  if(open===0&&e.statusId==='EvRunning')Object.assign(f,{statusId:done?'EvCompleted':'EvFailed',endedDate:now()})
@@ -180,11 +189,13 @@ function summarize(e){
 // The job's each minute (no user: each experiment as its starter), or a user's Check now, which needs MONITOR_EVAL_RUN.
 function advance(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
  const list=p.experimentId?[one('AgentExperiment',{experimentId:p.experimentId})].filter(Boolean):rows('AgentExperiment',{statusId:'EvRunning'})
- for(const e of list){if(e.statusId!=='EvRunning')continue;try{asStarter(e,()=>advanceOne(e,20))}catch(err){ec.logger.error('Experiment '+e.experimentId+' could not advance: '+err)}}
+ for(const e of list){if(e.statusId!=='EvRunning')continue
+  if(!ec.user.userId&&!e.startedByUserId){if(ec.cache.getCache('agent.eval.noStarter').putIfAbsent(e.experimentId,true))ec.logger.warn('Experiment '+e.experimentId+' has no startedByUserId: skipped by background advance');continue}
+  try{asStarter(e,()=>advanceOne(e,20))}catch(err){ec.logger.error('Experiment '+e.experimentId+' could not advance: '+err)}}
  return{experimentCount:list.length}
 }
 function cancel(p){need('MONITOR_EVAL_RUN');const e=one('AgentExperiment',{experimentId:p.experimentId});if(!e||e.statusId!=='EvRunning')throw new Error(ec.l10n.localize('Experiment is not running'))
- for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId}))if(r.statusId==='EvrPending'||r.statusId==='EvrRunning')update('AgentExperimentResult',{resultId:r.resultId,statusId:'EvrFailed',errorText:'Canceled',endedDate:now()})
+ for(const r of rows('AgentExperimentResult',{experimentId:e.experimentId}))if(r.statusId==='AerPending'||r.statusId==='AerRunning')update('AgentExperimentResult',{resultId:r.resultId,statusId:'AerFailed',errorText:'Canceled',endedDate:now()})
  update('AgentExperiment',{experimentId:e.experimentId,statusId:'EvCanceled',endedDate:now()});return{}}
 
 // ---- live scoring: a stable sample (a hash of the run id) of each attached agent's completed runs
@@ -202,7 +213,7 @@ function live(p){if(ec.user.userId)need('MONITOR_EVAL_RUN')
     const state=one('AgentScorerAttachState',{attachId:a.attachId})
     const rate=num(a.samplingRate)??1,since=state?.lastScoredDate||a.fromDate||now()
     const runs=Array.from(find('AgentRun',{agentId:a.agentId,statusId:'AgrCompleted'}).condition('endedDate','greater',since).orderBy('endedDate').limit(100).list())
-    for(const run of runs){if(sampled(run.agentRunId,rate)){try{score([s],{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run)},'AgssLive');count++}catch(err){ec.logger.error('Live score of run '+run.agentRunId+' failed: '+err)}}}
+    for(const run of runs){if(!sampled(run.agentRunId,rate))continue;const state=standing(run);if(!state.isPrivate){try{score([s],{runId:run.agentRunId,input:runInput(run.agentRunId),output:runOutput(run),keepsLocal:state.keepsLocal},'AgssLive');count++}catch(err){ec.logger.error('Live score of run '+run.agentRunId+' failed: '+err)}}}
     // the pass's mark goes on the attach's state, so the attach row (configuration) is not written
     if(runs.length)call('store#'+P+'AgentScorerAttachState',{attachId:a.attachId,lastScoredDate:runs[runs.length-1].endedDate})
     return count}

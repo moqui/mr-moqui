@@ -214,7 +214,7 @@ fn a_handheld_screen_says_so_in_its_menu_data_and_its_html_body() {
     write(
         "Root.xml",
         r#"<screen require-authentication="false">
-    <transition name="menuData" read-only="true"><actions><script><![CDATA[
+    <transition name="menuData" read-only="true" allow-extra-path="true"><actions><script><![CDATA[
         const menuDataList = sri.getMenuData(sri.getScreenUrlInfo().extraPathNameList)
         if (menuDataList != null) ec.web.sendJsonResponse(menuDataList)
     ]]></script></actions><default-response type="none"/></transition>

@@ -48,17 +48,8 @@ const PAGE_MAX = 100
 const STATUS_CODES = { VmsStored: 'stored', VmsAudioFailed: 'audioFailed' }
 const TRANSCRIPT_CODES = { CtsPending: 'pending', CtsDone: 'done', CtsFailed: 'failed' }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const yes = (value) => value === true || value === 'Y' || value === 'true'
-const blank = (value) => value == null || String(value).trim() === ''
+const {yes, blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
+const guardedCalls = ec.resource.script('component://framework/service/org/moqui/call/CallGuarded.js')
 // a conf attribute by its selector (it has an @, plans/archive/Conf-Paths.md §1), else a property not yet moved to the conf
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)
@@ -66,9 +57,20 @@ const property = (name, fallback) => {
 }
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const maxSeconds = () => clamp(Number(property('voicemail@max-seconds', '120')) || 120, 10, 600)
+/** The most messages a box holds out of the trash; 0 is no limit. */
+const maxMessages = () => {
+  const most = Math.floor(Number(property('voicemail@max-messages', '500')))
+  return Number.isFinite(most) && most >= 0 ? most : 500
+}
+/** The messages one caller leaves a box in CALLER_WINDOW_MS; callers who show no number share a wider one. */
+const CALLER_MESSAGES = 10
+const UNKNOWN_MESSAGES = 30
+const CALLER_WINDOW_MS = 60 * 60000
 const trashDays = () => Math.max(Number(property('voicemail@trash-days', '30')) || 0, 0)
 const transcribeOn = () => property('voicemail@transcribe', 'false') === 'true'
 const callRingSeconds = () => Math.max(10, Number(property('calls@ring-seconds', '45')) || 45)
+
+const comms = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 
 /** A refusal: an error for the user and a reason code for the caller. */
 function refuse(reasonCode, text) {
@@ -89,10 +91,6 @@ function fallbacksChanged() {
   ec.resource.script(VOICE).execute('fallbackChanged', {})
 }
 
-function appRoot() {
-  return property('comms@app-root', '/qapps/BasicComms').replace(/\/+$/, '')
-}
-
 /** The site's own address for a link in an email, from the webroot webapp's conf; empty gives a path alone. */
 function siteUrl() {
   const host = property('webapp-list/webapp[webroot]@http-host', '')
@@ -103,8 +101,9 @@ function siteUrl() {
   return 'http://' + host + (!http || http === '80' ? '' : ':' + http)
 }
 
+/** The message's page below a Comms app's root. */
 function voicemailPath(voicemailId) {
-  return appRoot() + '/Calls/Voicemail?voicemailId=' + encodeURIComponent(voicemailId)
+  return '/Calls/Voicemail?voicemailId=' + encodeURIComponent(voicemailId)
 }
 
 function userName(userId) {
@@ -202,9 +201,22 @@ function routing(p) {
   return { busy: !!status && status.inCall === 'Y', voicemailSeconds, ringExpireSeconds: voicemailSeconds + RING_GRACE_SECONDS }
 }
 
+/** Whether a box holds as many messages as it may: none is deleted to make room, so its owner does. */
+function boxFull(box) {
+  const most = maxMessages()
+  return most > 0 && find(VOICEMAIL).condition('voicemailBoxId', box.voicemailBoxId).condition('folder', '!=', 'trash').count() >= most
+}
+
+/** Whether the caller left the box as many messages as one may for now, those in its trash among them. */
+function callerFull(box, number) {
+  return find(VOICEMAIL).condition('voicemailBoxId', box.voicemailBoxId).condition('fromNumber', blank(number) ? null : number)
+    .condition('receivedDate', '>=', new Date(nowMs() - CALLER_WINDOW_MS)).count() >= (blank(number) ? UNKNOWN_MESSAGES : CALLER_MESSAGES)
+}
+
 /**
  * Internal (the SIP engine): a call goes to voicemail: reason noAnswer, busy, declined, or access (the access number).
  * The call moves there (the users rung missed it) and the box is the one of the user it rang, made when they have none.
+ * full: the box takes no message of this caller now, which the engine tells them in place of the greeting.
  */
 function begin(p) {
   const session = p.callSessionId ? one(SESSION, { callSessionId: p.callSessionId }) : null
@@ -237,7 +249,8 @@ function begin(p) {
     moving.update()
   }
   return { mode: 'deposit', voicemailBoxId: box.voicemailBoxId, greetingLocation: box.greetingLocation || null,
-    greetingText: box.greetingText || null, greetingUserId: box.userId || null, maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash) }
+    greetingText: box.greetingText || null, greetingUserId: box.userId || null, maxSeconds: maxSeconds(), fromNumber: number, fromName: name, hasPin: !blank(box.pinHash),
+    full: boxFull(box) || callerFull(box, number) }
 }
 
 /**
@@ -314,15 +327,14 @@ function settingsBox(p, create) {
 
 /**
  * The box a number's calls leave messages in when nothing here decided where the call went: the user's it rings (made
- * when they have none; not for a disabled user), or its ring group's fallback box, followed through other groups; null
+ * when they have none; not for a user whose account is closed), or its ring group's fallback box, followed through other groups; null
  * for any other route (Voice.js fallbackOf gives the same).
  */
 function boxOfRoute(phoneNumber) {
   const number = blank(phoneNumber) ? null : one(NUMBER, { phoneNumber })
   if (!number || blank(number.routeId)) return null
   if (number.routeTypeEnumId === 'PnrUser') {
-    const account = one('moqui.security.UserAccount', { userId: number.routeId })
-    return account && account.disabled !== 'Y' ? boxOf(number.routeId, true) : null
+    return accountOpen(number.routeId) ? boxOf(number.routeId, true) : null
   }
   if (number.routeTypeEnumId !== 'PnrRingGroup') return null
   let groupId = number.routeId
@@ -418,7 +430,8 @@ function discardSpool(tempPath) {
  */
 function received(box, voicemail, noteRoom) {
   const from = voicemail.fromName || voicemail.fromNumber || ec.l10n.localize('Unknown number')
-  const title = ec.resource.expand('New voicemail from ${from}', '', { from })
+  const title = ec.resource.expand(boxFull(box) ? 'New voicemail from ${from}. The box is full now: delete messages to take new ones'
+    : 'New voicemail from ${from}', '', { from })
   // a ring group's box tells each of its members (V3)
   const userIds = box.userId ? [box.userId] : box.ringGroupId ? rows('moqui.call.RingGroupMember', { ringGroupId: box.ringGroupId }).map((m) => m.userId) : []
   const safely = (label, fn) => {
@@ -446,7 +459,7 @@ function received(box, voicemail, noteRoom) {
   if (pushUserIds.length) {
     safely('the Web Push notice', () => {
       ec.service.special().name('org.moqui.ui.NotificationServices.send#WebPush').parameters({ userIdList: pushUserIds, title,
-        link: voicemailPath(voicemail.voicemailId), topic: 'Voicemail', tag: 'voicemail-' + voicemail.voicemailId }).registerOnCommit()
+        linkList: comms.links(voicemailPath(voicemail.voicemailId)), topic: 'Voicemail', tag: 'voicemail-' + voicemail.voicemailId }).registerOnCommit()
     })
   }
   const transcribing = transcribeOn() && !!voicemail.audioLocation
@@ -508,7 +521,9 @@ function transcribe(p) {
     ec.message.pushErrors()
     try {
       out = ec.service.sync().name('org.moqui.call.SpeechServices.transcribe#Audio').parameters({ audioLocation: voicemail.audioLocation,
-        mediaType: 'audio/ogg', userId: box ? box.userId : null, purpose: 'voicemail:' + voicemail.voicemailId,
+        mediaType: 'audio/ogg', userId: box ? box.userId : null,
+        // a user of this server who left it; a caller from outside is only a number
+        speakerUserIdList: guardedCalls.heardIn(voicemail.callSessionId), purpose: 'voicemail:' + voicemail.voicemailId,
         language: property('voicemail@transcribe-language', '') || null, maxSeconds: maxSeconds() + 1 }).requireNewTransaction(true).disableAuthz().call() || {}
       if (ec.message.hasError()) out = { reasonCode: 'failed', errorText: ec.message.errorsString }
     } catch (err) {
@@ -545,7 +560,7 @@ function notice(p) {
   const subject = ec.resource.expand('New voicemail from ${from}', '', { from })
   const seconds = Math.round(Number(voicemail.durationMs || 0) / 1000)
   const lines = [subject, L('Received') + ': ' + ec.l10n.format(new Date(ms(voicemail.receivedDate)), 'yyyy-MM-dd HH:mm'),
-    L('Length') + ': ' + seconds + ' s', L('Listen') + ': ' + siteUrl() + voicemailPath(voicemail.voicemailId)]
+    L('Length') + ': ' + seconds + ' s', L('Listen') + ': ' + siteUrl() + comms.appRoot(box.userId) + voicemailPath(voicemail.voicemailId)]
   if (yes(box.attachTranscript)) {
     const transcript = latestTranscript(voicemail.voicemailId)
     if (transcript && transcript.statusId === 'CtsDone') lines.push('', L('Transcript') + ':', transcript.text || '')
@@ -607,6 +622,12 @@ function countBoxFailure(box) {
   return count >= BOX_FAILURES
 }
 
+/** Whether a box's user still has their account: not disabled for good or past its end date; a password's short lock does not close it. */
+function accountOpen(userId) {
+  const account = one('moqui.security.UserAccount', { userId })
+  return !!account && !!ec.user.accountOpen(account.username)
+}
+
 /** The box a number entered on the access number names: the one user its PhoneNumber rings; null for any other. */
 function boxOfNumber(digits) {
   if (digits.length < 4) return null
@@ -630,8 +651,8 @@ function burnCheck(pin) {
  * Internal (the SIP engine): a PIN entered over the phone, for the box of the call (voicemailBoxId, after * in its
  * greeting) or the box a number names (boxNumber, on the access number). An answer, never an error, so the failure counts
  * commit: accepted with the box's new messages (oldest first), or not (blocked when the box or the source is now blocked).
- * A box that does not exist, has no PIN, or is blocked is refused the same way, after the same work, so a caller learns
- * nothing of which boxes exist. Failures are counted per box (VoicemailBox.pin*) and per source (the caller's number).
+ * A box that does not exist, has no PIN, is blocked, or is of a user whose account is closed is refused the same way, after
+ * the same work, so a caller learns nothing of which boxes exist; a ring group's box has no user. Failures are counted per box (VoicemailBox.pin*) and per source (the caller's number).
  */
 function checkPin(p) {
   // the edge node's engine (E8): only for a call whose media is on it, whose PIN then opens the box for that call
@@ -656,6 +677,7 @@ function checkPin(p) {
   let accepted = false
   if (!blocked && box && !blank(box.pinHash) && PIN_PATTERN.test(pin)) accepted = ec.user.passwordsMatch(pin, box.pinHash, 'argon2')
   else burnCheck(pin)
+  if (accepted && !blank(box.userId)) accepted = accountOpen(box.userId)
   if (!accepted) {
     let nowBlocked = blocked
     if (!blocked) {
@@ -874,6 +896,13 @@ function expireItem(p) {
   }
   purge(voicemail)
   return { deleted: true }
+}
+
+/** One message past the days voicemail is kept (admin/OldContent.js), whatever its folder. */
+function purgeItem(p) {
+  const voicemail = one(VOICEMAIL, { voicemailId: p.voicemailId })
+  if (voicemail) purge(voicemail)
+  return { deleted: !!voicemail }
 }
 
 // ---------- settings ----------
@@ -1113,7 +1142,7 @@ function greeting(p) {
 
 const operations = {
   routing, begin, store, receiveEdge, transcribe, notice, checkPin, phoneAct, findVoicemails, countUnheard, getVoicemail, audio, mark, remove,
-  restore, emptyTrash, retryTranscript, expireTrash, expireItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
+  restore, emptyTrash, retryTranscript, expireTrash, expireItem, purgeItem, expirePinFailures, settings, updateSettings, setPin, storeGreeting, deleteGreeting,
   greeting, audioUploads, conversionRefusal, convertUpload,
 }
 

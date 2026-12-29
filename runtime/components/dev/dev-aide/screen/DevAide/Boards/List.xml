@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Boards › Boards (plans/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
+<!-- Boards › Boards (plans/archive/Dev-HEMP.md 7.6, H23 to H25): the boards of a component's HEMP set, its board/ files and its
     outlines' layout sketches (outline/Screen.excalidraw), each with the preview of its last Save (the runtime's cache), the artifacts its
     elements link to, Open (the editor, Board.xml) and Text (the file in the Workspace); New board, Draw sketch from an
     outline and Open a story as a board, which open the editor on a board that its first Save makes. An upstream set is
@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="storyNameChoices" location="component://dev-aide/template/HempTransitions.xml"/>
 
     <!-- hemp: dev-aide:outline/BoardList#ehqw4 -->
-    <transition name="newBoard">
+    <transition name="newBoard" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').newBoardPath(boardName)
             if (made.error) ec.message.addError(made.error)
@@ -37,7 +37,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BoardList#e5xk1 -->
-    <transition name="drawSketch">
+    <transition name="drawSketch" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js')
             const name = String(outline || '')
@@ -48,7 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BoardList#e2bnv -->
-    <transition name="storyBoard">
+    <transition name="storyBoard" method="post">
         <actions><script><![CDATA[
             storyPath = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').storyBoardPath(story)
             if (!storyPath) ec.message.addError('Pick the story to open as a board')
@@ -82,7 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs q-gutter-sm">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Boards of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewBoardDialog" button-text="New board" type="primary" width="560"
@@ -103,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="DrawSketch" transition="drawSketch">
                     <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
-                    <field name="outline"><default-field title="Screen Outline"><drop-down allow-empty="false">
+                    <field name="outline"><default-field title="Screen Outline"><drop-down>
                         <list-options list="outlineOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Draw sketch"><submit/></default-field></field>
                 </form-single>
@@ -115,14 +115,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <form-single name="StoryBoard" transition="storyBoard">
                     <field name="component" from="hempHead.component"><default-field><hidden/></default-field></field>
                     <field name="rootId" from="hempHead.rootId"><default-field><hidden/></default-field></field>
-                    <field name="story"><default-field title="Process Story"><drop-down allow-empty="false">
+                    <field name="story"><default-field title="Process Story"><drop-down>
                         <dynamic-options transition="storyNameChoices" server-search="true" min-length="0"
                             parameter-map="{component: hempHead.component, rootId: hempHead.rootId}"/></drop-down></default-field></field>
                     <field name="submitButton"><default-field title="Open as board"><submit/></default-field></field>
                 </form-single>
             </container-dialog>
         </container>
-        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted q-mx-sm"
+        <label type="p" text="No boards yet: New board starts one, Draw sketch starts a layout sketch from a Screen Outline." style="m-muted"
                 condition="!hempHead.error &amp;&amp; !boardRows.length" id="BoardsEmpty"/>
         <!-- hemp: dev-aide:outline/BoardList#eq7lm -->
         <form-list name="BoardRows" list="boardRows" skip-form="true" paginate="false">

@@ -30,8 +30,8 @@ use crate::support::{
     add_caught, add_error, add_fault, current_user, has_permission, now_millis, out, stamp, text, Parameters,
 };
 use crate::{
-    command, cost_focus, effect, environment, landing, ops, pr, rollout, settings, shell, ADMIN_PERMISSION,
-    USE_PERMISSION,
+    command, cost_focus, effect, environment, landing, ops, pr, rollout, run_dataset, settings, shell,
+    ADMIN_PERMISSION, USE_PERMISSION,
 };
 
 type Out = Result<BTreeMap<String, Value>, LibError>;
@@ -56,7 +56,10 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, export_focus_cost)?;
     rust_service!(map, get_cluster_status)?;
     rust_service!(map, list_repo_forges)?;
-    rust_service!(map, migrate_repo_forge)
+    rust_service!(map, migrate_repo_forge)?;
+    rust_service!(map, record_agent_run)?;
+    rust_service!(map, list_agent_runs)?;
+    rust_service!(map, get_agent_run)
 }
 
 /// The current user when Agent Code is on and they hold `permission`; else an error on the context and `None`.
@@ -141,7 +144,7 @@ fn get_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
 }
 
 /// `SettingsServices.update#Settings`: a `patch` map of names to values; `Null` restores a default. Server settings
-/// and policies need `AgentCodeAdmin`.
+/// and policies need `AgentCodeAdmin` and a recent sign-in, as every setting of the instance does (the user's own do not).
 fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let kind = text(parameters, "kind").unwrap_or_else(|| "client".into());
     let permission = if kind == "client" {
@@ -157,6 +160,10 @@ fn update_settings(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("patch is a map of setting names to values");
         return Ok(BTreeMap::new());
     };
+    // here and not only by the entity's rule: a default is restored with authorization off
+    if matches!(kind.as_str(), "server" | "policy") && !moqui_core::service::require_recent_auth() {
+        return Ok(BTreeMap::new());
+    }
     let written = match kind.as_str() {
         "client" => settings::set_client(patch),
         "server" | "policy" => crate::support::in_tx(facade, settings::PREFERENCE, || {
@@ -420,7 +427,14 @@ fn set_kill_switch(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let id = text(parameters, "scopeId").unwrap_or_else(|| "*".into());
     let reason = text(parameters, "reason").unwrap_or_else(|| "operator-set".into());
-    match ops::set_switch(facade, &ops::Actor::Operator(user_id), scope, &id, &reason, now_millis())? {
+    match ops::set_switch(
+        facade,
+        &ops::Actor::Operator(user_id),
+        scope,
+        &id,
+        &reason,
+        now_millis(),
+    )? {
         Ok(gen) => Ok(out([("generation", Value::I64(gen))])),
         Err(refusal) => {
             add_error(format!("kill switch refused: {refusal:?}"));
@@ -540,7 +554,10 @@ fn list_repo_forges(_parameters: &Parameters, facade: &EntityFacade) -> Out {
         return Ok(BTreeMap::new());
     }
     let repos = crate::egress::forge::list_repo_forges(facade)?;
-    let items: Vec<serde_json::Value> = repos.iter().map(crate::egress::forge::RepoForgePolicy::to_json).collect();
+    let items: Vec<serde_json::Value> = repos
+        .iter()
+        .map(crate::egress::forge::RepoForgePolicy::to_json)
+        .collect();
     Ok(out([("repos", from_json(&serde_json::Value::Array(items)))]))
 }
 
@@ -593,6 +610,72 @@ fn migrate_repo_forge(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         Err(msg) => {
             add_error(msg);
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `RunDatasetServices.record#AgentRun`: persist one canonical run record and its direct outputs once.
+fn record_agent_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let payload = json_param(parameters, "run");
+    match run_dataset::record_run(facade, &user_id, &payload) {
+        Ok(recorded) => Ok(out([
+            ("runId", Value::string(recorded.run_id)),
+            ("storedOutputs", Value::I64(recorded.stored_outputs)),
+            ("skippedDuplicates", Value::I64(recorded.skipped_duplicates)),
+        ])),
+        Err(err) => {
+            add_error(err.to_string());
+            Ok(BTreeMap::new())
+        }
+    }
+}
+
+/// `RunDatasetServices.list#AgentRuns`: list recorded runs newest first.
+fn list_agent_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let owner = (!has_permission(ADMIN_PERMISSION)).then_some(user_id.as_str());
+    let limit = parameters
+        .get("limit")
+        .and_then(|value| match value {
+            Value::I64(n) => usize::try_from(*n).ok(),
+            Value::I32(n) => usize::try_from(*n).ok(),
+            _ => None,
+        })
+        .unwrap_or(50);
+    let runs = run_dataset::list_runs(
+        facade,
+        owner,
+        text(parameters, "projectId").as_deref(),
+        text(parameters, "conversationId").as_deref(),
+        text(parameters, "statusId").as_deref(),
+        limit,
+    )?;
+    Ok(out([("runs", from_json(&serde_json::Value::Array(runs)))]))
+}
+
+/// `RunDatasetServices.get#AgentRun`: fetch one run record with all of its direct outputs.
+fn get_agent_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    let Some(user_id) = user_with(USE_PERMISSION) else {
+        return Ok(BTreeMap::new());
+    };
+    let owner = (!has_permission(ADMIN_PERMISSION)).then_some(user_id.as_str());
+    let Some(run_id) = text(parameters, "runId") else {
+        add_error("runId is required");
+        return Ok(BTreeMap::new());
+    };
+    match run_dataset::get_run(facade, owner, &run_id)? {
+        Some((run, outputs)) => Ok(out([
+            ("run", from_json(&run)),
+            ("outputs", from_json(&serde_json::Value::Array(outputs))),
+        ])),
+        None => {
+            add_error(format!("run {run_id} not found"));
             Ok(BTreeMap::new())
         }
     }

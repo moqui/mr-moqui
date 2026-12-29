@@ -39,12 +39,28 @@ use super::{field, text_field};
 const LOCATE: &str = include_str!("locate.js");
 const ASSERT_JS: &str = include_str!("../../../moqui-devkit/src/testkit/assert.js");
 const PAGE_HARNESS: &str = include_str!("page_harness.js");
+const JOURNEY_PAGE: &str = include_str!("journey_page.js");
 
 /// The viewport of a page that names none.
 const VIEWPORT: (u32, u32) = (1440, 1000);
 
 /// The settle's quiet time: the page is idle this long.
 const IDLE: Duration = Duration::from_millis(100);
+
+/// The idle time, the time between two looks at an element that must not move, and the time after a feature, of a page
+/// that waits for the effect of its own input (`settleAfterAction: false`): a frame, and some.
+const EXPLICIT: Duration = Duration::from_millis(25);
+
+/// How long to wait before a condition of the page that was asked for `waited` so far is asked again. Most come true
+/// within a frame or two of the input before them, so the first questions follow one another closely; one that takes
+/// seconds is not asked hundreds of times.
+fn ask_again(waited: Duration) -> Duration {
+    Duration::from_millis(match waited.as_millis() {
+        0..=499 => 10,
+        500..=1999 => 25,
+        _ => 100,
+    })
+}
 
 /// The text after which a page is not settled.
 const RENDER_ERROR: &str = r"Error rendering[^\n]*|Exception in render[^\n]*";
@@ -66,6 +82,8 @@ struct Page {
     /// The feature it was opened in, closed after it; `None` for one of `setupSpec`, closed after the spec.
     feature: Option<String>,
     timeout: Duration,
+    /// Offline fixtures may wait for the effect of each input themselves.
+    settle_after_action: bool,
     warnings: bool,
     allow: Vec<regex::Regex>,
     /// The problems so far, as the report shows them.
@@ -124,6 +142,108 @@ impl Media {
     }
 }
 
+/// The device and throttle settings named in an emulation call.
+#[derive(Debug)]
+struct Emulation {
+    device: Option<Device>,
+    cpu_throttle: Option<f64>,
+    network: Option<Value>,
+}
+
+#[derive(Debug)]
+struct Device {
+    metrics: Value,
+    touch: bool,
+}
+
+impl Emulation {
+    fn parse(args: &Value, call: &str) -> Result<Self, String> {
+        let device = args.get("device").map(|value| Device::parse(value, call)).transpose()?;
+        let cpu_throttle = args
+            .get("cpuThrottle")
+            .map(|value| emulation_number(value, call, "cpuThrottle", "a number of at least 1", |n| n >= 1.0))
+            .transpose()?;
+        let network = args
+            .get("network")
+            .map(|value| Self::network(value, call))
+            .transpose()?;
+        Ok(Self {
+            device,
+            cpu_throttle,
+            network,
+        })
+    }
+
+    fn network(value: &Value, call: &str) -> Result<Value, String> {
+        if value.is_null() || value == false {
+            return Ok(json!({ "offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1 }));
+        }
+        if !value.is_object() {
+            return Err(format!("{call}: network needs an object, null or false, got {value}"));
+        }
+        let latency = emulation_number(
+            &value["latencyMs"],
+            call,
+            "network.latencyMs",
+            "a nonnegative number",
+            |n| n >= 0.0,
+        )?;
+        let throughput = |key, name| {
+            emulation_number(&value[key], call, name, "a nonnegative rate in Kbps", |n| {
+                n >= 0.0 && (n * 125.0).is_finite()
+            })
+            .map(|n| n * 125.0)
+        };
+        Ok(json!({
+            "offline": false,
+            "latency": latency,
+            "downloadThroughput": throughput("downloadKbps", "network.downloadKbps")?,
+            "uploadThroughput": throughput("uploadKbps", "network.uploadKbps")?,
+        }))
+    }
+}
+
+impl Device {
+    fn parse(value: &Value, call: &str) -> Result<Self, String> {
+        if !value.is_object() {
+            return Err(format!("{call}: device needs an object, got {value}"));
+        }
+        let size = |key, name| emulation_number(&value[key], call, name, "a number of at least 1", |n| n >= 1.0);
+        let width = size("width", "device.width")?;
+        let height = size("height", "device.height")?;
+        let scale = match value.get("deviceScaleFactor") {
+            Some(scale) => emulation_number(scale, call, "device.deviceScaleFactor", "a positive number", |n| {
+                n > 0.0
+            })?,
+            None => 1.0,
+        };
+        let flag = |key, name| match value.get(key) {
+            Some(flag) => flag
+                .as_bool()
+                .ok_or_else(|| format!("{call}: {name} needs a boolean, got {flag}")),
+            None => Ok(false),
+        };
+        let mobile = flag("mobile", "device.mobile")?;
+        let touch = flag("touch", "device.touch")?;
+        let metrics =
+            json!({ "width": width.round(), "height": height.round(), "deviceScaleFactor": scale, "mobile": mobile });
+        Ok(Self { metrics, touch })
+    }
+}
+
+fn emulation_number(
+    value: &Value,
+    call: &str,
+    name: &str,
+    expected: &str,
+    valid: impl FnOnce(f64) -> bool,
+) -> Result<f64, String> {
+    value
+        .as_f64()
+        .filter(|n| n.is_finite() && valid(*n))
+        .ok_or_else(|| format!("{call}: {name} needs {expected}, got {value}"))
+}
+
 /// The spec's browser and its pages.
 pub(crate) struct SpecBrowser {
     driver: cdp::Browser,
@@ -142,7 +262,7 @@ struct At<'a> {
 }
 
 /// A JavaScript regular expression `{ re, flags }` as a Rust one: the flags `i`, `m` and `s` carry over.
-fn regex_of(source: &str, flags: &str) -> Result<regex::Regex, String> {
+pub(super) fn regex_of(source: &str, flags: &str) -> Result<regex::Regex, String> {
     let mut prefix = String::new();
     for flag in flags.chars().filter(|flag| matches!(flag, 'i' | 'm' | 's')) {
         prefix.push(flag);
@@ -248,6 +368,11 @@ impl At<'_> {
     /// to `timeout`; then take the client's error notifications and any render-error text as problems. Whether it
     /// settled.
     fn settle(&mut self, timeout: Duration) -> Result<bool, String> {
+        self.settle_for(IDLE, timeout)
+    }
+
+    /// [`At::settle`] with the time the client is to be idle.
+    fn settle_for(&mut self, idle: Duration, timeout: Duration) -> Result<bool, String> {
         let deadline = Instant::now() + timeout;
         let mut idle_since: Option<Instant> = None;
         let mut injected = false;
@@ -258,7 +383,7 @@ impl At<'_> {
             let now = Instant::now();
             match state.as_ref().ok().and_then(Value::as_str) {
                 Some("") => {
-                    if now.duration_since(*idle_since.get_or_insert(now)) >= IDLE {
+                    if now.duration_since(*idle_since.get_or_insert(now)) >= idle {
                         break true;
                     }
                 }
@@ -343,7 +468,8 @@ impl At<'_> {
         let timeout = self.page.timeout.max(Duration::from_secs(30));
         let loader = self.driver.navigate_within(url, timeout)?;
         let status = self.driver.document_status(&loader);
-        self.settle(self.page.timeout)?;
+        let idle = if self.page.settle_after_action { IDLE } else { EXPLICIT };
+        self.settle_for(idle, self.page.timeout)?;
         let now = self.eval("location.href").unwrap_or(Value::Null);
         let (status, headers) = status.map_or((None, json!({})), |(status, _, headers)| (Some(status), headers));
         Ok(json!({ "status": status, "url": now, "headers": headers }))
@@ -482,13 +608,29 @@ impl At<'_> {
         Ok(())
     }
 
-    /// Wait for the first element of `chain` to be ready for `action`, then act and settle.
+    /// The usual grace period for work scheduled by an input, then the client's idle check.
+    /// Explicit waits in an offline fixture replace both delays, but still check for page errors.
+    fn after_action(&mut self) -> Result<(), String> {
+        if !self.page.settle_after_action {
+            return self.check_page();
+        }
+        self.driver.pump(Duration::from_millis(50))?;
+        self.settle(self.page.timeout)?;
+        Ok(())
+    }
+
+    /// Wait for the first element of `chain` to be ready for `action`, then act.
     fn act(&mut self, args: &Value) -> Result<Value, String> {
         let chain = js(field(args, "chain"));
         let what = text_field(args, "desc");
         let action = text_field(args, "action");
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
         let deadline = Instant::now() + timeout;
+        let between = if self.page.settle_after_action {
+            Duration::from_millis(50)
+        } else {
+            EXPLICIT
+        };
         let mut last_box: Option<Value> = None;
         let state = loop {
             let state = self.eval(&format!("window.__moquiTest.actionable({chain}, true)"));
@@ -525,7 +667,7 @@ impl At<'_> {
             if Instant::now() >= deadline {
                 return Err(self.timed_out(&format!("{action} {what}"), &why, timeout));
             }
-            self.driver.pump(Duration::from_millis(50))?;
+            self.driver.pump(between)?;
         };
         // the point locate.js chose (a client rectangle of a wrapped inline element), else the middle of the box
         let rect = &state["box"];
@@ -557,8 +699,7 @@ impl At<'_> {
             }
             other => return Err(format!("{other} is not a locator action")),
         }
-        self.driver.pump(Duration::from_millis(50))?;
-        self.settle(self.page.timeout)?;
+        self.after_action()?;
         Ok(Value::Null)
     }
 
@@ -567,7 +708,8 @@ impl At<'_> {
         let chain = js(field(args, "chain"));
         let state = field(args, "state").as_str().unwrap_or("visible").to_string();
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         let expression = match state.as_str() {
             "visible" => format!("window.__moquiTest.read({chain}, 'visible')"),
             "hidden" => format!("!window.__moquiTest.read({chain}, 'visible')"),
@@ -589,7 +731,7 @@ impl At<'_> {
                 let what = format!("waitFor {} {}", text_field(args, "desc"), state);
                 return Err(self.timed_out(&what, &format!("not {state}"), timeout));
             }
-            self.driver.pump(Duration::from_millis(50))?;
+            self.driver.pump(ask_again(started.elapsed()))?;
         }
     }
 
@@ -637,7 +779,8 @@ impl At<'_> {
             field(args, "arg"),
         );
         let timeout = seconds(args, "timeout").unwrap_or(self.page.timeout);
-        let deadline = Instant::now() + timeout;
+        let started = Instant::now();
+        let deadline = started + timeout;
         loop {
             let last = match self.eval(&expression) {
                 Ok(value) if truthy(&value) => return Ok(value),
@@ -648,7 +791,7 @@ impl At<'_> {
                 let why = format!("not true (the last value was {last})");
                 return Err(self.timed_out("waitFor", &why, timeout));
             }
-            self.driver.pump(Duration::from_millis(100))?;
+            self.driver.pump(ask_again(started.elapsed()))?;
         }
     }
 
@@ -726,6 +869,29 @@ impl At<'_> {
         Ok(())
     }
 
+    fn set_emulation(&mut self, emulation: Emulation) -> Result<(), String> {
+        self.driver.use_tab(&self.page.session);
+        if let Some(device) = emulation.device {
+            self.driver.call("Emulation.setDeviceMetricsOverride", device.metrics)?;
+            // Chromium rejects zero for maxTouchPoints even when touch is disabled.
+            let touch = if device.touch {
+                json!({ "enabled": true, "maxTouchPoints": 5 })
+            } else {
+                json!({ "enabled": false })
+            };
+            self.driver.call("Emulation.setTouchEmulationEnabled", touch)?;
+        }
+        if let Some(rate) = emulation.cpu_throttle {
+            self.driver
+                .call("Emulation.setCPUThrottlingRate", json!({ "rate": rate }))?;
+        }
+        if let Some(network) = emulation.network {
+            // new_page enables Network on every spec page to report failed requests.
+            self.driver.call("Network.emulateNetworkConditions", network)?;
+        }
+        Ok(())
+    }
+
     /// Turn the page's own scripts off or on. The harness still evaluates in the page (`evaluate`, the locators), and
     /// `locate.js` is put in each document by evaluation where the page's scripts no longer run it.
     fn set_scripts(&mut self, enabled: bool) -> Result<(), String> {
@@ -786,17 +952,25 @@ fn write_base64(path: &Path, data: &str) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|err| format!("{}: {err}", path.display()))
 }
 
-/// `name` as a file in `dir` with the extension `ext` unless it has one: a plain name, made safe.
-fn output_file(dir: &Path, name: &str, ext: &str) -> Result<PathBuf, String> {
+/// `name` as a plain file in `dir`. With `ext`, sanitize the name and add that extension if needed.
+pub(super) fn output_file(dir: &Path, name: &str, ext: Option<&str>) -> Result<PathBuf, String> {
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(format!("'{name}' is not a plain file name"));
     }
+    let file = if let Some(ext) = ext {
+        let mut file = file_part(name);
+        if !file.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
+            file.push('.');
+            file.push_str(ext);
+        }
+        file
+    } else {
+        if name.contains("..") || name.contains([':', '\0']) {
+            return Err(format!("'{name}' is not a plain file name"));
+        }
+        name.to_string()
+    };
     std::fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
-    let mut file = file_part(name);
-    if !file.to_ascii_lowercase().ends_with(&format!(".{ext}")) {
-        file.push('.');
-        file.push_str(ext);
-    }
     Ok(dir.join(file))
 }
 
@@ -812,12 +986,14 @@ fn fresh_file(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 }
 
 /// The spec browser's switches beyond the shared ones: Chromium's fake camera and microphone, granted without a prompt,
-/// and media that plays without a gesture, so a call spec has media (plans/archive/Comms-Framework.md §7.3); with `--insecure`,
-/// certificate errors ignored.
+/// and media that plays without a gesture, so a call spec has media (plans/archive/Comms-Framework.md §7.3); WebGL drawn in
+/// software, as the shared switches leave the graphics card out and a page that draws in 3D would have no context; with
+/// `--insecure`, certificate errors ignored. The PDF engine has none of these.
 fn browser_args(insecure: bool, capture_this_tab: bool) -> Vec<String> {
     let mut args = vec![
         "--use-fake-device-for-media-stream".to_string(),
         "--autoplay-policy=no-user-gesture-required".to_string(),
+        "--enable-unsafe-swiftshader".to_string(),
     ];
     if capture_this_tab {
         // The fake UI also fakes a monitor for getDisplayMedia. Grant this tab and the synthetic devices separately.
@@ -926,8 +1102,7 @@ impl SpecBrowser {
         })
     }
 
-    /// `browser.newPage(opts)`: a page in a context of its own, its viewport and color scheme set, signed in with
-    /// `user`.
+    /// `browser.newPage(opts)`: a page in a context of its own, with emulation applied before sign-in.
     pub(crate) fn new_page(
         &mut self,
         id: u64,
@@ -935,6 +1110,10 @@ impl SpecBrowser {
         args: &Value,
         default_timeout: Duration,
     ) -> Result<(), String> {
+        let settle_after_action = field(args, "settleAfterAction") != false;
+        if !settle_after_action && !self.driver.is_offline() {
+            return Err("settleAfterAction: false needs an offline spec".to_string());
+        }
         let context = self.driver.new_context()?;
         let session = match self.driver.new_page(Some(&context), true, &[LOCATE]) {
             Ok(session) => session,
@@ -959,6 +1138,7 @@ impl SpecBrowser {
             context: Some(context),
             feature: field(args, "feature").as_str().map(str::to_string),
             timeout: seconds(args, "timeout").unwrap_or(default_timeout),
+            settle_after_action,
             warnings: field(problems, "warnings") == true,
             allow: Vec::new(),
             problems: Vec::new(),
@@ -976,8 +1156,7 @@ impl SpecBrowser {
         opened
     }
 
-    /// The viewport, the media and the sign-in of a new page; then, with `javaScript: false`, its own scripts off, after
-    /// the sign-in so that the form at `/Login` works as it does for a user.
+    /// Set the viewport and emulation, then sign in. With `javaScript: false`, turn the page's scripts off after sign-in.
     fn set_up(&mut self, id: u64, server: &Server, args: &Value) -> Result<(), String> {
         self.set_up_signed_in(id, server, args)?;
         if field(args, "javaScript") == false {
@@ -993,11 +1172,15 @@ impl SpecBrowser {
         });
         let kept = sign_in.as_ref().and_then(|key| self.signed_in.get(key).cloned());
         let mut at = self.at(&json!({ "page": id }))?;
-        let viewport = field(args, "viewport");
-        let width = viewport["width"].as_f64().unwrap_or(f64::from(VIEWPORT.0));
-        let height = viewport["height"].as_f64().unwrap_or(f64::from(VIEWPORT.1));
-        at.set_viewport(width, height)?;
+        let emulation = Emulation::parse(args, "newPage")?;
+        if emulation.device.is_none() {
+            let viewport = field(args, "viewport");
+            let width = viewport["width"].as_f64().unwrap_or(f64::from(VIEWPORT.0));
+            let height = viewport["height"].as_f64().unwrap_or(f64::from(VIEWPORT.1));
+            at.set_viewport(width, height)?;
+        }
         at.set_media(args, "newPage")?;
+        at.set_emulation(emulation).map_err(|err| format!("newPage: {err}"))?;
         let Some((user, password)) = sign_in else {
             return Ok(());
         };
@@ -1189,8 +1372,7 @@ impl SpecBrowser {
             "page.press" => {
                 at.driver.use_tab(&at.page.session);
                 at.driver.press_chord(&text_field(args, "key"))?;
-                at.driver.pump(Duration::from_millis(50))?;
-                at.settle(at.page.timeout)?;
+                at.after_action()?;
                 Ok(Value::Null)
             }
             "page.type" => {
@@ -1199,17 +1381,25 @@ impl SpecBrowser {
                 Ok(Value::Bool(true))
             }
             "page.setContent" => at.set_content(&text_field(args, "html")),
+            "page.addInitScript" => {
+                at.driver.use_tab(&at.page.session);
+                at.driver.call(
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    json!({ "source": text_field(args, "source") }),
+                )?;
+                Ok(Value::Null)
+            }
             "page.addScript" => at.add_script(args),
             "page.addStyle" => at.add_style(args),
             "page.screenshot" => {
-                let path = output_file(out_dir, &text_field(args, "name"), "png")
+                let path = output_file(out_dir, &text_field(args, "name"), Some("png"))
                     .map_err(|err| format!("screenshot: {err}"))?;
                 at.screenshot(&path, field(args, "fullPage") == true)?;
                 Ok(Value::String(path.display().to_string()))
             }
             "page.pdf" => {
-                let path =
-                    output_file(out_dir, &text_field(args, "name"), "pdf").map_err(|err| format!("pdf: {err}"))?;
+                let path = output_file(out_dir, &text_field(args, "name"), Some("pdf"))
+                    .map_err(|err| format!("pdf: {err}"))?;
                 at.pdf(&path, field(args, "landscape") == true)
             }
             "page.problems" => {
@@ -1234,11 +1424,19 @@ impl SpecBrowser {
                 Ok(Value::Null)
             }
             "page.setEmulation" => {
+                let emulation = Emulation::parse(args, "setEmulation")?;
                 at.set_media(args, "setEmulation")?;
+                at.set_emulation(emulation)
+                    .map_err(|err| format!("setEmulation: {err}"))?;
                 if let Some(enabled) = field(args, "javaScript").as_bool() {
                     at.set_scripts(enabled)?;
                 }
                 Ok(Value::Null)
+            }
+            "page.outline" => {
+                let tree = at.driver.full_ax_tree()?;
+                let out = super::outline::outline(&super::outline::parse_ax_tree(&tree));
+                Ok(Value::String(super::outline::transcript_lines(&out).join("\n")))
             }
             "locator.act" => at.act(args),
             "locator.read" => at.read_locator(args),
@@ -1246,6 +1444,174 @@ impl SpecBrowser {
             "locator.evaluate" => at.evaluate_locator(args),
             other => Err(format!("{other} is not a call of the browser")),
         }
+    }
+
+    /// A journey's page (journey.rs): the cache off, so each step's requests are the same on each run, the page
+    /// side of the journey in each new document, and its traffic counted.
+    pub(crate) fn journey_begin(&mut self, args: &Value) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        at.driver
+            .call("Network.setCacheDisabled", json!({ "cacheDisabled": true }))?;
+        at.driver.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": JOURNEY_PAGE }),
+        )?;
+        at.eval(JOURNEY_PAGE)?;
+        at.driver.measure_traffic(&session);
+        Ok(())
+    }
+
+    /// A journey step begins: its traffic, layout shifts and long tasks are counted from 0.
+    pub(crate) fn journey_step_begin(&mut self, args: &Value) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.reset_traffic(&session);
+        at.eval("window.__moquiJourney && window.__moquiJourney.reset()")?;
+        Ok(())
+    }
+
+    /// Wait until the step's page is settled: the Moqui client idle, no request in flight, no finite animation
+    /// running, no spinner shown, and no layout shift for 2 frames. The error names what kept it from settling.
+    pub(crate) fn journey_settle(&mut self, args: &Value, timeout: Duration) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let idle = at.settle(left.max(Duration::from_millis(1)))?;
+            let open = at.driver.traffic_of(&session).open;
+            let quiet = at
+                .eval("window.__moquiJourney ? window.__moquiJourney.quiet() : { animations: 0, spinners: 0, shifted: false }")
+                .unwrap_or(Value::Null);
+            let animations = quiet["animations"].as_u64().unwrap_or(0);
+            let spinners = quiet["spinners"].as_u64().unwrap_or(0);
+            if idle && open.is_empty() && animations == 0 && spinners == 0 && quiet["shifted"] != true {
+                return Ok(());
+            }
+            if Instant::now() >= deadline {
+                let mut why = Vec::new();
+                if !idle {
+                    why.push("the Moqui client is busy".to_string());
+                }
+                if !open.is_empty() {
+                    let urls: Vec<&str> = open.values().map(String::as_str).collect();
+                    why.push(format!("{} requests open: {}", urls.len(), urls.join(", ")));
+                }
+                if animations > 0 {
+                    why.push(format!("{animations} animations running"));
+                }
+                if spinners > 0 {
+                    why.push(format!("stuck loading: {spinners} spinners shown"));
+                }
+                if quiet["shifted"] == true {
+                    why.push("the layout still shifts".to_string());
+                }
+                return Err(format!(
+                    "the step did not settle within {}s: {}",
+                    timeout.as_secs_f64(),
+                    why.join("; ")
+                ));
+            }
+            at.driver.pump(Duration::from_millis(25))?;
+        }
+    }
+
+    /// What a settled journey step shows: the path, the title, the accessibility outline, the boxes of its regions
+    /// and controls, the step's traffic and the page's problems so far; with `shot`, a screenshot there.
+    pub(crate) fn journey_capture(
+        &mut self,
+        args: &Value,
+        shot: Option<&Path>,
+    ) -> Result<super::journey::PageCapture, String> {
+        use super::outline;
+        let mut at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        let place = at.eval("({ path: location.pathname + location.search, title: document.title })")?;
+        let tree = at.driver.full_ax_tree()?;
+        let outline = outline::outline(&outline::parse_ax_tree(&tree));
+        let targets = super::journey::layout_targets(&outline);
+        at.eval("window.__moquiJourneyEls = []")?;
+        for (index, backend) in targets.iter().enumerate() {
+            let Some(backend) = backend else { continue };
+            let Ok(resolved) = at.driver.call("DOM.resolveNode", json!({ "backendNodeId": backend })) else {
+                continue;
+            };
+            let Some(object) = resolved["object"]["objectId"].as_str() else {
+                continue;
+            };
+            at.driver.call(
+                "Runtime.callFunctionOn",
+                json!({ "objectId": object,
+                    "functionDeclaration": "function (i) { (window.__moquiJourneyEls = window.__moquiJourneyEls || [])[i] = this; }",
+                    "arguments": [{ "value": index }] }),
+            )?;
+        }
+        let measured = at.eval(&format!("window.__moquiJourney.measure({})", targets.len()))?;
+        at.gather();
+        let problems = at.page.problems.clone();
+        if let Some(path) = shot {
+            at.screenshot(path, false)?;
+        }
+        Ok(super::journey::PageCapture {
+            path: text_field(&place, "path"),
+            title: text_field(&place, "title"),
+            outline,
+            measured,
+            traffic: at.driver.traffic_of(&session),
+            problems,
+        })
+    }
+
+    /// Ignore the page problems that match `allow` on the page of `args`, from now on: a journey's expected errors.
+    pub(crate) fn allow_problem(&mut self, args: &Value, allow: regex::Regex) -> Result<(), String> {
+        let mut at = self.at(args)?;
+        at.gather();
+        at.page.problems.retain(|problem| !allow.is_match(problem));
+        at.page.allow.push(allow);
+        Ok(())
+    }
+
+    /// Plant a temporary break on the page of `args` (hide `backend_node_id`), capture the resulting accessibility
+    /// outline, and restore the node's display immediately so later steps see the unchanged page.
+    pub(crate) fn journey_prove_break(
+        &mut self,
+        args: &Value,
+        backend_node_id: i64,
+    ) -> Result<super::outline::Outline, String> {
+        use super::outline;
+        let at = self.at(args)?;
+        let session = at.page.session.clone();
+        at.driver.use_tab(&session);
+        let resolved = at
+            .driver
+            .call("DOM.resolveNode", json!({ "backendNodeId": backend_node_id }))?;
+        let object = resolved["object"]["objectId"]
+            .as_str()
+            .ok_or_else(|| "could not resolve target node to prove journey break".to_string())?
+            .to_string();
+        let saved = at.driver.call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object,
+                "functionDeclaration": "function () { const prev = this.style.display; this.style.display = 'none'; return prev; }",
+                "returnByValue": true
+            }),
+        )?;
+        let prev = saved["result"]["value"].as_str().unwrap_or("").to_string();
+        let tree = at.driver.full_ax_tree();
+        let _ = at.driver.call(
+            "Runtime.callFunctionOn",
+            json!({
+                "objectId": object,
+                "functionDeclaration": "function (prev) { this.style.display = prev; }",
+                "arguments": [{ "value": prev }]
+            }),
+        );
+        let tree = tree?;
+        Ok(outline::outline(&outline::parse_ax_tree(&tree)))
     }
 
     /// After a case: each page's problems, prefixed with the page when there are several; on a failure (a block that
@@ -1258,12 +1624,18 @@ impl SpecBrowser {
         feature: &str,
         out_dir: &Path,
     ) -> (Vec<String>, Vec<String>) {
-        let _ = self.driver.pump(Duration::from_millis(100));
+        let explicit = self.pages.values().all(|page| !page.settle_after_action);
+        let _ = self.driver.pump(if explicit { EXPLICIT } else { IDLE });
         let ids: Vec<u64> = self.pages.keys().copied().collect();
         let several = ids.len() > 1;
         let mut taken: Vec<(u64, Vec<String>)> = Vec::new();
         for id in &ids {
             if let Ok(mut at) = self.at(&json!({ "page": id })) {
+                // A notification or render error can arrive after the last input's own check: a frame later, or one that
+                // the feature waited for.
+                if !at.page.settle_after_action {
+                    let _ = at.check_page();
+                }
                 at.gather();
                 taken.push((*id, std::mem::take(&mut at.page.problems)));
             }
@@ -1411,6 +1783,73 @@ mod tests {
     }
 
     #[test]
+    fn emulated_device_checks_size_scale_and_flags() {
+        let valid = json!({ "width": 412, "height": 915 });
+        let device = Device::parse(&valid, "newPage").unwrap();
+        assert_eq!(device.metrics["deviceScaleFactor"], 1.0);
+        assert_eq!(device.metrics["mobile"], false);
+        assert!(!device.touch);
+
+        for (key, value) in [
+            ("width", json!(0)),
+            ("height", json!(-1)),
+            ("deviceScaleFactor", json!(0)),
+            ("mobile", json!("yes")),
+            ("touch", json!(5)),
+        ] {
+            let mut invalid = valid.clone();
+            invalid[key] = value.clone();
+            let err = Device::parse(&invalid, "newPage").unwrap_err();
+            assert!(err.starts_with(&format!("newPage: device.{key}")), "{err}");
+            assert!(err.ends_with(&format!("got {value}")), "{err}");
+        }
+        assert!(Device::parse(&Value::Null, "newPage").is_err());
+    }
+
+    #[test]
+    fn emulated_throttles_check_values_and_distinguish_omitted_from_off() {
+        let omitted = Emulation::parse(&json!({}), "setEmulation").unwrap();
+        assert!(omitted.device.is_none() && omitted.cpu_throttle.is_none() && omitted.network.is_none());
+        let profile = json!({ "latencyMs": 400, "downloadKbps": 1600, "uploadKbps": 400 });
+        let set = Emulation::parse(&json!({ "cpuThrottle": 4, "network": profile }), "newPage").unwrap();
+        assert_eq!(set.cpu_throttle, Some(4.0));
+        assert_eq!(
+            set.network.unwrap(),
+            json!({
+                "offline": false, "latency": 400.0, "downloadThroughput": 200_000.0, "uploadThroughput": 50_000.0,
+            })
+        );
+        for off in [json!(false), Value::Null] {
+            let set = Emulation::parse(&json!({ "cpuThrottle": 1, "network": off }), "setEmulation").unwrap();
+            assert_eq!(set.cpu_throttle, Some(1.0));
+            assert_eq!(
+                set.network.unwrap(),
+                json!({
+                    "offline": false, "latency": 0, "downloadThroughput": -1, "uploadThroughput": -1,
+                })
+            );
+        }
+        for value in [json!(0.5), json!("fast"), Value::Null] {
+            let err = Emulation::parse(&json!({ "cpuThrottle": value }), "setEmulation").unwrap_err();
+            assert!(
+                err.starts_with("setEmulation: cpuThrottle") && err.ends_with(&format!("got {value}")),
+                "{err}"
+            );
+        }
+        for key in ["latencyMs", "downloadKbps", "uploadKbps"] {
+            let mut invalid = profile.clone();
+            invalid[key] = json!(-2);
+            let err = Emulation::parse(&json!({ "network": invalid }), "setEmulation").unwrap_err();
+            assert!(
+                err.starts_with(&format!("setEmulation: network.{key}")) && err.ends_with("got -2"),
+                "{err}"
+            );
+        }
+        assert!(Emulation::parse(&json!({ "network": true }), "setEmulation").is_err());
+        assert!(Emulation::parse(&json!({ "network": {} }), "setEmulation").is_err());
+    }
+
+    #[test]
     fn a_js_pattern_carries_its_flags() {
         let re = regex_of("favicon\\.ico", "i").unwrap();
         assert!(re.is_match("response: 404 Not Found http://x/FAVICON.ico"));
@@ -1421,12 +1860,15 @@ mod tests {
     fn output_names_are_plain_and_get_their_extension() {
         let dir = std::env::temp_dir().join(format!("moqui-browser-names-{}", std::process::id()));
         assert_eq!(
-            output_file(&dir, "Find Order", "png").unwrap(),
+            output_file(&dir, "Find Order", Some("png")).unwrap(),
             dir.join("Find-Order.png")
         );
-        assert_eq!(output_file(&dir, "order.PDF", "pdf").unwrap(), dir.join("order.PDF"));
-        assert!(output_file(&dir, "../x", "png").is_err());
-        assert!(output_file(&dir, ".hidden", "png").is_err());
+        assert_eq!(
+            output_file(&dir, "order.PDF", Some("pdf")).unwrap(),
+            dir.join("order.PDF")
+        );
+        assert!(output_file(&dir, "../x", Some("png")).is_err());
+        assert!(output_file(&dir, ".hidden", Some("png")).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

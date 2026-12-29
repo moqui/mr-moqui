@@ -73,11 +73,11 @@ feature("the System Components screen renders in qvt and tui, with the loaded co
 feature("a staged and a deployed component show with their actions", {
     when() {
         const rows = [
-            {componentName: "spec-staged", source: "git", storage: "database", status: "staged", commitId: "0123456789abcdef",
+            {componentName: "spec-staged", source: "git", storage: "database", statusId: "DcpStaged", commitId: "0123456789abcdef",
                 location: "/tmp/spec/components/addon/spec-staged",
                 lastReport: JSON.stringify({location: "/tmp/spec/components/addon/spec-staged",
                     load: {refusals: [], restartNeeded: false, conf: {changes: []}, dataTypes: {seed: 2, demo: 1}}})},
-            {componentName: "spec-deployed", source: "git", storage: "clone", status: "deployed", branch: "main",
+            {componentName: "spec-deployed", source: "git", storage: "clone", statusId: "DcpDeployed", branch: "main",
                 location: "/tmp/spec/component/spec-deployed"}
         ]
         const sys = (run) => {

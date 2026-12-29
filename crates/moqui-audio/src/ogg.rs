@@ -18,12 +18,13 @@
 //!   holds `OpusHead`, the second `OpusTags`, then the packets as they came, never re-encoded. Each page's granule
 //!   position is the 48 kHz sample count at the end of its last packet. A gap (packets that never came) is a jump in
 //!   the granule positions at a page boundary, so a player keeps the timing and no audio is made up.
-//! - [`packets`]: the packets of an Ogg file's first logical stream, whole across pages.
+//! - [`packets`]: the packets of an Ogg file's first logical stream, whole across pages, read a page at a time.
 //! - [`OpusFile`] and [`encode_opus`]: 48 kHz PCM encoded to an Ogg Opus file, a frame at a time (voicemail's messages
 //!   and greetings, plans/archive/Comms-Framework.md §5.3); [`decode_opus`]: an Ogg Opus file back to 48 kHz PCM;
 //!   [`decode_opus_timed`]: one back on its own timeline, a recorder's gaps as silence (a recording's transcript,
 //!   plans/archive/Machine-Learning.md §2.9).
 
+use std::borrow::Cow;
 use std::io::{self, Write};
 
 use crate::opus::{OpusDecoder, OpusEncoder, VOICE_BITRATE};
@@ -258,58 +259,128 @@ impl<W: Write> OggOpusWriter<W> {
     }
 }
 
-/// The packets of an Ogg file's first logical stream, its headers included, whole across pages (RFC 3533). Pages of
-/// other streams are skipped.
-pub fn packets(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
-    let mut packets = Vec::new();
-    let mut partial: Vec<u8> = Vec::new();
-    let mut serial = None;
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let header = rest.get(..27).ok_or("a short Ogg page")?;
-        if &header[..4] != b"OggS" {
-            return Err("not an Ogg page".to_string());
-        }
-        let segments = usize::from(header[26]);
-        let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
-        let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
-        let body = rest
-            .get(27 + segments..27 + segments + body_len)
-            .ok_or("a short Ogg page")?;
-        let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
-        rest = &rest[27 + segments + body_len..];
-        if *serial.get_or_insert(page_serial) != page_serial {
-            continue;
-        }
-        let mut at = 0;
-        for size in lacing {
-            let size = usize::from(*size);
-            partial.extend_from_slice(&body[at..at + size]);
-            at += size;
-            if size < 255 {
-                packets.push(std::mem::take(&mut partial));
-            }
+/// A page's granule position and the packets that end on it, less those of no bytes. A packet within a page is a slice of
+/// the file.
+type Page<'a> = (u64, Vec<Cow<'a, [u8]>>);
+
+/// The pages of an Ogg file's first logical stream (RFC 3533), read one at a time, so what is held at once does not go by
+/// what the file declares: a packet continued onto the next page belongs to the page it ends on, and pages of other
+/// streams are skipped. Ends after the first error.
+struct Pages<'a> {
+    rest: &'a [u8],
+    serial: Option<u32>,
+    /// What came so far of a packet that goes on on the next page.
+    partial: Vec<u8>,
+}
+
+impl<'a> Pages<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Pages {
+            rest: bytes,
+            serial: None,
+            partial: Vec::new(),
         }
     }
-    Ok(packets)
+
+    /// The next page of the stream, `None` at the file's end.
+    fn read(&mut self) -> Result<Option<Page<'a>>, String> {
+        while !self.rest.is_empty() {
+            let rest = self.rest;
+            let header = rest.get(..27).ok_or("a short Ogg page")?;
+            if &header[..4] != b"OggS" {
+                return Err("not an Ogg page".to_string());
+            }
+            let granule = u64::from_le_bytes(header[6..14].try_into().map_err(|_| "a short Ogg page")?);
+            let segments = usize::from(header[26]);
+            let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
+            let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
+            let body = rest
+                .get(27 + segments..27 + segments + body_len)
+                .ok_or("a short Ogg page")?;
+            let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
+            self.rest = &rest[27 + segments + body_len..];
+            if *self.serial.get_or_insert(page_serial) != page_serial {
+                continue;
+            }
+            let mut ended = Vec::new();
+            let (mut start, mut at) = (0, 0);
+            for size in lacing {
+                at += usize::from(*size);
+                if *size == 255 {
+                    continue;
+                }
+                let last = &body[start..at];
+                start = at;
+                if self.partial.is_empty() {
+                    if !last.is_empty() {
+                        ended.push(Cow::Borrowed(last));
+                    }
+                } else {
+                    let mut packet = std::mem::take(&mut self.partial);
+                    packet.extend_from_slice(last);
+                    ended.push(Cow::Owned(packet));
+                }
+            }
+            self.partial.extend_from_slice(&body[start..]);
+            return Ok(Some((granule, ended)));
+        }
+        Ok(None)
+    }
+}
+
+impl<'a> Iterator for Pages<'a> {
+    type Item = Result<Page<'a>, String>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let page = self.read().transpose();
+        if matches!(page, Some(Err(_))) {
+            self.rest = &[];
+        }
+        page
+    }
+}
+
+/// A packet as it is read: a slice of the file where one page holds it whole.
+pub type Packet<'a> = Result<Cow<'a, [u8]>, String>;
+
+/// The packets of an Ogg file's first logical stream, its headers included, whole across pages (RFC 3533) and read a page
+/// at a time; one of no bytes is left out. Pages of other streams are skipped. Ends after the first error.
+pub fn packets(bytes: &[u8]) -> impl Iterator<Item = Packet<'_>> {
+    Pages::new(bytes).flat_map(|page| match page {
+        Ok((_, packets)) => packets.into_iter().map(Ok).collect(),
+        Err(error) => vec![Err(error)],
+    })
+}
+
+/// The pre-skip an `OpusHead` packet gives, counted at 48 kHz (RFC 7845 §4.2).
+fn pre_skip_of(head: &[u8]) -> Result<u16, String> {
+    if head.len() < 19 || !head.starts_with(b"OpusHead") {
+        return Err("not Ogg Opus".to_string());
+    }
+    Ok(u16::from_le_bytes([head[10], head[11]]))
+}
+
+/// An Ogg Opus file's pre-skip at 48 kHz, and its audio packets: those after its `OpusHead` and its `OpusTags`.
+pub(crate) fn opus_packets(bytes: &[u8]) -> Result<(u16, impl Iterator<Item = Packet<'_>>), String> {
+    let mut packets = packets(bytes);
+    let pre_skip = pre_skip_of(&packets.next().ok_or("an empty Ogg file")??)?;
+    if let Some(tags) = packets.next() {
+        tags?;
+    }
+    Ok((pre_skip, packets))
 }
 
 /// An Ogg Opus file as mono floats at `rate` (8, 12, 16, 24 or 48 kHz, which Opus decodes to directly), at most
 /// `max_seconds`: [`decode_opus`]'s steps with no 48 kHz copy and no resampling, so a long recording made 16 kHz for a
 /// speech model holds a third of the samples, once.
 pub fn decode_opus_at(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<f32>, String> {
-    let packets = packets(bytes)?;
-    let head = packets.first().ok_or("an empty Ogg file")?;
-    if head.len() < 19 || &head[..8] != b"OpusHead" {
-        return Err("not Ogg Opus".to_string());
-    }
-    // the pre-skip is counted at 48 kHz (RFC 7845 §4.2)
-    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]])) * rate as usize / RATE as usize;
+    let (pre_skip, packets) = opus_packets(bytes)?;
+    let pre_skip = usize::from(pre_skip) * rate as usize / RATE as usize;
     let mut decoder = OpusDecoder::at_rate(rate).map_err(|e| e.to_string())?;
     let limit = max_seconds.saturating_mul(rate as usize).saturating_add(pre_skip);
     let mut out = Vec::new();
-    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
-        decoder.decode_f32(packet, &mut out).map_err(|e| e.to_string())?;
+    for packet in packets {
+        decoder.decode_f32(&packet?, &mut out).map_err(|e| e.to_string())?;
         if out.len() >= limit {
             break;
         }
@@ -322,67 +393,19 @@ pub fn decode_opus_at(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec
 /// An Ogg Opus file as 48 kHz mono, at most `max_seconds`: its `OpusHead`, its `OpusTags`, then its packets decoded,
 /// less the pre-skip.
 pub fn decode_opus(bytes: &[u8], max_seconds: usize) -> Result<Vec<i16>, String> {
-    let packets = packets(bytes)?;
-    let head = packets.first().ok_or("an empty Ogg file")?;
-    if head.len() < 19 || &head[..8] != b"OpusHead" {
-        return Err("not Ogg Opus".to_string());
-    }
-    let pre_skip = usize::from(u16::from_le_bytes([head[10], head[11]]));
+    let (pre_skip, packets) = opus_packets(bytes)?;
+    let pre_skip = usize::from(pre_skip);
     let mut decoder = OpusDecoder::new().map_err(|e| e.to_string())?;
     let limit = max_seconds.saturating_mul(RATE as usize).saturating_add(pre_skip);
     let mut out = Vec::new();
-    // the second packet is OpusTags
-    for packet in packets.iter().skip(2).filter(|p| !p.is_empty()) {
-        decoder.decode(packet, &mut out).map_err(|e| e.to_string())?;
+    for packet in packets {
+        decoder.decode(&packet?, &mut out).map_err(|e| e.to_string())?;
         if out.len() >= limit {
             break;
         }
     }
     out.truncate(limit);
     Ok(out.split_off(pre_skip.min(out.len())))
-}
-
-/// A page's granule position and the packets that end on it.
-type GranulePage = (u64, Vec<Vec<u8>>);
-
-/// The pages of an Ogg file's first logical stream: each page's granule position with the packets that end on it,
-/// whole across pages (a packet continued onto the next page belongs to the page it ends on). Pages of other streams
-/// are skipped.
-fn granule_pages(bytes: &[u8]) -> Result<Vec<GranulePage>, String> {
-    let mut pages = Vec::new();
-    let mut partial: Vec<u8> = Vec::new();
-    let mut serial = None;
-    let mut rest = bytes;
-    while !rest.is_empty() {
-        let header = rest.get(..27).ok_or("a short Ogg page")?;
-        if &header[..4] != b"OggS" {
-            return Err("not an Ogg page".to_string());
-        }
-        let granule = u64::from_le_bytes(header[6..14].try_into().map_err(|_| "a short Ogg page")?);
-        let segments = usize::from(header[26]);
-        let lacing = rest.get(27..27 + segments).ok_or("a short Ogg page")?;
-        let body_len: usize = lacing.iter().map(|l| usize::from(*l)).sum();
-        let body = rest
-            .get(27 + segments..27 + segments + body_len)
-            .ok_or("a short Ogg page")?;
-        let page_serial = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
-        rest = &rest[27 + segments + body_len..];
-        if *serial.get_or_insert(page_serial) != page_serial {
-            continue;
-        }
-        let mut ended = Vec::new();
-        let mut at = 0;
-        for size in lacing {
-            let size = usize::from(*size);
-            partial.extend_from_slice(&body[at..at + size]);
-            at += size;
-            if size < 255 {
-                ended.push(std::mem::take(&mut partial));
-            }
-        }
-        pages.push((granule, ended));
-    }
-    Ok(pages)
 }
 
 /// An Ogg Opus file as mono at `rate` (8, 12, 16, 24 or 48 kHz) on its own timeline, at most `max_seconds`: a gap the
@@ -395,15 +418,11 @@ fn granule_pages(bytes: &[u8]) -> Result<Vec<GranulePage>, String> {
 ///
 /// Not Ogg Opus, a rate Opus does not decode to, or a packet that does not decode.
 pub fn decode_opus_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<Vec<i16>, String> {
-    let pages = granule_pages(bytes)?;
-    let mut packets = pages.iter().flat_map(|(_, packets)| packets.iter());
-    let head = packets.next().ok_or("an empty Ogg file")?;
-    if head.len() < 19 || &head[..8] != b"OpusHead" {
-        return Err("not Ogg Opus".to_string());
-    }
     let to_rate = |samples48: u64| usize::try_from(samples48 * u64::from(rate) / u64::from(RATE)).unwrap_or(usize::MAX);
-    let pre_skip = u64::from(u16::from_le_bytes([head[10], head[11]]));
     let mut decoder = OpusDecoder::at_rate(rate).map_err(|e| e.to_string())?;
+    let mut pages = Pages::new(bytes);
+    let (_, first) = pages.next().ok_or("an empty Ogg file")??;
+    let pre_skip = u64::from(pre_skip_of(first.first().map_or(&[][..], |head| &head[..]))?);
     let limit = max_seconds
         .saturating_mul(rate as usize)
         .saturating_add(to_rate(pre_skip));
@@ -411,14 +430,21 @@ pub fn decode_opus_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<
     // the 48 kHz position of the end of what is out, the pre-skip counted as the granule positions count it
     let mut position: u64 = 0;
     // the headers' pages (OpusHead, OpusTags) carry granule 0 and no audio
-    'pages: for (granule, page_packets) in pages.iter().skip(2) {
-        let audio: Vec<&Vec<u8>> = page_packets.iter().filter(|p| !p.is_empty()).collect();
+    let mut tags = true;
+    'pages: for page in pages {
+        let (granule, audio) = page?;
+        if audio.is_empty() {
+            continue;
+        }
+        if std::mem::take(&mut tags) {
+            continue;
+        }
         let page_samples: u64 = audio
             .iter()
             .map(|p| u64::from(opus_packet_samples(p).unwrap_or(0)))
             .sum();
         // -1: no packet ends on the page; otherwise a start past what is out is a gap, filled with silence
-        if *granule != u64::MAX && !audio.is_empty() {
+        if granule != u64::MAX {
             let start = granule.saturating_sub(page_samples);
             if start > position {
                 let gap = to_rate(start - position).min(limit.saturating_sub(out.len()));
@@ -427,8 +453,8 @@ pub fn decode_opus_timed(bytes: &[u8], rate: u32, max_seconds: usize) -> Result<
             }
         }
         for packet in audio {
-            decoder.decode(packet, &mut out).map_err(|e| e.to_string())?;
-            position += u64::from(opus_packet_samples(packet).unwrap_or(0));
+            decoder.decode(&packet, &mut out).map_err(|e| e.to_string())?;
+            position += u64::from(opus_packet_samples(&packet).unwrap_or(0));
             if out.len() >= limit {
                 break 'pages;
             }

@@ -109,7 +109,7 @@ pub(crate) fn after_success(
         .find(APPROVAL)?
         .eq("agentRunId", Value::string(&done.run_id))
         .eq("statusId", Value::string(ApprovalStatus::Failed.status_id()))
-        .order_by("createdDate", true)
+        .order_by("requestedDate", true)
         .disable_authz()
         .list()?;
     let earlier = failed
@@ -198,7 +198,7 @@ mod tests {
             ] {
                 row.set(name, Value::string(value));
             }
-            row.set("createdDate", moqui_core::user::stamp_value(created));
+            row.set("requestedDate", moqui_core::user::stamp_value(created));
             row.create(&facade).unwrap();
             ApprovalView::of(&row)
         };

@@ -183,8 +183,8 @@ feature(
 )
 
 // check#File (the browser editor's check, the terminal's Check and its live check) finds what a save of the text finds in
-// a story of a HEMP set (plans/Dev-HEMP.md §8): a row with no actor and a system-specific verb, and a duplicate id. The
-// text is given, not written: a file of the loaded dev-aide component's set that is not there.
+// a story of a HEMP set (plans/archive/Dev-HEMP.md §8): a row with no actor and a system-specific verb, and a duplicate
+// id. The text is given, not written: a file of the loaded dev-aide component's set that is not there.
 feature("check#File finds a story's HEMP problems in the text, as its save would", {
     when() {
         const base = Array.from(ws("get#Roots").roots || []).find(one =>
@@ -229,7 +229,7 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
         return {rootId, page, out, link, label, owned, rows}
     },
     then({rootId, page, out, link, label, owned, rows}) {
-        label == "Workspace spec"
+        label == "Workspace spec (developed here)"
         rows.length > 0
         rows.every(row => typeof row.upstream == "boolean" && row.upstream === owned[row.rootId])
         !out.includes("→ true")
@@ -244,12 +244,12 @@ feature("Repositories' row of a root opens the Workspace at that root with no pa
     }
 })
 
-// The Overview (plans/Dev-HEMP.md 6): its one render in each mode, the map's page (Overview.qvue) in qvue and its
-// terminal form in tui, the list twin (OverviewList.xml) in its dynamic container; and the list's one render, for the
-// example component's HEMP set: a heading per group linking its page, a row per artifact type with its count and coverage
-// line, linking its screen where Dev AIDE has one and saying it has none yet, each with About; no Publish, since the
-// spec's root is no site's and has no git. The map's data, the overview transition, counts the same set. And one phase
-// page's render (template/HempParts.xml), Requirements': the activity quoted, who, its artifacts and About for its chapter.
+// The Overview (plans/archive/Dev-HEMP.md 6): its one render in each mode, the map's page (Overview.qvue) in qvue and
+// its terminal form in tui, the list twin (OverviewList.xml) in its dynamic container; and the list's one render, for
+// the example component's HEMP set: a heading per group linking its page, a row per artifact type with its count and
+// coverage line, linking its screen, each with About; no Publish, since the spec's root is no site's and has no git.
+// The map's data, the overview transition, counts the same set. And one phase page's render (template/HempParts.xml),
+// Requirements': the activity quoted, who, its artifacts and About for its chapter.
 feature("the Overview maps and lists the HEMP artifacts by group with their counts, and a phase's page quotes its activity", {
     when() {
         const qvue = devAide().renderMode("qvue").render("Overview", {}, null)
@@ -313,12 +313,13 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
         out.includes('href="/qapps/dev/TechnicalDesign/DataModel?component=example"')
         out.includes('href="/qapps/dev/Implementation/Services?component=example"')
         out.includes("Business Implementation")
-        // an artifact with a screen links it; one with no screen yet is named, not linked
+        // each artifact links its screen
         out.includes('href="/qapps/dev/Requirements/Stories?component=example"')
         out.includes('href="/qapps/dev/UiDesign/Outlines?component=example"')
-        !out.includes(">Graphic Design</a>")
+        out.includes('href="/qapps/dev/UiDesign/GraphicDesign?component=example"')
+        out.includes('href="/qapps/dev/Implementation/Documentation?component=example"')
+        out.includes('href="/qapps/dev/Implementation/Deployment?component=example"')
         out.includes('href="/qapps/dev/Book/The-Story-of-HEMP.md"')
-        out.includes("Graphic Design (no screen yet)")
         out.includes('href="/qapps/dev/Book/Gathering-Requirements.md#business-process-story"')
         // its counts and coverage, and the picker
         out.includes("2 stories, 11 activities")
@@ -342,9 +343,10 @@ feature("the Overview maps and lists the HEMP artifacts by group with their coun
     }
 })
 
-// The Overview list's Publish dialog (OverviewList/Publish.xml, plans/Dev-HEMP.md H21), its one render, in the terminal:
-// the spec's root holds no site component, so get#PublishActivities refuses it, and the dialog says the activities could
-// not be offered and still has its summary and Publish. The offer itself is the crate's (src/activity/offer_tests.rs).
+// The Overview list's Publish dialog (OverviewList/Publish.xml, plans/archive/Dev-HEMP.md H21), its one render, in the
+// terminal: the spec's root holds no site component, so get#PublishActivities refuses it, and the dialog says the
+// activities could not be offered and still has its summary and Publish. The offer itself is the crate's
+// (src/activity/offer_tests.rs).
 feature("Publish's dialog in the terminal goes on with no activity when they cannot be offered", {
     when() {
         const page = devAide().renderMode("tui").render("OverviewList/Publish", {rootId: rootOf().id}, null)
@@ -360,18 +362,18 @@ feature("Publish's dialog in the terminal goes on with no activity when they can
     }
 })
 
-// Existing System's Overlaps and Gaps (plans/Dev-HEMP.md 7.1), its one render: the example component's first story, which
-// has no analysis, its activities in order each a gap by the derived state, the file the first description makes, the
-// row selection's Describe the selected (upstream edits are on for the spec), and the help link to chapter 4. The
-// operations and the states over an analysis are HempOps' and the crate's.
+// Existing System's Overlaps and Gaps (plans/archive/Dev-HEMP.md 7.1), its one render: the example component's first
+// story, which has no analysis, its activities in order each a gap by the derived state, the file the first description
+// makes, the row selection's Describe the selected (upstream edits are on for the spec), and the help link to chapter
+// 4. The operations and the states over an analysis are HempOps' and the crate's.
 feature("Existing System lists a story's activities with their state and describes the selected", {
     when() {
         const page = devAide().render("ExistingSystem/Analysis", {component: "example"}, null)
         const out = String(page.output)
-        // the State column's cells: its render-mode text alone in a cell, between the template's comments
-        const stateCells = [...out.matchAll(/<td><div>(?:<!--[^>]*-->)?([a-z ,]+)(?:<!--[^>]*-->)?<\/div><\/td>/g)].map(
-            match => match[1]
-        )
+        // the State column's cells: its status-chip's span alone in a cell, between the template's comments
+        const stateCells = [
+            ...out.matchAll(/<td><div>(?:<!--[^>]*-->)?<span class="status-chip"[^>]*>([a-z ,]+)<\/span>\s*(?:<!--[^>]*-->)?<\/div><\/td>/g)
+        ].map(match => match[1])
         return {page, out, stateCells}
     },
     then({page, out, stateCells}) {
@@ -401,5 +403,59 @@ feature("Save mine over it writes the text the conflict kept over the disk's", {
         over.errorMessages.length == 0
         after == "mine\n"
         kept == null
+    }
+})
+
+feature("a person who writes conf signed in a moment ago, whatever writes it; the terminal takes the password with the save", {
+    when() {
+        const rootId = rootOf().id
+        const conf = "shop/MoquiConf.xml", SCREENS = "org.moqui.devaide.ScreenServices."
+        const tell = (name, params, services = WS) => {
+            const out = ec.service.sync().name(services + name).parameters({rootId, ...params}).call() || {}
+            const told = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            return {out, told}
+        }
+        const save = (text, path = conf) => {
+            const baseHash = ws("get#File", {rootId, path}).hash
+            return tell("save#File", {path, text, baseHash})
+        }
+        fileRef(conf).putText("<moqui-conf/>\n")
+        fileRef("shop/notes.txt").putText("one\n")
+        fileRef("shop/notes.xml").putText("<moqui-conf/>\n")
+        signedInAgo(60)
+        const old = {
+            save: save("<moqui-conf><!-- old --></moqui-conf>\n"),
+            create: tell("create#File", {path: "store/MoquiConf.xml", text: "<moqui-conf/>\n"}),
+            rename: tell("rename#Path", {path: conf, to: "shop/kept.xml"}),
+            remove: tell("delete#Path", {path: "shop"}),
+            // as a screen, which no rule says the file is
+            moveScreen: tell("move#Screen", {path: "shop/notes.xml", to: "store/MoquiConf.xml"}, SCREENS),
+            removeScreen: tell("remove#Screen", {path: conf, confirm: "true"}, SCREENS),
+            replace: tell("replace#Files", {query: "moqui-conf", replacement: "other",
+                files: JSON.stringify([{path: conf, hash: ws("get#File", {rootId, path: conf}).hash, matches: [0]}])})
+        }
+        const kept = diskText(conf)
+        const other = save("two\n", "shop/notes.txt")
+        const asks = [conf, "shop/notes.txt"].map(path => ws("get#File", {rootId, path}).asksRecentAuth)
+        const page = String(devAide().renderMode("tui").render("WorkspaceTui", {rootId, path: conf}, null).output)
+        const typed = devAide().render("WorkspaceTui/saveFile", {rootId, path: conf, baseHash: ws("get#File", {rootId, path: conf}).hash,
+            fileText: "<moqui-conf><!-- typed --></moqui-conf>\n", password: "moqui"}, "post")
+        const afterTyped = diskText(conf)
+        const recent = save("<moqui-conf><!-- recent --></moqui-conf>\n")
+        const afterRecent = diskText(conf)
+        ws("delete#Path", {rootId, path: "shop"})
+        return {old, kept, other, asks, page, typed, afterTyped, recent, afterRecent}
+    },
+    then({old, kept, other, asks, page, typed, afterTyped, recent, afterRecent}) {
+        const unasked = Object.keys(old).filter(name => !old[name].told.includes("sign in again")).join()
+        assert(unasked === "", unasked + " " + JSON.stringify(old))
+        kept == "<moqui-conf/>\n"
+        other.told == ""
+        asks[0] === true && asks[1] === false
+        page.includes("WorkspaceFile.password") && page.includes("ConfirmSignInDialog")
+        typed.errorMessages.length == 0
+        afterTyped.includes("typed")
+        recent.told == "" && afterRecent.includes("recent")
     }
 })

@@ -223,7 +223,7 @@ fn outbox_item(facade: &EntityFacade, item: &str, id: &str) {
             serde_json::json!({"emailMessageId": id, "messageId": format!("<{id}@example.com>")}).to_string(),
         ),
     );
-    row.set("statusEnumId", Value::string(queue::DELIVERED));
+    row.set("statusId", Value::string(queue::DELIVERED));
     row.create(facade).unwrap();
 }
 
@@ -516,7 +516,7 @@ fn a_later_report_counts_for_the_recorded_recipients_and_bounces_when_all_failed
         row.set("domain", Value::string(domain));
         row.set("recipientsJson", Value::string("[]"));
         row.set("envelopeJson", Value::string(serde_json::json!(recipients).to_string()));
-        row.set("statusEnumId", Value::string("EmdSent"));
+        row.set("statusId", Value::string("EmdSent"));
         row.create(&facade).unwrap();
         rows.push(row);
     }
@@ -547,7 +547,7 @@ fn a_later_report_counts_for_the_recorded_recipients_and_bounces_when_all_failed
     old.set("queueItemId", Value::string("item3"));
     old.set("domain", Value::string("example.net"));
     old.set("recipientsJson", Value::string(r#"["fy@example.net"]"#));
-    old.set("statusEnumId", Value::string("EmdSent"));
+    old.set("statusId", Value::string("EmdSent"));
     old.create(&facade).unwrap();
     let older = BounceScope {
         item: "item3".to_string(),

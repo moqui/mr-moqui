@@ -1,7 +1,7 @@
 // The batch part of org.moqui.admin.DataTransferServices (mr-boss plan/design-admin.md §11.1, DataImport and ImportDetail;
 // impl-admin P15): the import of a target that has no batch of its owner's (moqui.server.TransferTarget, targetMode rows),
 // kept in TransferBatch and TransferItem and answering the same contract an owner's five steps answer (operationKey,
-// mappingRevision, inputFingerprint (the batch's inputHash), importRows and the counts), so one wizard serves both.
+// mappingRevision, inputHash (the batch's inputHash), importRows and the counts), so one wizard serves both.
 //
 // What a file may hold. Delimited UTF-8 text within the target's bounds (bytes, rows; 50 columns, 2000 characters a cell),
 // or a workbook (xlsx, xlsm, xlsb, ods; an xls is refused) whose sheet is read as that text would be (each cell its saved
@@ -55,6 +55,17 @@ const boundsOf = target => ({
 const itemsOf = transferId => rows(ITEM, {transferBatchId: transferId}).sort((a, b) => Number(a.itemSeqId) - Number(b.itemSeqId))
 const ms = lib.ms
 
+// a batch's status as the word a transfer step answers (the contract every import target's services share)
+const stateWords = {
+    TbsStaged: "staged",
+    TbsMapped: "mapped",
+    TbsValidated: "validated",
+    TbsApplying: "applying",
+    TbsPartial: "partial",
+    TbsComplete: "complete",
+    TbsExported: "exported"
+}
+const stateOf = row => stateWords[row.statusId] || null
 // ===== scope and access =====
 // The scopes the target's scope service gives the caller: {scopeList} or {failure}; a target with no scope service has none.
 function scopesOf(target) {
@@ -224,28 +235,6 @@ function cleared(values, names) {
 }
 
 // ===== stage =====
-// A workbook's sheet (sheetName, else the first) as the CSV text a delimited file of it would be, so it is read, bounded
-// and hashed as one: {source, sheetName, sheetNames, rowNumbers}, or null when the bytes are not a spreadsheet. An xls
-// is refused with what to save it as. Each cell is its saved value as text (a formula is never calculated), a date ISO;
-// a sheet past the target's rows (with its header) or columns, or past its bytes as text, is refused with the limit
-// named. A long cell is left to the row's own check.
-function workbookSheet(bytes, p, bounds) {
-    const read = ec.resource.readSheet(bytes, {
-        sheetName: text(p.sheetName) || null,
-        maxBytes: bounds.maxBytes,
-        maxRows: bounds.maxRows + 1,
-        maxColumns: bounds.maxColumns,
-        maxChars: bounds.maxBytes
-    })
-    if (!read) return null
-    const quoted = cell => '"' + String(cell).replace(/"/g, '""') + '"'
-    return {
-        source: Array.from(read.rows, row => Array.from(row, quoted).join(",")).join("\n") + "\n",
-        sheetName: String(read.sheetName),
-        sheetNames: Array.from(read.sheetNames, String),
-        rowNumbers: Array.from(read.rowNumbers, Number)
-    }
-}
 function stage(target, p) {
     lib.signedIn()
     for (const permission of lib.names(target.importPermission))
@@ -268,7 +257,7 @@ function stage(target, p) {
         if (lib.validUtf8(bytes)) source = file.getString("UTF-8")
         else {
             try {
-                sheet = workbookSheet(bytes, p, bounds)
+                sheet = lib.workbookSheet(bytes, p.sheetName, bounds)
             } catch (error) {
                 return refusal("FILE_UNREADABLE", String(error?.message ?? error))
             }
@@ -355,7 +344,7 @@ function stage(target, p) {
             transferTargetId: target.targetId,
             scopeKey: scopeKey || null,
             userId: ec.user.userId,
-            state: "staged",
+            statusId: "TbsStaged",
             filename:
                 String(file && Number(file.size) > 0 ? file.getName() : p.filename || "import.csv")
                     .split(/[\\/]/)
@@ -433,7 +422,7 @@ function configure(target, p) {
         transferBatchId: batch.row.transferBatchId,
         requestJson: JSON.stringify(next),
         inputHash: null,
-        state: "mapped",
+        statusId: "TbsMapped",
         lastError: null
     })
     for (const item of itemsOf(batch.row.transferBatchId).filter(found => found.result !== "applied"))
@@ -558,7 +547,7 @@ function validate(target, p) {
         transferBatchId: batch.row.transferBatchId,
         requestJson: JSON.stringify(next),
         inputHash: fingerprintOf(revision, itemsOf(batch.row.transferBatchId)),
-        state: "validated",
+        statusId: "TbsValidated",
         lastError: null
     })
     return get(target, p)
@@ -577,7 +566,7 @@ function applyItem(p) {
         throw notAvailable()
     const batch = {row: map(row), request: lib.json(row.requestJson, {})}
     const retry = p.retry === true
-    if (!retry && (!text(p.inputFingerprint) || text(p.inputFingerprint) !== text(row.inputHash)))
+    if (!retry && (!text(p.inputHash) || text(p.inputHash) !== text(row.inputHash)))
         throw new Error("The validation changed; review the import again")
     const item = find(ITEM, {transferBatchId: row.transferBatchId, itemSeqId: Number(p.itemSeqId)})
         .forUpdate(true)
@@ -689,10 +678,13 @@ function failItem(p) {
 }
 // One row through apply#TransferItem, apart from the others; its result, never thrown.
 function runItem(target, transferId, itemSeqId, extra) {
-    const asked = lib.callRegistered(
-        S + "apply#TransferItem",
-        Object.assign({targetId: target.targetId, operationKey: transferId, itemSeqId}, extra)
-    )
+    const call = () =>
+        lib.callRegistered(
+            S + "apply#TransferItem",
+            Object.assign({targetId: target.targetId, operationKey: transferId, itemSeqId}, extra)
+        )
+    // askedOnce put the question for every row: the last of a long file is not refused for its first's answer being old
+    const asked = target.recentAuth === "Y" ? UserSecurityChecks.recentAuthAnswered(call) : call()
     if (!asked.failure) return Object.assign({itemSeqId}, asked.out)
     const reason = lineText(asked.failure, 250)
     ec.logger.error("Transfer " + transferId + " row " + itemSeqId + " was not applied: " + reason)
@@ -700,6 +692,11 @@ function runItem(target, transferId, itemSeqId, extra) {
     if (marked.failure)
         ec.logger.error("Transfer " + transferId + " row " + itemSeqId + " result was not kept: " + marked.failure)
     return {itemSeqId, applied: false, reasonCode: "FAILED", reason}
+}
+// The import of a target whose rows give access (its registration's recentAuth): the importer confirms who they are once, before
+// the first row (docs/security/Recent-Auth.md)
+function askedOnce(target) {
+    if (target.recentAuth === "Y") UserSecurityChecks.assertRecentAuth()
 }
 function selectedIds(value) {
     if (value == null || value === "") return null
@@ -718,7 +715,7 @@ function finish(target, batch) {
     const state = done === items.length ? "complete" : "partial"
     write(BATCH, {
         transferBatchId: batch.row.transferBatchId,
-        state,
+        statusId: state === "complete" ? "TbsComplete" : "TbsPartial",
         // the previews an apply or a retry rewrote are part of the fingerprint
         inputHash: fingerprintOf(batch.request.validatedRevision, items),
         lastError: failedCount ? failedCount + (Number(failedCount) === 1 ? " row needs attention" : " rows need attention") : null,
@@ -733,8 +730,8 @@ function apply(target, p) {
     const current = Object.assign(get(target, p), {changedRows: 0, attemptedCount: 0})
     // the preview its caller reviewed: the same validation, mapping, options and registration
     if (
-        !text(p.inputFingerprint) ||
-        text(p.inputFingerprint) !== text(batch.row.inputHash) ||
+        !text(p.inputHash) ||
+        text(p.inputHash) !== text(batch.row.inputHash) ||
         batch.request.validatedRevision !== mappingRevision(batch.row, batch.request, target)
     )
         return Object.assign(
@@ -746,17 +743,18 @@ function apply(target, p) {
         item => item.result === "valid" && (!selected || selected.has(Number(item.itemSeqId)))
     )
     if (work.length) {
-        const marked = lib.callRegistered("update#" + BATCH, {transferBatchId: batch.row.transferBatchId, state: "applying"})
-        if (marked.failure) ec.logger.error("Transfer " + batch.row.transferBatchId + " state was not kept: " + marked.failure)
+        askedOnce(target)
+        const marked = lib.callRegistered("update#" + BATCH, {transferBatchId: batch.row.transferBatchId, statusId: "TbsApplying"})
+        if (marked.failure) ec.logger.error("Transfer " + batch.row.transferBatchId + " status was not kept: " + marked.failure)
     }
     let changedRows = 0
     for (const item of work)
         if (
-            runItem(target, batch.row.transferBatchId, Number(item.itemSeqId), {inputFingerprint: p.inputFingerprint}).applied === true
+            runItem(target, batch.row.transferBatchId, Number(item.itemSeqId), {inputHash: p.inputHash}).applied === true
         )
             changedRows++
     // nothing to do: the answer of the first apply, as it stands
-    if (!work.length && ["complete", "partial"].includes(batch.row.state)) return Object.assign(current, {repeated: true})
+    if (!work.length && ["TbsComplete", "TbsPartial"].includes(batch.row.statusId)) return Object.assign(current, {repeated: true})
     if (!work.length) return current
     const state = finish(target, batch)
     // each apply that took rows is a row of the audit log beside the batch (impl-admin P17), as an export is: counts only
@@ -788,6 +786,7 @@ function retry(target, p) {
         : items.filter(item => item.result === "failed").map(item => Number(item.itemSeqId))
     if (!chosen.length) return refused("NONE_FAILED", ec.l10n.localize("No failed row to retry"))
     if (chosen.length > maxRetry) throw new Error("At most " + maxRetry + " rows at a time")
+    askedOnce(target)
     const key = lib.operationKey({operationKey: p.retryKey})
     const run = () => {
         const resultList = chosen.map(itemSeqId => {
@@ -848,16 +847,6 @@ const countsOf = items => ({
     failedCount: items.filter(item => item.result === "failed").length,
     skippedCount: items.filter(item => item.result === "skipped").length
 })
-// What a person checks in a file read from a workbook: which of its sheets was read, and the codes it kept as numbers.
-function sourceNote(request) {
-    if (!request.sheetName) return null
-    const names = request.sheetNames || []
-    const sheet = `${ec.l10n.localize("Read from the sheet")} "${lineText(request.sheetName, 100)}" (${names.length} sheets). `
-    const zeros = ec.l10n.localize(
-        "A code that was typed as a number in the workbook (an id, a postal code) has lost its leading zeros: check such columns."
-    )
-    return (names.length > 1 ? sheet : "") + zeros
-}
 function get(target, p) {
     const batch = batchOf(target, p.operationKey, "read")
     const hidden = hiddenFields(target)
@@ -873,13 +862,13 @@ function get(target, p) {
             kindId: target.targetId,
             kindDescription: lineText(target.title),
             organizationPartyId: text(batch.row.scopeKey) || null,
-            state: batch.row.state,
+            state: stateOf(batch.row),
             lastError: batch.row.lastError || null,
             filename: batch.row.filename,
             fileHash: batch.row.fileHash,
             sheetName: batch.request.sheetName || null,
             sheetNames: batch.request.sheetNames || null,
-            sourceNote: sourceNote(batch.request),
+            sourceNote: lib.sourceNote(batch.request),
             headers: batch.request.headers || [],
             mapping: plain(batch.request.mapping),
             defaults: masked(plain(batch.request.defaults), hidden),
@@ -897,7 +886,7 @@ function get(target, p) {
                 restricted: hidden.has(column.name)
             })),
             mappingRevision: mappingRevision(batch.row, batch.request, target),
-            inputFingerprint: batch.row.inputHash || null,
+            inputHash: batch.row.inputHash || null,
             pageIndex,
             pageSize,
             shownCount: shown.length,
@@ -996,7 +985,7 @@ function runsOf(target, filter) {
                 fileLabel: row.filename,
                 scopeKey: text(row.scopeKey) || null,
                 scopeTitle: titles.get(text(row.scopeKey)) || null,
-                state: row.state,
+                state: stateOf(row),
                 startedDate: ms(row.stagedDate),
                 userName: names.get(row.userId),
                 detail: true
@@ -1016,11 +1005,11 @@ function clean() {
     let removedCount = 0
     let purgedCount = 0
     for (const row of Array.from(find(BATCH).condition("purgedDate", "equals", null).list())) {
-        // the record of an export (state exported: who, what and how many, never the file) is kept longer by default
-        const days = Math.max(Number(targets.get(row.transferTargetId)?.retentionDays) || (row.state === "exported" ? 366 : 30), 1)
+        // the record of an export (status exported: who, what and how many, never the file) is kept longer by default
+        const days = Math.max(Number(targets.get(row.transferTargetId)?.retentionDays) || (row.statusId === "TbsExported" ? 366 : 30), 1)
         const last = ms(row.completedDate) ?? ms(row.appliedDate) ?? ms(row.stagedDate) ?? 0
         // an apply under way is left alone; one that stopped (nothing kept of it for a day) is cleaned as any other
-        if (now - last < days * 86400000 || (row.state === "applying" && now - (ms(row.lastUpdatedStamp) ?? 0) < 86400000))
+        if (now - last < days * 86400000 || (row.statusId === "TbsApplying" && now - (ms(row.lastUpdatedStamp) ?? 0) < 86400000))
             continue
         try {
             const items = itemsOf(row.transferBatchId)

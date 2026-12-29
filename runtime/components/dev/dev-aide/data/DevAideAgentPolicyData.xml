@@ -22,7 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_20" agentId="dev" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_30" agentId="dev" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_40" agentId="dev" sequenceNum="40" toolPattern="propose_edit" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
-    <!-- try_service is an add-on tool of the lazy catalog; the dev agent pins it, its recipes run it; vcs and hosting stay in the catalog -->
+    <!-- try_service is an add-on tool of the lazy catalog; the dev agent pins it, its recipes run it; hosting stays in the catalog -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_50" agentId="dev" sequenceNum="50" toolPattern="try_service" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
     <!-- run_specs: a component's regression specs in a container with a scratch database of their own (moqui test), on the
         session's files as saved; a lazy tool the dev agent pins, so what it wrote is tested without the user running ./moq
@@ -31,6 +31,10 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- container: a command line in a container, on a copy of the session's tree with no network; a lazy tool the dev agent
         pins. Only the changed files it brings back are a write, which asks as propose_edit does -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_57" agentId="dev" sequenceNum="57" toolPattern="container" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <!-- vcs: git in the roots, pinned so that a manager always has it to commit, take its workers' work and land. Each action
+        that writes asks by itself (a commit, a merge, a landing; a push, which is external), so the ceiling is external, which
+        is all that the catalog gave it: nothing destructive -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_58" agentId="dev" sequenceNum="58" toolPattern="vcs" classificationEnumId="AgclExternal" approvalModeEnumId="AgamAsk"/>
     <!-- terminal: the user's command lines and shells (plans/archive/Terminal-Fancy2.md §4.3, D4); a run's first read or keystroke in a
         session asks, and ending one is destructive and asks each time -->
     <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_AIDE_60" agentId="dev" sequenceNum="60" toolPattern="terminal" classificationEnumId="AgclDestructive" allowDestructive="Y" approvalModeEnumId="AgamAsk"/>

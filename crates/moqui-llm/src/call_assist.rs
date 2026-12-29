@@ -51,7 +51,7 @@
 //!   answer's sentences (the window opens all the same).
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
@@ -60,7 +60,7 @@ use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
 use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 use serde_json::{json, Value as Json};
 
 use crate::prompt::Surface;
@@ -597,7 +597,7 @@ pub(crate) fn start(
     }
     // the call hears the answer, whoever is in it (the module's notes, Audience); the room's chat does not when it has
     // members from outside, whom the post would reach on their network though they are not in the call
-    let posted = !quietly(|| chat::external_members(facade, &request.room))?;
+    let posted = quietly(|| chat::kept_from(facade, &request.room))?.is_none();
     let conversation_id = if posted {
         quietly(|| chat::conversation_of(facade, &request.room, None, &request.user, name::AGENT_ID))?
     } else {
@@ -922,10 +922,7 @@ fn say_floor(factory: &Arc<ExecutionContextFactory>, agent_leg: &str) {
                     guard.remove(agent_leg);
                     return;
                 }
-                guard = signal
-                    .wait_timeout(guard, Duration::from_secs(1))
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .0;
+                guard = wait_timeout(signal, guard, Duration::from_secs(1)).0;
             }
         };
         say(agent_leg, &id, &line);

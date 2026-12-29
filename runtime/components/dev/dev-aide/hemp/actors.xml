@@ -15,7 +15,8 @@ along with this software (see the LICENSE.md file). If not, see
 <actors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
     <description>The roles of HEMP, who act in the Story of HEMP (book/The-Story-of-HEMP.md) and its detailed stories, as
         the book's Preface and chapters 2 to 7 describe them, and the two other stakeholders chapters 3 and 5 name in the
-        work: the organization's executives and its prospective users. One person may play several roles.</description>
+        work: the organization's executives and its prospective users; then those who act in Dev AIDE's own story, Team
+        develops a site (story/DevelopSite.xml). One person may play several roles.</description>
     <actor name="Expert User" nature="person">
         <description>knows what the organization does to operate; describes its business activities, reviews the stories
             and the designs built on them, and reviews the implementation from a user perspective for acceptance</description>
@@ -49,5 +50,21 @@ along with this software (see the LICENSE.md file). If not, see
         <description>a person who will use the system, as one of the actors of the stories; helps write a user experience
             story, reviews the final draft of the stories, and plays their own role in design reviews after Expert
             User</description>
+    </actor>
+    <actor name="Site Extender" nature="person">
+        <description>adapts an application that others maintain: adds fields, screens and rules in the site component, never
+            in the application itself, and takes the application's updates as they come</description>
+    </actor>
+    <actor name="Reviewer" nature="person">
+        <description>a developer of the team who reads another's change before it is merged, tries it when reading is not
+            enough, and approves it or asks for changes</description>
+    </actor>
+    <actor name="Administrator" nature="person">
+        <description>decides who may view, extend or develop on the instance, which repositories are developed there, and what
+            a shared instance may reach</description>
+    </actor>
+    <actor name="Agent" nature="system">
+        <description>a language model that develops for one person, with no more rights than that person has: it finds,
+            proposes, tries and reviews; what it writes takes effect as the person decided</description>
     </actor>
 </actors>

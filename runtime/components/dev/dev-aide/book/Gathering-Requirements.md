@@ -49,7 +49,9 @@ drive design efforts: the business process story.
 the ideas to incorporate) and [Experience Story](/qapps/dev/Requirements/Experience). Each is a file of the component's
 `hemp/` directory, kept in git with the code it is for, so a change to a requirement is a commit with who made it and
 its difference, reviewed as code is. Each screen has the component picker at its top, the site component first, and
-shows the file it edits with **Text**, which opens it in the Workspace. A component the site builds on (an upstream
+shows the file it edits with **Text**, which opens it in the Workspace. The site component is the one of your own that
+the work goes into: [Repositories](/qapps/dev/Repositories) › **Create site component** makes it and names it in
+Settings, and a restart of the server loads it. A component the site builds on (an upstream
 one) is read only there unless the user may edit upstream components, and the screen says why. Every item a link can
 name has an id of its own, a letter for its kind and four random characters (`a7k2x` for an activity), so two people
 who add activities on two branches merge with no clash. A deleted item is kept, marked deleted, with its content: a
@@ -131,18 +133,23 @@ and tag that names the story, keeping the old name as an alias. Requirements ›
 - **Edit** is the story editor. Each sentence is a row: its actors, picked from the
   [actor definitions](#actor-definition-and-experience-story), an optional condition, the action and an optional phase
   (now, next, later, or a name of the team's) for trimming scope. A row is changed in place and saved with **Save**,
-  and a new activity is written in the last row. **Move up** and **Move down** move a row, its alternate flow with it;
+  and a new activity is written in the last row. **Move up** and **Move down** move a row, its alternate flow with it, and
+  in the tree view of the rows a row is dragged to its place, into a period or an alternate flow too;
   a row's **More** adds an activity below it, a paragraph break or the clipboard, an activity to the alternate flow
   after it, and its detailed story and objectives. Rows selected are cut or copied to the clipboard and pasted below a
   row of this or another story, copied or moved to another story of any component, made a detailed story, or
   deleted. A moved activity keeps its id, and every link and tag to it is rewritten; a copy has a new id and no links.
-  The filters show the activities of one actor or with a text. A time flow's rows are under their periods, daily,
+  The filters show the activities of one actor or with a text. The
+  lanes view shows the same rows as steps in a lane for each actor, with the arrows that follow from their order; a step
+  dragged to another lane is then done by that actor, which changes what the activity says, so what was made from it is
+  marked Changed since. A time flow's rows are under their periods, daily,
   weekly, monthly, quarterly and yearly in that order and any period of the team's own where it is put. Each write
-  is given the story as the editor read it: when someone saved a change to it first, the write is refused and the
-  story is shown again as it is now.
+  is given the story as the editor read it: when someone saved a change to it first, the write is refused, and
+  the change is made again on the story as it is now.
 - **View** reads the story as prose, the condition in italics, the actors in bold and each high-level activity in bold
   linking its detailed story, with the detailed stories below it; or as a numbered outline, a detailed story's
-  activities numbered under their high-level activity (2.1, 2.1.3). **Print** gives either as a page to print.
+  activities numbered under their high-level activity (2.1, 2.1.3); or as lanes, one for each actor. **Print** gives the
+  first two as a page to print.
 
 The file holds the links of this section: each activity names its actors (`actors="Packer"`, `other-component:Clerk`
 for another component's), a high-level activity its detailed story (`detail="story/PackShipment"`), and a story its
@@ -156,6 +163,17 @@ activities, and the activities without an actor definition; for the site compone
 into the other components and says how many are theirs. The state of each activity, whether it is analysed, designed
 and implemented (chapters 4 to 7), shows on its row and filters the rows; and the commits that deliver an activity,
 those whose message names it in an `Activity:` line, are listed on its row.
+
+Stories change after designs were made from them. Each link from a design, an analysis, a test, a review or a cut-over step
+to an activity remembers what the activity said (its `pin`), so when an activity is reworded its row says **Changed since** with how many
+links were made from the earlier words. The mark opens the sentence as it was with the sentence as it is, and the links.
+Read both. **Still fits** confirms a link as the activity reads now; where the design no longer fits, open it and change it
+first. The mark also shows on the design itself, on a test scenario's step, on a review's item and on the Overview's
+cards. It never changes an activity's state. An actor renamed or an activity moved in Dev AIDE marks nothing, since what
+the activity says is the same. An actor renamed in another repository or on another branch does mark the links to its
+activities once you pull or merge it, since the names in the sentences are not the ones the links remember. They are
+confirmed together with `moqui check --hemp --repin <component>:actors#<Actor>`, which leaves an activity that says
+something else too.
 
 ## Requirement statement and idea to incorporate
 
@@ -284,14 +302,16 @@ In HEMP the screen outline is similar in purpose to these user stories and use c
 outlines are designs based on requirements found in the business process story so descriptions of activities and context
 for them are separate.
 
-**In Dev AIDE.** The actor definitions are `hemp/actors.xml`, edited in Requirements ›
-[Actor Definition](/qapps/dev/Requirements/Actors): each actor's name, its nature (a person, an organization or another
-system, never the system being built) and its description, with the number of activities that name it. An actor's id
-is its name without spaces (`ShippingClerk`), which a story's `actors` attribute names. **Rename** changes the name
-everywhere: every activity, link and tag that names the actor, and its experience story's file, keeping the old id as
-an alias, which is how actors are merged and renamed as the stories settle. **Delete** is refused while an activity
-names the actor, with the stories named. **Read as a glossary** shows the actors, then each actor's activities in every
-story, each linking its story. The story editor adds an actor too (**New actor** in its More).
+**In Dev AIDE.** The actor definitions are `hemp/actors.xml`, edited in Requirements › [Actor
+Definition](/qapps/dev/Requirements/Actors): each actor's name, its nature (a person, an organization or another system,
+never the system being built) and its description, with the number of activities that name it. An actor's id is its name
+without spaces (`ShippingClerk`), which a story's `actors` attribute names. **Rename** changes the name everywhere:
+every activity, link and tag that names the actor, and its experience story's file, keeping the old id as an alias,
+which is how actors are renamed as the stories settle. A name that another actor has, also when only capitals and spaces
+differ, is refused, and so is "System": to merge two actors, choose the one that stays in each activity of the other
+(the story editor's Actor filter shows them), then delete the other. **Delete** is refused while an activity names the
+actor, with the stories named. **Read as a glossary** shows the actors, then each actor's activities in every story,
+each linking its story. The story editor adds an actor too (**New actor** in its More).
 
 An experience story is `hemp/experience/<Actor>.xml`, one for each actor that has one, named for the actor and renamed
 with it, and is written in Requirements › [Experience Story](/qapps/dev/Requirements/Experience): paragraphs of prose,
@@ -457,7 +477,8 @@ point by the person or people with this responsibility. Then it’s time for des
 them, and the screens of Requirements are designed from its activities. The order of the work is the screens': the
 [Business Case](/qapps/dev/Requirements/BusinessCase) first when there is one; the high-level story in the story
 editor, written as the expert users talk, with a part that grows split into a detailed story (select its activities,
-then **Make a detailed story**, which leaves the high-level activity in its place); ideas parked as they come up in
+then **Make a detailed story** in the row actions, the ⋮ at the head of the list, which leaves the high-level activity in its place); notes drawn on a board in the
+interview made activities with **Make activity** in [Boards](/qapps/dev/Boards/List), each linked to its activity; ideas parked as they come up in
 [Requirement Statement](/qapps/dev/Requirements/Statements) and incorporated later; the time flow made in
 [Process Story › Find](/qapps/dev/Requirements/Stories) with **New story**; then the
 [actor definitions](/qapps/dev/Requirements/Actors), renaming and merging actors as they settle, and the

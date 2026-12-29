@@ -12,10 +12,11 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Data Mapping (plans/Dev-HEMP.md §7.3, §3.3): a read view by entity of every screen outline field and system interface
-//! field that maps (`maps`, `hemp-maps`) to one of its fields. The links are read from the HEMP files of the sets in
-//! scope (a worktree's too, which the index never reads); the artifact index, when it is built, says for an indexed set
-//! whether each field is still in the model, or not verifiable when its package is not loaded (§3.5). Bounded: at most
+//! Data Mapping (plans/archive/Dev-HEMP.md §7.3, §3.3): a read view by entity of every screen outline field and system
+//! interface field that maps (`maps`, `hemp-maps`) to one of its fields. The links are read from the HEMP files of the
+//! sets in scope (a worktree's too, which the index never reads); the artifact index, when it is built, says for an
+//! indexed set whether each field is still in the model, or not verifiable when its package is not loaded (§3.5).
+//! Bounded: at most
 //! `limit` mappings, with `truncated`.
 
 use std::collections::{BTreeMap, HashMap};

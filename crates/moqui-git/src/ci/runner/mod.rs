@@ -30,6 +30,11 @@ use sha2::{Digest, Sha256};
 pub mod archive;
 pub mod collect;
 pub mod http;
+#[cfg(windows)]
+mod job_object;
+
+#[cfg(windows)]
+use job_object::StepProcesses;
 
 /// How the runner reaches the server. `path` is relative to the job's endpoints (`job`, `log`, `steps/1`, ...).
 pub trait Transport {
@@ -454,23 +459,40 @@ pub fn find(workspace: &Path, pattern: &str) -> Matches {
     }
 }
 
-/// End a step's process and what it started: the process group on Unix, the process elsewhere.
-fn kill(child: &mut std::process::Child) {
-    end_group(child.id());
+/// End a step's process and what it started: the process group on Unix, the job object on Windows.
+fn kill(child: &mut std::process::Child, processes: &StepProcesses) {
+    processes.end();
     let _ = child.kill();
 }
 
-/// Kill what is left of a step's process group (on Unix): a step that ended may have left a process running in the
-/// background, which would see the next step's or the next job's environment.
+/// The process group of a step, by the id of the shell that leads it.
+#[cfg(not(windows))]
+struct StepProcesses(u32);
+
+#[cfg(not(windows))]
+impl StepProcesses {
+    fn of(child: &mut std::process::Child) -> Self {
+        Self(child.id())
+    }
+
+    /// Kill what is left of the group: a step that ended may have left a process running in the background, which would
+    /// see the next step's or the next job's environment.
+    fn end(&self) {
+        end_group(self.0);
+    }
+}
+
+/// Kill the process group that `leader` leads (on Unix).
+#[cfg(not(windows))]
 fn end_group(leader: u32) {
     #[cfg(unix)]
     {
-        // the group the shell leads; `kill` is a shell builtin and a program everywhere a shell is
-        let _ = Command::new("kill")
-            .args(["-KILL", &format!("-{leader}")])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        // the group the shell leads, by kill(2): procps-ng 4.0.4's `kill` before Debian's 4.0.4-8 (Ubuntu 24.04's)
+        // misreads a negative pid as an option and may signal every process of the user, here as root (procps-ng commit
+        // bfbaf43a)
+        if let Some(pid) = i32::try_from(leader).ok().and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
     #[cfg(not(unix))]
     let _ = leader;
@@ -521,7 +543,8 @@ fn started_within(listing: &str, within_seconds: u64, keep: &[u32]) -> Vec<u32> 
 /// (`moqui ci-run poll`): those started since the job began (`job_seconds` ago), in a group of their own or not, so
 /// they do not see the next job (docs/interfaces/Pipelines.md, "Registered runners"); never the runner, the processes
 /// it runs under, or one started before the job (a `tee` the runner's output goes through). Never as root: with a
-/// `step_user` the processes of that user, which the runner (root) can end. How many were killed.
+/// `step_user` the processes of that user, which the runner (root) can end. How many were killed. None on Windows, where
+/// each step's job object ends all it started.
 pub fn end_leftovers(job_seconds: u64, step_user: Option<&StepUser>) -> usize {
     #[cfg(unix)]
     {
@@ -568,13 +591,43 @@ pub fn end_leftovers(job_seconds: u64, step_user: Option<&StepUser>) -> usize {
     }
 }
 
+/// The longest piece of a step's output held as one line, in bytes: a longer line is logged in pieces.
+const MAX_LINE: usize = 64 * 1024;
+
+/// How many lines of a step's output wait to be sent.
+const LINES_WAITING: usize = 256;
+
+/// The next line of a step's output, or its next [`MAX_LINE`] bytes when it is longer (SEC-GIT-201: output with no
+/// newline was held whole), `None` at its end. `rest` keeps the start of a character a piece would have cut.
+fn read_piece(reader: &mut impl BufRead, rest: &mut Vec<u8>) -> std::io::Result<Option<String>> {
+    let mut line = std::mem::take(rest);
+    let room = MAX_LINE - line.len();
+    reader.by_ref().take(room as u64).read_until(b'\n', &mut line)?;
+    if line.is_empty() {
+        return Ok(None);
+    }
+    if line.len() == MAX_LINE {
+        if let Err(cut) = std::str::from_utf8(&line) {
+            if cut.error_len().is_none() {
+                *rest = line.split_off(cut.valid_up_to());
+            }
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(&line).into_owned()))
+}
+
+/// How long the output of a step that was ended (its time, a cancelled job) is still read. A process it started in a group
+/// of its own may hold the output open; it is ended after the job's steps ([`end_leftovers`]).
+const OUTPUT_AFTER_END: Duration = Duration::from_secs(5);
+
 /// How a step ended.
 struct StepEnd {
     exit: Option<i64>,
     timed_out: bool,
 }
 
-/// Run one step's command with the shell in the workspace, its output sent as log lines, until it ends or `deadline`.
+/// Run one step's command with the shell in the workspace, its output sent as log lines, until it and everything that
+/// holds its output end, or until shortly after `deadline` or a stop.
 fn run_step(
     options: &Options,
     command: &str,
@@ -614,7 +667,9 @@ fn run_step(
     let mut child = spawn
         .spawn()
         .map_err(|err| Stop::Error(format!("the shell {} did not start: {err}", options.shell)))?;
-    let (tx, rx) = mpsc::channel::<String>();
+    let processes = StepProcesses::of(&mut child);
+    // bounded, so a step that prints faster than the log is sent waits on its pipe (SEC-GIT-201)
+    let (tx, rx) = mpsc::sync_channel::<String>(LINES_WAITING);
     let mut readers = Vec::new();
     let streams: [Option<Box<dyn Read + Send>>; 2] = [
         child.stdout.take().map(|out| Box::new(out) as Box<dyn Read + Send>),
@@ -624,16 +679,10 @@ fn run_step(
         let tx = tx.clone();
         readers.push(std::thread::spawn(move || {
             let mut reader = BufReader::new(stream);
-            let mut line = Vec::new();
-            loop {
-                line.clear();
-                match reader.read_until(b'\n', &mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if tx.send(String::from_utf8_lossy(&line).into_owned()).is_err() {
-                            break;
-                        }
-                    }
+            let mut rest = Vec::new();
+            while let Ok(Some(piece)) = read_piece(&mut reader, &mut rest) {
+                if tx.send(piece).is_err() {
+                    break;
                 }
             }
         }));
@@ -642,13 +691,15 @@ fn run_step(
     let mut last_flush = Instant::now();
     let mut timed_out = false;
     let mut stopped: Option<Stop> = None;
+    let mut ended_at: Option<Instant> = None;
+    let mut output_open = false;
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(line) => {
                 if stopped.is_none() {
                     if let Err(stop) = log.line(Some(seq), &line) {
                         stopped = Some(stop);
-                        kill(&mut child);
+                        kill(&mut child, &processes);
                     }
                 }
             }
@@ -660,20 +711,31 @@ fn run_step(
             last_flush = Instant::now();
             if let Err(stop) = log.flush() {
                 stopped = Some(stop);
-                kill(&mut child);
+                kill(&mut child, &processes);
             }
         }
         if !timed_out && Instant::now() >= deadline {
             timed_out = true;
-            kill(&mut child);
+            kill(&mut child, &processes);
+        }
+        if timed_out || stopped.is_some() {
+            let ended_at = *ended_at.get_or_insert_with(Instant::now);
+            if ended_at.elapsed() >= OUTPUT_AFTER_END {
+                output_open = true;
+                break;
+            }
         }
     }
-    for reader in readers {
-        let _ = reader.join();
+    // a reader whose output is still held goes on alone until it closes, and what it reads goes nowhere
+    drop(rx);
+    if !output_open {
+        for reader in readers {
+            let _ = reader.join();
+        }
     }
-    // what the step left in its group goes with it: before the step's process is waited for, while its id (the
+    // what the step left running goes with it: before the step's process is waited for, while its id (the
     // group's) cannot be another's, so no group that took a reused id is killed
-    end_group(child.id());
+    processes.end();
     let status = child.wait().ok();
     if let Some(stop) = stopped {
         return Err(stop);
@@ -970,6 +1032,96 @@ fn log_refused(
     Ok(())
 }
 
+/// Whether `name` is one path segment to make: not empty, no slash, not `.` or `..`.
+fn plain_segment(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// What [`job_inputs`] made: the directory, and the variables that name what is in it.
+#[derive(Default)]
+struct JobInputs {
+    dir: Option<PathBuf>,
+    env: Vec<(String, String)>,
+}
+
+/// Write a job's inputs into `ci` beside the workspace: the changed files the server gave (one path a line, named by
+/// `MOQUI_CI_CHANGED_FILES`; not set when the run is compared with nothing, so a job runs everything) and the
+/// artifacts of the jobs it needs, each unpacked at `$MOQUI_CI_NEEDS/<job>/<artifact>/`. The directory made, and the
+/// variables. An artifact that is not read is logged and left out: the job that reads it fails on its absence.
+fn job_inputs(
+    transport: &dyn Transport,
+    job: &serde_json::Value,
+    workspace: &Path,
+    max_unpack: u64,
+    log: &mut LogSender,
+) -> Result<JobInputs, Stop> {
+    let dir = workspace.parent().unwrap_or(workspace).join("ci");
+    let needs = dir.join("needs");
+    if let Err(err) = moqui_lib::private_fs::create_dir_all(&needs) {
+        log.line(
+            None,
+            &format!("The job's inputs were not made at {}: {err}", dir.display()),
+        )?;
+        return Ok(JobInputs::default());
+    }
+    let mut env = vec![("MOQUI_CI_NEEDS".to_string(), needs.to_string_lossy().into_owned())];
+    if let Some(files) = job["changedFiles"].as_array() {
+        let path = dir.join("changed-files.txt");
+        let text: String = files
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(|file| format!("{file}\n"))
+            .collect();
+        let written = create_new(&path).and_then(|mut out| {
+            std::io::Write::write_all(&mut out, text.as_bytes()).map_err(|err| format!("{}: {err}", path.display()))
+        });
+        match written {
+            Ok(()) => env.push((
+                "MOQUI_CI_CHANGED_FILES".to_string(),
+                path.to_string_lossy().into_owned(),
+            )),
+            Err(err) => log.line(None, &format!("The changed files were not written: {err}"))?,
+        }
+    }
+    for needed in job["needs"].as_array().map(Vec::as_slice).unwrap_or_default() {
+        let (Some(from), Some(name), Some(id)) = (
+            needed["job"].as_str(),
+            needed["name"].as_str(),
+            needed["artifactId"].as_str(),
+        ) else {
+            continue;
+        };
+        if !plain_segment(from) || !plain_segment(name) || !plain_segment(id) {
+            log.line(
+                None,
+                &format!("Artifact {name} of job {from} was left out: not a plain name"),
+            )?;
+            continue;
+        }
+        let to = needs.join(from).join(name);
+        if let Err(err) = moqui_lib::private_fs::create_dir_all(&to) {
+            log.line(None, &format!("Artifact {name} of job {from} was not made: {err}"))?;
+            continue;
+        }
+        let scratch = Scratch::new(workspace, "needed.tar.gz");
+        match transport.download(&format!("needs/{id}"), &scratch.0) {
+            Ok(200) => {
+                match archive::unpack_within(&scratch.0, &to, Path::new(""), max_unpack, archive::MAX_UNPACK_ENTRIES) {
+                    Ok(count) => log.line(
+                        None,
+                        &format!("Artifact {name} of job {from} unpacked ({count} entries)"),
+                    )?,
+                    Err(err) => log.line(None, &format!("Artifact {name} of job {from} was not unpacked: {err}"))?,
+                }
+            }
+            Ok(401 | 403 | 410) => return Err(Stop::Gone),
+            Ok(status) => log.line(None, &format!("Artifact {name} of job {from} was not read: {status}"))?,
+            Err(err) => log.line(None, &format!("Artifact {name} of job {from} was not read: {err}"))?,
+        }
+    }
+    Ok(JobInputs { dir: Some(dir), env })
+}
+
 fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
     // an absolute workspace: the paths of it a collect child is given hold in any directory (`--work` may be relative)
     let workspace = std::path::absolute(&options.workspace).map_err(|err| {
@@ -1043,7 +1195,13 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
         let scratch = Scratch::new(&options.workspace, "cache.tar.gz");
         match transport.download(&format!("caches?{}", query(&[("key", &key)])), &scratch.0) {
             Ok(200) => {
-                match archive::unpack_within(&scratch.0, &options.workspace, max_unpack, archive::MAX_UNPACK_ENTRIES) {
+                match archive::unpack_within(
+                    &scratch.0,
+                    &options.workspace,
+                    Path::new(path),
+                    max_unpack,
+                    archive::MAX_UNPACK_ENTRIES,
+                ) {
                     Ok(count) => log.line(None, &format!("Cache {key} restored to {path} ({count} entries)"))?,
                     Err(err) => log.line(None, &format!("Cache {key} was not restored: {err}"))?,
                 }
@@ -1057,14 +1215,20 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
             Err(err) => log.line(None, &format!("Cache {key} was not read: {err}"))?,
         }
     }
-    // the steps' user owns what they work in: the checkout with its caches, and the home the runner gave them
+    // change detection's file and the needed jobs' artifacts, beside the checkout (docs/interfaces/Pipelines.md, "Jobs")
+    let inputs = job_inputs(transport, &job, &options.workspace, max_unpack, &mut log)?;
+    // the steps' user owns what they work in: the checkout with its caches, the job's inputs, and the home the runner
+    // gave them
     if let Some(user) = &options.step_user {
         let home = options
             .env
             .iter()
             .find(|(name, _)| name == "HOME")
             .map(|(_, home)| PathBuf::from(home));
-        for path in std::iter::once(options.workspace.clone()).chain(home) {
+        for path in std::iter::once(options.workspace.clone())
+            .chain(inputs.dir.clone())
+            .chain(home)
+        {
             if let Err(err) = hand_over(&path, user) {
                 log.line(None, &format!("The workspace was not handed to {}: {err}", user.name))?;
                 log.flush()?;
@@ -1076,6 +1240,7 @@ fn run_job(transport: &dyn Transport, options: &Options) -> Result<bool, Stop> {
     let mut env = options.env.clone();
     env.extend(pairs(&spec["env"]));
     env.extend(pairs(&job["ciEnv"]));
+    env.extend(inputs.env);
     env.extend(pairs(&job["secrets"]));
     let mut succeeded = true;
     let steps = spec["steps"].as_array().map(Vec::as_slice).unwrap_or_default();

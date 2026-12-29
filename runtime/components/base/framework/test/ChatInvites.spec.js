@@ -46,11 +46,13 @@ function setup() {
             make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Invites " + userId.slice(13), disabled: "N"})
         }
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat invites spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat invites spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat invites spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - 60000)})
         make("moqui.security.UserGroup", {userGroupId: EXTERNAL_GROUP, description: "Chat invites spec external"})
         make("moqui.security.UserGroupPermission", {userGroupId: EXTERNAL_GROUP, userPermissionId: "EXTERNAL_USER", fromDate: new Date(Date.now() - 60000)})
@@ -161,8 +163,8 @@ feature("a link with approval makes a request; approve adds the person, deny mak
         const queue = as(A, INVITES + "find#JoinRequests", {chatRoomId: shared.room})
         const notModerator = as(C, INVITES + "find#JoinRequests", {chatRoomId: shared.room})
         const count = as(A, INVITES + "get#JoinRequestCount", {chatRoomId: shared.room})
-        const notified = sys(() => ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "ChatJoinRequest")
-            .condition("recordId", shared.room).count())
+        const notified = sys(() => Array.from(ec.entity.find("moqui.security.user.NotificationMessage").condition("topic", "ChatJoinRequest")
+            .condition("recordId", shared.room).list(), (notice) => notice.linkText))
         const deny = as(A, INVITES + "decide#JoinRequest", {chatJoinRequestId: asked.chatJoinRequestId, decision: "deny"})
         const approve = as(A, INVITES + "decide#JoinRequest", {chatJoinRequestIdList: [askedE.chatJoinRequestId], decision: "approve"})
         const denied = as(D, INVITES + "join#ByInvite", {token})
@@ -179,7 +181,9 @@ feature("a link with approval makes a request; approve adds the person, deny mak
         queue.requestList[0].fromBrowse == false
         notModerator.reasonCode == "notFound"
         count.pendingCount == 2
-        notified == 2
+        notified.length == 2
+        // to the room, whose requests are shown there
+        notified.every((link) => link?.endsWith("/Chat?chatRoomId=" + shared.room))
         deny.decided == true
         approve.decidedCount == 1
         approve.failedList.length == 0
@@ -344,7 +348,7 @@ feature("a request's limits: 10 waiting a person, 100 a room, 30 joins and reque
         const others = []
         for (let i = 0; i < 10; i++) others.push(as(A, CHAT + "create#Room", {roomTypeEnumId: "CrtPrivate", roomName: "Invites queue " + i}).chatRoomId)
         const pend = (chatRoomId, userId) => make("moqui.chat.ChatJoinRequest", {chatJoinRequestId: "CJR_" + chatRoomId + "_" + userId, chatRoomId,
-            userId, statusEnumId: "CjrPending", requestedDate: ec.user.nowTimestamp})
+            userId, statusId: "CjrPending", requestedDate: ec.user.nowTimestamp})
         sys(() => others.forEach((chatRoomId) => pend(chatRoomId, D)))
         const tooMany = as(D, INVITES + "join#ByInvite", {token: approval})
         sys(() => { for (let i = 0; i < 100; i++) pend(shared.more, "CHAT_INVITES_Q" + i) })

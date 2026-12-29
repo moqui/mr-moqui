@@ -15,18 +15,19 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- One API client: its scopes, aliases and limits (store#LlmApiClient), a key made for it here (make#LlmApiClientKey:
     one that opens the gateway alone, shown once after the redirect and then only by its kind) or one of its user's
     login keys, and its recent calls. The credential is shown only by its kind. -->
+<!-- hemp: tools:outline/Gateway -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Client" default-menu-index="2" default-menu-include="false">
 
     <parameter name="clientId" required="true"/>
 
-    <transition name="storeClient"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
+    <transition name="storeClient" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
-    <transition name="setLoginKey"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
+    <transition name="setLoginKey" method="post"><service-call name="org.moqui.agent.AgentAdminServices.store#LlmApiClient"
             in-map="{clientId:clientId, loginKey:loginKey}"/>
         <default-response url="." parameter-map="{clientId:clientId}"/></transition>
     <!-- a recent sign-in first (it asks the user to confirm who they are), then the key, shown once after the redirect -->
-    <transition name="makeKey">
+    <transition name="makeKey" method="post">
         <service-call name="org.moqui.sso.RecentAuthServices.require#RecentAuth"/>
         <actions>
             <if condition="!ec.message.hasError()">
@@ -36,17 +37,20 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="." parameter-map="{clientId:clientId}"/><error-response url="." parameter-map="{clientId:clientId}"/>
     </transition>
-    <transition name="callDetail"><default-response url="../../Calls/CallDetail"/></transition>
+    <transition name="callDetail" method="get"><default-response url="../../Calls/CallDetail"/></transition>
 
     <actions>
         <!-- the key made for this client in the last request, taken from the session as it is shown -->
         <set field="madeKey" from="(() => { const text = ec.web.sessionAttributes.remove('newClientKey'); const made = text ? JSON.parse(text) : null; return made?.clientId == clientId ? made.loginKey : null })()"/>
         <entity-find-one entity-name="moqui.llm.LlmApiClient" value-field="client"><field-map field-name="llmApiClientId" from="clientId"/></entity-find-one>
+        <entity-find entity-name="moqui.llm.LlmApiClientAgent" list="agentRows"><econdition field-name="llmApiClientId" from="clientId"/><order-by field-name="agentId"/></entity-find>
+        <set field="allowedAgents" from="client?.limitAgents != 'Y' ? '' : Array.from(agentRows).map(row =&gt; row.agentId).join(', ')"/>
         <entity-find entity-name="moqui.llm.LlmCall" list="callList" limit="20">
             <econdition field-name="clientId"/><order-by field-name="-startDate"/></entity-find>
     </actions>
     <widgets>
         <container-box><box-header title="Client ${clientId}"/><box-body>
+            <!-- hemp: tools:outline/Gateway#eljfu -->
             <form-single name="EditClient" map="client" transition="storeClient">
                 <field name="clientId" from="clientId"><default-field><display/></default-field></field>
                 <field name="userId"><default-field title="User"><display-entity entity-name="moqui.security.UserAccount"
@@ -57,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="appPasswordId"><default-field><ignored/></default-field></field>
                 <field name="description"><default-field><text-line size="60"/></default-field></field>
                 <field name="scopes"><default-field tooltip="a2a, mcp, gateway (comma separated)"><text-line size="30"/></default-field></field>
-                <field name="allowedAgents"><default-field title="Allowed Agents" tooltip="Comma separated; empty for all the user may use"><text-line size="60"/></default-field></field>
+                <field name="allowedAgents" from="allowedAgents"><default-field title="Allowed Agents" tooltip="Comma separated; empty for all the user may use"><text-line size="60"/></default-field></field>
                 <field name="allowedAliases"><default-field title="Allowed Aliases" tooltip="Comma separated; empty for all the user may use"><text-line size="60"/></default-field></field>
                 <field name="dailyTokens"><default-field title="Tokens a Day" tooltip="On top of the user's own quota"><text-line size="12"/></default-field></field>
                 <field name="dailyCost"><default-field title="Cost a Day"><text-line size="12"/></default-field></field>
@@ -65,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="disabled"><default-field><drop-down allow-empty="true"><option key="Y"/><option key="N"/></drop-down></default-field></field>
                 <field name="createdDate"><default-field title="Created"><display/></default-field></field>
                 <field name="lastUsedDate"><default-field title="Last Used"><display/></default-field></field>
+                <field name="limitAgents"><default-field><ignored/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </box-body></container-box>
@@ -77,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="MadeKeyShown" ai-opt-out="true"><widgets><label text="${madeKey}" type="pre" encode="true"/></widgets></section>
             </widgets></section>
             <label text="Make a key gives the client a key of its user that opens the gateway alone; a key of another user than you needs ADMIN_LOGIN_AS. Or set one of the user's login keys below." type="p" style="text-grey-8"/>
+            <!-- hemp: tools:outline/Gateway#eyym7 -->
             <form-single name="SetLoginKey" transition="setLoginKey">
                 <field name="clientId"><default-field><hidden/></default-field></field>
                 <field name="loginKey"><default-field title="Login Key" tooltip="One of the client user's login keys; kept only as its hash">
@@ -85,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </box-body></container-box>
         <container-box><box-header title="Recent Calls"/><box-body>
+            <!-- hemp: tools:outline/Gateway#elw4r -->
             <form-list name="CallList" list="callList" skip-form="true">
                 <field name="callId"><header-field title="Call"/><default-field><link url="callDetail" text="${callId}" link-type="anchor"/></default-field></field>
                 <field name="startDate"><header-field title="Started"/><default-field><display/></default-field></field>

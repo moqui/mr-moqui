@@ -92,7 +92,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         }],
         [{
             "name": "amt",
-            "align": "",
+            "align": "right",
             "headerStyle": "",
             "orderBy": "",
             "submit": false,
@@ -106,7 +106,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "summary": null,
             "cell": ($m) => {
                 if ($m !== 2 && !ec.resource.condition("hideAmt", "")) {
-                    $h.rowCellOpen("", "", $m === 2);
+                    $h.rowCellOpen("", "right", $m === 2);
                     $h.display({"name":"display","attrs":{"currency-unit-field":"'USD'"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"amt","hide":"hideAmt"},"parent":{"name":"form-list","attrs":{"name":"Rows"}}}}});
                     $h.rowCellClose($m === 2);
                 }
@@ -324,7 +324,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
         },
         {
             "name": "amt",
-            "align": "",
+            "align": "right",
             "headerStyle": "",
             "orderBy": "",
             "submit": false,
@@ -338,7 +338,7 @@ if (sri.doBoundaryComments()) sri.write("<!-- BEGIN form-list[@name=Rows] -->\n"
             "summary": null,
             "cell": ($m) => {
                 if ($m !== 2 && !ec.resource.condition("hideAmt", "")) {
-                    $h.rowCellOpen("", "", $m === 2);
+                    $h.rowCellOpen("", "right", $m === 2);
                     $h.display({"name":"display","attrs":{"currency-unit-field":"'USD'"},"parent":{"name":"default-field","attrs":{},"parent":{"name":"field","attrs":{"name":"amt","hide":"hideAmt"},"parent":{"name":"form-list","attrs":{"name":"Rows"}}}}});
                     $h.rowCellClose($m === 2);
                 }

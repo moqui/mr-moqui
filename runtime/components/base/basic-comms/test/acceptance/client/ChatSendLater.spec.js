@@ -7,7 +7,7 @@
 // cancels it. The Send menu's items are found by their text, so another item there (RCS only, in a room with an RCS
 // bridge) does not matter. The user is ChatWalkFixtures'. An acceptance test (a walk against the suite's server):
 // ./moq accept basic-comms --spec ChatSendLater
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 let a = null
 const room = {}
 

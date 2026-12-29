@@ -23,6 +23,7 @@
 //! gitECA rule's push is not replayed by a spec (the testkit has no push to run its event with), so its feature checks
 //! the condition alone against the fixture, as a spec evaluates it (`ec.resource.condition`), and says so.
 
+// hemp: dev-aide:outline/EcaRules
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};

@@ -608,9 +608,10 @@ pub(crate) fn write_delivery(
     row.create(facade)
 }
 
-/// Enqueue the wake of a recipient run: the run reads its intake at the next safe input boundary.
+/// Enqueue the wake of a recipient run: the run reads its intake at the next safe input boundary. The delivery row
+/// holds the message, so a server with no `channel.wake` handler still delivers it there.
 pub(crate) fn wake(facade: &EntityFacade, recipient: &EntityValue, payload: serde_json::Value) -> Result<(), Error> {
-    crate::effect::enqueue(
+    crate::effect::enqueue_if_handled(
         facade,
         &crate::effect::EffectSpec {
             effect_type: "channel.wake".into(),

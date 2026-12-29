@@ -31,6 +31,9 @@ const options = qvt.rootOptions({ basePath: "/apps", linkBasePath: "/qapps", app
 const host = document.createElement("div");
 document.body.appendChild(host);
 // a page dialog (m-dialog) with a form, for Assist beside it (issue 206)
+// dialogs, menus and the drawer open and close at once
+[Quasar.QDialog, Quasar.QMenu].forEach((one) => { one.props.transitionDuration.default = 0; });
+document.head.appendChild(document.createElement("style")).textContent = ".q-drawer, .q-header, .q-page-container { transition: none !important; }";
 const app = Vue.createApp({ data() { return Object.assign(options.data.call(this), { testDialog: false }); }, computed: options.computed, methods: options.methods, provide: options.provide,
     template: '<q-layout view="hHh LpR fFf"><q-header id="top"><div style="height:50px"></div></q-header><m-shell-assist></m-shell-assist>' +
         '<q-page-container id="m-canvas"><q-page><form id="PageForm"><input name="title"></form>' +
@@ -42,10 +45,10 @@ app.config.globalProperties.moqui = moqui;
 const vm = app.mount(host);
 assist.vm = vm;
 assist.registerFloat();
+// the composer has the focus before a check goes on, and not in the next one
+assist.focusWait = 0;
 
-const settle = async () => {
-    for (let i = 0; i < 4; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled();
 const $ = (selector) => document.querySelector(selector);
 const textarea = () => $("#m-assist-composer textarea");
 const thread = () => $("#m-assist-thread");
@@ -54,9 +57,12 @@ const esc = (el) => el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape
 // Esc as Quasar hears it: a keydown and a keyup with keyCode 27
 const escBoth = (el) => ["keydown", "keyup"].forEach((type) => el.dispatchEvent(new KeyboardEvent(type, { key: "Escape", code: "Escape", keyCode: 27, bubbles: true, cancelable: true })));
 const waitFor = async (check, what) => {
-    for (let i = 0; i < 100; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 20)); }
+    for (let i = 0; i < 200; i++) { if (check()) return; await new Promise((resolve) => setTimeout(resolve, 10)); }
     throw new Error("timed out waiting for " + what);
 };
+// the drawer open and in its place, where it is a frame after it opens
+const inPlace = () => waitFor(() => { const box = $("#m-assist-drawer").getBoundingClientRect(); return box.width > 0 && box.right <= innerWidth + 1; }, "the drawer in its place");
+const openDrawer = async () => { assist.openDrawer(); await settle(); await inPlace(); };
 // Assist docked, its drawer open or shut, whatever the check before left
 const docked = async (open) => {
     const float = floats.find("assist", "");
@@ -64,6 +70,7 @@ const docked = async (open) => {
     await settle();
     if (s.open !== open) assist.toggle(false);
     await settle();
+    if (open) await inPlace();
 };
 // the heights of the thread's rows, for a failure that says which one changed
 const heights = (list) => Array.from(list.querySelectorAll("[data-assist-item]")).map((row) => Math.round(row.getBoundingClientRect().height)).join(" ");
@@ -77,8 +84,7 @@ const openDialog = async (open) => {
 };
 
 test("docked: the body is in the drawer, which pushes the page; Undock is offered beside Close", async () => {
-    assist.openDrawer();
-    await settle();
+    await openDrawer();
     assert.equal(where(), "drawer");
     assert.equal($("#m-assist-undock").nextElementSibling.id, "m-assist-close");
     assert.equal($(".m-assist-resize") !== null, true, "the width handle is the drawer's");
@@ -146,6 +152,7 @@ test("Mod+J and the header button show and hide whichever form is current; a hid
     assist.toggle(true);
     await settle();
     assert.equal(s.open, true);
+    assert.equal(document.activeElement, textarea(), "the composer has the keys");
     textarea().focus();
     assist.toggle(true);
     assert.equal(s.open, false);
@@ -164,6 +171,8 @@ test("Mod+J and the header button show and hide whichever form is current; a hid
     $("#PageForm input").focus();
     assist.toggle(true);
     assert.equal(floats.shown(floats.get(id)), true, "from the page it stays shown, and takes the keys");
+    await settle();
+    assert.equal(document.activeElement, textarea());
     assist.toggle(false);
     assert.equal(floats.get(id).hidden, true, "the header button hides it");
     assist.openDrawer(true);
@@ -249,8 +258,7 @@ test("restored at a load: floated as it was, and docked when it was not", async 
 });
 
 test("issue 206: a new approval is scrolled into view though the user scrolled up; the status line goes back to it", async () => {
-    assist.openDrawer();
-    await settle();
+    await openDrawer();
     const list = thread();
     list.scrollTop = 0;
     list.dispatchEvent(new Event("scroll"));
@@ -290,8 +298,7 @@ test("issue 206: a new approval is scrolled into view though the user scrolled u
 });
 
 test("a step's line is the title the server gives, cut to the drawer's width, else one from the arguments; its output while it works, then its short result", async () => {
-    assist.openDrawer();
-    await settle();
+    await openDrawer();
     let seq = s.convo.seq.R1;
     const next = (type, payload) => assist.apply(s.convo, "R1", { seq: ++seq, type, payload }, { clientId: "tab-a", followOn: true });
     const title = "run_specs · mr-mantle OrderFlow, OrderSplit, OrderReturns, OrderPayments, OrderShipments \"places an order\"";
@@ -322,8 +329,7 @@ test("a step's line is the title the server gives, cut to the drawer's width, el
 });
 
 test("issue 206: docked, a page dialog leaves the drawer's strip, the focus may go to Assist, and Esc there gives it back", async () => {
-    assist.openDrawer();
-    await settle();
+    await openDrawer();
     await openDialog(true);
     const dialog = $(".q-dialog#TestDialog");
     assert.equal(dialog.classList.contains("m-dialog--beside-assist"), true);

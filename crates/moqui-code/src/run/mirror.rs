@@ -602,7 +602,7 @@ fn approval(
     row.set("targetName", Value::string(tool));
     row.set("argumentsJson", Value::string(json_text(input)));
     row.set("statusId", Value::string("AgaPending"));
-    row.set("createdDate", stamp(now));
+    row.set("requestedDate", stamp(now));
     row.set("harnessRequestRef", Value::string(request_ref));
     row.set(
         "decisionOptionsJson",

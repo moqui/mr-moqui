@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The images, each of a kind (store#InstanceImage). A registry login is the item InstanceImage:<id>:registry of the
     image's vault, leased by the provision that pulls it. MR Moqui's own image is podman/build.sh's localhost/moqui. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Images" default-menu-index="4">
 
@@ -26,6 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="StoreImageDialog" button-text="New image">
+            <!-- hemp: tools:outline/InstanceSetup#ee5so -->
             <form-single name="StoreImage" transition="storeImage">
                 <field name="instanceImageId"><default-field title="Id"><text-line size="30"/></default-field></field>
                 <field name="instanceKindId"><default-field title="Kind">
@@ -37,12 +39,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="registryLogin"><default-field title="Registry login" tooltip="A pull leases the item InstanceImage:id:registry">
                     <drop-down><option key="N" text="No"/><option key="Y" text="Yes"/></drop-down></default-field></field>
                 <field name="vaultId"><default-field title="Vault of its login" tooltip="The environment's when empty"><text-line size="30"/></default-field></field>
-                <field name="sourceRepositoryId"><default-field title="Built from repository" tooltip="Written by the pipeline that built it: a deploy is gated on its passed run for the revision"><text-line size="30"/></default-field></field>
-                <field name="sourceRevision"><default-field title="Revision"><text-line size="42"/></default-field></field>
                 <field name="submitButton"><default-field title="Save"><submit/></default-field></field>
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/InstanceSetup#ee5so -->
         <form-list name="ImageList" list="imageList" skip-form="true">
             <field name="instanceImageId"><default-field title="Id"><display/></default-field></field>
             <field name="kindDescription"><default-field title="Kind"><display/></default-field></field>

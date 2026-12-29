@@ -43,7 +43,8 @@ enum Does {
 }
 
 /// What a manager does with its workers, which an agent without any has no tool for.
-const WORKERS: &str = "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
+const WORKERS: &str =
+    "giving work asks nothing and is not judged: each act of the worker's asks or is judged by itself";
 const IN_RULES: &str = "a row of some_acts_always_ask";
 
 fn table() -> Vec<(&'static str, Does)> {
@@ -56,18 +57,33 @@ fn table() -> Vec<(&'static str, Does)> {
         ("ask", reads()),
         ("browser", reads()),
         ("call_screen", reads()),
+        (
+            "cancel_video",
+            Does::None("no video is under way here, which it says before it asks"),
+        ),
+        ("make_image", reads()),
+        (
+            "make_video",
+            Does::None(
+                "no video model is bound here, which it says before it asks; judged by moqui-llm's approval/auto/tests.rs",
+            ),
+        ),
         ("page", reads()),
         ("preview", reads()),
         ("check", reads()),
         ("data", reads()),
         ("describe_tools", reads()),
         ("discover", reads()),
+        ("document_info", reads()),
+        ("document_read", reads()),
+        ("document_search", reads()),
         ("find_tools", reads()),
         ("rule", reads()),
         (
             "container",
             Does::None("it reads, and its files come back as propose_edit's: spec_runs.rs"),
         ),
+        ("test_held", Does::None("a test's, a call that lasts: dev_implement.rs")),
         ("test_keeps", Does::None("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
@@ -120,6 +136,7 @@ fn table() -> Vec<(&'static str, Does)> {
         ("task_send", Does::None(WORKERS)),
         ("task_status", reads()),
         ("task_wait", reads()),
+        ("watch", reads()),
         ("save_skill", Does::None(IN_RULES)),
         (
             "set_field",
@@ -149,11 +166,8 @@ fn table() -> Vec<(&'static str, Does)> {
         (
             "vcs",
             Does::Acts(
-                vec![lazy("vcs", json!({"action": "push", "root": "my-site"}))],
-                vec![lazy(
-                    "vcs",
-                    json!({"action": "commit", "root": "my-site", "files": ["component.xml"], "summary": "x"}),
-                )],
+                vec![json!({"action": "push", "root": "my-site"})],
+                vec![json!({"action": "commit", "root": "my-site", "files": ["component.xml"], "summary": "x"})],
             ),
         ),
     ]
@@ -174,7 +188,7 @@ pub(crate) fn approvals(factory: &Arc<ExecutionContextFactory>, run_id: &str) ->
         .find("moqui.agent.AgentApproval")
         .unwrap()
         .eq("agentRunId", Value::string(run_id))
-        .order_by("createdDate", false)
+        .order_by("requestedDate", false)
         .disable_authz()
         .list()
         .unwrap()

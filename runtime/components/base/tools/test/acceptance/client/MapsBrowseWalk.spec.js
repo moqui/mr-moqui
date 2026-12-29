@@ -30,12 +30,12 @@ feature("desktop: the map draws; Layers, Search, a record's details and Save vie
         page.waitFor(() => (document.querySelector(".m-maps-panel") || {}).textContent.includes("Walk records"))
         page.text().includes("Only some of the records are shown")
         // Search: the saved place
-        page.getByLabel("Search places, records and postal codes").fill("harbor")
+        page.getByLabel("Place, address or coordinates").fill("harbor")
         page.click("#MapsSearchButton")
         page.waitFor(() => !!document.querySelector('[data-maps-result="view:MAPS_WALK_HARBOR"]'))
         page.locator('[data-maps-result="view:MAPS_WALK_HARBOR"]').click()
         // a postal code of the user's country: the code and its two places as choices, approximate, the country shown
-        page.getByLabel("Search places, records and postal codes").fill("60601")
+        page.getByLabel("Place, address or coordinates").fill("60601")
         page.click("#MapsSearchButton")
         page.waitFor(() => !!document.querySelector('[data-maps-result="postal:USA_Z_60601"]'))
         page.evaluate(() => document.querySelectorAll('[data-maps-result^="postal:USA_Z_60601:"]').length) == 2
@@ -45,7 +45,7 @@ feature("desktop: the map draws; Layers, Search, a record's details and Save vie
         )
         page.text().includes("60601 — Chicago, Loop")
         // and a record of the layer, whose details show where it is
-        page.getByLabel("Search places, records and postal codes").fill("Feature 1")
+        page.getByLabel("Place, address or coordinates").fill("Feature 1")
         page.click("#MapsSearchButton")
         page.waitFor(() => !!document.querySelector('[data-maps-result^="record:"]'))
         page.locator('[data-maps-result^="record:"]').first().click()
@@ -63,7 +63,7 @@ feature("desktop: the map draws; Layers, Search, a record's details and Save vie
             return true
         })
         page.waitFor(() => !document.querySelector(".q-dialog"))
-        page.getByRole("button", {name: "Saved views"}).click()
+        page.getByRole("button", {name: "Saved", exact: true}).click()
         page.waitFor(() => (document.querySelector(".m-maps-panel") || {}).textContent.includes("Walk saved"))
         !/Error rendering|Exception in render/.test(page.text())
     }
@@ -79,8 +79,11 @@ feature("phone width: the map fills the page and a panel is a bottom sheet over 
         page.getByRole("button", {name: "Layers"}).click()
         page.waitFor(() => !!document.querySelector(".m-maps-sheet"))
         const sheet = page.locator(".m-maps-sheet").boundingBox()
-        sheet.width >= page.evaluate(() => document.documentElement.clientWidth) - 2
-        Math.abs(sheet.y + sheet.height - page.evaluate(() => window.innerHeight)) <= 2
+        // as wide as the map, at its foot, over it
+        const map = page.locator("#MapsBrowseMap").boundingBox()
+        Math.abs(sheet.width - map.width) <= 2
+        Math.abs(sheet.y + sheet.height - map.y - map.height) <= 2
+        sheet.y > map.y
         page.text().includes("Walk records")
         page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
     }

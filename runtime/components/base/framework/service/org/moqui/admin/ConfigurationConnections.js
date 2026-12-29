@@ -37,7 +37,7 @@ const VIEW = "ADMIN_CONNECTION_VIEW"
 const MANAGE = "ADMIN_CONNECTION_MANAGE"
 const ACCESS_MANAGE = "ADMIN_ACCESS_MANAGE"
 const has = permission => ec.user.hasPermission(permission)
-const yes = value => value === true || value === "true" || value === "Y"
+const {yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const no = value => value === false || value === "false" || value === "N"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 // whether the sender reaches internal addresses for a row: Y, or not N on an instance that is not production (the
@@ -93,8 +93,8 @@ const enumOptions = enumTypeId =>
         .map(row => ({value: row.enumId, label: row.description || row.enumId}))
 // The host of a URL, for a summary and a test's text: never its path, query or credentials.
 function hostOf(url) {
-    const parts = /^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#@]*@)?(\[[^\]]+\]|[^\/?#:]+)/i.exec(text(url))
-    return parts ? parts[1].toLowerCase() : ""
+    const host = WebUtilities.urlParts(text(url))?.host || ""
+    return host.includes(":") ? "[" + host + "]" : host
 }
 // A relay's link base URL (the start of every link in the mail it sends, a password reset's and an invitation's among
 // them): an http(s) URL on one of the instance's own names (RelayRules.js linkBaseRefusal, as update#RelayServer holds it
@@ -154,8 +154,8 @@ function probe(url, denyInternal) {
 // with disabled and, unless privateNetwork is false, allowPrivateNetwork; null when the kind has no endpoint of its
 // own), locate(connectionKey) -> {part: key}, fields: [{name, column, part, label, kind (text, url, host, port, number,
 // choice, flag, display), endpoint, retest, options(), help, audited (the entity audit-logs its updates), read(parts) for a display
-// value, validate(value) -> the value to store}], secrets: [{name, column, part, label, help, fixed (cleared by the rule,
-// entered in Tools only)}], name(parts), providerName(parts), summary(parts), listKeys(p), hidden(parts) -> a refusal for a record that is
+// value, validate(value) -> the value to store, only(parts) -> whether this record has the field}], secrets: [{name, column,
+// part, label, help, fixed (cleared by the rule, entered in Tools only)}], name(parts), providerName(parts), summary(parts), listKeys(p), hidden(parts) -> a refusal for a record that is
 // not this kind's on any path, readOnly(parts) -> why it is not changed here, incomplete(parts) -> what it lacks,
 // check(after, context) -> a refusal of the whole change, test(parts, context) -> [{check, ok, text}],
 // newParts(values, p) -> {connectionKey, parts} for a new one, consumers(parts, connectionKey), extra(parts, detail)}.
@@ -170,6 +170,7 @@ function engine(def) {
     const shown = (parts, entry) =>
         entry.read ? text(entry.read(parts)) : entry.kind === "url" ? shownUrl(stored(parts, entry)) : stored(parts, entry)
     const editable = def.fields.filter(entry => entry.kind !== "display")
+    const has = (parts, entry) => !!parts[partOf(entry)] && (!entry.only || entry.only(parts))
     // a secret that is not entered here (cleared by the rule all the same): by its kind, or by the record as it is
     const fixedOf = (entry, parts) => (typeof entry.fixed === "function" ? !!entry.fixed(parts) : !!entry.fixed)
     const keysOf = connectionKey => (def.locate ? def.locate(connectionKey) : {main: connectionKey})
@@ -265,7 +266,7 @@ function engine(def) {
         const connection = Object.assign(described(connectionKey, parts, check), {
             // the fields and secrets of the parts this connection has (a gateway type's options, a gateway's remote)
             fieldList: def.fields
-                .filter(entry => parts[partOf(entry)])
+                .filter(entry => has(parts, entry))
                 .map(entry => ({
                     name: entry.name,
                     label: labelText(entry.label),
@@ -362,6 +363,7 @@ function engine(def) {
                 continue
             if (!parts[partOf(entry)])
                 throw new Error(entry.label + " cannot be set: this connection has no " + partOf(entry) + " record")
+            if (!has(parts, entry)) throw new Error(entry.label + " cannot be set for this connection")
             let value
             if (entry.kind === "flag") value = yes(values[entry.name]) ? "Y" : "N"
             else if (entry.validate) value = entry.validate(values[entry.name])
@@ -1191,6 +1193,14 @@ const mailOAuthDefinition = {
     }
 }
 
+// Who changes and tests the printer's connection when the caller does not, as the component that says whose a printer is answers
+// (ownsConnection, as remoteOwned); when it cannot be asked nobody does here.
+function printerKept(networkPrinterId) {
+    const asked = providerConsumers("printer", networkPrinterId)
+    const keeper = asked.consumerList.find(row => row.ownsConnection === true)
+    if (keeper) return text(keeper.recordName) + ": " + text(keeper.use)
+    return asked.failed ? ec.l10n.localize("Whose printer this is could not be read, so it is not changed here") : null
+}
 const printerDefinition = {
     adapterKey: "printer",
     parts: {main: {entity: PRINTER, keyField: "networkPrinterId"}},
@@ -1224,7 +1234,7 @@ const printerDefinition = {
     readOnly: parts =>
         /[:\/]/.test(text(parts.main.serverHost))
             ? ec.l10n.localize("This printer's server names a scheme or a port of its own: an instance administrator changes it in Tools")
-            : null,
+            : printerKept(parts.main.networkPrinterId),
     incomplete: parts => (text(parts.main.serverHost) ? null : ec.l10n.localize("Give the print server")),
     // a fixed page through print#Document, sent also to a printer that waits for this test
     test: parts => {

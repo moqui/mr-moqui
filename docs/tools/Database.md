@@ -56,7 +56,7 @@ The same access controls and secret-field exclusions apply. Deprecation leaves s
 | An entity | An entity find. Conditions are search-form inputs, and the order ends with the primary key so pages are stable | Yes |
 | A view entity, `DbViewEntity` or `DataDocument.<id>` | The same find. A data document's expression fields are read-only columns, computed in the rows | No |
 | SQL (`db`, `sql`) | One `SELECT`, `WITH`, `VALUES` or `TABLE`, wrapped as `SELECT * FROM (sql) q`, run read only and audited | Only when every column is of one table, with its entity's whole primary key and `lastUpdatedStamp`, from a statement with no join, set operation, `DISTINCT`, `GROUP BY` or subquery in its `FROM` |
-| A file (`location`, `sheet`, `headerRow`, `format`, `delimiter`) | CSV, or XLSX, XLSM, XLSB, XLS or ODS. A sheet is cached per node (64 MB); a CSV is read for each call | No |
+| A file (`location`, `sheet`, `headerRow`, `format`, `delimiter`) | CSV, or XLSX, XLSM, XLSB or ODS. A sheet is cached per node (64 MB); a CSV is read for each call | No |
 
 - **Opening a source.** The screen opens an entity by name, a saved view, a SQL result handed over by the SQL
   screen's "Open in grid", or a file.
@@ -117,7 +117,7 @@ refer to one to be deleted (that there are others, for records the user may not 
   refused: "changed or removed by someone else since you loaded it: reload it".
 
 **Export** (`export#DataGrid`): the whole source (conditions, filter, sort, columns), not only the loaded pages, as
-CSV or XLSX.
+CSV or XLSX, after a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)).
 
 - **Size:** an entity source is read through its cursor. XLSX stops at 100,000 rows, a SQL source at 200,000, and
   `truncated` says so.
@@ -129,7 +129,10 @@ CSV or XLSX.
 
 The grid has two modes over the same source. Records is the grid above. Calc shows the source as the data sheet of a
 workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../plans/archive/IronCalc-DB.md)), over
-`org.moqui.calc.CalcServices` (`crates/moqui-calc`). The data sheet is read only; the workbook beside it is edited.
+`org.moqui.calc.CalcServices` (`crates/moqui-calc`). The data sheet is read only, as its rows are the database's: a strip
+over it says so, with buttons to the sheet to type in and, in Data › Grid, to Records, where the rows are changed. A new
+document has that sheet from the start (Sheet1, empty), and an edit tried on a data sheet offers the same two. In both
+modes a key typed on a cell opens it with that key in place of its content, and a double click opens it as it is.
 
 ![Calc mode in Tools › Data › Grid: a Summary sheet of formulas over the WorkEffort data sheet, with a merged title, borders, a conditional format and data bars, and the document's chart below the sheet tabs](../images/calcgrid-calc-mode.png)
 
@@ -141,11 +144,11 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   data sheet can also be a search dataset's documents, in CalcGrid and in Calc: see [CalcGrid and access
   profiles](#calcgrid-and-access-profiles).
 - **A spreadsheet file** opens as a workbook from the File dialog (Open as a workbook): every sheet, and for an xlsx
-  its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
+  or xlsm its formulas, styles and names, calculated by the engine. An xlsb or ods opens as its values with its formulas
   typed over them, in a pass of their own, and calculated by the engine, with no styles: an xlsb's where
   calamine decodes them as the file has them (not one it cannot decode, which is passed by and the
-  rest read, nor one that names another sheet, which calamine 0.38 writes with another column, nor an area with
-  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it puts on the other part), and an ods's
+  rest read, nor one that names another sheet, which calamine 0.38 wrote with another column, nor an area with
+  relative columns, nor a mixed reference, `$A1` or `A$1`, whose `$` it put on the other part), and an ods's
   OpenFormula (`of:=SUM([.A1:.A3])`) translated to Excel's (`SUM(A1:A3)`, `COM.MICROSOFT.` dropped from a function's
   name; a reference across sheets or to another file is not); a cell whose formula is not taken keeps the file's
   value, as one the engine does not take does (a parse error, or a function or name it does not know, which would be
@@ -161,6 +164,15 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   extraction). An xls (Excel 97-2003) is refused, to be
   saved as xlsx or ods: it too is parsed whole, and a few bytes of it can name a long string many times or span a
   sheet's whole grid (`crates/moqui-core/src/service/spreadsheet_guard.rs`).
+- **A CSV or TSV file** opens the same way, as a workbook of one sheet named for the file
+  (`crates/moqui-calc/src/delimited.rs`). Its text is UTF-8 or UTF-16 by its mark, else UTF-8, else Windows-1252. The
+  delimiter is the one a first line `sep=;` names, a tab for a `.tsv` or `.tab`, else the one of comma, semicolon, tab
+  and `|` that its first 20 records agree on. Only what is plainly a number (`-12.50`) is one, and it shows with the
+  digits it has in the file; a decimal of more than 15 digits (`0.30000000000000004`) is the nearest number and shows
+  short (`0.3`), as in Excel. A column with a leading zero or more than 15 digits before the point in it is text in
+  every row, as ids are; dates, percents, currencies, decimal commas and a text that looks like a formula stay text
+  too. Blank lines keep their rows. A file with more than 1,048,576 rows, 16,384 columns or 2 million cells, or with
+  more than 32,767 characters in a cell, is refused and never cut, and so is one that is no text.
 - **The view** (`js/WebrootCalc.js`) holds no data: the server answers the cells in view and a margin
   (`get#CalcCells`, at most 20,000 cells a request, with the merged cells that meet them), so a jump to a far row loads
   nothing between. Sheet tabs are below the sheet, a data sheet marked; the document's charts are below those. A cell
@@ -174,10 +186,12 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   `crates/moqui-calc/src/scope.rs`) share one, and the others get their own, filled as themselves. A workbook not saved
   yet (a new one, a file) is a room of the one person who opened it; saved, it becomes the document's room for their
   scope. A call finds a room only when the caller has it open, at most eight a person; a member is dropped after
-  twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE`
-  and the screen opens the document again, on whichever server it reached.
-- **Editing.** Sheets are added beside the data sheet (the + by the tabs; a right click renames or deletes one), and
-  their cells are edited: a double click opens a cell, the formula bar shows the selected cell's content and takes its
+  twenty minutes without a request, and a room with none. A request for a room that is gone is answered `ROOM_GONE` (in `reasonCodes`)
+  and the screen opens the document again, on whichever server it reached. A saved document's room in which an edit or
+  a calculation failed inside the engine is closed in the same way, with an error in the log, and opened anew from the
+  document and its edits; a workbook not saved yet is loaded again from the room as it is and goes on.
+- **Editing.** Sheets are added beside the data sheet and its first one (the + by the tabs; a right click renames or
+  deletes one), and their cells are edited: typing on a cell or a double click opens it, the formula bar shows the selected cell's content and takes its
   new content on Enter, Delete clears the selection, and rows of cells are pasted from the clipboard. The bar shows a
   formula over a data sheet by its table's columns (`=COUNTA(Enumeration[enumId])`,
   `Enumeration[[enumId]:[description]]`, `Enumeration[[#All],[enumId]]` with the header row), though the engine keeps
@@ -270,12 +284,16 @@ workbook on the server's spreadsheet engine (IronCalc; plan [IronCalc-DB](../../
   or columns, and a refresh with another number of rows, calculate every formula. The toolbar shows how much of the
   server's memory the open workbook takes (from a megabyte), and an author a warning with the time when the last
   calculation took longer than `calc@slow-ms` (250 ms; [Conf settings](#conf-settings)); the server then logs one line
-  naming the document (or the room of one not saved) and the time. An edit's rows of the log, and those of the others
+  naming the document (or the room of one not saved) and the time. The formulas of a calculation may take `calc@max-ms`
+  (2 seconds; the conditional formats are drawn after them and may take as long again): past it the formulas not done hold `#CALC!`, and the toolbar says how many were not calculated in time and which. An edit's rows of the log, and those of the others
   it follows, are applied under the log's lock and calculated once after it, so no editor waits on another's edit's
   calculation; a save still calculates the stored form under the lock. A text that a
-  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, a function with more
+  formula makes is at most 32,767 characters, as in Excel, and an array that does not fit in memory, or that would take
+  what the calculation's formulas hold at a time past about 2 GB, a function with more
   steps than it can take, a LAMBDA that calls itself too deeply, or a formula nested more than 256 levels deep is an error
-  in its cell alone.
+  in its cell alone. Each open workbook has that memory for itself, and a formula that another waits for shares it. What a
+  dynamic array makes the workbook remember of the empty cells its formulas read comes on top, and only the time limit
+  bounds it.
 - **In the terminal** (`moqui tui`, over SSH, the browser's terminal): the grid's list of records has a link to Calc,
   and `?mode=calc` (or a document's `definitionId`) shows the workbook as a sheet, the `calcgrid` component
   ([TUI](../ui/TUI.md#components)): the cells that fit, the formula bar, the sheet tabs and who else has it open,
@@ -302,6 +320,9 @@ their own and deleted. Its sources are entities and views, and search datasets: 
 app shows the screen under its own root ([Mounting the report screens](Monitoring.md#mounting-the-report-screens));
 BOSS shows it under Insights.
 
+The page, its sheet and the terminal's page are in the viewer's language, with the description of an access profile where
+it has a translation. The engine's own errors and notes, and the terminal's menu and status line, are English.
+
 What a person reads there is set in the authorization data, not in a document. A call is made one of two ways:
 
 - **The Tools app's own access** (no profile): every source of the data grid, no filter, for a holder of `TOOLS_APP`.
@@ -313,7 +334,7 @@ What a person reads there is set in the authorization data, not in a document. A
 | Profile artifact | `org.moqui.calc.profile.<profileId>`, a service-type member with `inheritAuthz` Y. CalcGrid enters it before it reads a source, so every find below is authorized by the profile's grant and gets that grant's entity filters, whatever other grants the user holds |
 | Offered entities | A service-type member `org.moqui.calc.entity.<entityName>` (or a pattern) for each entity and view. An offer is CalcGrid's own name, as a report dataset's artifact is: it grants nothing on the entity anywhere else. A view is read only with every member entity offered too |
 | Offered datasets | A service-type member `org.moqui.calc.dataset.<datasetId>` (or a pattern) for each search dataset a data sheet may be over. It grants nothing on the dataset: the dataset is read under its own policy, as the reader (below) |
-| Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view |
+| Grant | An `ArtifactAuthz` of the group for a user group, `AUTHZT_ALWAYS` for view. One for all actions also makes its holders authors, under this profile alone (below) |
 | Row scope | `ArtifactAuthzFilter` rows on that grant, naming `EntityFilterSet`s. The Entity Facade applies them on each find, through a view's aliases too; a filter that cannot be applied fails closed |
 
 - **Refused, not read whole.** Under a grant that has a filter set, an offered entity that no filter of the sets
@@ -347,28 +368,66 @@ What a person reads there is set in the authorization data, not in a document. A
   works in (`setup#UserOrganizationInfo`, which an app's root screen calls; the Dashboards screen, and CalcGrid itself
   when it enters a profile with no screen before it, call it where Mantle is there). With no organization the filters
   match nothing.
-- **Who may do what:** `CALC_GRID` is the screen and its services; `CALC_GRID_AUTHOR` (update on
-  `org.moqui.calc.document`) is making, editing and saving documents. A holder of a profile without it opens the
+- **Who may do what:** `CALC_GRID` is the screen and its services. An author makes, edits and saves documents. Under
+  every profile they hold that is who has `CALC_GRID_AUTHOR` (update on `org.moqui.calc.document`); under one profile
+  alone, who has update on that profile's own artifact (`may_author`). No other profile's rights count, and
+  `get#CalcProfiles` says `canAuthor` for each. A holder of a profile who is no author under it opens the
   documents shared with them, refreshes and exports, and sees the authors' edits as they are made. An author edits a
-  document they read, with the others who have it open; it is its owner's to save and delete.
-- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xls, xlsb or ods, at most
-  32 MB, inflated within 64 MiB) beside the entity: the workbook's sheets, formulas and styles are the new document's,
-  and the entity is its data sheet, added after them and read as the author (`calcUpload`, `open#CalcDocument`
-  `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the entity's table
-  (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it. Under a profile it is
-  an author's, and always over a source; with the Tools app's own access a workbook alone opens as a file does. A
-  workbook with a sheet named as the data sheet, or a table or name of the data sheet's table name, is refused (rename it
-  first), and so is a tab that differs from it only by what a name may hold unseen (a trailing space, a zero-width,
-  bidirectional or other ignorable mark, an accent written apart); one of other letters that look alike is another
-  name. The data sheet holds only the rows its reader may read. Over an entity, without its data it is at most 8 MB,
-  as a saved document is. A saved document's workbook is held the same way when it opens, whatever wrote its
-  definition: what a data sheet holds below its header, and what is drawn over its rows or hides them (conditional
-  formats, merged cells, comments, drawings, links, hidden rows, columns or sheet, a width or height too small to
-  see or too large to see past), is taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain style of their own,
-  never the workbook's first, and its dates in the workbook's date system (a 1904 workbook from Excel for Mac shows the
-  same days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning, so the
-  document still opens; and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is renamed
-  like a data sheet.
+  document they read, with the others who have it open; it is its owner's to save and delete. An author under one
+  profile alone changes only a document whose data that profile offers, or one over no data that is their own, so opening
+  a shared document under another profile gives its reader no edit of it: each state of the room says `canChange`, and
+  `whyReadOnly` to such an author, and the page and the terminal then show the document read only, with that reason. Whether they may save a document is the report
+  engine's to say (`calcAccess` `canSave`: whether `save#Definition` is permitted to them on this screen, which its grant opens and an
+  app's deny closes): where they may not, the page offers Save to Files alone.
+- **A blank spreadsheet** (Blank spreadsheet, or New with no data chosen; `open#CalcDocument` `blank`) is one empty
+  sheet over no data, under a profile an author's, saved and shared as any document.
+- **A workbook to start from.** New takes a workbook file (Start from a workbook: xlsx, xlsm, xlsb, ods, csv or tsv,
+  at most 32 MB, inflated within 64 MiB), alone or beside an entity: the workbook's sheets, formulas and styles are the new
+  document's, and the entity is its data sheet, added after them and read as the author (`calcUpload`,
+  `open#CalcDocument` `workbookBytes`). A formula of the workbook names the data as one typed in CalcGrid does, by the
+  entity's table (`OrderPart[partTotal]`) or its sheet (`OrderPart!B:B`), though the workbook was made without it.
+  Under a profile it is an author's. A workbook alone is a document over no data, as a blank one is; it may open larger
+  than a document stores (8 MB), and is then exported and not saved. By its location (`workbookLocation`) a file opens
+  only with the Tools app's own access. Over an entity a workbook with a sheet named as the data sheet, or a table or
+  name of the data sheet's table name, is refused (rename it first), and so is a tab that differs from it only by what
+  a name may hold unseen (a trailing space, a zero-width, bidirectional or other ignorable mark, an accent written
+  apart); one of other letters that look alike is another name. What the import leaves out of a workbook is gone from
+  the document once it is saved, and from a file written from it. `open#CalcDocument` answers what it can tell of it:
+  `leftOut` (sheets that could not be read), `asValues` (values and formulas, no style) and `lost`: macros, pivot
+  tables, comments, tables, links to other workbooks and form controls by the names of the file's parts, and the
+  engine's notes on its drawings (a shape, a chart of a kind there is none of, a drawing past the first 10,000, charts
+  past 32 MiB). Print settings, data validation, protection and links past about a million are not told. The data sheet
+  holds only the rows its reader may read. Over an entity, without its data it is at most 8 MB, as a saved document is.
+  A saved document's workbook is held the same way when it opens, whatever wrote its definition: what a data sheet
+  holds below its header, and what is drawn over its rows or hides them (conditional formats, merged cells, comments,
+  drawings, links, hidden rows, columns or sheet, a width or height too small to see or too large to see past), is
+  taken off, its widths, heights and frozen panes kept; its cells are drawn in a plain style of their own, never the
+  workbook's first, and its dates in the workbook's date system (a 1904 workbook from Excel for Mac shows the same
+  days); a tab named like a data sheet is renamed (`Orders (renamed)`), with a warning, so the document still opens;
+  and a table or name of the data sheet's elsewhere refuses it. In a room no sheet is renamed like a data sheet.
+- **A file of the viewer's own.** **Open in CalcGrid** in the menus of files ([Openers of a file](../ui/Qvt-Client.md#openers-of-a-file),
+  the file-opener `calcgrid` of Dashboards, Insights and Commons) opens a workbook or CSV of a drive, a mail message or a
+  page as a new document over no data: `calcOpenFile` takes it as `fileSource`, resolved as the viewer
+  (`DocumentSources.js` `fileFor`), under the same bounds as an upload, and writes nothing. It opens under the current
+  access when the viewer authors under that, else under the first they author under (`calcAccess` `fileAccess`). The opener
+  is offered to one who authors under any (`offer#FileOpener`). The sheet of a file that Assist may not open itself (one of a
+  records drive, say) is refused to agents until its user saves it as a document, and the page tells Assist nothing of it
+  (`keptFromAgents`; [Attack surface](../security/Attack-Surface-Tools.md#monitor-dashboards-and-calcgrid-grants)).
+- **Save to Files** (`calcSaveFile`) writes any open sheet as an XLSX to a drive: a copy, beside the file it was opened from
+  or in My files where the viewer may not write there, or a new version of that file. A new version is offered only for
+  an XLSX read whole (nothing in `leftOut`, not `asValues`), on a drive that keeps versions, that the viewer may write;
+  the dialog says what may be lost. It is saved only while the file has the digest it was opened with: otherwise the
+  answer is `conflict` with `currentDigest`, or `gone`, nothing is written, and the user chooses a copy or their version
+  over the change. A sheet with database rows says that the file holds the rows, for everyone who may open it. A
+  workbook over 32 MB is refused (`export#CalcDocument` `maxBytes`) and can be downloaded. The terminal has Save to Files
+  last in its menu, as a copy. A sheet from a file is a scratch workbook: its changes are the room's until they are saved,
+  and the server drops a room after 20 minutes without a request (`room.rs` `IDLE`) or when it restarts. While it has
+  changes that are not saved the page asks for it every four minutes, until twelve hours after the last change, and the
+  terminal every five minutes while its screen is open. The page asks as a check
+  ([Entity Watch](../logic/Entity-Watch.md)), which is no use of the sign-in: a sign-in nobody uses still ends at
+  `session-config@timeout`, and the sheet 20 minutes after it. When the page is left for another screen the room stays, and
+  CalcGrid opened again in the same app and tab within 20 minutes offers the sheet. The list of such sheets is in the
+  tab's memory: closing or reloading the tab loses it, and only the CalcGrid page asks first.
 - **Add to dashboard** puts the cells selected (or the sheet's used area) of a saved document on one of the viewer's
   own dashboards, as a table, bars, a pie or a number: a panel over the dataset `calcgrid` (below). For a document
   with charts it also offers a chart of this document: the panel names the chart by its id and is drawn as the chart
@@ -381,7 +440,12 @@ What a person reads there is set in the authorization data, not in a document. A
   not offer a sheet's source gets that sheet as "Not available" and the rest of the document.
 - **An exported XLSX** holds the rows its exporter could read, and is a file from then on.
 - **A mount** names the profile with `reportPolicy.calcProfile`, or leaves the choice to the viewer among the ones
-  they hold.
+  they hold. With `reportPolicy.calcDocuments` false it keeps no documents: files open and are saved to Files, and Save
+  document, sharing, the list and panels are refused.
+- **The profile `files`** (`CALC_PROFILE_FILES`, `tools/data/MonitoringSecurityData.xml`) offers no entity and no dataset,
+  so its holders author over their own files and read no data by it. An app grants it for all actions; BOSS does to every
+  internal user and shows Commons' CalcGrid under it alone. A profile that offers nothing comes last among the ones a
+  person holds (`held_ids`), so it is never what they read under when they chose none and hold another.
 - **The current access.** The profile a person chooses in CalcGrid (the Data select) is kept as theirs (the user
   preference `calc.profile`, `set#CalcProfile`; `tools` for the Tools app's own access). What an application grants a
   person is so what they see in the Dashboards app too, and they switch between the profiles they hold there.
@@ -473,14 +537,19 @@ both whatever calls them.
     `get#SqlCatalog`.
   - Ctrl+Enter runs the statement at the cursor or the selection; Ctrl+Shift+Enter runs the script.
   - `:name` parameters are bound as values.
+- **Asked once.** Opening the page asks for a sign-in in the last five minutes ([Recent
+  sign-in](../security/Recent-Auth.md#administrators-tools)) and opens the runner for the session (`open#SqlRunner`), which
+  stays open while it is used, to an hour without. No run asks after that; a run in a session that never opened it is
+  refused, a data grid's, a Calc sheet's or an ETL mapping's SQL too.
 - **Read only by default.** `run#Sql` runs statements in a read-only transaction (`SET TRANSACTION READ ONLY`,
   `START TRANSACTION READ ONLY`), so the database refuses writes. A read-only run takes only a query, without the
   calls that reach past the tables (the server's files, other sessions, `pg_notify`, `set_config`, the functions that
-  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres a superuser's run is the role
-  `moqui_sql_reader`'s (`pg_read_all_data`, `pg_monitor`), which the embedded cluster makes at its start and an external
-  server's administrator makes; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
-  too, since MySQL runs it. A run with changes is the connection's own role, the bootstrap superuser's on
-  the embedded cluster. That is why SQL is an `ADMIN_ADV` permission.
+  run SQL text, MySQL's `LOAD_FILE` and `INTO OUTFILE`), and on Postgres it runs as the role
+  `moqui_sql_reader` where the connection may take it: the embedded cluster makes that role at its start, and an external
+  server's administrator may; without it a superuser's read-only run is refused. A MySQL `/*! … */` comment is refused
+  too, since MySQL runs it. A run with changes is the connection's own role: on the
+  embedded cluster `moqui_app`, which owns the databases and is no superuser, so `CREATE DATABASE`, `CREATE ROLE`,
+  `ALTER SYSTEM`, a server file and an extension that is not trusted are refused there.
 - **Allow changes:**
   - With the switch on, Run first asks `classify#Sql`, which lists the statements that may change data.
   - The confirmation gives a one-time token (`moqui.database.SqlRunToken`) for this user, `db` and text, good for ten
@@ -515,7 +584,55 @@ both whatever calls them.
   directory on the server. More than one entity as CSV to the browser is a zip with a file for each. Filter is a
   JavaScript object of field values the records must have, such as `{statusId: 'X'}`.
 - **Snapshots** (`Data/Snapshots.xml`) exports and imports whole snapshots as zips in `runtime/db/snapshot`. Upload
-  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one.
+  Snapshot puts a zip there, replacing one of the same name; Download and Delete act on one. A snapshot made without the
+  `ADMIN_BACKUP_DOWNLOAD` permission (a scheduled job with no user too) has no restricted entity, password or encrypted
+  field and is named `<name>-partial.zip`; any other file is a full one, which only a holder downloads or deletes.
+
+A snapshot can replace accounts, passwords, permissions and scheduled jobs. Import only a file you trust.
+
+A snapshot loads into an instance that has its seed data and an account to sign in with. Upload, Import and Download
+need `ADMIN_BACKUP_DOWNLOAD`, and a snapshot taken by a holder of it has every field. They also need a sign-in of the last
+five minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks for the password first, and keeps the chosen file.
+Every way to start an import by hand asks (the service, its job, Service Run), and so does a change of the import's job, its
+schedule and parameters; a scheduled run does not. The import (the service
+`import#EntityDataSnapshot`, which the page starts as a job) goes on past what it cannot load. The messages of its job run
+begin with the totals and the entities left out, and its errors count what failed by entity; both are cut at 4,000
+characters, and the results of the run have the two lists, by entity, uncut.
+
+- **Order.** An export of every entity writes each one after those its foreign keys name. A record whose related record
+  is not there yet waits for it and is written when that one is, so records that refer to one another load in any order.
+  The records that wait may hold 128 MiB; past that one fails, and says to import the snapshot again.
+- **Records that fail.** A record that is refused or cannot be stored is left out, with the records nested in it, and the
+  others are loaded. The failure of an entity counts its records, names the first five for a reason and tells the first
+  five reasons; the server log has the first 100 records of each entity. Records are written up to 500 at a time, each
+  group in a transaction of its own that **Transaction Timeout** bounds, so an import that is interrupted leaves what it
+  has loaded.
+- **Records already here.** The snapshot's record takes the place of one with the same id, but for its created date and
+  creator, which are kept as at any update, and unless it would change a field that cannot be changed once it is stored:
+  that one fails. A field of type `json`, such as `customFields`, is put on the one here as in any load: the keys the
+  snapshot has change, and a key only the row here has stays ([Custom Fields](../data/Custom-Fields.md#writing)). A
+  history or evidence is not replaced: the audit log, sign-ins, refused uses,
+  visits, secret accesses, the audit of SQL, model calls, job runs (`use="logging"`), changes of authorization, vault events
+  and the others of `SNAPSHOT_KEPT_ENTITY_KEYS` (`crates/moqui-entity/src/entity/sensitive.rs`). The row here stays, and
+  the snapshot's fails unless it is the same. Any instance's ids start at the same number, so the first rows of the
+  snapshot's audit log usually do.
+- **Left out by rule.** The records only their own services may write (external database connections, database jobs, the
+  kept uses of protected files, operation receipts, code agent runs, shared locations and their trails), and the running
+  state of the instance the snapshot was taken from (its sessions, locks and cluster members). Enter the connections
+  again; the rest belongs to the other instance (`snapshot_left_out`, in the same file).
+- **Service elements** of a data file are not run: an export writes none. Each service named fails, with how many elements
+  name it.
+- **Sequences** are raised to the snapshot's and never lowered.
+- **Dummy Fks** makes a dummy record for a related one that is in neither the snapshot nor the database. Without it the
+  record that names it is left out. No dummy is made of an account's permissions or another restricted entity.
+- **Entity rules** are off unless **Disable Entity Eca** is false. With them on, a group that fails is written again in
+  smaller ones, and the rules of its records run again each time, a dozen times or so for the record at fault. What a rule wrote in
+  the group's transaction is undone with it; a service it called in a transaction of its own, a mail it sent or a request
+  it made has then happened more than once.
+- **Encrypted values** open only under the seal they were written under. A snapshot of another instance says so: its
+  keyring is not loaded, nor is a record with an encrypted value, and this instance's own keys stay as they are. To move
+  the whole of an instance, move its `seal.json` too ([Run-Deploy](../Run-Deploy.md#where-secrets-live)), or restore a
+  backup.
 
 ## Schema
 
@@ -749,7 +866,7 @@ installed row, also one the operator may not view.
 | Set | Java tables | Load first | Reasons to review |
 |---|---|---|---|
 | `java-sequences` | `sequence_value_item` | | `invalid-sequence` |
-| `java-copy` | the 255 tables that kept their shape (the same entity, key and fields: parties, products, accounts, facilities, users, types, statuses, units and the rest; the reviewed list is `copy_tables.rs`, and [the copy](../../plans/archive/data-model-review/import/README.md#the-tables-that-kept-their-shape) says what is left out), each row under its Java key, with Java's encrypted fields opened with the source settings' `crypt` and sealed again by the target; a reference to its own table or to one copied after it filled by a second pass (`<table>_links`) | the seed | `installed-row-differs` (the target installs the key with another value, or MR's seed row differs in a value Java's site may have set: a group's `ipAllowed` or `requireAuthcFactor`, a job's `paused`, a template's addresses), `artifact-group-for-review` (an entity sync names an artifact group the target does not have), `pk-value-too-long` (a localized entity field names a record key over 63 characters, MR's `pkValue`, so its key fits a MySQL index), `field-not-in-target` (a column MR has no field for holds a value), `secret-not-sealed`, `source-key-missing`, `source-decryption`, `target-key-changed`, `target-entity-missing`; excluded `installed-seed-kept` and `seed-parent-kept` (MR's seed defines the row: types, statuses, flows, units, geography, documents, templates, themes, the seed's saved forms and finds, translations, jobs, payroll tables, groups and permissions; a detail row goes with its parent only where the journal says the parent is the seed's), `no-links`; the remarks count the passwords left out (a hash MR's login does not verify, and every reset password; a password of no type has Java's default conf's, SHA-256), the card security codes left out (PCI DSS) and the accounts that share a username's canonical form |
+| `java-copy` | the 255 tables that kept their shape (the same entity, key and fields: parties, products, accounts, facilities, users, types, statuses, units and the rest; the reviewed list is `copy_tables.rs`, and [the copy](../../plans/archive/data-model-review/import/README.md#the-tables-that-kept-their-shape) says what is left out), each row under its Java key, with Java's encrypted fields opened with the source settings' `crypt` and sealed again by the target, and a time Java kept where MR keeps a calendar day (a deal's expected close) as the day it was in the source database's zone; a reference to its own table or to one copied after it filled by a second pass (`<table>_links`) | the seed | `installed-row-differs` (the target installs the key with another value, or MR's seed row differs in a value Java's site may have set: a group's `ipAllowed` or `requireAuthcFactor`, a job's `paused`, a template's addresses), `artifact-group-for-review` (an entity sync names an artifact group the target does not have), `pk-value-too-long` (a localized entity field names a record key over 63 characters, MR's `pkValue`, so its key fits a MySQL index), `field-not-in-target` (a column MR has no field for holds a value), `secret-not-sealed`, `source-key-missing`, `source-decryption`, `target-key-changed`, `target-entity-missing`; excluded `installed-seed-kept` and `seed-parent-kept` (MR's seed defines the row: types, statuses, flows, units, geography, documents, templates, themes, the seed's saved forms and finds, translations, jobs, payroll tables, groups and permissions; a detail row goes with its parent only where the journal says the parent is the seed's), `no-links`; the remarks count the passwords left out (a hash MR's login does not verify, and every reset password; a password of no type has Java's default conf's, SHA-256), the card security codes left out (PCI DSS) and the accounts that share a username's canonical form |
 | `java-logins` | `user_login_history`, each row under an id made from its Java key (`passwordUsed` is never read) | `java-copy` (accounts, visits) | |
 | `java-agents` | `llm_skill` a person wrote (no source file) as `AgentSkill`, `llm_lesson` as `AgentLesson` (12 [#52](../../plans/archive/Data-Model-Review.md#12-the-smaller-questions)); a file-backed skill the target has with the same body is taken as that row | the seed | `skill-status-unmapped`, `skill-risk-unmapped`, `skill-name-in-target`, `installed-skill-differs`, `lesson-skill-unknown`, `lesson-status-unmapped`; excluded `skill-file-in-target`, `skill-source-file` |
 | `java-grants` | `user_group_member`, `user_group_permission`, their `entity_audit_log` rows | groups, permissions | `conflicting-seed-override`, `missing-seed-override`, `seed-override-differs` |
@@ -816,10 +933,11 @@ WHERE pk_primary_value LIKE 'JH%' OR pk_primary_value LIKE 'JM%' GROUP BY 1, 2, 
 
 A verification code is never copied: its rows have `_VALUE_NOT_IMPORTED_` where there was a value. An encrypted field's
 copies are opened with the source's key, which the source settings must give, and sealed for their new row. Java kept the
-first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. The other values are
-Java's text, where a date and time is in epoch milliseconds. The grants' rows are imported by `java-grants`. A shipment
-label imported as a `ShipmentPackageLabel` has no history of its own: Java's history of the label fields stays with the
-package's route segment, which kept its key.
+first 4000 characters of a value, so a longer encrypted one is `_ENCRYPTED_VALUE_NOT_KEPT_:4000`. A value of a field
+that is a calendar day here is its day in the source server's zone. The other values are Java's text, where a date and
+time is in epoch milliseconds. The grants' rows are imported by `java-grants`. A shipment label imported as a
+`ShipmentPackageLabel` has no history of its own: Java's history of the label fields stays with the package's route
+segment, which kept its key.
 
 ### Run the fixture
 
@@ -866,6 +984,8 @@ package's route segment, which kept its key.
    The optional TLS fields are `ssl_mode` and `ssl_root_cert`. The optional `password_hash_type` is the hash type of
    Java's passwords (its conf's `password@encrypt-hash-type`) when it is not Java's default `SHA-256`, written on each
    imported password; MR verifies `SHA-256`, `SHA-1` (`SHA`) and `argon2`, and another is refused by name.
+   The optional `crypt` (`pass`, `salt`, `iterations`, `algorithm`) is the key of Java's encrypted fields; the import then
+   needs `moqui_conf__entity_facade__crypt_read_java=true`, since a server refuses Java's formats by default.
 
    ```json
    {"snapshot":"fixture-001","db_type":"postgres","host":"127.0.0.1","port":5432,
@@ -959,7 +1079,7 @@ The file is JSON or `NAME=value` lines; what it leaves out comes from the enviro
 | `host`, `port`, `database`, `user`, `password` | `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` (or `PGPASSFILE`) | the Java database, read by `pg_dump` |
 | `ssl_mode`, `ssl_root_cert` | `PGSSLMODE`, `PGSSLROOTCERT` (and libpq's other `PGSSL*`, `PGSERVICE`) | TLS to it; `verify-full` when the host is not this machine |
 | `time_zone`, `server_time_zone` | `JAVA_TIME_ZONE`, `JAVA_SERVER_TIME_ZONE` | required: Java's zones ([the source's time zone](../../plans/archive/data-model-review/import/README.md#the-sources-time-zone)) |
-| `crypt` (`pass`, `salt`, `iterations`, `algorithm`) | `JAVA_CRYPT_PASS`, `_SALT`, `_ITERATIONS`, `_ALGORITHM` | Java's `entity_ds_crypt_*`, for the encrypted fields; the last three default to Java's |
+| `crypt` (`pass`, `salt`, `iterations`, `algorithm`) | `JAVA_CRYPT_PASS`, `_SALT`, `_ITERATIONS`, `_ALGORITHM` | Java's `entity_ds_crypt_pass` and its `entity-facade` element's `crypt-salt`, `crypt-iter` and `crypt-algo`, for the encrypted fields; the last three default to Java's. The rehearsal then sets `entity-facade@crypt-read-java` for its targets |
 | `owner_as_of` | `JAVA_OWNER_AS_OF` | the frozen instant, UTC epoch milliseconds |
 | `content_index` | `JAVA_CONTENT_INDEX` | the private index of the copied files (the import README's record files) |
 
@@ -1009,7 +1129,8 @@ is in a table no set reads (the inventory's exclusions), and the report counts t
   - It is not in the menu. Overview links to it ("External databases") only when the server offers external
     databases to the user.
   - Saving replaces a connection whole, under the password-clearing rule.
-- **Speed Test:** Java's entity speed test, as it was.
+- **Speed Test:** Java's entity speed test. It runs on the Run button's POST, for at most 2,000 calls of each kind, never as the page
+  opens, and shows its results once.
 
 ## External databases
 
@@ -1068,6 +1189,18 @@ cancel, table maintenance or entity sources.
   room's state carries it (`slowMs`, beside `evaluateMs`), an author sees a warning with the time, and the server logs
   each slow calculation once, at warn, with the document and the time. Read at each calculation; a value that is not a
   positive number keeps 250. The environment sets it as `moqui_conf__calc__slow_ms`.
+- **`calc@max-ms`** (default `2000`, `0` for no limit): how long the formulas of an open document, a save or a refresh
+  may take. The conditional formats are drawn after them and may take as long again; the rules not come to by then are
+  not drawn. A refresh's stored form and its new rows share the one limit. Past it the formulas not done yet, the one at
+  work and those after it, hold `#CALC!` with the note "Not calculated in time", and so does a formula that reads one
+  (IFERROR and COUNT do not make a value of it); the others keep their values, so one slow formula holds up the others
+  who have the sheet open no longer than that. The room's state names them (`lateCells`, the first 20, and
+  `lateCount`, with `maxMs`) and the views say so. Such a formula is calculated again when its formula is written,
+  when anything its formula names changes (the cells and ranges it refers to, those its names stand for, every sheet
+  for INDIRECT, OFFSET, a table or a named function), or when everything is (inserting rows, a refresh with another
+  number of rows). Read at each calculation; the environment sets it as `moqui_conf__calc__max_ms`. An export holds
+  nobody up and has no limit, and an agent's edit is tried apart in its own process with its own bounds, not this
+  one.
 
 ```xml
 <entity-facade query-stats="true">
@@ -1093,8 +1226,9 @@ are sealed permissions, beside `SQL_RUNNER_WEB` and `GROOVY_SHELL_WEB`: a `UserG
 written only by a caller who has it.
 
 SQL and ETL from SQL read past the entity facade's authorization and field encryption; an encrypted column shows its
-ciphertext. On the embedded cluster they run as the database superuser. That is why they need `ADMIN_ADV`
-permissions.
+ciphertext. That is why they need `ADMIN_ADV` permissions. On the embedded cluster they run as the owner of the
+databases, not as the superuser
+([Roles of the embedded cluster](../security/Attack-Surface-Data.md#roles-of-the-embedded-cluster)).
 
 The public demo replaces SQL, Data Load, Export and Snapshots, Activity, Queries, Connections and Speed Test with a
 disabled screen (`runtime/components/dev/demo/MoquiConf.xml`).
@@ -1120,7 +1254,6 @@ services. The generic tools, entity REST, request loads, ETL targets and every e
 
 - The spreadsheet features and the other items deferred by the plan:
   - saving grid edits to an external database;
-  - SQL on the embedded cluster as a role without superuser;
   - query stats gathered from every cluster member;
   - a load that skips failed rows.
   - Listed in [plans/Remaining-Work.md](../../plans/Remaining-Work.md).

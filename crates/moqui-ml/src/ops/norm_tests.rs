@@ -74,3 +74,13 @@ fn a_weight_of_the_wrong_size_is_refused() {
         "{err}"
     );
 }
+
+#[test]
+fn silu_mul_is_silu_then_a_product() {
+    let x = tensor("ops", "norm_x");
+    let up = (&x * 2.0).unwrap();
+    let want = (x.silu().unwrap() * &up).unwrap();
+    assert_close(&crate::ops::silu_mul(&x, &up).unwrap(), &want, 1e-6, 1e-6, "silu_mul");
+    let half = x.to_dtype(half_dtype(&x.device())).unwrap();
+    assert_eq!(crate::ops::silu_mul(&half, &half).unwrap().dtype(), half.dtype());
+}

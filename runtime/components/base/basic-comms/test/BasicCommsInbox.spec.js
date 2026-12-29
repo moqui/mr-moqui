@@ -70,7 +70,7 @@ function makeUser(userId, username, groupId) {
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(USER, "basic.comms.inbox", null)
+        makeUser(USER, "basic.comms.inbox", "BASIC_COMMS_USERS")
         makeUser(CLIENT, "basic.comms.inbox.client", "BOSS_PROJECT_CLIENT")
         // A local-only SMTP endpoint for MailCapture, its account, Inbox and one received message.
         store("moqui.basic.email.EmailServer", {emailServerId: ACCOUNT + "_SMTP", smtpHost: "127.0.0.1", smtpPort: "1", smtpStartTls: "N"})
@@ -260,7 +260,21 @@ feature("a reply starts from the account it came to, is kept as a draft and disc
         const party = compose("resolve#Recipients", {chipList: [{value: "party:SOMEONE", label: "Someone"}], mode: "email"})
         const internal = compose("send#Compose", {fromValue: "internal", toJson: "[]", body: "<p>x</p>"})
         const discarded = compose("discard#ComposeDraft", {emailMessageId: saved.emailMessageId})
-        const users = compose("search#Recipients", {term: "basic.comms.inbox.client"})
+        // a colleague is offered; someone from outside and one of the system's own accounts are not
+        sys(() => {
+            for (const [userId, username] of [["BCI_RCP_MATE", "bci.recipient.mate"], ["BCI_RCP_OUTSIDE", "bci.recipient.outside"],
+                ["BCI_RCP_SYSTEM", "_bci.recipient.system"]]) {
+                if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count()) continue
+                ec.entity.makeValue("moqui.security.UserAccount").setAll({userId, username, userFullName: username, emailAddress: username + "@example.com"}).create()
+            }
+            const past = new Date(Date.now() - 60000)
+            ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: "BCI_RCP_EXT", description: "Spec outside people"}).createOrUpdate()
+            for (const [entity, fields] of [["UserGroupPermission", {userPermissionId: "EXTERNAL_USER"}], ["UserGroupMember", {userId: "BCI_RCP_OUTSIDE"}]]) {
+                if (ec.entity.find("moqui.security." + entity).condition("userGroupId", "BCI_RCP_EXT").count()) continue
+                ec.entity.makeValue("moqui.security." + entity).setAll(Object.assign({userGroupId: "BCI_RCP_EXT", fromDate: past}, fields)).create()
+            }
+        })
+        const users = compose("search#Recipients", {term: "bci.recipient"})
         return {started, saved, party, internal, discarded, users}
     },
     then({started, saved, party, internal, discarded, users}) {
@@ -274,7 +288,7 @@ feature("a reply starts from the account it came to, is kept as a draft and disc
         party.errors.includes("is not an email address")
         internal.errors.includes("Internal messages are not available here")
         discarded.errors == ""
-        users.optionList.some(option => option.value.includes("basic.comms.inbox.client@example.com"))
+        users.optionList.map(option => option.value).join() == '"bci.recipient.mate" <bci.recipient.mate@example.com>'
     }
 })
 
@@ -299,7 +313,13 @@ feature("a refused recipient is said once, and a From the user may only read say
             ec.message.clearErrors()
             refusedRow = sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailMessageId", original.emailMessageId).one())
             beforeCorrection = matching().length
-            corrected = compose("send#Compose", Object.assign({}, draftFields, {toJson: chips("pat@example.org"), ccJson: "[]", bccJson: "[]", holdSeconds: 0}))
+            // A claimed send is reauthorized against the screen grant after commit.
+            ec.artifactExecution.push("component://basic-comms/screen/BasicComms.xml", "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+            try {
+                corrected = compose("send#Compose", Object.assign({}, draftFields, {toJson: chips("pat@example.org"), ccJson: "[]", bccJson: "[]", holdSeconds: 0}))
+            } finally {
+                ec.artifactExecution.pop()
+            }
             if (!ec.factory.waitWorkerPoolEmpty(30)) throw new Error("The corrected send did not finish")
             delivered = matching()
         } finally {
@@ -352,14 +372,17 @@ feature("Mail offers only what an account allows and asks before deleting foreve
             .render("apps/BasicComms/Inbox/MessageDetail", {emailMessageId: MESSAGE}, null))
         const print = {output: String(printed.output || ""), errors: Array.from(printed.errorMessages || []).join(" | ")}
         ec.message.clearErrors()
-        const gated = (source.match(/<q-item v-if="data\.recordsAvailable" clickable v-close-popup @click="(openLink|createFrom)\(/g) || []).length
-        return {source, detail, composer, print, mailScreen, gated}
+        const gated = (source.match(/<q-item v-if="data\.recordsAvailable( && !hide\.mailRequests)?" clickable v-close-popup @click="(openLink|createFrom)\(/g) || []).length
+        // in both menus the request alone may also be left out by the app that mounts the Inbox (ScreenMount.js)
+        const requests = (source.match(/hide\.mailRequests" clickable v-close-popup @click="createFrom\([\w.]+, 'request'\)"/g) || []).length
+        return {source, detail, composer, print, mailScreen, gated, requests}
     },
-    then({source, detail, composer, print, mailScreen, gated}) {
+    then({source, detail, composer, print, mailScreen, gated, requests}) {
         // linking to a record and Create a task, request or event are an app's (its inbox-source): on a plain server neither
         // More menu nor MessageDetail offers them
         mailScreen.includes("recordsAvailable: !!ran.source")
         gated == 8
+        requests == 2
         !/<q-item clickable v-close-popup @click="(openLink|createFrom)\(/.test(source)
         detail.includes('<container-dialog id="LinkRecordDialog" condition="recordsAvailable"')
         // COM-UI-021: the mutations are gated on the account's send right, and applyAction refuses the rest
@@ -399,7 +422,7 @@ feature("the operations go to the app's inbox-source when the user may open it, 
         ec.user.internalLoginUser("basic.comms.inbox.client")
         const client = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "get#InboxData", parameters: {}})
         const app = bossInstalled ? null : client
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const john = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "get#InboxData", parameters: {}})
         const unknown = attempt("org.moqui.comms.InboxServices.run#Operation", {operation: "drop#Everything", parameters: {}})
         return {client, john, unknown, app}
@@ -421,7 +444,7 @@ const exampleInstalled = ec.resource.getLocationReference("component://example/s
 feature("Home adds the apps' home-source boxes and leaves out one that fails; the contact card is a provider's, else the address alone", {
     when() {
         if (!exampleInstalled) return {skip: true}
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the example's failing source fails only for a user who asks it to (dev/example ExampleServices.xml)
         const sources = (() => {
             ec.user.setPreference("example.gallery.homeFailing", "Y")
@@ -500,7 +523,7 @@ feature("Mail renders the message-actions slot in a message's menus, and createR
         // a user who may open no app with a create-from provider: the framework's screens alone
         ec.user.internalLoginUser("basic.comms.inbox")
         const none = sys(() => render("Inbox/Mail/createRecord", {kind: "lead", emailMessageId: MESSAGE}, "post"))
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const items = bossInstalled
             ? JSON.parse(String(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("extItems/apps/BasicComms/Inbox/Mail", {}, null).output || "{}"))
             : null

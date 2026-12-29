@@ -22,7 +22,7 @@
 //! out, both with no key, and then the login.
 //! Plain `http://` is refused except to this machine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -124,13 +124,33 @@ impl Http {
     }
 }
 
-/// `https://host:port` from what the user typed, refusing plain http to anything but loopback.
-fn base_url(server: &str) -> Result<String, Error> {
+/// Whether a url's `host` is this machine: `localhost`, or a loopback address.
+fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host
+            .trim_start_matches('[')
+            .trim_end_matches(']')
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
+}
+
+/// What a client that sends a login key says of an answer that goes elsewhere: it follows none, since the key would go
+/// along.
+pub(crate) fn moved(status: reqwest::StatusCode, headers: &reqwest::header::HeaderMap) -> Option<String> {
+    let location = headers.get(reqwest::header::LOCATION)?.to_str().ok()?;
+    status
+        .is_redirection()
+        .then(|| format!("it answers from {location}: name that server's address"))
+}
+
+/// `https://host:port` from what the user typed, refusing plain http to anything but loopback: what every command that
+/// sends a login key connects to.
+pub(crate) fn base_url(server: &str) -> Result<String, Error> {
     let url = reqwest::Url::parse(server.trim()).map_err(|err| Error::new(format!("--server {server}: {err}")))?;
     let host = url.host_str().unwrap_or("");
     match url.scheme() {
         "https" => {}
-        "http" if matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1") => {}
+        "http" if is_loopback(host) => {}
         "http" => {
             return Err(Error::new(format!(
                 "--server {server}: plain http sends the login over the network; use https, or http to localhost"
@@ -254,6 +274,18 @@ impl Transport for Http {
                 crate::tui::page_path_header(&ask.page),
             );
         }
+        if !ask.page_parameters.is_empty() {
+            request = request.header(moqui_core::screen::PAGE_PARAMETERS_HEADER, ask.page_parameters.as_str());
+        }
+        if !ask.suite.is_empty() {
+            request = request.header(moqui_core::screen::SUITE_HEADER, ask.suite.as_str());
+        }
+        if let Some(tab) = crate::tui::tab_ask() {
+            request = request.header(moqui_core::watch::TAB_HEADER, tab.header);
+            if tab.check {
+                request = request.header(moqui_core::watch::CHECK_HEADER, "1");
+            }
+        }
         if let Some(stored) = self.stored() {
             request = request.header("login_key", stored.key);
         }
@@ -362,6 +394,20 @@ impl Pushes for RemotePushes {
     }
 }
 
+/// A frame as it is written on the socket. The server knows one of a form filled in together by its first name.
+fn socket_text(frame: &serde_json::Value) -> String {
+    let text = frame.to_string();
+    let Some((kind, mut rest)) = frame.get("form").zip(frame.as_object().cloned()) else {
+        return text;
+    };
+    rest.remove("form");
+    let rest = serde_json::Value::Object(rest).to_string();
+    match rest.strip_prefix('{') {
+        Some("}") | None => format!("{{\"form\":{kind}}}"),
+        Some(rest) => format!("{{\"form\":{kind},{rest}"),
+    }
+}
+
 /// The rooms the client joined, by room and client, each with its join frame: sent again on each new socket, as the
 /// browser's sheet joins again when its socket opens (the server let the old socket's go). No place is sent with
 /// them: the server takes a join after looking at the room and a place at once, so a place sent behind its join would
@@ -369,12 +415,23 @@ impl Pushes for RemotePushes {
 #[derive(Debug, Default)]
 pub(crate) struct Rooms {
     joined: BTreeMap<(String, String), serde_json::Value>,
+    /// The forms filled in together with others, by their keys. The session itself joins them again.
+    forms: BTreeSet<String>,
 }
 
 impl Rooms {
     /// Keep what a frame the client sends changes: a join, a leave.
     pub(crate) fn note(&mut self, frame: &serde_json::Value) {
         let field = |name: &str| frame[name].as_str().unwrap_or_default().to_string();
+        match frame["form"].as_str() {
+            Some("join") => {
+                self.forms.insert(field("key"));
+            }
+            Some("leave") => {
+                self.forms.remove(&field("key"));
+            }
+            _ => {}
+        }
         let key = (field("room"), field("client"));
         match frame["calc"].as_str() {
             Some("join") => {
@@ -387,6 +444,15 @@ impl Rooms {
         }
     }
 
+    /// How long the frames queued may wait for a read of the socket to end.
+    fn poll(&self) -> Duration {
+        if self.forms.is_empty() {
+            PUSH_POLL
+        } else {
+            FORM_POLL
+        }
+    }
+
     /// The frames that put the client back in its rooms on a new socket: the joins.
     pub(crate) fn again(&self) -> Vec<serde_json::Value> {
         self.joined.values().cloned().collect()
@@ -395,6 +461,8 @@ impl Rooms {
 
 /// How often a socket read gives up waiting so the push thread can see it was stopped, and send the frames queued.
 const PUSH_POLL: Duration = Duration::from_millis(200);
+/// The same while a form is filled in with others, who wait for what is typed, as a save does.
+const FORM_POLL: Duration = Duration::from_millis(20);
 
 /// A stream the notification socket reads: plain, or TLS for https.
 trait Duplex: std::io::Read + std::io::Write {}
@@ -437,7 +505,10 @@ impl Http {
         let https = url.scheme() == "https";
         let port = url.port().unwrap_or(if https { 443 } else { 80 });
         let tcp = std::net::TcpStream::connect((host.as_str(), port)).map_err(|err| err.to_string())?;
-        tcp.set_read_timeout(Some(PUSH_POLL)).map_err(|err| err.to_string())?;
+        let timed = tcp.try_clone().map_err(|err| err.to_string())?;
+        rooms.forms.clear();
+        let mut poll = rooms.poll();
+        timed.set_read_timeout(Some(poll)).map_err(|err| err.to_string())?;
         let stream: Box<dyn Duplex + Send> = if https {
             let mut roots = rustls::RootCertStore {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
@@ -469,6 +540,8 @@ impl Http {
                 .send(tungstenite::Message::Text(frame.to_string().into()))
                 .map_err(|err| err.to_string())?;
         }
+        // the session says again what it shows, as what it said before was of the last socket
+        sink(crate::tui::socket_push(&serde_json::json!({ "watch": "open" })));
         loop {
             if stop.load(Ordering::Relaxed) {
                 let _ = socket.close(None);
@@ -477,8 +550,12 @@ impl Http {
             for frame in outgoing.try_iter() {
                 rooms.note(&frame);
                 socket
-                    .send(tungstenite::Message::Text(frame.to_string().into()))
+                    .send(tungstenite::Message::Text(socket_text(&frame).into()))
                     .map_err(|err| err.to_string())?;
+            }
+            if rooms.poll() != poll {
+                poll = rooms.poll();
+                timed.set_read_timeout(Some(poll)).map_err(|err| err.to_string())?;
             }
             match socket.read() {
                 Ok(tungstenite::Message::Text(text)) => {

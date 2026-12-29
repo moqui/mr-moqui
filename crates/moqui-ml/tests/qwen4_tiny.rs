@@ -785,6 +785,10 @@ fn many_images_hold_no_one_up_and_stop_when_asked() {
 /// More images than a tower on the CPU has time for are refused as the call starts to see them, not when its time is over.
 #[test]
 fn images_past_a_calls_time_are_refused_at_once() {
+    if common::tiny_device() != moqui_ml::device::DeviceKind::Cpu {
+        // a GPU's tower has the time for these
+        return;
+    }
     let dir = scratch("time");
     let engine = shared_engine();
     let session = engine.open(&shared_spec(&dir, 1), "a", json!({})).unwrap();

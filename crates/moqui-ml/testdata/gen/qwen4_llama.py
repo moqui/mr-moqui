@@ -1,4 +1,4 @@
-# llama.cpp's references for a Qwen4 GGUF (tests/qwen4.rs, plans/Qwen4-Metal.md), asked of a running llama-server: the
+# llama.cpp's references for a Qwen4 GGUF (tests/qwen4.rs, plans/archive/Qwen4-Metal.md), asked of a running llama-server: the
 # two short prompts' greedy tokens and top 5 log probabilities, printed as the test's constants, and for the long ones
 # testdata/qwen4/long_<tokens>_<quant>.json (the prompt stays in long_<tokens>.json).
 # Run: <llama.cpp>/build/bin/llama-server -m <body.gguf> -c 16384 --port 8099 ..., then

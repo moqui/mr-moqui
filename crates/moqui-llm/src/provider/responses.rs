@@ -84,6 +84,9 @@ impl Protocol for Responses {
                 );
             }
         }
+        if let Some(ttl) = &target.model.behavior.prompt_cache_ttl {
+            body.insert("prompt_cache_options".to_string(), json!({"ttl": ttl}));
+        }
         let mut body = Json::Object(body);
         apply_patches(&mut body, target, request.level(target));
         if let Json::Object(map) = &mut body {
@@ -371,12 +374,15 @@ fn finish_of(kind: &str, response: &Json) -> Finish {
     Finish::Stop
 }
 
-/// Usage from a Responses `usage` object.
+/// Usage from a Responses `usage` object: OpenAI's cache writes (`input_tokens_details.cache_write_tokens`) are within
+/// its input, those kept twelve hours counted apart where it says (`cache_write_tokens_details.ttl_12h_tokens`).
 pub fn usage_of(usage: &Json) -> Usage {
     Usage {
         input: count(usage.get("input_tokens")),
         cached_input: count(usage.pointer("/input_tokens_details/cached_tokens")),
-        cache_write: 0,
+        cache_write: count(usage.pointer("/input_tokens_details/cache_write_tokens")),
+        cache_write_1h: 0,
+        cache_write_12h: count(usage.pointer("/input_tokens_details/cache_write_tokens_details/ttl_12h_tokens")),
         output: count(usage.get("output_tokens")),
         reasoning: count(usage.pointer("/output_tokens_details/reasoning_tokens")),
     }

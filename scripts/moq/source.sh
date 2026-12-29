@@ -16,6 +16,15 @@ enable_offline_build() {
         [ -f "$pg.sha256" ] || die "source release has no Postgres payload for ${pg##*/}"
         (cd "$ROOT/vendor/postgres" && sha256_check "${pg##*/}.sha256") || die "Postgres checksum failed"
         export MOQUI_PG_ARCHIVE="$pg"
+        # pgvector's source is in the release; ensure_pgvector builds it for this platform under target/
+        local pgvector
+        pgvector=$(find "$ROOT/vendor/pgvector" -maxdepth 1 -name 'pgvector-*.tar.gz' 2>/dev/null | head -n 1)
+        if [ -n "$pgvector" ]; then
+            (cd "$ROOT/vendor/pgvector" && sha256_check "${pgvector##*/}.sha256") || die "pgvector checksum failed"
+            export MOQUI_PGVECTOR_SRC="$pgvector"
+            pgvector=$("$ROOT/scripts/pg-payload.sh" pgvector-path) || return 1
+            export MOQUI_PGVECTOR_ARCHIVE="$ROOT/target/offline-pgvector/${pgvector##*/}"
+        fi
         # no .git in a source release: the server, the ML helper and the GPL helper's record name the released commit
         local revision
         if [ -z "${MOQUI_BUILD_REVISION:-}" ] && revision=$(source_release_revision .); then
@@ -85,6 +94,7 @@ task_source_archive() (
     if [ ${#addons[@]} -gt 0 ]; then
         app=$temp/app
         write_app_crate "$app" "${addons[@]}"
+        check_crate_sources "$app/Cargo.toml" "$app/Cargo.lock"
         cargo fetch --manifest-path "$app/Cargo.toml"
         cp "$app/Cargo.lock" "$tree/vendor/app-Cargo.lock"
         sync+=(--sync "$app/Cargo.toml")
@@ -98,14 +108,19 @@ task_source_archive() (
     while IFS= read -r arg; do gpl_patches+=("$arg"); done < <(gpl_helper_patches "$tree/helpers/mr-gpl-helper" "$tree/crates")
     mkdir -p "$temp/gpl-helper"
     cp -R "$tree/helpers/mr-gpl-helper/." "$temp/gpl-helper/"
+    gpl_helper_lock_crates "$temp/gpl-helper" "$tree/crates"
     (cd "$temp/gpl-helper" && cargo "${gpl_patches[@]}" vendor --versioned-dirs --no-delete "$tree/vendor/cargo" >/dev/null)
     sed 's|^directory = .*|directory = "../vendor/cargo"|' "$temp/cargo-config" >"$tree/vendor/cargo-config.toml"
     mkdir -p "$tree/vendor/gpl-helper/ffmpeg-downloads"
-    if [ -d "$ROOT/target/gpl-helper/ffmpeg-downloads" ]; then
-        find "$ROOT/target/gpl-helper/ffmpeg-downloads" -maxdepth 1 -type f ! -name '.*' \
-            -exec cp -p {} "$tree/vendor/gpl-helper/ffmpeg-downloads/" \;
-    fi
-    bash "$(gpl_helper_ffmpeg_script "$tree/helpers/mr-gpl-helper")" --fetch --cache "$tree/vendor/gpl-helper/ffmpeg-downloads"
+    # of the tarballs a build left here, those whose sums this revision's script pins; it downloads the others
+    local ffmpeg file sum
+    ffmpeg=$(gpl_helper_ffmpeg_script "$tree/helpers/mr-gpl-helper")
+    for file in "$ROOT"/target/gpl-helper/ffmpeg-downloads/*; do
+        [ -f "$file" ] || continue
+        sum=$(sha256_line "$file")
+        ! grep -qF -- "${sum%% *}" "$ffmpeg" || cp -p "$file" "$tree/vendor/gpl-helper/ffmpeg-downloads/"
+    done
+    bash "$ffmpeg" --fetch --cache "$tree/vendor/gpl-helper/ffmpeg-downloads"
     chmod 644 "$tree/vendor/gpl-helper/ffmpeg-downloads"/*
     # every component's npm projects (build/js-build.json), from the clean checkouts the tree was exported from; an
     # invalid js-build.json would leave its locks out of the archive, so it stops the archive
@@ -127,6 +142,10 @@ task_source_archive() (
         cp "$payload" "$tree/vendor/postgres/"
         (cd "$tree/vendor/postgres" && sha256_line "${payload##*/}" >"${payload##*/}.sha256")
     done
+    # pgvector's source at the pinned commit: an offline build builds it for its own platform (enable_offline_build)
+    "$ROOT/scripts/pg-payload.sh" pgvector-source "$tree/vendor/pgvector"
+    payload=$(find "$tree/vendor/pgvector" -maxdepth 1 -name 'pgvector-*.tar.gz' | head -n 1)
+    (cd "$tree/vendor/pgvector" && sha256_line "${payload##*/}" >"${payload##*/}.sha256")
     cat >"$tree/SOURCE-RELEASE.txt" <<RELEASE
 Source archive of $label. Install the Rust toolchain in rust-toolchain.toml, its wasm32-unknown-unknown target,
 Node 22.13 or later with npm, and the system prerequisites in docs/Build-Test.md. Build with

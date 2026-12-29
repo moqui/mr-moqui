@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     its counts (sent, acknowledged, failed, waiting), the devices whose pushes of the last day went unacknowledged first,
     marked; and the totals. org.moqui.ui.NotificationServices.find#PushHealth, which needs the PushHealthAdmin permission.
     basic-comms' MoquiConf.xml mounts this in the tools System app. -->
+<!-- hemp: basic-comms:outline/ChatNetworks -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Push Health" default-menu-index="22" menu-image="sym_o_notifications_active" menu-image-type="icon">
 
@@ -56,6 +57,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="m-muted" text="No devices yet. A device appears when a user turns notifications on in a browser or signs in with the app."/>
             </widgets></section>
             <section name="DeviceBox" condition="deviceList.length"><widgets><container-box><box-body-nopad>
+                <!-- hemp: basic-comms:outline/ChatNetworks#exn2w -->
                 <form-list name="DeviceList" list="deviceList" skip-form="true" paginate="false">
                     <field name="userName"><default-field title="User"><display style="text-weight-medium"/></default-field></field>
                     <field name="deviceText"><default-field title="Device"><display/></default-field></field>

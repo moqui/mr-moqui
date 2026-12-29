@@ -11,6 +11,8 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   (`commands.rs`), the page bridge (`bridge.js`), the lifecycle (`lib.rs`), and the incoming call on a locked phone
   (`calls.rs`, `native.rs` and the Kotlin `CallManager`, `CallConnectionService`, `CallService`,
   `IncomingCallActivity`, `Native`, `Push`; [Mobile-Client](../../docs/ui/Mobile-Client.md#the-incoming-call-mt2)),
+  what the pages download (`download.rs` and the Kotlin `Downloads`;
+  [Mobile-Client](../../docs/ui/Mobile-Client.md#downloads)),
   the outbox sent in the background (`native.rs` and the Kotlin `FlushWorker`, WorkManager), and the phone's dialer and
   contacts through the app (`dial.rs` and the Kotlin `DialAccount`, `PhoneBook`;
   [Mobile-Client](../../docs/ui/Mobile-Client.md#the-phones-dialer-and-contacts)), and the native screen share in a
@@ -23,7 +25,8 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   and the phone APK's plugins seen from the app (`sim.rs`: their host, the `sim_*` commands' work, their pushes and
   the `/sim` link; `screening.rs`: the phone's copy of the Blocked list; [The phone APK](#the-phone-apk)), and
   dictation and reading aloud on the phone in a build with the `speech` feature (`speech.rs`; [Speech on this
-  device](#speech-on-this-device)).
+  device](#speech-on-this-device)), and the shell's own telemetry at the server's level (the Kotlin `Measure`,
+  `MeasureRules` and `native.rs` `telemetry_settings`; [Mobile-Client](../../docs/ui/Mobile-Client.md#telemetry)).
   The rest is shared with the desktop
   app: [moqui-client](../moqui-client/README.md) and [moqui-client-tauri](../moqui-client-tauri/README.md).
 - **The shell** is the desktop's (`crates/moqui-desktop/shell`), staged by `./moq android` into
@@ -33,10 +36,7 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   (absolute, or relative to this crate), so a build can use its own conf with no change to a tracked file.
 - **The version** is this crate's (`Cargo.toml`), which `./moq android` passes to the Tauri CLI; release signing and
   Google Play are in [Build-Test](../../docs/Build-Test.md#release-builds-and-google-play).
-- **Tauri** 3.0.0-alpha.6, the desktop app's, on `tauri-runtime-wry`. Its Linux backend is GTK3 (gtk 0.18,
-  webkit2gtk 2.0), so `Cargo.lock` holds glib 0.18, which Dependabot reports (GHSA-wrw7-89jp-8q8g, fixed in 0.20); it
-  is never built for Android (`./moq deny-apps` checks the app for `aarch64-linux-android`), and it goes when wry and
-  Tauri move to webkit2gtk 3 (gtk 0.19, glib 0.22, as the desktop app already has). The TLS verifier is
+- **Tauri** 3.0.0-alpha.7, the desktop app's, on `tauri-runtime-wry`. The TLS verifier is
   `rustls_platform_verifier::android::init_with_env` in the app's setup, its Kotlin component a Maven artifact in
   `gen/android/app/build.gradle.kts`; when it fails the app makes no request and answers from the store.
 - **`gen/android`** is the Gradle project `cargo tauri android init` made, kept in git with the app's changes (the
@@ -44,7 +44,8 @@ sent when the server can be reached. How it works on Android is [docs/ui/Mobile-
   the page first in `MainActivity.kt`, the ProGuard rules); its `.gitignore` files leave out what the Tauri CLI writes
   on each build.
 - **Firebase** (native push) is in the build only with `gen/android/app/google-services.json`, the Firebase
-  project's, which git ignores; without it FCM is off and the app still builds. Debug builds take a ring from adb
+  project's, which git ignores; without it FCM is off and the app still builds. It is for custom builds: the project's own
+  have none ([Build-Test](../../docs/Build-Test.md#release-builds-and-google-play)). Debug builds take a ring from adb
   (`DebugRingReceiver`, [Mobile-Client](../../docs/ui/Mobile-Client.md#the-incoming-call-mt2)). The chat's pushes are
   sealed to each account's own push keys and shown by Kotlin with no WebView; UnifiedPush (a phone without Google Play)
   is always in ([Chat
@@ -87,6 +88,9 @@ name and icon, installs beside the main app. Set these when you build:
 | `MOQUI_ANDROID_RES` | an Android `res` directory that overrides the main one, for the launcher icon (`mipmap-*/ic_launcher*`) |
 | `MOQUI_ANDROID_EXTENSION` | a directory of native code and assets built into the app, absolute path (none by default; [A native extension](#a-native-extension)) |
 | `MOQUI_ANDROID_LINK_HOSTS` | web hosts whose links the app opens, apart by commas (none by default; [Links to the app](#links-to-the-app)) |
+| `MOQUI_ANDROID_TELEMETRY_KEY` | the ingest key the app sends its crashes, ANRs and slow frames with (none by default, and then it sends none; [Telemetry](../../docs/ui/Mobile-Client.md#telemetry)). Anyone with the APK can read it |
+| `MOQUI_ANDROID_TELEMETRY_ENDPOINT` | an https receiver for them (default: the server of the current account) |
+| `MOQUI_ANDROID_CALLS` | `false` for an app with no calls: nothing calls need (microphone, notifications) is asked at sign-in; each feature asks for what it uses (default `true`) |
 
 ```sh
 cat > ~/feed-conf.xml <<'XML'
@@ -113,6 +117,18 @@ A build with `MOQUI_ANDROID_EXTENSION` adds features of its own to the app, besi
 | `assets/` | files for the APK's assets (`.onnx` ones are stored uncompressed) |
 | `rules.pro` | R8 rules for the release build (an empty file when there are none) |
 | `*.aar` | libraries it uses |
+| `AndroidManifest.xml` | permissions, services and receivers of its own, merged into the app's manifest (optional) |
+
+Its `MOQUI_ANDROID_RES` can name a button on the location sharing notification with the string
+`location_notification_action`. The button opens the app's activity with the action
+`org.moqui.mobile.LOCATION_EXTRA`, for the extension to act on (`addOnNewIntentListener`). With a button, the
+notification uses a silent channel of default importance, so it also shows on the lock screen. Native code that already
+has the person's deliberate act (a button held down on a native screen) can call `LocationShare.consentHeld(share,
+untilMs)` with a server-confirmed `Sent`. Only the next matching start within a minute can skip the second question.
+The account, share, audience and version, precision, trail and duration must match. Stop or sign-out cancels it. The string
+`location_fix_filter` can name a class of the extension that implements `LocationFixFilter`: each fix the sharing
+service keeps for a share goes through it first, also after a phone restart with no page open. It answers the fix to
+send (a privacy zone's point, say) or none. A missing or failing configured filter, invalid position or changed timestamp drops the fix.
 
 Without it the build takes `src/noExtension/java`, whose `ShellExtension` does nothing. The extension runs as the app:
 it has the app's permissions and data, and the WebView that shows the shell and every server's pages. A bridge it adds

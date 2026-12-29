@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! HEMP links (plans/Dev-HEMP.md §3.3): adding and removing a `<link>` under an item, validated by the registry
+//! HEMP links (plans/archive/Dev-HEMP.md §3.3): adding and removing a `<link>` under an item, validated by the registry
 //! ([`registry::link_type`] for the item's kind, and the target's attribute and kind), the Objectives of an activity
 //! dialog (which writes `business-case.xml`), and the rewrite of every link and tag that names something moved or
 //! renamed ([`Remap`], §3.2): in the HEMP files of every set in scope (`ref`, `detail`, `actors`, a file's named
@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
+use moqui_devkit::index;
+use moqui_devkit::index::hemp::{code_location, is_doc_page, page_location, tag_lines, written_page};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
@@ -96,7 +98,7 @@ pub(crate) enum LinkTarget {
     Ref(String),
     /// An implementation artifact by its index id (`artifact`).
     Artifact(String),
-    /// A file of the component (`file`).
+    /// A file of the component, or a Rust file of the framework's crates (`file`).
     File(String),
 }
 
@@ -196,12 +198,17 @@ pub(crate) fn link_allowed(
             }
         }
         (registry::Target::File, LinkTarget::File(path)) => {
-            let path = path.trim_start_matches('/');
-            if path
-                .split('/')
-                .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-            {
-                return Err(LibError::new(format!("{path} is not a path in the component")));
+            if code_location("", path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a path in the component, nor crate://<crate>/src/<path>.rs"
+                )));
+            }
+        }
+        (registry::Target::Page, LinkTarget::File(path)) => {
+            if page_location("", path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a page: a Markdown file of a component's docs/, but plans"
+                )));
             }
         }
         (to, _) => {
@@ -210,7 +217,7 @@ pub(crate) fn link_allowed(
                 match to {
                     registry::Target::Hemp(_) => "ref",
                     registry::Target::Artifact(_) => "artifact",
-                    registry::Target::File => "file",
+                    registry::Target::File | registry::Target::Page => "file",
                     registry::Target::Any => "ref or artifact",
                 }
             )))
@@ -223,7 +230,17 @@ pub(crate) fn link_allowed(
 // Adding and removing a link, on a file's text.
 
 /// The children an item's links come after, in the schema's order (a review item's links come first).
-const BEFORE_LINKS: &[&str] = &["description", "text", "shows", "interaction", "response"];
+const BEFORE_LINKS: &[&str] = &[
+    "description",
+    "condition",
+    "action",
+    "text",
+    "reason",
+    "check",
+    "shows",
+    "interaction",
+    "response",
+];
 
 /// The element of the item `id`, or the root for `None`.
 fn item_node<'a>(outline: &'a OutlineNode, id: Option<&str>) -> Result<&'a OutlineNode, LibError> {
@@ -245,7 +262,13 @@ fn is_link_to(link: &OutlineNode, name: &str, target: &LinkTarget, component: &s
         },
         LinkTarget::Artifact(id) => link.attr("artifact").map(str::trim) == Some(id.as_str()),
         LinkTarget::File(path) => {
-            link.attr("file").map(|have| have.trim().trim_start_matches('/')) == Some(path.trim_start_matches('/'))
+            let Some(have) = link.attr("file").map(str::trim) else {
+                return false;
+            };
+            // a page may be written with its component or without it
+            have.trim_start_matches('/') == path.trim_start_matches('/')
+                || page_location(component, have)
+                    .is_some_and(|page| page_location(component, path).as_ref() == Some(&page))
         }
     }
 }
@@ -284,7 +307,11 @@ pub(crate) fn add_link_text(
     let value = match target {
         // a reference into this component is written without it (§3.1)
         LinkTarget::Ref(value) => qualified(value, component).map_or_else(|| value.clone(), |r| written(&r, component)),
-        _ => value.to_string(),
+        // and so is a page of it
+        LinkTarget::File(path) => {
+            page_location(component, path).map_or_else(|| path.clone(), |page| written_page(component, &page))
+        }
+        LinkTarget::Artifact(_) => value.to_string(),
     };
     let xml = format!("<link type=\"{}\" {attribute}=\"{}\"/>", attr(name), attr(&value));
     let last_link = node.children.iter().rposition(|child| child.name == "link");
@@ -412,6 +439,14 @@ pub(crate) fn set_objectives_text(
 // ---------------------------------------------------------------------------------------------------------------------
 // The rewrite of links and tags to what moved (§3.2).
 
+/// The `file` of a `documents` link in a file of the component `from` as one of the component `to` writes it, or `None`
+/// when it is the same: a page is named by its path in its own component's files only. `link` is the `<link>` element.
+pub(crate) fn moved_page(link: &OutlineNode, from: &str, to: &str) -> Option<String> {
+    let have = link.attr("file").filter(|_| link.attr("type") == Some("documents"))?;
+    let moved = written_page(to, &page_location(from, have)?);
+    (moved != have).then_some(moved)
+}
+
 /// Where moved or renamed items went: each pair from an old reference to its new one, both with their component. A
 /// pair without an id is a file's: every item of the old file is at the new file with its id.
 #[derive(Clone, Debug, Default)]
@@ -481,9 +516,18 @@ fn remapped_actor(token: &str, component: &str, remap: &Remap) -> Option<String>
     })
 }
 
+/// The `actors` of an activity in a file of `component`, each token `remap` moves rewritten, separated by one space.
+pub(crate) fn remapped_actors(actors: &str, component: &str, remap: &Remap) -> String {
+    actors
+        .split_whitespace()
+        .map(|token| remapped_actor(token, component, remap).unwrap_or_else(|| token.to_string()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `text`, a HEMP XML file of `component`, with every reference `remap` moves rewritten: links' `ref`, activities'
-/// `detail` and `actors`, and the artifact the file is named for (an analysis's story, an experience story's actor).
-/// `None` when nothing in it moved.
+/// `detail`, the `actors` of activities and of a deployment's steps, and the artifact the file is named for (an
+/// analysis's story, an experience story's actor). `None` when nothing in it moved.
 ///
 /// # Errors
 ///
@@ -527,16 +571,12 @@ pub(crate) fn rewrite_xml(text: &str, component: &str, remap: &Remap) -> Result<
                     set(node, "ref", to);
                 }
             }
-            "activity" => {
+            "activity" | "step" => {
                 if let Some(to) = node.attr("detail").and_then(|value| remapped(value, component, remap)) {
                     set(node, "detail", to);
                 }
                 if let Some(actors) = node.attr("actors") {
-                    let tokens: Vec<String> = actors
-                        .split_whitespace()
-                        .map(|token| remapped_actor(token, component, remap).unwrap_or_else(|| token.to_string()))
-                        .collect();
-                    let joined = tokens.join(" ");
+                    let joined = remapped_actors(actors, component, remap);
                     if joined != actors.split_whitespace().collect::<Vec<_>>().join(" ") {
                         set(node, "actors", joined);
                     }
@@ -682,7 +722,7 @@ pub(crate) fn rewrite_everywhere(
         let shadowed: Vec<PathBuf> = super::sets(context)
             .into_iter()
             .filter(|set| set.indexed && standing_for.contains(set.component.as_str()))
-            .map(|set| set.component_dir())
+            .flat_map(|set| std::iter::once(set.component_dir()).chain(crates_of(&set)))
             .collect();
         let source = DbSource::new(std::sync::Arc::clone(&context.factory));
         let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -699,6 +739,9 @@ pub(crate) fn rewrite_everywhere(
     }
     for set in sets.iter().filter(|set| !set.indexed || !built) {
         tagged.extend(scan_tags(&set.component_dir(), &set.hemp_dir()));
+        if let Some(crates) = crates_of(set) {
+            tagged.extend(index::tagged_crate_files(&crates).into_iter().map(|file| file.path));
+        }
     }
     let mut done: HashSet<PathBuf> = HashSet::new();
     for path in tagged {
@@ -719,7 +762,7 @@ pub(crate) fn rewrite_everywhere(
                 continue;
             }
         };
-        if let Some(text) = rewrite_tokens(&loaded.text, remap) {
+        if let Some(text) = rewrite_tags(&relative, &loaded.text, remap) {
             if context.may_write(root, &relative).is_ok() {
                 found
                     .changes
@@ -732,11 +775,36 @@ pub(crate) fn rewrite_everywhere(
     Ok(found)
 }
 
+/// The `crates/` that go with the framework's set, of its checkout or worktree: their tags are its component's.
+fn crates_of(set: &Set) -> Option<PathBuf> {
+    (set.component == index::CRATES_COMPONENT)
+        .then(|| index::crates_beside(&set.component_dir()))
+        .flatten()
+}
+
+/// `text`, the text of the implementation file `file`, with the references of its tags that `remap` moves rewritten
+/// ([`rewrite_tokens`]): in a page only on the lines the index reads as its tags, so a code sample that shows how a tag is
+/// written keeps its words. `None` when nothing in it moved.
+fn rewrite_tags(file: &str, text: &str, remap: &Remap) -> Option<String> {
+    if !file.ends_with(".md") {
+        return rewrite_tokens(text, remap);
+    }
+    let tags: HashSet<u32> = tag_lines(file, text).into_iter().map(|(line, _)| line).collect();
+    let mut changed = false;
+    let mut out = String::with_capacity(text.len());
+    for (line, number) in text.split_inclusive('\n').zip(1u32..) {
+        let moved = tags.contains(&number).then(|| rewrite_tokens(line, remap)).flatten();
+        changed |= moved.is_some();
+        out.push_str(moved.as_deref().unwrap_or(line));
+    }
+    changed.then_some(out)
+}
+
 /// The most files a scan for tags looks at in one component.
 const SCAN_LIMIT: usize = 20_000;
 
-/// The files under `dir` (but `hemp`, hidden directories and build output) that may hold a tag: the kinds the index
-/// reads tags in, with `hemp:` in their text.
+/// The files under `dir`, a component's (but `hemp`, hidden directories and build output), that may hold a tag: the kinds
+/// the index reads tags in, of the Markdown files only the documentation's pages, with `hemp:` in their text.
 pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut looked = 0;
@@ -763,9 +831,15 @@ pub(crate) fn scan_tags(dir: &Path, hemp: &Path) -> Vec<PathBuf> {
                 );
                 return found;
             }
-            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts"]
+            let page = || {
+                path.strip_prefix(dir)
+                    .is_ok_and(|inside| is_doc_page(&inside.to_string_lossy().replace('\\', "/")))
+            };
+            let tagged_kind = [".xml", ".rs", ".js", ".qvue", ".ts", ".fancy", ".css"]
                 .iter()
-                .any(|extension| name.ends_with(extension));
+                .any(|extension| name.ends_with(extension))
+                && !name.ends_with(".min.css")
+                || page();
             if tagged_kind && std::fs::read_to_string(&path).is_ok_and(|text| text.contains("hemp:")) {
                 found.push(path);
             }

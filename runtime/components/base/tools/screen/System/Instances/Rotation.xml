@@ -14,9 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Rotation (plans/archive/Vault-Instances.md §4.7, M5; docs/Run-Deploy.md "Rotation"): an environment's operational items with
     their age, rotation age and whether each is due (get#InstanceRotations: rows only, no value). The manager rotates an
-    item whose kind has a rotate service; another shows what to do by hand. Rotate due and Rotate all (after an incident,
+    item whose kind has a rotate service; another shows what to do by hand, and one that waits for an approval says so and for what. Rotate due and Rotate all (after an incident,
     Sealed-Secrets §3.12) post request#InstanceRotation: under the environment's machine access it runs now, else it asks
     for one lease of the items and this page goes to the lease dialog. -->
+<!-- hemp: tools:outline/Vaults -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Rotation" default-menu-index="7">
 
@@ -29,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="leaseId"/></conditional-response>
         <default-response url="."/><error-response url="."/>
     </transition>
-    <transition name="instanceDetail"><default-response url="../InstanceDetail"/></transition>
+    <transition name="instanceDetail" method="get"><default-response url="../InstanceDetail"/></transition>
 
     <actions>
         <set field="itemList" from="[]"/>
@@ -37,12 +38,28 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="environmentId &amp;&amp; ec.user.hasPermission('INSTANCE_ADMIN')">
             <service-call name="org.moqui.dev.InstanceServices.get#InstanceRotations" in-map="{environmentId:environmentId}"
                     out-map="rotationsOut" ignore-error="true" transaction="force-new"/>
-            <set field="itemList" from="rotationsOut?.itemList || []"/>
+            <!-- which items wait for an approval: a lease asked and not answered (its action waits), or a due one the nightly
+                job asks one for, since its login would go elsewhere than before (InstanceRotation.waitsFor, in words) -->
+            <script><![CDATA[
+                const vaultId = ec.entity.find('moqui.server.instance.InstanceEnvironment').condition({environmentId}).selectField('vaultId').disableAuthz().one()?.vaultId
+                const rows = vaultId ? Array.from(ec.entity.find('moqui.server.instance.InstanceRotation').condition({vaultId}).disableAuthz().list()) : []
+                const held = rows.filter(row => row.claimToken && row.claimedUntil && Number(row.claimedUntil) > Date.now()).map(row => row.claimToken)
+                const asked = new Set(!held.length ? [] : Array.from(ec.entity.find('moqui.server.instance.InstanceAction')
+                    .condition('leaseId', 'in', held).condition('statusId', 'IasWaiting').selectField('leaseId').disableAuthz().list()).map(row => row.leaseId))
+                const byBinding = new Map(rows.map(row => [row.bindingKey, row]))
+                itemList = Array.from(rotationsOut?.itemList || []).map(item => {
+                    const row = byBinding.get(item.bindingKey)
+                    const reason = row?.waitsFor && row.waitsFor !== row.lastActionId ? row.waitsFor : ''
+                    const waits = !!row && (asked.has(row.claimToken) || (item.due && !!reason))
+                    return Object.assign({}, item, {waitText: !waits ? '' : ec.l10n.localize('Waits for an approval') + (reason ? ': ' + reason : '')})
+                })
+            ]]></script>
             <set field="dueCount" from="rotationsOut?.dueCount || 0"/>
         </if>
     </actions>
     <widgets>
         <label text="Managed instances need the INSTANCE_ADMIN permission." type="p" condition="!ec.user.hasPermission('INSTANCE_ADMIN')"/>
+        <!-- hemp: tools:outline/Vaults#edakz -->
         <form-single name="ChooseEnvironment" transition=".">
             <field name="environmentId"><default-field title="Environment">
                 <drop-down allow-empty="true"><entity-options key="${environmentId}" text="${environmentName || environmentId}">
@@ -61,6 +78,7 @@ along with this software (see the LICENSE.md file). If not, see
                         confirmation="Rotate every item of ${environmentId} that the manager can change, as after an incident? Each is set at its source and on the instances that use it."/>
             </box-toolbar><box-body>
                 <label text="An item the manager rotates is changed at its source, then on the instances that use it, then written as its next revision, which a member takes in when they next open the vault. An item it cannot change says what to do by hand: write the new value to the item in your vault client, marked rotated." type="p"/>
+                <!-- hemp: tools:outline/Vaults#edakz -->
                 <form-list name="RotationList" list="itemList" skip-form="true" paginate="false">
                     <field name="bindingKey"><default-field title="Item">
                         <display text="${itemName ? itemName + ' (' + bindingKey + ')' : bindingKey}"/></default-field></field>
@@ -72,7 +90,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="rotationDays"><default-field title="Rotation age"><display text="${rotationDays || 'none'}"/></default-field></field>
                     <field name="due"><default-field title="Due"><display text="${due ? 'Yes' : 'No'}"/></default-field></field>
                     <field name="how"><default-field title="How">
-                        <display text="${rotatable ? (deposited ? 'By the manager, once a member takes it in' : 'By the manager') : byHand}"/>
+                        <display text="${waitText ? waitText : rotatable ? (deposited ? ec.l10n.localize('By the manager, once a member takes it in') : ec.l10n.localize('By the manager')) : byHand}"/>
                     </default-field></field>
                     <field name="rotate"><default-field title="">
                         <link url="requestRotation" text="Rotate" link-type="hidden-form"

@@ -24,7 +24,7 @@ fn source(chunks: Vec<Result<Vec<u8>, SpeechError>>) -> SpeechSource {
     for chunk in chunks {
         sender.send(chunk).unwrap();
     }
-    SpeechSource::new(receiver, b"Ogg".to_vec())
+    SpeechSource::new("spoken audio", receiver, b"Ogg".to_vec(), STREAM_WAIT)
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn a_prompt_s_key_changes_with_its_text_voice_language_and_model_version() {
 
 #[test]
 fn a_stream_stops_the_model_when_its_client_goes_away_or_stalls() {
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<Chunk>(1);
     assert!(send_chunk(&sender, Ok(b"a".to_vec()), Duration::from_secs(5)));
     // the channel is full and nobody reads: given up after the stall
     let started = std::time::Instant::now();
@@ -110,12 +110,17 @@ fn a_stream_stops_the_model_when_its_client_goes_away_or_stalls() {
 
 #[test]
 fn the_streams_at_once_are_bounded() {
-    let places: Vec<StreamPlace> = std::iter::from_fn(StreamPlace::take).take(MAX_STREAMS + 1).collect();
-    assert!(places.len() <= MAX_STREAMS);
-    assert!(StreamPlace::take().is_none());
-    drop(places);
+    let of = |user: &str| std::iter::from_fn(|| STREAMS.take(user).ok()).collect::<Vec<Place>>();
+    // a user's own bound leaves room for the others, until the server's
+    let first = of("SPEECH_A");
+    assert_eq!(first.len(), MAX_STREAMS_EACH);
+    assert_eq!(STREAMS.take("SPEECH_A").err(), Some(Full::User));
+    let others = [of("SPEECH_B"), of("SPEECH_C")];
+    assert!(!others[0].is_empty());
+    assert_eq!(STREAMS.take("SPEECH_D").err(), Some(Full::Server));
+    drop((first, others));
     assert!(
-        StreamPlace::take().is_some(),
+        STREAMS.take("SPEECH_A").is_ok(),
         "a place is given back when its stream ends"
     );
 }

@@ -17,16 +17,27 @@ link() {
 }
 
 if [ "$(id -u)" = 0 ]; then
-    install -d -o moqui -g moqui \
-        "$data" "$data/db" "$data/log" "$data/cert" "$data/tmp" "$data/install" "$data/txlog"
-    if [ ! -e "$data/env" ]; then
-        install -o moqui -g moqui -m 600 /dev/null "$data/env"
-    else
-        chown moqui:moqui "$data/env"
+    # What is in the volume is the moqui user's to name, so root gives it only the directories and the env file that are
+    # there under these names (a new volume, one restored by root, a mounted file): what a link names is left as it is.
+    # The runtime directory stays as the image made it (root's, group moqui, sticky), so the binary and the conf in it
+    # are not the moqui user's to replace (SEC-OUT-13).
+    for dir in "$data" "$data/db" "$data/log" "$data/cert" "$data/tmp" "$data/install" "$data/txlog"; do
+        [ -e "$dir" ] || [ -L "$dir" ] || mkdir -m 755 "$dir"
+        if [ -d "$dir" ] && [ ! -L "$dir" ]; then
+            chown -h moqui:moqui "$dir"
+        fi
+    done
+    if [ ! -e "$data/env" ] && [ ! -L "$data/env" ]; then
+        (umask 077 && : >"$data/env")
     fi
-    # the runtime directory stays as the image made it (root's, group moqui, sticky), so the binary and the conf in it
-    # are not the moqui user's to replace (SEC-OUT-13)
-    chown moqui:moqui "$data"
+    if [ -f "$data/env" ] && [ ! -L "$data/env" ]; then
+        # one mounted read only keeps its owner: enough that the moqui user reads it
+        chown -h moqui:moqui "$data/env" 2>/dev/null ||
+            setpriv --reuid=moqui --regid=moqui --init-groups test -r "$data/env" || {
+            echo "The moqui user (uid 1000) cannot read $data/env" >&2
+            exit 1
+        }
+    fi
     link db "$data/db"
     link log "$data/log"
     link cert "$data/cert"

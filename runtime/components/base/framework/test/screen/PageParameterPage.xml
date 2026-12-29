@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The page of the page parameter test app that asks for itself (PageParameterPage.qvue). -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Place page" render-modes="qvue,tui" server-static="qvue">
+    <transition name="data" method="get" read-only="true"><actions><script>ec.web.sendJsonResponse({testPlaceId: testPlaceId})</script></actions>
+        <default-response type="none"/></transition>
+    <transition name="keep" method="post"><actions><script><![CDATA[
+        // a photo's upload names its file, a plain post none
+        ec.web.sendJsonResponse({testPlaceId: testPlaceId, note: note || null, file: photo ? photo.name : null})
+    ]]></script></actions><default-response type="none"/></transition>
+    <widgets><render-mode><text type="qvue" location="component://framework/test/screen/PageParameterPage.qvue" template="false"/><text type="tui" template="false">[]</text></render-mode></widgets>
+</screen>

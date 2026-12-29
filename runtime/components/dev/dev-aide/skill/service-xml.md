@@ -3,7 +3,7 @@ name: service-xml
 title: Service definitions
 description: Use when you write or change a service definition: its parameters, type and implementation.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [service, in-parameters, out-parameters, entity-auto, script service, implements]
 sections:

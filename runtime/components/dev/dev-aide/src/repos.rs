@@ -17,6 +17,7 @@
 //! fails is reported in its row and the others go on), and Get a component through `moq component-get` (`moq.cmd` on
 //! Windows) from the names of `addons.xml` and `myaddons.xml` when this platform can run that launcher.
 
+// hemp: dev-aide:outline/Repositories
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -317,7 +318,7 @@ pub(crate) fn offer_load(context: &Context, location: &Path, out: &mut Parameter
     let reasons = match &found {
         None => vec!["it is not in a component directory this server reads".to_string()],
         Some(component) => match load::preview(&context.factory, &component.name) {
-            Err(err) => vec![err],
+            Err(err) => vec![err.to_string()],
             Ok(preview) => {
                 let mut reasons = preview.refusals;
                 if preview.restart_needed {

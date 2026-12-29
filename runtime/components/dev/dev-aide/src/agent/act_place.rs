@@ -49,8 +49,8 @@ pub(super) fn stays(dir: &Path, relative: &str) -> bool {
     !relative.is_empty()
         && relative.split('/').all(|part| {
             at.push(part);
-            let name = part.trim_end_matches(['.', ' ']).to_ascii_lowercase();
-            !matches!(name.as_str(), "" | ".git" | "git~1")
+            !part.trim_end_matches(['.', ' ']).is_empty()
+                && !crate::confine::is_hidden(part)
                 && !std::fs::symlink_metadata(&at).is_ok_and(|meta| meta.file_type().is_symlink())
         })
 }
@@ -88,7 +88,24 @@ pub(super) fn of_new_worktree(context: &Context, main: &Root) -> (ActPlace, Vec<
     by_what_runs(runs_with(&context.git(), &main.path, &CHECKOUT))
 }
 
-fn by_what_runs(runs: Result<Vec<String>, Error>) -> (ActPlace, Vec<String>) {
+/// Where an act of several parts takes effect, and the programs any of them runs: the place of the part that is held least.
+pub(super) fn of_all(parts: impl IntoIterator<Item = (ActPlace, Vec<String>)>) -> (ActPlace, Vec<String>) {
+    let held = |place: ActPlace| match place {
+        ActPlace::Live => 0,
+        ActPlace::WorktreeHost => 1,
+        ActPlace::Worktree => 2,
+    };
+    let (mut least, mut all) = (None, Vec::new());
+    for (place, runs) in parts {
+        least = Some(least.map_or(place, |least| if held(place) < held(least) { place } else { least }));
+        all.extend(runs);
+    }
+    all.sort();
+    all.dedup();
+    (least.unwrap_or(ActPlace::Live), all)
+}
+
+pub(super) fn by_what_runs(runs: Result<Vec<String>, Error>) -> (ActPlace, Vec<String>) {
     let runs = runs.unwrap_or_else(|err| vec![format!("not known: {err}")]);
     if runs.is_empty() {
         (ActPlace::Worktree, runs)

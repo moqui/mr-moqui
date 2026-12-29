@@ -19,6 +19,7 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use moqui_db::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
 use moqui_lib::node::MNode;
 use regex::Regex;
 
@@ -66,7 +67,8 @@ pub struct ArtifactRow {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// What a service, form or transition declares to be filled in from elsewhere, for the index's expansions
-    /// ([`super::resolve::Resolver::expand`]; [`join_marks`], [`split_marks`]), empty for any other artifact: a
+    /// ([`super::resolve::Resolver::expand`]; [`join_marks`], [`split_marks`]), or what a HEMP item is besides
+    /// ([`super::hemp`]: a tombstone, its earlier references, an activity's pin); empty for any other artifact: a
     /// service's `auto-parameters` and `implements`, a form's `auto-fields-entity`,
     /// `auto-fields-service`, `extends` and transition, a transition's calls. Each mark is words separated by spaces, the
     /// marks by `; `:
@@ -212,8 +214,9 @@ pub enum ToKind {
     /// A REST resource by its path (`/mantle/orders`), as an artifact group's member names it.
     Rest,
     /// An artifact by its exact index id: a HEMP link's `artifact` and a board's `artifact:` link, and a HEMP link's
-    /// `file` as `file:<location>` (plans/Dev-HEMP.md §3.1, §3.5). Resolved by the id alone, never loosely as a screen
-    /// or an entity is; a `file:` id with no artifact (a file with no tag) resolves, to none, while the file exists.
+    /// `file` as `file:<location>` (plans/archive/Dev-HEMP.md §3.1, §3.5). Resolved by the id alone, never loosely as a
+    /// screen or an entity is; a `file:` id with no artifact (a file with no tag) resolves, to none, while the file
+    /// exists.
     Id,
     /// A HEMP file or item by its reference with its component (`my-site:story/FulfilOrder#a7k2`): a HEMP link's `ref`,
     /// an activity's `actors` and `detail`, a board's `hemp:` link and a tag. Resolved exactly, through the references
@@ -301,6 +304,10 @@ pub struct RefRow {
     pub origin: String,
     /// The hash of the file it was read from ([`super::hash_of`]).
     pub origin_hash: String,
+    /// The pin of a HEMP link as written ([`crate::hemp::pin`]), of a type that carries one; of a link that is a record,
+    /// [`crate::hemp::pin::RECORD`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin: Option<String>,
 }
 
 /// One value that flows into (`in`) or out of (`out`) a parameter or field at a call site: a `field-map` of a
@@ -401,7 +408,8 @@ pub fn file_kind(kind: ArtifactKind) -> Option<&'static str> {
 }
 
 /// The index kind of the file of `kind` at `location`: [`file_kind`], or `code` for a file the index reads only for its
-/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, client JavaScript).
+/// tags ([`super::hemp::is_tag_scanned`]: Rust in a component's `src/`, a `.qvue`, a `.fancy`, client JavaScript and
+/// CSS, a documentation page).
 #[must_use]
 pub fn file_kind_at(kind: ArtifactKind, location: &str) -> Option<&'static str> {
     if super::hemp::is_tag_scanned(kind, location) {
@@ -449,8 +457,11 @@ pub fn extract_with(info: &FileInfo<'_>, text: &str, model: &dyn RecordModel) ->
         ArtifactKind::Script => out.script_file(text),
         ArtifactKind::Skill => out.skill_file(text),
         ArtifactKind::Data if !info.path.ends_with(".xml") => {}
-        // a template directory's other files are no widget templates
-        ArtifactKind::ScreenText if !info.path.ends_with(".xml") || !text.contains("<widget-templates") => {}
+        // a template directory's other files are no widget templates: an XML include has its tags read
+        ArtifactKind::ScreenText if !info.path.ends_with(".xml") => {}
+        ArtifactKind::ScreenText if !text.contains("<widget-templates") => {
+            return Ok(super::hemp::scanned_file(info, text));
+        }
         _ => {
             let root = MNode::parse_text(info.path, text).map_err(|err| err.to_string())?;
             out.tags = super::hemp::xml_tags(text);
@@ -549,6 +560,7 @@ impl Reader<'_> {
             operation: default_operation(to_kind, ref_type, to_name).to_string(),
             origin: self.origin.to_string(),
             origin_hash: self.hash.clone(),
+            pin: None,
         });
     }
 
@@ -570,8 +582,8 @@ impl Reader<'_> {
         format!("file:{}", self.info.location)
     }
 
-    /// The tags before `node` (plans/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made` when it
-    /// is at the element, else from `from`, the artifact the element is in.
+    /// The tags before `node` (plans/archive/Dev-HEMP.md §3.4): from the artifact it made, the first made since `made`
+    /// when it is at the element, else from `from`, the artifact the element is in.
     fn element_tags(&mut self, node: &MNode, made: usize, from: &str) {
         let Some(refs) = self.tags.remove(&(node.line(), node.column())) else {
             return;
@@ -712,6 +724,20 @@ impl Reader<'_> {
         }
     }
 
+    /// The field an entity's `custom-fields="true"` adds.
+    fn custom_fields(&mut self, node: &MNode, entity: &str) {
+        if node.attribute_is("custom-fields", "true") {
+            self.artifact(
+                format!("field:{entity}.{CUSTOM_FIELDS}"),
+                "field",
+                &format!("{entity}.{CUSTOM_FIELDS}"),
+                Some(node),
+                JSON_TYPE.to_string(),
+                Some(format!("entity:{entity}")),
+            );
+        }
+    }
+
     /// The artifact `node` defines, when it defines one, recorded; answers its id, which the references inside it
     /// are made from.
     fn definition(
@@ -737,6 +763,7 @@ impl Reader<'_> {
                 if element == "view-entity" {
                     self.mark_last(&view_marks(node));
                 }
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "extend-entity") => {
@@ -750,6 +777,7 @@ impl Reader<'_> {
                     format!("extends {full}"),
                     None,
                 );
+                self.custom_fields(node, &full);
                 Some(id)
             }
             (ArtifactKind::Entity, "field" | "alias") => {
@@ -1578,6 +1606,8 @@ impl Reader<'_> {
                 RefKind::FindField => {
                     if let Some(entity) = refs::find_entity_of(node).filter(|name| refs::is_literal(name)) {
                         for field in refs::field_names(value) {
+                            // a key of a json field (`customFields.severity`) is a reference to the field
+                            let field = JsonKey::split(field).map_or(field, |(field, _)| field);
                             found.push((ToKind::Field, field.to_string(), entity.clone(), ref_type));
                         }
                     }
@@ -1635,8 +1665,8 @@ impl Reader<'_> {
         let id = format!("script:{location}");
         self.artifact(id.clone(), "script", &location, None, String::new(), None);
         self.script_refs(&id, text, 1, self.origin, true);
-        // a spec's tags above its features name the scenario steps they cover (plans/Dev-HEMP.md §3.4)
-        for (line, refs) in super::hemp::tag_lines(text) {
+        // a spec's tags above its features name the scenario steps they cover (plans/archive/Dev-HEMP.md §3.4)
+        for (line, refs) in super::hemp::tag_lines(self.info.location, text) {
             for reference in &refs {
                 self.tag(&id, reference, line, 1);
             }

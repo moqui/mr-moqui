@@ -110,6 +110,20 @@ pub fn slow_ms() -> f64 {
         .unwrap_or(DEFAULT_SLOW_MS)
 }
 
+/// How long a calculation may take, in milliseconds, when the conf does not say.
+const DEFAULT_MAX_MS: u64 = 2000;
+
+/// How long a calculation of an open document, a save or a refresh may take: the conf setting `calc@max-ms`, read each
+/// time, 2,000 ms when it is not a number, and no limit for 0. Past it the formulas not done hold `#CALC!`, "not
+/// calculated in time", and the others keep their values ([`Room::late_cells`]), so a slow formula holds up the others
+/// who have the sheet open no longer than that.
+#[must_use]
+pub fn max_ms() -> Option<Duration> {
+    let set = moqui_core::context::conf_env::setting("calc@max-ms");
+    let ms = set.trim().parse::<u64>().unwrap_or(DEFAULT_MAX_MS);
+    (ms > 0).then(|| Duration::from_millis(ms))
+}
+
 /// The engine's model for a room. The room keeps its own history and log ([`Room::apply_ops`], [`crate::log`]), so the
 /// engine keeps neither: they would grow for as long as the room is open.
 fn user_model(model: Model<'static>) -> UserModel<'static> {
@@ -213,6 +227,9 @@ pub struct Room {
     /// The saved document this is, when it is one, and the version it was read or saved at.
     pub definition_id: Option<String>,
     pub version: Option<i64>,
+    /// Opened from a file that Assist may not open: no agent is given the room (service.rs `open_room`), until its person
+    /// saves it as a document.
+    pub kept_from_agents: bool,
     pub title: String,
     pub data_sheets: Vec<DataSheet>,
     pub charts: Vec<Json>,
@@ -259,7 +276,14 @@ pub struct Room {
     skipped: BTreeMap<i64, Vec<usize>>,
     /// A copy to try edits on ([`Room::of_copy`]), which nobody has open.
     tried: bool,
+    /// A limit of its own in place of `calc@max-ms` ([`Room::hold_to`]).
+    own_limit: Option<Duration>,
+    /// When [`mend`] last began to load the workbook again, and whether it ended.
+    mended: Option<(Instant, bool)>,
 }
+
+/// A room whose calculation fails again this soon after it was mended is not mended another time.
+const MENDED_FOR: Duration = Duration::from_secs(60);
 
 /// An open workbook copied ([`Room::copied`]), with what the edits of it go by.
 pub struct Copied {
@@ -276,6 +300,8 @@ pub struct Opening {
     pub profile_id: Option<String>,
     pub definition_id: Option<String>,
     pub version: Option<i64>,
+    /// [`Room::kept_from_agents`].
+    pub kept_from_agents: bool,
     pub title: String,
     pub data_sheets: Vec<DataSheet>,
     pub charts: Vec<Json>,
@@ -308,6 +334,7 @@ impl Room {
         formats::trim_merges(&mut model, &id);
         let data_names: Vec<String> = data_rows.iter().map(|(name, _)| name.clone()).collect();
         rules::trim_rules(&mut model, &id, &data_names);
+        model.set_evaluation_time_limit(max_ms());
         let started = Instant::now();
         model.evaluate();
         let took = elapsed_ms(started);
@@ -318,6 +345,7 @@ impl Room {
             profile_id: opening.profile_id,
             definition_id: opening.definition_id,
             version: opening.version,
+            kept_from_agents: opening.kept_from_agents,
             title: opening.title,
             data_sheets: opening.data_sheets,
             charts: opening.charts,
@@ -341,6 +369,8 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: false,
+            own_limit: None,
+            mended: None,
         };
         room.assign_rule_ids();
         room.timed(took, true);
@@ -372,6 +402,9 @@ impl Room {
     pub fn of_copy(copied: Copied) -> Result<Self, Error> {
         let Copied { mut head, workbook } = copied;
         let text = |value: &Json| value.as_str().unwrap_or_default().to_string();
+        let mut drawn = fill::open_stored(&workbook)?;
+        // the copy is not calculated before its first edit, and its rules were bounded when the room opened
+        drawn.evaluate_conditional_formatting();
         let mut copy = Self {
             id: text(&head["id"]),
             shared: false,
@@ -379,6 +412,7 @@ impl Room {
             profile_id: None,
             definition_id: None,
             version: None,
+            kept_from_agents: false,
             title: text(&head["title"]),
             data_sheets: head["dataSheets"]
                 .as_array()
@@ -398,7 +432,7 @@ impl Room {
             seq: head["seq"].as_i64().unwrap_or(0),
             inverses: BTreeMap::new(),
             own_log: Vec::new(),
-            model: user_model(fill::open_stored(&workbook)?),
+            model: user_model(drawn),
             filled_at: Instant::now(),
             changed: None,
             values_only: true,
@@ -410,6 +444,8 @@ impl Room {
             steps_skipped: 0,
             skipped: BTreeMap::new(),
             tried: true,
+            own_limit: None,
+            mended: None,
         };
         copy.assign_rule_ids();
         Ok(copy)
@@ -475,7 +511,42 @@ impl Room {
     ///
     /// Returns the engine's error.
     pub fn stored_form(&self) -> Result<Vec<u8>, Error> {
-        fill::stored_form(&self.model.to_bytes(), &self.data_rows)
+        fill::stored_form_within(&self.model.to_bytes(), &self.data_rows, self.limit())
+    }
+
+    /// How long a calculation of this room may take: its own limit, else `calc@max-ms`. A copy an agent's edit is tried
+    /// on has none: the process it is tried in has its own bounds ([`crate::apart`]).
+    fn limit(&self) -> Option<Duration> {
+        if self.tried {
+            None
+        } else {
+            self.own_limit.or_else(max_ms)
+        }
+    }
+
+    /// Hold the room's calculations to `limit` in place of `calc@max-ms` (a test's).
+    pub fn hold_to(&mut self, limit: Duration) {
+        self.own_limit = Some(limit);
+    }
+
+    /// The formulas that hold `#CALC!` because a calculation ran out of time ([`max_ms`]), as `Sheet!A1`, in order.
+    #[must_use]
+    pub fn late_cells(&self) -> Vec<String> {
+        let model = self.model();
+        model
+            .late_cells()
+            .iter()
+            .map(|cell| {
+                let sheet = model
+                    .workbook
+                    .worksheets
+                    .get(cell.sheet as usize)
+                    .map_or("", |worksheet| worksheet.name.as_str());
+                let column = moqui_core::workbook::ironcalc::base::expressions::utils::number_to_column(cell.column)
+                    .unwrap_or_default();
+                format!("{sheet}!{column}{}", cell.row)
+            })
+            .collect()
     }
 
     /// What the open workbook takes in memory, in bytes: the engine's estimate of its cells, texts and dependencies.
@@ -532,7 +603,14 @@ impl Room {
                 }
             }
         }
-        let base = fill::open_stored(&self.stored_form()?)?;
+        // the stored form and the calculation of the new rows share one deadline
+        let until = self.limit().map(|limit| Instant::now() + limit);
+        let left = || until.map(|until| until.saturating_duration_since(Instant::now()));
+        let base = fill::open_stored(&fill::stored_form_within(
+            &self.model.to_bytes(),
+            &self.data_rows,
+            left(),
+        )?)?;
         let data_rows: Vec<(String, usize)> = rows
             .iter()
             .map(|sheet| (sheet.name.clone(), sheet.rows.len()))
@@ -543,8 +621,11 @@ impl Room {
             .map(|sheet| sheet.name.clone())
             .collect();
         let mut model = fill::fill(base, &rows)?;
+        model.set_evaluation_time_limit(left());
         let started = Instant::now();
         model.evaluate();
+        // and the room's calculations after it have their whole time again
+        model.set_evaluation_time_limit(self.limit());
         self.timed(elapsed_ms(started), true);
         self.model = user_model(model);
         // the same sheets and rules, in the same order: the ids stay
@@ -857,6 +938,8 @@ impl Room {
     /// Evaluate the workbook, and time it.
     pub fn evaluate(&mut self) {
         self.model.resume_evaluation();
+        // read each time, as calc@slow-ms is: a conf reload applies at the next calculation
+        self.model.set_evaluation_time_limit(self.limit());
         let started = Instant::now();
         self.model.evaluate();
         let full = self.model.last_changes().full;
@@ -2060,6 +2143,37 @@ pub fn document_room_id(definition_id: &str, profile_id: Option<&str>, scope: &s
     format!("d{hex}")
 }
 
+/// Goes on with a scratch room that a panic left in the middle of an edit or a calculation: its workbook is taken as
+/// the edits left it, in an engine of its own, and calculated whole. Once: a room that fails in that, or again within a
+/// minute of it, is one whose calculation fails each time.
+///
+/// # Errors
+///
+/// Returns the engine's error for a workbook that does not load, and one for a room that failed again; the room is then
+/// as it was, and its caller closes it.
+pub fn mend(room: &SharedRoom) -> Result<(), Error> {
+    if !room.is_poisoned() {
+        return Ok(());
+    }
+    let mut held = lock(room);
+    if held
+        .mended
+        .is_some_and(|(at, whole)| !whole || at.elapsed() < MENDED_FOR)
+    {
+        return Err(Error::new("its calculation failed again"));
+    }
+    held.mended = Some((Instant::now(), false));
+    tracing::error!(room = %held.id, "The calculation of a CalcGrid room failed; its workbook is loaded again");
+    let workbook = held.model().workbook.clone();
+    held.model = user_model(Model::from_workbook(workbook, "en").map_err(engine)?);
+    held.sync_rule_ids();
+    held.evaluate();
+    held.changed = None;
+    held.mended = Some((Instant::now(), true));
+    room.clear_poison();
+    Ok(())
+}
+
 /// The open rooms of a factory, by id, each with its members.
 #[derive(Default)]
 pub struct Rooms {
@@ -2151,9 +2265,15 @@ impl Rooms {
         }
     }
 
-    /// Drop the members not seen for [`IDLE`], and the rooms with none left.
+    /// Drop the members not seen for [`IDLE`], and the rooms with none left; and a saved document's room that a panic
+    /// left in the middle of an edit or a calculation, which is opened anew from the document and its log. A scratch
+    /// room, whose edits are nowhere else, stays and is mended ([`mend`]).
     fn sweep(rooms: &mut RoomMap) {
-        rooms.retain(|_, held| {
+        rooms.retain(|id, held| {
+            if held.shared && held.room.is_poisoned() {
+                tracing::error!(room = %id, "A CalcGrid room whose calculation failed is closed; its document is opened anew");
+                return false;
+            }
             let mut members = lock(&held.members);
             members.retain(|_, member| member.used.elapsed() < IDLE);
             !members.is_empty()

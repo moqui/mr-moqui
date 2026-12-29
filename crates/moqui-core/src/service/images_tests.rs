@@ -377,7 +377,7 @@ fn a_rich_text_jpeg_is_stored_upright_without_its_exif() {
     // every read turns it upright: convert#Image, write#Image and the thumbnails as well as rich text
     assert_turned_upright(&jpeg);
     assert_eq!(
-        decode_limited(&jpeg).map(|image| (image.width(), image.height())),
+        decode(&jpeg).map(|(image, _)| (image.width(), image.height())).ok(),
         Some((20, 40))
     );
 
@@ -704,4 +704,64 @@ fn a_users_rich_text_images_are_capped_by_bytes() {
     );
     upload_png(&small).unwrap();
     assert_eq!(stored_counts(&facade), (2, 2));
+}
+
+/// A file is known for an image by its first bytes, every format that is read and nothing else.
+#[test]
+fn an_image_is_told_by_its_first_bytes() {
+    let (image, _) = decode(&png_with_alpha()).unwrap();
+    for name in ["a.jpg", "a.png", "a.gif", "a.tiff", "a.webp", "a.bmp"] {
+        let (_, bytes) = encode_image(&image, name, &name[2..], "png", false).unwrap();
+        assert!(is_image(&bytes[..bytes.len().min(64)]), "{name}");
+    }
+    #[cfg(feature = "heic")]
+    assert!(is_image(&include_bytes!("testdata/heic/transforms-odd.heic")[..64]));
+    for other in [b"plain text".as_slice(), b"%PDF-1.7", b""] {
+        assert!(!is_image(other));
+    }
+}
+
+/// Decoded by a process of its own, a picture is the one decoded here: its samples of every kind, the way up it is, its
+/// color profile and its refusal.
+#[test]
+fn a_picture_decoded_apart_is_the_one_decoded_here() {
+    let side = 5;
+    let kinds = [
+        DynamicImage::new_luma8(side, 3),
+        DynamicImage::new_luma_a8(side, 3),
+        DynamicImage::new_rgb8(side, 3),
+        halves(),
+        DynamicImage::ImageRgb16(::image::ImageBuffer::from_fn(side, 3, |x, y| {
+            ::image::Rgb([x as u16 * 9_999, y as u16 * 20_000, 7])
+        })),
+        DynamicImage::new_rgba16(side, 3),
+        DynamicImage::new_luma16(side, 3),
+        DynamicImage::new_luma_a16(side, 3),
+    ];
+    for image in kinds {
+        let mut png = Cursor::new(Vec::new());
+        image.write_to(&mut png, ImageFormat::Png).unwrap();
+        let png = png.into_inner();
+        let here = decode(&png).unwrap();
+        assert_eq!(here.0.color(), image.color());
+        assert_eq!(crate::apart::tests::apart(|| decode(&png)).unwrap(), here);
+    }
+    let read = |bytes: &[u8]| {
+        decode_with_metadata(bytes)
+            .map(|read| (read.image, read.format, read.orientation, read.icc_profile))
+            .map_err(|err| err.message().to_string())
+    };
+    let mut turned = Vec::new();
+    let mut encoder = JpegEncoder::new_with_quality(&mut turned, 90);
+    ::image::ImageEncoder::set_icc_profile(&mut encoder, b"a profile".to_vec()).unwrap();
+    ::image::ImageEncoder::set_exif_metadata(&mut encoder, exif_block(6)).unwrap();
+    DynamicImage::ImageRgb8(halves().into_rgb8())
+        .write_with_encoder(encoder)
+        .unwrap();
+    let here = read(&turned).unwrap();
+    assert!(here.3.is_some() && here.2 != Orientation::NoTransforms);
+    assert_eq!(crate::apart::tests::apart(|| read(&turned)).unwrap(), here);
+    for refused in [&turned[..turned.len() / 3], b"no picture"] {
+        assert_eq!(crate::apart::tests::apart(|| read(refused)), read(refused));
+    }
 }

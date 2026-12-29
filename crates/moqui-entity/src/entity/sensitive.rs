@@ -19,6 +19,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_db::model::GenericUse;
 use moqui_lib::object::Value;
 
 /// `UserAccount` fields that are password material. Left out of REST JSON and not taken on generic entity writes.
@@ -35,7 +36,8 @@ pub const USER_ACCOUNT_SECRET_FIELDS: &[&str] = &[
 /// flags and the counters, and what ends, marks or recovers an account (`terminateDate`, which a cleared one reopens an
 /// ended account by; `displayAccount`; `passwordHint`; `resetPasswordSetDate`; SEC-ADM-89), and the username's
 /// canonical form that every sign-in finds the account by (`canonicalUsername`, set only by its rule; Sealed-Secrets
-/// §3.6). No generic write takes them,
+/// §3.6), and the party an application puts the account on (Mantle's `partyId`), whose organizations decide the records
+/// the user works with. No generic write takes them,
 /// a Service REST entity resource's included, an ADMIN's too: `update#UserAccount` changes them, with its rules.
 pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "disabled",
@@ -48,12 +50,14 @@ pub const USER_ACCOUNT_IDENTITY_FIELDS: &[&str] = &[
     "publicKey",
     "requirePasswordChange",
     "hasLoggedOut",
+    "accessEndedDate",
     "disabledDateTime",
     "successiveFailedLogins",
     "terminateDate",
     "displayAccount",
     "passwordHint",
     "resetPasswordSetDate",
+    "partyId",
 ];
 
 /// Identity-admin entities (not `UserAccount`), by simple name or short alias in lower case.
@@ -73,6 +77,7 @@ const IDENTITY_ADMIN_ENTITY_KEYS: &[&str] = &[
     "artifactgroups",
     "userauthcfactor",
     "userpasswordhistory",
+    "userresetpassword",
     // an account's own sign-in credentials, made through UserServices' key, app password and device services (which ask
     // whose account it is and what it holds, heldBeyond): a generic write could plant one on another account
     // (plans/archive/Security-Review-Medium.md SEC-ADM-81)
@@ -101,8 +106,12 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     "namedlock",
     // A generic delete would reset an account or messaging limit.
     "bucketcounter",
+    // the recovery of a lost second factor: a generic write could make one usable, or read the new factor's secret
+    "factorrecovery",
     // the dated history of the authorization rows (S13): its rules write it, the access report reads it
     "authzhistory",
+    // the files the malware scan refused, named as their people named them: find#MalwareFindings reads it
+    "malwarefinding",
     // A result belongs to the authorized caller. A generic write could repeat an action or reset backup limits.
     "operationreceipt",
     "backuprequestledger",
@@ -130,6 +139,9 @@ const AUDIT_ENTITY_KEYS: &[&str] = &[
     // link digests, the latest position (and the XMPP app's, kept apart) and the trail, which only
     // org.moqui.maps.LocationServices reads and writes, for the owner and the current audience; no generic tool, REST
     // resource or agent reads them, an ADMIN's included
+    // The run services enforce ownership and read-only administrator access, including for the outputs.
+    "agentrunrecord",
+    "agentrunoutput",
     "locationshare",
     "locationshareaudience",
     "locationshareaudiencemember",
@@ -171,7 +183,7 @@ const HOST_CONFIG_ENTITY_KEYS: &[&str] = &[
 /// service jobs, their parameters and their users, which the job runner calls with authorization off as the service a row
 /// names, so a generic write would schedule any service, with any parameters, as any of its users (SEC-TLS-85). System ›
 /// Operations, ETL's Schedule and the services that keep their own jobs write them through their own calls. And the grid
-/// views and saved queries, which may hold SQL another user runs (SEC-TLS-100), and the deployed components, whose
+/// views, saved queries and report definitions, which may hold SQL another user runs (SEC-TLS-100), and the deployed components, whose
 /// location a removal moves aside (SEC-TLS-104).
 const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "entityauditlog",
@@ -183,6 +195,11 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "ingestkey",
     // a managed instance's environment (and so its machine access), dependencies and secret bindings decide which vault
     // items its provision opens, and its actions are its record (plans/archive/Vault-Instances.md §4.1)
+    // Helper identity, TLS pinning, permissions and membership must change only through the audited services.
+    // File access policy controls whether local downloads may write an external directory.
+    "llmhelper",
+    "llmmodelserver",
+    "llmlocalmodel",
     "instanceenvironment",
     "instancecluster",
     "appinstance",
@@ -222,6 +239,12 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "acmename",
     "acmechallenge",
     "acmecertificate",
+    // a custom field's key, type and group limit: CustomFieldServices keep what its stored values are and who sees them
+    "customfield",
+    "customfieldoption",
+    "customfieldscreen",
+    "customfieldrecordtype",
+    "customfieldusergroup",
     // a job's serviceName and parameters run with authorization off; its users decide whom it runs as
     "servicejob",
     "servicejobparameter",
@@ -236,6 +259,9 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     // generic write would plant SQL in a shared or another user's row (SEC-TLS-100)
     "gridview",
     "savedquery",
+    // a workbook's sheets may hold SQL too, which a schedule or a reader runs later: store#ReportDefinition asks who saves it
+    // for the right to run SQL and a recent sign-in
+    "reportdefinition",
     // a deployed component's location is the directory remove#Component moves aside and a deploy stages beside; only
     // the deploy services write it and its attestation and history (SEC-TLS-104)
     "deployedcomponent",
@@ -250,6 +276,13 @@ const SERVICE_WRITTEN_ENTITY_KEYS: &[&str] = &[
     "meshadminsession",
     "meshadminline",
     "meshadminconfirm",
+    // the terminal's records: a share lets its user watch or type in another's session, an OS account is whom a user's
+    // host sessions run as, a recording names the file its owner plays and an administrator deletes, and a session's
+    // row is the record of who ran what. TerminalServices writes them, with the kind's permission checked
+    "terminalsession",
+    "terminalsessionshare",
+    "terminalosaccount",
+    "terminalrecording",
     // a person's invite to a chat room: an accepted one is what lets them into an invite-only room
     // (ChatInviteOnly.eecas.xml), so only ChatInviteServices writes it
     "chatroominvite",
@@ -285,6 +318,87 @@ pub fn is_secret_config_entity(entity_name: &str) -> bool {
 /// reads, writes or loads.
 pub fn is_audit_entity(entity_name: &str) -> bool {
     AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str())
+}
+
+/// The audit entities ([`AUDIT_ENTITY_KEYS`]) the import of a data snapshot does load: the stored content, the evidence
+/// and the ETL mappings of the instance it was taken from, which nothing else would bring back. Every other one is left
+/// out ([`snapshot_left_out`]), one added to the list later among them.
+const SNAPSHOT_AUDIT_ENTITY_KEYS: &[&str] = &[
+    "authzhistory",
+    "backuprequestledger",
+    "contentblob",
+    "contentblobchunk",
+    "contentblobupload",
+    "databaseaudit",
+    "etlmapping",
+    "etlmappingfield",
+    "etlvaluemap",
+    "etlvaluemapentry",
+    "secretaccesslog",
+];
+
+/// The history and evidence entities not marked so by their definition (`use="logging"`, [`snapshot_keeps_row`]): the
+/// changes of authorization, vault events and earlier revisions, who read whose conversations and wrote which source
+/// files, who ran what in a terminal and from where, consents withdrawn and given again, an incident's timeline, what was
+/// done to managed instances and deployed components, earlier passwords, page and file versions; the bytes of stored content, named by their hash; and the
+/// counts that hold a limit or a block (backup requests, failed phone sign-ins).
+pub(crate) const SNAPSHOT_KEPT_ENTITY_KEYS: &[&str] = &[
+    "authzhistory",
+    "vaultevent",
+    "vaultitemhistory",
+    "agentauditlog",
+    "devaideaudit",
+    "terminalsession",
+    "callnoticeconsenthistory",
+    "monitorincidentevidence",
+    "recoveryaction",
+    "instanceaction",
+    "deployedcomponentattestation",
+    "deployedcomponenthistory",
+    "entitysynchistory",
+    "userpasswordhistory",
+    "dbresourcefilehistory",
+    "wikipagehistory",
+    "contentblob",
+    "contentblobchunk",
+    "backuprequestledger",
+    "voiceauthfailure",
+    "voicemailpinfailure",
+    "chatbridgewebhookrefused",
+];
+
+/// Whether a record of `entity_name` that is here stays as it is when the import of a data snapshot brings another with
+/// its key: a history or evidence, which nothing may rewrite. An entity whose definition says `use="logging"` (sign-ins,
+/// refused uses, visits, secret accesses, SQL run, model calls, job runs, the audit log) or
+/// [`SNAPSHOT_KEPT_ENTITY_KEYS`]; an entity or field that is immutable is refused by every update besides.
+#[must_use]
+pub fn snapshot_keeps_row(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    SNAPSHOT_KEPT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str())
+        || facade
+            .with_entity(entity_name, |entity, _, _| Ok(entity.entity_use == "logging"))
+            .unwrap_or(false)
+}
+
+/// Why the import of a data snapshot leaves out the records of `entity_name`, or `None` for an entity it loads.
+///
+/// The import is an administrator's whole-database operation, so it loads what a generic write may not (accounts,
+/// permissions, service jobs), but not the entities whose own service is what makes a record good: an external
+/// database's connection, whose host is sent its password; the SQL of a database job; the use a protected version of a
+/// file is kept for; the receipt of an operation; a run and its owner's outputs; who sees a person's location, and the
+/// trail of it, whose share is not there. Nor the
+/// running state (`runtime="true"`) of the instance the snapshot was taken from: its sessions, locks, counters and
+/// cluster members, which would be taken for this one's.
+#[must_use]
+pub fn snapshot_left_out(facade: &crate::entity::EntityFacade, entity_name: &str) -> Option<&'static str> {
+    if facade
+        .with_entity(entity_name, |entity, _, _| Ok(entity.runtime))
+        .unwrap_or(false)
+    {
+        return Some("it is the running state of the instance the snapshot was taken from");
+    }
+    let refused =
+        is_audit_entity(entity_name) && !SNAPSHOT_AUDIT_ENTITY_KEYS.contains(&simple_entity_key(entity_name).as_str());
+    refused.then_some("only its own services write it")
 }
 
 /// Entities the generic tools and loads do not take from a request entity name: identity-admin, secret-config and
@@ -365,22 +479,34 @@ fn sql_names(text: &str, fields: &[&str]) -> bool {
     })
 }
 
+/// Whether raw SQL text has one of `fields`, or its column, as a word.
+fn sql_has_word(text: &str, fields: &[String]) -> bool {
+    text.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .any(|word| {
+            fields
+                .iter()
+                .any(|field| word.eq_ignore_ascii_case(field) || word.replace('_', "").eq_ignore_ascii_case(field))
+        })
+}
+
 /// Which fields [`fields_by_origin`] looks for: `UserAccount`'s password fields, by name on any entity and in any
-/// alias name, or its identity fields, only where they are `UserAccount`'s own.
+/// alias name; its identity fields, only where they are `UserAccount`'s own; or the fields stored encrypted.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Secret,
     Identity,
+    Encrypted,
 }
 
 impl Kind {
     /// A field of an entity that is not a view.
-    fn is_field(self, entity: &moqui_db::model::EntityDefinition, field: &str) -> bool {
+    fn is_field(self, entity: &moqui_db::model::EntityDefinition, field: &moqui_db::model::FieldDefinition) -> bool {
+        let name = field.name.as_str();
         match self {
-            Self::Secret => USER_ACCOUNT_SECRET_FIELDS.contains(&field),
-            Self::Identity => {
-                is_user_account_entity(&entity.full_name) && USER_ACCOUNT_IDENTITY_FIELDS.contains(&field)
-            }
+            Self::Secret => USER_ACCOUNT_SECRET_FIELDS.contains(&name),
+            Self::Identity => is_user_account_entity(&entity.full_name) && USER_ACCOUNT_IDENTITY_FIELDS.contains(&name),
+            Self::Encrypted => field.encrypt,
         }
     }
 
@@ -389,11 +515,13 @@ impl Kind {
         self == Self::Secret && USER_ACCOUNT_SECRET_FIELDS.contains(&name)
     }
 
-    /// Raw SQL of a view that names one; for identity fields, of a view that reads `UserAccount`.
-    fn sql_names(self, text: &str, reads_accounts: bool) -> bool {
+    /// Raw SQL of a view that names one; for identity fields, of a view that reads `UserAccount`; for encrypted ones,
+    /// one of `of_members`, those of the view's members.
+    fn sql_names(self, text: &str, reads_accounts: bool, of_members: &[String]) -> bool {
         match self {
             Self::Secret => sql_names(text, USER_ACCOUNT_SECRET_FIELDS),
             Self::Identity => reads_accounts && sql_names(text, USER_ACCOUNT_IDENTITY_FIELDS),
+            Self::Encrypted => sql_has_word(text, of_members),
         }
     }
 }
@@ -430,7 +558,7 @@ fn fields_by_origin(
         return entity
             .fields
             .iter()
-            .filter(|field| kind.is_field(entity, &field.name))
+            .filter(|field| kind.is_field(entity, field))
             .map(|field| field.name.clone())
             .collect();
     }
@@ -446,21 +574,34 @@ fn fields_by_origin(
             .find(|member| member.entity_alias == entity_alias)
             .map(|member| member.entity_name.clone())
     };
+    let fields_of = |member: &str| {
+        definition_of(facade, member)
+            .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
+            .unwrap_or_default()
+    };
+    // each member read once, however many aliases read it
     let mut member_fields: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    if kind == Kind::Encrypted {
+        for member in &entity.member_entities {
+            member_fields
+                .entry(member.entity_name.clone())
+                .or_insert_with(|| fields_of(&member.entity_name));
+        }
+    }
+    let of_members: Vec<String> = member_fields.values().flatten().cloned().collect();
     let mut from_origin = |member: Option<String>, field: &str| {
         let Some(member) = member.filter(|member| !member.is_empty()) else {
             return kind.is_alias_name(field);
         };
-        let found = member_fields.entry(member.clone()).or_insert_with(|| {
-            definition_of(facade, &member)
-                .map(|definition| fields_by_origin(facade, &definition, depth + 1, kind))
-                .unwrap_or_default()
-        });
+        let found = member_fields
+            .entry(member.clone())
+            .or_insert_with(|| fields_of(&member));
         kind.is_alias_name(field) || found.iter().any(|name| name == field)
     };
     let mut out = Vec::new();
     for alias in &entity.aliases {
         let found = kind.is_alias_name(&alias.name)
+            || (kind == Kind::Encrypted && alias.encrypt)
             || match &alias.expr {
                 AliasExpr::Column => {
                     let member = alias
@@ -475,7 +616,7 @@ fn fields_by_origin(
                     complex
                         .expression
                         .as_deref()
-                        .is_some_and(|text| kind.sql_names(text, reads_accounts))
+                        .is_some_and(|text| kind.sql_names(text, reads_accounts, &of_members))
                         || fields
                             .into_iter()
                             .any(|(member, field)| from_origin(member_name(&member), &field))
@@ -491,7 +632,7 @@ fn fields_by_origin(
                     }
                     case.expression
                         .as_deref()
-                        .is_some_and(|text| kind.sql_names(text, reads_accounts))
+                        .is_some_and(|text| kind.sql_names(text, reads_accounts, &of_members))
                         || fields
                             .into_iter()
                             .any(|(member, field)| from_origin(member_name(&member), &field))
@@ -501,8 +642,10 @@ fn fields_by_origin(
             out.push(alias.name.clone());
         }
     }
+    // an expression reads the view's own fields
+    let named: Vec<String> = of_members.iter().chain(&out).cloned().collect();
     for alias in &entity.pq_aliases {
-        if kind.is_alias_name(&alias.name) || kind.sql_names(&alias.expression, reads_accounts) {
+        if kind.is_alias_name(&alias.name) || kind.sql_names(&alias.expression, reads_accounts, &named) {
             out.push(alias.name.clone());
         }
     }
@@ -533,27 +676,13 @@ pub fn identity_fields(facade: &crate::entity::EntityFacade, entity_name: &str) 
     }
 }
 
-/// The fields of `entity_name` stored encrypted (`encrypt="true"`): on a view, each column alias of an encrypted member
-/// field, which the view inherits.
+/// The fields of `entity_name` stored encrypted (`encrypt="true"`): on a view, each alias that reads one from a member,
+/// through views of views, in a complex or case alias too, or whose raw SQL names one.
 #[must_use]
 pub fn encrypted_fields(facade: &crate::entity::EntityFacade, entity_name: &str) -> Vec<String> {
-    let Some(entity) = definition_of(facade, entity_name) else {
-        return Vec::new();
-    };
-    if entity.is_view {
-        entity
-            .aliases
-            .iter()
-            .filter(|alias| alias.encrypt)
-            .map(|alias| alias.name.clone())
-            .collect()
-    } else {
-        entity
-            .fields
-            .iter()
-            .filter(|field| field.encrypt)
-            .map(|field| field.name.clone())
-            .collect()
+    match definition_of(facade, entity_name) {
+        Some(entity) => fields_by_origin(facade, &entity, 0, Kind::Encrypted),
+        None => Vec::new(),
     }
 }
 
@@ -569,16 +698,28 @@ pub struct GenericAccess {
     pub secret: Vec<String>,
     /// The encrypted fields ([`encrypted_fields`]): answered only as whether one is set, never a condition.
     pub encrypted: Vec<String>,
+    /// The custom fields the current user may not see ([`super::custom_fields`]): never answered, never a condition.
+    pub custom: super::custom_fields::CustomFieldLimits,
 }
 
 impl GenericAccess {
     /// A field generic access never answers in clear or takes a condition or order on: a password field (by name on
-    /// any entity, or by origin through a view) or an encrypted one.
+    /// any entity, or by origin through a view), an encrypted one, or a custom field the user may not see, named as a
+    /// key (`customFields.weight`) or as an alias of a view. `customFields` itself is not one: its value is limited
+    /// ([`Self::limit`]).
     #[must_use]
     pub fn hidden(&self, field: &str) -> bool {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field)
             || self.secret.iter().any(|name| name == field)
             || self.encrypted.iter().any(|name| name == field)
+            || self.custom.hides(field)
+    }
+
+    /// `value` of `field` as generic access answers it: of a record's `customFields`, only the ones the user sees. For a
+    /// field that is not [`Self::hidden`].
+    #[must_use]
+    pub fn limit(&self, field: &str, value: Value) -> Value {
+        self.custom.limit(field, value)
     }
 
     /// A password field, by name on any entity or by origin through a view.
@@ -587,10 +728,22 @@ impl GenericAccess {
         USER_ACCOUNT_SECRET_FIELDS.contains(&field) || self.secret.iter().any(|name| name == field)
     }
 
-    /// The fields of one record as generic access answers them: the password fields left out, and each encrypted
-    /// field replaced by `<field>IsSet`, true when it has a value.
+    /// `value` of `field` as an answer or a file has it, or `None` for a field left out: a hidden one, and
+    /// `customFields` with no value the user sees.
+    fn shown(&self, field: &str, value: Value) -> Option<Value> {
+        if self.hidden(field) {
+            return None;
+        }
+        let had = !value.is_null();
+        let value = self.limit(field, value);
+        (!had || !value.is_null()).then_some(value)
+    }
+
+    /// The fields of one record as generic access answers them: the password fields and the custom fields the user may
+    /// not see left out, and each encrypted field replaced by `<field>IsSet`, true when it has a value.
     #[must_use]
-    pub fn conceal(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+    pub fn conceal(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
         let mut out = Vec::with_capacity(fields.len());
         for (name, value) in fields {
             if self.encrypted.contains(&name) {
@@ -598,41 +751,76 @@ impl GenericAccess {
                     format!("{name}IsSet"),
                     Value::Bool(!moqui_lib::object::is_empty(&value)),
                 ));
-            } else if !self.hidden(&name) {
+            } else if let Some(value) = self.shown(&name, value) {
                 out.push((name, value));
             }
         }
         out
     }
 
-    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields left
-    /// out.
+    /// The fields of one record as a file of records (an export) holds them: the password and encrypted fields, and the
+    /// custom fields the user may not see, left out.
     #[must_use]
-    pub fn drop_hidden(&self, fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
-        fields.into_iter().filter(|(name, _)| !self.hidden(name)).collect()
+    pub fn drop_hidden(&self, mut fields: Vec<(String, Value)>) -> Vec<(String, Value)> {
+        self.custom.drop_audit_values(&mut fields);
+        fields
+            .into_iter()
+            .filter_map(|(name, value)| {
+                let value = self.shown(&name, value)?;
+                Some((name, value))
+            })
+            .collect()
     }
 }
 
 /// [`GenericAccess`] of `entity_name`.
 #[must_use]
 pub fn generic_access(facade: &crate::entity::EntityFacade, entity_name: &str) -> GenericAccess {
-    let full_name =
-        definition_of(facade, entity_name).map_or_else(|| entity_name.to_string(), |entity| entity.full_name);
     let read = !is_restricted_entity_or_view(facade, entity_name);
     GenericAccess {
         read,
-        write: read && !is_generic_write_refused(entity_name) && !is_generic_write_refused(&full_name),
+        write: read && !is_write_refused(facade, entity_name),
         secret: secret_fields(facade, entity_name),
         encrypted: encrypted_fields(facade, entity_name),
+        custom: super::custom_fields::CustomFieldLimits::of(facade, entity_name),
     }
 }
+
+/// Whether [`GenericAccess::conceal`] leaves out or replaces a field of a record of `entity_name`, for one user or
+/// another; `customFields` and its keys are not counted: an answer has the map from no record
+/// ([`super::custom_fields::strip_custom_fields`]), and a record with keys selected by name says so
+/// ([`crate::entity::EntityValue::custom_field_keys`]).
+/// Kept for each entity until the definitions change, so an answer of an entity that hides nothing costs this lookup.
+#[must_use]
+pub fn hides_fields(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    // read before the definition, so what a changed one gave is not kept under the older count
+    let generation = super::derived::generation(facade);
+    if let Some(known) = facade.with_slot_read(HidesFields::default, |kept| kept.0.get(entity_name, generation)) {
+        return known;
+    }
+    let access = generic_access(facade, entity_name);
+    let hides = !access.secret.is_empty()
+        || !access.encrypted.is_empty()
+        || super::custom_fields::limits_other_fields(facade, entity_name);
+    facade.with_slot(HidesFields::default, |kept| {
+        kept.0.insert(entity_name, generation, hides)
+    });
+    hides
+}
+
+/// [`hides_fields`] by entity, for a facade slot.
+#[derive(Default)]
+struct HidesFields(super::derived::ByDefinition<bool>);
 
 fn restricted_definition(
     facade: &crate::entity::EntityFacade,
     entity: &moqui_db::model::EntityDefinition,
     depth: u32,
 ) -> bool {
-    if is_restricted_generic_entity(&entity.full_name) || is_restricted_generic_entity(&entity.entity_name) {
+    if is_restricted_generic_entity(&entity.full_name)
+        || is_restricted_generic_entity(&entity.entity_name)
+        || entity.generic_access == Some(GenericUse::Closed)
+    {
         return true;
     }
     if !entity.is_view {
@@ -646,6 +834,69 @@ fn restricted_definition(
             || definition_of(facade, &member.entity_name)
                 .is_some_and(|definition| restricted_definition(facade, &definition, depth + 1))
     })
+}
+
+/// Whether no generic write takes the entity: by its name ([`is_generic_write_refused`]), or by its definition's
+/// `generic-access` ([`GenericUse`]). Every generic way to write asks this one, by whatever name it was given.
+#[must_use]
+pub fn is_write_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_generic_write_refused(entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(is_generic_write_refused(&entity.full_name)
+                    || entity.generic_access.unwrap_or_default() != GenericUse::Any)
+            })
+            .unwrap_or(false)
+}
+
+/// What a generic write takes and a sync partner's data does not write: a package (its name ends in a dot) or an entity.
+/// The service jobs, which run with authorization off; the records a grant shows, and what a bundle of grants gives and
+/// who may give it; the services that a sign-in flow, a payment or a price calls by a register's row.
+const REPLICA_REFUSED: &[&str] = &[
+    "moqui.service.job.",
+    "moqui.service.ServiceRegister",
+    "moqui.security.ArtifactAuthzFilter",
+    "moqui.security.EntityFilterSet",
+    "moqui.security.EntityFilter",
+    "moqui.security.CapabilityBundle",
+    "moqui.security.CapabilityBundlePermission",
+    "moqui.security.CapabilityBundleArtifact",
+    "moqui.security.CapabilityBundleArtifactFilter",
+];
+
+/// Whether a replica takes no row of the entity from an entity sync: no generic write does ([`is_write_refused`]), or it
+/// is one of [`REPLICA_REFUSED`]. Asked by the server that sends, so it sends none, and by the one that loads.
+#[must_use]
+pub fn is_replica_refused(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    is_write_refused(facade, entity_name)
+        || facade
+            .with_entity(entity_name, |entity, _, _| {
+                Ok(REPLICA_REFUSED.iter().any(|name| {
+                    entity.full_name == *name || (name.ends_with('.') && entity.full_name.starts_with(name))
+                }))
+            })
+            .unwrap_or(false)
+}
+
+/// Whether the definition of the entity, or of a member of a view, closes it to generic reads (`generic-access`
+/// `none`). [`is_restricted_entity_or_view`] asks this and the names.
+#[must_use]
+pub fn is_closed_by_definition(facade: &crate::entity::EntityFacade, entity_name: &str) -> bool {
+    fn closed(facade: &crate::entity::EntityFacade, name: &str, depth: u32) -> bool {
+        let read = facade.with_entity(name, |entity, _, _| {
+            let members: Vec<String> = entity
+                .member_entities
+                .iter()
+                .map(|member| member.entity_name.clone())
+                .collect();
+            Ok((entity.generic_access == Some(GenericUse::Closed), members))
+        });
+        read.is_ok_and(|(said, members)| {
+            said || (!members.is_empty()
+                && (depth > MAX_VIEW_DEPTH || members.iter().any(|member| closed(facade, member, depth + 1))))
+        })
+    }
+    closed(facade, entity_name, 0)
 }
 
 /// [`is_restricted_generic_entity`], and a view any of whose members (through views of views) is restricted: a view
@@ -740,6 +991,7 @@ mod tests {
             ("userauthcfactor", true, false),
             ("moqui.security.UserAuthcFactor", true, false),
             ("moqui.security.UserPasswordHistory", true, false),
+            ("moqui.security.UserResetPassword", true, false),
             ("moqui.security.UserSshKey", true, false),
             ("UserAppPassword", true, false),
             ("moqui.security.DeviceCredential", true, false),
@@ -758,7 +1010,12 @@ mod tests {
         assert!(is_audit_entity("moqui.database.DatabaseAudit"));
         assert!(is_audit_entity("moqui.security.SecretAccessLog"));
         assert!(is_audit_entity("moqui.security.AuthzHistory"));
-        for name in ["moqui.service.OperationReceipt", "moqui.server.BackupRequestLedger"] {
+        assert!(is_audit_entity("moqui.security.MalwareFinding"));
+        for name in [
+            "moqui.service.OperationReceipt",
+            "moqui.server.BackupRequestLedger",
+            "moqui.security.FactorRecovery",
+        ] {
             assert!(is_restricted_generic_entity(name));
             assert!(is_generic_write_refused(name));
         }
@@ -768,6 +1025,10 @@ mod tests {
         assert!(!is_secret_config_entity("moqui.database.DatabaseConnection"));
         assert!(is_restricted_generic_entity("moqui.database.DatabaseConnection"));
         assert!(!is_audit_entity("moqui.entity.EntityAuditLog"));
+        for name in ["moqui.agent.code.AgentRunRecord", "moqui.agent.code.AgentRunOutput"] {
+            assert!(is_restricted_generic_entity(name));
+            assert!(is_generic_write_refused(name));
+        }
         // shared live locations: only their own services read them, never a generic read, an ADMIN's included
         for name in [
             "moqui.maps.LocationShare",
@@ -809,6 +1070,8 @@ mod tests {
             "moqui.server.AcmeCertificate",
             "moqui.chat.ChatRoomInvite",
             "moqui.entity.EntityAuditLog",
+            "moqui.entity.CustomField",
+            "moqui.entity.CustomFieldUserGroup",
             "moqui.monitor.RecoveryAction",
             "moqui.monitor.RecoveryAdapter",
             "moqui.monitor.RecoveryPolicy",
@@ -823,9 +1086,15 @@ mod tests {
             // SEC-TLS-100: SQL planted in a shared or another user's view or query; SEC-TLS-104: a component's directory
             "moqui.database.GridView",
             "moqui.database.SavedQuery",
+            "moqui.report.ReportDefinition",
             "moqui.server.DeployedComponent",
             "moqui.server.DeployedComponentAttestation",
             "moqui.server.DeployedComponentHistory",
+            // who may watch, type in or play a terminal session, and as which OS account one runs
+            "moqui.terminal.TerminalSession",
+            "moqui.terminal.TerminalSessionShare",
+            "moqui.terminal.TerminalOsAccount",
+            "moqui.terminal.TerminalRecording",
         ] {
             assert!(!is_restricted_generic_entity(name), "{name}");
             assert!(
@@ -860,6 +1129,9 @@ mod tests {
         }
         // an instance's environment and secret bindings: read by the tools, written only by the instance services
         for name in [
+            "moqui.llm.LlmHelper",
+            "moqui.llm.LlmModelServer",
+            "moqui.llm.LlmLocalModel",
             "moqui.server.instance.InstanceEnvironment",
             "moqui.server.instance.AppInstanceSecret",
             // an instance's extensions (K5) take the instance's own protection: written only by its services

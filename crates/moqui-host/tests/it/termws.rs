@@ -72,9 +72,14 @@ fn read_until(socket: &mut Ws, seen: &mut Vec<u8>, want: &str) -> Result<(), Str
     Ok(())
 }
 
-/// A user in no group but ALL_USERS (password moqui, as john.doe): the Terminal is for every user, not only ADMIN.
+/// A user in a group that grants nothing (password moqui, as john.doe): the Terminal is for every user of the
+/// organization, not only ADMIN.
 const PLAIN_USER: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="PLAIN_USER" username="plain.user" userFullName="Plain User"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroup userGroupId="PLAIN_USERS" description="A group with no grants"/>
+    <moqui.security.UserGroupMember userGroupId="PLAIN_USERS" userId="PLAIN_USER" fromDate="1265184000000"/>
+    <moqui.security.UserAccount userId="OUTSIDE_USER" username="outside.user" userFullName="In No Group"
         currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
 </entity-facade-xml>"#;
 
@@ -123,6 +128,9 @@ fn the_browser_terminal_runs_the_apps_as_the_signed_in_user() {
     let mut socket = open(address, &plain, 120, 40);
     let mut seen = Vec::new();
     read_until(&mut socket, &mut seen, "plain.user").unwrap();
+    // SEC-FIL-201: a message over 1 MiB is not taken whole; it closes the socket (the send may already fail for it)
+    let _ = socket.send(Message::Binary(vec![b' '; 1024 * 1024 + 1].into()));
+    read_until(&mut socket, &mut seen, "never").unwrap_err();
     drop(socket);
 
     let cookie = crate::common::sign_in(address, "john.doe", "moqui");
@@ -167,6 +175,68 @@ fn the_browser_terminal_runs_the_apps_as_the_signed_in_user() {
     let reason = read_until(&mut socket, &mut seen, "never").unwrap_err();
     assert_eq!(reason, "the session ended");
     assert!(seen.ends_with(b"\x1b[?1049l"), "the terminal is put back");
+}
+
+/// The terminal is for the organization's people: an account in no group gets no socket and no session, and the shell
+/// offers it none; one that is taken out of its last group loses the terminal it has open at the next check.
+#[test]
+fn an_account_from_outside_gets_no_terminal_and_loses_an_open_one() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const REFUSED: &str = "the terminal is not open to this account";
+    moqui_host::set_recheck_for_tests(Duration::from_millis(500));
+    let gate = crate::common::start_with_conf_properties("termws-outside", Some(PLAIN_USER), "", &[]);
+    let address = gate.server.address();
+    let outside = Page::signed_in(address, "outside.user");
+    let plain = Page::signed_in(address, "plain.user");
+    gate.server.factory().flush_sessions().unwrap();
+
+    match connect(request(address, Some(outside.cookie()))) {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status().as_u16(), 403),
+        Ok(_) => panic!("the terminal socket opened for an account from outside"),
+        Err(err) => panic!("expected HTTP 403, got {err}"),
+    }
+    for (name, body) in [
+        ("options", None),
+        ("sessions", None),
+        ("open", Some(serde_json::json!({"kind": "apps"}))),
+    ] {
+        let refused = outside.call(name, body);
+        assert_eq!(refused["reasonCode"], "notAvailable", "{name}: {refused}");
+        assert!(refused["sessionId"].is_null(), "{name}: {refused}");
+    }
+    let shell = |page: &Page| {
+        let asked = crate::common::http_request("GET", "/qapps", &[("Cookie", page.cookie())], "");
+        crate::common::exchange(address, &asked).2
+    };
+    for (page, is_offered) in [(&outside, false), (&plain, true)] {
+        let html = shell(page);
+        assert_eq!(html.contains(r#""terminalUrl":"/qapps/Terminal""#), is_offered);
+        assert_eq!(html.contains("/js/WebrootTerminal.js"), is_offered);
+    }
+
+    let mut socket = open(address, plain.cookie(), 120, 40);
+    let mut seen = Vec::new();
+    read_until(&mut socket, &mut seen, "plain.user").unwrap();
+    {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let member = facade
+            .find("moqui.security.UserGroupMember")
+            .unwrap()
+            .eq("userId", moqui_lib::object::Value::string("PLAIN_USER"))
+            .one()
+            .unwrap()
+            .expect("plain.user is in a group");
+        let mut ended = member.clone();
+        ended.set("thruDate", moqui_core::user::now_value());
+        ended.update(&facade).unwrap();
+    }
+    assert_eq!(read_until(&mut socket, &mut seen, "never").unwrap_err(), REFUSED);
 }
 
 /// Read `socket` on a thread of its own until it closes: when it did, and the close reason (a close frame's, or the
@@ -576,6 +646,36 @@ fn the_command_line_opens_on_a_dev_instance_for_a_user_with_ssh_shell() {
         read_messages_until(&mut other, "never").unwrap_err(),
         "no such terminal session"
     );
+
+    // the username another account's now: `apps` at the prompt is not that account's, its first call as every line
+    rename(&gate, "EX_JOHN_DOE", "john.was");
+    rename(&gate, "PLAIN_USER", "john.doe");
+    back.send(Message::Binary(b"\x15status\r".to_vec().into())).unwrap();
+    read_messages_until(&mut back, "another username now").unwrap();
+    back.send(Message::Binary(b"apps\r".to_vec().into())).unwrap();
+    let (_, drawn) = read_messages_until(&mut back, "another username").unwrap();
+    assert!(
+        !String::from_utf8_lossy(&drawn).contains("Plain User"),
+        "{}",
+        String::from_utf8_lossy(&drawn)
+    );
+}
+
+/// Give the account `user_id` another username.
+fn rename(gate: &crate::common::Gate, user_id: &str, username: &str) {
+    let context = gate.server.factory().new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = gate.server.factory().entity().unwrap();
+    let mut account = facade
+        .find("moqui.security.UserAccount")
+        .unwrap()
+        .eq("userId", moqui_lib::object::Value::string(user_id))
+        .one()
+        .unwrap()
+        .unwrap_or_else(|| panic!("no account {user_id}"));
+    account.set("username", moqui_lib::object::Value::string(username));
+    account.update(&facade).unwrap();
 }
 
 /// The browser terminal's helpers, for the host sessions of these tests: the server runs this test binary with this
@@ -885,6 +985,26 @@ fn a_shell_is_driven_through_the_services_and_by_its_token() {
     );
     let (_, _, text) = rest("not-the-token");
     assert!(!text.contains("drive-9"), "a wrong token reads nothing: {text}");
+    // the token is its user's: good while their account is open
+    let disabled = |flag: &str| {
+        let factory = gate.server.factory();
+        let context = factory.new_context();
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        let facade = factory.entity().unwrap();
+        let mut row = facade.make_value("moqui.security.UserAccount").unwrap();
+        row.set("userId", moqui_lib::object::Value::string("EX_JOHN_DOE"));
+        row.set("disabled", moqui_lib::object::Value::string(flag));
+        row.update(&facade).unwrap();
+    };
+    disabled("Y");
+    let (_, _, text) = rest(&token);
+    assert!(
+        !text.contains("drive-9"),
+        "a closed account's token reads nothing: {text}"
+    );
+    disabled("N");
+    assert!(rest(&token).2.contains("drive-9"));
     page.call(
         "send",
         Some(serde_json::json!({"sessionId": id, "text": "exit", "keys": "Enter"})),
@@ -978,11 +1098,20 @@ fn a_shared_shell_is_watched_beside_its_writer_and_its_share_revoked() {
     assert!(texts[0].contains(r#""viewer":true"#), "{texts:?}");
     drop(own_view);
 
-    // revoked: the user's window is let go, and the session is theirs no more
-    page.call(
+    // a share is one of the session's, by the account's id: another id takes nothing back
+    let refused = page.call(
         "revoke",
-        Some(serde_json::json!({"sessionId": id, "username": "plain.user"})),
+        Some(serde_json::json!({"sessionId": id, "userId": "plain.user"})),
     );
+    assert_eq!(refused["reasonCode"], "noShare", "{refused}");
+    // revoked, whatever username the account has now: the user's window is let go, and the session is theirs no more
+    assert_eq!(shared["session"]["shares"][0]["userId"], "PLAIN_USER", "{shared}");
+    rename(&gate, "PLAIN_USER", "plain.renamed");
+    let revoked = page.call(
+        "revoke",
+        Some(serde_json::json!({"sessionId": id, "userId": "PLAIN_USER"})),
+    );
+    assert_eq!(revoked["session"]["shares"], serde_json::json!([]), "{revoked}");
     assert_eq!(
         read_messages_until(&mut watcher, "never").unwrap_err(),
         "the share was revoked"
@@ -1192,6 +1321,8 @@ fn run_as_person_refuses_a_user_with_no_os_account_and_an_administrator_names_on
             }
         }
         taker.create(&facade).unwrap();
+        // The renamed account still holds the administrative grants it assigns.
+        moqui_core::user::internal_login_user("john.renamed").unwrap();
         // the same groups, so the new account may open host sessions and is refused for its OS account alone
         let groups = facade
             .find("moqui.security.UserGroupMember")
@@ -1763,10 +1894,8 @@ fn a_device_key_opens_a_remote_command_line_with_a_ticket() {
         .unwrap_or_else(|| panic!("{opened}"))
         .to_string();
 
-    let socket = |ticket: &str| {
-        let uri: tungstenite::http::Uri = format!("ws://{address}/termws?session={id}&ticket={ticket}")
-            .parse()
-            .unwrap();
+    let socket = |query: &str, ticket: &str| {
+        let uri: tungstenite::http::Uri = format!("ws://{address}/termws?session={id}{query}").parse().unwrap();
         let mut request = ClientRequestBuilder::new(uri).with_header("login_key", key.as_str());
         for (name, value) in remote {
             request = request.with_header(name, value);
@@ -1776,16 +1905,31 @@ fn a_device_key_opens_a_remote_command_line_with_a_ticket() {
         if let MaybeTlsStream::Plain(stream) = socket.get_mut() {
             stream.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
         }
-        let attach = serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": null});
+        let attach = serde_json::json!({"type": "attach", "cols": 100, "rows": 30, "have": null, "ticket": ticket});
         socket.send(Message::Text(attach.to_string().into())).unwrap();
         socket
     };
-    // no ticket: the attach asks for a recent sign-in
-    assert_eq!(
-        read_messages_until(&mut socket("none"), "never").unwrap_err(),
-        "reauthRequired"
-    );
-    let mut attached = socket(&ticket);
+    // no ticket, or one in the address, where logs would keep it: the attach asks for a recent sign-in
+    for query in [String::new(), format!("&ticket={ticket}")] {
+        assert_eq!(
+            read_messages_until(&mut socket(&query, "none"), "never").unwrap_err(),
+            "reauthRequired"
+        );
+    }
+    // a program that drives the session shows it in a header, and the same ticket in the address is none
+    let screen = |query: &str, ticket: &str| {
+        let headers: Vec<(&str, &str)> = [("login_key", key.as_str()), ("x-moqui-terminal-ticket", ticket)]
+            .into_iter()
+            .chain(remote)
+            .collect();
+        let path = format!("/rest/s1/moqui/terminal/{id}/screen{query}");
+        crate::common::exchange(address, &crate::common::http_request("GET", &path, &headers, "")).2
+    };
+    let in_address = screen(&format!("?ticket={ticket}"), "none");
+    assert!(in_address.contains("Confirm it is you"), "{in_address}");
+    let in_header = screen("", &ticket);
+    assert!(in_header.contains("\"lines\""), "{in_header}");
+    let mut attached = socket("", &ticket);
     read_messages_until(&mut attached, "moqui> ").unwrap();
 }
 
@@ -2202,7 +2346,7 @@ fn a_line_is_judged_with_the_worktrees_files(
 fn the_terminal_tool_asks_once_per_session_in_a_run() {
     use moqui_llm::run::state::RunState;
     use serde_json::json;
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = tool_gate("termws-tool");

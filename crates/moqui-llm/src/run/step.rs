@@ -39,7 +39,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
-use super::context::{Approvals, Exhausted, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
+use super::context::{Approvals, Exhausted, RunLimits, RunRef, ScreenHandle, Spill, ToolCallRef, UserRef};
 use super::{
     engine, held, in_cache_tx, in_tx, lease, load_run, model, narrow, now_millis, pool, quietly, stamp, transition,
     AgentDef, Budget, Change, EventSink, Hold, Holder, LocalRun, RunRow, RunState, TurnContext, INPUT, MESSAGE, PART,
@@ -60,7 +60,7 @@ use crate::{int_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::{AgentOrigin, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{fence, is_transaction_conflict, EntityFacade, EntityValue};
-use moqui_core::user::withhold::Withheld;
+use moqui_core::user::withhold::{self, Withheld};
 
 /// A tool result over this many characters is cut when the model gives no `result-cap-chars`.
 const DEFAULT_RESULT_CAP: usize = 8000;
@@ -250,7 +250,14 @@ fn append_in_tx(
             part_row.set("textValue", Value::string(text));
         }
         if let Some(data) = &part.data {
-            part_row.set("dataJson", Value::string(data.to_string()));
+            let bound;
+            let stored = if part.kind == "AgpkFile" && data.get("selection").is_some() {
+                bound = crate::assist::documents::bind(facade, conversation_id, data)?;
+                &bound
+            } else {
+                data
+            };
+            part_row.set("dataJson", Value::string(stored.to_string()));
         }
         if let Some(tool_call_id) = &part.tool_call_id {
             part_row.set("toolCallId", Value::string(tool_call_id));
@@ -278,17 +285,17 @@ fn append_in_tx(
     Ok(message_id)
 }
 
-/// The model of a step ([`model::of_run`]).
+/// The model of a step ([`model::of_run_kept`]).
 fn resolve_target(
     llm: &crate::LlmFacade,
     facade: &EntityFacade,
     agent: &AgentDef,
     run: &RunRow,
-) -> Result<(Target, bool), Error> {
+) -> Result<(Target, model::Keeps), Error> {
     if !llm.enabled() {
         return Err(Error::new("the llm-facade is disabled"));
     }
-    model::of_run(&llm.registry(facade), facade, agent, run)
+    model::of_run_kept(&llm.registry(facade), facade, agent, run)
 }
 
 /// Where a call goes again when `reply` says `target`'s endpoint could not be reached ([`provider::ProviderError::unreachable`])
@@ -300,11 +307,37 @@ pub(crate) fn unreachable_fallback(
     reply: &provider::Reply,
     local_only: bool,
 ) -> Option<Target> {
-    let unreachable = reply.finish.error().is_some_and(provider::ProviderError::unreachable);
-    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
-    (unreachable && nothing)
+    unreachable(reply)
         .then(|| registry.unreachable_fallback(target, local_only))
         .flatten()
+}
+
+/// Whether `reply` says that its endpoint could not be reached, with nothing of an answer before.
+fn unreachable(reply: &provider::Reply) -> bool {
+    let nothing = reply.text.is_empty() && reply.tool_calls.is_empty() && reply.usage.output == 0;
+    nothing && reply.finish.error().is_some_and(provider::ProviderError::unreachable)
+}
+
+/// What a worker at its turns is asked in its last step.
+const CLOSING_NOTE: &str =
+    "You have reached your limit of turns, and no tool is offered now. Answer at once with what you \
+                            found so far, each fact with its place, and say what is left to look at.";
+
+/// The last step of a worker at its turns ([`Turn::closing`]) asks for what it found so far, and offers no tool.
+fn closed(closing: bool, request: &mut ModelRequest) {
+    if closing {
+        request.tools.clear();
+        request.history.push(Message::user(CLOSING_NOTE));
+    }
+}
+
+/// The nudge after an empty reply: a worker's last step at its turns ([`closed`]) offers no tool to call.
+fn nudge(closing: bool) -> &'static str {
+    if closing {
+        CLOSING_NOTE
+    } else {
+        provider::EMPTY_NUDGE
+    }
 }
 
 /// How long a run keeps to the fallback of an endpoint it found down.
@@ -420,21 +453,22 @@ impl OpenInput {
     }
 }
 
-/// Whether `run`, as a step loaded it, was not narrowed and now is (a message or an answer from a narrowed context marked
-/// it meanwhile, [`super::narrow::mark_queued`]), with such input open: the step must not fold it in un-narrowed.
+/// Whether `run` is narrowed further than the step loaded it (a message or an answer from a narrowed context marked it
+/// meanwhile, [`super::narrow::narrow_by_input`]), with such input open: the step must not fold it in un-narrowed.
 ///
 /// # Errors
 ///
 /// Returns an error when the run cannot be read.
 pub(crate) fn narrowed_since(facade: &EntityFacade, run: &RunRow, inputs: &[OpenInput]) -> Result<bool, Error> {
-    if run.narrow_user_id.is_some()
-        || !inputs
-            .iter()
-            .any(|input| matches!(input.kind.as_str(), "message" | "answer"))
+    if !inputs
+        .iter()
+        .any(|input| matches!(input.kind.as_str(), "message" | "answer" | "decision"))
     {
         return Ok(false);
     }
-    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| now.narrow_user_id.is_some()))
+    Ok(load_run(facade, &run.run_id)?.is_some_and(|now| {
+        now.narrow_scope != run.narrow_scope || (run.narrow_user_id.is_none() && now.narrow_user_id.is_some())
+    }))
 }
 
 /// The run's input not taken yet, oldest first.
@@ -700,6 +734,11 @@ pub(super) fn close_waiting_call(
     let (text, brief) = if kind == tools::PauseKind::Worker {
         (
             "The run ended while it waited for its tasks, so their workers were stopped.",
+            "stopped",
+        )
+    } else if kind == tools::PauseKind::Watch {
+        (
+            "The run ended while it waited for a change. What it watches is watched on.",
             "stopped",
         )
     } else {
@@ -1030,10 +1069,15 @@ struct Turn {
     target: Option<Target>,
     /// Its calls keep to endpoints marked local, by its agent's rule or its manager's.
     local_only: bool,
+    /// It does only while a local model can take them, as its conversation is private.
+    by_private: bool,
     /// The tool calls a run on this model may make: its `max-tool-calls`, else 12 for the small variant and 30.
     model_tool_calls: u32,
     /// What the side calls spent and the run's totals do not have yet.
     side: std::sync::Mutex<SideSpend>,
+    /// A worker at its turns: this step is its last, with no tools, for what it found so far, and then the run fails with
+    /// this text.
+    closing: Option<String>,
 }
 
 fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalRun>) -> Result<Next, Error> {
@@ -1114,10 +1158,11 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         quietly(|| transition(&facade, &mut sink, run_id, RunState::Working, &Change::default()))?;
     }
     let llm = crate::facade(factory);
-    let (target, local_only) = match resolve_target(&llm, &facade, &agent, &run) {
+    let (target, keeps) = match resolve_target(&llm, &facade, &agent, &run) {
         Ok(found) => found,
         Err(error) => return fail(&facade, &mut sink, run_id, "no_model", &error.to_string()),
     };
+    let local_only = keeps.is_local();
     let variant = target.model.behavior.prompt_variant;
     let policy = quietly(|| ToolPolicy::load(&facade, &agent.agent_id))?;
     // the tools turned off when the conversation started stay out of its list, so the list never changes; one turned
@@ -1147,6 +1192,9 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
     };
     let per_tool = quietly(|| tool_counts(&facade, run_id))?;
     let mode = quietly(|| crate::approval::mode::of_run(&facade, &run))?;
+    if mode == crate::approval::mode::Mode::Auto {
+        crate::approval::auto::ready::begin(factory, &facade, &llm.registry(&facade), &run, &agent, &target);
+    }
     let mut bounded = run.parent_run_id.is_some();
     let (mut aside_tokens, mut aside_cost) = Default::default();
     if run.caps.has(caps::WORKERS) {
@@ -1220,8 +1268,10 @@ fn step(factory: &Arc<ExecutionContextFactory>, run_id: &str, local: &Arc<LocalR
         per_tool,
         target: Some(target.clone()),
         local_only,
+        by_private: keeps == model::Keeps::Private,
         model_tool_calls,
         side: std::sync::Mutex::new(SideSpend::default()),
+        closing: None,
     };
     let started = Instant::now();
     let next = turn.work(&target, started);
@@ -1289,7 +1339,7 @@ pub(crate) fn seen_references(facade: &EntityFacade, conversation_id: &str) -> R
 
 /// Whether `user_id` is an agent's own account (some agent's `runAsUserId` or `chatUserId`): a service user a trigger
 /// runs as, not a person. One that cannot be read is not.
-fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
+pub(super) fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
     quietly(|| {
         facade
             .find("moqui.agent.AgentDefinition")?
@@ -1304,14 +1354,15 @@ fn agent_account(facade: &EntityFacade, user_id: &str) -> bool {
 }
 
 /// Why a run may not take another step, checked at each step as `start_run` and its callers check at the start: its
-/// agent was disabled, or its user became external (`EXTERNAL_USER`) or lost `AgentUse`. A trigger's run as an agent's
-/// own account ([`agent_account`]) is that service user's, whose `AgentUse` is the trigger's to check; a trigger that
-/// runs as a person is held to theirs. The code and the text of the run's end, or `None`.
+/// agent was disabled, or its user became external or a guarded account, or lost `AgentUse` or the permission by
+/// which the agent is offered to them ([`super::offer_asked`]), which reads as an agent that is not there. A trigger's
+/// run as an agent's own account ([`agent_account`]) is that service user's, whose `AgentUse` is the trigger's to
+/// check; a trigger that runs as a person is held to theirs. The code and the text of the run's end, or `None`.
 fn lost_standing(facade: &EntityFacade, run: &RunRow, agent: &AgentDef) -> Option<(&'static str, String)> {
     if agent.disabled {
         return Some(("agent_disabled", format!("agent {} is disabled", agent.agent_id)));
     }
-    if moqui_core::user::is_external_user(&run.user_id) {
+    if moqui_core::user::models_refused(&run.user_id, moqui_core::user::ModelUse::Agent) {
         return Some(("not_permitted", "the agents are not available to this user".to_string()));
     }
     let service_user = run.trigger_id.is_some() && agent_account(facade, &run.user_id);
@@ -1320,6 +1371,10 @@ fn lost_standing(facade: &EntityFacade, run: &RunRow, agent: &AgentDef) -> Optio
             "not_permitted",
             "the run's user no longer has the AgentUse permission".to_string(),
         ));
+    }
+    if super::offer_asked(run.surface, run.parent_run_id.as_deref(), || service_user) && !agent.offered_to(&run.user_id)
+    {
+        return Some(("no_agent", format!("there is no agent {}", agent.agent_id)));
     }
     None
 }
@@ -1347,6 +1402,27 @@ fn user_ref(facade: &EntityFacade, user_id: &str) -> Result<UserRef, Error> {
 fn login(user: &UserRef) -> Result<(), Error> {
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     moqui_core::user::internal_login_user(&user.username).map_err(|error| Error::new(error.to_string()))
+}
+
+/// Who the context entered on this thread is signed in as, and what narrows them: what the user turned off for agents and
+/// the scope of a narrow credential.
+type Identity = (Option<String>, Option<Arc<Withheld>>, Option<String>);
+
+fn identity() -> Result<Identity, Error> {
+    let user_id = moqui_core::user::current_user_id().map_err(|error| Error::new(error.to_string()))?;
+    Ok((user_id, withhold::withheld(), withhold::floor_scope()))
+}
+
+/// Be `user`, narrowed as `before`, again on the context entered on this thread, after a tool whose service signed in as
+/// someone else there (the job's own work for another user), whether or not it signed back in: a sign-in as another user
+/// drops the narrowing. The rest of the step is the run's user's.
+fn keep_identity(user: &UserRef, before: &Identity) -> Result<(), Error> {
+    if identity()? == *before {
+        return Ok(());
+    }
+    login(user)?;
+    ExecutionContext::with_current(|ec| ec.set_agent_origin(ec.carried_origin()));
+    Ok(())
 }
 
 fn tool_counts(facade: &EntityFacade, run_id: &str) -> Result<HashMap<String, u32>, Error> {
@@ -1411,8 +1487,11 @@ impl Turn {
         let holder = self.sink.holder().clone();
         // where the next call goes, which decides what it may be told of a worker that keeps to local models
         let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
-        let mut calls = fallen_back(&self.factory, &run_id, target, self.local_only)
+        let private = quietly(|| crate::private::of(&facade, &self.run.conversation_id))?;
+        let mut calls = self
+            .fallen_back(target)
             .filter(|fallback| super::wall::may_read(kept.as_deref(), fallback))
+            .filter(|fallback| private.as_ref().is_none_or(|private| private.may_go(fallback)))
             .unwrap_or_else(|| target.clone());
         let (mut held_local, mut goes, mut told_events) = (false, None, Vec::new());
         let mut moved = false;
@@ -1467,7 +1546,13 @@ impl Turn {
                         metadata.as_ref(),
                         None,
                     )?;
-                    if input.text.contains('@') {
+                    // a user's, and no manager's words nor what the server adds to them
+                    let manager = super::workers::FROM_MANAGER;
+                    let given = input
+                        .client_message_id
+                        .as_ref()
+                        .is_some_and(|id| id.starts_with(manager));
+                    if !given && input.text.contains('@') {
                         let index = crate::skills::SkillIndex::for_audience(
                             &self.factory,
                             &facade,
@@ -1505,13 +1590,29 @@ impl Turn {
         // the conversation has a local worker's words from here on, so no call of this step goes elsewhere either
         let target = if held_local || moved {
             self.local_only |= held_local;
+            self.by_private &= !held_local;
             self.target = Some(calls.clone());
             &calls
         } else {
             target
         };
         if let Some(exhausted) = self.budget.exhausted() {
-            return self.at_cap(exhausted);
+            // a worker at its turns, and at no other cap, says what it found, in one step more
+            let others = Budget {
+                caps: RunLimits {
+                    max_steps: None,
+                    max_tool_calls: None,
+                    ..self.budget.caps.clone()
+                },
+                turn_tool_calls: None,
+                ..self.budget.clone()
+            }
+            .exhausted();
+            let turns = matches!(exhausted, Exhausted::Steps | Exhausted::ToolCalls);
+            if !(turns && others.is_none() && self.run.parent_run_id.is_some()) {
+                return self.at_cap(others.unwrap_or(exhausted));
+            }
+            self.closing = Some(self.worker_cap(exhausted));
         }
         if let Some(reason) = self.over_quota()? {
             return self.quota_stop(&reason);
@@ -1520,6 +1621,10 @@ impl Turn {
             return self.end_canceled();
         }
         self.tell_mode()?;
+        let holder = self.sink.holder().clone();
+        let window = target.model.context_window;
+        super::conversation_note::tell(&self.factory, &self.facade, &self.run, &holder, window);
+        crate::agent_watch::tell::tell(&self.factory, &self.facade, &self.run, &holder);
         self.call_model(target, started)
     }
 
@@ -1593,7 +1698,7 @@ impl Turn {
         let count = |field: &str| int_of(&row, field).and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
         let tokens = count("cachedInputTokens") + count("cacheWriteTokens");
         let age = now_millis().saturating_sub(row.get("endedDate").and_then(crate::millis_of)?);
-        let left = provider::CACHE_HELD.checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
+        let left = provider::cache_held(target).checked_sub(Duration::from_millis(u64::try_from(age).unwrap_or(0)))?;
         (tokens > 0).then(|| provider::CachedPrompt {
             tokens,
             until: Instant::now() + left,
@@ -1636,22 +1741,22 @@ impl Turn {
         }
     }
 
-    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker that used
-    /// its share of its manager's budget, which its manager may give it more of.
+    /// A cap is reached: an interactive run asks whether to go on, a background one fails, and so does a worker at any
+    /// cap, as its manager waits for its end and may give it more.
     fn budget_stop(&mut self, exhausted: Exhausted) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
-        if self.run.parent_run_id.is_some() && matches!(exhausted, Exhausted::Tokens | Exhausted::Cost) {
-            let text = format!("the worker used its share of the {}", exhausted.as_str());
+        // steps, and a standard model's tool calls that follow them, are the user's turns
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        if self.run.parent_run_id.is_some() {
+            let text = self.worker_cap(exhausted);
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
         if !self.run.caps.interactive() {
             let text = format!("the run reached its {} limit", exhausted.as_str());
             return fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
         }
-        // steps, and a standard model's tool calls that follow them, are the user's turns
-        let turns = exhausted == Exhausted::Steps
-            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
         let text = match self.budget.caps.max_steps {
             Some(max) if turns => format!("This run reached its limit of {max} turns. Continue?"),
             _ => format!("This run reached its limit of {}. Continue?", exhausted.as_str()),
@@ -1698,6 +1803,38 @@ impl Turn {
         })?;
         super::engine(&self.factory).forget_if(&run_id, &self.local);
         Ok(Next::Stop)
+    }
+
+    /// Why a worker's run ends at the cap `exhausted`: its manager may send it more.
+    fn worker_cap(&self, exhausted: Exhausted) -> String {
+        let turns = exhausted == Exhausted::Steps
+            || (exhausted == Exhausted::ToolCalls && self.budget.turn_tool_calls.is_some());
+        match (exhausted, self.budget.caps.max_steps) {
+            (Exhausted::Tokens | Exhausted::Cost, _) => {
+                format!("the worker used its share of the {}", exhausted.as_str())
+            }
+            (Exhausted::Time, _) => "the worker used the time its manager had left".to_string(),
+            (_, Some(max)) if turns => format!("the worker reached its limit of {max} turns"),
+            _ => format!("the worker reached its limit of {}", exhausted.as_str()),
+        }
+    }
+
+    /// The end of a worker's last step at its turns: its answer is what it found so far, and with none, its manager is told
+    /// that `task_send` lets it go on.
+    fn close(&mut self, closing: &str, answered: bool) -> Result<Next, Error> {
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = if answered {
+            closing.to_string()
+        } else {
+            format!(
+                "{closing}, and said nothing of what it found: task_send gives it more turns, with all it read so far"
+            )
+        };
+        let ended = fail(&facade, &mut self.sink, &run_id, "budget_exhausted", &text);
+        // the run ends in its model call's step, as on the model's error, and is this node's no more
+        super::engine(&self.factory).forget_if(&run_id, &self.local);
+        ended
     }
 
     fn end_canceled(&mut self) -> Result<Next, Error> {
@@ -1813,7 +1950,9 @@ impl Turn {
                         let domains = crate::constitution::snapshot::kept_domains(facade, &conversation_id)
                             .unwrap_or_else(|| self.agent.constitution_domains.clone());
                         let compact = crate::constitution::snapshot::compact_for(target.model.context_window);
-                        crate::constitution::snapshot::section(facade, picked, &domains, compact)
+                        let has = |name: &str| tools.iter().any(|tool| tool.name == name);
+                        let looks_up = has("find_tools") && has("run_tool");
+                        crate::constitution::snapshot::section(facade, picked, &domains, compact, looks_up)
                     })
                     .unwrap_or_default();
                 let instructions = self
@@ -1941,15 +2080,44 @@ impl Turn {
         options
     }
 
+    /// Where this step's calls go in place of `target`, whose endpoint the run found down. A private conversation's may be
+    /// elsewhere, which its caller checks against what its user was told.
+    fn fallen_back(&self, target: &Target) -> Option<Target> {
+        fallen_back(
+            &self.factory,
+            &self.run.run_id,
+            target,
+            self.local_only && !self.by_private,
+        )
+    }
+
+    /// End the run before it sends a private conversation to `target`, elsewhere and not told of yet: its user is told now,
+    /// and their next message goes there ([`crate::private`]).
+    fn stop_private(&mut self, private: &crate::private::Privacy, target: &Target) -> Result<Next, Error> {
+        quietly(|| crate::private::tell(&self.facade, private, target))?;
+        let facade = self.facade.clone();
+        let run_id = self.run.run_id.clone();
+        let text = crate::private::told_text(target);
+        fail(&facade, &mut self.sink, &run_id, crate::private::TOLD_CODE, &text)
+    }
+
     fn call_model(&mut self, target: &Target, started: Instant) -> Result<Next, Error> {
         let facade = self.facade.clone();
         let run_id = self.run.run_id.clone();
         // an endpoint this run found down: its fallback at once, with its window, not the timeouts again
         let kept = quietly(|| super::wall::kept_to(&facade, &self.run.conversation_id))?;
-        let may_read = |target: &Target| super::wall::may_read(kept.as_deref(), target);
-        let remembered = fallen_back(&self.factory, &run_id, target, self.local_only).filter(may_read);
+        // read at each call: its user may have made it private, or been told where it goes, since the step began
+        let private = quietly(|| crate::private::of(&facade, &self.run.conversation_id))?;
+        let may_read = |target: &Target| {
+            super::wall::may_read(kept.as_deref(), target)
+                && private.as_ref().is_none_or(|private| private.may_go(target))
+        };
+        let remembered = self.fallen_back(target).filter(may_read);
         let target = remembered.as_ref().unwrap_or(target);
-        if self.local_only && !target.endpoint.local {
+        if let Some(private) = private.as_ref().filter(|private| !private.may_go(target)) {
+            return self.stop_private(private, target);
+        }
+        if self.local_only && !self.by_private && !target.endpoint.local {
             let text = format!("this run keeps to local models, and model {} is not", target.model.id);
             return fail(&facade, &mut self.sink, &run_id, "no_model", &text);
         }
@@ -2042,6 +2210,32 @@ impl Turn {
             }
         }
         compactor.settle_images(target, &frozen, &mut history, &mut request)?;
+        let access = tools::documents::Access::of(
+            &self.run.caps,
+            &self.policy,
+            |name| self.tool_off(name),
+            || self.offered.iter().any(|entry| entry.tool.spec().name == "source"),
+        );
+        if (self.run.surface == crate::prompt::Surface::Job || access.dev)
+            && (access.read || access.info || access.search)
+            && tools::documents::linked(&self.agent, self.run.surface)
+        {
+            crate::assist::documents::prepare(&self.facade, &self.user.user_id, &self.run.conversation_id, access.dev)?;
+        }
+        self.local.documents.send(
+            &mut request,
+            target,
+            tools::documents::Caller {
+                facade: &self.facade,
+                agent: &self.agent,
+                user: &self.user.user_id,
+                surface: self.run.surface,
+                run: &self.run_ref,
+                access,
+            },
+            |r| self::estimate(r, &history, target) <= window.budget && !image_tokens::over_limits(r, target),
+        );
+        closed(self.closing.is_some(), &mut request);
         let mut message = quietly(|| -> Result<EntityValue, Error> {
             let mut row = facade.make_value(MESSAGE)?;
             row.set_sequenced_id_primary(&facade)?;
@@ -2060,6 +2254,7 @@ impl Turn {
             started + Duration::from_millis(u64::try_from(left.max(30_000)).unwrap_or(30_000))
         });
         // a provider's overflow compacts at once, whatever the estimate said
+        let closing = self.closing.is_some();
         let mut overflowed = None;
         let mut compact = |_: &ModelRequest| -> Option<ModelRequest> {
             let outcome = match compactor.run(target, &request, &mut history, &window, How::Overflow) {
@@ -2074,9 +2269,13 @@ impl Turn {
             };
             let smaller = (outcome.changed() && !outcome.full)
                 .then(|| request_from(&frozen, &history, target, compactor.conversation_id))
-                .map(|smaller| ModelRequest {
-                    pictures: request.pictures.clone(),
-                    ..smaller
+                .map(|smaller| {
+                    let mut smaller = ModelRequest {
+                        pictures: request.pictures.clone(),
+                        ..smaller
+                    };
+                    closed(closing, &mut smaller);
+                    smaller
                 });
             overflowed = Some(outcome);
             smaller
@@ -2120,7 +2319,7 @@ impl Turn {
         options.step_seq = Some(step_seq);
         options.cancel = self.local.cancel.clone();
         options.deadline = deadline;
-        options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+        options.nudge = Some(nudge(closing).to_string());
         // each attempt (a retry, the larger-output re-ask, the nudge) is admitted with what it may use
         options.quota = Some("agent");
         options.cached = cached;
@@ -2143,7 +2342,28 @@ impl Turn {
         let registry = llm.registry(&facade);
         let fallback = unreachable_fallback(&registry, target, &reply, self.local_only)
             .filter(may_read)
-            .or_else(|| unreachable_fallback(&registry, target, &reply, true).filter(|_| kept.is_some()));
+            .or_else(|| {
+                unreachable_fallback(&registry, target, &reply, true).filter(|_| kept.is_some() || private.is_some())
+            });
+        // no other local model for a private conversation: where it would go without that, when its user was told of it
+        let fallback = match (&private, fallback) {
+            (Some(private), None) if unreachable(&reply) => {
+                match model::elsewhere(&registry, &facade, &self.agent, &self.run)
+                    .filter(|next| next.endpoint.id != target.endpoint.id)
+                {
+                    Some(next) if may_read(&next) => Some(Target {
+                        fell_back_from: Some(target.model.id.clone()),
+                        ..next
+                    }),
+                    Some(next) if super::wall::may_read(kept.as_deref(), &next) => {
+                        self.settle_side()?;
+                        return self.stop_private(private, &next);
+                    }
+                    _ => None,
+                }
+            }
+            (_, fallback) => fallback,
+        };
         if let Some(fallback) = &fallback {
             tracing::warn!(
                 "agent run {run_id} step {step_seq}: model {} could not be reached ({}); trying {}",
@@ -2158,13 +2378,14 @@ impl Turn {
                 again = request_from(&frozen, &history, fallback, &self.run.conversation_id);
             }
             compactor.settle_images(fallback, &frozen, &mut history, &mut again)?;
+            closed(self.closing.is_some(), &mut again);
             let mut options = CallOptions::new(CallSource::Agent);
             options.user_id = Some(self.run.user_id.clone());
             options.run_id = Some(run_id.clone());
             options.step_seq = Some(step_seq);
             options.cancel = self.local.cancel.clone();
             options.deadline = deadline;
-            options.nudge = Some(provider::EMPTY_NUDGE.to_string());
+            options.nudge = Some(nudge(closing).to_string());
             options.quota = Some("agent");
             options.room = room;
             options.recorder = Some(Recorder {
@@ -2305,6 +2526,11 @@ impl Turn {
             }
         }
         let metadata = (!metadata.is_empty()).then_some(Json::Object(metadata));
+        if self.closing.is_some() {
+            // a call of a model that takes tools from the prompt's text, which this step offers none
+            reply.tool_calls.clear();
+            reply.bad_tool_calls.clear();
+        }
         let calls = quietly(|| self.store_reply(target, &reply, &mut message, metadata.as_ref()))?;
         self.budget.steps += 1;
         self.budget.tokens += reply.usage.input + reply.usage.output;
@@ -2350,6 +2576,11 @@ impl Turn {
                 // they ended meanwhile, and what they did not use is the run's again
                 Ok(Next::Continue)
             };
+        }
+        if let Some(closing) = self.closing.clone() {
+            let answered = matches!(reply.finish, Finish::Stop | Finish::ToolCalls | Finish::Length)
+                && !reply.text.trim().is_empty();
+            return self.close(&closing, answered);
         }
         match &reply.finish {
             Finish::Stop | Finish::ToolCalls | Finish::Length => {
@@ -2542,6 +2773,7 @@ impl Turn {
                 self.run_ref.step_seq
             );
             let mut again = request.clone();
+            tools::documents::omit(&mut again);
             again.history.push(Message::assistant(reply.text.clone()));
             again.history.push(Message::user(json_mode::RETRY_NOTE));
             let llm = crate::facade(&self.factory);
@@ -2794,6 +3026,7 @@ impl Turn {
         let facade = self.facade.clone();
         // the user may have changed it while the model wrote these calls
         self.mode = quietly(|| crate::approval::mode::of_run(&facade, &self.run))?;
+        let who = identity()?;
         let mut index = 0;
         while index < calls.len() {
             if self.local.cancel.is_canceled() {
@@ -2863,7 +3096,10 @@ impl Turn {
                         (None, _) => ToolOutcome::Failed(format!("There is no tool named {} now.", call.name)),
                         _ => ToolOutcome::Failed("No answer came for this call.".to_string()),
                     };
-                    if let Some(pause) = self.finish_call(call, outcome)? {
+                    let kept = keep_identity(&self.user, &who);
+                    let pause = self.finish_call(call, outcome)?;
+                    kept?;
+                    if let Some(pause) = pause {
                         return self.pause(pause);
                     }
                     index += 1;
@@ -2933,12 +3169,15 @@ impl Turn {
                 }
                 outcomes
             };
+            let kept = keep_identity(&self.user, &who);
             let mut paused = None;
             for ((call, _, _), outcome) in prepared.iter().zip(outcomes) {
                 if let Some(pause) = self.finish_call(call, outcome)? {
                     paused.get_or_insert(pause);
                 }
             }
+            // what the calls came to is stored first; a user who cannot sign in again ends the run
+            kept?;
             if let Some(pause) = paused {
                 return self.pause(pause);
             }
@@ -3432,10 +3671,14 @@ impl Turn {
             format!("\nignored: {} (not arguments of {})", ignored.join(", "), call.name)
         };
         match outcome {
-            ToolOutcome::Done(result) => {
+            ToolOutcome::Done(mut result) => {
+                let document = self
+                    .local
+                    .documents
+                    .keep(&mut result, &call.provider_id, &call.tool_call_id);
                 // outside the read fence: an over-cap result is stored as the call's artifact, with the result
                 // (a page of an artifact is never stored as another: it fits the cap, else it is cut)
-                let (text, artifact) = if call.name == "data" && call.arguments.get("artifact").is_some() {
+                let (text, artifact) = if document || call.name == "data" && call.arguments.get("artifact").is_some() {
                     (spill.fit(&result.text), None)
                 } else {
                     spill.finish(&result.text)
@@ -3448,7 +3691,8 @@ impl Turn {
                 };
                 let (images, unkept) =
                     crate::images::store::keep(self.factory.resource(), &facade, &place, result.images);
-                let mut text = text + &unkept + &note;
+                // A document receipt is structured JSON, also consumed by the client's citation links.
+                let mut text = if document { text } else { text + &unkept + &note };
                 if let Some(told) = &result.told {
                     text.push('\n');
                     text.push_str(&told.text);
@@ -3773,6 +4017,15 @@ pub(crate) fn invoke(
     let _kept_in = super::wall::shut(&ctx).then(fence::keep_in);
     if let Some(refused) = super::wall::refuse_out(&mut ctx, tool, input) {
         return refused;
+    }
+    let mut asked = |ctx: &mut TurnContext<'_>, args: Json| {
+        catch_unwind(AssertUnwindSafe(|| tool.call(ctx, args))).unwrap_or_else(|_| {
+            tracing::error!("agent tool {name} panicked");
+            ToolOutcome::Failed(TOOL_PANICKED.to_string())
+        })
+    };
+    if let Some(outcome) = crate::private::outside(&mut ctx, tool, &args, input, &mut asked) {
+        return outcome;
     }
     let outcome = catch_unwind(AssertUnwindSafe(|| match input {
         Some(input) => tool.resume(&mut ctx, args, input),

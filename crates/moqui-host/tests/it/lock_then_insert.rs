@@ -40,6 +40,11 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="RACE_3" username="race.3" userFullName="Race Three"/>
     <moqui.security.UserAccount userId="RACE_4" username="race.4" userFullName="Race Four"/>
     <moqui.security.UserAccount userId="RACE_5" username="race.5" userFullName="Race Five"/>
+    <moqui.security.UserGroupMember userId="RACE_1" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
+    <moqui.security.UserGroupMember userId="RACE_2" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
+    <moqui.security.UserGroupMember userId="RACE_3" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
+    <moqui.security.UserGroupMember userId="RACE_4" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
+    <moqui.security.UserGroupMember userId="RACE_5" userGroupId="BASIC_COMMS_USERS" fromDate="0"/>
 </entity-facade-xml>"#;
 
 #[test]
@@ -234,7 +239,7 @@ fn as_user<T>(factory: &Arc<ExecutionContextFactory>, username: &str, body: impl
     let _entered = context.enter();
     let _authz = context.disable_authz();
     moqui_core::user::internal_login_user(username).unwrap();
-    body()
+    crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", body)
 }
 
 /// The service's results, or its failure or the errors it recorded.

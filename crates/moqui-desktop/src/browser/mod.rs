@@ -20,8 +20,8 @@
 //! A web tab holds content nobody chose to trust (§3.2): a profile of its own (`web-<profile>` beside the app's, a
 //! direct child of the runtime's cache folder, or off the record for a private tab); the runtime's `web_content`
 //! (no initialization script, no IPC in any frame, none of the app's schemes, no drag-drop bridge, certificate errors
-//! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, not the node's
-//! loopback port); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
+//! cancel); every request past [`guard::request_allowed`] (none of the app's `*.localhost` names, none of
+//! the node's ports on this computer); its permissions asked per site in the chrome ([`site`]); its new windows tabs. Its label is in no
 //! capability. Where Chromium runs without its sandbox, or the user turned them off, there are no web tabs and links go
 //! to the system browser.
 //!
@@ -38,7 +38,9 @@ pub(crate) mod site;
 pub(crate) mod store;
 
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
@@ -54,6 +56,10 @@ pub(crate) const PAGE_MIN_WIDTH: f64 = 480.0;
 /// The most web tabs at once.
 pub(crate) const TABS_MAX: usize = 40;
 
+/// How long the visits of the tabs wait for their history file, so a page that changes its title or address often
+/// writes it once.
+const VISITS_AFTER: Duration = Duration::from_secs(2);
+
 /// A rectangle of the window, in logical pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Area {
@@ -66,7 +72,7 @@ pub(crate) struct Area {
 /// Where each webview of the main window goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Layout {
-    /// The chrome, when there are web tabs.
+    /// The chrome, when there are web tabs or its menu is open.
     pub(crate) chrome: Option<Area>,
     /// The app's own webview: the whole window, the area under the chrome, or the side panel's column.
     pub(crate) app: Area,
@@ -82,7 +88,7 @@ pub(crate) struct Layout {
 /// never hidden: a hidden page's timers slow to once a second (§9 item 6).
 pub(crate) fn layout(width: f64, height: f64, tabs: bool, page_front: bool, panel: bool, expanded: bool) -> Layout {
     let mut placed = placed(width, height, tabs, page_front, panel);
-    if expanded && tabs {
+    if expanded {
         placed.chrome = Some(Area {
             x: 0.0,
             y: 0.0,
@@ -205,6 +211,12 @@ pub(crate) struct Tabs {
 #[derive(Default)]
 pub(crate) struct Browser {
     pub(crate) tabs: Mutex<Tabs>,
+    /// The chrome is about to be told ([`chrome::tell_soon`]).
+    telling: AtomicBool,
+    /// The visits not in their history file yet ([`record`]).
+    visits: Mutex<Vec<store::Visit>>,
+    /// Held while the history files are written or cleared.
+    history: Mutex<()>,
 }
 
 /// The tab label of web tab `id`.
@@ -242,16 +254,53 @@ pub(crate) fn profile(app: &AppHandle) -> String {
     "node".to_string()
 }
 
-/// The node's loopback port (the sidecar's), which a web tab may not reach.
-pub(crate) fn node_port(app: &AppHandle) -> Option<u16> {
-    crate::node_origin(app)
-        .filter(|origin| origin.scheme() == "http")
-        .and_then(|origin| origin.port())
+/// The ports of this computer the app's node listens on now, which a web tab may not reach: every TCP port of the node
+/// in process that a person turned on (Services and ports), and the sidecar's web address. A sidecar says no other port,
+/// and no node says those of the database it runs, so those are not among them.
+pub(crate) fn node_ports(app: &AppHandle) -> Vec<u16> {
+    let mut ports = crate::node::listening();
+    ports.extend(
+        crate::node_origin(app)
+            .filter(|origin| origin.scheme() == "http")
+            .and_then(|origin| origin.port()),
+    );
+    ports
 }
 
 /// Whether this run has web tabs: Chromium's sandbox is on and the user has not turned them off.
 pub(crate) fn tabs_allowed(app: &AppHandle) -> bool {
     crate::os::sandbox::web_tabs_allowed() && !root(app).is_some_and(|root| store::settings(&root).tabs_off)
+}
+
+/// A way into the tab menu before the first tab exists. Links go to the system browser by default,
+/// and the switch to open them here is itself in this menu.
+pub(crate) fn show_menu(app: &AppHandle) {
+    crate::show_main(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Some(window) = app.get_window("main") else { return };
+        if let Some(client) = app.try_state::<crate::client::Client>() {
+            if client.core.current().is_none() {
+                crate::backup::notify(&app, "Web tabs", Some("Sign in to an account first."));
+                return;
+            }
+        } else if !app
+            .get_webview("main")
+            .and_then(|view| view.url().ok())
+            .is_some_and(|page| crate::node_origin(&app).is_some_and(|node| page.origin() == node.origin()))
+        {
+            crate::backup::notify(&app, "Web tabs", Some("Wait for the node to start."));
+            return;
+        }
+        if let Err(err) = chrome::ensure(&app, &window) {
+            tracing::warn!("Could not open Web tabs: {err}");
+            return;
+        }
+        set_expanded(&app, true);
+        if let Some(menu) = app.get_webview(chrome::CHROME) {
+            let _ = menu.set_focus();
+        }
+    });
 }
 
 /// Where a link from one of the app's pages to the web goes: a web tab, or the system browser by the user's setting
@@ -282,7 +331,7 @@ pub(crate) fn open(app: &AppHandle, url: &Url, private: bool) -> Result<u32, Str
     if !tabs_allowed(app) {
         return Err("Web tabs are off in this app".to_string());
     }
-    if guard::tab_goes(url, node_port(app)) != guard::TabGoes::Here {
+    if guard::tab_goes(url, &node_ports(app)) != guard::TabGoes::Here {
         return Err(match url.scheme() {
             "http" | "https" => "A web tab does not open the app's own pages".to_string(),
             scheme => format!("A web tab does not open {scheme}: addresses"),
@@ -345,21 +394,27 @@ fn tab_builder(
     private: bool,
     profile: &str,
 ) -> WebviewBuilder<tauri::DynRuntime> {
-    let port = node_port(app);
+    let requesting = app.clone();
     let navigating = app.clone();
     let opening = app.clone();
     let titles = app.clone();
     let frames = app.clone();
     let tab_label = label.to_string();
     let frame_label = label.to_string();
+    let navigating_label = label.to_string();
     let builder = WebviewBuilder::new(label, WebviewUrl::External(url.clone()))
         .web_content()
-        .request_filter(move |url| guard::request_allowed(url, port))
+        .request_filter(move |url| guard::request_allowed(url, &node_ports(&requesting)))
         .devtools(false)
-        .on_navigation(move |url| match guard::tab_goes(url, node_port(&navigating)) {
+        .on_navigation(move |url| match guard::tab_goes(url, &node_ports(&navigating)) {
             guard::TabGoes::Here => true,
             guard::TabGoes::App => {
-                crate::os::opened(&navigating, vec![url.clone()]);
+                site::link_asked(
+                    &navigating,
+                    &navigating_label,
+                    url,
+                    tauri_runtime_cef::by_user_gesture(),
+                );
                 false
             }
             guard::TabGoes::Nowhere => {
@@ -367,9 +422,18 @@ fn tab_builder(
                 false
             }
         })
-        // a new window a page asks for is a tab of the same kind
+        // a new window a page asks for is a tab of the same kind, when the user did something in the page for it
         .on_new_window(move |url, _features| {
             let handle = opening.clone();
+            let by_user = tauri_runtime_cef::by_user_gesture();
+            if guard::tab_goes(&url, &[]) == guard::TabGoes::App {
+                site::link_asked(&handle, &tab_label, &url, by_user);
+                return NewWindowResponse::Deny;
+            }
+            if !by_user {
+                site::note(&handle, &tab_label, "a new window");
+                return NewWindowResponse::Deny;
+            }
             let private = tab_of(&handle, &tab_label).is_some_and(|tab| tab.private);
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = open(&handle, &url, private) {
@@ -412,6 +476,9 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
             });
             // what waited for another site goes, and a grant given once for it is taken back
             site::tab_moved(app, label, Some(&url.origin().ascii_serialization()));
+            if let Some(tab) = tab_of(app, label) {
+                passkey::tab_moved(app, tab.id);
+            }
             record(app, label);
         }
         // CEF 154 fails an HTTP authentication at once, never asking the app (plans/archive/Autofill-Tools.md §9 item 16), so
@@ -430,20 +497,54 @@ fn on_frame(app: &AppHandle, label: &str, event: FrameEvent) {
     }
 }
 
-/// A web tab's history entry: its page now, in its profile, unless it is private.
+/// A web tab's history entry: its page now, in its profile, unless it is private; written in a moment
+/// ([`keep_visits`]).
 fn record(app: &AppHandle, label: &str) {
     let Some(tab) = tab_of(app, label).filter(|tab| !tab.private && tab.url.starts_with("http")) else {
         return;
     };
-    if let Some(root) = root(app) {
-        store::record_visit(
-            &root,
-            &tab.profile,
-            &tab.url,
-            &tab.title,
-            moqui_client::vault::now_ms() as u64,
+    let first = {
+        let mut visits = moqui_lib::sync::lock(&browser(app).visits);
+        let first = visits.is_empty();
+        store::note_visit(
+            &mut visits,
+            store::Visit {
+                tab: tab.label,
+                profile: tab.profile,
+                url: tab.url,
+                title: tab.title,
+                at: moqui_client::vault::now_ms() as u64,
+            },
         );
+        first
+    };
+    if first {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(VISITS_AFTER).await;
+            keep_visits(&app);
+        });
     }
+}
+
+/// Write the visits that wait to their history files: a moment after the first, before the history is read, and when
+/// the app quits.
+pub(crate) fn keep_visits(app: &AppHandle) {
+    let _writing = moqui_lib::sync::lock(&browser(app).history);
+    let visits = std::mem::take(&mut *moqui_lib::sync::lock(&browser(app).visits));
+    if let Some(root) = root(app).filter(|_| !visits.is_empty()) {
+        store::record_visits(&root, visits);
+    }
+}
+
+/// Clear the history of the profile now, what waits for its file too.
+pub(crate) fn clear_history(app: &AppHandle) -> Result<(), String> {
+    let root = root(app).ok_or("No config folder")?;
+    let profile = profile(app);
+    let _writing = moqui_lib::sync::lock(&browser(app).history);
+    moqui_lib::sync::lock(&browser(app).visits).retain(|visit| visit.profile != profile);
+    store::clear_history(&root, &profile);
+    Ok(())
 }
 
 /// A web tab's downloads: Chromium's save dialog, and a notification when one is saved, as the app's pages have.
@@ -457,7 +558,7 @@ fn on_download(webview: Webview, event: DownloadEvent<'_>) -> bool {
 }
 
 fn request_allowed_here(webview: &Webview, url: &Url) -> bool {
-    guard::request_allowed(url, node_port(webview.app_handle()))
+    guard::request_allowed(url, &node_ports(webview.app_handle()))
 }
 
 /// The tab of `label`, as it is now.
@@ -469,7 +570,7 @@ pub(crate) fn tab_of(app: &AppHandle, label: &str) -> Option<Tab> {
         .cloned()
 }
 
-/// Change the tab of `label`, then tell the chrome.
+/// Change the tab of `label`, then tell the chrome in a moment.
 fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
     {
         let mut tabs = moqui_lib::sync::lock(&browser(app).tabs);
@@ -478,7 +579,7 @@ fn changed(app: &AppHandle, label: &str, change: impl FnOnce(&mut Tab)) {
         };
         change(tab);
     }
-    chrome::tell(app);
+    chrome::tell_soon(app);
 }
 
 /// The webview of web tab `id`.
@@ -523,15 +624,26 @@ pub(crate) fn close_profile_tabs(app: &AppHandle, profile: Option<&str>) {
         })
         .map(|tab| tab.id)
         .collect();
-    if ids.is_empty() {
+    // The menu can be open on this account's bookmarks and history even before its first tab.
+    if ids.is_empty() && !moqui_lib::sync::lock(&browser(app).tabs).expanded {
         return;
     }
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
+        set_expanded(&handle, false);
         for id in ids {
             close(&handle, id);
         }
     });
+}
+
+/// A tray command or a seal prompt needs the app's page in front of a web tab or its menu.
+/// The caller may be on the main thread, where we cannot lay out the window.
+pub(crate) fn show_app_page(app: &AppHandle) {
+    if app.get_webview(chrome::CHROME).is_some() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { select(&app, None) });
+    }
 }
 
 /// Bring web tab `id` in front, or the app with none.
@@ -553,10 +665,12 @@ pub(crate) fn set_expanded(app: &AppHandle, on: bool) {
     relayout(app);
 }
 
-/// Ask for the side panel beside a web tab, or not.
-pub(crate) fn set_panel(app: &AppHandle, on: bool) {
+/// Ask for the side panel beside a web tab, or not. Answers whether the app is laid out as that column now: a window
+/// without room for it ([`PAGE_MIN_WIDTH`]) shows the page alone.
+pub(crate) fn set_panel(app: &AppHandle, on: bool) -> bool {
     moqui_lib::sync::lock(&browser(app).tabs).panel = on;
     relayout(app);
+    moqui_lib::sync::lock(&browser(app).tabs).column_told
 }
 
 fn rect(area: Area) -> Rect {

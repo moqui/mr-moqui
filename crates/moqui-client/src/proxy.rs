@@ -23,7 +23,8 @@
 //! The server lets a request with no `Origin` through, so the proxy is the cross-site check: a request another site
 //! started (its `Origin` or `Sec-Fetch-Site` says so) is refused before it gets the key.
 
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use moqui_lib::error::Error;
@@ -36,7 +37,7 @@ const TIMEOUT_MINUTES: u64 = 10;
 
 /// Request headers the page may send on; others are dropped. The `x-moqui-` ones are those the client sends; the edge
 /// link's (`x-moqui-edge-*`, `x-moqui-tunnel`) are not among them.
-const REQUEST_HEADERS: [&str; 16] = [
+const REQUEST_HEADERS: [&str; 20] = [
     "accept",
     "accept-language",
     "content-type",
@@ -48,10 +49,17 @@ const REQUEST_HEADERS: [&str; 16] = [
     "x-moqui-page-trace",
     "x-moqui-client-modes",
     "x-moqui-page-path",
+    // what the page was opened for, such as one household of several (docs/ui/Qvt-Client.md, "Page parameters")
+    "x-moqui-page-parameters",
+    // the suite of apps it is of ("Suites" there), which only chooses among what the account may open
+    "x-moqui-suite",
     "x-moqui-qvt",
     "x-moqui-preferences",
     "x-moqui-preview",
     "x-moqui-aide",
+    // the tab a request is of and the mark of one that looks for changes (Entity Watch)
+    "x-moqui-tab",
+    "x-moqui-watch-check",
     // the mark of what an act of Assist's makes the page ask, which may only read: never dropped
     "x-moqui-assist-act",
 ];
@@ -142,6 +150,10 @@ impl Upstream {
 pub struct Proxy {
     http: reqwest::blocking::Client,
     routes: Arc<Routes>,
+    /// The servers whose last answer refused this app as too old, with the oldest version each takes.
+    outdated: Mutex<HashMap<String, String>>,
+    /// The servers whose key was not one the app was built for when last reached by name ([`crate::pins`]).
+    wrong_key: Mutex<HashSet<String>>,
 }
 
 impl Proxy {
@@ -163,7 +175,19 @@ impl Proxy {
         Ok(Self {
             http: client_with(Duration::from_secs(TIMEOUT_MINUTES * 60))?,
             routes,
+            outdated: Mutex::default(),
+            wrong_key: Mutex::default(),
         })
+    }
+
+    /// The oldest version the server `base` takes, when its last answer refused this app as older ([`crate::outdated`]).
+    pub fn refused_as_older(&self, base: &str) -> Option<String> {
+        moqui_lib::sync::lock(&self.outdated).get(base).cloned()
+    }
+
+    /// Whether the server `base` was refused, when last reached by its name, for a key the app was not built for.
+    pub fn wrong_key(&self, base: &str) -> bool {
+        moqui_lib::sync::lock(&self.wrong_key).contains(base)
     }
 
     /// The paths to the accounts' servers.
@@ -177,7 +201,8 @@ impl Proxy {
     /// # Errors
     ///
     /// Returns an error for a request another site started, a method a page does not send, a path that is not one on
-    /// the server, or the transport's when the server does not answer.
+    /// the server, a server that refuses this app as too old ([`crate::outdated`]: as one not reached, so nothing queued
+    /// is taken as rejected), or the transport's when the server does not answer.
     pub fn send(&self, base: &str, key: Option<&str>, origin: &str, request: Request) -> Result<Upstream, Error> {
         self.forward(base, key, origin, request, None, None)
     }
@@ -278,10 +303,17 @@ impl Proxy {
                 builder = builder.timeout(timeout);
             }
             lan = matches!(target, Target::Lan { .. });
-            builder.send().map_err(|err| {
+            let sent = builder.send();
+            if !lan && sent.is_ok() {
+                moqui_lib::sync::lock(&self.wrong_key).remove(base);
+            }
+            sent.map_err(|err| {
                 let connect = err.is_connect();
                 // the server, not the URL, which can hold a token (a share link's path, a query value): the hosts log this
                 let text = format!("{base}: {}", crate::http::transport(err));
+                if !lan && crate::pins::refused(&text) {
+                    moqui_lib::sync::lock(&self.wrong_key).insert(base.to_string());
+                }
                 if connect {
                     Tried::Unreachable(text)
                 } else {
@@ -292,12 +324,22 @@ impl Proxy {
         let response = sent.map_err(|tried| match tried {
             Tried::Unreachable(text) | Tried::Answered(text) => Error::new(text),
         })?;
+        if let Some(oldest) = crate::outdated::by_refusal(&response) {
+            let text = crate::outdated::message(&oldest);
+            moqui_lib::sync::lock(&self.outdated).insert(base.to_string(), oldest);
+            return Err(Error::new(text));
+        }
+        moqui_lib::sync::lock(&self.outdated).remove(base);
         let status = response.status().as_u16();
         let answered: Vec<(String, String)> = response
             .headers()
             .iter()
             .map(|(name, value)| (name.to_string(), String::from_utf8_lossy(value.as_bytes()).into_owned()))
             .collect();
+        // one a cache kept says when it was made, not what time it is
+        if let (Some(date), None) = (header(&answered, "date"), header(&answered, "age")) {
+            self.routes.answered_at(base, date, crate::store::now_ms());
+        }
         Ok(Upstream {
             status,
             headers: response_headers(&answered, base, origin),
@@ -475,7 +517,16 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
             _ => {}
         }
     }
-    let name = extended.or(plain).unwrap_or_default();
+    Some(file_name(&extended.or(plain).unwrap_or_default()))
+}
+
+/// The most bytes of a [`file_name`]: a file system takes 255, a `.part` or a number beside it included.
+const NAME_MAX: usize = 200;
+
+/// `name`, a server's or a page's, as a plain name to save a file under, with no directory in it; `download` when
+/// nothing is left of it. A run of white space is one, so a long one does not put the extension out of sight.
+#[must_use]
+pub fn file_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or("");
     // a name any desktop can save: no characters Windows refuses, no leading dot, no trailing dot or space; no
     // character that reorders or hides what follows it, as a right-to-left override makes `invoice\u{202E}fdp.exe`
@@ -490,17 +541,48 @@ pub fn attachment_name(disposition: &str) -> Option<String> {
             }
         })
         .collect();
+    let mut space = false;
+    let name: String = name
+        .chars()
+        .filter(|c| {
+            let again = space && c.is_whitespace();
+            space = c.is_whitespace();
+            !again
+        })
+        .collect();
     let name = name.trim().trim_start_matches('.').trim_end_matches(['.', ' ']);
     let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
     let numbered = stem.len() == 4
         && (stem.starts_with("COM") || stem.starts_with("LPT"))
         && stem.ends_with(|c: char| c.is_ascii_digit());
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered;
-    Some(match (name.is_empty(), reserved) {
+    match (name.is_empty(), reserved) {
         (true, _) => "download".to_string(),
         (false, true) => format!("_{name}"),
-        (false, false) => name.to_string(),
-    })
+        (false, false) => clipped_name(name),
+    }
+}
+
+/// `name` in at most [`NAME_MAX`] bytes, its extension kept.
+fn clipped_name(name: &str) -> String {
+    if name.len() <= NAME_MAX {
+        return name.to_string();
+    }
+    let (stem, extension) = name
+        .rsplit_once('.')
+        .filter(|(_, extension)| extension.len() <= 16)
+        .unwrap_or((name, ""));
+    let dot = usize::from(!extension.is_empty());
+    let mut end = stem.len().min(NAME_MAX - extension.len() - dot);
+    while !stem.is_char_boundary(end) {
+        end -= 1;
+    }
+    let stem = stem[..end].trim_end();
+    if extension.is_empty() {
+        stem.to_string()
+    } else {
+        format!("{stem}.{extension}")
+    }
 }
 
 /// `%XX` decoded as UTF-8, lossy.

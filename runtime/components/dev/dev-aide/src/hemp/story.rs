@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The story editor's operations (plans/Dev-HEMP.md H4, H17, H34, §5), each one submit on a story file: create a story
-//! or a time flow, add an activity at the end or below a row, edit a row, a paragraph break, move a row up or down,
-//! delete (a tombstone, H28) and restore, a time flow's periods, alternate flows, the detailed story of a high-level
-//! activity (a loop refused), and the split of a run of activities into a new detailed story.
+//! The story editor's operations (plans/archive/Dev-HEMP.md H4, H17, H34, §5), each one submit on a story file: create
+//! a story or a time flow, add an activity at the end or below a row, edit a row, a paragraph break, move a row up or
+//! down, delete (a tombstone, H28) and restore, a time flow's periods, alternate flows, the detailed story of a
+//! high-level activity (a loop refused), and the split of a run of activities into a new detailed story.
 //!
 //! Order is the order in the file: a move swaps a row with its neighbour and nothing is renumbered, in this story or
 //! any other (Coarchy's arrows renumbered the organization's stories, §2.2). An activity moves with the alternate flows
@@ -26,6 +26,7 @@ use std::collections::HashSet;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::story::breaks;
 use moqui_devkit::hemp::Reference;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -34,10 +35,11 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::clipboard;
 use super::ids::new_id;
+use super::place::text::{put, Spot, Unit};
 use super::read::Catalog;
 use super::{
-    apply, at_path, attr, child, esc, find_id, given, ids_of, outline_of, qualified, require_file, set_of, story_path,
-    written, Set,
+    apply, at_path, attr, child, esc, find_id, given, ids_of, outline_of, qualified, require_file, says_already,
+    set_of, story_path, written, Set,
 };
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
@@ -127,15 +129,18 @@ pub(crate) fn new_story_text(title: &str, time_flow: bool, description: &str) ->
     )
 }
 
-/// The element of a row's key: an activity's id, or `@` and its element path (`@3`, `@2.1`) for a break, a period or a
-/// supporting document. A path never names an activity: a row key by position read before an edit elsewhere could
-/// otherwise name another row than the one shown.
+/// The element of a row's key: an activity's id, a break's key ([`breaks`]: `@b2`, or `@a7k2.1` in an alternate flow), or
+/// `@` and its element path (`@3`) for a period or a supporting document. A path never names an activity or a break: a
+/// row key by position read before an edit elsewhere could otherwise name another row than the one shown.
 pub(crate) fn row_node<'a>(outline: &'a OutlineNode, key: &str) -> Result<&'a OutlineNode, LibError> {
     let found = match key.strip_prefix('@') {
         Some(path) => {
-            let path: Option<Vec<usize>> = path.split('.').map(|index| index.parse().ok()).collect();
-            path.and_then(|path| at_path(outline, &path))
-                .filter(|node| matches!(node.name.as_str(), "break" | "period" | "supporting"))
+            let of_break = breaks(outline).into_iter().find(|(other, _)| other == key);
+            of_break.map(|(_, node)| node).or_else(|| {
+                let path: Option<Vec<usize>> = path.split('.').map(|index| index.parse().ok()).collect();
+                path.and_then(|path| at_path(outline, &path))
+                    .filter(|node| matches!(node.name.as_str(), "period" | "supporting"))
+            })
         }
         None => find_id(outline, key).filter(|node| node.name == "activity"),
     };
@@ -152,7 +157,7 @@ fn parent_of<'a>(outline: &'a OutlineNode, path: &[usize]) -> &'a OutlineNode {
 /// The rows of `parent` in units, each the element indexes that move together: an activity with the alternate flows
 /// after it that follow it, a break, a period; `None` for an element that does not move (a description, a supporting
 /// document).
-fn units(parent: &OutlineNode) -> Vec<Option<Vec<usize>>> {
+pub(super) fn units(parent: &OutlineNode) -> Vec<Option<Vec<usize>>> {
     let mut found: Vec<Option<Vec<usize>>> = Vec::new();
     for (index, node) in parent.children.iter().enumerate() {
         match node.name.as_str() {
@@ -271,7 +276,7 @@ fn live_activity<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a OutlineNo
 }
 
 /// `text` with the activity `id`'s fields set: an attribute set or removed, a condition or action set, added or
-/// removed. One operation, applied a step at a time.
+/// removed; what it says already is left as it is written. One operation, applied a step at a time.
 pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Result<String, LibError> {
     live_activity(&outline_of(text)?, id)?;
     let mut current = text.to_string();
@@ -287,6 +292,11 @@ pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Res
                 at: Locator::Path(node.path.clone()),
                 name: name.to_string(),
             }
+        } else if node
+            .attr(name)
+            .is_some_and(|now| now.split_whitespace().eq(value.split_whitespace()))
+        {
+            continue;
         } else {
             Op::SetAttribute {
                 at: Locator::Path(node.path.clone()),
@@ -305,22 +315,18 @@ pub(crate) fn update_activity_text(text: &str, id: &str, fields: &Fields) -> Res
                 at: Locator::Path(element.path.clone()),
             },
             (None, true) => continue,
+            (Some(_), false) if says_already(node, name, value) => continue,
             (Some(element), false) => Op::SetText {
                 at: Locator::Path(element.path.clone()),
                 text: value.clone(),
             },
             (None, false) => {
                 let xml = format!("<{name}>{}</{name}>", esc(value));
-                // a condition first, an action after its condition
+                // a condition first, an action after its condition or first, its links after them
                 match (name, child(node, "condition")) {
                     ("action", Some(condition)) => Op::Insert {
                         at: Locator::Path(condition.path.clone()),
                         position: Position::After,
-                        xml,
-                    },
-                    ("action", None) => Op::Insert {
-                        at: Locator::Path(node.path.clone()),
-                        position: Position::Last,
                         xml,
                     },
                     _ => Op::Insert {
@@ -354,9 +360,9 @@ pub(crate) fn move_row_text(text: &str, key: &str, up: bool) -> Result<String, L
         .position(|unit| unit.as_ref().is_some_and(|unit| unit.contains(&index)))
         .ok_or_else(|| LibError::new(format!("row {key} does not move")))?;
     let neighbour = if up { at.checked_sub(1) } else { Some(at + 1) };
-    let (moved, before) = match neighbour.and_then(|other| all.get(other)) {
-        Some(Some(other)) if up => (all[at].clone().unwrap_or_default(), other.clone()),
-        Some(Some(other)) => (other.clone(), all[at].clone().unwrap_or_default()),
+    let (run, before) = match neighbour.and_then(|other| all.get(other)) {
+        Some(Some(other)) if up => (all[at].clone().unwrap_or_default(), other[0]),
+        Some(Some(other)) => (other.clone(), index),
         _ => {
             return Err(LibError::new(format!(
                 "row {key} is {} already",
@@ -364,22 +370,17 @@ pub(crate) fn move_row_text(text: &str, key: &str, up: bool) -> Result<String, L
             )))
         }
     };
-    // the unit moved goes before the other, one element at a time; each op names the text before it
-    let path = |index: usize| {
-        let mut path = parent_path.clone();
-        path.push(index);
-        Locator::Path(path)
-    };
-    let ops: Vec<Op> = moved
-        .iter()
-        .enumerate()
-        .map(|(k, element)| Op::Move {
-            at: path(*element),
-            to: path(before[0] + k),
-            position: Position::Before,
-        })
-        .collect();
-    apply(text, &ops)
+    // the lower of the two units goes before the upper
+    let mut to = parent_path.clone();
+    to.push(before);
+    put(
+        text,
+        &Unit {
+            parent: parent_path,
+            run,
+        },
+        &Spot::Before(to),
+    )
 }
 
 /// The ops that make the activity `node` a tombstone (§3.2): `removed="true"`, its content kept and hidden, so Restore
@@ -648,7 +649,7 @@ pub(crate) fn details_in(catalog: &Catalog<'_>, story: &Reference) -> Vec<Refere
 // The services.
 
 /// The story of the parameters: its set, its path under `hemp/` and its file as read.
-fn story_of(context: &Context, parameters: &Parameters) -> Result<(Set, String, super::Loaded), LibError> {
+pub(super) fn story_of(context: &Context, parameters: &Parameters) -> Result<(Set, String, super::Loaded), LibError> {
     let set = set_of(context, parameters)?;
     let path = story_path(&text(parameters, "story"))?;
     let loaded = require_file(context, &set, &path)?;
@@ -895,7 +896,8 @@ fn update_story(
 }
 
 /// `add#HempActivity`: a new activity with a new id (§3.2) below the row `after`, else at the end of the story (or of
-/// the time flow's `period`); the answer's `id` names it.
+/// the time flow's `period`), or where the lanes put a step below the row `previousSiblingId`
+/// ([`super::place::story::add_row_text`]); the answer's `id` names it.
 fn add_activity(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -908,13 +910,18 @@ fn add_activity(
         'a',
         &super::taken_ids(&context, &set, &path, &outline_of(&loaded.text)?),
     )?;
-    let new = add_activity_text(
-        &loaded.text,
-        &id,
-        &text(parameters, "after"),
-        &text(parameters, "period"),
-        &Fields::of(parameters),
-    )?;
+    let fields = Fields::of(parameters);
+    let new = if given(parameters, "previousSiblingId") {
+        super::place::story::add_row_text(&loaded.text, &id, text(parameters, "previousSiblingId").trim(), &fields)?
+    } else {
+        add_activity_text(
+            &loaded.text,
+            &id,
+            &text(parameters, "after"),
+            &text(parameters, "period"),
+            &fields,
+        )?
+    };
     let mut out = save(&context, &set, &path, &loaded, new)?;
     out.insert("id".into(), Value::string(id));
     Ok(out)
@@ -962,7 +969,15 @@ fn move_row(
         _ => return Err(LibError::new("a row moves up or down")),
     };
     let new = move_row_text(&loaded.text, &text(parameters, "key"), up)?;
-    save(&context, &set, &path, &loaded, new)
+    changes::commit(
+        &context,
+        vec![FileChange::moved_in(
+            &set.root_id,
+            &set.relative(&path),
+            &loaded.hash,
+            new,
+        )],
+    )
 }
 
 /// `delete#HempRows`: the rows `keys` deleted, each activity left as its tombstone (§3.2, H28: marked removed, its
@@ -1132,24 +1147,17 @@ fn split_activities(
         &fields,
         &reserved,
     )?;
-    let mut changes = vec![
+    let changes = vec![
         FileChange::update(&set.root_id, &set.relative(&path), &loaded.hash, split.source),
         FileChange::create(&set.root_id, &set.relative(&new_path), split.detailed),
     ];
-    let own: Vec<(String, String)> = changes
-        .iter()
-        .map(|change| (change.root_id.clone(), change.relative.clone()))
-        .collect();
-    let rewrites = super::links::rewrite_everywhere(&context, &set, &split.remap, &split.index_ids, &own)?;
-    changes.extend(rewrites.changes);
-    let mut out = changes::commit(&context, changes)?;
+    let mut out = changes::commit_moved(&context, &set, changes, &split.remap, &split.index_ids)?;
     out.insert(
         "reference".into(),
         Value::string(format!("{}:{}", set.component, super::file_ref(&new_path))),
     );
     out.insert("story".into(), Value::string(&name));
     out.insert("id".into(), Value::string(split.high_level));
-    out.insert("skipped".into(), crate::workspace::json_value(&rewrites.skipped));
     Ok(out)
 }
 

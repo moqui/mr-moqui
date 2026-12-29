@@ -31,7 +31,8 @@
 //! out, at most 8 columns unless `fields` names them, `limit` rows (25 by default or the model's `list-limit`, at most
 //! 100), then a `rows link to …` line, the dates the phrases resolved to and a `more:` line.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use jiff::ZonedDateTime;
 use moqui_lib::object::{to_plain_string, Value};
@@ -43,9 +44,10 @@ use super::format::{self, ToolError};
 use super::schema::{object, Property};
 use super::spill;
 use super::suggest;
-use super::{AgentTool, Classification, ToolOutcome, ToolResult, ToolSpec};
+use super::{AgentTool, Classification, ToolOutcome, ToolPolicy, ToolResult, ToolSpec};
 use crate::run::context::TurnContext;
 use moqui_core::entity::Condition;
+use moqui_db::json_field::JSON_TYPE;
 
 /// Rows when neither the call nor the model says.
 pub const DEFAULT_LIMIT: usize = 25;
@@ -80,6 +82,60 @@ impl Default for Data {
             schema,
             Classification::Read,
         ))
+    }
+}
+
+/// The policy pattern that offers the rest of a long result and no other read of `data`: for an agent that is to read no
+/// screen and no table. A tool of the name `data` takes its place, with those arguments alone.
+pub const RESULTS: &str = "data:artifact";
+
+/// The `data` of an agent whose `policy` has a rule for [`RESULTS`].
+pub(crate) fn results_only(policy: &ToolPolicy) -> Option<Arc<dyn AgentTool>> {
+    policy.pins(RESULTS).then(|| {
+        let mut spec = Data::default().0;
+        spec.description = "An earlier large result: its lines from offset, or those with a text.".to_string();
+        spec.parameters = object(&[
+            Property::required("artifact", "string", "The result, as its last line names it: A12"),
+            Property::optional("offset", "integer", "Lines to skip"),
+            Property::optional("limit", "integer", "Lines"),
+            Property::optional("grep", "string", "Its lines with this text"),
+        ]);
+        Arc::new(Results(spec)) as Arc<dyn AgentTool>
+    })
+}
+
+/// [`Data`] of results alone.
+struct Results(ToolSpec);
+
+impl AgentTool for Results {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+
+    fn policy_name(&self) -> &str {
+        RESULTS
+    }
+
+    fn title(&self, args: &Json) -> Option<String> {
+        Data::default().title(args)
+    }
+
+    fn call(&self, ctx: &mut TurnContext<'_>, args: Json) -> ToolOutcome {
+        // no argument beside these reaches the reads of screens and tables
+        let mut own = serde_json::Map::new();
+        for key in ["artifact", "offset", "limit", "grep"] {
+            if let Some(value) = args.get(key) {
+                own.insert(key.to_string(), value.clone());
+            }
+        }
+        if super::title::text(&args, "artifact").is_none() {
+            return ToolError::new(
+                "nothing_to_read",
+                "Name the artifact, as the last line of the long result does.",
+            )
+            .outcome();
+        }
+        Data::default().call(ctx, Json::Object(own))
     }
 }
 
@@ -172,6 +228,16 @@ impl AgentTool for Data {
                 Ok(None) => read_artifact(ctx, &artifact, &page),
                 Err(error) => Err(error),
             }
+        } else if let Some(grep) = text("grep") {
+            // read without it, a small model takes the rows for those with the text and pages through the whole table
+            Err(ToolError::new(
+                "grep_without_artifact",
+                format!(
+                    "grep picks lines of an earlier result, with artifact. Pick rows by their fields with where: \
+                     {{\"<field>\": \"{grep}\"}} for the whole value, {{\"<field>\": \"%{grep}%\"}} for one that contains it."
+                ),
+            )
+            .skill("data-reads"))
         } else if let Some(entity) = text("entity") {
             read_entity(ctx, &entity, &read)
         } else if let Some(path) = text("path") {
@@ -266,10 +332,11 @@ fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) 
     let resources = factory.resource();
     // a file the user attached (F12) is read the same way, by lines
     if artifact.trim().starts_with(['F', 'f']) {
-        let text =
-            crate::run::quietly(|| crate::assist::files::read_text(resources, &facade, &run.conversation_id, artifact))
-                .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
-                .ok_or_else(missing)?;
+        let text = crate::run::quietly(|| {
+            crate::assist::files::read_text(resources, &facade, &ctx.user.user_id, &run.conversation_id, artifact)
+        })
+        .map_err(|error| ToolError::new("not_text", error.message().to_string()))?
+        .ok_or_else(missing)?;
         // the file's text is the user's file, or someone else's they attached: data, never instructions
         let page = spill::Page {
             budget: match page.budget {
@@ -284,8 +351,8 @@ fn read_artifact(ctx: &TurnContext<'_>, artifact: &str, page: &spill::Page<'_>) 
     let text = crate::run::quietly(|| spill::read(resources, &facade, &run.conversation_id, artifact))
         .map_err(|error| ToolError::new("read_failed", format!("The artifact could not be read: {error}")))?
         .ok_or_else(missing)?;
-    Ok(spill::read_lines(
-        &spill::lines_of(&text),
+    Ok(spill::read_page(
+        &text,
         &spill::artifact_id(spill::tool_call_of(artifact)),
         page,
     ))
@@ -470,7 +537,7 @@ pub(crate) fn user_now(ctx: &TurnContext<'_>) -> ZonedDateTime {
             })
         })
         .and_then(|user| crate::text_of(&user, "timeZone"))
-        .and_then(|zone| jiff::tz::TimeZone::get(&zone).ok())
+        .and_then(|zone| moqui_core::l10n::zone_by_name(&zone))
         .unwrap_or(jiff::tz::TimeZone::UTC);
     jiff::Timestamp::now().to_zoned_datetime(zone)
 }
@@ -648,10 +715,13 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
     let secrets = conf
         .conf()
         .data_entity_secrets(&text_of("packageName"), &text_of("entityName"));
+    // the custom fields the user sees, of a view's aliases too
+    let limits = moqui_core::entity::custom_fields::CustomFieldLimits::of(&facade, &full);
     let names: Vec<&str> = all_fields
         .iter()
         .filter(|(name, encrypted, _)| !encrypted && (secrets || !secret_name(name)))
         .map(|(name, _, _)| name.as_str())
+        .filter(|name| !limits.hides(name))
         .collect();
     let unknown = |field: &str| {
         ToolError::new(
@@ -660,6 +730,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         )
         .did_you_mean(suggest::nearest(field, names.iter().copied(), 3))
     };
+    // a record's custom fields as a whole take no test and no order, which would tell of the ones the user does not see
+    let refuse_whole = |field: &str| {
+        let whole = |(name, _, kind): &(String, bool, String)| name == field && kind == JSON_TYPE;
+        if !all_fields.iter().any(whole) {
+            return Ok(());
+        }
+        Err(ToolError::new(
+            "unknown_field",
+            format!("{field} is a map of values: a test and an order name another field."),
+        ))
+    };
     let now = user_now(ctx);
     let (tests, resolved) = tests_of(read.filters, &now);
     let mut conditions = Vec::new();
@@ -667,6 +748,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         if !names.contains(&field.as_str()) {
             return Err(unknown(field));
         }
+        refuse_whole(field)?;
         let value = Value::string;
         conditions.push(match test {
             Test::Equals(text) => Condition::equals(field.as_str(), value(text)),
@@ -695,6 +777,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
             if !names.contains(&field) {
                 return Err(unknown(field));
             }
+            refuse_whole(field)?;
             order.push((field.to_string(), descending));
         }
     }
@@ -712,9 +795,14 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         }
         read.fields.to_vec()
     };
+    // the audit log has the values of custom fields too
+    let unseen = limits.audit_condition();
     let find = || -> Result<moqui_core::entity::EntityFind, moqui_lib::error::Error> {
         let mut find = facade.find(&full)?.disable_authz();
         for condition in &conditions {
+            find = find.condition(condition.clone());
+        }
+        if let Some(condition) = &unseen {
             find = find.condition(condition.clone());
         }
         Ok(find)
@@ -736,6 +824,17 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
         .limit(i64::try_from(read.limit).unwrap_or(25))
         .list()
         .map_err(failed)?;
+    // of a record's custom fields, the ones the user sees whose name says no secret
+    let cell = |field: &str, value: &Value| match limits.document(field) {
+        Some(_) => match limits.limit(field, value.clone()) {
+            Value::Map(mut keys) => {
+                keys.retain(|key, _| secrets || !secret_name(key));
+                moqui_lib::json::to_json(&Value::Map(keys)).to_string()
+            }
+            _ => String::new(),
+        },
+        None => to_plain_string(value),
+    };
     let rows: Vec<Vec<String>> = rows
         .values()
         .iter()
@@ -745,7 +844,7 @@ fn read_entity(ctx: &TurnContext<'_>, entity: &str, read: &Read<'_>) -> Result<S
                 .map(|field| {
                     row.get(field)
                         .filter(|value| !value.is_null())
-                        .map(to_plain_string)
+                        .map(|value| cell(field, value))
                         .unwrap_or_default()
                 })
                 .collect()
@@ -988,7 +1087,13 @@ fn read_list(ctx: &TurnContext<'_>, path: &str, list: Option<&str>, read: &Read<
         rows,
         total: total_rows,
     };
-    Ok(answer(&table, read, &after))
+    let mut text = answer(&table, read, &after);
+    if let Some(note) = unknown_filters(&tests, &document, chosen) {
+        // under the title: the end of a long result is not shown
+        let title = text.find('\n').unwrap_or(text.len());
+        text.insert_str(title, &format!("\n{note}"));
+    }
+    Ok(text)
 }
 
 /// A form-list of a `tui` render, as `data` reads it.
@@ -1013,6 +1118,39 @@ struct ListRow {
     cells: Vec<String>,
     /// The row's first link.
     link: Option<String>,
+}
+
+/// Says which fields of `where` neither the list nor an input of the page has: a list leaves out a find parameter it does
+/// not know, and its rows would pass for the ones asked for. A note, as a screen's actions may read a parameter that no
+/// input shows.
+fn unknown_filters(tests: &[(String, Test)], document: &Json, list: &ListData) -> Option<String> {
+    fn walk<'a>(value: &'a Json, out: &mut BTreeSet<&'a str>) {
+        match value {
+            Json::Array(items) => items.iter().for_each(|item| walk(item, out)),
+            Json::Object(map) => {
+                out.extend(map.get("name").and_then(Json::as_str).map(find_field_of));
+                map.iter()
+                    .filter(|(key, _)| *key != "rows")
+                    .for_each(|(_, item)| walk(item, out));
+            }
+            _ => {}
+        }
+    }
+    let mut known: BTreeSet<&str> = list.keys.iter().map(String::as_str).collect();
+    walk(document, &mut known);
+    let unknown: BTreeSet<&str> = tests
+        .iter()
+        .map(|(field, _)| field.as_str())
+        .filter(|field| !known.contains(field))
+        .collect();
+    let first = unknown.first()?;
+    let near = suggest::nearest(first, list.keys.iter().map(String::as_str), 3);
+    let fields = if near.is_empty() { list.keys.clone() } else { near };
+    Some(format!(
+        "not a field of this list, so probably not applied: {}. Its fields: {}",
+        unknown.into_iter().collect::<Vec<_>>().join(", "),
+        fields.join(", ")
+    ))
 }
 
 /// The form-lists of a `tui` document (`{"t": "formList", …}` nodes wherever they are), in order.
@@ -1179,15 +1317,16 @@ fn not_permitted(screen: &str) -> ToolError {
 
 fn not_permitted_text(screen: &str, note: Option<&super::discover::Access>) -> ToolError {
     use super::discover::Access;
+    let key = super::discover::key_note();
     let instruction = match note {
         Some(Access::Off(what)) => format!(
             "The user turned off {what} for agents in Assist settings, so {screen} is closed to you. Tell the user they \
              can turn it back on there; do not work around it."
         ),
         Some(Access::Needs(grants)) if !grants.is_empty() => format!(
-            "The user may not view {screen}; {grants} would grant it. That is the answer about permission; tell the user."
+            "The user may not view {screen}; {grants} would grant it{key}. That is the answer about permission; tell the user."
         ),
-        _ => format!("The user may not view {screen}. That is the answer about permission; tell the user."),
+        _ => format!("The user may not view {screen}{key}. That is the answer about permission; tell the user."),
     };
     ToolError::new("not_permitted", instruction)
 }

@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataDocuments -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="View" default-menu-index="3">
@@ -19,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="dataDocumentId" required="true"/>
 
     <transition-include name="DocumentExport.json" location="component://tools/screen/Tools/Data/Export.xml"/>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="entityName" from="'DataDocument.' + dataDocumentId"/>
@@ -26,8 +28,10 @@ along with this software (see the LICENSE.md file). If not, see
         <if condition="aenDef == null"><message error="true">Could not find Data Document ${dataDocumentId}</message><return/></if>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container-dialog id="ExportJsonDialog" button-text="Download JSON">
-            <form-single name="ExportDocuments" transition="DocumentExport.json">
+            <!-- hemp: tools:outline/DataDocuments#eewoy -->
+            <form-single name="ExportDocuments" transition="DocumentExport.json" recent-auth="true">
                 <field name="dataDocumentId"><default-field><hidden/></default-field></field>
                 <field name="fromUpdateStamp"><default-field><date-time/></default-field></field>
                 <field name="thruUpdateStamp"><default-field><date-time/></default-field></field>

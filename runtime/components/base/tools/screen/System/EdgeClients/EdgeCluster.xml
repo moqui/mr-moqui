@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     of the front's members, its state, round trip, last connect and last error; Unpair front is on Edge Node. On a node
     with the edge set and no front pairing, one line in Members says how to pair with one; a front node dials none, so it has no such
     box. -->
+<!-- hemp: tools:outline/EdgeClients -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Edge cluster" default-menu-index="5">
 
@@ -121,10 +122,11 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="SingleNoAddress" condition="singleNoAddress"><widgets>
                 <label type="p" style="m-muted q-pa-sm q-mb-none" text="One member: local nodes dial it at the address they paired with, so it needs no link address. Set edge@link-url on each member before a second one starts."/>
             </widgets></section>
+            <!-- hemp: tools:outline/EdgeClients#ep093 -->
             <form-list name="ClusterList" list="clusterList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Member"><display style="text-weight-medium"/></default-field></field>
                 <field name="live"><default-field title="In the cluster">
-                    <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${liveColor}">${liveLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: liveLabel})}]]></text></render-mode>
+                    <status-chip text="${liveLabel}" color="${liveColor}"/>
                 </default-field></field>
                 <field name="linkUrlText"><default-field title="Link address" tooltip="edge@link-url: where local nodes dial this member, its own public https address"><display/></default-field></field>
                 <field name="heartbeatText"><default-field title="Heartbeat" tooltip="How long ago its heartbeat was written to the shared database"><display/></default-field></field>
@@ -145,10 +147,11 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="FrontFingerprint" condition="front.fingerprint"><widgets>
                     <label type="p" style="m-muted q-pa-sm q-mb-none text-caption" text="Link key fingerprint ${front.fingerprint}"/>
                 </widgets></section>
+                <!-- hemp: tools:outline/EdgeClients#ep093 -->
                 <form-list name="FrontList" list="frontList" skip-form="true" paginate="false">
                     <field name="instanceId"><default-field title="Front member"><display style="text-weight-medium"/></default-field></field>
                     <field name="state"><default-field title="This node's link">
-                        <render-mode><text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateLabel}</q-chip>]]></text><text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateLabel})}]]></text></render-mode>
+                        <status-chip text="${stateLabel}" color="${stateColor}"/>
                     </default-field></field>
                     <field name="url"><default-field title="Address" tooltip="edge/front-node@url, or the front member's own link address"><display/></default-field></field>
                     <field name="rttText" align="right"><default-field title="Round trip"><display/></default-field></field>

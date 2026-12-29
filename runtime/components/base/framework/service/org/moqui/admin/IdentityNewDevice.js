@@ -1,6 +1,6 @@
 // The new-device sign-in notice of org.moqui.admin.IdentityServices (mr-boss plan/design-admin.md §4 Sessions, §16, §19 Q6;
 // impl-admin P10, F15): notify#NewDeviceSignIn, called once a successful sign-in's UserLoginHistory row is written (the EECA
-// UserLoginHistoryNewDevice, after the sign-in itself has committed), tells the account's owner of a sign-in from a client
+// UserLoginHistoryNotice, after the sign-in itself has committed), tells the account's owner of a sign-in from a client
 // the account was not seen from within the window.
 //
 // A client is a browser family and system with a network: the summary Sessions shows (never the user agent) and the
@@ -23,10 +23,7 @@ const TOPIC = "AccountSignIn"
 const DAY = 86400000
 // the most visits of the window compared: a sign-in checks its client against recent ones, not a whole history
 const VISIT_LIMIT = 500
-const text = value => String(value ?? "").trim()
-const ms = value =>
-    value == null || value === "" ? null : value instanceof Date ? value.getTime() : Number(value) || Date.parse(String(value))
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
+const {text, find, toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // The network of an address: the first three parts of an IPv4 address, the first three groups of an IPv6 one (zeros
 // restored), as it is shown; "" for none.
@@ -72,7 +69,7 @@ function notifyNewDeviceSignIn(p) {
     if (!text(visit.initialUserAgent) && !text(visit.clientIpAddress)) return none("NO_CLIENT")
     const account = find("moqui.security.UserAccount", {userId}).one()
     if (!account) return none("NO_ACCOUNT")
-    const at = ms(p.fromDate) ?? ms(ec.user.nowTimestamp)
+    const at = ms(p.fromDate) ?? nowMs()
     const since = new Date(at - windowDays() * DAY).toISOString()
     // the visits of the window: those the login history names, and the account's own
     const visitIds = new Set()
@@ -111,6 +108,9 @@ function notifyNewDeviceSignIn(p) {
         if (!before) return none("FIRST_SIGN_IN")
     }
     const clientSummary = identity.clientSummary(visit.initialUserAgent)
+    // the site a customer uses, whose page the link opens in place of the topic's
+    const {siteOf, takesSignInMail} = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js")
+    const site = siteOf(userId)
     const message = {
         userId,
         sessionKey: visitId,
@@ -119,15 +119,23 @@ function notifyNewDeviceSignIn(p) {
         place: [visit.clientIpCity, visit.clientIpCountryGeoId].filter(Boolean).join(", "),
         signInDate: new Date(at).toISOString(),
         // the time as the account's owner reads it; the sender is a worker with no user and no zone of its own
-        signInText: ec.l10n.format(new Date(at), "yyyy-MM-dd HH:mm z")
+        signInText: ec.l10n.format(new Date(at), "yyyy-MM-dd HH:mm z"),
+        siteName: site.siteName
     }
-    ec.makeNotificationMessage().topic(TOPIC).userIds([userId]).message(message).record("moqui.server.Visit", visitId).send()
+    // past the most mails in a day to an address that is not shown to be the owner's, in the application alone: on the topic
+    // that mails nothing (docs/security/Account-Notices.md)
+    const isMailed = takesSignInMail(userId)
+    if (!isMailed) message.noticeText = ec.resource.expand("New sign-in to your account from ${clientSummary}", null, message)
+    const notification = ec.makeNotificationMessage().topic(isMailed ? TOPIC : "AccountSecurity").userIds([userId]).message(message).record("moqui.server.Visit", visitId)
+    if (site.siteName) notification.link(site.accountUrl)
+    notification.send()
     return {notified: true, reasonCode: null, clientSummary, network: message.network}
 }
 
 const operations = {notifyNewDeviceSignIn}
 ;({
     network,
+    windowDays,
     execute: (op, parameters) => {
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown new-device operation " + op)
         return operations[op](parameters)

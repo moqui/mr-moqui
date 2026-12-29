@@ -68,7 +68,7 @@ services:
     restart: "no"
 
   opensearch:
-    image: docker.io/opensearchproject/opensearch:3.4.0
+    image: docker.io/opensearchproject/opensearch:3.10.1
     restart: unless-stopped
     environment:
       discovery.type: single-node

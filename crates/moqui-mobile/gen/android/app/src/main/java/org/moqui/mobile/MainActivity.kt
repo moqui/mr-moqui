@@ -112,10 +112,14 @@ class MainActivity : TauriActivity() {
     // screenshots blocked while a reason holds it (a view-once photo open): kept over a new activity
     ScreenSecurity.attach(this)
     networkWatch.register(applicationContext)
+    SiteSignIn.appStarted()
+    // the shell's own telemetry at the server's level: read after the first frame, started off the main thread
+    Measure.start(this)
     // the native code's library and context, then push (FCM, when the build has Firebase)
     Native.work {
       Native.ensure(applicationContext)
       Push.start(applicationContext)
+      Downloads.sweep(applicationContext)
     }
     // The pages (the shell, a server's app) are laid out for a window of their own: the webview stays clear of the
     // status and navigation bars and the keyboard, rather than under them.
@@ -198,18 +202,23 @@ class MainActivity : TauriActivity() {
   override fun onResume() {
     super.onResume()
     ChatNotifications.foreground = true
-    // a live location share is started only from the app in front (LocationShare.start); one paused for an audience
+    // a live location share normally starts in front (LocationShare.start); one paused for an audience
     // that grew after the person's Send is asked again here
     LocationShare.foreground = true
     LocationShare.confirmPaused(this)
+    // a share a phone restart could not resume (no "Allow all the time"): said once, with Resume
+    LocationShare.appOpened(this)
     // the screen off at the ear follows the app coming to the front
     CallAudio.changed(null)
     // the contacts allowed in Android's settings while the app was away: the page names its phone rooms again
     PhoneBook.check(this)
     // the synced contacts: an account whose last sync is over 15 minutes old syncs now (plans/archive/Comms-Messaging2.md §4)
     ContactsSync.onFront(this)
+    ContactsSync.askHeld(this)
     askForCallsOnce()
     tellForceStopOnce()
+    // the telemetry level again: it may have changed while the app was away
+    Native.work { Measure.refresh(application) }
   }
 
   override fun onPause() {
@@ -220,6 +229,19 @@ class MainActivity : TauriActivity() {
     super.onPause()
   }
 
+  /**
+   * The page asks for the camera or the microphone: a call answered on the phone waits for the person's answer, and one
+   * they refused at that Answer is not asked a second time to join it ([CallManager.askedPage]).
+   */
+  override fun requestPermissions(permissions: Array<String>, listener: (Boolean?) -> Unit) {
+    if (CallManager.refusedAtAnswer(permissions.asList())) return listener(false)
+    CallManager.askedPage(true)
+    super.requestPermissions(permissions) { granted ->
+      CallManager.askedPage(false)
+      listener(granted)
+    }
+  }
+
   /** The system's permission dialog has gone: the full-screen intent's question may come now. */
   override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
@@ -228,6 +250,7 @@ class MainActivity : TauriActivity() {
     if (requestCode == ContactsSync.ASK_CONTACTS_SYNC) ContactsSync.answered(this)
     if (requestCode == LocationShare.ASK_LOCATION) LocationShare.answered()
     if (requestCode == MeshRadio.ASK_BLUETOOTH) MeshRadio.answered()
+    if (requestCode == LocalNetwork.ASK_LOCAL_NETWORK) LocalNetwork.answered()
   }
 
   private companion object {
@@ -288,6 +311,21 @@ class MainActivity : TauriActivity() {
     super.onDestroy()
   }
 
+  private val tapWatch by lazy { TapWatch(android.view.ViewConfiguration.get(this).scaledTouchSlop.toFloat()) }
+
+  /** A tap in the page, told before the page has it: the one file it may save then needs no question ([DownloadQuestion]). */
+  override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+    if (tapWatch.taps(event.actionMasked, event.x, event.y, LocationRules.obscured(event.flags))) Native.pageTappedSafe()
+    Measure.touched(this, event)
+    return super.dispatchTouchEvent(event)
+  }
+
+  /** The same with a keyboard or a pad. */
+  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0 && TapWatch.presses(event.keyCode)) Native.pageTappedSafe()
+    return super.dispatchKeyEvent(event)
+  }
+
   /**
    * Android's back asks the page first (docs/ui/Mobile-Client.md "Back"): a dialog, menu, sheet, pane or room it
    * opened, then the shell's own history. When the page closes nothing, Tauri's own back (its app plugin: the webview's
@@ -297,6 +335,8 @@ class MainActivity : TauriActivity() {
    */
   override fun onWebViewCreate(webView: WebView) {
     super.onWebViewCreate(webView)
+    // called by Rust, so its library is there: the page of a WebView before this one (a renderer gone) is no more
+    Native.webViewMade()
     shellExtension.attach(webView)
     val main = Handler(Looper.getMainLooper())
     val callback = object : OnBackPressedCallback(true) {
@@ -327,8 +367,19 @@ class MainActivity : TauriActivity() {
     onBackPressedDispatcher.addCallback(this, callback)
   }
 
+  /** The page's renderer went, and the activity is about to be made again or to end: the page's calls are left for it. */
+  override fun onRendererGone() = CallManager.rendererGone(this)
+
   /** A server page's media plays in the background ([MediaPlayback]): the webview is not paused with the activity. */
   override fun keepWebViewRunning(): Boolean = MediaPlayback.active
+
+  /** A file another app answered a page's file field with goes to the page as a share's does ([SharedFiles.taken]). */
+  override fun takesPicked(uri: android.net.Uri): Boolean = SharedFiles.taken(this, uri, picked = true)
+
+  /** Some of the files of one pick were not taken: said once. */
+  override fun pickedRefused() {
+    android.widget.Toast.makeText(this, R.string.picked_refused, android.widget.Toast.LENGTH_LONG).show()
+  }
 
   @Deprecated("Android's back, past the webview's own history")
   override fun onBackPressed() {
@@ -436,6 +487,8 @@ class MainActivity : TauriActivity() {
    * the notifications' when those are missing too.
    */
   internal fun askForCallsOnce() {
+    // a build without calls (MOQUI_ANDROID_CALLS=false): nothing is asked here; each feature asks for what it uses
+    if (!BuildConfig.CALLS) return
     val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO)
     if (Build.VERSION.SDK_INT >= 33) wanted.add(Manifest.permission.POST_NOTIFICATIONS)
     val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }

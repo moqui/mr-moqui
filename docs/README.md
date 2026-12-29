@@ -8,6 +8,7 @@ area. Designs, status and reviews are in [`plans/`](../plans/README.md). The sec
 |---|---|
 | [Build-Test.md](Build-Test.md) | Building from source, native code and C libraries, Windows, the build packages and their features, the `./moq` tasks, the Rust tests and the component specs of `moqui test` |
 | [Run-Deploy.md](Run-Deploy.md) | Running and deploying: the runtime and conf, data and databases, HTTPS, one server, containers, clusters, PASS servers with a BOSS server, and dev instances with a group server |
+| [Downloads.md](Downloads.md) | A release's downloads: the server for Linux x86-64 and macOS, the desktop app's .deb and dmg, the Android APK, the ML helper and the source; what to know before using them, and what to build from source instead |
 | [Privacy.md](Privacy.md) | What the desktop and mobile apps keep and send where: the user's server, the device, Google (Firebase, the WebView, Chromium), a UnifiedPush distributor; their permissions; removing the data |
 
 ## data: Data and Resources
@@ -17,6 +18,8 @@ Entities, data files, search, resources and content.
 | Guide | What it covers |
 |---|---|
 | [Revision-Management.md](data/Revision-Management.md) | Versions of `dbresource://` files and `git://` locations behind the resource API |
+| [Vector-Search.md](data/Vector-Search.md) | Finding by meaning on Postgres with `pgvector`: the extension in the embedded Postgres, embeddings of search documents, the `vector` entity field, its fill job and the `nearest` find |
+| [Custom-Fields.md](data/Custom-Fields.md) | The `json` entity field and `custom-fields="true"`: named values in one column, finds of one key, updates that merge, the audit log and the indexes |
 | [Barcodes.md](data/Barcodes.md) | `ec.resource` barcode SVGs and the GS1 check digit and element string helpers |
 
 ## logic: Logic and Services
@@ -25,6 +28,7 @@ Services, scripts, ECA rules and jobs.
 
 | Guide | What it covers |
 |---|---|
+| [Entity-Watch.md](logic/Entity-Watch.md) | Entity Watch: the records open browser tabs show, what is told when one changes, and its settings |
 | [Services.md](logic/Services.md) | Service calls from scripts: errors, transactions, and calls that may fail without failing the caller |
 
 ## ui: User Interface
@@ -78,6 +82,9 @@ What other systems, devices and clients reach, and what Moqui calls.
 | Guide | What it covers |
 |---|---|
 | [Assist.md](ai/Assist.md) | The Assist drawer and its server: the agent runtime, tools, approvals, skills and canvases |
+| [Self-Audit.md](ai/Self-Audit.md) | Self audits: the system reviewed from what people ask Assist, its findings and the reports for the project |
+| [Guarded-Accounts.md](ai/Guarded-Accounts.md) | Accounts no model works for or listens around (`GUARDED_ACCOUNT`), and the embeddings of a server that has one |
+| [Outside-Answers.md](ai/Outside-Answers.md) | Questions of people from outside, answered by a model from published articles: switching it on, where the model may be, the limits |
 | [Constitution.md](ai/Constitution.md) | The Constitution: shared guidance for people and agent runs, its sources, editing, prompt section and references |
 | [A2A.md](ai/A2A.md) | The agent-to-agent server and client (A2A 1.0) |
 | [MCP.md](ai/MCP.md) | The MCP tool server for AI agents and coding assistants, and the MCP client |
@@ -96,6 +103,7 @@ What other systems, devices and clients reach, and what Moqui calls.
 | [Database.md](tools/Database.md) | The Tools app's Data, SQL, Schema, ETL and Database sections: the data grid, SQL runs, schema plans and jobs, ETL mappings, external databases, the conf settings and the permissions |
 | [Dev-AIDE.md](tools/Dev-AIDE.md) | The Dev AIDE on a dev instance: the tiers and the site component, the guided tools and the Workspace with git, live reload and Rebuild, the artifact index and Customizations, the entity modeler and the three-way data load, the service writer with Try in sim and ECA rules, the screen builder, new components, Dev Assist's change sets and worktrees, tasks and group servers, hosted roots, the terminal twins, and `moqui check`, `refs` and `lsp` |
 | [HEMP](../runtime/components/dev/dev-aide/book/README.md) | The HEMP book, the guide to analysis and design with Dev AIDE: requirements versus designs, process stories, overlaps and gaps, screen outlines, data statements and the rest of the artifacts, and the examples as a component's `hemp/` files; Dev AIDE shows it at `/qapps/dev/Book` |
+| [Gate.md](tools/Gate.md) | The app gate, `./moq gate`: one app at a commit on a copy of production-scale data, its web vitals on mobile and desktop, image budget, service times, jobs, script heap, load, new server errors and asks ledgers, each a PASS or FAIL row against `scripts/gate/standard.json` |
 | [Load-Runner.md](tools/Load-Runner.md) | Load scripts of virtual users over HTTP or this server's services: writing one, running it from Tools › Load or `moqui test-load`, reading and comparing results, and what a run may reach |
 | [Maps.md](tools/Maps.md) | The Maps app: Browse, saved views, preferences and Configuration (providers, profiles, layers, outside requests), and the local-map dialog an app opens beside an address, with its record adapters and the thin-wrapper rule |
 | [Monitoring.md](tools/Monitoring.md) | Telemetry, OTLP in and out, Monitor (a section of System) and the Dashboards app, and reports |
@@ -105,13 +113,25 @@ What other systems, devices and clients reach, and what Moqui calls.
 | Guide | What it covers |
 |---|---|
 | [Attack-Surface.md](security/Attack-Surface.md) | The index of the attack surface map: how to read it, the lock-down options, the demo server, what is confirmed absent, and the table of its files |
-| `Attack-Surface-*.md` | The map, one file for each area: [Web](security/Attack-Surface-Web.md) (authentication and the controls every request passes), [Routes](security/Attack-Surface-Routes.md) (host routes, the screen tree, token routes, REST), [Admin](security/Attack-Surface-Admin.md), [Tools](security/Attack-Surface-Tools.md), [AI](security/Attack-Surface-AI.md), [Git](security/Attack-Surface-Git.md), [Mail](security/Attack-Surface-Mail.md), [Files](security/Attack-Surface-Files.md) (DAV, SFTP), [SSH](security/Attack-Surface-SSH.md), [Comms](security/Attack-Surface-Comms.md) (calls, SIP, XMPP, chat bridges), [Cluster-Edge](security/Attack-Surface-Cluster-Edge.md), [Clients](security/Attack-Surface-Clients.md), [Data](security/Attack-Surface-Data.md) (the database and the threat model for stored secrets), [Outbound](security/Attack-Surface-Outbound.md), [Process](security/Attack-Surface-Process.md), [Scripts](security/Attack-Surface-Scripts.md) (what a script reaches, who can author code, parsers), [Dev](security/Attack-Surface-Dev.md) (the development tools), and the applications: [Apps-BOSS](../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md) and [Apps-PASS](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md) (with [Commerce](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md) and [Forum-Smithy](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md)) |
+| `Attack-Surface-*.md` | The map, one file for each area: [Web](security/Attack-Surface-Web.md) (authentication and the controls every request passes), [Routes](security/Attack-Surface-Routes.md) (host routes, the screen tree, token routes, REST), [Admin](security/Attack-Surface-Admin.md), [Tools](security/Attack-Surface-Tools.md), [AI](security/Attack-Surface-AI.md), [Git](security/Attack-Surface-Git.md), [Mail](security/Attack-Surface-Mail.md), [Files](security/Attack-Surface-Files.md) (DAV, SFTP), [SSH](security/Attack-Surface-SSH.md), [Comms](security/Attack-Surface-Comms.md) (calls, SIP, XMPP, chat bridges), [Cluster-Edge](security/Attack-Surface-Cluster-Edge.md), [Clients](security/Attack-Surface-Clients.md), [Data](security/Attack-Surface-Data.md) (the database and the threat model for stored secrets), [Outbound](security/Attack-Surface-Outbound.md), [Process](security/Attack-Surface-Process.md), [Scripts](security/Attack-Surface-Scripts.md) (what a script reaches, who can author code, parsers), [Dev](security/Attack-Surface-Dev.md) (the development tools), and the applications: [Apps-BOSS](../runtime/components/addon/mr-boss/docs/security/Attack-Surface-Apps-BOSS.md), [Apps-HOME](../runtime/components/addon/mr-home/docs/security/Attack-Surface-Apps-HOME.md), [Apps-Marble](../runtime/components/addon/mr-marble/docs/security/Attack-Surface-Apps-Marble.md), [Apps-PASS](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS.md) (with [Commerce](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Commerce.md) and [Forum-Smithy](../runtime/components/addon/mr-pass/docs/security/Attack-Surface-Apps-PASS-Forum-Smithy.md)) and [Apps-THREE](../runtime/components/addon/mr-three/docs/security/Attack-Surface-Apps-THREE.md) |
 | [Shared-Devices.md](security/Shared-Devices.md) | A browser registered as a device for one route group, with no person signed in |
+| [Sign-In-Pathways.md](security/Sign-In-Pathways.md) | Every way to sign in or be known to the server: what it proves, its second factor, its limit on tries and its switch |
+| [Factor-Recovery.md](security/Factor-Recovery.md) | Replacing a lost second factor: how an administrator verifies the person, how a customer waits, what stops an attacker, and the settings |
+| [Account-Notices.md](security/Account-Notices.md) | What the owner of an account is told about its sign-in: suspicious attempts, changed details, credentials that end soon; to which addresses and how often |
+| [Credentials.md](security/Credentials.md) | The life of every credential: how it is made, shown and stored, how long it lives, who ends it, and which command ends which |
+| [Access-Context.md](security/Access-Context.md) | What an access decision looks at besides the user and the grants (address, limits, sign-in age, place), the threshold and the result of each, and what is not used |
 | [Recent-Auth.md](security/Recent-Auth.md) | Actions that need a sign-in a moment ago: what counts as one, and the check a sensitive action uses |
 | [Incident-Response.md](security/Incident-Response.md) | The runbook for a suspected compromise: what to have ready (who decides, offline copies, alerts outside the server), then contain (`moqui operator seal`, `revoke#AllAccess`), preserve, scope, rotate by what was compromised, recover, notify and learn |
 | [Review-Packet.md](security/Review-Packet.md) | For an outside reviewer of the stored-secret protection: what to read in order (the threat model, the seal, the crypto primitives, field encryption), what to look for, and how to run the tests |
+| [Crypto-Inventory.md](security/Crypto-Inventory.md) | Every file of the repository that uses cryptography, and what for, held to the code by a test |
+| [Key-Policy.md](security/Key-Policy.md) | How each key is made, kept, used, replaced and ended, and the inventory of keys, certificates and algorithms with what each may be used for |
+| [Browser-Features.md](security/Browser-Features.md) | The security features of a browser that the pages rely on, and what happens without each |
+| [Data-Classes.md](security/Data-Classes.md) | The framework's data by how much protection it needs, and what each class gets |
+| [Logs.md](security/Logs.md) | Every log and table of events: what is in it, where it is kept, who reads it and for how long |
+| [External-Systems.md](security/External-Systems.md) | Every pool and outside system: its limit, its timeouts, its tries, and what is left when it is down |
+| [Third-Party-Components.md](security/Third-Party-Components.md) | The dependencies that are the riskiest, why, and what holds each in |
 | [Vaults.md](security/Vaults.md) | Secrets under keys the server does not hold: personal keys and fingerprints, vaults of both locks, members and rotation, deliveries, `moqui vault`, and the vault crypto (formats, wraps, signatures, leases, shares) |
-| [proofs/README.md](security/proofs/README.md) | The framework against OWASP ASVS 5.0.0, requirement by requirement at levels 1 and 2: what it meets by default, what the deployment or the application must meet, what is a gap, and the proofs that show it |
+| [proofs/README.md](security/proofs/README.md) | The framework against OWASP ASVS 5.0.0, requirement by requirement at levels 1 to 3: what it meets by default, what the deployment or the application must meet, what is a gap, and the proofs that show it |
 | [proofs/Certifier-Guide.md](security/proofs/Certifier-Guide.md) | How a builder or a certifier checks a deployment with the proofs: the account and parameters a run takes, the opt-in proofs, reading `proofs.md`, the settings each Configuration row asks for, and what the proofs do not cover |
 | [proofs/Cross-References.md](security/proofs/Cross-References.md) | The OWASP Top 10, the API and LLM Top 10s, NIST SP 800-63B and the CWE Top 25, each item mapped to the ASVS rows of the matrix with their status and proofs |
 | [proofs/clients/README.md](security/proofs/clients/README.md) | The desktop and mobile apps against OWASP MASVS v2.1.0, control by control: each app's status and evidence, the weaknesses weighed, and the proofs |

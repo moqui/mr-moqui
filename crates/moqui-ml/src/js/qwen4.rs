@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4 (plans/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
+//! Qwen4 (plans/archive/Qwen4-Local.md §5): the whole model in Rust ([`crate::ops::qwen4`]), a model script in control.
 //! `ec.ml.Qwen4(body, engram, {device, second_device, context, contexts, kv_cache, mtp, prefill_chunk,
 //! cpu_expert_layers, engram_cache_mb, reserve_mb, reserve_others_mb, decode_threads})` loads it, placed by its own plan over the device, a
 //! second GPU and the RAM (with room for the caches of `contexts` contexts; with none given, as many as its plan finds
@@ -208,23 +208,19 @@ fn placement(s: &mut Scope<'_>, ml: &Ml, o: Option<&ObjectRef>) -> Res<Placement
         config.cpu_expert_layers = Some(n.max(0.0) as usize);
     }
     if let Some(n) = get_num(s, o, "engram_cache_mb")? {
-        config.engram_cache = n.max(0.0) as u64 * MIB;
+        config.engram_cache = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "reserve_others_mb")? {
-        config.reserve_others = n.max(0.0) as u64 * MIB;
+        config.reserve_others = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "reserve_mb")? {
-        config.reserve = n.max(0.0) as u64 * MIB;
+        config.reserve = (n.max(0.0) as u64).saturating_mul(MIB);
     }
     if let Some(n) = get_num(s, o, "decode_threads")? {
         config.cpu_decode_threads = Some(n.max(0.0) as usize);
     }
-    config.second_device = match get_string(s, o, "second_device")?.as_deref() {
-        None | Some("auto") => crate::ops::qwen4::preview::second_gpu(&config.device),
-        Some("none") | Some("") => None,
-        Some(name) => Some(name.to_string()),
-    };
-    Ok(config)
+    config.set_second_device(get_string(s, o, "second_device")?.as_deref());
+    Ok(config.bounded())
 }
 
 /// The device an argument names (`cuda:1`).
@@ -235,7 +231,7 @@ fn device_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<crate::tensor::Devi
 }
 
 /// Token ids from an array or a typed array.
-fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
+pub(super) fn ids_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u32>> {
     let value = s.arg(i);
     let numbers = numbers_of(s, &value, what)?;
     numbers
@@ -308,7 +304,7 @@ fn this_image(s: &mut Scope<'_>, what: &str) -> Res<Rc<Image>> {
 }
 
 /// The bytes of a typed array.
-fn bytes_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u8>> {
+pub(super) fn bytes_at(s: &mut Scope<'_>, i: usize, what: &str) -> Res<Vec<u8>> {
     let view = match s.arg(i) {
         Value::Object(o) => s.typed_array_view(&o)?,
         _ => None,
@@ -494,7 +490,15 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
             .zip(&opts)
             .map(|(c, (o, d))| (&mut **c, o, *d))
             .collect();
-        let out = Context::step_many(&m.model.borrow(), &mut steps)?;
+        // A model with more slots may admit another caller on its next step.
+        // Keep its ordinary single-chunk scheduling even when it is briefly alone.
+        let model = m.model.borrow();
+        let out = if m.contexts == 1 && steps.len() == 1 && steps[0].0.prompt_group(&model)? {
+            vec![Vec::new()]
+        } else {
+            Context::step_many(&model, &mut steps)?
+        };
+        drop(model);
         drop(steps);
         drop(contexts);
         let mut values = Vec::with_capacity(out.len());
@@ -741,6 +745,12 @@ pub(crate) fn install(context: &mut JsContext, ml: &Rc<Ml>, target: &ObjectRef) 
     func(context, ml, &sequence_proto, "drop_pending", 0, |s, _| {
         this_sequence(s, "drop_pending")?.context.borrow_mut().drop_pending();
         Ok(Value::Undefined)
+    })?;
+    func(context, ml, &sequence_proto, "drafts", 1, |s, _| {
+        let q = this_sequence(s, "drafts")?;
+        let most = arg_usize(s, 0, "Qwen4Context.drafts most")?;
+        let count = q.context.borrow().drafts(most);
+        Ok(Value::from(count as f64))
     })?;
     func(context, ml, &sequence_proto, "reseed", 1, |s, _| {
         let q = this_sequence(s, "reseed")?;

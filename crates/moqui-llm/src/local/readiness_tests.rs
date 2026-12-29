@@ -19,7 +19,9 @@ use crate::conf::LlmConf;
 
 fn registry(binds: &str) -> Registry {
     let conf = LlmConf::from_conf_text(&format!(
-        r#"<llm-facade>
+        r#"<llm-facade default-model="default">
+            <endpoint id="default" protocol="chat-completions" url="https://api.openai.com"/>
+            <model id="default" endpoint="default" name=""/>
             <endpoint id="local" protocol="local" local="true"/>
             <endpoint id="remote" protocol="fake" url="http://x"/>
             <model id="fake-embed" endpoint="local" name="fake:embed"/>
@@ -73,9 +75,13 @@ fn a_speak_binding_to_a_built_in_model_that_cannot_answer_needs_attention() {
 
 #[test]
 fn with_no_feature_on_a_local_model_one_check_is_ready() {
-    let checks = checks(&registry(r#"<bind feature="title" model="chat"/>"#));
-    assert_eq!(checks.len(), 1);
-    assert_eq!((checks[0].key.as_str(), checks[0].state), (PROVIDER, "ready"));
+    let mut models = registry(r#"<bind feature="title" model="chat"/><bind feature="assist" reasoning="low"/>"#);
+    assert_eq!(models.bindings["assist"].conf.model, "default");
+    let report = checks(&models);
+    assert_eq!(report.len(), 1);
+    assert_eq!((report[0].key.as_str(), report[0].state), (PROVIDER, "ready"));
+    models.bindings.get_mut("assist").unwrap().source = Source::Both;
+    assert_eq!(checks(&models)[0].reason, Some("UNRESOLVED_BINDING"));
 }
 
 #[cfg(feature = "ml")]
@@ -95,4 +101,14 @@ fn the_readiness_service_refuses_a_caller_without_the_permission_and_an_unknown_
     assert!(refused.message().starts_with("PERMISSION_DENIED"), "{refused}");
     let unknown = check_local_model_readiness(&parameters("llm.other"), &facade).unwrap_err();
     assert!(unknown.message().contains("Unknown"), "{unknown}");
+}
+
+#[test]
+fn an_unresolved_binding_and_overstated_context_need_attention() {
+    let checks = checks(&registry(r#"<bind feature="assist" model="deleted"/>"#));
+    assert_eq!(checks[0].reason, Some("UNRESOLVED_BINDING"));
+    assert!(checks[0].message.contains("deleted"));
+    assert_eq!(checks[0].fix_route, "llmModels");
+    assert!(context_problem(Some(65536), Some(8192)).is_some());
+    assert!(context_problem(Some(8192), Some(65536)).is_none());
 }

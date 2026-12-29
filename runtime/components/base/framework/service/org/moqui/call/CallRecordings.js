@@ -37,20 +37,16 @@ const KINDS = { perTrack: 'CrkPerTrack', mixed: 'CrkMixed' }
 const TRACK_KINDS = { audio: 'CrtAudio', video: 'CrtVideo', mix: 'CrtMix' }
 const TRACK_CODES = { CrtAudio: 'audio', CrtVideo: 'video', CrtMix: 'mix' }
 const WEB_LEGS = ['CltWeb', 'CltGuest']
+const isWebLeg = (leg) => WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
+/** How often one person consents again after withdrawing, in this long; a withdrawal is always taken. */
+const MAX_CONSENTS_AGAIN = 5
+const CONSENTS_AGAIN_MS = 600000
 /** A media node with no heartbeat in this long is lost (as Calls.js). */
 const MEDIA_NODE_STALE_MS = 60000
 /** Files of a recording that ended this long ago and that no segment names are a partial upload. */
 const ORPHAN_AGE_MS = 3600000
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields).list())
+const {find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 
 function refuse(reasonCode, text) {
   ec.message.addError(ec.l10n.localize(text))
@@ -90,16 +86,10 @@ function linkOwner(session) {
   return one(LINK, { callLinkId: session.callLinkId })?.ownerUserId || null
 }
 
-/** Whether the user may see the call (as Calls.js): a participant not removed, the link's owner, or a member of the room of a group call. */
+/** Whether the user may see the call: the rule of the call itself (Calls.js canSee). */
 function canSee(session, userId) {
   if (!session || !userId) return false
-  const participant = one(PARTICIPANT, { callSessionId: session.callSessionId, userId })
-  if (participant) return participant.admissionStatusId !== 'CasRevoked'
-  if (linkOwner(session) === userId) return true
-  if (session.kindEnumId === 'CskDirect' || !session.chatRoomId) return false
-  const access = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
-    .parameters({ chatRoomId: session.chatRoomId, userId }).disableAuthz().call()
-  return !!access?.isMember && !access?.isArchived
+  return ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('canSee', { session, userId }).canSee === true
 }
 
 /** The rule of who records: a host of the call (its starter, admitted) or the owner of the call link it was opened by. */
@@ -148,6 +138,21 @@ function recordingView(recording) {
   }
 }
 
+/**
+ * A recording as the caller (caller(): their session and userId) sees it: a guest what the notice says, no times or errors,
+ * and no id (the media node's frame to every leg, a guest's too, carries the recording's id: noticeFrame); a member all but
+ * the recorder's error, which is for a host or the recording's owner.
+ */
+function viewFor(recording, who) {
+  const view = recordingView(recording)
+  if (!view) return null
+  if (!who.userId) {
+    return { state: view.state, pauseReason: view.pauseReason, ackRequired: view.ackRequired, kind: view.kind, period: view.period }
+  }
+  if (recording.ownerUserId !== who.userId && !isHost(who.session, who.userId)) delete view.lastError
+  return view
+}
+
 // ---------- the drive quota ----------
 
 /** The bytes the stored files of the recordings userId owns take. */
@@ -170,7 +175,8 @@ function recordingBytes(userId) {
 function quotaLeft(userId) {
   const drive = userId ? Array.from(find('moqui.resource.ResourceDrive').condition('ownerUserId', userId)
     .condition('driveKindEnumId', 'RdkPersonal').orderBy('driveId').limit(1).list())[0] : null
-  if (!drive || drive.quotaBytes == null) return null
+  const quotaBytes = drive ? ec.resource.script('component://framework/service/org/moqui/resource/DriveQuota.js').limits(drive).quotaBytes : null
+  if (quotaBytes == null) return null
   let files = 0
   try {
     files = Number(ec.resource.getTreeSize(drive.rootLocation) || 0)
@@ -178,7 +184,7 @@ function quotaLeft(userId) {
     ec.logger.warn(`Recording quota: drive ${drive.driveId} at ${drive.rootLocation} could not be sized: ${err && err.message ? err.message : err}`)
     return 0
   }
-  return Number(drive.quotaBytes) - files - recordingBytes(userId)
+  return quotaBytes - files - recordingBytes(userId)
 }
 
 /** The rtc frame every leg of the room gets (and a late joiner, from the media node). */
@@ -230,11 +236,8 @@ function acknowledge(consent, method) {
   return consent
 }
 
-/**
- * The withdrawal a leg's party gave this recording on another of its legs (its participant's, or for a phone its
- * number's), when that was its latest answer: a rejoin does not take it back.
- */
-function partyWithdrawal(recording, leg) {
+/** The other legs of a leg's party in the call: its participant's, and for a phone its number's. */
+function otherPartyLegs(leg) {
   const ids = new Set()
   const add = (fields) => {
     for (const other of find(LEG).condition(Object.assign({ callSessionId: leg.callSessionId }, fields)).selectField('callLegId').list()) {
@@ -242,27 +245,54 @@ function partyWithdrawal(recording, leg) {
     }
   }
   if (leg.callParticipantId) add({ callParticipantId: leg.callParticipantId })
-  if (leg.phoneNumber && !WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) add({ phoneNumber: leg.phoneNumber })
-  if (!ids.size) return null
+  if (leg.phoneNumber && !isWebLeg(leg)) add({ phoneNumber: leg.phoneNumber })
+  return Array.from(ids)
+}
+
+/** Whether the leg's person withdrew and consented again as often as they may for now: each resumes the recording in a new period. */
+function consentedTooOften(recording, leg) {
+  const again = find(CONSENT_HISTORY).condition('callRecordingId', recording.callRecordingId)
+    .condition('callLegId', 'in', otherPartyLegs(leg).concat(leg.callLegId))
+    .condition('withdrawnDate', '>=', new Date(nowMs() - CONSENTS_AGAIN_MS)).selectField('withdrawnDate').list()
+  // an answer goes for every leg they are in the call with, so it counts once
+  return new Set(Array.from(again).map((row) => ms(row.withdrawnDate))).size >= MAX_CONSENTS_AGAIN
+}
+
+/**
+ * What a leg's party answered this recording on another of its legs, as the fields of a consent: the withdrawal, when that was
+ * its latest answer (a rejoin does not take it back); else the acknowledgement of who is in the call with that leg still, in
+ * another tab or on the device this one takes the call from. Who left and comes back is asked again, and so is a phone.
+ */
+function partyAnswer(recording, leg) {
+  const ids = otherPartyLegs(leg)
+  if (!ids.length) return {}
+  const answers = Array.from(find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', ids).list())
   let latest = null
   let latestMs = -1
-  for (const answer of find(CONSENT).condition('callRecordingId', recording.callRecordingId).condition('callLegId', 'in', Array.from(ids)).list()) {
+  for (const answer of answers) {
     const at = Math.max(ms(answer.ackDate) || 0, ms(answer.withdrawnDate) || 0)
     if (at > latestMs) {
       latestMs = at
       latest = answer
     }
   }
-  return latest?.withdrawnDate || null
+  if (latest?.withdrawnDate) return { withdrawnDate: latest.withdrawnDate }
+  if (!isWebLeg(leg)) return {}
+  const inIt = new Set(currentLegs(leg.callSessionId).filter((other) => isWebLeg(other) && other.callParticipantId === leg.callParticipantId)
+    .map((other) => other.callLegId))
+  const given = answers.find((answer) => answer.ackDate && !answer.withdrawnDate && inIt.has(answer.callLegId))
+  return given ? { ackDate: given.ackDate, ackMethodEnumId: given.ackMethodEnumId } : {}
 }
 
-/** Gives a leg the notice once: its consent row (withdrawn when its party withdrew on another leg), and for a leg that is not a browser the hook. */
+/**
+ * Gives a leg the notice once: its consent row (with the answer its party gave on another leg, partyAnswer), and for a leg that
+ * is not a browser the hook.
+ */
 function notice(recording, leg, acknowledged) {
   const existing = currentConsent(recording.callRecordingId, leg.callLegId)
   if (existing) return existing
   const now = ec.user.nowTimestamp
-  const carried = acknowledged ? null : partyWithdrawal(recording, leg)
-  const web = WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')
+  const web = isWebLeg(leg)
   const consent = ec.entity.makeValue(CONSENT)
   consent.setSequencedIdPrimary()
   consent.setFields({
@@ -271,7 +301,7 @@ function notice(recording, leg, acknowledged) {
     callParticipantId: leg.callParticipantId, callLegId: leg.callLegId,
     recordingScope: KIND_CODES[recording.kindEnumId] || 'perTrack', policyRevision: recording.policyRevision,
     noticeDate: now, noticeMethodEnumId: web ? 'CnmWeb' : 'CnmVoice', ackRequired: recording.ackRequired === 'Y' ? 'Y' : 'N',
-    ackDate: acknowledged ? now : null, ackMethodEnumId: acknowledged ? 'CamClick' : null, withdrawnDate: carried,
+    ...(acknowledged ? { ackDate: now, ackMethodEnumId: 'CamClick' } : partyAnswer(recording, leg)),
   }, true, null, null)
   consent.create()
   if (!web) {
@@ -316,7 +346,7 @@ function lockSession(callSessionId) {
 
 /**
  * Who is asking, and their leg: a guest by credential, or the signed-in user. A call they cannot see is "not found".
- * {session, userId, leg} or {refusal}.
+ * {session, userId, leg, legs}, or {refusal}: legs are all those the user is in the call with (a tab each, join#Call), leg the newest.
  */
 function caller(p, lock) {
   if (p.credential) {
@@ -327,7 +357,8 @@ function caller(p, lock) {
     }
     const session = lock ? lockSession(guest.callSessionId) : one(SESSION, { callSessionId: guest.callSessionId })
     const leg = guest.callLegId ? one(LEG, { callLegId: guest.callLegId }) : null
-    return { session, userId: null, leg: leg?.statusId === 'ClsAnswered' ? leg : null }
+    const legs = leg?.statusId === 'ClsAnswered' ? [leg] : []
+    return { session, userId: null, leg: legs[0] || null, legs }
   }
   const me = ec.user.userId
   if (!me) return { refusal: refuse('notSignedIn', 'Sign in to use calls') }
@@ -336,7 +367,7 @@ function caller(p, lock) {
   const participant = one(PARTICIPANT, { callSessionId: session.callSessionId, userId: me })
   const legs = participant ? rows(LEG, { callParticipantId: participant.callParticipantId, statusId: 'ClsAnswered' }) : []
   legs.sort((a, b) => (ms(b.answeredDate) || 0) - (ms(a.answeredDate) || 0))
-  return { session, userId: me, leg: legs[0] || null }
+  return { session, userId: me, leg: legs[0] || null, legs }
 }
 
 // ---------- operations ----------
@@ -346,14 +377,15 @@ function state(p) {
   const who = caller(p, false)
   if (who.refusal) return who.refusal
   const recording = activeRecording(who.session.callSessionId)
-  const consent = recording && who.leg ? currentConsent(recording.callRecordingId, who.leg.callLegId) : null
+  // of all their legs: acknowledged only when each is, as the recording waits for each
+  const consents = recording ? who.legs.map((leg) => currentConsent(recording.callRecordingId, leg.callLegId)).filter((c) => c) : []
   return {
     enabled: pol.enabled, ackRequired: pol.ackRequired,
     canRecord: pol.enabled && !!who.userId && who.session.statusId === 'CssActive' && isHost(who.session, who.userId) && !encrypted(who.session),
     encrypted: encrypted(who.session),
-    recording: recordingView(recording),
-    myConsent: consent ? { noticed: true, ackRequired: consent.ackRequired === 'Y', acknowledged: !!consent.ackDate,
-      withdrawn: !!consent.withdrawnDate } : null,
+    recording: viewFor(recording, who),
+    myConsent: consents.length ? { noticed: true, ackRequired: consents[0].ackRequired === 'Y', acknowledged: consents.every((c) => c.ackDate),
+      withdrawn: consents.some((c) => c.withdrawnDate) } : null,
   }
 }
 
@@ -389,7 +421,7 @@ function start(p) {
   }, true, null, null)
   recording.create()
   const mine = caller({ callSessionId: session.callSessionId }, false).leg
-  for (const leg of currentLegs(session.callSessionId)) notice(recording, leg, mine?.callLegId === leg.callLegId)
+  for (const leg of currentLegs(session.callSessionId)) notice(recording, leg, !!mine && mine.callParticipantId === leg.callParticipantId)
   // a recording held at its start (an acknowledgement missing) has recorded nothing: its first resume is period 1
   const want = wanted(recording)
   if (want.statusId === 'CrsPaused') {
@@ -458,35 +490,39 @@ function resume(p) {
   return { recording: recordingView(recording) }
 }
 
-/** The caller's leg, its consent row and the recording going, for ack and withdraw. */
+/** The caller's leg, the consent rows of all their legs and the recording going, for ack and withdraw: an answer is the person's, whichever tab they give it in. */
 function myNotice(p) {
   const who = caller(p, true)
   if (who.refusal) return who
   const recording = activeRecording(who.session.callSessionId)
   if (!recording) return { refusal: refuse('notRecording', 'The call is not being recorded') }
   if (!who.leg) return { refusal: refuse('notInCall', 'You are not in this call') }
-  return { recording, consent: notice(recording, who.leg, false) }
+  return { who, recording, leg: who.leg, consents: who.legs.map((leg) => notice(recording, leg, false)) }
 }
 
 function ack(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
-  if (got.consent.ackDate && !got.consent.withdrawnDate) return { recording: recordingView(got.recording) }
-  acknowledge(got.consent, 'CamClick')
+  const open = got.consents.filter((consent) => !consent.ackDate || consent.withdrawnDate)
+  if (!open.length) return { recording: viewFor(got.recording, got.who) }
+  if (open.some((consent) => consent.withdrawnDate) && consentedTooOften(got.recording, got.leg)) {
+    return refuse('tooManyChanges', 'You changed your consent many times: wait a few minutes to consent again')
+  }
+  for (const consent of open) acknowledge(consent, 'CamClick')
   settle(got.recording)
-  return { recording: recordingView(got.recording) }
+  return { recording: viewFor(got.recording, got.who) }
 }
 
 function withdraw(p) {
   const got = myNotice(p)
   if (got.refusal) return got.refusal
   // the row keeps its notice and acknowledgement; a withdrawal already made stays as it was
-  if (!got.consent.withdrawnDate) {
-    got.consent.set('withdrawnDate', ec.user.nowTimestamp)
-    got.consent.update()
+  for (const consent of got.consents.filter((one) => !one.withdrawnDate)) {
+    consent.set('withdrawnDate', ec.user.nowTimestamp)
+    consent.update()
   }
   settle(got.recording)
-  return { recording: recordingView(got.recording) }
+  return { recording: viewFor(got.recording, got.who) }
 }
 
 /**
@@ -495,7 +531,7 @@ function withdraw(p) {
  */
 function notifyLeg(p) {
   const leg = one(LEG, { callLegId: p.callLegId })
-  if (!leg || !isPersonLeg(leg) || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { notified: false }
+  if (!leg || !isPersonLeg(leg) || isWebLeg(leg)) return { notified: false }
   const out = ec.service.sync().name('org.moqui.call.VoiceServices.notify#PhoneLeg').parameters({
     callLegId: leg.callLegId, notice: p.ackRequired === true || p.ackRequired === 'true' ? 'recordingAck' : 'recording',
   }).disableAuthz().call() || {}
@@ -511,7 +547,7 @@ function legAck(p) {
   const session = lockSession(p.callSessionId)
   const leg = session && p.callLegId ? one(LEG, { callLegId: p.callLegId }) : null
   if (!leg || leg.callSessionId !== session.callSessionId || leg.statusId !== 'ClsAnswered'
-    || WEB_LEGS.includes(leg.legTypeEnumId || 'CltWeb')) return { acknowledged: false }
+    || isWebLeg(leg)) return { acknowledged: false }
   const recording = activeRecording(session.callSessionId)
   if (!recording || recording.ackRequired !== 'Y') return { acknowledged: false }
   const consent = notice(recording, leg, false)
@@ -699,7 +735,7 @@ function find_(p) {
   if (!me) return { recordingList: [], recordingListCount: 0 }
   // the calls the user hosts, by the rule of isHost: an admitted host, or the owner of the call's link
   const hosted = Array.from(find(PARTICIPANT).condition({ userId: me, roleEnumId: 'CprHost', admissionStatusId: 'CasAdmitted' }).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(500).list()).map((x) => x.callSessionId)
   const linked = Array.from(find(LINK).condition('ownerUserId', me).selectField('callLinkId').limit(200).list()).map((l) => l.callLinkId)
   if (linked.length) {
     for (const s of find(SESSION).condition('callLinkId', 'in', linked).selectField('callSessionId').limit(500).list()) hosted.push(s.callSessionId)
@@ -713,9 +749,11 @@ function find_(p) {
   const size = Math.min(Math.max(Number(p.pageSize) || 20, 1), 100)
   const page = all.slice(Math.max(Number(p.pageIndex) || 0, 0) * size).slice(0, size)
   const ids = page.map((r) => r.callRecordingId)
-  const tracks = ids.length ? Array.from(find(TRACK).condition('callRecordingId', 'in', ids).list()) : []
+  // Each track is stored before its segments. Read segments first so a track arriving between
+  // the two queries cannot leave a new segment without its kind, source or participant.
   const segments = ids.length ? Array.from(find(SEGMENT).condition('callRecordingId', 'in', ids).condition('processingStatusId', 'CrgStored')
     .orderBy('segmentPeriod').orderBy('segmentSeq').list()) : []
+  const tracks = segments.length ? Array.from(find(TRACK).condition('callRecordingId', 'in', ids).list()) : []
   const sessionIds = Array.from(new Set(page.map((r) => r.callSessionId)))
   const participants = sessionIds.length ? Array.from(find(PARTICIPANT).condition('callSessionId', 'in', sessionIds).list()) : []
   const userNamesById = userNames(participants.map((x) => x.userId).concat(page.map((r) => r.ownerUserId)))
@@ -1113,7 +1151,8 @@ function exportRecording(p) {
     format, segmentPeriod: period, statusId: 'CrePending', progress: 0, durationMs: shape.durationMs, createdDate: ec.user.nowTimestamp,
   }, true, null, null)
   row.create()
-  ec.service.special().name('org.moqui.media.MediaServices.drain#RecordingExports').registerOnCommit()
+  ec.service.special().name('org.moqui.call.CallRecordingServices.wake#RecordingExport')
+    .parameter('callRecordingExportId', row.callRecordingExportId).registerOnCommit()
   return { callRecordingExportId: row.callRecordingExportId, export: exportView(row) }
 }
 
@@ -1287,7 +1326,8 @@ function makeExport(id, row, plan) {
   try {
     if (ec.user.userId) {
       const recent = ec.entity.makeValue('moqui.resource.ResourceRecent')
-      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path, lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
+      recent.setFields({ userId: ec.user.userId, driveId: drive.driveId, path: place.path,
+        pathHash: ec.resource.digestText(place.path), lastModifiedDate: ec.user.nowTimestamp }, true, null, null)
       ec.transaction.runUseOrBegin(null, 'The export was not listed as recent', () => recent.createOrUpdate())
     }
     ec.service.sync().name('org.moqui.resource.FileServices.index#DriveFiles').parameters({ driveId: drive.driveId, pathList: [place.path] })

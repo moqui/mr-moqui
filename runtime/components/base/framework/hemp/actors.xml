@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<actors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Who acts in the framework's stories, and in the stories of the applications that come with it
+        (tools, basic-comms, webroot), which name them as framework:Actor. One person may be several of them. The server
+        is none of them: a story says what people, and the systems and organizations they deal with, do.</description>
+    <actor name="User" nature="person">
+        <description>works in an application with an account of their own: on its screens, in a client app, in a
+            terminal or with a program they gave a key</description>
+    </actor>
+    <actor name="Administrator" nature="person">
+        <description>sets up and looks after an instance: its settings, connections, jobs, mail, phone and chat
+            networks</description>
+    </actor>
+    <actor name="Security Administrator" nature="person">
+        <description>decides who has access to what, reviews it, and ends it</description>
+    </actor>
+    <actor name="Operator" nature="person">
+        <description>keeps the servers running: watches them, answers incidents, deploys, backs up and
+            recovers</description>
+    </actor>
+    <actor name="Vault Member" nature="person">
+        <description>has a share in a vault of secrets, with the right to read, manage or approve that the vault's
+            members gave</description>
+    </actor>
+    <actor name="Data Steward" nature="person">
+        <description>answers for a dataset or a definition that others report from</description>
+    </actor>
+    <actor name="Report Recipient" nature="person">
+        <description>gets a report or an alert that someone set up for them</description>
+    </actor>
+    <actor name="Developer" nature="person">
+        <description>writes code or content in a repository the instance hosts</description>
+    </actor>
+    <actor name="Reviewer" nature="person">
+        <description>reads another's change to a repository or a page and approves it or asks for changes</description>
+    </actor>
+    <actor name="Host" nature="person">
+        <description>started a call or meeting, or was made its host</description>
+    </actor>
+    <actor name="Guest" nature="person">
+        <description>takes part in a call or opens a shared file by a link, with no account</description>
+    </actor>
+    <actor name="Correspondent" nature="person">
+        <description>deals with the organization or one of its users from outside it: writes, texts, calls or opens
+            an account</description>
+    </actor>
+    <actor name="Agent" nature="system">
+        <description>a language model that works for a user under the user's own rights, on the tools an
+            administrator allowed it</description>
+    </actor>
+    <actor name="Partner System" nature="system">
+        <description>another organization's or application's system that exchanges messages, data or calls with this
+            one</description>
+    </actor>
+    <actor name="Client Program" nature="system">
+        <description>a program a user or administrator gave a key: a mail, calendar or git client, a script, a model
+            harness or an assistant of another maker</description>
+    </actor>
+    <actor name="Provider" nature="organization">
+        <description>carries mail, phone calls, texts or push messages, or serves models or maps, for the
+            instance</description>
+    </actor>
+</actors>

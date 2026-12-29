@@ -86,17 +86,17 @@ pub fn has_embeddings(endpoint: &EndpointConf) -> bool {
 }
 
 /// One batch on the built-in engine, within `call` and among the engine's places ([`crate::local::with_permit`]): the
-/// vectors, and the use estimated at four characters a token.
+/// vectors, and the use estimated at four characters a token. `kind` says what the texts are, for a model that
+/// embeds a search query another way than a stored document.
 pub(crate) fn embed_local(
     target: &Target,
     texts: &[String],
+    kind: crate::local::EmbedKind,
     call: &crate::local::Call<'_>,
 ) -> Result<(Vec<Vec<f32>>, Usage), ProviderError> {
     let engine = crate::local::engine_for(&target.model).map_err(|error| error.to_provider())?;
-    let vectors = crate::local::with_permit(call, || {
-        engine.embed(&target.model, texts, crate::local::EmbedKind::Document, call)
-    })
-    .map_err(|error| error.to_provider())?;
+    let vectors = crate::local::with_permit(call, || engine.embed(&target.model, texts, kind, call))
+        .map_err(|error| error.to_provider())?;
     if vectors.len() != texts.len() {
         return Err(ProviderError::new(
             ErrorClass::Server,
@@ -138,9 +138,32 @@ pub(crate) fn post(
     cancel: &CancelToken,
     max: usize,
 ) -> Result<Option<Posted>, ProviderError> {
+    let body = serde_json::to_vec(body)
+        .map_err(|error| ProviderError::new(ErrorClass::BadRequest, format!("the request body: {error}")))?;
+    post_body(target, url, body, "application/json", limits, cancel, max)
+}
+
+/// [`post`] of a body of `content_type`.
+pub(crate) fn post_body(
+    target: &Target,
+    url: &str,
+    body: Vec<u8>,
+    content_type: &str,
+    limits: &pump::Limits,
+    cancel: &CancelToken,
+    max: usize,
+) -> Result<Option<Posted>, ProviderError> {
     let started = Instant::now();
-    let Some((status, headers, stream)) = provider::open_json(target, url, body, "application/json", limits, cancel)?
-    else {
+    let opened = provider::open_body(
+        target,
+        url,
+        bytes::Bytes::from(body),
+        content_type,
+        "application/json",
+        limits,
+        cancel,
+    )?;
+    let Some((status, headers, stream)) = opened else {
         return Ok(None);
     };
     let first_byte_ms = Some(i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX));
@@ -159,6 +182,57 @@ pub(crate) fn post(
             format!("the response of the model server did not end in time ({end:?})"),
         )),
     }
+}
+
+/// A file part of a form.
+pub(crate) struct FormFile<'a> {
+    pub field: &'a str,
+    pub name: &'a str,
+    pub media_type: &'a str,
+    pub bytes: &'a [u8],
+}
+
+/// A multipart form of `fields` and `files`, and its `Content-Type`, with a boundary that is in none of them (so no text
+/// of a caller's can end a part or start one).
+pub(crate) fn multipart_form(fields: &[(&str, String)], files: &[FormFile<'_>]) -> (String, Vec<u8>) {
+    let mut serial = moqui_ml_api::serial();
+    let boundary = loop {
+        let boundary = format!("moqui-form-{serial:016x}");
+        let inside = |bytes: &[u8]| {
+            bytes
+                .windows(boundary.len())
+                .any(|window| window == boundary.as_bytes())
+        };
+        if !files.iter().any(|file| inside(file.bytes)) && !fields.iter().any(|(_, value)| inside(value.as_bytes())) {
+            break boundary;
+        }
+        serial = serial.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+    };
+    let mut body = Vec::with_capacity(files.iter().map(|file| file.bytes.len() + 256).sum::<usize>() + 1024);
+    for (name, value) in fields {
+        body.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+        );
+    }
+    for FormFile {
+        field,
+        name,
+        media_type,
+        bytes,
+    } in files
+    {
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\n\
+                 Content-Type: {media_type}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
 }
 
 /// The usage of an embeddings response: its `prompt_tokens` (or `total_tokens`) as input.
@@ -283,6 +357,31 @@ impl LlmFacade {
         timeout: Duration,
         deadline: Option<Instant>,
     ) -> Result<Batches, Error> {
+        self.embed_batches_as(
+            facade,
+            target,
+            texts,
+            crate::local::EmbedKind::Document,
+            timeout,
+            deadline,
+        )
+    }
+
+    /// [`Self::embed_batches`] of texts of one `kind`: stored documents, or search queries. Only the built-in engine
+    /// is told the kind (its models embed a query with an instruction); an embeddings API gets the texts as they are.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error as [`Self::embed_batches`] does.
+    pub fn embed_batches_as(
+        &self,
+        facade: &EntityFacade,
+        target: &Target,
+        texts: &[String],
+        kind: crate::local::EmbedKind,
+        timeout: Duration,
+        deadline: Option<Instant>,
+    ) -> Result<Batches, Error> {
         if !self.enabled() {
             return Err(Error::new("the llm-facade is disabled"));
         }
@@ -302,14 +401,18 @@ impl LlmFacade {
                 target.model.id
             )));
         }
+        if refused_outside(facade, target) {
+            return Err(Error::new(REFUSED_OUTSIDE));
+        }
         let user_id = moqui_core::user::current_user_id()
             .ok()
             .flatten()
             .filter(|id| !id.is_empty());
-        // a user's texts go to the model as any model call of theirs does: an external user's not at all, and within
+        // a user's texts go to the model as any model call of theirs does: an external user's or a guarded account's not at
+        // all, and within
         // the user's api quota; work with no user (the embedding worker, a job) as before (SEC-AI-07)
         if let Some(user_id) = &user_id {
-            if moqui_core::user::is_external_user(user_id) {
+            if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::Embedding) {
                 return Err(Error::new(
                     "the embedding call is refused: the models are not available to this user",
                 ));
@@ -351,6 +454,7 @@ impl LlmFacade {
                 let outcome = embed_local(
                     target,
                     batch,
+                    kind,
                     &crate::local::Call::new(limits.deadline, None).noting(&opened),
                 );
                 record.opened(&opened);
@@ -531,9 +635,14 @@ pub struct LlmEmbedder {
     facade: EntityFacade,
     with: EmbedWith,
     name: String,
+    /// The engine starts after search, so the catalog revision is read when stamping or embedding.
+    built_in: Option<super::conf::ModelConf>,
     /// The configured dimensions, else those of the last vectors.
     dimensions: AtomicUsize,
     timeout: Duration,
+    /// Whether the model ran on this machine or a local endpoint when the embedder was made ([`Embedder::is_local`]).
+    local: bool,
+    /// Vectors by text; a query embedded by the built-in engine is kept under [`QUERY_KEY`] and its text.
     kept: Mutex<HashMap<String, Vec<f32>>>,
 }
 
@@ -541,14 +650,19 @@ impl LlmEmbedder {
     /// An embedder calling the model `with` names. `dimensions` is what the caller stores (the search facade's
     /// `dimensions`); `None` is what the model answers.
     pub fn new(llm: Arc<LlmFacade>, facade: EntityFacade, with: EmbedWith, dimensions: Option<usize>) -> Self {
-        let name = match llm.registry(&facade).resolve(&Self::want(&with)) {
-            Ok(target) => name_of(&target),
+        let (name, local, built_in) = match llm.registry(&facade).resolve(&Self::want(&with)) {
+            Ok(target) => (
+                name_of(&target),
+                stays_local(&target),
+                crate::local::is_local(&target).then_some(target.model),
+            ),
             Err(error) => {
                 tracing::error!("the LLM embedder ({with:?}) has no model yet: {error}");
-                match &with {
+                let name = match &with {
                     EmbedWith::Feature(feature) => format!("llm:{feature}"),
                     EmbedWith::Model(model) => format!("llm:{model}"),
-                }
+                };
+                (name, false, None)
             }
         };
         Self {
@@ -556,8 +670,10 @@ impl LlmEmbedder {
             facade,
             with,
             name,
+            built_in,
             dimensions: AtomicUsize::new(dimensions.unwrap_or(0)),
             timeout: REQUEST_TIMEOUT,
+            local,
             kept: Mutex::new(HashMap::new()),
         }
     }
@@ -583,11 +699,13 @@ impl LlmEmbedder {
         }
     }
 
-    /// The vectors of `texts`, by the model `target` goes to.
+    /// The vectors of `texts`, by the model `target` goes to. `kind` is what the texts are; it reaches the built-in
+    /// engine only, so only there is a query kept apart from the same text as a document.
     fn embed_by(
         &self,
         target: Result<Target, Error>,
         texts: &[String],
+        kind: crate::local::EmbedKind,
         timeout: Duration,
     ) -> Result<Vec<Vec<f32>>, Error> {
         if texts.is_empty() {
@@ -609,20 +727,43 @@ impl LlmEmbedder {
                 self.name
             )));
         }
+        if stays_local(&target) != self.local {
+            return Err(Error::new(format!(
+                "the embedder of {} was made for a model that {}, and its endpoint has changed since; make the embedder \
+                 again (a restart)",
+                self.name,
+                if self.local { "runs locally" } else { "is called over the network" }
+            )));
+        }
+        let as_query = kind == crate::local::EmbedKind::Query && crate::local::is_local(&target);
+        let signature = self.signature();
+        let key = |text: &str| {
+            if as_query {
+                format!("{signature}{QUERY_KEY}{text}")
+            } else {
+                format!("{signature}\0{text}")
+            }
+        };
         let missing: Vec<String> = {
             let kept = lock(&self.kept);
-            let mut missing: Vec<String> = texts.iter().filter(|text| !kept.contains_key(*text)).cloned().collect();
+            let mut missing: Vec<String> = texts
+                .iter()
+                .filter(|text| !kept.contains_key(&key(text)))
+                .cloned()
+                .collect();
             missing.dedup();
             missing
         };
-        let batches = self.llm.embed_batches(&self.facade, &target, &missing, timeout, None)?;
+        let batches = self
+            .llm
+            .embed_batches_as(&self.facade, &target, &missing, kind, timeout, None)?;
         {
             let mut kept = lock(&self.kept);
             if kept.len() + batches.vectors.len() > KEPT {
                 kept.clear();
             }
             for (text, vector) in missing.iter().zip(&batches.vectors) {
-                kept.insert(text.clone(), vector.clone());
+                kept.insert(key(text), vector.clone());
             }
         }
         if let Some(error) = &batches.error {
@@ -634,7 +775,7 @@ impl LlmEmbedder {
         let kept = lock(&self.kept);
         let vectors: Vec<Vec<f32>> = texts
             .iter()
-            .map(|text| kept.get(text).cloned())
+            .map(|text| kept.get(&key(text)).cloned())
             .collect::<Option<_>>()
             .ok_or_else(|| Error::new("an embedding that came back was not kept"))?;
         if let Some(first) = vectors.first() {
@@ -651,6 +792,15 @@ impl Embedder for LlmEmbedder {
         &self.name
     }
 
+    fn signature(&self) -> String {
+        let revision = self.built_in.as_ref().map(crate::local::revision).unwrap_or_default();
+        if revision.is_empty() {
+            self.name.clone()
+        } else {
+            format!("{}#{:016x}", self.name, moqui_lib::codec::fnv1a(revision.as_bytes()))
+        }
+    }
+
     fn dimensions(&self) -> usize {
         self.dimensions.load(Ordering::Relaxed)
     }
@@ -658,24 +808,68 @@ impl Embedder for LlmEmbedder {
     /// Held to the rule of the run it is for ([`LlmFacade::resolve`]).
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
-        self.embed_by(target, texts, self.timeout)
+        self.embed_by(target, texts, crate::local::EmbedKind::Document, self.timeout)
     }
 
     fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.registry(&self.facade).resolve(&Self::want(&self.with));
-        self.embed_by(target, texts, self.timeout)
+        self.embed_by(target, texts, crate::local::EmbedKind::Document, self.timeout)
     }
 
     /// Held as [`Self::embed`] is.
     fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
         let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
-        self.embed_by(target, texts, QUICK_TIMEOUT.min(self.timeout))
+        self.embed_by(
+            target,
+            texts,
+            crate::local::EmbedKind::Document,
+            QUICK_TIMEOUT.min(self.timeout),
+        )
     }
 
+    /// As [`Self::embed_quick`], and the built-in engine is told the texts are queries, so a model with a query
+    /// instruction (Qwen3-Embedding) gets it. A model behind an embeddings API gets the texts as they are: its
+    /// instruction is the `query-prefix` of the search conf or of the embedding profile.
+    fn embed_query(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
+        let target = self.llm.resolve(&self.facade, &Self::want(&self.with));
+        self.embed_by(
+            target,
+            texts,
+            crate::local::EmbedKind::Query,
+            QUICK_TIMEOUT.min(self.timeout),
+        )
+    }
+
+    /// Whether the model ran on this machine (the built-in engine) or on an endpoint the conf marks `local` when the
+    /// embedder was made; a call whose endpoint is of the other kind by now is refused.
+    fn is_local(&self) -> bool {
+        self.local
+    }
+
+    /// Nor when the model may have no text any more: the texts wait, and none counts as failed.
     fn retries_each(&self, _error: &Error) -> bool {
-        breaker_open(&self.name).is_none()
+        breaker_open(&self.name).is_none() && (self.local || !moqui_core::user::outside_embedding_refused(&self.facade))
     }
 }
+
+/// What a query is kept under, before its text, when the built-in engine embedded it as a query.
+const QUERY_KEY: &str = "q\u{1}";
+
+/// Whether a call to `target` stays on this machine or the local network: the built-in engine, or an endpoint the
+/// conf marks `local`.
+fn stays_local(target: &Target) -> bool {
+    crate::local::is_local(target) || target.endpoint.local
+}
+
+/// Whether no text may go to `target` to be embedded, whoever asks: it is outside this server, and there is a guarded account
+/// ([`moqui_core::user::outside_embedding_refused`]).
+pub(crate) fn refused_outside(facade: &EntityFacade, target: &Target) -> bool {
+    !stays_local(target) && moqui_core::user::outside_embedding_refused(facade)
+}
+
+/// Why [`refused_outside`] refuses.
+pub(crate) const REFUSED_OUTSIDE: &str =
+    "the embedding call is refused: its model is outside this server, and an account here is kept from such models";
 
 /// The LLM embedder of the `embed` feature, when the `llm-facade` is on and binds `embed` (in the conf or a
 /// `LlmFeatureBinding` row): the semantic branch of the skill retrieval when the search facade has no embedder. One
@@ -688,6 +882,9 @@ pub fn bound_embedder(factory: &ExecutionContextFactory) -> Option<Arc<LlmEmbedd
     let facade = factory.entity()?;
     // for a run that keeps to local models, none when the binding is elsewhere
     let target = llm.resolve_feature(&facade, "embed").ok()?;
+    if refused_outside(&facade, &target) {
+        return None;
+    }
     let slot = factory.extension(|_| BoundEmbedder::default());
     let mut held = lock(&slot.0);
     let name = name_of(&target);

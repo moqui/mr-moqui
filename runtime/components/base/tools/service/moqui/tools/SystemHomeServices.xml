@@ -23,10 +23,12 @@ along with this software (see the LICENSE.md file). If not, see
             the certificates the HTTPS listener serves, a name set up with ACME whose last order failed, swap), the most
             severe first; then the listeners and integrations that failed or were skipped at the start, a
             listener that failed after a change while running (its row's cause is not boot), plain HTTP on at a
-            public address with no proxy believed in front, SSH on where clients reach it with access open (anyone
+            public address with no proxy believed in front, HTTPS or HTTP of a production server on at a public address
+            with the per-client web protection off and nobody's word on it (neither trusted-proxies nor
+            web-protection enabled is set), SSH on where clients reach it with access open (anyone
             reaches its sign-in dialog), and no way in a client can reach left on after a change
             while running (HTTPS and HTTP off or on loopback with no proxy on this machine believed, and SSH off or on
-            loopback; a server that started so is not listed), each linked to Conf › Services and ports (the last two
+            loopback; a server that started so, or one an app hosts in its own window, instance@host-app, is not listed), each linked to Conf › Services and ports (the last two
             from org.moqui.admin.ListenerServices.get#Listeners, whose reachable and plainPublic are the listener
             guards' rules, for a user who may call it, while listeners run in this process), encrypted values still in a format of Moqui Java
             (org.moqui.impl.EntityServices.get#EncryptedFieldStatus, for a holder of ENCRYPTION_REWRAP), usernames held by
@@ -36,7 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             org.moqui.admin.CertificateServices.get#SelfSignedCertificate, for a user who may call it, while listeners
             run in this process; linked to Certificates), a draining instance, saturated workers or database pool, the
             readiness checks that are not ready, system messages in error, open incidents, firing alerts, failing
-            checks and scrape targets, new error groups and agent approvals waiting. The readiness checks are those of
+            checks and scrape targets, new error groups, agent approvals waiting, and, as a suggestion, an edge node to
+            connect (on the desktop app's node, instance@host-app, while it is not paired and has no node role, for a user
+            who may pair it). The readiness checks are those of
             org.moqui.admin.ReadinessServices.get#Readiness, the
             one source Health reads too, asked for the instance's own (a provider whose registration names a scope,
             such as an organization, is left to Health): the framework's own (no outgoing mail server, a paused or unmirrored backup,
@@ -52,19 +56,22 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="items" type="List"><description>The items, resource readings first, then the most severe first</description></parameter>
             <parameter name="checkedDate" type="Timestamp"/>
+            <parameter name="hasExpensive" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
             // A count stops here: the list says "100 or more" past it.
             const LIMIT = 100
             const DAY = 24 * 60 * 60 * 1000
-            const OPEN_INCIDENT = ['Open', 'Mitigating', 'Monitoring', 'Reopened']
+            const OPEN_INCIDENT = ['MicOpen', 'MicMitigating', 'MicMonitoring', 'MicReopened']
             const READINESS = 'org.moqui.admin.ReadinessServices.get#Readiness'
             const LISTENERS = 'org.moqui.admin.ListenerServices.get#Listeners'
             const SELF_SIGNED = 'org.moqui.admin.CertificateServices.get#SelfSignedCertificate'
+            const PAIR_EDGE = 'org.moqui.edge.EdgeServices.pair#EdgeNode'
             const ENCRYPTED_STATUS = 'org.moqui.impl.EntityServices.get#EncryptedFieldStatus'
             const USERNAME_COLLISIONS = 'org.moqui.admin.IdentityServices.find#UsernameCollisions'
             // where a listener is switched and its settings shown
             const SERVICES_PORTS = '/apps/system/Conf/ServicesPorts'
+            const WEB_PROTECTION = '/apps/system/Security/WebProtection'
             const READINESS_SHOWN = 10
             const now = Date.now()
 
@@ -79,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                 return (value >= 10 || unit === 0 ? String(Math.round(value)) : value.toFixed(1)) + ' ' + units[unit]
             }
             const counted = (count) => count >= LIMIT ? say('${count} or more', {count: LIMIT}) : String(count)
+            const conf = (selector) => String(ec.factory.getConfValue(selector) ?? '').trim()
             const mayView = (entityName) => ec.artifactExecution.isPermitted(entityName, 'AT_ENTITY', 'view')
             const mayCall = (serviceName, action) => ec.artifactExecution.isPermitted(serviceName, 'AT_SERVICE', action)
             // counts past entity authorization: each item has checked what the user may read
@@ -213,6 +221,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (http && http.plainPublic === true)
                     item(others, {key: 'publicHttp', severity: 'warning', link: SERVICES_PORTS,
                         text: say('HTTP serves plain HTTP at ${address} with no proxy believed in front: sign-ins and data cross the network unencrypted', {address: http.address})})
+                // a production server the network reaches with no limit on each client, which nobody decided (SEC-WEB-201)
+                const unlimited = rows.find((row) => row.limitsOff === true)
+                if (unlimited)
+                    item(others, {key: 'limitsOff', severity: 'warning', link: WEB_PROTECTION,
+                        text: say('${name} at ${address} limits no client\'s sign-in attempts or requests: name the proxy in front in trusted-proxies, or turn web protection on (web-protection enabled="true")', {name: unlimited.name, address: unlimited.address})})
                 // SSH where clients reach it with access open (the default, plans/archive/Runtime-Config.md §3.9): anyone gets its
                 // sign-in dialog, guessing passwords there as at the web sign-in
                 const ssh = rows.find((row) => row.name === 'SSH')
@@ -220,7 +233,7 @@ along with this software (see the LICENSE.md file). If not, see
                     item(others, {key: 'publicOpenSsh', severity: 'warning', link: SERVICES_PORTS,
                         text: say('SSH at ${address} lets anyone who reaches it to its sign-in dialog (access open): set its access to login or key, or keep it on this machine (127.0.0.1), on Services and ports', {address: ssh.address})})
                 const ways = rows.filter((row) => row.wayIn === true)
-                if (ways.length && !ways.some((row) => row.reachable === true) && ways.some(changedLive))
+                if (!conf('instance@host-app') && ways.length && !ways.some((row) => row.reachable === true) && ways.some(changedLive))
                     item(others, {key: 'noWayIn', severity: 'critical', link: SERVICES_PORTS,
                         text: say('No way in reaches this server over the network: HTTPS and HTTP are off or on this machine only, and so is SSH. The operator socket on the server is the way back (moqui operator listener HTTPS on)')})
             })
@@ -231,13 +244,18 @@ along with this software (see the LICENSE.md file). If not, see
                 if (call(SELF_SIGNED).inUse === true) item(others, {key: 'selfSignedCertificate', severity: 'warning', link: '/apps/system/Certificates',
                     text: say('HTTPS serves the self-signed certificate this server made, which browsers warn of: put a certificate in runtime/cert, or set a name up with ACME')})
             })
-            // encrypted values still in a format of Moqui Java (loaded from a Java database), which have no MAC: the rewrap
-            // moves them to v2 and marks their entities v2 only (plans/archive/Sealed-Secrets.md S1.5); for the one who may run it
+            // values of encrypted fields not in the current format: in one of Moqui Java (loaded from a Java database), which
+            // has no MAC, or plain text (crypt-read-plain is that one's setting; the start's log says which): refused
+            // unless entity-facade@crypt-read-java is on for a migration, whose rewrap moves them to v2 and marks their
+            // entities v2 only (plans/archive/Sealed-Secrets.md S1.5); for the one who may run it
             check('oldFormatFields', () => {
                 if (!ec.user.hasPermission('ENCRYPTION_REWRAP') || !mayCall(ENCRYPTED_STATUS, 'view')) return
                 const left = Number(call(ENCRYPTED_STATUS).oldFormatTotal || 0)
-                if (left > 0) item(others, {key: 'oldFormatFields', severity: 'warning', count: Math.min(left, LIMIT),
-                    text: say('${left} encrypted values are still in a format of Moqui Java, with no integrity check: run org.moqui.impl.EntityServices.rewrap#EncryptedFields', {left})})
+                if (left <= 0) return
+                const read = conf('entity-facade@crypt-read-java') === 'true'
+                item(others, {key: 'oldFormatFields', severity: read ? 'warning' : 'critical', count: Math.min(left, LIMIT),
+                    text: read ? say('${left} values of encrypted fields are still in a format of Moqui Java or in plain text, with no integrity check: run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set entity-facade@crypt-read-java to false', {left})
+                        : say('${left} values of encrypted fields are in a format of Moqui Java or in plain text, which this server does not read: set entity-facade@crypt-read-java (for plain text crypt-read-plain) to true, restart, run org.moqui.impl.EntityServices.rewrap#EncryptedFields, then set it back to false', {left})})
             })
             // accounts whose usernames give one canonical form (data loaded before the form was kept): each signs in by its
             // exact username until all but one are renamed (plans/archive/Sealed-Secrets.md §3.6, S7b); for the one who may see them
@@ -275,10 +293,13 @@ along with this software (see the LICENSE.md file). If not, see
             // are its app's and Health's, not the instance's home's. The worst first, at most READINESS_SHOWN, then
             // how many more there are. A fix place is linked where it is a System screen (template/AdminMount.js); a
             // component's own place is its app's to link.
+            hasExpensive = false
             check('readiness', () => {
                 if (!mayCall(READINESS, 'view')) return
                 const order = {failed: 0, unavailable: 1, warning: 2}
-                const notReady = Array.from(call(READINESS, {instanceOnly: true}).checks || []).filter((row) => row.state !== 'ready')
+                const readiness = call(READINESS, {instanceOnly: true})
+                hasExpensive = !!readiness.hasExpensive
+                const notReady = Array.from(readiness.checks || []).filter((row) => row.state !== 'ready')
                     .map((row, index) => ({row, index}))
                     .sort((left, right) => ((order[left.row.state] ?? 1) - (order[right.row.state] ?? 1)) || (left.index - right.index)).map((entry) => entry.row)
                 if (!notReady.length) return
@@ -351,6 +372,14 @@ along with this software (see the LICENSE.md file). If not, see
                 const waiting = count(ec.entity.find('moqui.agent.AgentApproval').condition('statusId', 'AgaPending'))
                 if (waiting > 0) item(others, {key: 'approvals', severity: 'info', count: waiting, link: '/apps/system/Llm/Approvals', parameters: {statusId: 'AgaPending'},
                     text: waiting === 1 ? say('1 agent approval waiting') : say('${count} agent approvals waiting', {count: counted(waiting)})})
+            })
+
+            // the desktop app's node (instance@host-app), which is seldom reached from outside, with no edge node: what
+            // one gives it, for a user who may pair; a suggestion, so a note after everything else
+            check('edgeNode', () => {
+                if (conf('instance@host-app') !== 'desktop' || conf('edge/node@url') || conf('instance@node-role') || !mayCall(PAIR_EDGE, 'all')) return
+                item(others, {key: 'edgeNode', severity: 'info', link: '/apps/system/EdgeNode/Pair',
+                    text: say('Optional: connect an edge node, a server with a public address, for mail, chat and calls from outside to reach this computer')})
             })
 
             // the resource readings first, then the others; in each the most severe first, in the order checked

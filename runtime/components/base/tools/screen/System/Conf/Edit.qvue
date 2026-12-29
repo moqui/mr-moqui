@@ -114,7 +114,7 @@ module.exports = {
     },
     methods: {
         async request(name, params, post) {
-            const r = await moqui.request(this.screenPath + '/' + name, {method: post ? 'POST' : 'GET', params});
+            const r = await moqui.request(this.screenPath + '/' + name, {method: post ? 'POST' : 'GET', params, reauth: true});
             const out = r.json || {};
             if (out.errors) { const error = new Error(typeof out.errors === 'string' ? out.errors : JSON.stringify(out.errors)); error.out = out; throw error; }
             return out;

@@ -22,7 +22,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 
-use super::{header_map, serve, status_allowed, status_request_allowed, Grace, ListenLimits, TlsConnection, WebApp};
+use super::{header_map, serve, Grace, ListenLimits, TlsConnection, WebApp};
 use crate::guard::Guard;
 use crate::tls;
 
@@ -68,7 +68,7 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\" export-interval=\"10\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\" export-interval=\"10\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -92,6 +92,7 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
                 telemetry: Arc::clone(&telemetry),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -151,6 +152,76 @@ async fn a_screen_request_has_a_root_span_with_identity_and_health_is_independen
     telemetry.shutdown();
 }
 
+/// With `logging@client-address` false the root span of a request has no address of its client, in the attribute or in the
+/// message of a refusal that names it.
+#[cfg(feature = "telemetry")]
+#[tokio::test]
+async fn a_request_root_keeps_no_client_address_where_none_is_kept() {
+    use moqui_core::{
+        entity::document::Document,
+        telemetry::{Exporter, Resource, Telemetry},
+    };
+    use moqui_lib::{error::Error, object::Value};
+    use tower::ServiceExt as _;
+    #[derive(Default)]
+    struct Capture(std::sync::Mutex<Vec<Document>>);
+    impl Exporter for Capture {
+        fn export(&self, index: &str, documents: Vec<Document>) -> Result<usize, Error> {
+            let count = documents.len();
+            if index == "otel_spans" {
+                self.0.lock().unwrap().extend(documents);
+            }
+            Ok(count)
+        }
+    }
+    let span_of = |hide_addresses: fn() -> bool| async move {
+        let exporter = Arc::new(Capture::default());
+        let telemetry = Arc::new(Telemetry::from_conf(
+            "<moqui-conf><telemetry sample-ratio=\"1\" root-sample-ratio=\"1\" export-interval=\"10\"/></moqui-conf>",
+            Resource::default(),
+        ));
+        telemetry.set_exporter(exporter.clone());
+        let refused = || async {
+            let mut identity = super::LoggedIdentity::default();
+            let message = "ada may not sign in from 203.0.113.77";
+            identity
+                .attributes
+                .insert("exception.message".into(), Value::string(message));
+            let mut response = axum::response::Response::new(axum::body::Body::from("no"));
+            response.extensions_mut().insert(identity);
+            response
+        };
+        let state = super::RequestTelemetry {
+            telemetry: Arc::clone(&telemetry),
+            token_routes: Arc::new(Arc::default),
+            all_query_values: Arc::new(|| false),
+            hide_addresses,
+        };
+        let app = Router::new()
+            .route("/screen", get(refused))
+            .layer(axum::middleware::from_fn_with_state(state, super::log_http));
+        let peer: std::net::IpAddr = "203.0.113.77".parse().unwrap();
+        let request = Request::builder()
+            .uri("/screen?from=203.0.113.77")
+            .header("referer", "https://example.com/of/203.0.113.77")
+            .extension(super::ClientAddr(peer))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        app.oneshot(request).await.unwrap();
+        telemetry.flush();
+        let span = exporter.0.lock().unwrap().first().cloned().expect("root span");
+        telemetry.shutdown();
+        span
+    };
+    let kept = span_of(|| false).await;
+    assert_eq!(kept["client.address"].as_str(), Some("203.0.113.77"));
+    let hidden = span_of(|| true).await;
+    assert_eq!(hidden["client.address"].as_str(), Some("hidden"));
+    let text = format!("{hidden:?}");
+    assert!(text.contains("ada may not sign in from hidden"), "{text}");
+    assert!(!text.contains("203.0.113.77"), "{text}");
+}
+
 /// A token route's token is its credential: the request root records `/i/:token/...` for its path, and for a Referer
 /// and a sign-in step's `returnTo` that hold one; a path under no route is kept.
 #[cfg(feature = "telemetry")]
@@ -176,7 +247,7 @@ async fn a_token_routes_token_stays_out_of_the_request_root() {
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -203,6 +274,7 @@ async fn a_token_routes_token_stays_out_of_the_request_root() {
                 token_routes: Arc::new(move || Arc::clone(&redaction)),
                 // every query value kept, so a token in one is seen taken out (the default keeps none of these)
                 all_query_values: Arc::new(|| true),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -317,7 +389,7 @@ async fn request_roots_keep_real_errors_and_name_the_page_without_joining_its_tr
     }
     let exporter = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(exporter.clone());
@@ -342,6 +414,7 @@ async fn request_roots_keep_real_errors_and_name_the_page_without_joining_its_tr
                 telemetry: Arc::clone(&telemetry),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -431,7 +504,7 @@ async fn streamed_request_roots_finish_on_consumption_failure_or_cancellation() 
     }
     let capture = Arc::new(Capture::default());
     let telemetry = Arc::new(Telemetry::from_conf(
-        "<moqui-conf><telemetry sample-ratio=\"0\"/></moqui-conf>",
+        "<moqui-conf><telemetry sample-ratio=\"0\" root-sample-ratio=\"1\" visit-root-sample-ratio=\"1\"/></moqui-conf>",
         Resource::default(),
     ));
     telemetry.set_exporter(capture.clone());
@@ -465,6 +538,7 @@ async fn streamed_request_roots_finish_on_consumption_failure_or_cancellation() 
                 telemetry: telemetry.clone(),
                 token_routes: Arc::new(Arc::default),
                 all_query_values: Arc::new(|| false),
+                hide_addresses: || false,
             },
             super::log_http,
         ));
@@ -805,7 +879,7 @@ fn repeated_headers_join_and_cookies_join_as_pairs() {
     headers.append(axum::http::header::COOKIE, "moqui.session=abc".parse().unwrap());
     headers.append("x-forwarded-for", "10.0.0.1".parse().unwrap());
     headers.append("x-forwarded-for", "10.0.0.2".parse().unwrap());
-    let map = header_map(&headers);
+    let map = header_map(&headers, "");
     assert_eq!(map.get("cookie").map(String::as_str), Some("a=1; moqui.session=abc"));
     assert_eq!(
         map.get("x-forwarded-for").map(String::as_str),
@@ -825,51 +899,6 @@ fn empty_webapp_http_port_is_8080() {
     assert_eq!(effective_http_port("  ").unwrap(), 8080);
     assert_eq!(effective_http_port("9090").unwrap(), 9090);
     assert!(effective_http_port("nope").is_err());
-}
-
-#[test]
-fn status_routes_allow_loopback_only() {
-    use moqui_core::web::RequestVia::{Direct, Edge};
-    assert!(status_allowed("", "127.0.0.1", Direct));
-    assert!(status_allowed("", "::1", Direct));
-    assert!(status_allowed("", "0:0:0:0:0:0:0:1", Direct));
-    // an IPv4 peer seen through a dual-stack socket is its IPv4 address
-    let mapped: std::net::IpAddr = "::ffff:127.0.0.1".parse().unwrap();
-    assert!(status_allowed("", &mapped.to_canonical().to_string(), Direct));
-    assert!(!status_allowed("127.0.0.1", "203.0.113.5", Direct));
-    // all of 127.0.0.0/8 is loopback (a client spec's own address on a test server)
-    assert!(status_allowed("", "127.1.0.7", Direct));
-    assert!(!status_allowed("", "128.0.0.1", Direct));
-    assert!(status_allowed("10.0.0.9, 203.0.113.5", "203.0.113.5", Direct));
-    // the loopback client an edge node names is not this machine (SEC-CLU-01); a listed address still is allowed
-    assert!(!status_allowed("", "127.0.0.1", Edge));
-    assert!(!status_allowed("", "::1", Edge));
-    assert!(status_allowed("203.0.113.5", "203.0.113.5", Edge));
-}
-
-/// A proxy on this machine forwards every client from loopback: the client its header names must be listed in
-/// `status-ips`, a loopback one too (SEC-WEB-11).
-#[test]
-fn status_routes_check_the_client_a_proxy_names() {
-    use moqui_core::web::RequestVia::Direct;
-    let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
-    let local = ip("127.0.0.1");
-    // a probe on this machine, with no proxy in between
-    assert!(status_request_allowed("", local, local, Direct));
-    // the local proxy forwarding a client from the internet, or one that names loopback
-    assert!(!status_request_allowed("", local, ip("198.51.100.7"), Direct));
-    assert!(!status_request_allowed("", local, ip("::1"), Direct));
-    assert!(!status_request_allowed("", local, ip("127.0.0.2"), Direct));
-    // the monitor named in status-ips, through the proxy
-    assert!(status_request_allowed("10.0.0.9", local, ip("10.0.0.9"), Direct));
-    assert!(status_request_allowed("10.0.0.9", local, ip("::ffff:10.0.0.9"), Direct));
-    // a listed proxy forwarding a client that is not listed
-    assert!(!status_request_allowed(
-        "10.0.0.2",
-        ip("10.0.0.2"),
-        ip("198.51.100.7"),
-        Direct
-    ));
 }
 
 #[tokio::test]
@@ -904,6 +933,64 @@ async fn a_websocket_over_extended_connect_is_checked_as_a_get() {
     websocket.extensions_mut().insert(super::ExtendedConnect);
     let taken = super::serve_request(&web, websocket, &peer).await.unwrap();
     assert_eq!(taken.status(), 200);
+}
+
+/// ASVS 3.4.4 and 3.4.6: the security headers go on a refusal before the router and on a route's own answer, once, and
+/// not on what a local node answered down the edge link, whose own headers it has.
+#[tokio::test]
+async fn every_answer_gets_the_security_headers_and_a_nodes_answer_only_its_own() {
+    let guard = crate::guard::tests::guard(
+        r#"<web-protection enabled="true"><requests methods="GET,POST"/></web-protection>"#,
+        "",
+    );
+    let app = Router::new()
+        .route("/route", axum::routing::get(|| async { "ok" }))
+        .route(
+            "/node",
+            axum::routing::get(|| async { (axum::Extension(super::FromNode), "the node's") }),
+        );
+    let web = super::WebApp {
+        security_headers: Some(Arc::new(|https, host, path, response| {
+            let value = format!("{https} {host} {path}");
+            response.headers_mut().append("x-added", value.parse().unwrap());
+        })),
+        ..WebApp::new(app, ListenLimits::defaults(), guard)
+    };
+    let peer = super::Peer {
+        remote: "203.0.113.9:4000".parse().unwrap(),
+        client: "203.0.113.9".parse().unwrap(),
+        secure: true,
+        https: true,
+        exporter: None,
+        via: moqui_core::web::RequestVia::Direct,
+        listener: None,
+    };
+    let answer = |method: &str, path: &str| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("Host", "erp.example.com")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        super::serve_request(&web, request, &peer)
+    };
+    let added = |response: &axum::response::Response| -> Vec<String> {
+        response
+            .headers()
+            .get_all("x-added")
+            .iter()
+            .map(|value| value.to_str().unwrap().to_string())
+            .collect()
+    };
+    let refused = answer("TRACE", "/route").await.unwrap();
+    assert_eq!(refused.status(), 405);
+    assert_eq!(added(&refused), ["true erp.example.com /route"]);
+    let routed = answer("GET", "/route").await.unwrap();
+    assert_eq!(routed.status(), 200);
+    assert_eq!(added(&routed), ["true erp.example.com /route"]);
+    let node = answer("GET", "/node").await.unwrap();
+    assert_eq!(node.status(), 200);
+    assert!(added(&node).is_empty());
 }
 
 /// A server that `moqui test --serve` did not start takes no `X-Moqui-Test-Peer`: the request keeps its own peer and

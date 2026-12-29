@@ -17,6 +17,7 @@
 //! no repository holds it, and the roots the conf and Settings add. A root whose components the site does not own is
 //! upstream: shown, searched and read, written only by the full tier with "Allow editing upstream components" on (D17).
 
+// hemp: dev-aide:outline/DevSettings
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -62,9 +63,14 @@ pub struct Root {
     pub upstream: bool,
     /// Settings or the conf made it read only.
     pub read_only: bool,
-    /// Settings marks it as developed here: what this instance works on (an app or the framework in place), so its
-    /// components are changed in place, as a site component's are, without being the site.
+    /// It is developed here: what this instance works on (an app or the framework in place), so its components are
+    /// changed in place, as a site component's are, without being the site. Every root is, unless Settings says
+    /// otherwise of it or `dev-aide@developed-default` of all of them ([`Settings::developed_default`]).
     pub developed: bool,
+    /// Settings says itself that it is developed here. The extend tier writes in place only in such a root: the
+    /// default is the full tier's ([`Root::for_extend_tier`]).
+    #[serde(skip)]
+    pub developed_set: bool,
     /// The publish branch of Settings (question 15), as a name or pattern.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publish_branch: Option<String>,
@@ -87,6 +93,12 @@ pub struct Root {
     /// A hosted root's repository and branch (4.10): read and committed through the hosting services, not loaded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hosted_branch: Option<crate::hosted::HostedBranch>,
+    /// Whether its AGENTS.md is followed as the repository owner's instructions, as an administrator set it: none is
+    /// [`Root::trusts_instructions`]'s rule. A worktree has its main tree's.
+    pub instructions_trusted: Option<bool>,
+    /// The instance found it itself: a loaded component's repository or directory, not a root added in Settings. A
+    /// worktree has its main tree's.
+    pub discovered: bool,
 }
 
 fn path_string<S: serde::Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
@@ -118,6 +130,25 @@ impl Root {
     #[must_use]
     pub fn is_own_path(&self, relative: &str) -> bool {
         self.developed || self.is_site_path(relative)
+    }
+
+    /// The root as the extend tier has it: one developed here only by the default is upstream to it, so it writes inside
+    /// the site components and extends the rest, as that tier is for.
+    pub(crate) fn for_extend_tier(&mut self) {
+        if self.developed && !self.developed_set {
+            self.developed = false;
+            self.upstream = !self.components.iter().any(|component| component.site);
+        }
+    }
+
+    /// Whether the agents follow its AGENTS.md as the repository owner's instructions: as an administrator set it, else
+    /// when the instance found it itself, as the repository of a loaded component. A root added in Settings, by whatever
+    /// user, is followed only when an administrator says so, whether it is developed here or not. Another's is
+    /// information, which they may read.
+    #[must_use]
+    pub fn trusts_instructions(&self) -> bool {
+        self.instructions_trusted
+            .unwrap_or(self.discovered && self.hosted_branch.is_none())
     }
 
     /// The side of a path relative to this root: `site`, `developed` or `upstream`.
@@ -203,6 +234,8 @@ pub fn roots(
             ),
         }
     }
+    // what the instance found itself, before the conf's and Settings' roots
+    let discovered: Vec<PathBuf> = found.iter().map(|root| root.path.clone()).collect();
     let conf = canonical(&factory.runtime_dir().join("conf"));
     if conf.is_dir() && !found.iter().any(|root| conf.starts_with(&root.path)) {
         add(&mut found, conf, RootKind::Plain, None);
@@ -210,10 +243,11 @@ pub fn roots(
     let mut labels: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut read_only: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let mut developed: BTreeMap<PathBuf, bool> = BTreeMap::new();
+    let mut trusted: BTreeMap<PathBuf, bool> = BTreeMap::new();
     let mut publish: BTreeMap<PathBuf, (Option<String>, bool)> = BTreeMap::new();
     let mut hosted: BTreeMap<PathBuf, serde_json::Value> = BTreeMap::new();
     // a worktree root's main tree and conversation (21.8)
-    let mut worktrees: BTreeMap<PathBuf, (PathBuf, Option<String>, Option<String>)> = BTreeMap::new();
+    let mut worktrees: Worktrees = BTreeMap::new();
     let mut hosted_roots: Vec<Root> = Vec::new();
     for (location, label) in &settings.roots {
         let path = canonical(location);
@@ -256,7 +290,16 @@ pub fn roots(
                 labels.insert(path.clone(), text("label"));
             }
             read_only.insert(path.clone(), text("readOnly") == "Y");
-            developed.insert(path.clone(), text("developed") == "Y");
+            match text("developed").as_str() {
+                "Y" => developed.insert(path.clone(), true),
+                "N" => developed.insert(path.clone(), false),
+                _ => None,
+            };
+            match text("instructionsTrusted").as_str() {
+                "Y" => trusted.insert(path.clone(), true),
+                "N" => trusted.insert(path.clone(), false),
+                _ => None,
+            };
             let branch = Some(text("publishBranch")).filter(|branch| !branch.is_empty());
             if !text("hostedServerId").is_empty() {
                 let repository: serde_json::Value =
@@ -321,7 +364,8 @@ pub fn roots(
                 };
                 hosted
             });
-            let developed = developed.remove(&path).unwrap_or(false);
+            let marked = developed.remove(&path);
+            let developed = marked.unwrap_or(settings.developed_default);
             Root {
                 label: labels.remove(&path).unwrap_or_else(|| base.clone()),
                 id,
@@ -329,6 +373,7 @@ pub fn roots(
                 components,
                 read_only: read_only.remove(&path).unwrap_or(false),
                 developed,
+                developed_set: marked == Some(true),
                 publish_branch,
                 publish_branch_required,
                 hosted,
@@ -336,12 +381,29 @@ pub fn roots(
                 conversation_id: None,
                 worktree_user_id: None,
                 hosted_branch: None,
+                instructions_trusted: trusted.remove(&path),
+                discovered: discovered.contains(&path),
                 kind,
                 path,
             }
         })
         .collect();
-    // a worktree has its main tree's components at the same places, and is upstream as that tree is
+    as_worktrees(&mut all, worktrees);
+    for mut root in hosted_roots {
+        while all.iter().any(|have| have.id == root.id) {
+            root.id.push('_');
+        }
+        all.push(root);
+    }
+    Ok(all)
+}
+
+/// A worktree's main tree, conversation and user, by its location.
+type Worktrees = BTreeMap<PathBuf, (PathBuf, Option<String>, Option<String>)>;
+
+/// The roots of `worktrees` as worktrees of their main trees: each has its main tree's components at the same places, is
+/// upstream and developed as that tree is, and has its instructions followed as that tree's are.
+fn as_worktrees(all: &mut [Root], worktrees: Worktrees) {
     for (path, (main_path, conversation, user)) in worktrees {
         let Some(main) = all.iter().find(|root| root.path == main_path).cloned() else {
             continue;
@@ -353,16 +415,12 @@ pub fn roots(
             root.components = main.components.clone();
             root.upstream = main.upstream;
             root.developed = main.developed;
+            root.developed_set = main.developed_set;
+            root.instructions_trusted = main.instructions_trusted;
+            root.discovered = main.discovered;
             root.read_only = root.read_only || main.read_only;
         }
     }
-    for mut root in hosted_roots {
-        while all.iter().any(|have| have.id == root.id) {
-            root.id.push('_');
-        }
-        all.push(root);
-    }
-    Ok(all)
 }
 
 /// The root of id `id`.
@@ -385,6 +443,28 @@ pub fn locate<'a>(roots: &'a [Root], path: &Path) -> Option<(&'a Root, String)> 
                 .unwrap_or_default();
             (root, relative)
         })
+}
+
+/// Record that the AGENTS.md of the root at `location` is not followed by itself (`instructionsTrusted` N), as for a
+/// repository cloned here, which would else be followed once it loads as a component: its row, made when there is none.
+///
+/// # Errors
+///
+/// When the row cannot be read or written.
+pub fn not_followed(facade: &EntityFacade, location: &Path) -> Result<(), Error> {
+    let location = location.canonicalize().unwrap_or_else(|_| location.to_path_buf());
+    let mut row = match root_row(facade, &location) {
+        Some(row) => row,
+        None => {
+            let mut row = facade.make_value(ROOT_ENTITY)?;
+            row.set_sequenced_id_primary(facade)?;
+            row.set("location", Value::string(location.display().to_string()));
+            row
+        }
+    };
+    row.set("instructionsTrusted", Value::string("N"));
+    row.create_or_update(facade)?;
+    Ok(())
 }
 
 /// The `DevAideRoot` row of a root's location, when Settings has one.

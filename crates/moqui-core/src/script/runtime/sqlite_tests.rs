@@ -131,6 +131,19 @@ fn refuses_writes_and_bad_input() {
     }
     let error = fails(r#"ec.resource.readSqlite(mainBytes, { queries: { q: "SELECT * FROM item" }, maxRows: 0 })"#);
     assert!(error.contains("maxRows"), "{error}");
+    let error = fails(
+        r#"ec.resource.readSqlite(mainBytes, { maxResultBytes: 5000, queries: { q:
+            "SELECT zeroblob(4000) AS part FROM item UNION ALL SELECT zeroblob(4000) FROM item" } })"#,
+    );
+    assert!(error.contains("query q passes maxResultBytes"), "{error}");
+    // the columns of one row count as they come
+    let error = fails(
+        r#"ec.resource.readSqlite(mainBytes, { maxResultBytes: 9000, queries: { q:
+            "SELECT zeroblob(4000) AS a, zeroblob(4000) AS b, zeroblob(4000) AS c, zeroblob(4000) AS d" } })"#,
+    );
+    assert!(error.contains("query q passes maxResultBytes"), "{error}");
+    let error = fails(r#"ec.resource.readSqlite(mainBytes, { maxResultBytes: 10 })"#);
+    assert!(error.contains("list of tables"), "{error}");
     let error = fails(r#"ec.resource.readSqlite(new Uint8Array(8192).fill(65))"#);
     assert!(error.contains("not a SQLite database"), "{error}");
     let error = fails(r#"ec.resource.readSqlite(mainBytes, { maxBytes: 10 })"#);

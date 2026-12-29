@@ -283,6 +283,7 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
                 .map_err(|error| error.instruction)
         },
         max_bytes: context.settings.max_edit_bytes,
+        generated_max_bytes: context.settings.generated_max_bytes,
     };
     let sorted = match run.changes() {
         // what a command that was cut off left half done is not brought back

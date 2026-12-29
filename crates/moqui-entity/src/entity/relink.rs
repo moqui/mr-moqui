@@ -110,7 +110,7 @@ impl EntityFacade {
         let conf = MNode::parse_text("conf", &self.inner.model.conf_text())?;
         let paths = match component_dirs {
             Some(dirs) => {
-                let mut paths = vec![self.inner.framework_dir.join("entity")];
+                let mut paths = super::facade::framework_entity_dirs(&self.inner.framework_dir);
                 paths.extend(self.inner.entity_files.iter().cloned());
                 paths.extend(dirs.iter().cloned());
                 paths

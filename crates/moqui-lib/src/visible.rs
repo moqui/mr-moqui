@@ -20,6 +20,12 @@
 //! looks the same become one: spaces of any kind, tabs, white space at the end of a line, letters composed or not.
 //!
 //! Letters of different scripts that look alike are drawn, and stay.
+//!
+//! [`visible_text`] gives the text so, for one that goes on as it was read. [`mark`] leaves a text as it is and shows what
+//! is hidden in it, for one that is not ours to change: code, a record, a message.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -28,8 +34,123 @@ use unicode_normalization::UnicodeNormalization;
 /// is written another way.
 pub fn visible_text(text: &str) -> (String, usize) {
     let text: Vec<char> = text.nfc().collect();
+    let mut hidden = Vec::new();
+    let out = seen(&text, &mut hidden);
+    (out.into_iter().nfc().collect(), hidden.len())
+}
+
+/// What [`mark`] found in the texts it was given.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hidden {
+    /// How many there are of each, by its name.
+    found: BTreeMap<String, usize>,
+}
+
+impl Hidden {
+    pub fn count(&self) -> usize {
+        self.found.values().sum()
+    }
+
+    /// Each by its name, with how many there are of more than one: `U+202E right-to-left override (2)`.
+    pub fn names(&self) -> String {
+        let names = self.found.iter().map(|(name, count)| match count {
+            1 => name.clone(),
+            count => format!("{name} ({count})"),
+        });
+        names.collect::<Vec<_>>().join(", ")
+    }
+
+    pub fn add(&mut self, other: &Self) {
+        for (name, count) in &other.found {
+            *self.found.entry(name.clone()).or_default() += count;
+        }
+    }
+}
+
+/// `text` with a mark in the place of each character that [`visible_text`] takes out and counts, by its number
+/// (`<U+202E>`), and of tags by what they spell (`<tags: ANA>`), each added to `hidden`. Nothing else is changed.
+pub fn mark<'a>(text: &'a str, hidden: &mut Hidden) -> Cow<'a, str> {
+    if text
+        .bytes()
+        .all(|byte| matches!(byte, b' '..=b'~' | b'\n' | b'\r' | b'\t'))
+    {
+        return Cow::Borrowed(text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut places = Vec::new();
+    seen(&chars, &mut places);
+    if places.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len() + places.len() * 8);
+    let mut places = places.into_iter().peekable();
+    let mut at = 0;
+    while let Some(&ch) = chars.get(at) {
+        if places.next_if_eq(&at).is_none() {
+            out.push(ch);
+            at += 1;
+            continue;
+        }
+        let letter =
+            |ch: char| char::from_u32(u32::from(ch).wrapping_sub(0xe0000)).filter(|ch| matches!(ch, ' '..='~'));
+        let name = match letter(ch) {
+            Some(first) => {
+                let mut spelled = String::from(first);
+                while let Some(next) = chars
+                    .get(at + 1)
+                    .copied()
+                    .and_then(letter)
+                    .filter(|_| places.next_if_eq(&(at + 1)).is_some())
+                {
+                    spelled.push(next);
+                    at += 1;
+                }
+                out.push_str(&format!("<tags: {spelled}>"));
+                *hidden.found.entry("tag characters".to_string()).or_default() += spelled.len();
+                at += 1;
+                continue;
+            }
+            None => format!("U+{:04X}", u32::from(ch)),
+        };
+        out.push_str(&format!("<{name}>"));
+        *hidden.found.entry(format!("{name} {}", named(ch))).or_default() += 1;
+        at += 1;
+    }
+    Cow::Owned(out)
+}
+
+/// What a hidden character is, in words.
+fn named(ch: char) -> &'static str {
+    match ch {
+        '\u{202a}' => "left-to-right embedding",
+        '\u{202b}' => "right-to-left embedding",
+        '\u{202c}' => "end of an embedding or override",
+        '\u{202d}' => "left-to-right override",
+        '\u{202e}' => "right-to-left override",
+        '\u{2066}' => "left-to-right isolate",
+        '\u{2067}' => "right-to-left isolate",
+        '\u{2068}' => "isolate",
+        '\u{2069}' => "end of an isolate",
+        '\u{200e}' => "left-to-right mark",
+        '\u{200f}' | '\u{61c}' => "right-to-left mark",
+        '\u{200b}' => "zero width space",
+        NON_JOINER => "zero width non-joiner",
+        JOINER => "zero width joiner",
+        '\u{2060}' => "word joiner",
+        '\u{feff}' => "byte order mark",
+        '\u{ad}' => "soft hyphen",
+        '\u{180b}'..='\u{180d}' | '\u{180f}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' => {
+            "variation selector"
+        }
+        '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' => "filler",
+        ch if ch.is_control() => "control character",
+        _ => "character that draws nothing",
+    }
+}
+
+/// `text` as a reader sees it, and where in it the hidden characters are that were taken out.
+fn seen(text: &[char], hidden: &mut Vec<usize>) -> Vec<char> {
     let mut out: Vec<char> = Vec::with_capacity(text.len());
-    let mut hidden = 0;
     let mut at = 0;
     while at < text.len() {
         if let Some(flag) = FLAGS.iter().find(|flag| begins(&text[at..], flag)) {
@@ -53,11 +174,12 @@ pub fn visible_text(text: &str) -> (String, usize) {
             '\t' => out.extend([' '; 4]),
             '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{2800}' => out.push(' '),
             _ if !draws_nothing(ch) || needed(&out, ch, next) => out.push(ch),
-            _ => hidden += usize::from(!ordinary(before, ch, next)),
+            _ if ordinary(before, ch, next) => {}
+            _ => hidden.push(at - 1),
         }
     }
     trim_end(&mut out);
-    (out.into_iter().nfc().collect(), hidden)
+    out
 }
 
 fn trim_end(out: &mut Vec<char>) {
@@ -416,6 +538,38 @@ mod tests {
         );
         assert_eq!(out("🏴\u{e0067}\u{e0062}\u{e0041}\u{e007f}"), ("🏴".to_string(), 4));
         assert_eq!(out("⚠\u{fe0f}\u{fe0f}\u{fe01}"), ("⚠\u{fe0f}".to_string(), 2));
+    }
+
+    #[test]
+    fn a_text_that_is_not_ours_to_change_is_shown_with_marks_for_what_is_hidden_in_it() {
+        let marked = |text: &str| {
+            let mut hidden = Hidden::default();
+            let shown = mark(text, &mut hidden).into_owned();
+            assert_eq!(hidden.count(), visible_text(text).1, "{text:?}");
+            (shown, hidden.names())
+        };
+        let tags: String = "ANA 9"
+            .chars()
+            .map(|ch| char::from_u32(0xe0000 + ch as u32).unwrap())
+            .collect();
+        assert_eq!(
+            marked(&format!("pay{tags} \u{202e}001\u{202c}\u{202e}\u{e0101}\u{1b}[2J")),
+            (
+                "pay<tags: ANA 9> <U+202E>001<U+202C><U+202E><U+E0101><U+001B>[2J".to_string(),
+                "U+001B control character, U+202C end of an embedding or override, U+202E right-to-left override (2), U+E0101 \
+                 variation selector, tag characters (5)"
+                    .to_string()
+            )
+        );
+        // white space stays as it is, and so does what writing has
+        for text in [
+            "a\tb \r\nc\u{a0}d  ",
+            "می\u{200c}خواهم کار\u{200c}ها",
+            "👩\u{200d}💻 ⭐\u{fe0f} e\u{301}",
+            "plain <U+202E>",
+        ] {
+            assert_eq!(marked(text), (text.to_string(), String::new()));
+        }
     }
 
     #[test]

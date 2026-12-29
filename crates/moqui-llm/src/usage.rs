@@ -40,6 +40,7 @@ use std::time::Duration;
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::string::token_shaped;
 use moqui_lib::sync::lock;
 use rust_decimal::Decimal;
 
@@ -79,13 +80,17 @@ const SUMMARY_FIELDS: [&str; 9] = [
 pub const NO_USER: &str = "_NA_";
 
 /// The tokens of one provider call, normalized across the protocols: `input` is the whole prompt, of which
-/// `cached_input` was read from the provider's cache and `cache_write` written to it; `reasoning` is the part of
-/// `output` spent reasoning. (Anthropic reports cache reads and writes beside its input tokens; its decoder adds them in.)
+/// `cached_input` was read from the provider's cache and `cache_write` written to it, of which `cache_write_1h` was
+/// written to be kept an hour (Anthropic's 1-hour cache) and `cache_write_12h` twelve hours (OpenAI's); `reasoning` is
+/// the part of `output` spent reasoning.
+/// (Anthropic reports cache reads and writes beside its input tokens; its decoder adds them in.)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Usage {
     pub input: u64,
     pub cached_input: u64,
     pub cache_write: u64,
+    pub cache_write_1h: u64,
+    pub cache_write_12h: u64,
     pub output: u64,
     pub reasoning: u64,
 }
@@ -113,14 +118,17 @@ impl Usage {
         self.input = self.input.saturating_add(other.input);
         self.cached_input = self.cached_input.saturating_add(other.cached_input);
         self.cache_write = self.cache_write.saturating_add(other.cache_write);
+        self.cache_write_1h = self.cache_write_1h.saturating_add(other.cache_write_1h);
+        self.cache_write_12h = self.cache_write_12h.saturating_add(other.cache_write_12h);
         self.output = self.output.saturating_add(other.output);
         self.reasoning = self.reasoning.saturating_add(other.reasoning);
     }
 }
 
 /// The cost of `usage` at `prices` (per million tokens): the input that was neither read from nor written to the cache
-/// at the input price, cache reads and writes at theirs (the input price when they have none), and the output at the
-/// output price. `None` when the model has no prices.
+/// at the input price, cache reads and writes at theirs (the input price when they have none), except that a write kept
+/// an hour costs twice the input price (Anthropic's) and one kept twelve hours 2.5 times (OpenAI's), and the output at
+/// the output price. `None` when the model has no prices.
 pub fn cost(prices: &Prices, usage: &Usage) -> Option<Decimal> {
     if prices.is_unknown() {
         return None;
@@ -133,10 +141,14 @@ pub fn cost(prices: &Prices, usage: &Usage) -> Option<Decimal> {
         .input
         .saturating_sub(usage.cached_input)
         .saturating_sub(usage.cache_write);
+    let write_1h = usage.cache_write_1h.min(usage.cache_write);
+    let write_12h = usage.cache_write_12h.min(usage.cache_write - write_1h);
     let tokens = |count: u64, price: Decimal| Decimal::from(count).checked_mul(price).unwrap_or_default();
     let total = tokens(plain, input)
         + tokens(usage.cached_input, cached)
-        + tokens(usage.cache_write, write)
+        + tokens(usage.cache_write - write_1h - write_12h, write)
+        + tokens(write_1h, input.saturating_mul(Decimal::TWO))
+        + tokens(write_12h, input.saturating_mul(Decimal::new(25, 1)))
         + tokens(usage.output, output);
     Some((total / Decimal::from(1_000_000)).round_dp(8).normalize())
 }
@@ -185,6 +197,8 @@ impl CallSource {
 /// the provider code sets the timing, the status, the finish, the usage and, for the content log, the bodies.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CallRecord {
+    pub helper_id: Option<String>,
+    pub helper_queue: Option<u32>,
     pub run_id: Option<String>,
     pub step_seq: Option<i64>,
     pub user_id: Option<String>,
@@ -216,6 +230,8 @@ pub struct CallRecord {
     pub response_json: Option<String>,
     /// The usage is the gateway's estimate (a stream cut before its usage came), not the provider's count.
     pub usage_estimated: bool,
+    /// The paired node whose item the call was made for (`moqui_core::edge::owner`); none for this server's own.
+    pub paired_node_id: Option<String>,
 }
 
 impl CallRecord {
@@ -225,11 +241,14 @@ impl CallRecord {
             feature: target.feature.clone(),
             model_id: target.model.id.clone(),
             endpoint_id: target.endpoint.id.clone(),
+            helper_id: target.endpoint.helper_id.clone(),
+            helper_queue: target.endpoint.helper_queue,
             provider_model: target.model.name.clone(),
             protocol: target.endpoint.protocol.as_str().to_string(),
             source,
             start_millis: jiff::Timestamp::now().as_millisecond(),
             attempt: 1,
+            paired_node_id: moqui_core::edge::owner::scoped().and_then(|owner| owner.node().map(str::to_string)),
             ..Self::default()
         }
     }
@@ -282,10 +301,18 @@ fn write_call(
     row.set("featureId", text(&call.feature));
     row.set("modelId", Value::string(&call.model_id));
     row.set("llmEndpointId", Value::string(&call.endpoint_id));
+    if call.helper_id.is_some() {
+        row.set("helperId", text(&call.helper_id));
+        row.set(
+            "helperQueue",
+            call.helper_queue.map_or(Value::Null, |n| Value::I64(i64::from(n))),
+        );
+    }
     row.set("providerModel", Value::string(&call.provider_model));
     row.set("protocol", Value::string(&call.protocol));
     row.set("source", Value::string(call.source.as_str()));
     row.set("clientId", text(&call.client_id));
+    row.set("pairedNodeId", text(&call.paired_node_id));
     row.set("startDate", moqui_core::user::stamp_value(call.start_millis));
     row.set("firstTokenMs", call.first_token_ms.map_or(Value::Null, Value::I64));
     row.set("durationMs", Value::I64(call.duration_ms));
@@ -304,11 +331,17 @@ fn write_call(
             .filter(|class| !class.is_empty())
             .map_or(Value::Null, Value::string),
     );
+    // what a provider says of a call may quote it, so the words of a private conversation are in neither
+    let run_id = call.run_id.clone().or_else(crate::run::model::context_run);
+    let private = run_id.is_some_and(|run_id| crate::private::run_is_private(facade, &run_id));
     row.set(
         "errorText",
-        call.error_text.as_ref().map_or(Value::Null, |error| {
-            Value::string(redact(error, &content_log.redact_keys))
-        }),
+        call.error_text
+            .as_ref()
+            .filter(|_| !private)
+            .map_or(Value::Null, |error| {
+                Value::string(redact(error, &content_log.redact_keys))
+            }),
     );
     row.set("attempt", Value::I64(i64::from(call.attempt)));
     row.set("inputTokens", count(call.usage.input));
@@ -323,7 +356,7 @@ fn write_call(
         row.set("cost", Value::Decimal(cost));
         row.set("currencyUomId", Value::string(&prices.currency));
     }
-    if content_log.enabled {
+    if content_log.enabled && !private {
         let keep = |body: &Option<String>| match body {
             None => Value::Null,
             Some(body) if content_log.redact => Value::string(redact(body, &content_log.redact_keys)),
@@ -427,31 +460,7 @@ fn redact_value(value: &mut serde_json::Value, extra: &[String]) -> bool {
     }
 }
 
-fn token_shaped(word: &str, after_bearer: bool) -> bool {
-    let long = |min: usize| word.len() >= min;
-    (after_bearer && long(16))
-        || (word.starts_with("sk-") && long(20))
-        || (word.starts_with("sk_live_") && long(20))
-        || [
-            "ghp_",
-            "gho_",
-            "ghs_",
-            "ghu_",
-            "github_pat_",
-            "xoxb-",
-            "xoxp-",
-            "xoxa-",
-            "glpat-",
-        ]
-        .iter()
-        .any(|prefix| word.starts_with(prefix) && long(prefix.len() + 12))
-        || (word.len() == 20
-            && word.starts_with("AKIA")
-            && word.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()))
-        || (word.starts_with("eyJ") && word.matches('.').count() == 2 && long(30))
-}
-
-/// Replace the token-shaped words of `text`; a word is a run of letters, digits and `-_.`.
+/// Replace the token-shaped words of `text` ([`token_shaped`]); a word is a run of letters, digits and `-_.`.
 fn redact_words(text: &str) -> String {
     let is_word = |ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.');
     let mut out = String::with_capacity(text.len());
@@ -546,6 +555,8 @@ impl Totals {
             input: count("inputTokens"),
             cached_input: count("cachedInputTokens"),
             cache_write: count("cacheWriteTokens"),
+            cache_write_1h: 0,
+            cache_write_12h: 0,
             output: count("outputTokens"),
             reasoning: count("reasoningTokens"),
         });
@@ -708,7 +719,43 @@ pub fn daily_totals_between(
     )
 }
 
-/// Clear the request and response content of the calls that started more than `retention_days` before `now_millis`.
+/// Clear the content of the calls made for a run of `user_id` that went on from `from` to `thru`: its own, and those beside
+/// its steps, which name no run, so any other call of the user's in that time that names none loses its content too.
+///
+/// # Errors
+///
+/// Returns an error when the update fails.
+pub(crate) fn clear_run_content(
+    facade: &EntityFacade,
+    run_id: &str,
+    user_id: &str,
+    from: Option<Value>,
+    thru: Option<Value>,
+) -> Result<(), Error> {
+    let mut beside = vec![
+        Condition::is_null("agentRunId"),
+        Condition::equals("userId", Value::string(user_id)),
+    ];
+    beside.push(from.map_or_else(
+        || Condition::is_null("callId"),
+        |from| Condition::greater_equal("startDate", from),
+    ));
+    if let Some(thru) = thru {
+        beside.push(Condition::less_equal("startDate", thru));
+    }
+    facade
+        .find(LLM_CALL)?
+        .condition(Condition::or(vec![
+            Condition::equals("agentRunId", Value::string(run_id)),
+            Condition::and(beside),
+        ]))
+        .disable_authz()
+        .update_all(["requestJson", "responseJson", "errorText"].map(|field| (field.to_string(), Value::Null)))?;
+    Ok(())
+}
+
+/// Clear the request and response content, and the error text (which may quote them), of the calls that started more than
+/// `retention_days` before `now_millis`. The error's class stays.
 /// Out: the number of calls cleared.
 ///
 /// # Errors
@@ -722,12 +769,10 @@ pub fn clean_call_content(facade: &EntityFacade, retention_days: u32, now_millis
         .condition(Condition::or(vec![
             Condition::is_not_null("requestJson"),
             Condition::is_not_null("responseJson"),
+            Condition::is_not_null("errorText"),
         ]))
         .disable_authz()
-        .update_all([
-            ("requestJson".to_string(), Value::Null),
-            ("responseJson".to_string(), Value::Null),
-        ])
+        .update_all(["requestJson", "responseJson", "errorText"].map(|field| (field.to_string(), Value::Null)))
 }
 
 /// The limit that applies to a user for one scope and period.

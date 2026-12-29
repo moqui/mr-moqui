@@ -71,6 +71,13 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <!-- ann's dictations and text actions: one a minute (the AT_LLM tarpit of assist:*; the second locks the third out) -->
     <moqui.security.ArtifactTarpit artifactTarpitId="AST_ANN_ASSIST" userGroupId="AST_AGENT_USERS" artifactGroupId="AssistModelCalls"
         maxHitsCount="1" maxHitsDuration="60" tarpitDuration="60"/>
+    <!-- an agent of those who hold a permission, which ann does not, and in no list -->
+    <moqui.security.UserPermission userPermissionId="AST_KEEPER" description="Assist test keeper"/>
+    <moqui.security.UserGroupPermission userGroupId="ADMIN" userPermissionId="AST_KEEPER" fromDate="1265184000000"/>
+    <moqui.agent.AgentDefinition agentId="ast-keeper" agentName="Keeper" featureId="assist" surfaces="drawer"
+        usePermissionId="AST_KEEPER" isListed="N"/>
+    <moqui.agent.AgentSuggestedPrompt promptId="AST_P2" agentId="ast-keeper" label="What is kept" promptText="What is kept?"
+        sendMode="prefill" sequenceNum="1"/>
     <moqui.agent.AgentSuggestedPrompt promptId="AST_P1" label="Find users" promptText="Find the user accounts"
         sendMode="send" screenPathPattern="/apps/system.*" sequenceNum="1"/>
 </entity-facade-xml>"#;
@@ -274,6 +281,33 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_eq!(status, 401);
     let (status, refused) = bob.get("bootstrap", "");
     assert_eq!((status, refused["code"].as_str()), (403, Some("refused")), "{refused}");
+
+    // an agent reached by its name only is sent to those it is offered to, marked, and is in no list to pick from; to
+    // another user it is as an agent that does not exist
+    let keeper = |boot: &Json| {
+        let agents = boot["agents"].as_array().unwrap();
+        agents.iter().find(|agent| agent["agentId"] == "ast-keeper").cloned()
+    };
+    assert_eq!(assist["listed"], true, "{boot}");
+    assert_eq!(keeper(&boot).expect("offered to john")["listed"], false, "{boot}");
+    assert_eq!(keeper(&ann.get("bootstrap", "").1), None);
+    let (_, mentions) = john.get("mentions", "kind=agents&q=keeper");
+    assert_eq!(mentions["items"], json!([]), "{mentions}");
+    let labels = |client: &Client| client.get("prompts", "path=/qapps&agentId=ast-keeper").1["prompts"].to_string();
+    assert!(labels(&john).contains("What is kept") && !labels(&ann).contains("What is kept"));
+    let to = |agent: &str| json!({"text": "What is kept?", "clientMessageId": format!("to-{agent}"), "clientId": "tab-k", "agentId": agent});
+    let (status, refused) = ann.post("turn", &to("ast-keeper"));
+    let (unknown_status, unknown) = ann.post("turn", &to("ast-nobody"));
+    assert_eq!((status, unknown_status), (404, 404), "{refused} {unknown}");
+    assert_eq!(
+        refused.to_string(),
+        unknown.to_string().replace("ast-nobody", "ast-keeper"),
+        "one not offered answers as one that is not there"
+    );
+    fake::script(ENDPOINT, vec![fake::Reply::text("Nothing yet.")]);
+    let (status, started) = john.post("turn", &to("ast-keeper"));
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(wait(&factory, &str_of(&started["runId"])), RunState::Completed);
 
     // a turn starts a run in a new conversation, at the tier asked for, from the page the user is on
     fake::script(ENDPOINT, vec![fake::Reply::text("Hello from Assist.")]);
@@ -756,7 +790,9 @@ fn the_drawer_calls_over_http_on_postgres() {
     assert_ne!(field(after, "contextVersion"), "40");
 
     // a run that asks for approval: it streams to the pause, the decision is refused for a header login and for
-    // another user, taken from the owner's browser session, and the run resumes and writes
+    // another user, taken from the owner's browser session, and the run resumes and writes. On a busy machine ann's queued
+    // message is answered with the one before it, which leaves a reply of hers
+    fake::clear(ENDPOINT);
     fake::script(
         ENDPOINT,
         vec![
@@ -1246,6 +1282,55 @@ fn the_drawer_calls_over_http_on_postgres() {
         )
         .len(),
         0
+    );
+
+    // hers made private: AgentAudit opens it only for a reason, which the log keeps and she is told
+    let (status, private) = ann.post("private", &json!({"conversationId": ann_conversation, "private": true}));
+    assert_eq!((status, &private["private"]["on"]), (200, &json!(true)), "{private}");
+    let page = screen(&format!(
+        "/System/Llm/Conversations/ConversationDetail?conversationId={ann_conversation}"
+    ));
+    assert!(
+        !page.contains("Two more") && page.contains("This conversation is private"),
+        "{page}"
+    );
+    assert_eq!(audit_rows(), 2, "nothing was read");
+    // the page's form keeps the reason in the session for one view
+    let opened = |method: &str, path: &str, body: &str| {
+        let headers = [
+            ("Cookie", john.cookie.as_str()),
+            ("Accept", "text/html"),
+            ("Content-Type", "application/x-www-form-urlencoded"),
+            ("X-CSRF-Token", john.token.as_str()),
+        ];
+        let base = "/System/Llm/Conversations/ConversationDetail";
+        exchange(address, &http_request(method, &format!("{base}{path}"), &headers, body))
+    };
+    let form = format!("conversationId={ann_conversation}&reason=Ticket+4711");
+    let (status, headers, _) = opened("POST", "/openPrivate", &form);
+    let to = crate::common::header(&headers, "Location").unwrap_or_default();
+    assert!(status == 302 || status == 303, "{status}");
+    assert!(!to.contains("4711"), "not in an address: {to}");
+    let view = format!(".html?conversationId={ann_conversation}");
+    assert!(opened("GET", &view, "").2.contains("Two more"));
+    assert!(!opened("GET", &view, "").2.contains("Two more"), "asked again");
+    let logged = rows(
+        &factory,
+        "moqui.agent.AgentAuditLog",
+        "conversationId",
+        &ann_conversation,
+    );
+    assert!(logged.iter().any(|row| field(row, "reason") == "Ticket 4711"));
+    let told = rows(
+        &factory,
+        "moqui.security.user.NotificationMessage",
+        "topic",
+        "AgentInbox",
+    );
+    assert!(
+        told.iter().any(|row| field(row, "messageJson").contains("Ticket 4711")
+            && field(row, "messageJson").contains("privateRead")),
+        "she is told who read it and why"
     );
 
     // a turn in an archived conversation brings it back first
@@ -1742,6 +1827,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         "{boot}"
     );
     assert_eq!(boot["limits"]["maxAttachments"], 5, "{boot}");
+    assert_eq!(features["documents"], true, "{boot}");
     assert_eq!(boot["memory"]["preference"], true, "{boot}");
     let (_, ann_boot) = ann.get("bootstrap", "");
     assert_eq!(ann_boot["features"]["saveSkill"], false, "ann has no AgentSkillAuthor");
@@ -1757,11 +1843,25 @@ fn the_drawer_extras_over_http_on_postgres() {
         &[],
     );
     assert_eq!(status, 415, "{refused}");
-    let (status, refused) = john.post_file("attachments", "file", "a.zip", "application/zip", "PK..", &[]);
+    let (status, refused) = john.post_file(
+        "attachments",
+        "file",
+        "a.7z",
+        "application/x-7z-compressed",
+        "7z..",
+        &[],
+    );
     assert!(
         status == 400 && str_of(&refused["errors"]).contains("cannot be attached"),
         "{refused}"
     );
+    // ZIP is a document container. Uploading one never presents the raw bytes as plain text.
+    let mut empty_zip = [0_u8; 22];
+    empty_zip[..4].copy_from_slice(b"PK\x05\x06");
+    let (status, archive) = john.post_file("attachments", "file", "a.zip", "application/zip", empty_zip, &[]);
+    assert_eq!(status, 200, "{archive}");
+    assert_eq!(archive["readable"], false, "{archive}");
+    assert_eq!(archive["mediaType"], "application/zip", "{archive}");
     let (status, file) = john.post_file(
         "attachments",
         "file",
@@ -1802,7 +1902,7 @@ fn the_drawer_extras_over_http_on_postgres() {
         .unwrap();
     assert!(
         str_of(&first_user["text"]).contains(&format!(
-            "[attached {reference}: stock.csv (text/csv, 28 bytes); read it with data artifact={reference}]"
+            "[attached {reference}: <untrusted from=\"attachment\">stock.csv (text/csv, 28 bytes)</untrusted>; read it with data artifact={reference}]"
         )),
         "{first_user}"
     );
@@ -2297,6 +2397,73 @@ fn the_drawer_extras_over_http_on_postgres() {
     let (status, prompts) = john.get("prompts", "path=/qapps/system/Security");
     assert_eq!(status, 200, "{prompts}");
     assert_eq!(prompts["responseActions"][0]["key"], "download", "{prompts}");
+    linked_document(&factory, &john, &ann);
+}
+
+/// A linked file is sent only to the current model. Persist the citation and reopen the source
+/// under the viewer's rights, including when the conversation is reloaded after a replacement.
+fn linked_document(factory: &Arc<ExecutionContextFactory>, owner: &Client, other: &Client) {
+    const PATH: &str = "prices.txt";
+    const PRICE: &str = "Price from Files 721.39";
+    let drive = crate::mcp::drive_file(factory, "john.doe", PATH, PRICE);
+    let source = json!({"kind":"drive", "driveId":drive, "path":PATH});
+    fake::clear(ENDPOINT);
+    fake::script(ENDPOINT, vec![fake::Reply::text("Which line?")]);
+    let (status, selected) = owner.post_form(
+        "turn",
+        &[
+            ("text", "Read this document"),
+            ("clientId", "tab-doc"),
+            ("clientMessageId", "doc-select"),
+            ("documents", &json!([source]).to_string()),
+        ],
+    );
+    assert_eq!(status, 200, "{selected}");
+    assert_eq!(wait(factory, &str_of(&selected["runId"])), RunState::Completed);
+    let id = str_of(&selected["conversationId"]);
+    let conversation = format!("conversationId={id}");
+    let (_, history) = owner.get("conversation", &conversation);
+    let file = find(&history["items"][0]["parts"], "kind", "document");
+    let reference = str_of(&file["ref"]);
+    assert!(reference.starts_with('D'), "{file}");
+    assert!(!history.to_string().contains(PRICE));
+    let query = format!("{conversation}&ref={reference}&preview=true");
+    assert_ne!(other.get("document", &query).0, 200);
+    let (_, preview) = owner.get("document", &query);
+    assert_eq!(preview["preview"], PRICE, "{preview}");
+    fake::script(
+        ENDPOINT,
+        vec![
+            tool_reply(
+                "doc-read",
+                "run_tool",
+                &json!({"name":"document_read","parameters":{"ref":reference}}),
+            ),
+            fake::Reply::text("Read the first line."),
+        ],
+    );
+    let (status, started) = owner.post(
+        "turn",
+        &json!({"conversationId":id,"text":"Line one","clientMessageId":"doc-read","clientId":"tab-doc"}),
+    );
+    assert_eq!(status, 200, "{started}");
+    assert_eq!(wait(factory, &str_of(&started["runId"])), RunState::Completed);
+    let stored = tool_results(factory, &id);
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let receipt = parse(&stored[0]);
+    assert_eq!(receipt["documentRef"], reference, "{receipt}");
+    assert_eq!(receipt["citations"][0]["at"]["lines"], json!([1, 1]), "{receipt}");
+    let sent = fake::requests(ENDPOINT);
+    assert!(
+        sent.last().unwrap()["messages"].to_string().contains(PRICE),
+        "{receipt}"
+    );
+    let (_, history) = owner.get("conversation", &conversation);
+    assert!(!history.to_string().contains(PRICE));
+    crate::mcp::drive_file(factory, "john.doe", PATH, "Revised price");
+    let (status, stale) = owner.get("document", &query);
+    assert_eq!(status, 409, "{stale}");
+    assert!(stale.get("preview").is_none());
 }
 
 /// A loopback transcription endpoint: each request is kept, each answered `{"text": "Hello from the audio"}`.
@@ -2380,6 +2547,8 @@ const AST_APP: &str = r#"<screen require-authentication="true" default-menu-titl
     <shell-providers>
         <assist-prompt label="Assist test prompt" text="Do the assist test thing."/>
     </shell-providers>
+    <agent-tool name="ast_note" title="Read the note" authz-action="view"><description>The note of the app.</description>
+        <actions><script>return 'A note'</script></actions></agent-tool>
     <widgets><label text="the test app"/></widgets>
 </screen>"#;
 
@@ -2507,6 +2676,31 @@ fn the_drawer_settings_over_http_on_postgres() {
         let (status, hers) = ann.get("prompts", "path=/qapps/astapp");
         assert_eq!(status, 200, "{hers}");
         assert!(!hers.to_string().contains("Assist test prompt"), "{hers}");
+    }
+
+    // so are the tools of the screens: one of an app she may not open is none of hers, and his is turned off as any other
+    let (_, hers) = ann.get("settings", "");
+    assert!(!hers["tools"].to_string().contains("ast_note"), "{hers}");
+    let (_, his) = john.get("settings", "");
+    let note = find(&his["tools"], "name", "ast_note");
+    assert_eq!(
+        (
+            &note["kind"],
+            &note["classification"],
+            &note["description"],
+            &note["on"]
+        ),
+        (
+            &json!("screen"),
+            &json!("read"),
+            &json!("Assist Test App: Read the note. The note of the app."),
+            &json!(true)
+        )
+    );
+    for on in [false, true] {
+        let (status, changed) = john.post("settings", &json!({"kind": "tool", "id": "ast_note", "on": on}));
+        assert_eq!(status, 200, "{changed}");
+        assert_eq!(find(&changed["tools"], "name", "ast_note")["on"], on, "{changed}");
     }
 
     // a drawer read is narrowed now: the authorization ann turned off no longer reads
@@ -2709,6 +2903,41 @@ fn the_drawer_settings_over_http_on_postgres() {
         assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
     }
     assert_eq!(mode_of(&ann), "plan");
+
+    // private (docs/ai/Assist.md "Private conversations"): hers alone to choose, said in the conversation and the history
+    let private_of = |client: &Client| {
+        client.get("conversation", "conversationId=AST_SET_CONV").1["conversation"]["private"].clone()
+    };
+    assert_eq!(private_of(&ann)["on"], false);
+    assert_eq!(
+        find(&boot["agents"], "agentId", "assist")["private"]["days"],
+        7,
+        "{boot}"
+    );
+    let ask = |on: bool| json!({"conversationId": "AST_SET_CONV", "private": on});
+    assert_eq!(john.post("private", &ask(true)).0, 404, "another user's");
+    let (status, refused) = ann.post("private", &json!({"conversationId": "AST_SET_CONV"}));
+    assert_eq!((status, refused["code"].as_str()), (400, Some("invalid")), "{refused}");
+    let (status, on) = ann.post("private", &ask(true));
+    assert_eq!((status, &on["private"]["on"]), (200, &json!(true)), "{on}");
+    assert_eq!(private_of(&ann), on["private"]);
+    assert!(
+        on["private"]["deleteAfter"].as_i64() > on["private"]["since"].as_i64(),
+        "{on}"
+    );
+    let (_, list) = ann.get("conversations", "");
+    assert_eq!(
+        find(&list["conversations"], "conversationId", "AST_SET_CONV")["private"],
+        true,
+        "{list}"
+    );
+    let (status, off) = ann.post("private", &ask(false));
+    assert_eq!(
+        (status, &off["private"]["on"], &off["private"]["deleteAfter"]),
+        (200, &json!(false), &Json::Null),
+        "{off}"
+    );
+
     // a page that shows another mode sends nothing, and nobody allows a call that was not denied
     let stale = json!({"conversationId": "AST_SET_CONV", "text": "Go on", "clientMessageId": "stale-1", "clientId": "t",
         "shownMode": "manual"});

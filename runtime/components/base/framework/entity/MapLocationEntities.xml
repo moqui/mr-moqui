@@ -33,6 +33,7 @@ along with this software (see the LICENSE.md file). If not, see
         location@allow-ongoing is true) keeps a real thruDate too, never more than location@max-share-hours ahead: the
         server moves it forward on a report and in the hourly clean, until its owner stops it or the setting is turned
         off. -->
+    <!-- hemp: framework:data-statement/Map#dgjg9 -->
     <entity entity-name="LocationShare" package="moqui.maps" use="transactional" cache="never">
         <field name="locationShareId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id" not-null="true"/>
@@ -101,6 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
         Maps/SharedLocation.xml at most location@link-max-views-per-minute a minute. Every read rechecks the audience: a row
         revoked, or a group the viewer has
         left, reads nothing. The audience added and revoked is in the entity audit log. -->
+    <!-- hemp: framework:data-statement/Map#dgjg9 -->
     <entity entity-name="LocationShareAudience" package="moqui.maps" use="transactional" cache="never">
         <field name="locationShareId" type="id" is-pk="true"/>
         <field name="audienceSeqId" type="id" is-pk="true"/>
@@ -173,6 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- A share's latest position, one row a share, replaced by each report and deleted when the share ends. accuracy
         is in metres as the device gives it (at least 1000 for an approximate share), heading in degrees from north,
         speed in metres a second; an approximate share has neither. Never cached, never audited, never in a log. -->
+    <!-- hemp: framework:data-statement/Map#dgjg9 -->
     <entity entity-name="LocationLatest" package="moqui.maps" runtime="true" use="transactional" cache="never">
         <field name="locationShareId" type="id" is-pk="true"/>
         <field name="latitude" type="number-float" ai-opt-out="true"/>
@@ -184,6 +187,8 @@ along with this software (see the LICENSE.md file). If not, see
             minute for an approximate share)</description></field>
         <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When this server took it, for
             location@min-interval-seconds</description></field>
+        <field name="batteryLevel" type="number-integer"><description>The battery of the device that sent it, 0 to 100
+            percent, when the device gave one</description></field>
         <field name="positionSource" type="text-short"><description>mesh: from its owner's mesh radio's advert
             (report#MeshPosition), observedDate the advert's time; empty: from the device or page that sends the
             share</description></field>
@@ -217,8 +222,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="accuracy" type="number-float" ai-opt-out="true"/>
         <field name="heading" type="number-float" ai-opt-out="true"/>
         <field name="speed" type="number-float" ai-opt-out="true"/>
-        <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When the server received it: a viewer reads the trail
-            from when the audience first reached them on, by this time, never the device's (plans/archive/Location-Sharing.md
+        <field name="batteryLevel" type="number-integer"><description>The battery of the device that sent it, 0 to 100
+            percent, when the device gave one</description></field>
+        <field name="receivedDate" type="date-time" ai-opt-out="true"><description>When the server received it: a viewer reads the points
+            both taken and received from when the audience first reached them on (plans/archive/Location-Sharing.md
             §3.4)</description></field>
         <relationship type="one" related="moqui.maps.LocationShare"/>
         <index name="LOC_TRAIL_RECEIVED"><index-field name="locationShareId"/><index-field name="receivedDate"/></index>

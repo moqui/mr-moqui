@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use moqui_devkit::typegen::TypeFiles;
 use moqui_lib::error::Error;
 
-use crate::qvt_report::{component_roots, model_only_factory, screen_files};
+use crate::qvt_report::{component_roots, screen_files};
 
 /// Generate the declarations for the framework, its components, and their screens.
 ///
@@ -29,7 +29,11 @@ use crate::qvt_report::{component_roots, model_only_factory, screen_files};
 ///
 /// Returns an error when the factory, the entity model, or the service files do not load.
 pub fn generate_types(runtime: &Path, framework: &Path) -> Result<TypeFiles, Error> {
-    let factory = model_only_factory(runtime, framework)?;
+    let factory = crate::devtools_cmd::model_only_in(&moqui_devkit::project::ModelDirs {
+        runtime: runtime.to_path_buf(),
+        framework: framework.to_path_buf(),
+        framework_component: None,
+    })?;
     // `screen_files` takes the files below a directory named `screen`. `component_roots` includes the framework
     // directory only when it is not already inside the runtime component directories.
     let roots = component_roots(runtime, framework);

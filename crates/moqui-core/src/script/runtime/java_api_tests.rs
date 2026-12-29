@@ -204,6 +204,40 @@ fn logger_levels_and_user_and_l10n_forms() {
     clear_context_stack();
 }
 
+/// A try in the sim has the server's caches as they are, and its changes of them to itself.
+#[test]
+fn a_cache_in_a_sim_is_the_servers_with_the_sims_own_changes() {
+    use crate::entity::cache::{enter_sim, exit_sim};
+    clear_context_stack();
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let facade = crate::testing::open();
+    facade.set_sim_transactions(Some(crate::testing::open().default_transactions().unwrap()));
+    holds(
+        r#"(ec.cache.getCache("sim.test").putAll({a: 1, b: 2}), ec.cache.getCache("sim.test.two").put("k", 1), true)"#,
+    );
+    enter_sim(&facade).unwrap();
+    holds(
+        r#"(function () {
+            const cache = ec.cache.getCache("sim.test");
+            const read = cache.get("a") === 1 && cache.size() === 2;
+            cache.put("a", 3);
+            cache.put("c", 4);
+            const own = cache.get("a") === 3 && cache.remove("b") === true && cache.get("b") === null
+                && cache.keySet().join() === "a,c" && cache.putIfAbsent("b", 5) === true && cache.size() === 3;
+            ec.cache.clearCachesByPrefix("sim.test");
+            return read && own && cache.size() === 0 && cache.get("a") === null
+                && ec.cache.getCache("sim.test.two").containsKey("k") === false && cache.putIfAbsent("a", 6) === true;
+        })()"#,
+    );
+    exit_sim(&facade).unwrap();
+    holds(
+        r#"ec.cache.getCache("sim.test").get("a") === 1 && ec.cache.getCache("sim.test").keySet().sort().join() === "a,b"
+            && ec.cache.getCache("sim.test.two").get("k") === 1"#,
+    );
+    clear_context_stack();
+}
+
 #[test]
 fn cache_artifact_stack_factory_and_resource_forms() {
     clear_context_stack();
@@ -578,6 +612,9 @@ fn utility_classes_have_javas_statics() {
             && StringUtilities.findFirstNumber("order 123 of 9") === "123" && StringUtilities.getRandomString(12).length === 12
             && StringUtilities.pathStringToList("/a/b/c", 1).join() === "b,c"
             && StringUtilities.decodeFromXml("a &lt;b&gt; &amp; c") === "a <b> & c"
+            && StringUtilities.stripTags("<p>Hi <b>you</b></p>") === "Hi you"
+            && StringUtilities.stripTags("<p>a</p><p>$1 > 2</p>", " ") === " a  $1 > 2 " && StringUtilities.stripTags(null) === ""
+            && StringUtilities.stripStyleScript("a<STYLE type=x>p {}</style>b<script>c > d</script>é<p>", " ") === "a b é<p>"
             && StringUtilities.escapeElasticQueryString("a:b") === "a\\:b""#,
     );
     holds(

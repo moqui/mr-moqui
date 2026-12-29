@@ -95,24 +95,26 @@ spec({
                 make("moqui.security.UserGroup", {userGroupId: GROUP, description: "A mounted report author (ReportMounts spec)"})
                 make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate: from})
                 // the mount's root, as an app's root grant (no DASHBOARDS_APP, no REPORT_DATASETS_ADMIN), and one dataset's own artifact
-                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "ReportMounts spec"})
-                make("moqui.security.ArtifactGroupMember", {
-                    artifactGroupId: GROUP,
-                    artifactName: mount,
-                    artifactTypeEnumId: "AT_XML_SCREEN",
-                    inheritAuthz: "Y"
-                })
-                make("moqui.security.ArtifactGroupMember", {
-                    artifactGroupId: GROUP,
-                    artifactName: "org.moqui.report.dataset.otel_metrics",
-                    artifactTypeEnumId: "AT_SERVICE"
-                })
-                make("moqui.security.ArtifactAuthz", {
-                    artifactAuthzId: GROUP,
-                    artifactGroupId: GROUP,
-                    userGroupId: GROUP,
-                    authzTypeEnumId: "AUTHZT_ALLOW",
-                    authzActionEnumId: "AUTHZA_ALL"
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "ReportMounts spec"})
+                    make("moqui.security.ArtifactGroupMember", {
+                        artifactGroupId: GROUP,
+                        artifactName: mount,
+                        artifactTypeEnumId: "AT_XML_SCREEN",
+                        inheritAuthz: "Y"
+                    })
+                    make("moqui.security.ArtifactGroupMember", {
+                        artifactGroupId: GROUP,
+                        artifactName: "org.moqui.report.dataset.otel_metrics",
+                        artifactTypeEnumId: "AT_SERVICE"
+                    })
+                    make("moqui.security.ArtifactAuthz", {
+                        artifactAuthzId: GROUP,
+                        artifactGroupId: GROUP,
+                        userGroupId: GROUP,
+                        authzTypeEnumId: "AUTHZT_ALLOW",
+                        authzActionEnumId: "AUTHZA_ALL"
+                    })
                 })
             }
         })
@@ -340,7 +342,7 @@ feature("with no mount the links and the policy are Tools' own; Tools' roots nul
                 '"datasetScopeLabel":"Scope field",' +
                 '"datasetScopeHelp":"The field that carries each row\'s scope; the policy\'s own when left empty",' +
                 '"recipientPermissionId":null,"reportEmailTemplateId":null,"alertAudience":null,' +
-                '"shareGroups":[],"recipientCap":null,"calendar":null,"calcProfile":null}'
+                '"shareGroups":[],"recipientCap":null,"calendar":null,"calcProfile":null,"calcDocuments":true}'
         empty.mounted == true
         Object.values(empty.links).every(link => link == null)
         JSON.stringify(empty.policy.features) == '{"alert":false,"share":false}'

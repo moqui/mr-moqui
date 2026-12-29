@@ -336,11 +336,23 @@ impl Access {
         match self {
             Access::Permitted => (Status::Ready, String::new()),
             Access::Off(what) => (Status::Off, format!("{what} turned off in Assist settings")),
-            Access::Denied(why) => (Status::Needs, why.clone()),
-            Access::Needs(grants) if grants.is_empty() => (Status::Needs, "the user lacks access".to_string()),
-            Access::Needs(grants) => (Status::Needs, format!("needs {grants}")),
+            Access::Denied(why) => (Status::Needs, format!("{why}{}", key_note())),
+            Access::Needs(grants) if grants.is_empty() => {
+                (Status::Needs, format!("the user lacks access{}", key_note()))
+            }
+            Access::Needs(grants) => (Status::Needs, format!("needs {grants}{}", key_note())),
         }
     }
+}
+
+/// What a refusal says besides, where the run took input under a key made for one service: it holds no more than that key
+/// does, whatever the user's groups grant. Empty for any other run.
+pub(crate) fn key_note() -> &'static str {
+    if withhold::floor_scope().is_none() {
+        return "";
+    }
+    "; this run keeps to what a key made for one service may do, which may be why: a new message from a full sign-in, \
+     as in the browser, has the user's own rights"
 }
 
 /// An artifact a refusal may be granted through: its type and name. The refusing frame comes first, then the ones above
@@ -882,11 +894,12 @@ impl DevTools {
             .filter(|spec| spec.needs.iter().any(|need| need == caps::DEV))
             .map(|spec| (spec.name.clone(), spec.description.clone()))
             .collect();
-        let agents = crate::assist::surface_agents(facade, ctx.surface)
+        let agents = crate::assist::surface_agents(facade, ctx.surface, &ctx.user.user_id)
             .ok()?
             .into_iter()
             .map(|(agent, _)| agent)
-            .filter(|agent| agent.agent_id != ctx.agent.agent_id)
+            // one the picker does not show is no agent to switch to
+            .filter(|agent| !agent.unlisted && agent.agent_id != ctx.agent.agent_id)
             .filter(|agent| {
                 crate::run::quietly(|| ToolPolicy::load(facade, &agent.agent_id))
                     .is_ok_and(|policy| tools.iter().any(|(name, _)| policy.pins(name)))
@@ -1320,6 +1333,34 @@ impl Reach {
                 .as_ref()
                 .is_some_and(|mine| groups.iter().all(|group| mine.contains(group)))
     }
+}
+
+/// The tools of the screens the current user may open, each with the title of its screen, the first of a name.
+pub(crate) fn screen_tools(
+    factory: &std::sync::Arc<ExecutionContextFactory>,
+) -> Vec<(moqui_core::screen::index::IndexedTool, String)> {
+    let root = crate::screen::root_screen(factory);
+    let index = match moqui_core::screen::index::screen_index(factory, &root, APPS) {
+        Ok(index) => index,
+        Err(error) => {
+            tracing::error!("the tools of the screens could not be read: {error}");
+            return Vec::new();
+        }
+    };
+    let reach = Reach::now();
+    let mut out: Vec<(moqui_core::screen::index::IndexedTool, String)> = Vec::new();
+    for screen in index.screens.iter().filter(|screen| !screen.tools.is_empty()) {
+        let opens = || matches!(path_access(factory, &root, &screen.path), Ok(Access::Permitted));
+        if !reach.to(&screen.user_groups) || !opens() {
+            continue;
+        }
+        for tool in &screen.tools {
+            if !out.iter().any(|(known, _)| known.name == tool.name) {
+                out.push((tool.clone(), screen.title.clone()));
+            }
+        }
+    }
+    out
 }
 
 /// `discover what=screens|actions`: the screens (or the transitions that run something) of the index under the top,

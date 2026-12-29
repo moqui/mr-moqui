@@ -21,9 +21,10 @@
 //! part of one, and a crash before the rename leaves the old file in use.
 //!
 //! Every field outside the wrapped values is plain text, so the file carries a MAC under a key from the root key
-//! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and keyring
-//! generations are not changed by a writer of the file who has not the root key. Each write the keeper makes sets it
-//! ([`stage`]); each unseal checks it (`super::check_root`).
+//! ([`SealFile::mac_for`]): its method and the method's settings, its generation, zone, `v2_only` list and the
+//! generations of the keyring and the stored secrets are not changed by a writer of the file who has not the root key.
+//! Each write the keeper makes sets it ([`stage`]); each unseal checks it (`super::check_root`), and so does each read
+//! before a write while the server is unsealed (`Keeper::refresh`).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -65,10 +66,18 @@ pub struct SealFile {
     /// The data key of `SecretValue` rows, wrapped by the root key (S4 uses it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_value_key: Option<SealedValue>,
+    /// The newest generation of each `SecretValue` row, by the secret's name (`super::secrets`), so a row put back to an
+    /// earlier one is seen, and one made again after its row went counts on from it.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub secret_generations: BTreeMap<String, u64>,
     /// The keyring's part of the seal (S1, `super::keyring`): its id, the key its rows are wrapped under, and the
     /// newest generation of each purpose's data key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keyring: Option<KeyringSeal>,
+    /// The keys the database's rows were kept under before each new root key, newest first, while rows may still be
+    /// under them (`super::settle`); empty once all are moved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub previous: Vec<PreviousKeys>,
     /// The entities marked "v2 only" (S1.5, `super::v2_only`): each holds no value of an encrypted field in a format
     /// of Moqui Java, so one read there now is refused. Kept here, where a writer of the database cannot clear it.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
@@ -81,6 +90,23 @@ pub struct SealFile {
     /// written before it, which its first unseal gives one (the dev seal, or one opened by its recovery shares).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mac: Option<String>,
+}
+
+/// The keys a new root key replaced ([`SealFile::previous`]), each wrapped by the root key now.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PreviousKeys {
+    /// Names the root key they were made under, as [`SealFile::root_id`].
+    pub root_id: String,
+    /// The keyring key before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyring: Option<SealedValue>,
+    /// The data key of `SecretValue` rows before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_value_key: Option<SealedValue>,
+    /// Since when the rows are written under the keys that replaced these (epoch milliseconds). None while a live
+    /// member of the cluster may not hold those: the rows are written under these until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switched: Option<i64>,
 }
 
 /// The keyring's part of the seal (plans/archive/Sealed-Secrets.md §3.1): the data keys themselves are
@@ -143,6 +169,16 @@ pub struct SealedValue {
 }
 
 impl SealFile {
+    /// The root key whose keys the rows are written under: its own, or, while a live member may not hold those, the one
+    /// before ([`PreviousKeys::switched`]).
+    pub(super) fn written_root(&self) -> &str {
+        self.previous
+            .iter()
+            .take_while(|before| before.switched.is_none())
+            .last()
+            .map_or(&self.root_id, |before| &before.root_id)
+    }
+
     /// The MAC of this file as `root` writes it: HMAC-SHA256, under HKDF(root, "file-mac/1"), of the file's text with no
     /// MAC.
     ///
@@ -281,7 +317,7 @@ pub fn stage(target: &Path, file: &mut SealFile, root: &super::RootKey) -> Resul
 pub fn stage_as_is(target: &Path, file: &SealFile) -> Result<Staged, Error> {
     let text = file.to_text()?;
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)
+        moqui_lib::private_fs::create_dir_all(dir)
             .map_err(|err| Error::new(format!("could not make {}", dir.display())).with_source(err))?;
     }
     let temp = temp_path(target);
@@ -385,7 +421,7 @@ pub struct FileLock {
 /// The lock file cannot be made or locked.
 pub fn lock(target: &Path) -> Result<FileLock, Error> {
     if let Some(dir) = target.parent() {
-        std::fs::create_dir_all(dir)
+        moqui_lib::private_fs::create_dir_all(dir)
             .map_err(|err| Error::new(format!("could not make {}", dir.display())).with_source(err))?;
     }
     let path = target.with_file_name(format!("{FILE_NAME}.lock"));

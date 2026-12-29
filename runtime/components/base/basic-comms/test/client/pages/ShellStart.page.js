@@ -19,7 +19,8 @@ const timeline = { eventList: [{ eventSeq: 1, type: "message", senderUserId: "bo
     body: "<p>hello</p>", bodyText: "hello", reactions: [], attachments: [] }], hasMoreBefore: false, hasMoreAfter: false };
 const answers = {
     "/qapps/clientConfig": () => ({ userId: "ann", username: "ann", userFullName: "Ann", locale: "en", server: { name: "Test Server", clientApi: 4 },
-        calls: { appRoot: "/qapps/BasicComms" }, notificationEndpoint: "/notws" }),
+        // a person who may open a second Comms app
+        calls: { appRoot: "/qapps/BasicComms", appRoots: [{ path: "/qapps/BasicComms", suite: "" }, { path: "/qapps/HomeComms", suite: "home" }] }, notificationEndpoint: "/notws", darkMode: false }),
     "/shellData": () => ({ apps: [{ name: "Other", path: "/apps/other", label: "Other app" }], counts: {} }),
     "/apps/l10nCatalog": () => ({}),
     "/apps/BasicComms/Chat/chatData": () => ({ me: { userId: "ann" }, prefs: {}, roomList: [room] }),
@@ -82,6 +83,22 @@ test("a link at a cold start has the start screen under it: Back goes to the sta
     assert.deepEqual(host.remotes, [], "no server page opened");
 });
 
+test("a link under another Comms app the person may open shows here, under the shell's own; one to an app that is none does not", async () => {
+    await mount();
+    const target = root.route("/qapps/HomeComms/Chat?chatRoomId=R1");
+    assert.equal(target.view, "chat");
+    assert.equal(target.pathList[0], "BasicComms");
+    assert.equal(target.parameters.chatRoomId, "R1");
+    assert.equal(root.route("/qapps/OtherComms/Chat?chatRoomId=R1"), null);
+    assert.equal(moqui.call ? moqui.call.appRoot() : "/qapps/BasicComms", "/qapps/BasicComms");
+});
+
+test("the shell is light or dark as the user chose, whatever the system says", async () => {
+    await mount();
+    assert.equal(window.Quasar.Dark.mode, false, "the user's choice");
+    assert.ok(document.body.classList.contains("body--light"));
+});
+
 test("the start screen is the home: no list of apps and no chat panel; Back from a place it opened goes back to it", async () => {
     await mount();
     root.goHome();
@@ -104,6 +121,22 @@ test("the start screen is the home: no list of apps and no chat panel; Back from
     await until(() => root.view === "chat" && root.atStart, "back at the start screen");
     assert.equal(moqui.back.pop(), false);
     assert.equal(moqui.back.pop(), false, "Back again does not loop");
+});
+
+test("the Mesh radio dialog says when a message was left out, and what to do about it", async () => {
+    await mount();
+    const said = (name) => document.querySelector(".m-shell-mesh-" + name);
+    root.meshBox.open = true;
+    root.meshStatus = { available: true, configured: true, connected: true, linked: true };
+    await until(() => document.querySelector(".m-shell-mesh-status"), "the radio's status");
+    assert.ok(!said("contacts") && !said("shared"), "nothing to say");
+    root.meshStatus = Object.assign({}, root.meshStatus, { contactsError: "no answer in time", sharedPrefixMs: 1700000000000 });
+    await until(() => said("contacts") && said("shared"), "both");
+    assert.ok(/no answer in time.*connect it again/.test(said("contacts").textContent), said("contacts").textContent);
+    assert.ok(said("shared").textContent.includes(root.when(1700000000000)) && /remove the one/.test(said("shared").textContent), said("shared").textContent);
+    root.meshBox.open = false;
+    root.meshStatus = null;
+    await Vue.nextTick();
 });
 
 test("a link the host opens while the shell shows the start screen goes on its history", async () => {
@@ -134,6 +167,13 @@ test("a start screen the shell does not bundle opens as the server's page, as /q
         // the shell itself showing (offline, the server down, before the page loads): Back leaves the app, and opens nothing
         assert.equal(moqui.back.pop(), false, "Back with the shell showing and no view leaves the app");
         assert.deepEqual(host.remotes, ["/qapps/feed"], "no server page opened again");
+        // the inbox opened for a count beside a web tab, then the whole window again: the shell as it was, the page not opened again
+        const beside = (column) => root.onBrowse({ detail: column ? { column, tab: "mail" } : { column } });
+        beside(true);
+        assert.equal(root.view, "mail");
+        beside(false);
+        assert.equal(root.view, null);
+        assert.deepEqual(host.remotes, ["/qapps/feed"]);
         // offline: the server's start page waits on the shell, which says so, and opens once the server answers
         host.remotes.length = 0;
         moqui.connection.offline = true;
@@ -145,6 +185,17 @@ test("a start screen the shell does not bundle opens as the server's page, as /q
         moqui.connection.offline = false;
         await until(() => host.remotes.length, "the start page once the server answers");
         assert.deepEqual(host.remotes, ["/qapps/feed"]);
+        // the server answers while the inbox shows beside a web tab: the page that waited opens as the shell comes back
+        host.remotes.length = 0;
+        moqui.connection.offline = true;
+        await Vue.nextTick();
+        root.goHome();
+        beside(true);
+        moqui.connection.offline = false;
+        await Vue.nextTick();
+        assert.deepEqual(host.remotes, []);
+        beside(false);
+        assert.deepEqual([host.remotes, root.view], [["/qapps/feed"], null]);
         // an offline start (the shell's start answered from the store) with no socket yet: the shell's own request
         // answered by the server opens it, and the socket opening after that opens nothing more (and reloads nothing)
         host.remotes.length = 0;
@@ -272,5 +323,42 @@ test("a start screen of Chat's single-room mode: the room alone, as a phone's me
     // the mode off: the chrome is back
     await until(() => !document.body.classList.contains("m-chat-single"), "the chrome back");
     assert.notEqual(getComputedStyle(document.querySelector(".q-header")).display, "none");
+});
+
+test("desktop layouts reuse the home Chat panel while Inbox takes the page and never load server UI into home", async () => {
+    await mount();
+    shellState.startPath = "";
+    root.goHome();
+    await until(() => document.querySelector(".m-shell-chat"), "home Chat");
+    const panel = document.querySelector(".m-shell-chat");
+    assert.ok(root.layoutEnabled);
+    assert.ok(root.floatHomeChat());
+    await until(() => panel.closest("[data-float-kind=homeChat]"), "Chat in its own window");
+    const windowBar = panel.closest("[data-float-kind=homeChat]").querySelector("[data-float-bar]");
+    assert.ok(windowBar.querySelector("button[aria-label='Open in Comms']"), "Chat actions share the floating title bar");
+    assert.ok(!panel.querySelector("button[aria-label='Open in Comms']"), "no second toolbar");
+    const before = host.remotes.length;
+    await root.layoutScreen("/apps/BasicComms/Inbox/Mail", false);
+    await until(() => root.view === "mail", "the bundled Inbox");
+    assert.equal(root.homePanel.url("markAllRead"), "/apps/BasicComms/Chat/markAllRead", "the floating panel still uses Chat transitions");
+    const setup = await until(() => document.querySelector(".m-inbox-setup"), "setup card for an empty account");
+    setup.style.width = "284px";
+    const copy = setup.querySelector(".col").getBoundingClientRect();
+    assert.ok(copy.width > 180 && setup.querySelector("button").getBoundingClientRect().top >= copy.bottom,
+        "a narrow mail list wraps the action below the explanatory text");
+    assert.equal(document.querySelector(".m-shell-chat"), panel);
+    moqui.connection.offline = true;
+    assert.equal(await root.layoutScreen("/apps/other", true), false);
+    assert.equal(host.remotes.length, before);
+    moqui.connection.offline = false;
+    moqui.floats.dock(moqui.floats.find("homeChat", "").id);
+    await until(() => panel.closest(".m-shell-home"), "same panel docked again");
+    assert.ok(panel.querySelector("button[aria-label='Open in Comms']"), "docking brings back the panel toolbar");
+    assert.equal(root.view, null);
+    assert.equal(document.querySelectorAll(".m-shell-chat").length, 1);
+    assert.ok(root.floatHomeChat());
+    shellState.startPath = "/qapps/BasicComms/Chat";
+    await Vue.nextTick();
+    assert.equal(moqui.floats.find("homeChat", ""), null);
 });
 })();

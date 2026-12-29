@@ -110,6 +110,14 @@ impl Credentials {
         }
     }
 
+    /// Leaves MD5 out of the algorithms these credentials may answer: SHA-256 alone when nothing else is left.
+    pub fn refuse_md5(&mut self) {
+        self.algorithms.retain(|algorithm| *algorithm != Algorithm::Md5);
+        if self.algorithms.is_empty() {
+            self.algorithms.push(Algorithm::Sha256);
+        }
+    }
+
     fn allows(&self, algorithm: Algorithm) -> bool {
         if self.algorithms.is_empty() {
             matches!(algorithm, Algorithm::Md5 | Algorithm::Sha256)
@@ -172,7 +180,7 @@ impl std::fmt::Display for Refusal {
             Refusal::WrongRealm(realm) => write!(f, "the challenge is for realm {realm}, not the trunk's"),
             Refusal::Algorithm(name) => write!(
                 f,
-                "the challenge asks for {name}, which the trunk's profile does not allow"
+                "the challenge asks for {name}, which the trunk's profile (or, for MD5, sip-server@md5-digest) does not allow"
             ),
             Refusal::NoChallenge => write!(f, "no digest challenge"),
         }
@@ -250,7 +258,7 @@ pub fn answer(
 /// A fresh random client nonce.
 pub fn cnonce() -> String {
     let mut bytes = [0u8; 12];
-    let _ = getrandom::fill(&mut bytes);
+    getrandom::fill(&mut bytes).expect("the system random source works");
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
@@ -325,7 +333,7 @@ const NONCE_SALT: usize = 8;
 impl NonceBook {
     pub fn new(realm: &str, lifetime_secs: u64) -> Self {
         let mut key = [0u8; 32];
-        let _ = getrandom::fill(&mut key);
+        getrandom::fill(&mut key).expect("the system random source works");
         NonceBook {
             key,
             realm: realm.to_string(),
@@ -360,7 +368,7 @@ impl NonceBook {
     /// the same second are not taken for a replay) and their MAC with the source.
     pub fn nonce(&self, now_secs: u64, source: Option<IpAddr>) -> String {
         let mut salt = [0u8; NONCE_SALT];
-        let _ = getrandom::fill(&mut salt);
+        getrandom::fill(&mut salt).expect("the system random source works");
         let mut bytes = Vec::with_capacity(8 + NONCE_SALT + 16);
         bytes.extend_from_slice(&now_secs.to_be_bytes());
         bytes.extend_from_slice(&salt);

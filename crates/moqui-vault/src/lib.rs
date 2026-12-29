@@ -16,8 +16,9 @@
 //! from this crate alone. Randomness comes in through [`rng::Rng`], never from a global source, so the wasm build
 //! takes it from the page and the known-answer vectors from a fixed generator.
 //!
-//! - [`rng`], [`keys`], [`aead`], [`kdf`] and [`shamir`] are the primitives the sealed start of
-//!   plans/archive/Sealed-Secrets.md §3.3 shares with the vaults.
+//! - [`rng`], [`keys`], [`aead`], [`stream`], [`kdf`] and [`shamir`] are the primitives the sealed start of
+//!   plans/archive/Sealed-Secrets.md §3.3 shares with the vaults; [`stream`] adds chunked streaming AEAD with
+//!   random-access range decryption for large binary objects.
 //! - [`names`] is what every associated data and HPKE `info` names; [`hpke`] the public-key wraps; [`sign`] the
 //!   Ed25519 statements.
 //! - [`personal`] (§3.5), [`vault`] (§3.2, §3.9), [`keyversion`] (§3.9), [`lease`] (§3.7), [`machine`] (§3.8),
@@ -26,6 +27,7 @@
 //!   the server's sign-in factor and the module's `item_otp` share it.
 //! - [`managed`] (§4.4, §4.5) is a managed instance's sealed start: transit by its manager, its unsealed proof, and
 //!   its recovery shares to holders (feature `json`).
+//! - [`listed`] reads a vault's items as the server lists them, whose bodies may take several answers (the native clients').
 //! - [`fill`] is the rules of which items may be filled where (plans/archive/Autofill-Tools.md §3.4), with the Public Suffix
 //!   List (feature `fill`, the apps').
 //! - [`vectors`] writes the known-answer vectors of `testdata/vectors.json`, natively and in the wasm module.
@@ -47,6 +49,8 @@ pub mod kdf;
 pub mod keys;
 pub mod keyversion;
 pub mod lease;
+#[cfg(any(test, all(feature = "json", feature = "std")))]
+pub mod listed;
 pub mod machine;
 #[cfg(any(test, feature = "json"))]
 pub mod managed;
@@ -61,6 +65,7 @@ pub mod recovery;
 pub mod rng;
 pub mod shamir;
 pub mod sign;
+pub mod stream;
 pub mod text;
 pub mod vault;
 #[cfg(any(test, feature = "test-vectors"))]

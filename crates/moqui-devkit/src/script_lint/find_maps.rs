@@ -17,6 +17,10 @@
 //! (docs/dev/JS-Core-API.md, EntityFind). Both are silent, so a literal map is checked against the entity definitions:
 //!
 //! - `find-map-unknown-field`: a key of a literal map that is not a field of the entity.
+//! - `bulk-map-unknown-field`: the same in a find that ends in `deleteAll()`, `updateAll()` or `purge()`, which refuses
+//!   such a name when it runs. Read here too: a map a constant of the file holds (`condition(key)`), and one given to a
+//!   function of the file that deletes or updates by it (`const clear = (entity, map) => ec.entity.find(entity)
+//!   .condition(map).deleteAll()`).
 //! - `find-map-pk-drops`: a literal map, in a find ending `one()`, with fields beside a whole primary key: those
 //!   fields are not conditions (use `.condition(field, value)` for each, or Mantle's `lib.oneWith`).
 //!
@@ -30,6 +34,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use moqui_db::json_field::JsonKey;
+
 use super::lex;
 
 /// What the rules read of an entity: its full name, fields (aliases of a view) and primary key.
@@ -37,7 +43,18 @@ use super::lex;
 pub struct EntityShape {
     pub full_name: String,
     pub fields: BTreeSet<String>,
+    /// The json ones: no condition compares one, so a map that has one is refused; it takes their keys
+    /// (`customFields.severity`).
+    pub json: BTreeSet<String>,
     pub pk: Vec<String>,
+}
+
+impl EntityShape {
+    fn has(&self, name: &str) -> bool {
+        (self.fields.contains(name) && !self.json.contains(name))
+            || JsonKey::split(name)
+                .is_some_and(|(field, rest)| self.json.contains(field) && JsonKey::of(field, rest).is_ok())
+    }
 }
 
 /// The entity definitions the rules check a map against, by any name a find takes (full, short or short alias).
@@ -48,9 +65,15 @@ pub trait Entities {
 impl Entities for moqui_db::model::EntityModel {
     fn shape(&self, name: &str) -> Option<EntityShape> {
         let entity = self.entity(name).ok()?;
+        let fields: BTreeSet<String> = entity.field_names().into_iter().map(str::to_string).collect();
         Some(EntityShape {
             full_name: entity.full_name.clone(),
-            fields: entity.field_names().into_iter().map(str::to_string).collect(),
+            json: fields
+                .iter()
+                .filter(|name| entity.is_json_field(name))
+                .cloned()
+                .collect(),
+            fields,
             pk: entity.pk_field_names().into_iter().map(str::to_string).collect(),
         })
     }
@@ -66,6 +89,7 @@ pub(super) struct MapFinding {
 }
 
 pub(super) const UNKNOWN_FIELD: &str = "find-map-unknown-field";
+pub(super) const BULK_UNKNOWN_FIELD: &str = "bulk-map-unknown-field";
 pub(super) const PK_DROPS: &str = "find-map-pk-drops";
 
 /// The names a helper of the components goes by, and whether one not defined in the file ends in `one()`.
@@ -80,11 +104,22 @@ const HELPERS: &[(&str, bool)] = &[
     ("first", false),
 ];
 
+/// What a find ends in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ends {
+    One,
+    /// A `deleteAll()`, `updateAll()` or `purge()`.
+    Bulk,
+    Other,
+}
+
+const BULK_METHODS: &[&str] = &["deleteAll", "updateAll", "purge"];
+
 /// What a helper defined in the file does with its map.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Helper {
-    /// It passes the map to `condition`, and ends in `one()` or not.
-    Map { one: bool },
+    /// It passes the map to `condition`, and ends so.
+    Map(Ends),
     /// It is not a find with a map: it applies the entries one by one, or is not about entities.
     Other,
 }
@@ -113,9 +148,7 @@ pub(super) fn sites<'e>(
         };
         let start = at;
         at = after;
-        let Some(default_one) = HELPERS.iter().find(|(helper, _)| *helper == name).map(|(_, one)| *one) else {
-            continue;
-        };
+        let named = HELPERS.iter().find(|(helper, _)| *helper == name).map(|(_, one)| *one);
         let open = lex::skip_trivia(masked, after);
         if masked.get(open) != Some(&b'(') {
             continue;
@@ -124,29 +157,29 @@ pub(super) fn sites<'e>(
         if preceded_by(masked, start, b"function") {
             continue;
         }
-        let default = Helper::Map { one: default_one };
+        let default = named.map(|one| Helper::Map(if one { Ends::One } else { Ends::Other }));
         let kind = if start > 0 && masked[start - 1] == b'.' {
             if preceded_by(masked, start - 1, b"ec.entity") {
-                Helper::Map { one: false }
+                default.and(Some(Helper::Map(Ends::Other)))
             } else {
                 // another file's helper: `lib.one` of a file it names, else (`policy().find`) by its name
                 object_before(masked, start - 1)
                     .and_then(|object| facts.imports.objects.get(object))
                     .and_then(|location| imported(location))
                     .and_then(|exports| exports.helpers.get(name).copied())
-                    .unwrap_or(default)
+                    .or(default)
             }
         } else if let Some(local) = facts.helpers.lookup(name, start) {
-            *local
+            Some(*local)
         } else {
             facts
                 .imports
                 .names
                 .get(name)
                 .and_then(|(location, exported)| imported(location).and_then(|e| e.helpers.get(exported).copied()))
-                .unwrap_or(default)
+                .or(default)
         };
-        let Helper::Map { one } = kind else {
+        let Some(Helper::Map(helper_ends)) = kind else {
             continue;
         };
         let (arguments, call_end) = lex::arguments(text, open);
@@ -166,15 +199,17 @@ pub(super) fn sites<'e>(
             unresolved += 1;
             continue;
         };
-        let mut maps = Vec::new();
+        let map_named = |at: usize| facts.map(text, at, start);
+        let mut given = Given::default();
         if let Some(&(map_start, _)) = arguments.get(1) {
-            if let Some(map) = lex::object_at(text, map_start) {
-                maps.push((map_start, map));
-            }
+            given.map(text, map_start, &map_named);
         }
-        let mut single = BTreeSet::new();
-        let ends_one = one || chain(text, masked, call_end, &mut maps, &mut single);
-        check(&entity, &maps, &single, ends_one, &mut found);
+        let ends = if helper_ends == Ends::Other {
+            chain(text, masked, call_end, &mut given, &map_named)
+        } else {
+            helper_ends
+        };
+        check(&entity, &given, ends, &mut found);
     }
     (found, unresolved)
 }
@@ -207,73 +242,96 @@ fn preceded_by(masked: &[u8], at: usize, word: &[u8]) -> bool {
         && (end == word.len() || !lex::is_ident_byte(masked[end - word.len() - 1]))
 }
 
-/// The methods called on what a call returns, from `at` (after its `)`): the maps given to `condition`, the fields
-/// named alone (`condition("field", value)`), and whether it ends in `one()`.
+/// What a find is given: literal maps by where each starts, those a constant of the file holds, and the fields named
+/// alone (`condition("field", value)`).
+#[derive(Default)]
+struct Given {
+    maps: Vec<(usize, lex::ObjectLiteral)>,
+    named: Vec<(usize, lex::ObjectLiteral)>,
+    single: BTreeSet<String>,
+}
+
+impl Given {
+    /// The map given at `at`: a literal, or a constant's name.
+    fn map(&mut self, text: &[u8], at: usize, map_named: &dyn Fn(usize) -> Option<lex::ObjectLiteral>) {
+        if let Some(map) = lex::object_at(text, at) {
+            self.maps.push((at, map));
+        } else if let Some(map) = map_named(at) {
+            self.named.push((at, map));
+        }
+    }
+}
+
+/// The methods called on what a call returns, from `at` (after its `)`): what they give the find, and what it ends in.
 fn chain(
     text: &[u8],
     masked: &[u8],
     mut at: usize,
-    maps: &mut Vec<(usize, lex::ObjectLiteral)>,
-    single: &mut BTreeSet<String>,
-) -> bool {
+    given: &mut Given,
+    map_named: &dyn Fn(usize) -> Option<lex::ObjectLiteral>,
+) -> Ends {
     loop {
         let dot = lex::skip_trivia(masked, at);
         let next = match (masked.get(dot), masked.get(dot + 1)) {
             (Some(b'?'), Some(b'.')) => dot + 2,
             (Some(b'.'), Some(byte)) if *byte != b'.' => dot + 1,
-            _ => return false,
+            _ => return Ends::Other,
         };
         let Some((method, after)) = lex::ident_at(masked, lex::skip_trivia(masked, next)) else {
-            return false;
+            return Ends::Other;
         };
         let open = lex::skip_trivia(masked, after);
         if masked.get(open) != Some(&b'(') {
-            return false;
+            return Ends::Other;
         }
         let (arguments, end) = lex::arguments(text, open);
         match method {
-            "one" => return true,
+            "one" => return Ends::One,
             "condition" => match arguments.as_slice() {
-                [(start, _)] => {
-                    if let Some(map) = lex::object_at(text, *start) {
-                        maps.push((*start, map));
-                    }
-                }
+                [(start, _)] => given.map(text, *start, map_named),
                 [(start, _), _] => {
                     if let Some((field, _)) = lex::string_at(text, *start) {
-                        single.insert(field);
+                        given.single.insert(field);
                     }
                 }
                 _ => {}
             },
-            "list" | "count" | "iterator" | "deleteAll" | "updateAll" | "listCount" => return false,
+            "list" | "count" | "iterator" | "listCount" => return Ends::Other,
+            bulk if BULK_METHODS.contains(&bulk) => return Ends::Bulk,
             _ => {}
         }
         at = end;
     }
 }
 
-/// The findings of a find over `entity` with literal `maps`, fields named alone `single`, ending in `one()` or not.
-fn check(
-    entity: &EntityShape,
-    maps: &[(usize, lex::ObjectLiteral)],
-    single: &BTreeSet<String>,
-    ends_one: bool,
-    found: &mut Vec<MapFinding>,
-) {
+/// The findings of a find over `entity` with what it is `given`.
+fn check(entity: &EntityShape, given: &Given, ends: Ends, found: &mut Vec<MapFinding>) {
+    let Given { maps, named, single } = given;
+    let unknown = |map: &lex::ObjectLiteral| -> Vec<(usize, String)> {
+        map.keys
+            .iter()
+            .filter(|key| !entity.has(&key.name))
+            .map(|key| (key.at, key.name.clone()))
+            .collect()
+    };
+    let bulk = ends == Ends::Bulk;
+    let mut add = |at: usize, name: String| {
+        found.push(MapFinding {
+            at,
+            rule: if bulk { BULK_UNKNOWN_FIELD } else { UNKNOWN_FIELD },
+            entity: entity.full_name.clone(),
+            keys: vec![name],
+        });
+    };
     for (_, map) in maps {
-        for key in &map.keys {
-            if !entity.fields.contains(&key.name) {
-                found.push(MapFinding {
-                    at: key.at,
-                    rule: UNKNOWN_FIELD,
-                    entity: entity.full_name.clone(),
-                    keys: vec![key.name.clone()],
-                });
-            }
+        unknown(map).into_iter().for_each(|(at, name)| add(at, name));
+    }
+    if bulk {
+        for (used_at, map) in named {
+            unknown(map).into_iter().for_each(|(_, name)| add(*used_at, name));
         }
     }
-    if !ends_one || entity.pk.is_empty() {
+    if ends != Ends::One || entity.pk.is_empty() {
         return;
     }
     let named: BTreeSet<&str> = maps
@@ -289,7 +347,7 @@ fn check(
             .keys
             .iter()
             .map(|key| &key.name)
-            .filter(|key| entity.fields.contains(*key) && !entity.pk.contains(key))
+            .filter(|key| entity.has(key) && !entity.pk.contains(key))
             .cloned()
             .collect();
         if !dropped.is_empty() {
@@ -377,6 +435,8 @@ struct Imports {
 struct Facts {
     constants: Scoped<String>,
     helpers: Scoped<Helper>,
+    /// Where the literal map of a constant starts.
+    maps: Scoped<usize>,
     imports: Imports,
 }
 
@@ -390,6 +450,7 @@ impl Facts {
         let end_of = |at: usize| ends.get(&at).copied().unwrap_or(masked.len());
         let mut constants = Scoped { entries: Vec::new() };
         let mut helpers = Scoped { entries: Vec::new() };
+        let mut maps = Scoped { entries: Vec::new() };
         let mut imports = Imports::default();
         for declaration in &declared {
             let end = end_of(declaration.at);
@@ -432,7 +493,15 @@ impl Facts {
                     .push((name.clone(), declaration.at, end, classify(&body)));
                 continue;
             }
+            let body = definition_body(text, masked, value_start);
+            if is_bulk_helper(body) {
+                helpers
+                    .entries
+                    .push((name.clone(), declaration.at, end, Helper::Map(Ends::Bulk)));
+                continue;
+            }
             if text.get(value_start) == Some(&b'{') {
+                maps.entries.push((name.clone(), declaration.at, end, value_start));
                 // an object of names: `E.CONTROL`, for a name in capitals only (a row's `row.entityName` is no constant)
                 if !name
                     .bytes()
@@ -467,14 +536,31 @@ impl Facts {
             }
         }
         for (name, at, body_at) in functions {
-            let body = String::from_utf8_lossy(definition_body(text, masked, body_at));
-            helpers.entries.push((name, at, end_of(at), classify(&body)));
+            let body = definition_body(text, masked, body_at);
+            let helper = if HELPERS.iter().any(|(helper, _)| *helper == name) {
+                classify(&String::from_utf8_lossy(body))
+            } else if is_bulk_helper(body) {
+                Helper::Map(Ends::Bulk)
+            } else {
+                Helper::Other
+            };
+            helpers.entries.push((name, at, end_of(at), helper));
         }
         Facts {
             constants,
             helpers,
+            maps,
             imports,
         }
+    }
+
+    /// The literal map of the constant named at `at`, alone, as it is used in the find at `find`.
+    fn map(&self, text: &[u8], at: usize, find: usize) -> Option<lex::ObjectLiteral> {
+        let (name, after) = lex::ident_at(text, at)?;
+        if !matches!(text.get(lex::skip_trivia(text, after)), Some(b')' | b',')) {
+            return None;
+        }
+        lex::object_at(text, *self.maps.lookup(name, find)?)
     }
 
     /// The value of constant `name` where it is used at `at`: the file's own, else one taken from another file.
@@ -633,7 +719,7 @@ fn declarations(masked: &[u8]) -> Vec<Declaration> {
     found
 }
 
-/// Each `function NAME(` of a helper's name: the name, the index of `function`, and of what follows the name.
+/// Each `function NAME(`: the name, the index of `function`, and of what follows the name.
 fn function_names(masked: &[u8]) -> Vec<(String, usize, usize)> {
     let mut found = Vec::new();
     for (keyword, at) in lex::identifiers(masked) {
@@ -641,9 +727,7 @@ fn function_names(masked: &[u8]) -> Vec<(String, usize, usize)> {
             continue;
         }
         if let Some((name, after)) = lex::ident_at(masked, lex::skip_trivia(masked, at + keyword.len())) {
-            if HELPERS.iter().any(|(helper, _)| *helper == name) {
-                found.push((name.to_string(), at, after));
-            }
+            found.push((name.to_string(), at, after));
         }
     }
     found
@@ -706,5 +790,28 @@ fn classify(body: &str) -> Helper {
         return Helper::Other;
     }
     let one = !body.contains("[0]") && (body.contains(".one()") || body.contains("one("));
-    Helper::Map { one }
+    Helper::Map(if one { Ends::One } else { Ends::Other })
+}
+
+/// Whether a function whose definition is `body`, its parameters first, is `(entity, map, ...)` and deletes or updates
+/// by that map: `find(entity).condition(map)` or `find(entity, map)`, then a bulk method.
+fn is_bulk_helper(body: &[u8]) -> bool {
+    if body.first() != Some(&b'(') {
+        return false;
+    }
+    let (parameters, end) = lex::arguments(body, 0);
+    let name = |at: usize| {
+        let (start, _) = *parameters.get(at)?;
+        lex::ident_at(body, start).map(|(name, _)| name)
+    };
+    let (Some(entity), Some(map)) = (name(0), name(1)) else {
+        return false;
+    };
+    let body: String = String::from_utf8_lossy(body.get(end..).unwrap_or_default())
+        .chars()
+        .filter(|char| !char.is_whitespace())
+        .collect();
+    let finds =
+        body.contains(&format!("find({entity}).condition({map})")) || body.contains(&format!("find({entity},{map})"));
+    finds && BULK_METHODS.iter().any(|method| body.contains(&format!(".{method}(")))
 }

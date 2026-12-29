@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer and Site Extender build the screens"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Screen as it is made, in the application itself or as an extension of it (docs/tools/Dev-AIDE.md,
+        The screen builder).</description>
+    <activity id="azd4x" actors="SoftwareDeveloper">
+        <action>reviews the application's screens as its menus have them</action>
+    </activity>
+    <activity id="af8ma" actors="SoftwareDeveloper">
+        <action>creates a screen from the pattern that fits its work</action>
+    </activity>
+    <activity id="a2ns8" actors="SoftwareDeveloper">
+        <action>changes a screen's place, order and default in the menu, or removes it</action>
+    </activity>
+    <activity id="af77n" actors="SoftwareDeveloper SiteExtender">
+        <action>change the elements and properties of a screen while seeing it as its users will</action>
+    </activity>
+    <activity id="aepmb" actors="SoftwareDeveloper SiteExtender">
+        <action>add a column, a field, a filter, a section, a button or a row action</action>
+    </activity>
+    <activity id="ap9wp" actors="SiteExtender">
+        <condition>If others maintain the screen</condition>
+        <action>places each change in the site component's extension of it, at a point the screen offers</action>
+    </activity>
+    <activity id="ac3e5" actors="SiteExtender">
+        <condition>When a need shows while using an application</condition>
+        <action>starts from the page they are on</action>
+    </activity>
+    <activity id="anntt" actors="SoftwareDeveloper">
+        <action>reviews the unsaved screen with the values of a real case</action>
+    </activity>
+</process-story>

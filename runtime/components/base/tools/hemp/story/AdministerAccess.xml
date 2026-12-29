@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Security Administrator decides who has access to what and reviews it"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System, Access and Audit. How the server decides on access is in the framework's story
+        (framework:story/AccessControl).</description>
+    <activity id="alzyw" actors="framework:SecurityAdministrator">
+        <action>reviews the groups, what each may do and who is in it</action>
+    </activity>
+    <activity id="aasn8" actors="framework:SecurityAdministrator">
+        <condition>If no group fits</condition>
+        <action>creates a group and records what it is for and what it asks of its members</action>
+    </activity>
+    <activity id="ahdin" actors="framework:SecurityAdministrator">
+        <action>adds a member to a group, for a time if need be, and ends a membership</action>
+    </activity>
+    <activity id="asdio" actors="framework:SecurityAdministrator">
+        <action>compares what several groups may do in an application</action>
+    </activity>
+    <activity id="az70g" actors="framework:SecurityAdministrator">
+        <condition>Before what a group may do is changed</condition>
+        <action>reviews what the change comes to and what is refused of it, with the reason</action>
+    </activity>
+    <activity id="agoau" actors="framework:SecurityAdministrator">
+        <action>makes the change and records why</action>
+    </activity>
+    <activity id="a8r0g" actors="framework:SecurityAdministrator">
+        <condition>If a group is to see only some of the records</condition>
+        <action>reviews which records each group is limited to, and puts a missing limit in force</action>
+    </activity>
+    <activity id="avlnf" actors="framework:SecurityAdministrator">
+        <action>records the preferences a group's members start with</action>
+    </activity>
+    <break/>
+    <activity id="aush1" actors="framework:SecurityAdministrator">
+        <condition>When access is reviewed or an auditor asks</condition>
+        <action>reviews what groups could do and who was in them at a date, and prints it</action>
+    </activity>
+    <activity id="a346c" actors="framework:SecurityAdministrator">
+        <action>reviews who changed what, when and why</action>
+    </activity>
+    <activity id="ag6a9" actors="framework:SecurityAdministrator">
+        <action>reviews who could read a secret at a date, and who did</action>
+    </activity>
+    <break/>
+    <activity id="adf58" actors="framework:Administrator">
+        <condition>If the change is not one that is offered with a review</condition>
+        <action>changes the records of groups, permissions and limits of use directly</action>
+    </activity>
+</process-story>

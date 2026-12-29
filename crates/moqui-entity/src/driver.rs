@@ -302,9 +302,9 @@ pub enum AddressGuard {
     /// Any address: the operator's own conf.
     #[default]
     Off,
-    /// No link-local or cloud metadata address.
+    /// No link-local or cloud metadata address, and no host off the deployer's list.
     LinkLocal,
-    /// Public addresses only.
+    /// Public addresses only, of the hosts on the deployer's list.
     Internal,
 }
 
@@ -321,8 +321,8 @@ impl AddressGuard {
                 .to_socket_addrs()
                 .map(Iterator::collect)
                 .map_err(|err| -> Box<dyn std::error::Error + Send + Sync> { Box::new(err) }),
-            Self::LinkLocal => moqui_lib::net::non_link_local_addresses(host, port),
-            Self::Internal => moqui_lib::net::public_addresses(host, port),
+            Self::LinkLocal => moqui_lib::net::listed_addresses(host, port),
+            Self::Internal => moqui_lib::net::guarded_addresses(host, port),
         };
         checked.map_err(|err| Error::new(format!("connect {host}:{port}: {err}")))
     }
@@ -393,6 +393,26 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
+
+    /// A database a user stored is on a host of the deployer's list, whatever addresses its guard takes; the conf's own
+    /// is not asked about.
+    #[test]
+    fn a_stored_database_is_on_a_listed_host() {
+        moqui_lib::net::install_outbound_hosts(|| "93.184.216.34, 10.0.0.5".to_string());
+        for (guard, host, taken) in [
+            (AddressGuard::LinkLocal, "10.0.0.5", true),
+            (AddressGuard::LinkLocal, "10.0.0.6", false),
+            (AddressGuard::Internal, "93.184.216.34", true),
+            (AddressGuard::Internal, "93.184.216.35", false),
+            (AddressGuard::Off, "10.0.0.6", true),
+        ] {
+            let found = guard.resolve(host, 5432).map_err(|err| err.to_string());
+            assert_eq!(found.is_ok(), taken, "{guard:?} {host}: {found:?}");
+            if let Err(why) = found {
+                assert!(why.contains("resource-facade@outbound-hosts"), "{why}");
+            }
+        }
+    }
 
     #[test]
     fn conf_db_debug_leaves_out_the_password() {

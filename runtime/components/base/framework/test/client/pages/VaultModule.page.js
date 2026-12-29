@@ -36,9 +36,21 @@ test("an item seals and opens in the worker, and a lock forgets every key", asyn
     await vault.vaultKeyNew({ vault_id: "v", key_version: 1 });
     const label = { item_type: "login", binding: "b", name: "n" };
     const item = { vault_id: "v", item_id: "i", key_version: 1, label };
-    const sealed = await vault.itemSeal(Object.assign({ body: '{"v":1}' }, item));
+    const first = await vault.itemSeal(Object.assign({ revision: 1, body: '{"v":0}' }, item));
+    const sealed = await vault.itemSeal(Object.assign({ revision: 2, opened_revision: 1, body: '{"v":1}' }, item));
     const open = Object.assign({ wrapped_item_key: sealed.wrapped_item_key, sealed_body: sealed.sealed_body }, item);
     assert.equal((await vault.itemOpen(open)).body, '{"v":1}');
+    // a browser keeps the highest revision it opened, as the body holds it: an older copy is told, unless it is opened as an
+    // earlier version, until the user has it forgotten
+    assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 1 }] })).older, ["i"]);
+    assert.deepEqual((await vault.revisionsSeen({ vault_id: "v", items: [{ item_id: "i", revision: 3 }] })).older, []);
+    // nor is a write sealed at a revision the item had
+    await assert.rejects(vault.itemSeal(Object.assign({ revision: 2, opened_revision: 1, body: "{}" }, item)), /older copy/);
+    const earlier = Object.assign({}, open, { wrapped_item_key: first.wrapped_item_key, sealed_body: first.sealed_body });
+    assert.equal((await vault.itemOpen(earlier)).older, true);
+    assert.equal((await vault.itemOpen(Object.assign({ current: false }, earlier))).older, undefined);
+    assert.equal((await vault.forgetSeen({ vault_id: "v" })).forgotten, true);
+    assert.equal((await vault.itemOpen(earlier)).older, undefined);
     const moved = Object.assign({}, open, { label: Object.assign({}, label, { binding: "other" }) });
     await assert.rejects(vault.itemOpen(moved), /does not open/);
 
@@ -54,6 +66,68 @@ test("an item seals and opens in the worker, and a lock forgets every key", asyn
         vault.personalOpen({ personal_key_id: "pk-1", user_id: "alice", public: made.public, passphrase_wrap: made.passphrase_wrap, passphrase: "wrong" }),
         /does not open/,
     );
+});
+
+test("two tabs of one user keep the highest revision either opened, and forget a vault together", async () => {
+    await needModule();
+    const tabs = [0, 1].map(() => new window.MoquiVaultClient({ idleMinutes: 0, userId: "tabs-user" }));
+    // what each tab's module answers of an open; only what the client keeps of it is of interest here
+    for (const tab of tabs) tab.call = async (op, args) => ({ revision: args.revision });
+    const open = (tab, itemId, revision) => tab.itemOpen({ vault_id: "v", item_id: itemId, revision });
+    const older = async (tab, rows) => (await tab.revisionsSeen({ vault_id: "v", items: rows.map(([item_id, revision]) => ({ item_id, revision })) })).older;
+    await open(tabs[0], "a", 1);
+    await open(tabs[1], "a", 5);
+    await open(tabs[0], "b", 2);
+    // the first tab opened only the first revision itself: the list, an older body and a save go by the other tab's
+    assert.deepEqual(await older(tabs[0], [["a", 4], ["b", 2]]), ["a"]);
+    assert.equal((await open(tabs[0], "a", 4)).older, true);
+    tabs[0].call = async (op, args) => args;
+    assert.equal((await tabs[0].itemSeal({ vault_id: "v", item_id: "a", revision: 6 })).seen_revision, 5);
+    tabs[0].call = async (op, args) => ({ revision: args.revision });
+    const loadedAnew = new window.MoquiVaultClient({ idleMinutes: 0, userId: "tabs-user" });
+    assert.deepEqual(await older(loadedAnew, [["a", 4], ["b", 1]]), ["a", "b"]);
+    await tabs[1].forgetSeen({ vault_id: "v" });
+    window.dispatchEvent(new StorageEvent("storage", { key: tabs[0].revisionsKey("v"), newValue: null }));
+    await open(tabs[0], "c", 1);
+    assert.deepEqual(await older(tabs[0], [["a", 1], ["b", 1]]), []);
+    window.localStorage.removeItem(tabs[0].revisionsKey("v"));
+});
+
+test("large files are sealed and opened piece by piece side by side, and one left half way cannot be taken up again", async () => {
+    await needModule();
+    await vault.vaultKeyNew({ vault_id: "files", key_version: 1 });
+    const item = { vault_id: "files", key_version: 1, item_id: "i" };
+    const { wrapped_item_key } = await vault.itemSeal(Object.assign({ revision: 1, body: "{}" }, item));
+    const of = (more) => Object.assign({ wrapped_item_key, aad: new TextEncoder().encode("file 1") }, item, more);
+    const join = (parts) => new Uint8Array(parts.flatMap((part) => Array.from(part)));
+    const files = [1, 2].map((first) => Uint8Array.from({ length: 9000 }, (_, at) => (at * first) % 251));
+    const streams = [await vault.streamEncrypt(of({ chunk_size: 4096 })), await vault.streamEncrypt(of({ chunk_size: 4096 }))];
+    assert.equal(String(streams[0].header) === String(streams[1].header), false, "each has a header of its own");
+    // not awaited, turn by turn: each keeps its own order
+    const pieces = [[], []];
+    for (let at = 0; at < 9000; at += 1000) [0, 1].forEach((one) => pieces[one].push(streams[one].update(files[one].subarray(at, at + 1000))));
+    [0, 1].forEach((one) => pieces[one].push(streams[one].finish()));
+    const sealed = [join(await Promise.all(pieces[0])), join(await Promise.all(pieces[1]))];
+    await assert.rejects(streams[0].update(files[0]), /not open/);
+    for (const one of [0, 1]) {
+        const opening = await vault.streamDecrypt(of({ header: streams[one].header }));
+        const parts = [await opening.update(sealed[one].subarray(0, 5000)), await opening.finish(sealed[one].subarray(5000))];
+        assert.deepEqual(join(parts), files[one]);
+    }
+    const cut = await vault.streamDecrypt(of({ header: streams[0].header }));
+    await assert.rejects(cut.finish(sealed[0].subarray(0, 2 * 4112)), /does not open/);
+
+    const range = await vault.streamRange({ header: streams[1].header, offset: 5000, len: 10 });
+    const ciphertext = sealed[1].subarray(range.byte_offset_start - 40, range.byte_offset_end - 40);
+    const read = await vault.streamDecryptRange(of({ header: streams[1].header, offset: 5000, len: 10, ciphertext, is_final: false }));
+    assert.deepEqual(read, files[1].slice(5000, 5010));
+
+    const dropped = await vault.streamEncrypt(of({}));
+    await dropped.drop();
+    await assert.rejects(dropped.finish(), /not open/);
+    const left = await vault.streamEncrypt(of({}));
+    await vault.lock();
+    await assert.rejects(left.update(files[0]), /not open/);
 });
 
 test("a vault key crosses from one worker to another only through a checked member list", async () => {
@@ -99,11 +173,9 @@ test("in the desktop or mobile app the client calls the app's native vault and l
         assert.equal(calls[3][1].forget, true);
         assert.deepEqual(await app.remember(30), { action: "remember", minutes: 30 });
         assert.equal(fetched.filter((url) => /\/js\/vault\//.test(url)).length, 0, "no worker or module fetched");
-        // in a browser there is no device memory, and an older item revision is told for this client's life
+        // what the app has seen is not forgotten on a page's word; in a browser there is no device memory
+        assert.equal((await app.forgetSeen({ vault_id: "v" })).forgotten, false);
         assert.equal((await vault.deviceMemory()).available, false);
-        const list = (revision) => ({ vault_id: "v", items: [{ item_id: "i", revision }] });
-        assert.deepEqual((await vault.revisionsSeen(list(3))).older, []);
-        assert.deepEqual((await vault.revisionsSeen(list(2))).older, ["i"]);
     } finally {
         delete window.moquiDesktop;
         window.fetch = pageFetch;

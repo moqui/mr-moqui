@@ -41,6 +41,8 @@ pub(crate) const INSTANCE_VOLUME: &str = "moqui.server.instance.AppInstanceVolum
 pub(crate) const INSTANCE_HOST_CONFIG: &str = "moqui.server.instance.AppInstanceHostConfig";
 pub(crate) const ACTION: &str = "moqui.server.instance.InstanceAction";
 pub(crate) const ENVIRONMENT: &str = "moqui.server.instance.InstanceEnvironment";
+/// A change of an environment that waits for another member of its approver group ([`crate::environments`]).
+pub(crate) const ENVIRONMENT_CHANGE: &str = "moqui.server.instance.InstanceEnvironmentChange";
 pub(crate) const HOST: &str = "moqui.server.instance.InstanceHost";
 pub(crate) const HOST_TYPE: &str = "moqui.server.instance.InstanceHostType";
 pub(crate) const IMAGE: &str = "moqui.server.instance.InstanceImage";
@@ -97,6 +99,7 @@ const OBSERVED_FIELDS: &[&str] = &[
     "clusterMembers",
     "linkState",
     "linkCheckedDate",
+    "linkMember",
     "imageHash",
     "componentCommits",
     "schemaHash",
@@ -108,6 +111,7 @@ const PAIRING_FIELDS: &[&str] = &[
     "linkBundleKey",
     "linkPairedDate",
     "linkAddress",
+    "linkMoveDate",
     "linkSignPublic",
     "sshAddress",
     "sshUser",

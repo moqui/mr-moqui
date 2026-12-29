@@ -40,7 +40,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     The Internal account (internal messages and mailboxes) is an app's, not the framework's: it is listed only when an app the
     user may open declares an inbox-source provider (org.moqui.ui.ShellServices.get#Providers), as IronStone BOSS does.
-    Links to the Inbox go under the comms@app-root property (/qapps/BasicComms, or the app that mounts these screens).
+    Links to the Inbox go to the user's Comms app (ShellServices get#CommsRoot).
 
     Failure tolerant (AGENTS.md): each account of the list, each member added and each part of a view stands alone; one that
     fails is logged by name and the rest is answered. -->
@@ -325,13 +325,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script><![CDATA[
             const L = (text) => text.length > 255 ? text : ec.l10n.localize(text)
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             accountList = []
             failedParts = []
             mailAccountCount = 0
@@ -404,8 +398,8 @@ along with this software (see the LICENSE.md file). If not, see
                     item.quotaBytes = row?.quotaBytes != null ? Number(row.quotaBytes) : null
                     item.quotaFull = item.deliveredHere && row?.quotaFullDate != null
                     try {
-                        item.usedBytes = ec.resource.getTreeSize('dbresource://email/' + id)
-                        item.storageText = fmtSize(item.usedBytes)
+                        item.usedBytes = ec.resource.getTreeSize('dbresource://email/' + id, 2000)
+                        if (item.usedBytes != null) item.storageText = fmtSize(item.usedBytes)
                     } catch (sizeErr) {
                         ec.logger.warn(`Mail account ${id}: its storage could not be sized: ${sizeErr && sizeErr.message ? sizeErr.message : sizeErr}`)
                     }
@@ -471,7 +465,7 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One account for its page (MailAccounts/Account): the list's view of it (get#MailAccountList), its folders
             with their kind (folderKindEnumId, kindByUser when the user chose it), the server's path, counts and whether the
             sync reads it (subscribed; the Inbox always), and for a manager the servers in the wizard's terms (storeKind,
-            storeSecurity, storeHost, storePort, smtpHost, smtpPort, smtpSecurity, mailUsername and hasPassword; smtpUsername
+            storeSecurity, storeHost, storePort, smtpHost, smtpPort, smtpSecurity, mailUsername, hasPassword and storeAllowPlain; smtpUsername
             and hasSmtpPassword, the outgoing server's own sign-in when it has one; never a password), the members of a shared
             account, the options and the provider's help. signIn says how a manager's
             account signs in (get#OAuthStatus: isOAuth, signedIn, needsSignIn, signInDate) and oauth whether it may sign in
@@ -529,6 +523,7 @@ along with this software (see the LICENSE.md file). If not, see
                         storeHost: row.storeHost || '', storePort: row.storePort != null ? String(row.storePort) : '', smtpHost: row.smtpHost || '',
                         smtpPort: row.smtpPort != null ? String(row.smtpPort) : '', smtpSecurity: row.smtpSsl === 'Y' ? 'ssl' : (row.smtpStartTls === 'Y' ? 'starttls' : 'none'),
                         mailUsername: row.mailUsername || '', hasPassword: !!row.mailPassword, hasStore: !!row.storeHost,
+                        storeAllowPlain: row.storeAllowPlain === 'Y' ? 'Y' : 'N',
                         smtpUsername: row.smtpUsername || '', hasSmtpPassword: !!row.smtpPassword,
                         authTypeEnumId: row.authTypeEnumId || 'EatPassword', oauthProviderEnumId: row.oauthProviderEnumId || null}
                     // the sign-in with a provider (get#OAuthStatus answers no token); a host without the mail client has none
@@ -1162,13 +1157,7 @@ along with this software (see the LICENSE.md file). If not, see
             accountList = []
             const access = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailAccountAccess').call()
             if (ec.message.hasError()) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const now = toMillis(ec.user.nowTimestamp)
             for (const account of Array.from(access?.accountList || [])) {
                 if (account.isInternal || !account.emailServerId) continue
@@ -1194,7 +1183,7 @@ along with this software (see the LICENSE.md file). If not, see
             accountList = []
             const users = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#UserEmailAccounts').call()
             if (ec.message.hasError()) return
-            const textOf = (html) => String(html || '').replace(/<br\s*\/?>/gi, ' · ').replace(/<\/p>\s*<p[^>]*>/gi, ' · ').replace(/<[^>]*>/g, ' ')
+            const textOf = (html) => StringUtilities.stripTags(String(html || '').replace(/<br\s*\/?>/gi, ' · ').replace(/<\/p>\s*<p[^<>]*>/gi, ' · '), ' ')
                     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim()
             for (const account of Array.from(users?.accountList || [])) {
                 if (account.isInternal || !account.canSend) continue
@@ -1346,7 +1335,7 @@ along with this software (see the LICENSE.md file). If not, see
             const on = enabled === 'Y' || enabled === true || enabled === 'true'
             const days = String(replyOncePerDays ?? '').trim()
             if (days && !/^\d{1,3}$/.test(days)) { ec.message.addValidationError(null, 'replyOncePerDays', null, L('A number of days'), null); return }
-            const empty = (html) => !String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim()
+            const empty = (html) => !StringUtilities.stripTags(String(html || '')).replace(/&nbsp;/g, ' ').trim()
             if (on && empty(bodyHtml)) { ec.message.addValidationError(null, 'bodyHtml', null, L('Write the reply people get'), null); return }
             const audience = replyAudienceEnumId ? String(replyAudienceEnumId) : 'EraEveryone'
             if (!['EraEveryone', 'EraContacts', 'EraInternal'].includes(audience)) { ec.message.addValidationError(null, 'replyAudienceEnumId', null, L('Choose who gets the reply'), null); return }
@@ -1414,7 +1403,7 @@ along with this software (see the LICENSE.md file). If not, see
             groupOptions.sort((left, right) => String(left.text).localeCompare(String(right.text)))
             const found = ec.service.sync().name('org.moqui.mail.EmailClientServices.find#EmailTextBlocks').parameter('searchText', searchText || null).call()
             if (ec.message.hasError()) return
-            const textOf = (html) => String(html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/(p|li|h\d)>/gi, ' ').replace(/<[^>]*>/g, ' ')
+            const textOf = (html) => StringUtilities.stripTags(String(html || '').replace(/<br\s*\/?>/gi, ' ').replace(/<\/(p|li|h\d)>/gi, ' '), ' ')
                     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim()
             for (const block of Array.from(found?.textBlockList || [])) {
                 let ownerName = null
@@ -1602,7 +1591,7 @@ along with this software (see the LICENSE.md file). If not, see
                 const threadKey = threadId ? store + ':' + threadId : null
                 // the Inbox (Mail.qvue) with the tested folder shown and the thread open in the reading pane
                 const query = {account: found.emailAccountId || null, folder: found.emailFolderId || null, thread: threadKey}
-                const inboxUrl = threadKey ? (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox?' + Object.keys(query).filter((key) => query[key])
+                const inboxUrl = threadKey ? ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Inbox?' + Object.keys(query).filter((key) => query[key])
                         .map((key) => key + '=' + encodeURIComponent(query[key])).join('&') : null
                 return {emailMessageId: found.emailMessageId, subject: found.subject || L('(no subject)'),
                     fromText: found.fromName ? (found.fromName + (found.fromAddress ? ' <' + found.fromAddress + '>' : '')) : (found.fromAddress || ''),

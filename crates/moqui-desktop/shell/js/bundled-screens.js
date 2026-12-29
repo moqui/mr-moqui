@@ -22,11 +22,11 @@ const MAX_SHOWN = 30;
 module.exports = {
     name: 'ChatPanel',
     // home: the phone shell's start screen (Root.qvue): the whole screen, every room, a search, Start chat and bubbles
-    props: { home: Boolean },
+    props: { home: Boolean, floating: Boolean },
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
+        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, words: memo.words || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
             height: 520, newOpen: false, newUserIds: [], newName: '', fromNumber: '', numbers: [], busy: false, filter: '', archivedView: false,
             roomSheet: { open: false, room: null }, mailLines: memo.mailLines || {}, phoneOnly: false };
     },
@@ -34,7 +34,11 @@ module.exports = {
         // Qvue screens have no container ID wrapper; the loader supplies its identity before mount or measurement.
         inDialog() { return !!this.mScreen && this.mScreen.containerId === 'm-quick-create-body'; },
         // the Chat screen beside this panel's (.../Panel/Chat), under whichever app mounts it
-        base() { const path = (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Panel/Chat'); return path.replace(/\/Panel\/Chat$/, '/Chat'); },
+        base() {
+            // The shell's current screen can be Mail while its home Chat panel is floating.
+            const path = (this.home && this.$root.chatPath) || this.mScreen?.path || (this.$root.basePath + '/BasicComms/Panel/Chat');
+            return path.replace(/\/Panel\/Chat$/, '/Chat');
+        },
         linkBase() { const base = this.base; const root = this.$root; return base.indexOf(root.basePath + '/') === 0 ? root.linkBasePath + base.slice(root.basePath.length) : base; },
         roomComponent() { void this.componentVersion; return memo.roomComponent; },
         avatarSize() { return this.home ? '48px' : '32px'; },
@@ -162,6 +166,8 @@ module.exports = {
                 if (settings !== this.settingRevision) return this.refresh();
                 const json = result.json || {};
                 this.me = memo.me = json.me || {};
+                // the words of the app that mounts the panel
+                this.words = memo.words = (json.mount && json.mount.words) || {};
                 this.prefs = memo.prefs = json.prefs || {};
                 const previous = new Map(this.rooms.map((room) => [room.chatRoomId, room]));
                 this.rooms = memo.rooms = json.roomList || [];
@@ -275,15 +281,15 @@ module.exports = {
             const room = this.rooms.find((item) => item.chatRoomId === payload.chatRoomId);
             if (!room) { this.scheduleRooms(); return; }
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
-            // only up to itself, as the server does (append#Event)
-            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            // a message a bridge brings late with its own time (a SIM import, a network's archive) is not the last when the room has a newer one,
+            // and dates the room only up to itself, as the server does (append#Event)
+            const older = event.late && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
             if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
+                room.lastEventDate = Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0));
             } else if (event.type === 'redaction' || event.type === 'membership' || event.type === 'system') this.scheduleRooms();
         },
         measure() {
@@ -302,8 +308,9 @@ module.exports = {
         this.backOff = moqui.back ? [moqui.back.track(this, () => this.roomId, () => this.closeRoom()), moqui.back.track(this, () => this.archivedView, () => { this.archivedView = false; }),
             moqui.back.track(this, () => this.newOpen, () => { this.newOpen = false; }), moqui.back.track(this, () => this.roomSheet.open, () => { this.roomSheet.open = false; })] : [];
         this.measure();
+        const asked = !this.inDialog && moqui.chat && moqui.chat.takeRoom ? moqui.chat.takeRoom() : null;
         if (this.inDialog) this.newOpen = true;
-        else if (memo.roomId) this.openRoom(memo.roomId);
+        else if (asked || memo.roomId) this.openRoom(asked || memo.roomId);
         if (window.ResizeObserver && this.$el.parentElement) {
             this.resizer = new window.ResizeObserver(() => this.measure());
             this.resizer.observe(this.$el.parentElement);
@@ -312,6 +319,8 @@ module.exports = {
         if (moqui.chat) {
             this.unsubscribe.push(moqui.chat.on('event', (payload) => this.onEvent(payload)));
             this.unsubscribe.push(moqui.chat.on('room', () => this.scheduleRooms()));
+            // a room to show from elsewhere in the page (moqui.chat.showRoom)
+            this.unsubscribe.push(moqui.chat.on('show', () => { const room = this.inDialog ? null : moqui.chat.takeRoom(); if (room) this.openRoom(room); }));
         }
         this.refresh();
     },
@@ -374,86 +383,88 @@ module.exports = {
                                 }, null, 8, ["aria-label", "onClick"]),
                                 _createElementVNode("div", { class: "col ellipsis text-h6 q-pl-sm" }, _toDisplayString(_ctx.t('Archived')), 1)
                               ]))
-                            : (_openBlock(), _createElementBlock("div", {
-                                key: 1,
-                                class: "row items-center no-wrap q-pb-xs"
-                              }, [
-                                _createElementVNode("div", {
-                                  class: _normalizeClass(["col ellipsis", _ctx.home ? 'text-h6 q-pl-sm' : 'text-subtitle2'])
+                            : (!_ctx.floating)
+                              ? (_openBlock(), _createElementBlock("div", {
+                                  key: 1,
+                                  class: "row items-center no-wrap q-pb-xs"
                                 }, [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Chat')), 1),
-                                  (_ctx.unreadTotal)
-                                    ? (_openBlock(), _createElementBlock("span", {
-                                        key: 0,
-                                        class: "text-caption m-muted"
-                                      }, " · " + _toDisplayString(_ctx.fill(_ctx.t('{count} unread'), {count: _ctx.unreadTotal})), 1))
-                                    : _createCommentVNode("", true)
-                                ], 2),
-                                (!_ctx.home)
-                                  ? (_openBlock(), _createBlock(_component_q_btn, {
-                                      key: 0,
-                                      flat: "",
-                                      round: "",
-                                      dense: "",
-                                      icon: "sym_o_edit_square",
-                                      color: "primary",
-                                      "aria-label": _ctx.t('New message'),
-                                      onClick: _ctx.toggleNew
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_tooltip, null, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('New message')), 1)
-                                          ]),
-                                          _: 1
-                                        })
-                                      ]),
-                                      _: 1
-                                    }, 8, ["aria-label", "onClick"]))
-                                  : _createCommentVNode("", true),
-                                _createVNode(_component_q_btn, {
-                                  flat: "",
-                                  round: "",
-                                  dense: "",
-                                  icon: "sym_o_done_all",
-                                  disable: !_ctx.unreadTotal,
-                                  "aria-label": _ctx.t('Mark all read'),
-                                  onClick: _ctx.markAllRead
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_tooltip, null, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.t('Mark all read')), 1)
-                                      ]),
-                                      _: 1
-                                    })
-                                  ]),
-                                  _: 1
-                                }, 8, ["disable", "aria-label", "onClick"]),
-                                _createVNode(_component_q_btn, {
-                                  flat: "",
-                                  dense: "",
-                                  "no-caps": "",
-                                  size: "sm",
-                                  color: "primary",
-                                  icon: "sym_o_open_in_new",
-                                  label: _ctx.home ? undefined : _ctx.t('Open in Comms'),
-                                  "aria-label": _ctx.t('Open in Comms'),
-                                  onClick: $event => (_ctx.go(_ctx.linkBase))
-                                }, {
-                                  default: _withCtx(() => [
-                                    (_ctx.home)
-                                      ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('Open in Comms')), 1)
-                                          ]),
-                                          _: 1
-                                        }))
+                                  _createElementVNode("div", {
+                                    class: _normalizeClass(["col ellipsis", _ctx.home ? 'text-h6 q-pl-sm' : 'text-subtitle2'])
+                                  }, [
+                                    _createTextVNode(_toDisplayString(_ctx.t('Chat')), 1),
+                                    (_ctx.unreadTotal)
+                                      ? (_openBlock(), _createElementBlock("span", {
+                                          key: 0,
+                                          class: "text-caption m-muted"
+                                        }, " · " + _toDisplayString(_ctx.fill(_ctx.t('{count} unread'), {count: _ctx.unreadTotal})), 1))
                                       : _createCommentVNode("", true)
-                                  ]),
-                                  _: 1
-                                }, 8, ["label", "aria-label", "onClick"])
-                              ])),
+                                  ], 2),
+                                  (!_ctx.home)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 0,
+                                        flat: "",
+                                        round: "",
+                                        dense: "",
+                                        icon: "sym_o_edit_square",
+                                        color: "primary",
+                                        "aria-label": _ctx.t('New message'),
+                                        onClick: _ctx.toggleNew
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_tooltip, null, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('New message')), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["aria-label", "onClick"]))
+                                    : _createCommentVNode("", true),
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    round: "",
+                                    dense: "",
+                                    icon: "sym_o_done_all",
+                                    disable: !_ctx.unreadTotal,
+                                    "aria-label": _ctx.t('Mark all read'),
+                                    onClick: _ctx.markAllRead
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_tooltip, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('Mark all read')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["disable", "aria-label", "onClick"]),
+                                  _createVNode(_component_q_btn, {
+                                    flat: "",
+                                    dense: "",
+                                    "no-caps": "",
+                                    size: "sm",
+                                    color: "primary",
+                                    icon: "sym_o_open_in_new",
+                                    label: _ctx.home ? undefined : _ctx.t('Open in Comms'),
+                                    "aria-label": _ctx.t('Open in Comms'),
+                                    onClick: $event => (_ctx.go(_ctx.linkBase))
+                                  }, {
+                                    default: _withCtx(() => [
+                                      (_ctx.home)
+                                        ? (_openBlock(), _createBlock(_component_q_tooltip, { key: 0 }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(_ctx.t('Open in Comms')), 1)
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }, 8, ["label", "aria-label", "onClick"])
+                                ]))
+                              : _createCommentVNode("", true),
                           (_ctx.home && _ctx.rooms.length > 6)
                             ? (_openBlock(), _createBlock(_component_q_input, {
                                 key: 2,
@@ -520,6 +531,7 @@ module.exports = {
                                   name: "panelDirectUserIds",
                                   multiple: "",
                                   "server-search": "",
+                                  "server-min-length": 1,
                                   "options-url": _ctx.url('searchUsers'),
                                   "options-parameters": _ctx.pickParameters,
                                   "options-extra": _ctx.contactOptions,
@@ -857,7 +869,7 @@ module.exports = {
                                     class: "m-muted"
                                   }),
                                   _createElementVNode("div", { class: "text-subtitle2 q-mt-sm" }, _toDisplayString(_ctx.t('No conversations yet')), 1),
-                                  _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.t('Message a colleague: one person, or several for a group.')), 1),
+                                  _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.words.chatPanelStart || _ctx.t('Message a colleague: one person, or several for a group.')), 1),
                                   (!_ctx.home)
                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                         key: 0,
@@ -931,6 +943,7 @@ module.exports = {
                                           name: "panelDirectUserIds",
                                           multiple: "",
                                           "server-search": "",
+                                          "server-min-length": 1,
                                           "options-url": _ctx.url('searchUsers'),
                                           "options-parameters": _ctx.pickParameters,
                                           "options-extra": _ctx.contactOptions,
@@ -1199,6 +1212,21 @@ const countOf = (counts, key) => {
     if (moqui.isPlainObject(value)) return Number(value.total !== undefined ? value.total : value.count) || 0;
     return Number(value) || 0;
 };
+// The suite of apps this shell is of (docs/ui/Qvt-Client.md, "Suites"): that of the comms app, whose screens it shows, else the
+// user's only one; '' where no app says one, as on a server from before suites.
+const suiteOf = (data, commsPath) => {
+    const apps = data && Array.isArray(data.apps) ? data.apps : [];
+    const comms = apps.find((app) => app.name === String(commsPath || '').replace(/^\/apps\/?/, '').split('/')[0]);
+    const suites = Array.from(new Set(apps.map((app) => app.suite).filter(Boolean)));
+    return (comms && comms.suite) || (suites.length === 1 ? suites[0] : '');
+};
+// what a suite with a shell of its own has in place of the theme's: its screens (shell) and its counts
+const ownShell = (data, suite) => (suite && data && data.suites && data.suites[suite]) || null;
+// the counts of an answer or a push ({counts, suites}) for the shell of that suite; null for none
+const countsFor = (own, counts, suites) => {
+    const found = own ? suites && suites[own] : counts;
+    return moqui.isPlainObject(found) ? found : null;
+};
 // The comms app's screens the shell shows itself (bundled, js/shell.js names them under the account's comms root), by
 // their path under that root, and the screen path each is shown as; the host routes the same paths here
 // (src/client/windows.rs SHELL_SCREENS). Any other path is the server's page, in an app window (Calls' History, its
@@ -1246,6 +1274,7 @@ const unsentItems = (found) => {
         if (op.kind === 'mail-send') return { key: op.id, icon: 'sym_o_mail', label: fields.subject || t('(no subject)'), caption: t('Mail') };
         if (op.kind === 'chat-read') return { key: op.id, icon: 'sym_o_done_all', label: t('A room marked read'), caption: '' };
         if (op.kind === 'mail-state') return { key: op.id, icon: 'sym_o_inbox', label: t('A change to mail threads'), caption: String(payload.action || '') };
+        if (op.kind === 'window-layout') return { key: op.id, icon: 'sym_o_dashboard_customize', label: payload.layoutName || t('Saved layout'), caption: t('Layout changes') };
         if (op.kind === 'map-place') return { key: op.id, icon: 'sym_o_add_location_alt', label: payload.label || t('A saved place'), caption: t('Maps') };
         return { key: op.id, icon: 'sym_o_outbox', label: String(op.kind || ''), caption: '' };
     });
@@ -1257,6 +1286,7 @@ const unsentItems = (found) => {
 module.exports = {
     name: 'DesktopShell',
     props: { state: Object, config: Object, shellData: Object, offline: Boolean, chatPath: String, commsPath: String },
+    emits: ['reconnected'],
     provide() {
         // the screen shown, as m-qapps-root provides it: the comms screen's path and query, else the bundled ChatPanel's (its
         // path is the server's, so its requests go to the comms app's Chat transitions)
@@ -1269,16 +1299,24 @@ module.exports = {
     },
     data() {
         const data = this.shellData || {};
+        const suite = suiteOf(data, this.commsPath);
+        const own = ownShell(data, suite);
         return {
+            // the suite this shell is of, and the one whose own counts it shows ('' for the theme's)
+            pageSuite: suite, shellSuite: own ? suite : '',
             // the room open on the home (ChatPanel's room event): on a phone the room's own header replaces the shell's
-            homeRoom: null,
+            homeRoom: null, homePanel: null,
             drawer: false,
             // as m-qapps-root: what the client's components read of their $root
             appRootPath: '', basePath: '/apps', linkBasePath: '/qapps',
             userId: this.config.userId, username: this.config.username,
-            notificationClient: null, socketState: null,
+            notificationClient: null, socketState: null, socketDropped: false,
+            // the oldest version of this app the server takes, once it takes this one no more (js/shell.js noteRefusal)
+            outdated: '',
+            // the server's key is not one the app was built for (js/shell.js noteRefusal)
+            wrongKey: false,
             apps: Array.isArray(data.apps) ? data.apps : [],
-            shellCounts: moqui.isPlainObject(data.counts) ? data.counts : {},
+            shellCounts: countsFor('', own ? own.counts : data.counts) || {},
             chatPanel: moqui.bundledComponent(this.chatPath),
             devicesOpen: false, devices: [], devicesLoaded: false,
             // the comms screen shown (chat, mail, compose; null for the panel), its path under basePath and its query, and the
@@ -1310,6 +1348,9 @@ module.exports = {
             // the account's local addresses (plans/archive/Chat-Mesh.md §4.8): {entered, announced, remembered, pinned}, and its dialog
             lanStatus: null,
             lanBox: { open: false, entered: '', busy: false, result: '' },
+            // the account menu's Updates (moquiDesktop.release): {available, current, latest, newer, enabled, lastCheckMs, page}
+            releaseStatus: null,
+            releaseBox: { open: false, busy: false, result: '' },
             // speech on this computer (moqui.speech, plans/archive/Machine-Learning.md §2.10): whether the app has it, and its dialog
             speechBuilt: false,
             speechBox: { open: false, models: [], result: '' }
@@ -1318,6 +1359,11 @@ module.exports = {
     computed: {
         // the Android app (its notifications are its pushes, as MapsOffline's): its speech is on this device, and a
         // model's download may wait for an unmetered network
+        layoutEnabled() { return !this.phone && !!moqui.floats?.bindAccount; },
+        handheld() { return this.phone; },
+        keepHomeChat() { return this.layoutEnabled && !this.startPath && !!this.chatPanel; },
+        homeChatFloating() { return this.keepHomeChat && !!moqui.floats.find('homeChat', ''); },
+        homeChatTarget() { return this.homeChatFloating ? moqui.floats.target('homeChat', '') : null; },
         phone() { return !!(window.moquiDesktop && window.moquiDesktop.pushDelivers === true); },
         speechTitle() { return this.phone ? t('Speech on this device') : t('Speech on this computer'); },
         // the carrier call's bar: "On a call · 2:31" and who
@@ -1338,6 +1384,8 @@ module.exports = {
         meshOffered() { return !!(this.meshStatus && this.meshStatus.available); },
         // a host that keeps local addresses, with an account signed in
         lanOffered() { const desktop = host(); return !!(desktop && typeof desktop.lan === 'function' && this.state && this.state.signedIn); },
+        // a host with the release check (the apps; a browser has none)
+        releaseOffered() { const desktop = host(); return !!(desktop && typeof desktop.release === 'function'); },
         // the radio linked and connected: offline, what is sent goes by it
         meshUp() { return !!(this.meshStatus && this.meshStatus.connected && this.meshStatus.linked); },
         meshTip() {
@@ -1382,6 +1430,16 @@ module.exports = {
             const status = this.meshStatus || {};
             if (status.connected) return t('Connected') + (status.radioName ? ': ' + status.radioName : '');
             return t('Not connected') + (status.lastError ? ': ' + status.lastError : '');
+        },
+        // the radio's contacts were not read, so who sent a message is not known and it is left out; none once they were
+        meshContactsText() {
+            return fill(t('The radio did not give its contacts ({why}), so a message to it was left out: disconnect the radio, connect it again, and ask for the message once more.'),
+                { why: (this.meshStatus || {}).contactsError });
+        },
+        // two of the radio's contacts could have sent a message (their keys begin alike), so it was left out
+        meshSharedText() {
+            return fill(t('A message was left out at {when}, as two of the radio\'s contacts could have sent it: remove the one you do not need from the radio, in the app you set the radio up with.'),
+                { when: this.when((this.meshStatus || {}).sharedPrefixMs) });
         },
         meshLinkedText() {
             const status = this.meshStatus || {};
@@ -1568,6 +1626,11 @@ module.exports = {
             return this.view === start.view && moqui.objToSearch(start.parameters || {}) === this.currentSearch;
         },
         commsRel() { return String(this.commsPath || '/apps/BasicComms').replace(/^\/apps\/?/, ''); },
+        // that and the person's other comms apps (the clientConfig's calls.appRoots)
+        commsRels() {
+            const others = (this.config.calls && this.config.calls.appRoots) || [];
+            return [this.commsRel].concat(others.map((root) => String(root.path).replace(/^\/q?apps\//, '')));
+        },
         commsLink() { return this.linkBasePath + '/' + this.commsRel; },
         currentPath() { return this.basePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
         currentLinkPath() { return this.linkBasePath + (this.currentPathList.length ? '/' + this.currentPathList.join('/') : ''); },
@@ -1601,11 +1664,13 @@ module.exports = {
         shareTaskItem() { return this.quickCreateItems.find((item) => item.kind === 'task') || null; },
         // a share's files of which one at least is of a type Files keeps (moqui-mobile share.rs FILE_TYPES)
         shareFilesKept() { return this.shareBox.files.some((file) => file.files); },
+        // the apps of this shell's suite and of every one, whose providers it offers; the drawer lists them all
+        suiteApps() { return this.apps.filter((app) => !app.suite || !this.pageSuite || app.suite === this.pageSuite); },
         // the + menu's kinds of the apps (m-qapps-root quickCreateItems, with no record of a screen here)
         quickCreateItems() {
             const seen = {};
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.quickCreate) || []).forEach((item) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.quickCreate) || []).forEach((item) => {
                 if (!item.url || seen[item.url] || item.requiresRecord) return;
                 seen[item.url] = true;
                 out.push(Object.assign({ key: app.name + ':' + (item.kind || item.url), app: app.name }, item));
@@ -1625,17 +1690,17 @@ module.exports = {
         commsAppName() { return this.commsRel.split('/')[0]; },
         paletteSources() {
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteSources) || []).forEach((source) => {
                 if (!out.some((other) => other.group === source.group)) out.push(source);
             }));
             return out;
         },
-        paletteLead() { return moqui.shellPalette ? moqui.shellPalette.leadGroups(this.apps, this.commsAppName) : []; },
-        paletteScreens() { return moqui.shellPalette ? moqui.shellPalette.screens(this.apps) : []; },
+        paletteLead() { return moqui.shellPalette ? moqui.shellPalette.leadGroups(this.suiteApps, this.commsAppName) : []; },
+        paletteScreens() { return moqui.shellPalette ? moqui.shellPalette.screens(this.suiteApps) : []; },
         paletteActions() {
             const seen = {};
             const out = [];
-            this.apps.forEach((app) => ((app.providers && app.providers.paletteActions) || []).forEach((action) => {
+            this.suiteApps.forEach((app) => ((app.providers && app.providers.paletteActions) || []).forEach((action) => {
                 if (!action.url || seen[action.url]) return;
                 seen[action.url] = true;
                 out.push({ title: action.label, subtitle: app.title, icon: action.icon || 'sym_o_bolt', url: action.url });
@@ -1666,21 +1731,32 @@ module.exports = {
         },
         serverName() { return (this.config.server && this.config.server.name) || (this.config.shell && this.config.shell.title) || 'MR Moqui'; },
         userName() { return this.config.userFullName || this.config.username || ''; },
-        // the shell's counts as m-qapps-root shows them (its keys chat, email, messages, notifications), each opening its
-        // screen: here when the shell shows it (setUrl), else in an app window
+        // the header's counts: chat, mail with messages, and notifications of the shell's counts (m-qapps-root has more buttons, in
+        // an order of its own), each opening its screen: here when the shell shows it (setUrl), else in an app window. As
+        // there, one button is for mail and messages where the theme has both screens: it opens the mail screen, the unified
+        // inbox, its badge is the two counts added up and its label tells each. With one of the two the button is that one's
         countItems() {
-            const shell = (this.shellData && this.shellData.shell) || {};
+            const shell = (ownShell(this.shellData, this.shellSuite) || this.shellData || {}).shell || {};
             const commsRoot = String((this.config.calls && this.config.calls.appRoot) || '/qapps/BasicComms');
-            const items = [
-                { key: 'chat', icon: 'sym_o_chat', label: t('Chat'), link: commsRoot + '/Chat' },
-                { key: 'email', icon: 'sym_o_mail', label: t('Mail'), link: shell.mailScreen || commsRoot + '/Inbox' },
-                shell.messagesScreen ? { key: 'messages', icon: 'sym_o_forum', label: t('Messages'), link: shell.messagesScreen } : null,
-                { key: 'notifications', icon: 'sym_o_notifications', label: t('Notifications'), link: commsRoot }
+            const count = (key) => countOf(this.shellCounts, key);
+            const counted = (key, label) => (count(key) ? label + ': ' + count(key) : label);
+            const item = (key, icon, label, link) => ({ key, icon, label, link, count: count(key), name: counted(key, label) });
+            const both = counted('email', t('Mail')) + ', ' + counted('messages', t('Messages'));
+            return [
+                item('chat', 'sym_o_chat', t('Chat'), commsRoot + '/Chat'),
+                shell.mailScreen && shell.messagesScreen
+                    ? { key: 'mail', icon: 'sym_o_mail', label: both, link: shell.mailScreen, count: count('email') + count('messages'), name: both }
+                    : shell.messagesScreen ? item('messages', 'sym_o_forum', t('Messages'), shell.messagesScreen)
+                        : item('email', 'sym_o_mail', t('Mail'), shell.mailScreen || commsRoot + '/Inbox'),
+                item('notifications', 'sym_o_notifications', t('Notifications'), commsRoot)
             ];
-            return items.filter((item) => item).map((item) => Object.assign(item, { count: countOf(this.shellCounts, item.key) }));
         }
     },
     watch: {
+        startPath(value) {
+            const chat = this.layoutEnabled && moqui.floats.find('homeChat', '');
+            if (value && chat) moqui.floats.end(chat.id, false);
+        },
         // another person's request to verify that nothing here shows: asked in the shell's dialog; one asked that ended or
         // that a screen shows now (Chat, an encrypted room on the home, My devices) leaves the dialog to it
         shellVerifyFlows(list) {
@@ -1703,7 +1779,11 @@ module.exports = {
         // screen shown reads again itself). With a start screen there is no panel to read again: the server's start page
         // held back opens instead (startOnline), the one way it opens once the server answers.
         socketState(state) {
+            if (state === 'closed') this.socketDropped = true;
             if (state !== 'open') return;
+            // the server may have other settings since (shell.js asks for them again)
+            if (this.socketDropped) this.$emit('reconnected');
+            this.socketDropped = false;
             if (this.startPath) this.startOnline();
             else if (this.offline && !this.view) location.reload();
         },
@@ -1719,19 +1799,32 @@ module.exports = {
     },
     methods: {
         // the desktop app's side panel (plans/archive/Autofill-Tools.md §3.3): beside a web tab this shell is a 400 px column; a
-        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back
+        // count's badge names its comms view (chat, mail), which opens; the whole window again, the view it left comes back,
+        // or the home. A message left in Compose comes back as the draft it was saved as, once that save is answered
         onBrowse(event) {
             const detail = (event && event.detail) || {};
             if (detail.column) {
-                const item = detail.tab ? this.commsItems.find((one) => one.key === detail.tab) : null;
+                // the counts of mail and of messages are the mail view's, together (mail) or each alone; the missed calls the Dialer's
+                const key = { email: 'mail', messages: 'mail', calls: 'dialer' }[detail.tab] || detail.tab;
+                const item = key ? this.commsItems.find((one) => one.key === key) : null;
                 if (item && this.view !== item.view) {
-                    if (this.browseLeft == null) this.browseLeft = this.view ? location.pathname + location.search : '';
+                    if (this.browseLeft == null) {
+                        this.browseLeft = { url: this.view ? this.currentLinkUrl : '', compose: this.view === 'compose' ? this.$refs.view : null };
+                    }
                     this.setUrl(item.link);
                 }
             } else if (this.browseLeft != null) {
-                const back = this.browseLeft;
+                const { url, compose } = this.browseLeft;
                 this.browseLeft = null;
-                if (back) this.setUrl(back);
+                // the server's start page is not opened again for this (goHome), but for one that still waits
+                if (!url) { this.goHome(this.startWaiting); return; }
+                if (!compose) { this.setUrl(url); return; }
+                const now = this.currentLinkUrl;
+                Promise.resolve(compose.leaving).then(() => {
+                    if (this.currentLinkUrl !== now) return;
+                    const id = compose.mode === 'email' && !compose.sent ? compose.draft.emailMessageId : null;
+                    this.setUrl(id ? this.commsLink + '/Inbox/Compose?emailMessageId=' + encodeURIComponent(id) : url);
+                });
             }
         },
         // a web tab's page as the context of quick create (the desktop app's chrome, plans/archive/Autofill-Tools.md §3.10): the kind
@@ -1851,6 +1944,23 @@ module.exports = {
         t,
         // what a host command that failed says, in a toast
         failed(err) { this.$q.notify({ type: 'negative', message: String((err && err.message) || err) }); },
+        floatHomeChat(restore) {
+            if (!this.keepHomeChat || !moqui.floats.canFloat()) return false;
+            const id = moqui.floats.open('homeChat', '', { restore: !!restore });
+            if (id && !restore) moqui.floats.show(id);
+            return !!id;
+        },
+        // Only a bundled screen can replace this window's page. Never fetch a server component into the home.
+        async layoutScreen(url, floating) {
+            const target = this.route(url);
+            if (target && !floating) { this.setUrl(url); return true; }
+            if (target?.view === 'chat' && floating) return this.floatHomeChat() && 'homeChat';
+            if (this.isOffline) return false;
+            return new Promise(resolve => {
+                this.$q.dialog({ title: t('Open in an application window?'), message: url, html: false, cancel: true, focus: 'cancel' })
+                    .onOk(() => { this.openNewTab(url); resolve(true); }).onDismiss(() => resolve(false));
+            });
+        },
         // ---- the screens shown here, and the rest in app windows ----
         // the bundled comms screen of a view, under the paths shell.js named it
         componentOf(view) {
@@ -1866,9 +1976,11 @@ module.exports = {
             // Maps' Offline screen: the bundled offline Maps screen (the device's packages), online or not
             if (match && match[1] === MAPS_OFFLINE_PATH && this.componentOf('maps'))
                 return { view: 'maps', pathList: MAPS_OFFLINE_PATH.split('/'), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
+            // a link under any comms app the person may open, shown under this shell's
             const comms = this.commsRel;
-            if (!match || match[1].indexOf(comms + '/') !== 0) return null;
-            const view = SHELL_ROUTES[match[1].slice(comms.length + 1)];
+            const linked = match && this.commsRels.find((root) => match[1].indexOf(root + '/') === 0);
+            if (!linked) return null;
+            const view = SHELL_ROUTES[match[1].slice(linked.length + 1)];
             if (!view || !this.componentOf(view)) return null;
             return { view, pathList: comms.split('/').concat(VIEW_PATHS[view]), parameters: moqui.searchToObj(quest >= 0 ? text.slice(quest + 1) : '') };
         },
@@ -1991,8 +2103,8 @@ module.exports = {
         },
         // the home: the chat panel, or the build's start screen, in place or as the server's page. The server's page waits
         // while the server is out of reach (its load would fail, with no way back to the shell): the shell says so, and
-        // opens it when the server answers again (startOnline).
-        goHome() {
+        // opens it when the server answers again (startOnline). open false: the home as it is, without that page opened again.
+        goHome(open = true) {
             this.view = null; this.currentPathList = []; this.currentParameters = {}; this.backStack = []; this.activeContainers = {};
             this.startReplaced = null;
             if (this.isOffline && this.mapsOn && isMapsApp({ path: this.startPath })) {
@@ -2001,7 +2113,7 @@ module.exports = {
                 return;
             }
             this.startWaiting = !!this.startPath && !this.route(this.startPath) && this.isOffline;
-            if (this.startPath && !this.startWaiting) this.setUrl(this.startPath, null, null, false);
+            if (this.startPath && !this.startWaiting && (open || this.route(this.startPath))) this.setUrl(this.startPath, null, null, false);
         },
         // the server answers again (the socket open, or a request of the shell's answered by it): the server's start page
         // that waited opens, once; startWaiting is the one guard of every way here, and the offline start's reload waits
@@ -2072,7 +2184,8 @@ module.exports = {
             const left = this.inCall() ? moqui.call.leave().catch(() => null) : Promise.resolve();
             left.then(() => host().signOut(forget)).catch((err) => this.failed(err));
         },
-        // the user's apps and devices (/qapps/clientDevices), each to sign out; this app's own signs out here too
+        // the user's apps and devices (/qapps/clientDevices), each with the offline maps it downloaded, each to sign out;
+        // this app's own signs out here too
         // the notification check (plans/archive/Comms-Messaging.md §7.6): the host's state, read again after a fix
         openPushCheck() {
             this.pushBox.open = true;
@@ -2386,7 +2499,18 @@ module.exports = {
             this.meshAction('set', { positionOut: !!box.positionOut, latitudeE6: e6(box.latitude), longitudeE6: e6(box.longitude), kind: box.kind, path: String((own ? box.device : box.path) || ''), name: own ? String((found && found.name) || box.name || '') : '',
                 host: String(box.host || ''), port: Number(box.port) || 5000, poll: !!box.poll, background: !!box.background });
         },
-        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said
+        // linking asks a recent sign-in, which a new device key does not have (as turnContactsOn), and once more if the
+        // server still asks
+        meshLink() {
+            const reauth = moqui.reauth;
+            return (reauth ? reauth.ensure() : Promise.resolve()).then(() => this.meshAction('link')).then((linked) => {
+                if (linked && linked.reasonCode === 'reauthRequired' && reauth) return reauth.confirm().then(() => this.meshAction('link'));
+            }).catch((err) => {
+                if (err && err.reasonCode === 'cancelled') return;
+                this.failed((err && err.errors) || err);
+            });
+        },
+        // an action of the radio (set, link, keepKey, restoreKey): its status after, and what it said; answers what a link did
         meshAction(action, setting) {
             this.meshBox.busy = true;
             this.meshBox.result = action === 'link' ? t('Linking: the code goes from your radio to the server radio') : '';
@@ -2395,10 +2519,12 @@ module.exports = {
                 this.meshStatus = (answer && answer.status) || this.meshStatus;
                 const linked = answer && answer.linked;
                 if (!linked) this.meshBox.result = said[action] || '';
+                else if (linked.reasonCode === 'reauthRequired') this.meshBox.result = t('Confirm it is you to link this radio');
                 else if (linked.commandKey === 'kept') this.meshBox.result = t('Linked, with a command key for server commands from it.');
                 else if (linked.commandKey === 'reauthRequired') this.meshBox.result = t('Linked. Server commands from this radio need a command key: sign in again with your second factor, then link it again.');
                 else this.meshBox.result = t('Linked.');
-            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.meshBox.busy = false; });
+                return linked;
+            }, (err) => { this.meshBox.result = String((err && err.message) || err || t('That did not work')); }).then((linked) => { this.meshBox.busy = false; return linked; });
         },
         // ---- speech on this computer: the models, read as the dialog opens and every second while one downloads ----
         openSpeech() {
@@ -2456,6 +2582,25 @@ module.exports = {
                 this.lanBox.result = said || '';
             }, (err) => { this.lanBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.lanBox.busy = false; });
         },
+        // the release check (moquiDesktop.release): the status as the dialog opens, a check now, the daily switch
+        openRelease() {
+            Object.assign(this.releaseBox, { open: true, result: '' });
+            return this.releaseAction('status');
+        },
+        releaseAction(action) {
+            this.releaseBox.busy = true;
+            if (action !== 'status') this.releaseBox.result = '';
+            return host().release(action).then((answer) => {
+                this.releaseStatus = answer || null;
+                if (action === 'check' && answer) {
+                    this.releaseBox.result = answer.newer ? t('A newer release is out.') : answer.latest ? t('This app is up to date.') : t('No release found yet.');
+                }
+            }, (err) => { this.releaseBox.result = String((err && err.message) || err || t('That did not work')); }).then(() => { this.releaseBox.busy = false; });
+        },
+        openReleasePage() {
+            const page = this.releaseStatus && this.releaseStatus.page;
+            if (page) host().openExternal(page).catch((err) => { this.releaseBox.result = String((err && err.message) || err); });
+        },
         openDevices() {
             this.devicesOpen = true;
             this.devicesLoaded = false;
@@ -2468,8 +2613,19 @@ module.exports = {
             if (device.current) { this.devicesOpen = false; this.signOut(); return; }
             this.$q.dialog({ title: t('Sign out'), message: fill(t('Sign {name} out? It needs to sign in again.'), { name: device.deviceName }), cancel: true })
                 .onOk(() => moqui.request('/qapps/revokeClientDevice', { method: 'POST', params: { loginKey: device.loginKey, ...(device.grantId ? { grantId: device.grantId } : {}) } })
-                    .then(() => { this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey); }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
+                    .then((result) => {
+                        this.devices = this.devices.filter((other) => other.loginKey !== device.loginKey);
+                        this.showMadeKeys(device, (result && result.json && result.json.madeKeyList) || []);
+                    }, (err) => this.failed(err && err.status ? t('Not signed out') : err)));
         },
+        // the keys made on a device just signed out that still work, for Git or another machine: named, and ended from the list
+        showMadeKeys(device, keys) {
+            if (!keys.length) return;
+            this.$q.dialog({ title: t('Keys made on this device'), message: fill(t('These keys were made on {name} and still work. If you lost it, sign them out in this list too: {keys}'),
+                { name: device.deviceName, keys: keys.map((key) => key.deviceName + ' (' + key.scope + ')').join(', ') }) });
+        },
+        // a device's offline map in Apps and devices: its name and the revision the device took
+        packageLine(pkg) { return fill(t('Offline map {name}, revision {revision}'), { name: pkg.name, revision: pkg.revision }); },
         // in the user's zone, as the chat screens show times (moqui.chat.dateTime; COM-UI-007)
         when(millis) { return moqui.chat ? moqui.chat.dateTime(millis) : (millis ? new Date(Number(millis)).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : ''); },
         // as m-qapps-root, for the client's helpers (moqui.notifyMessages, handleAjaxError): the shell keeps no notify
@@ -2483,12 +2639,30 @@ module.exports = {
             if (!message || message.topic !== 'shellCounts') return;
             let counts = message.message;
             if (moqui.isString(counts)) { try { counts = JSON.parse(counts); } catch (err) { counts = null; } }
-            if (moqui.isPlainObject(counts)) this.shellCounts = counts;
+            const shown = moqui.isPlainObject(counts) && countsFor(this.shellSuite, counts, counts.suites);
+            if (shown) this.shellCounts = shown;
         }
     },
     created() {
         // the root the client's helpers talk to (toasts, links, a 401), as m-qapps-root is on /qapps
         moqui.webrootVue = this;
+        // with the requests whose path says no suite (the palette's search)
+        moqui.pageSuite = this.pageSuite;
+        if (this.layoutEnabled) {
+            moqui.floats.bindAccount(this.currentId + '.' + this.userId);
+            moqui.floats.register('homeChat', { title: t('Chat'), icon: 'sym_o_chat', defaultSize: { w: 480, h: 560 },
+                // The floating title bar takes the panel's actions so a short window has just one toolbar.
+                badge: () => this.homePanel?.unreadTotal,
+                actions: () => {
+                    const panel = this.homePanel;
+                    if (!panel || panel.roomId || panel.archivedView) return [];
+                    const actions = [];
+                    if (panel.unreadTotal) actions.push({ icon: 'sym_o_done_all', label: t('Mark all read'), run: () => panel.markAllRead() });
+                    actions.push({ icon: 'sym_o_open_in_new', label: t('Open in Comms'), run: () => panel.go(panel.linkBase) });
+                    return actions;
+                },
+                minSize: { w: 300, h: 260 }, place: 'right', dock: shown => { if (shown) this.goHome(); } });
+        }
         // the keys' Mod is Cmd on a Mac (moqui.keymap; the Search tooltip says so from the first render)
         if (moqui.keymap) { const nav = window.navigator || {}; moqui.keymap.isMac = /Mac|iPhone|iPad|iPod/.test(nav.platform || nav.userAgent || ''); }
         moqui.appRootPath = '';
@@ -2504,6 +2678,8 @@ module.exports = {
         }
     },
     mounted() {
+        if (this.layoutEnabled && moqui.layouts) this.layoutOff = moqui.layouts.watchAccount(this);
+        if (this.layoutEnabled && moqui.floats.wasFloated('homeChat', '')) this.floatHomeChat(true);
         // Back with no layer open goes back in the shell's history, and at the home answers that it did nothing (so
         // Android's back leaves the app there). With a start screen, the home is that screen: from anywhere else Back
         // goes back towards it, never to the chat panel or the apps. With no view (the shell itself showing: a start screen
@@ -2568,12 +2744,13 @@ module.exports = {
         this.countsTimer = setInterval(() => {
             if (this.notificationClient && this.notificationClient.isOpen()) return;
             moqui.request('/shellCounts').then((result) => {
-                const counts = result.json && moqui.isPlainObject(result.json.counts) ? result.json.counts : null;
+                const counts = result.json && countsFor(this.shellSuite, result.json.counts, result.json.suites);
                 if (counts) this.shellCounts = counts;
             }, () => {});
         }, 5 * 60 * 1000);
     },
     unmounted() {
+        if (this.layoutOff) this.layoutOff();
         if (this.onSimToldEvent) window.removeEventListener('moqui-sim-told', this.onSimToldEvent);
         if (this.onBrowseEvent) window.removeEventListener('moqui-browse', this.onBrowseEvent);
         if (this.onPageContextEvent) window.removeEventListener('moqui-page-context', this.onPageContextEvent);
@@ -2592,7 +2769,7 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, Fragment: _Fragment, createElementBlock: _createElementBlock, createElementVNode: _createElementVNode, renderList: _renderList, resolveDirective: _resolveDirective, withDirectives: _withDirectives, vShow: _vShow, normalizeClass: _normalizeClass, withKeys: _withKeys, resolveDynamicComponent: _resolveDynamicComponent, Teleport: _Teleport } = Vue
 
                 return function render(_ctx, _cache) {
                   const _component_q_btn = _resolveComponent("q-btn")
@@ -2628,12 +2805,14 @@ module.exports = {
                   const _component_m_assist_canvas = _resolveComponent("m-assist-canvas")
                   const _component_q_page = _resolveComponent("q-page")
                   const _component_q_page_container = _resolveComponent("q-page-container")
+                  const _component_m_float_layer = _resolveComponent("m-float-layer")
                   const _component_q_layout = _resolveComponent("q-layout")
                   const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createBlock(_component_q_layout, { view: "hHh lpR fFf" }, {
                     default: _withCtx(() => [
                       _withDirectives(_createVNode(_component_q_header, {
+                        id: "top",
                         elevated: "",
                         class: "bg-primary text-white"
                       }, {
@@ -2745,41 +2924,77 @@ module.exports = {
                                       _: 1
                                     }))
                                   : _createCommentVNode("", true),
-                              (_ctx.updateNeeded)
+                              (_ctx.outdated)
                                 ? (_openBlock(), _createBlock(_component_q_chip, {
                                     key: 4,
                                     dense: "",
                                     square: "",
-                                    color: "warning",
-                                    "text-color": "black",
-                                    icon: "sym_o_system_update"
+                                    color: "negative",
+                                    "text-color": "white",
+                                    icon: "sym_o_system_update",
+                                    class: "m-shell-outdated-chip"
                                   }, {
                                     default: _withCtx(() => [
-                                      _createTextVNode(_toDisplayString(_ctx.t('The server is newer than this app: update the app')), 1)
+                                      _createTextVNode(_toDisplayString(_ctx.t('This server needs a newer app: update the app')), 1)
                                     ]),
                                     _: 1
                                   }))
-                                : (_ctx.socketState === 'closed')
+                                : (_ctx.wrongKey)
                                   ? (_openBlock(), _createBlock(_component_q_chip, {
                                       key: 5,
                                       dense: "",
                                       square: "",
-                                      color: "grey-7",
+                                      color: "negative",
                                       "text-color": "white",
-                                      icon: "sym_o_sync_problem"
+                                      icon: "sym_o_gpp_bad",
+                                      class: "m-shell-wrong-key"
                                     }, {
                                       default: _withCtx(() => [
-                                        _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Reconnecting')), 1),
+                                        _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Server not trusted')), 1),
                                         _createVNode(_component_q_tooltip, null, {
                                           default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.t('Reconnecting')), 1)
+                                            _createTextVNode(_toDisplayString(_ctx.t('The server\'s key is not one this app was built for, so the app does not connect to it: something may be between this device and the server. Try another network; if it stays so, ask who gave you the app for a newer one.')), 1)
                                           ]),
                                           _: 1
                                         })
                                       ]),
                                       _: 1
                                     }))
-                                  : _createCommentVNode("", true),
+                                  : (_ctx.updateNeeded)
+                                    ? (_openBlock(), _createBlock(_component_q_chip, {
+                                        key: 6,
+                                        dense: "",
+                                        square: "",
+                                        color: "warning",
+                                        "text-color": "black",
+                                        icon: "sym_o_system_update"
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('The server is newer than this app: update the app')), 1)
+                                        ]),
+                                        _: 1
+                                      }))
+                                    : (_ctx.socketState === 'closed')
+                                      ? (_openBlock(), _createBlock(_component_q_chip, {
+                                          key: 7,
+                                          dense: "",
+                                          square: "",
+                                          color: "grey-7",
+                                          "text-color": "white",
+                                          icon: "sym_o_sync_problem"
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createElementVNode("span", { class: "gt-xs" }, _toDisplayString(_ctx.t('Reconnecting')), 1),
+                                            _createVNode(_component_q_tooltip, null, {
+                                              default: _withCtx(() => [
+                                                _createTextVNode(_toDisplayString(_ctx.t('Reconnecting')), 1)
+                                              ]),
+                                              _: 1
+                                            })
+                                          ]),
+                                          _: 1
+                                        }))
+                                      : _createCommentVNode("", true),
                               _createVNode(_component_q_btn, {
                                 flat: "",
                                 dense: "",
@@ -2808,7 +3023,7 @@ module.exports = {
                                   dense: "",
                                   "no-caps": "",
                                   icon: item.icon,
-                                  "aria-label": item.count ? item.label + ': ' + item.count : item.label,
+                                  "aria-label": item.name,
                                   onClick: $event => (_ctx.setUrl(item.link))
                                 }, {
                                   default: _withCtx(() => [
@@ -2836,7 +3051,7 @@ module.exports = {
                                 }, 1032, ["icon", "aria-label", "onClick"]))
                               }), 128)),
                               (_ctx.assistOn)
-                                ? (_openBlock(), _createBlock(_component_m_assist_button, { key: 6 }))
+                                ? (_openBlock(), _createBlock(_component_m_assist_button, { key: 8 }))
                                 : _createCommentVNode("", true),
                               _createVNode(_component_q_btn, {
                                 flat: "",
@@ -3130,6 +3345,32 @@ module.exports = {
                                                 [_directive_close_popup]
                                               ])
                                             : _createCommentVNode("", true),
+                                          (_ctx.releaseOffered)
+                                            ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                key: 7,
+                                                clickable: "",
+                                                class: "m-shell-updates",
+                                                onClick: _ctx.openRelease
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_icon, { name: "sym_o_system_update" })
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createVNode(_component_q_item_section, null, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Updates')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  })
+                                                ]),
+                                                _: 1
+                                              }, 8, ["onClick"])), [
+                                                [_directive_close_popup]
+                                              ])
+                                            : _createCommentVNode("", true),
                                           _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                             clickable: "",
                                             onClick: _ctx.openPrivacy
@@ -3189,7 +3430,7 @@ module.exports = {
                         ]),
                         _: 1
                       }, 512), [
-                        [_vShow, !(_ctx.homeRoom && !_ctx.view && _ctx.$q.screen.lt.md)]
+                        [_vShow, !(_ctx.homeRoom && !_ctx.homeChatFloating && !_ctx.view && _ctx.$q.screen.lt.md)]
                       ]),
                       _createVNode(_component_q_drawer, {
                         modelValue: _ctx.drawer,
@@ -3645,8 +3886,34 @@ module.exports = {
                                             _: 1
                                           }))
                                         : _createCommentVNode("", true),
-                                      (_ctx.meshDownText)
+                                      (_ctx.meshStatus.contactsError)
                                         ? (_openBlock(), _createBlock(_component_q_item, { key: 3 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-contacts" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshContactsText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshStatus.sharedPrefixMs)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 4 }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-shared" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.meshSharedText), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true),
+                                      (_ctx.meshDownText)
+                                        ? (_openBlock(), _createBlock(_component_q_item, { key: 5 }, {
                                             default: _withCtx(() => [
                                               _createVNode(_component_q_item_section, { class: "text-warning m-shell-mesh-down" }, {
                                                 default: _withCtx(() => [
@@ -3718,7 +3985,7 @@ module.exports = {
                                         class: "m-shell-mesh-link",
                                         label: _ctx.t('Link this radio'),
                                         loading: _ctx.meshBox.busy,
-                                        onClick: $event => (_ctx.meshAction('link'))
+                                        onClick: _ctx.meshLink
                                       }, null, 8, ["label", "loading", "onClick"]))
                                     : _createCommentVNode("", true),
                                   _createVNode(_component_q_btn, {
@@ -3783,7 +4050,7 @@ module.exports = {
                                     ? (_openBlock(), _createElementBlock("div", {
                                         key: 0,
                                         class: "text-caption text-warning m-shell-lan-unpinned"
-                                      }, _toDisplayString(_ctx.t('Not used yet: the app learns the server\'s key the next time it reaches it by its name.')), 1))
+                                      }, _toDisplayString(_ctx.t('Not used now: the app learns the server\'s key the next time it reaches it by its name.')), 1))
                                     : _createCommentVNode("", true)
                                 ]),
                                 _: 1
@@ -3861,6 +4128,170 @@ module.exports = {
                                     loading: _ctx.lanBox.busy,
                                     onClick: _ctx.saveLan
                                   }, null, 8, ["label", "loading", "onClick"]),
+                                  _withDirectives(_createVNode(_component_q_btn, {
+                                    flat: "",
+                                    "no-caps": "",
+                                    label: _ctx.t('Close')
+                                  }, null, 8, ["label"]), [
+                                    [_directive_close_popup]
+                                  ])
+                                ]),
+                                _: 1
+                              })
+                            ]),
+                            _: 1
+                          })
+                        ]),
+                        _: 1
+                      }, 8, ["modelValue", "onUpdate:modelValue"]),
+                      _createVNode(_component_q_dialog, {
+                        modelValue: _ctx.releaseBox.open,
+                        "onUpdate:modelValue": $event => ((_ctx.releaseBox.open) = $event)
+                      }, {
+                        default: _withCtx(() => [
+                          _createVNode(_component_q_card, {
+                            class: "m-shell-updates-box",
+                            style: {"min-width":"320px","max-width":"480px"}
+                          }, {
+                            default: _withCtx(() => [
+                              _createVNode(_component_q_card_section, { class: "text-h6" }, {
+                                default: _withCtx(() => [
+                                  _createTextVNode(_toDisplayString(_ctx.t('Updates')), 1)
+                                ]),
+                                _: 1
+                              }),
+                              (_ctx.releaseStatus)
+                                ? (_openBlock(), _createBlock(_component_q_list, {
+                                    key: 0,
+                                    dense: ""
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item, null, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, null, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_label, { caption: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.t('This app')), 1)
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createTextVNode(_toDisplayString(_ctx.releaseStatus.current), 1)
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }),
+                                      (_ctx.releaseStatus.available !== false)
+                                        ? (_openBlock(), _createBlock(_component_q_item, {
+                                            key: 0,
+                                            class: "m-shell-updates-latest"
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_item_label, { caption: "" }, {
+                                                    default: _withCtx(() => [
+                                                      _createTextVNode(_toDisplayString(_ctx.t('Latest release')), 1)
+                                                    ]),
+                                                    _: 1
+                                                  }),
+                                                  _createElementVNode("span", null, [
+                                                    _createTextVNode(_toDisplayString(_ctx.releaseStatus.latest || _ctx.t('None found yet')), 1),
+                                                    (_ctx.releaseStatus.newer)
+                                                      ? (_openBlock(), _createElementBlock("span", {
+                                                          key: 0,
+                                                          class: "text-positive"
+                                                        }, " · " + _toDisplayString(_ctx.t('newer than this app')), 1))
+                                                      : _createCommentVNode("", true)
+                                                  ]),
+                                                  (_ctx.releaseStatus.lastCheckMs)
+                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                        key: 0,
+                                                        caption: ""
+                                                      }, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.t('Checked')) + " " + _toDisplayString(_ctx.when(_ctx.releaseStatus.lastCheckMs)), 1)
+                                                        ]),
+                                                        _: 1
+                                                      }))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }))
+                                        : _createCommentVNode("", true)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              (_ctx.releaseStatus && _ctx.releaseStatus.available === false)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 1,
+                                    class: "q-pt-none text-body2 m-muted"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.t('This build of the app does not check for releases.')), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : (_ctx.releaseStatus)
+                                  ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                      key: 2,
+                                      class: "q-pt-none"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createVNode(_component_q_toggle, {
+                                          "model-value": _ctx.releaseStatus.enabled === true,
+                                          class: "m-shell-updates-daily",
+                                          label: _ctx.t('Check for a new release once a day'),
+                                          "onUpdate:modelValue": (on) => _ctx.releaseAction(on ? 'on' : 'off')
+                                        }, null, 8, ["model-value", "label", "onUpdate:modelValue"]),
+                                        _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('The app asks the project\'s code repository for its release tags and sends nothing about you, your account or this device. Privacy has the details.')), 1)
+                                      ]),
+                                      _: 1
+                                    }))
+                                  : _createCommentVNode("", true),
+                              (_ctx.releaseBox.result)
+                                ? (_openBlock(), _createBlock(_component_q_card_section, {
+                                    key: 3,
+                                    class: "text-body2 m-shell-updates-result"
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createTextVNode(_toDisplayString(_ctx.releaseBox.result), 1)
+                                    ]),
+                                    _: 1
+                                  }))
+                                : _createCommentVNode("", true),
+                              _createVNode(_component_q_card_actions, {
+                                align: "right",
+                                class: "q-gutter-xs"
+                              }, {
+                                default: _withCtx(() => [
+                                  (_ctx.releaseStatus && _ctx.releaseStatus.page)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 0,
+                                        unelevated: "",
+                                        "no-caps": "",
+                                        color: "primary",
+                                        class: "m-shell-updates-page",
+                                        label: _ctx.t('Open the release page'),
+                                        onClick: _ctx.openReleasePage
+                                      }, null, 8, ["label", "onClick"]))
+                                    : _createCommentVNode("", true),
+                                  (_ctx.releaseStatus && _ctx.releaseStatus.available !== false)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 1,
+                                        flat: "",
+                                        "no-caps": "",
+                                        label: _ctx.t('Check now'),
+                                        loading: _ctx.releaseBox.busy,
+                                        onClick: $event => (_ctx.releaseAction('check'))
+                                      }, null, 8, ["label", "loading", "onClick"]))
+                                    : _createCommentVNode("", true),
                                   _withDirectives(_createVNode(_component_q_btn, {
                                     flat: "",
                                     "no-caps": "",
@@ -4054,7 +4485,7 @@ module.exports = {
                               }),
                               _createVNode(_component_q_card_section, { class: "q-pt-none text-body2 m-muted" }, {
                                 default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('The apps signed in to your account with a key of their own. Sign one out if you no longer use it, or lost it.')), 1)
+                                  _createTextVNode(_toDisplayString(_ctx.t('The apps signed in to your account with a key of their own, and the offline maps each downloaded. Sign one out if you no longer use it, or lost it.')), 1)
                                 ]),
                                 _: 1
                               }),
@@ -4092,7 +4523,29 @@ module.exports = {
                                                 _createTextVNode(_toDisplayString(_ctx.t('Last used')) + " " + _toDisplayString(_ctx.when(device.lastUsedDate || device.fromDate)), 1)
                                               ]),
                                               _: 2
-                                            }, 1024)
+                                            }, 1024),
+                                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((device.packageList || []), (pkg) => {
+                                              return (_openBlock(), _createBlock(_component_q_item_label, {
+                                                key: pkg.packageId,
+                                                caption: "",
+                                                class: "m-shell-device-package"
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, {
+                                                    name: "sym_o_map",
+                                                    size: "xs"
+                                                  }),
+                                                  _createTextVNode(" " + _toDisplayString(_ctx.packageLine(pkg)), 1),
+                                                  (pkg.outdated)
+                                                    ? (_openBlock(), _createElementBlock("span", {
+                                                        key: 0,
+                                                        class: "text-warning"
+                                                      }, " · " + _toDisplayString(_ctx.t('built again since')), 1))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 2
+                                              }, 1024))
+                                            }), 128))
                                           ]),
                                           _: 2
                                         }, 1024),
@@ -4740,7 +5193,7 @@ module.exports = {
                           (_ctx.view)
                             ? _withDirectives((_openBlock(), _createBlock(_component_q_page, {
                                 key: 1,
-                                class: "m-shell-view"
+                                class: "m-shell-view m-layout-page"
                               }, {
                                 default: _withCtx(() => [
                                   (_ctx.viewComponent)
@@ -4754,27 +5207,45 @@ module.exports = {
                               }, 512)), [
                                 [_vShow, !_ctx.assistCanvasShown]
                               ])
-                            : _withDirectives((_openBlock(), _createBlock(_component_q_page, {
+                            : _createCommentVNode("", true),
+                          (!_ctx.view || _ctx.homeChatFloating)
+                            ? _withDirectives((_openBlock(), _createBlock(_component_q_page, {
                                 key: 2,
-                                class: "m-shell-home"
+                                class: "m-shell-home m-layout-page"
                               }, {
                                 default: _withCtx(() => [
                                   (!_ctx.startPath)
-                                    ? (_openBlock(), _createElementBlock("div", {
-                                        key: 0,
-                                        class: "m-shell-chat"
-                                      }, [
-                                        (_ctx.chatPanel)
-                                          ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.chatPanel), {
+                                    ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                        (_openBlock(), _createBlock(_Teleport, {
+                                          to: _ctx.homeChatTarget || 'body',
+                                          disabled: !_ctx.homeChatTarget
+                                        }, [
+                                          _createElementVNode("div", { class: "m-shell-chat" }, [
+                                            (_ctx.chatPanel)
+                                              ? (_openBlock(), _createBlock(_resolveDynamicComponent(_ctx.chatPanel), {
+                                                  key: 0,
+                                                  ref: panel => _ctx.homePanel = panel,
+                                                  home: "",
+                                                  floating: _ctx.homeChatFloating,
+                                                  onRoom: $event => (_ctx.homeRoom = $event)
+                                                }, null, 40, ["floating", "onRoom"]))
+                                              : (_openBlock(), _createElementBlock("div", {
+                                                  key: 1,
+                                                  class: "q-pa-md m-muted"
+                                                }, _toDisplayString(_ctx.t('Chat is not available on this server.')), 1))
+                                          ])
+                                        ], 8, ["to", "disabled"])),
+                                        (_ctx.homeChatFloating)
+                                          ? (_openBlock(), _createBlock(_component_q_btn, {
                                               key: 0,
-                                              home: "",
-                                              onRoom: $event => (_ctx.homeRoom = $event)
-                                            }, null, 40, ["onRoom"]))
-                                          : (_openBlock(), _createElementBlock("div", {
-                                              key: 1,
-                                              class: "q-pa-md m-muted"
-                                            }, _toDisplayString(_ctx.t('Chat is not available on this server.')), 1))
-                                      ]))
+                                              flat: "",
+                                              "no-caps": "",
+                                              icon: "sym_o_chat",
+                                              label: _ctx.t('Show Chat'),
+                                              onClick: $event => (_ctx.floatHomeChat())
+                                            }, null, 8, ["label", "onClick"]))
+                                          : _createCommentVNode("", true)
+                                      ], 64))
                                     : (_ctx.startWaiting)
                                       ? (_openBlock(), _createElementBlock("div", {
                                           key: 1,
@@ -4784,11 +5255,45 @@ module.exports = {
                                 ]),
                                 _: 1
                               }, 512)), [
-                                [_vShow, !_ctx.assistCanvasShown]
+                                [_vShow, !_ctx.view && !_ctx.assistCanvasShown]
                               ])
+                            : _createCommentVNode("", true)
                         ]),
                         _: 1
-                      })
+                      }),
+                      (_ctx.layoutEnabled)
+                        ? (_openBlock(), _createBlock(_component_m_float_layer, { key: 3 }, {
+                            default: _withCtx(() => [
+                              (!_ctx.startPath && _ctx.chatPanel && !_ctx.homeChatFloating)
+                                ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                    key: 0,
+                                    clickable: "",
+                                    "data-home-chat-float": "",
+                                    onClick: $event => (_ctx.floatHomeChat())
+                                  }, {
+                                    default: _withCtx(() => [
+                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_icon, { name: "sym_o_chat" })
+                                        ]),
+                                        _: 1
+                                      }),
+                                      _createVNode(_component_q_item_section, null, {
+                                        default: _withCtx(() => [
+                                          _createTextVNode(_toDisplayString(_ctx.t('Float Chat')), 1)
+                                        ]),
+                                        _: 1
+                                      })
+                                    ]),
+                                    _: 1
+                                  }, 8, ["onClick"])), [
+                                    [_directive_close_popup]
+                                  ])
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }))
+                        : _createCommentVNode("", true)
                     ]),
                     _: 1
                   }))
@@ -4810,14 +5315,23 @@ const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (match, key) =
 // test tools read), kept only here for the second factor's step, and dropped when that step ends.
 const held = new WeakMap();
 const message = (err) => String((err && (err.message || err.error)) || err || t('Sign-in failed'));
+const REASON_LABELS = {
+    session_expired: 'Your session expired. Sign in again to continue.',
+    unauthorized: 'Sign in again to continue.',
+    account_required: 'Sign in to use account features.'
+};
 
 module.exports = {
     name: 'DesktopSignIn',
     // asked: Add an account, from the shell of a signed-in one (which Cancel goes back to)
     // retryServer: the server a sign-in that did not finish was to, to try again
+    // state.signInAsked: a page of an account asked for its sign-in, {account, server, reason}: the account's own fields are
+    // filled in, the server that asks is named, and the host goes back to the page after it, or when it is closed
     props: { state: Object, failed: String, asked: Boolean, retryServer: String },
     data() {
-        const current = this.asked ? null
+        const wanted = this.state && this.state.signInAsked;
+        const current = wanted ? ((this.state && this.state.accounts) || []).find((account) => account.id === wanted.account)
+            : this.asked ? null
             : ((this.state && this.state.accounts) || []).find((account) => account.id === (this.state && this.state.current));
         return { server: this.retryServer || (current ? current.server : ''), username: current && !this.retryServer ? current.username : '', password: '', code: '',
             codeAsk: null, sent: false, busy: false, error: '', providers: [], waiting: false, accounts: (this.state && this.state.accounts) || [],
@@ -4832,12 +5346,36 @@ module.exports = {
         asksMode() { return !!(this.state && this.state.deviceMode === 'choose'); },
         modeReady() { return !this.asksMode || !!this.deviceMode; },
         ready() { return this.codeAsk ? !!this.code.trim() : !!(this.server.trim() && this.username.trim() && this.password && this.modeReady); },
-        canCancel() { return this.asked && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); }
+        askedBy() { return (this.state && this.state.signInAsked) || null; },
+        askedText() { return fill(t('{server} asks you to sign in.'), { server: this.askedBy ? this.askedBy.server : '' }); },
+        canCancel() { return (this.asked || !!this.askedBy) && this.accounts.some((account) => account.id === (this.state && this.state.current) && account.signedIn); },
+        // what takes a report here, in an app that has it; the menu is only there with one
+        reporter() {
+            const bridge = host();
+            if (bridge && typeof bridge.reportIssue === 'function') return () => bridge.reportIssue();
+            if (typeof moqui.reportIssue === 'function') return () => moqui.reportIssue();
+            return typeof window.moquiReportIssue === 'function' ? () => window.moquiReportIssue() : null;
+        },
+        reasonText() { return this.askedBy ? t(REASON_LABELS[this.askedBy.reason] || REASON_LABELS.unauthorized) : ''; }
     },
-    beforeUnmount() { held.delete(this); },
+    mounted() {
+        // Android's Back closes a sign-in that a page asked for, as Cancel does
+        if (this.askedBy && moqui.back) moqui.back.base = () => {
+            if (!this.canCancel || this.busy) return false;
+            this.cancel();
+            return true;
+        };
+    },
+    beforeUnmount() {
+        held.delete(this);
+        if (this.askedBy && moqui.back) moqui.back.base = null;
+    },
     methods: {
         // the apps' privacy notice (docs/Privacy.md, SEC-CLI-122), before an account signs in too
         openPrivacy() { moqui.shellPrivacy(); },
+        reportIssue() {
+            Promise.resolve(this.reporter()).catch((err) => { this.error = message(err); });
+        },
         t,
         submit() {
             if (!this.ready || this.busy) return;
@@ -4847,11 +5385,13 @@ module.exports = {
             host().signIn({ server: this.server.trim(), username: this.username.trim(), password: held.get(this) || '', code: this.code.trim(),
                 deviceMode: this.asksMode ? this.deviceMode : null }).then((answer) => {
                 this.busy = false;
-                // signed in: the host shows the account's shell
+                // signed in: the host shows the account's shell, which opens the page that asked again
                 if (answer && answer.status === 'code') {
                     this.codeAsk = { text: answer.text, sendable: answer.sendable || [] };
                     this.code = '';
-                } else held.delete(this);
+                } else {
+                    held.delete(this);
+                }
             }, (err) => {
                 this.busy = false;
                 this.error = message(err);
@@ -4878,7 +5418,7 @@ module.exports = {
         },
         cancelSso() { host().ssoCancel().then(() => { this.waiting = false; }, (err) => { this.error = message(err); }); },
         back() { held.delete(this); this.codeAsk = null; this.code = ''; this.sent = false; this.error = ''; },
-        cancel() { host().switchAccount(this.state.current).catch((err) => { this.error = message(err); }); },
+        cancel() { (this.askedBy ? host().signInClosed() : host().switchAccount(this.state.current)).catch((err) => { this.error = message(err); }); },
         sendCode(factor) {
             this.busy = true;
             this.sent = false;
@@ -4889,7 +5429,7 @@ module.exports = {
             }, (err) => { this.busy = false; this.error = message(err); });
         },
         choose(account) {
-            if (account.signedIn) { host().switchAccount(account.id); return; }
+            if (account.signedIn && !(this.askedBy && this.askedBy.account === account.id)) { host().switchAccount(account.id); return; }
             this.server = account.server;
             this.username = account.username;
             this.password = '';
@@ -4909,22 +5449,24 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, openBlock: _openBlock, createElementBlock: _createElementBlock, createCommentVNode: _createCommentVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, createBlock: _createBlock, renderList: _renderList, Fragment: _Fragment, createTextVNode: _createTextVNode, withModifiers: _withModifiers } = Vue
+                const { toDisplayString: _toDisplayString, createElementVNode: _createElementVNode, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, resolveDirective: _resolveDirective, openBlock: _openBlock, createBlock: _createBlock, withDirectives: _withDirectives, createCommentVNode: _createCommentVNode, createElementBlock: _createElementBlock, renderList: _renderList, Fragment: _Fragment, withModifiers: _withModifiers } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_q_item_section = _resolveComponent("q-item-section")
+                  const _component_q_item = _resolveComponent("q-item")
+                  const _component_q_list = _resolveComponent("q-list")
+                  const _component_q_menu = _resolveComponent("q-menu")
+                  const _component_q_btn = _resolveComponent("q-btn")
                   const _component_q_card_section = _resolveComponent("q-card-section")
                   const _component_q_input = _resolveComponent("q-input")
                   const _component_q_radio = _resolveComponent("q-radio")
-                  const _component_q_btn = _resolveComponent("q-btn")
                   const _component_q_card_actions = _resolveComponent("q-card-actions")
                   const _component_q_card = _resolveComponent("q-card")
                   const _component_q_form = _resolveComponent("q-form")
                   const _component_q_item_label = _resolveComponent("q-item-label")
                   const _component_q_icon = _resolveComponent("q-icon")
-                  const _component_q_item_section = _resolveComponent("q-item-section")
                   const _component_q_tooltip = _resolveComponent("q-tooltip")
-                  const _component_q_item = _resolveComponent("q-item")
-                  const _component_q_list = _resolveComponent("q-list")
+                  const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createElementBlock("div", { class: "m-shell-sign-in q-pa-md" }, [
                     _createVNode(_component_q_form, { onSubmit: _ctx.submit }, {
@@ -4936,10 +5478,65 @@ module.exports = {
                           default: _withCtx(() => [
                             _createVNode(_component_q_card_section, null, {
                               default: _withCtx(() => [
-                                _createElementVNode("div", { class: "text-h6" }, _toDisplayString(_ctx.codeAsk ? _ctx.t('Authentication code') : _ctx.t('Sign in to a server')), 1),
-                                (_ctx.failed || _ctx.error)
+                                _createElementVNode("div", { class: "m-shell-sign-in-header" }, [
+                                  _createElementVNode("div", { class: "text-h6" }, _toDisplayString(_ctx.codeAsk ? _ctx.t('Authentication code') : _ctx.t('Sign in to a server')), 1),
+                                  (_ctx.reporter)
+                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                        key: 0,
+                                        flat: "",
+                                        round: "",
+                                        dense: "",
+                                        icon: "sym_o_more_vert",
+                                        "aria-label": _ctx.t('More options')
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_menu, {
+                                            anchor: "bottom right",
+                                            self: "top right"
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_list, { dense: "" }, {
+                                                default: _withCtx(() => [
+                                                  _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                                    clickable: "",
+                                                    onClick: _ctx.reportIssue
+                                                  }, {
+                                                    default: _withCtx(() => [
+                                                      _createVNode(_component_q_item_section, null, {
+                                                        default: _withCtx(() => [
+                                                          _createTextVNode(_toDisplayString(_ctx.t('Report an issue')), 1)
+                                                        ]),
+                                                        _: 1
+                                                      })
+                                                    ]),
+                                                    _: 1
+                                                  }, 8, ["onClick"])), [
+                                                    [_directive_close_popup]
+                                                  ])
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          })
+                                        ]),
+                                        _: 1
+                                      }, 8, ["aria-label"]))
+                                    : _createCommentVNode("", true)
+                                ]),
+                                (_ctx.askedBy)
                                   ? (_openBlock(), _createElementBlock("div", {
                                       key: 0,
+                                      role: "status",
+                                      class: "m-shell-sign-in-reason"
+                                    }, [
+                                      _createElementVNode("div", { class: "text-weight-medium" }, _toDisplayString(_ctx.askedText), 1),
+                                      _createElementVNode("div", null, _toDisplayString(_ctx.reasonText), 1)
+                                    ]))
+                                  : _createCommentVNode("", true),
+                                (_ctx.failed || _ctx.error)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 1,
                                       role: "alert",
                                       class: "text-negative q-mt-sm"
                                     }, _toDisplayString(_ctx.error || _ctx.failed), 1))
@@ -6515,7 +7112,7 @@ const messageTemplate = `
             <chat-edit v-if="room.isEditing(item)" :room="room" :item="item"></chat-edit>
             <chat-rich v-else-if="item.event.rich" :item="item" :room="room"></chat-rich>
             <div v-else-if="item.bodyHtml && !item.poll && !item.event.calEvent && !item.event.sticker && !item.event.location" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                    v-html="item.bodyHtml" @click="room.bodyClick($event)"></div>
+                    v-html="item.bodyHtml" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
             <!-- an answer to a button (content.postback: tapped here, or an RCS reply) -->
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
@@ -6528,7 +7125,7 @@ const messageTemplate = `
                 <div class="q-pl-sm" style="min-width:0">
                     <div class="text-caption m-muted"><q-icon name="sym_o_forward" size="14px" class="q-mr-xs"></q-icon>{{room.forwardedText(item.forwardOf)}}</div>
                     <div v-if="item.forwardOf.body" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                            v-html="item.forwardOf.body" @click="room.bodyClick($event)"></div>
+                            v-html="item.forwardOf.body" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
                 </div>
             </div>
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
@@ -6622,7 +7219,7 @@ const messageTemplate = `
                         <q-tooltip>{{room.isVideo(file) ? room.t('Play') : room.t('Download')}} {{file.fileName}}</q-tooltip></q-chip>
                 </template>
             </div>
-            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px">
+            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-card v-for="preview in item.linkPreviews" :key="preview.url" flat bordered class="row no-wrap q-pa-sm q-mb-xs m-chat-link-preview">
                     <div class="self-stretch bg-primary q-mr-sm" style="width:3px;border-radius:2px"></div>
                     <div class="col" style="min-width:0">
@@ -6814,7 +7411,7 @@ const calCardTemplate = `
             <div class="text-weight-medium m-chat-cal-title" :class="{ 'text-strike': cal.cancelled }" style="overflow-wrap:anywhere">{{cal.title}}</div>
             <div class="text-body2 m-chat-cal-when">{{when}}</div>
             <div v-if="zoneNote" class="text-caption m-muted m-chat-cal-zone">{{zoneNote}}</div>
-            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place">
+            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-icon name="sym_o_location_on" size="16px" class="q-mr-xs"></q-icon>
                 <a :href="placeUrl" target="_blank" rel="noopener noreferrer" class="ellipsis" :title="room.t('Find it on the map')" @click.stop>{{cal.place}}</a></div>
         </div>
@@ -6918,7 +7515,7 @@ const chatCalCard = {
             this.busy = true;
             this.room.answerCalEvent(this.item, params).then((json) => {
                 this.busy = false;
-                if (json && json.eventUrl) this.eventUrl = json.eventUrl;
+                if (json && json.eventUrl) this.eventUrl = moqui.withPageParameters(json.eventUrl);
             }, () => { this.busy = false; });
         }
     },
@@ -7115,7 +7712,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div v-if="state === 'live'" class="row q-mt-xs" style="gap:4px">
-        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(position)"></q-btn>
+        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(position)"></q-btn>
         <q-btn v-if="position" flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(position)"></q-btn>
         <template v-if="view.owner">
             <q-btn v-if="!sentFrom" flat dense no-caps size="sm" color="primary" class="m-chat-live-here" :label="nativeApp ? room.t('Send from this device') : room.t('Send from here')" @click.stop="sendHere"></q-btn>
@@ -7134,7 +7731,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div class="row q-mt-xs" style="gap:4px">
-        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(place)"></q-btn>
+        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(place)"></q-btn>
         <q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(place)"></q-btn>
     </div>
 </q-card>`;
@@ -7452,7 +8049,7 @@ const editTemplate = `
 
 // ---- the composer of the room or of a thread ----
 const composerTemplate = `
-<div class="m-chat-composer" @keydown.capture="onKeydown" @paste="onPaste">
+<div class="m-chat-composer" data-page-foot @keydown.capture="onKeydown" @paste="onPaste">
     <!-- the room's scheduled messages (Comms-Messaging phase 15): a line that opens their list -->
     <div v-if="!threadRoot && room.scheduledLineText" class="row items-center no-wrap q-pl-sm q-mb-xs text-caption cursor-pointer m-chat-scheduled-bar"
             role="button" tabindex="0" @click="room.openScheduled()" @keydown.enter="room.openScheduled()">
@@ -7670,9 +8267,10 @@ const chatComposer = {
             const has = !isEmptyHtml(this.body);
             // an encrypted room's draft stays in this page, never in the browser's storage (C7)
             if (this.room.sealed) { sealedDrafts[this.draftKey] = has ? this.body : null; storage.set(this.draftKey, null); return; }
-            storage.set(this.draftKey, has ? this.body : null);
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            moqui.chat.storeDraft(this.draftKey, has ? this.body : null, storage.set);
+            this.draftChanged();
         },
+        draftChanged() { window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } })); },
         focus() {
             const editor = this.$refs.editor && this.$refs.editor.editor;
             if (editor) editor.commands.focus('end');
@@ -7731,10 +8329,13 @@ const chatComposer = {
             this.nextRcsOnly = null;
             this.sending = true;
             if (!this.threadRoot) this.room.composerSuggests = [];
+            // the stored draft goes once the message is kept or answered: a page closed before that still has the text
+            const release = this.room.sealed || isEmptyHtml(body) ? null : moqui.chat.holdDraft(this.draftKey, body, storage.set);
+            const safe = release && (() => { release(); this.draftChanged(); });
             this.clear();
             this.viewOnce = false;
             this.room.sendMessage({ body: isEmptyHtml(body) ? '' : body, attachmentIds: ids, files: files.filter((file) => file.chatAttachmentId),
-                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }).then(() => {
+                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }, safe).then(() => {
                 this.sending = false;
                 this.$nextTick(() => this.focus());
             }, () => {
@@ -7742,6 +8343,7 @@ const chatComposer = {
                 this.sending = false;
                 this.body = body;
                 this.files = files;
+                if (safe) { safe(); this.saveDraft(); }
             });
         },
         // Send's RCS item: this one message RCS only, or with SMS allowed (plans/archive/Comms-Messaging2.md §1)
@@ -7760,9 +8362,9 @@ const chatComposer = {
         clear() {
             this.body = '';
             this.files = [];
-            storage.set(this.draftKey, null);
+            moqui.chat.storeDraft(this.draftKey, null, storage.set);
             sealedDrafts[this.draftKey] = null;
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            this.draftChanged();
             this.room.typingStop();
         },
         // the network button's choice (Comms-Messaging §11.1): the room opens that way with this draft's text added to its
@@ -7994,10 +8596,11 @@ const chatComposer = {
     mounted() {
         // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
         if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
-        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
+        const stored = () => moqui.chat.ownDraft(this.draftKey, storage.get(this.draftKey));
+        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : stored();
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
-        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = storage.get(this.draftKey); if (later && isEmptyHtml(this.body)) this.body = later; });
+        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = stored(); if (later && isEmptyHtml(this.body)) this.body = later; });
         this.room.registerComposer(this, this.threadRoot);
     },
     beforeUnmount() {
@@ -8512,7 +9115,7 @@ const roomTemplate = `
             <div v-else-if="side === 'links'" class="col scroll m-chat-tab" style="min-height:0" data-pane="links" @scroll="onTabScroll">
                 <div v-if="sealed" class="q-pa-sm m-muted text-caption m-chat-links-sealed" role="note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('The server cannot read the links of an encrypted room: these are the links of the messages opened on this device.')}}</div>
                 <q-linear-progress v-if="tabs.links.loading" indeterminate color="primary"></q-linear-progress>
-                <q-list dense separator>
+                <q-list dense separator :data-links-off="filtered === 'spam' || undefined">
                     <q-item v-for="link in tabs.links.list" :key="link.eventSeq + ':' + link.url" class="m-chat-link" :data-seq="link.eventSeq">
                         <q-item-section avatar><q-avatar size="40px" rounded class="m-tonal text-primary" icon="sym_o_link"></q-avatar></q-item-section>
                         <q-item-section style="min-width:0">
@@ -8584,9 +9187,11 @@ const roomTemplate = `
                 <div class="q-pa-sm text-caption row no-wrap items-start m-chat-room-label" :data-e2ee="label.state">
                     <q-icon :name="label.icon" size="16px" class="q-mr-xs" :class="label.lock ? 'text-positive' : 'm-muted'"></q-icon><span class="col">{{label.banner || label.text}}</span></div>
                 <div v-if="isMember && !isDirect && !access.isArchived" class="q-pa-sm row no-wrap items-end q-gutter-x-xs">
-                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
+                <!-- a guest whom the app that mounts Chat can invite to the room (inviteOutside of its root) -->
+                <q-btn v-if="outsideOffered" flat no-caps icon="sym_o_group_add" class="q-ml-sm m-chat-invite-outside" :label="inviteOutside.text" @click="goInviteOutside"></q-btn>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
                 <q-list dense>
                     <q-item v-for="person in members.filter((one) => !one.textMember)" :key="person.userId || person.chatActorId">
@@ -8618,6 +9223,17 @@ const roomTemplate = `
                                 </q-list></q-menu>
                             </q-btn>
                         </q-item-section>
+                    </q-item>
+                </q-list>
+                <!-- people of other XMPP servers who were taken out, for the owner and moderators -->
+                <q-list v-if="canModerate && removedMembers.length" dense class="m-chat-removed">
+                    <q-item-label header>{{t('Taken out of the room')}}</q-item-label>
+                    <q-item v-for="person in removedMembers" :key="person.chatActorId">
+                        <q-item-section avatar><m-avatar :name="person.name" size="32px"></m-avatar></q-item-section>
+                        <q-item-section><q-item-label>{{person.name}}</q-item-label>
+                            <q-item-label v-if="person.name !== person.remoteJid" caption>{{person.remoteJid}}</q-item-label></q-item-section>
+                        <q-item-section side><q-btn flat dense no-caps size="sm" color="primary" class="m-chat-invite-back" :label="t('Invite back')"
+                                :loading="invitingBack === person.chatActorId" :disable="!!invitingBack" @click="inviteBack(person)"></q-btn></q-item-section>
                     </q-item>
                 </q-list>
             </div>
@@ -8681,7 +9297,7 @@ const roomTemplate = `
             <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
-            <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
+            <m-drop-down v-if="visibilityOptions.length > 1" v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
         <!-- XMPP federation (plans/archive/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
         <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
@@ -8699,7 +9315,7 @@ const roomTemplate = `
             <q-list dense separator class="m-chat-room-bridges">
                 <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)">
                     <q-item-section>
-                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
+                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridgeLink(bridge)" :href="bridgeLink(bridge)" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption, bridge.meshChannel)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
@@ -9087,7 +9703,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, inviteOutside: null, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -9158,7 +9774,7 @@ const chatRoom = {
         // Android's FLAG_SECURE while this room is shown (phase 21): the setting, or the member's own switch here
         screenWanted() { return this.state === 'ready' && moqui.chat.screen.wanted((this.prefs || {}).screenSecurity || 'off', this.room, this.member); },
         screenAvailable() { return moqui.chat.screen.available(); },
-        stickerManageUrl() { return String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'; },
+        stickerManageUrl() { return moqui.withPageParameters(String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'); },
         timerNote() { return this.timerSeconds ? fill(t('This room\'s messages disappear after {time}: the event\'s card goes too'), { time: this.timerLabel }) : ''; },
         timerShort() { return moqui.chat.expiry.short(this.timerSeconds, t); },
         timerBlocked() {
@@ -9211,8 +9827,11 @@ const chatRoom = {
         // invite links (Comms-Messaging §18.3 phase 17): a private room's moderators, a public room's members
         inviteOffered() {
             const type = this.room && this.room.roomTypeEnumId;
-            if (!this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
+            if (this.hide.outsideLinks || !this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
+        },
+        outsideOffered() {
+            return !!this.inviteOutside && this.canModerate && !this.access.isArchived && this.room.roomTypeEnumId === 'CrtPrivate';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
         // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
@@ -9376,7 +9995,10 @@ const chatRoom = {
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
-            return [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }, { value: 'CrvUsers', label: t('Anyone in the organization (public)') }];
+            const options = [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }];
+            // a room that is public already keeps its choice where the app that mounts Chat makes none
+            if (!this.hide.publicRooms || (this.room && this.room.visibilityEnumId === 'CrvUsers')) options.push({ value: 'CrvUsers', label: t('Anyone in the organization (public)') });
+            return options;
         },
         readersBySeq() {
             const out = {};
@@ -9409,15 +10031,11 @@ const chatRoom = {
         typingText() {
             void this.tick;
             if (!moqui.chat || this.prefs.typing === false) return '';
-            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
-            if (!ids.length) return '';
-            const names = ids.map((id) => this.nameOf(id).split(' ')[0]);
-            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
-            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
-            if (said) return fill(t('{name}: {text}'), { name: names[0], text: said });
-            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
-            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
-            return t('Several people are typing…');
+            // the user's own other tabs after the others
+            const own = moqui.chat.typingOwnTabs(moqui.chat.state, this.roomId, Date.now());
+            const mine = !own.length ? '' : own.length === 1 ? fill(t('You are typing in another tab ({tab})…'), { tab: own[0] })
+                : fill(t('You are typing in other tabs ({tabs})…'), { tabs: own.join(', ') });
+            return [this.othersTyping(), mine].filter((text) => text).join(' ');
         }
     },
     watch: {
@@ -9476,8 +10094,10 @@ const chatRoom = {
         waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // the address of what the browser fetches by itself: it says what the page is of, as no header does (moqui.withPageParameters)
+        fetchedUrl(name, query) { return moqui.withPageParameters(this.url(name) + '?' + query); },
         // a video's poster (make#AttachmentMedia, Media §2.5)
-        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
+        posterUrl(file) { return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'); },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -9606,7 +10226,7 @@ const chatRoom = {
                     // an encrypted room's draft stays in this page (C7); the room's own draft is kept, this one after it
                     const key = draftPrefix() + target;
                     if (sealed) sealedDrafts[key] = moqui.chat.joinDrafts(sealedDrafts[key], text);
-                    else storage.set(key, moqui.chat.joinDrafts(storage.get(key), text));
+                    else moqui.chat.addToDraft(key, text, storage);
                     window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: target } }));
                     const note = moqui.chat.moveNote(this.sealed, sealed, way.network);
                     if (note) moqui.notifyMessages([{ type: 'info', message: note }]);
@@ -9731,6 +10351,9 @@ const chatRoom = {
             if (moqui.call) moqui.call.startCall(Object.assign({ chatRoomId: this.roomId, video: video !== false }, this.sealed ? { requireE2ee: true } : {}));
         },
         go(target) { if (target) this.$root.setUrl(target); },
+        goInviteOutside() {
+            moqui.request(this.inviteOutside.url, { params: { thing: 'room:' + this.roomId } }).then((result) => this.go((result.json || {}).screenUrl), moqui.handleAjaxError);
+        },
         // Sign out (the single-room mode): the client's shell signs the account out itself (its confirm, what waits unsent);
         // the web page follows the logout link, through m-qapps-root's logoutClick (the push, crypto and screens' hooks first)
         signOut(event) {
@@ -9843,6 +10466,9 @@ const chatRoom = {
             return this.get('roomView', { chatRoomId: roomId, aroundSeq: aroundSeq || '', limit: 50 }).then((json) => {
                 if (this.roomId !== roomId || (json.room && json.room.chatRoomId !== roomId)) return;
                 if (!json.room) { this.state = 'missing'; return; }
+                // what the app that mounts Chat leaves out of a room
+                this.hide = json.hide || {};
+                this.inviteOutside = json.inviteOutside || null;
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -9880,6 +10506,7 @@ const chatRoom = {
             this.member = member;
             this.access = json.access || {};
             this.members = json.memberList || [];
+            this.removedMembers = json.removedList || [];
             this.members.forEach((person) => { if (person.name) this.names[person.userId] = person.name; });
             if (moqui.chat) moqui.chat.watchUsers(this.members.map((person) => person.userId));
             this.loadTrust();
@@ -10184,14 +10811,15 @@ const chatRoom = {
             if (event.type === 'message') {
                 const person = this.members.find((item) => item.userId === event.senderUserId);
                 // a member who turned read receipts off has no marker to move
-                if (person && person.lastReadEventSeq != null) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
-                if (event.senderUserId === me) this.myLastRead = Math.max(this.myLastRead, seq);
+                // (nor does a message that came late: its sender may not have seen what came before it, append#Event)
+                if (person && person.lastReadEventSeq != null && !event.late) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
+                if (event.senderUserId === me) { if (!event.late) this.myLastRead = Math.max(this.myLastRead, seq); }
                 else {
                     this.maybeMarkRead();
                     const mentioned = (event.mentions || []).includes(me);
                     const level = (this.member && this.member.notificationLevelEnumId) || 'CnlAll';
                     const wants = mentioned || (level === 'CnlAll' && !(this.member && this.member.isMuted));
-                    if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
+                    if (wants && !event.backfill && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
                 }
             }
             // the timer changed (by anyone): an encrypted room's next message here starts a new key, so no session spans two
@@ -10222,6 +10850,20 @@ const chatRoom = {
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
+        // what the others in the room type, as one line
+        othersTyping() {
+            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
+            if (!ids.length) return '';
+            // a name each, or one for each tab of who types in two
+            const names = moqui.chat.typingNames(moqui.chat.state, this.roomId, ids, (id) => this.nameOf(id).split(' ')[0]);
+            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
+            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
+            if (said) return fill(t('{name}: {text}'), { name: this.nameOf(ids[0]).split(' ')[0], text: said });
+            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
+            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
+            if (ids.length === 1) return fill(t('{a} and {b} are typing…'), { a: names.slice(0, -1).join(', '), b: names[names.length - 1] });
+            return t('Several people are typing…');
+        },
         typingNow() { if (this.prefs.typing !== false && this.canPost && moqui.chat) moqui.chat.typing(this.roomId); },
         typingStop() { if (moqui.chat) moqui.chat.typing(this.roomId, false); },
 
@@ -10232,7 +10874,8 @@ const chatRoom = {
         // A message goes through the chat store's outbox (moqui.chat.send): kept in the page first, so one sent offline, or
         // one whose answer is lost, goes later and is not sent twice (the server knows its clientRef). Its row is the
         // outbox's until the answer or its push (onSent). Rejects when the outbox cannot keep it; resolves otherwise.
-        sendMessage(message) {
+        // onSafe is called once the message is safe (moqui.chat.send), or answered where there is no outbox
+        sendMessage(message, onSafe) {
             const threadRoot = message.threadRoot ? Number(message.threadRoot) : null;
             const replyTo = threadRoot ? null : (message.replyTo || this.replyTo);
             const params = { body: message.body || '', replyToEventSeq: replyTo ? replyTo.eventSeq : '', threadRootEventSeq: threadRoot || '',
@@ -10275,18 +10918,19 @@ const chatRoom = {
             }
             if (!moqui.chat || !moqui.chat.send) {
                 return this.post('send', Object.assign({ chatRoomId: this.roomId }, params)).then((json) => {
+                    if (onSafe) onSafe();
                     this.onSent({ chatRoomId: this.roomId, threadRootEventSeq: threadRoot, json });
                     return json;
                 }, restore);
             }
+            const noWait = () => moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
             return moqui.chat.send({ chatRoomId: this.roomId, url: this.url('send'), params, text: plainOf(message.body) || t('Files'),
-                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }).then((outcome) => {
+                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }, onSafe).then((outcome) => {
                 if (outcome && outcome.failed && outcome.error) moqui.notifyMessages([{ type: 'warning', message: outcome.error }]);
-                return outcome;
-            }, (err) => {
-                moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
-                return restore(err);
-            });
+                else if (outcome && outcome.unkept) noWait();
+                // neither sent nor waiting: the composer takes it back
+                return outcome && outcome.unkept ? restore(outcome) : outcome;
+            }, (err) => { noWait(); return restore(err); });
         },
         // a message of this room answered (now, or later from the outbox): in its place, and read
         onSent(payload) {
@@ -10445,7 +11089,7 @@ const chatRoom = {
                 form.append('chatAttachmentId', json.chatAttachmentId);
                 if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                 const type = kept && kept.contentType ? kept.contentType : json.contentType;
-                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, headers: moqui.tabHeaders(), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
                     if (!response.ok) throw new Error('status ' + response.status);
                     return response.arrayBuffer();
                 }).then((data) => (this.sealed && kept && kept.sealed ? moqui.crypto.decryptFile(data, kept.sealed) : data));
@@ -11032,7 +11676,7 @@ const chatRoom = {
             if (!link) return;
             const href = link.getAttribute('href') || '';
             event.preventDefault();
-            // a room in Spam: its links do not open (Not spam first)
+            // a room in Spam: its links do not open (Not spam first), here and, by data-links-off, wherever else a message has one
             if (this.filtered === 'spam') return;
             const origin = window.location.origin;
             const local = href.indexOf(origin + '/qapps') === 0 ? href.slice(origin.length) : href;
@@ -11041,7 +11685,7 @@ const chatRoom = {
         },
         fileUrl(file, inline) {
             if (file && file.sealed) return file.blobUrl || '';
-            return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : '');
+            return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : ''));
         },
         // an encrypted room's file is fetched as ciphertext and decrypted here
         sealedUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId); },
@@ -11161,7 +11805,7 @@ const chatRoom = {
 
         // ---- the side pane ----
         boardPreview(id) {
-            return moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg';
+            return moqui.withPageParameters(moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg');
         },
         openBoard(id) { this.$root.setUrl(moqui.call.appRoot() + '/Boards/Board?wikiPageId=' + encodeURIComponent(id)); },
         async loadBoards() {
@@ -11416,7 +12060,8 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
-            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) window.open(one.url, '_blank', 'noopener,noreferrer'); return; }
+            if (this.filtered === 'spam' && (one.type === 'url' || one.type === 'dial')) return;
+            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
             this.post('replySuggestion', { chatRoomId: this.roomId, eventSeq: item.eventSeq, index, cardIndex: cardIndex == null ? '' : cardIndex,
@@ -11552,7 +12197,7 @@ const chatRoom = {
                 }, () => {});
             });
         },
-        calIcsUrl(item) { return this.url('calEventIcs') + '?chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq); },
+        calIcsUrl(item) { return this.fetchedUrl('calEventIcs', 'chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq)); },
         downloadCalEvent(item) {
             const link = document.createElement('a');
             link.href = this.calIcsUrl(item);
@@ -11611,7 +12256,7 @@ const chatRoom = {
             this.post('keepCode', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then(() => this.applyFields(item.eventSeq, { expireDate: null }), () => {});
         },
         // ---- stickers and locations (Comms-Messaging §18.3 phase 20) ----
-        stickerUrl(chatStickerId, thumb) { return this.url('stickerImage') + '?chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : ''); },
+        stickerUrl(chatStickerId, thumb) { return this.fetchedUrl('stickerImage', 'chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : '')); },
         loadStickers() {
             if (this.stickerPacksLoaded) return;
             this.get('stickerPacks', {}).then((json) => {
@@ -11630,7 +12275,7 @@ const chatRoom = {
             const content = moqui.chat.stickers.clean(sticker);
             if (!threadRoot) this.replyTo = null;
             if (this.sealed) {
-                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin' }).then((answer) => {
+                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin', headers: moqui.tabHeaders() }).then((answer) => {
                     if (!answer.ok) throw new Error(t('The sticker could not be read'));
                     return answer.blob();
                 }).then((blob) => moqui.chat.sealFile(new File([blob], 'sticker', { type: blob.type || sticker.contentType || 'image/png' })).then((sealed) => {
@@ -11761,8 +12406,10 @@ const chatRoom = {
         openPlace(place) {
             const desktop = window.moquiDesktop;
             const phone = !!(desktop && typeof desktop.dialAccount === 'function' && typeof desktop.openExternal === 'function');
-            if (phone) { Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(() => window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener')); return; }
-            window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener');
+            const map = moqui.chat.place.osmUrl(place);
+            const openMap = () => moqui.askOutside(map, () => window.open(map, '_blank', 'noopener'));
+            if (phone) Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(openMap);
+            else openMap();
         },
         copyPlace(place) {
             const text = place.latitude != null ? moqui.chat.place.coordinatesText(Object.assign({}, place, { accuracy: null })) : place.address || '';
@@ -11783,6 +12430,15 @@ const chatRoom = {
             }, () => { this.addPeople.busy = false; });
         },
         setRole(person, roleEnumId) { this.post('setRole', { chatRoomId: this.roomId, userId: person.userId, roleEnumId }).then(() => this.reloadMeta(), () => {}); },
+        inviteBack(person) {
+            if (needsConnection()) return;
+            this.invitingBack = person.chatActorId;
+            this.post('inviteBack', { chatRoomId: this.roomId, remoteJid: person.remoteJid }).then(() => {
+                this.invitingBack = '';
+                moqui.notifyMessages([{ type: 'success', message: fill(t('{name} is invited and may join again'), { name: person.name }) }]);
+                this.reloadMeta();
+            }, () => { this.invitingBack = ''; });
+        },
         removeMember(person) {
             if (needsConnection()) return;
             this.confirm(t('Take out of the room?'), fill(t('{name} no longer sees the room or hears of it.'), { name: person.name }), t('Take out'), true).then(() => {
@@ -11867,6 +12523,8 @@ const chatRoom = {
             const hours = Math.round(minutes / 60);
             return hours < 36 ? fill(t('Newest from the mesh: {hours} h ago'), { hours }) : fill(t('Newest from the mesh: {days} days ago'), { days: Math.round(hours / 24) });
         },
+        // the room's address on its network, when a page may follow it
+        bridgeLink(bridge) { return moqui.followableLink(bridge.externalRoomUrl); },
         newBridge() {
             this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
                 mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false };
@@ -12237,7 +12895,7 @@ const simThreadTemplate = `
                 :data-shared="file.shared ? 'yes' : 'no'" @remove="unattach(at)">
             <q-avatar v-if="file.thumb" rounded><img :src="file.thumb" :alt="file.label"></q-avatar>{{file.label}}</q-chip>
     </div>
-    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
+    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer" data-page-foot>
         <q-btn v-if="!noReply" flat round dense icon="sym_o_attach_file" class="m-chat-sim-attach" :aria-label="t('Add a picture or video')" @click="pick">
             <q-tooltip>{{t('Add a picture or video')}}</q-tooltip></q-btn>
         <input ref="picker" type="file" accept="image/*,video/*" multiple style="display:none" @change="picked">
@@ -12443,7 +13101,7 @@ module.exports = {
             simLoaded: false, simNew: null, simDraft: null, simSpam: [],
             // a share into a room (shareText): the text, and the room picked, whose draft it becomes
             share: { open: false, text: '', roomId: null },
-            loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
+            loaded: false, height: 600, me: {}, mount: { hide: {}, words: {} }, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
             // the folded groups of the rail, by key (kept per user: foldKey), the Activity or Threads feed and each direct
@@ -12478,7 +13136,7 @@ module.exports = {
             return this.rooms.find((room) => room.chatRoomId === this.roomId) || this.simSpam.find((room) => room.chatRoomId === this.roomId) || null;
         },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
-        // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
+        // rail and no app chrome (the body's m-chat-single class hides the page's header and drawer); the room is
         // chatRoomId, else the first of the user's rooms
         single() { return ['true', 'Y', '1'].includes(String(this.params.single || '')); },
         // the query that keeps the single-room mode on a room's link
@@ -12886,7 +13544,7 @@ module.exports = {
                     if (text) {
                         const key = draftPrefix() + found.chatRoomId;
                         const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                        storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+                        moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
                         this.readDrafts();
                     }
                     if (files.length) this.sharedNotAttached();
@@ -12923,7 +13581,7 @@ module.exports = {
             if (!roomId) return;
             const key = draftPrefix() + roomId;
             const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+            moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
             this.readDrafts();
             this.share = { open: false, text: '', roomId: null };
             this.replaceRoom(roomId);
@@ -12962,6 +13620,8 @@ module.exports = {
         loadRooms() {
             return this.get('chatData').then((json) => {
                 this.me = json.me || {};
+                // what the app that mounts Chat leaves out of it, and its words
+                this.mount = json.mount || { hide: {}, words: {} };
                 this.prefs = json.prefs || {};
                 // the whole app's screen security, as the account has it now (phase 21)
                 if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(this.prefs.screenSecurity || 'off');
@@ -13001,7 +13661,11 @@ module.exports = {
                 const pending = { userIds: ids, name, text: kept, busy: false, encrypted: null };
                 this.pendingDirect = pending;
                 this.get('encryptionDefault', { userIds: ids.join(',') }).then((json) => {
-                    if (this.pendingDirect && this.pendingDirect.userIds.join(',') === ids.join(',')) this.pendingDirect.encrypted = json.encrypted === true;
+                    const now = this.pendingDirect;
+                    if (!now || now.userIds.join(',') !== ids.join(',')) return;
+                    now.encrypted = json.encrypted === true;
+                    // what the server calls them goes before what the link says, and a link needs to say nothing
+                    if (json.names && json.names.length) now.name = json.names.join(', ');
                 }, () => null);
             });
         },
@@ -13068,15 +13732,15 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
-            // only up to itself, as the server does (append#Event)
-            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            // a message a bridge brings late with its own time (a SIM import, a network's archive) is not the last when the room has a newer one,
+            // and dates the room only up to itself, as the server does (append#Event)
+            const older = event.late && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
             if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
+                room.lastEventDate = Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0));
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {
@@ -13261,13 +13925,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-chat') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.stacked ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.stacked ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.stacked ? 420 : 480);
         },
         setSingleChrome(on) { if (document.body && document.body.classList) document.body.classList.toggle('m-chat-single', !!on); },
         escape() { const room = this.$refs.room; return room ? room.onEscape() : false; },
@@ -13287,6 +13945,7 @@ module.exports = {
     mounted() {
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         this.onDraft = () => this.readDrafts();
         window.addEventListener('boss-chat-draft', this.onDraft);
@@ -13325,6 +13984,7 @@ module.exports = {
         this.setSingleChrome(false);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, false);
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         window.removeEventListener('boss-chat-draft', this.onDraft);
         (this.unsubscribe || []).forEach((off) => off());
         if (this.unregisterKeys) this.unregisterKeys();
@@ -13373,7 +14033,7 @@ module.exports = {
                   const _directive_close_popup = _resolveDirective("close-popup")
 
                   return (_openBlock(), _createElementBlock("div", {
-                    class: _normalizeClass(["m-chat-root", _ctx.single ? 'm-chat-single-room' : ''])
+                    class: _normalizeClass(["m-chat-root m-page-fill", _ctx.single ? 'm-chat-single-room' : ''])
                   }, [
                     _createElementVNode("div", {
                       class: "m-chat row no-wrap",
@@ -13644,31 +14304,34 @@ module.exports = {
                                       }, 8, ["onClick"])), [
                                         [_directive_close_popup]
                                       ]),
-                                      _withDirectives((_openBlock(), _createBlock(_component_q_item, {
-                                        clickable: "",
-                                        onClick: $event => (_ctx.openBrowse())
-                                      }, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_section, { avatar: "" }, {
-                                            default: _withCtx(() => [
-                                              _createVNode(_component_q_icon, { name: "sym_o_travel_explore" })
-                                            ]),
-                                            _: 1
-                                          }),
-                                          _createVNode(_component_q_item_section, null, {
-                                            default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(_ctx.t('Browse rooms')), 1)
-                                            ]),
-                                            _: 1
-                                          })
-                                        ]),
-                                        _: 1
-                                      }, 8, ["onClick"])), [
-                                        [_directive_close_popup]
-                                      ]),
-                                      (_ctx.me.nodeCommands)
+                                      (_ctx.loaded && !_ctx.mount.hide.publicRooms)
                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                             key: 0,
+                                            clickable: "",
+                                            onClick: $event => (_ctx.openBrowse())
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createVNode(_component_q_icon, { name: "sym_o_travel_explore" })
+                                                ]),
+                                                _: 1
+                                              }),
+                                              _createVNode(_component_q_item_section, null, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.t('Browse rooms')), 1)
+                                                ]),
+                                                _: 1
+                                              })
+                                            ]),
+                                            _: 1
+                                          }, 8, ["onClick"])), [
+                                            [_directive_close_popup]
+                                          ])
+                                        : _createCommentVNode("", true),
+                                      (_ctx.me.nodeCommands)
+                                        ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
+                                            key: 1,
                                             clickable: "",
                                             class: "m-chat-node-room",
                                             onClick: $event => (_ctx.openNodeRoom())
@@ -14284,7 +14947,7 @@ module.exports = {
                                       class: "m-muted"
                                     }),
                                     _createElementVNode("div", { class: "text-subtitle2 q-mt-sm" }, _toDisplayString(_ctx.t('Start a conversation')), 1),
-                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-md" }, _toDisplayString(_ctx.t('Message a colleague, or make a room for a team or a topic.')), 1),
+                                    _createElementVNode("div", { class: "text-caption m-muted q-mb-md" }, _toDisplayString(_ctx.mount.words.chatStart || _ctx.t('Message a colleague, or make a room for a team or a topic.')), 1),
                                     _createVNode(_component_q_btn, {
                                       unelevated: "",
                                       "no-caps": "",
@@ -14293,15 +14956,18 @@ module.exports = {
                                       label: _ctx.t('New direct message'),
                                       onClick: $event => (_ctx.openNewDirect())
                                     }, null, 8, ["label", "onClick"]),
-                                    _createVNode(_component_q_btn, {
-                                      flat: "",
-                                      "no-caps": "",
-                                      color: "primary",
-                                      icon: "sym_o_travel_explore",
-                                      label: _ctx.t('Browse rooms'),
-                                      class: "q-mt-xs",
-                                      onClick: $event => (_ctx.openBrowse())
-                                    }, null, 8, ["label", "onClick"])
+                                    (!_ctx.mount.hide.publicRooms)
+                                      ? (_openBlock(), _createBlock(_component_q_btn, {
+                                          key: 0,
+                                          flat: "",
+                                          "no-caps": "",
+                                          color: "primary",
+                                          icon: "sym_o_travel_explore",
+                                          label: _ctx.t('Browse rooms'),
+                                          class: "q-mt-xs",
+                                          onClick: $event => (_ctx.openBrowse())
+                                        }, null, 8, ["label", "onClick"]))
+                                      : _createCommentVNode("", true)
                                   ]))
                                 : (_ctx.loaded && !_ctx.shownRooms.length)
                                   ? (_openBlock(), _createElementBlock("div", {
@@ -14391,7 +15057,10 @@ module.exports = {
                                       size: "22px",
                                       class: "q-mx-sm m-muted"
                                     }),
-                                    _createElementVNode("div", { class: "col text-subtitle1 ellipsis" }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
+                                    _createElementVNode("div", {
+                                      class: "col text-subtitle1 ellipsis m-chat-pending-name",
+                                      dir: "auto"
+                                    }, _toDisplayString(_ctx.pendingDirect.name || _ctx.t('New direct message')), 1)
                                   ]),
                                   _createVNode(_component_q_separator),
                                   (_ctx.pendingLabel)
@@ -14497,6 +15166,7 @@ module.exports = {
                           name: "directUserIds",
                           multiple: "",
                           "server-search": "",
+                          "server-min-length": 1,
                           "options-url": _ctx.url('searchUsers'),
                           "options-parameters": _ctx.pickParameters,
                           "options-extra": _ctx.contactOptions,
@@ -14590,20 +15260,23 @@ module.exports = {
                       width: "560"
                     }, {
                       default: _withCtx(() => [
-                        _createVNode(_component_q_btn_toggle, {
-                          modelValue: _ctx.newRoom.type,
-                          "onUpdate:modelValue": $event => ((_ctx.newRoom.type) = $event),
-                          spread: "",
-                          dense: "",
-                          "no-caps": "",
-                          unelevated: "",
-                          "toggle-color": "primary",
-                          class: "q-mb-xs",
-                          options: [{label: _ctx.t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: _ctx.t('Public'), value: 'public', icon: 'sym_o_tag'}]
-                        }, null, 8, ["modelValue", "onUpdate:modelValue", "options"]),
+                        (_ctx.loaded && !_ctx.mount.hide.publicRooms)
+                          ? (_openBlock(), _createBlock(_component_q_btn_toggle, {
+                              key: 0,
+                              modelValue: _ctx.newRoom.type,
+                              "onUpdate:modelValue": $event => ((_ctx.newRoom.type) = $event),
+                              spread: "",
+                              dense: "",
+                              "no-caps": "",
+                              unelevated: "",
+                              "toggle-color": "primary",
+                              class: "q-mb-xs",
+                              options: [{label: _ctx.t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: _ctx.t('Public'), value: 'public', icon: 'sym_o_tag'}]
+                            }, null, 8, ["modelValue", "onUpdate:modelValue", "options"]))
+                          : _createCommentVNode("", true),
                         _createElementVNode("div", { class: "text-caption m-muted q-mb-sm" }, _toDisplayString(_ctx.newRoom.type === 'public' ? _ctx.t('Anyone can find this room, read it and join.') : _ctx.t('Only the people in it see it; members add others.')), 1),
                         (_ctx.newRoom.type !== 'public')
-                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                               _createVNode(_component_q_toggle, {
                                 "model-value": _ctx.newRoom.encrypted,
                                 name: "roomEncrypted",
@@ -14640,6 +15313,7 @@ module.exports = {
                           name: "roomUserIds",
                           multiple: "",
                           "server-search": "",
+                          "server-min-length": 1,
                           "options-url": _ctx.url('searchUsers'),
                           label: _ctx.t('Members'),
                           class: "q-mt-xs"
@@ -17541,7 +18215,8 @@ module.exports = {
                                             : _createCommentVNode("", true),
                                           _createVNode(_component_q_list, {
                                             dense: "",
-                                            separator: ""
+                                            separator: "",
+                                            "data-links-off": _ctx.filtered === 'spam' || undefined
                                           }, {
                                             default: _withCtx(() => [
                                               (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.tabs.links.list, (link) => {
@@ -17626,7 +18301,7 @@ module.exports = {
                                               }), 128))
                                             ]),
                                             _: 1
-                                          }),
+                                          }, 8, ["data-links-off"]),
                                           (_ctx.tabs.links.loaded && !_ctx.tabs.links.loading && !_ctx.tabs.links.list.length && _ctx.tabs.links.next == null)
                                             ? (_openBlock(), _createElementBlock("div", {
                                                 key: 2,
@@ -17939,6 +18614,7 @@ module.exports = {
                                                           name: "addUserIds",
                                                           multiple: "",
                                                           "server-search": "",
+                                                          "server-min-length": 1,
                                                           "options-url": _ctx.url('searchUsers'),
                                                           label: _ctx.t('Add people')
                                                         }, null, 8, ["modelValue", "onUpdate:modelValue", "options-url", "label"])
@@ -17955,9 +18631,20 @@ module.exports = {
                                                       }, null, 8, ["label", "loading", "disable", "onClick"])
                                                     ]))
                                                   : _createCommentVNode("", true),
+                                                (_ctx.outsideOffered)
+                                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                      key: 2,
+                                                      flat: "",
+                                                      "no-caps": "",
+                                                      icon: "sym_o_group_add",
+                                                      class: "q-ml-sm m-chat-invite-outside",
+                                                      label: _ctx.inviteOutside.text,
+                                                      onClick: _ctx.goInviteOutside
+                                                    }, null, 8, ["label", "onClick"]))
+                                                  : _createCommentVNode("", true),
                                                 (!_ctx.isDirect)
                                                   ? (_openBlock(), _createBlock(_component_m_chat_text_members, {
-                                                      key: 2,
+                                                      key: 3,
                                                       base: _ctx.base,
                                                       "room-id": _ctx.roomId,
                                                       "can-moderate": _ctx.canModerate,
@@ -18220,7 +18907,81 @@ module.exports = {
                                                     }), 128))
                                                   ]),
                                                   _: 1
-                                                })
+                                                }),
+                                                (_ctx.canModerate && _ctx.removedMembers.length)
+                                                  ? (_openBlock(), _createBlock(_component_q_list, {
+                                                      key: 4,
+                                                      dense: "",
+                                                      class: "m-chat-removed"
+                                                    }, {
+                                                      default: _withCtx(() => [
+                                                        _createVNode(_component_q_item_label, { header: "" }, {
+                                                          default: _withCtx(() => [
+                                                            _createTextVNode(_toDisplayString(_ctx.t('Taken out of the room')), 1)
+                                                          ]),
+                                                          _: 1
+                                                        }),
+                                                        (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.removedMembers, (person) => {
+                                                          return (_openBlock(), _createBlock(_component_q_item, {
+                                                            key: person.chatActorId
+                                                          }, {
+                                                            default: _withCtx(() => [
+                                                              _createVNode(_component_q_item_section, { avatar: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_m_avatar, {
+                                                                    name: person.name,
+                                                                    size: "32px"
+                                                                  }, null, 8, ["name"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, null, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_item_label, null, {
+                                                                    default: _withCtx(() => [
+                                                                      _createTextVNode(_toDisplayString(person.name), 1)
+                                                                    ]),
+                                                                    _: 2
+                                                                  }, 1024),
+                                                                  (person.name !== person.remoteJid)
+                                                                    ? (_openBlock(), _createBlock(_component_q_item_label, {
+                                                                        key: 0,
+                                                                        caption: ""
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createTextVNode(_toDisplayString(person.remoteJid), 1)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1024))
+                                                                    : _createCommentVNode("", true)
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024),
+                                                              _createVNode(_component_q_item_section, { side: "" }, {
+                                                                default: _withCtx(() => [
+                                                                  _createVNode(_component_q_btn, {
+                                                                    flat: "",
+                                                                    dense: "",
+                                                                    "no-caps": "",
+                                                                    size: "sm",
+                                                                    color: "primary",
+                                                                    class: "m-chat-invite-back",
+                                                                    label: _ctx.t('Invite back'),
+                                                                    loading: _ctx.invitingBack === person.chatActorId,
+                                                                    disable: !!_ctx.invitingBack,
+                                                                    onClick: $event => (_ctx.inviteBack(person))
+                                                                  }, null, 8, ["label", "loading", "disable", "onClick"])
+                                                                ]),
+                                                                _: 2
+                                                              }, 1024)
+                                                            ]),
+                                                            _: 2
+                                                          }, 1024))
+                                                        }), 128))
+                                                      ]),
+                                                      _: 1
+                                                    }))
+                                                  : _createCommentVNode("", true)
                                               ]))
                                             : (_ctx.side === 'pinned')
                                               ? (_openBlock(), _createElementBlock("div", {
@@ -18560,15 +19321,19 @@ module.exports = {
                             ]))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner)
-                          ? (_openBlock(), _createBlock(_component_m_drop_down, {
-                              key: 1,
-                              modelValue: _ctx.settings.visibility,
-                              "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
-                              name: 'settingsVisibility' + _ctx.uid,
-                              options: _ctx.visibilityOptions,
-                              label: _ctx.t('Who may join'),
-                              class: "q-mt-xs"
-                            }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                          ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                              (_ctx.visibilityOptions.length > 1)
+                                ? (_openBlock(), _createBlock(_component_m_drop_down, {
+                                    key: 0,
+                                    modelValue: _ctx.settings.visibility,
+                                    "onUpdate:modelValue": $event => ((_ctx.settings.visibility) = $event),
+                                    name: 'settingsVisibility' + _ctx.uid,
+                                    options: _ctx.visibilityOptions,
+                                    label: _ctx.t('Who may join'),
+                                    class: "q-mt-xs"
+                                  }, null, 8, ["modelValue", "onUpdate:modelValue", "name", "options", "label"]))
+                                : _createCommentVNode("", true)
+                            ], 64))
                           : _createCommentVNode("", true),
                         (_ctx.isOwner && _ctx.me && _ctx.me.xmppFederation && !_ctx.sealed && !_ctx.isDirect && _ctx.room && _ctx.room.roomTypeEnumId !== 'CrtExternal')
                           ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
@@ -18626,10 +19391,10 @@ module.exports = {
                                                 (bridge.externalRoomName)
                                                   ? (_openBlock(), _createElementBlock("span", { key: 0 }, [
                                                       _createTextVNode(" · "),
-                                                      (bridge.externalRoomUrl)
+                                                      (_ctx.bridgeLink(bridge))
                                                         ? (_openBlock(), _createElementBlock("a", {
                                                             key: 0,
-                                                            href: bridge.externalRoomUrl,
+                                                            href: _ctx.bridgeLink(bridge),
                                                             target: "_blank",
                                                             rel: "noopener noreferrer"
                                                           }, _toDisplayString(bridge.externalRoomName), 9, ["href"]))
@@ -20266,6 +21031,7 @@ module.exports = {
 
                   return (_openBlock(), _createElementBlock("div", {
                     class: "m-chat-composer",
+                    "data-page-foot": "",
                     onKeydownCapture: _ctx.onKeydown,
                     onPaste: _ctx.onPaste
                   }, [
@@ -21901,8 +22667,9 @@ module.exports = {
                                         class: "m-rich-text-content text-body2",
                                         style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                         innerHTML: _ctx.item.bodyHtml,
+                                        "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                         onClick: $event => (_ctx.room.bodyClick($event))
-                                      }, null, 8, ["innerHTML", "onClick"]))
+                                      }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                     : _createCommentVNode("", true),
                               (_ctx.item.event.postback)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -21974,8 +22741,9 @@ module.exports = {
                                             class: "m-rich-text-content text-body2",
                                             style: {"padding":"0","cursor":"auto","max-height":"none","overflow":"visible","overflow-wrap":"anywhere"},
                                             innerHTML: _ctx.item.forwardOf.body,
+                                            "data-links-off": _ctx.room.filtered === 'spam' || undefined,
                                             onClick: $event => (_ctx.room.bodyClick($event))
-                                          }, null, 8, ["innerHTML", "onClick"]))
+                                          }, null, 8, ["innerHTML", "data-links-off", "onClick"]))
                                         : _createCommentVNode("", true)
                                     ])
                                   ]))
@@ -22388,7 +23156,8 @@ module.exports = {
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 16,
                                     class: "q-mt-xs",
-                                    style: {"max-width":"440px"}
+                                    style: {"max-width":"440px"},
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.item.linkPreviews, (preview) => {
                                       return (_openBlock(), _createBlock(_component_q_card, {
@@ -22453,7 +23222,7 @@ module.exports = {
                                         _: 2
                                       }, 1024))
                                     }), 128))
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true),
                               (_ctx.item.records.length)
                                 ? (_openBlock(), _createElementBlock("div", {
@@ -22933,7 +23702,8 @@ module.exports = {
                               (_ctx.cal.place)
                                 ? (_openBlock(), _createElementBlock("div", {
                                     key: 1,
-                                    class: "row no-wrap items-center text-body2 m-chat-cal-place"
+                                    class: "row no-wrap items-center text-body2 m-chat-cal-place",
+                                    "data-links-off": _ctx.room.filtered === 'spam' || undefined
                                   }, [
                                     _createVNode(_component_q_icon, {
                                       name: "sym_o_location_on",
@@ -22948,7 +23718,7 @@ module.exports = {
                                       title: _ctx.room.t('Find it on the map'),
                                       onClick: _withModifiers(() => {}, ["stop"])
                                     }, _toDisplayString(_ctx.cal.place), 9, ["href", "title", "onClick"])
-                                  ]))
+                                  ], 8, ["data-links-off"]))
                                 : _createCommentVNode("", true)
                             ]),
                             _createVNode(_component_q_btn, {
@@ -23454,8 +24224,9 @@ module.exports = {
                                       icon: "sym_o_map",
                                       class: "m-chat-location-open",
                                       label: _ctx.room.t('Open in maps'),
+                                      disable: _ctx.room.filtered === 'spam',
                                       onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.position)), ["stop"])
-                                    }, null, 8, ["label", "onClick"]))
+                                    }, null, 8, ["label", "disable", "onClick"]))
                                   : _createCommentVNode("", true),
                                 (_ctx.position)
                                   ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -23568,8 +24339,9 @@ module.exports = {
                               icon: "sym_o_map",
                               class: "m-chat-location-open",
                               label: _ctx.room.t('Open in maps'),
+                              disable: _ctx.room.filtered === 'spam',
                               onClick: _withModifiers($event => (_ctx.room.openPlace(_ctx.place)), ["stop"])
-                            }, null, 8, ["label", "onClick"]),
+                            }, null, 8, ["label", "disable", "onClick"]),
                             _createVNode(_component_q_btn, {
                               flat: "",
                               dense: "",
@@ -24647,7 +25419,8 @@ module.exports = {
                     (_ctx.room && !_ctx.unavailable)
                       ? (_openBlock(), _createElementBlock("div", {
                           key: 2,
-                          class: "row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer"
+                          class: "row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer",
+                          "data-page-foot": ""
                         }, [
                           (!_ctx.noReply)
                             ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -24831,6 +25604,8 @@ const railTemplate = '' +
                         '</q-item>' +
                     '</template>' +
                 '</template>' +
+                // the messages an app keeps beside the mail (its inbox-source); on a server or in an app with none nothing says a word of them
+                '<template v-if="inbox.hasInternal">' +
                 '<q-separator spaced></q-separator>' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Internal messages\')}}</q-item-label>' +
                 '<q-item v-for="item in inbox.internalItems" :key="item.key" clickable dense :active="inbox.isActiveView(item.params)" active-class="text-primary text-weight-medium" ' +
@@ -24845,6 +25620,7 @@ const railTemplate = '' +
                     '<q-item-section avatar style="min-width:30px"><q-icon name="sym_o_label" size="18px" :color="label.color || undefined"></q-icon></q-item-section>' +
                     '<q-item-section class="ellipsis">{{label.labelName}}</q-item-section>' +
                 '</q-item>' +
+                '</template>' +
                 // mailboxes are an app's (IronStone's): shown when the app answers the Inbox
                 '<template v-if="inbox.data.mailboxesAvailable">' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Mailboxes\')}}</q-item-label>' +
@@ -24931,6 +25707,14 @@ module.exports = {
         };
     },
     computed: {
+        // what the app that mounts the Inbox leaves out of it
+        hide() { return this.data.hide || {}; },
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
+        inboxState() {
+            // Clear the previous thread while loading. A truncated key could name a different thread.
+            const key = this.thread && this.openKey;
+            return { mailThread: key && key.length < 200 ? key : '' };
+        },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -24973,7 +25757,10 @@ module.exports = {
             items.push({ key: 'all', label: t('All mail'), icon: 'sym_o_all_inbox', params: { view: 'all' } });
             return items;
         },
+        // an app answers the Inbox with messages of its own (inboxData)
+        hasInternal() { return !!this.data.recordsAvailable; },
         internalItems() {
+            if (!this.hasInternal) return [];
             return [{ key: 'internal', label: t('Received'), icon: 'sym_o_move_to_inbox', params: { view: 'internal' }, count: this.totals.internalUnreadCount || 0 },
                 { key: 'internalSent', label: t('Sent'), icon: 'sym_o_send', params: { view: 'internalSent' } },
                 { key: 'comments', label: t('Comments on my records'), icon: 'sym_o_comment', params: { view: 'comments' } },
@@ -25195,6 +25982,9 @@ module.exports = {
         pane() { this.$nextTick(() => this.measure()); }
     },
     methods: {
+        askAttachment(message, file) {
+            moqui.assist.addDocument({ kind: 'mail', store: message.store, attachmentId: String(file.id) }, file.name);
+        },
         t,
         fill,
         // ---- paths ----
@@ -25972,7 +26762,7 @@ module.exports = {
         },
         cidMap(message) {
             const map = {};
-            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = this.url(message.cidMap[cid]) + '&inline=true'; });
+            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = moqui.withPageParameters(this.url(message.cidMap[cid]) + '&inline=true'); });
             return map;
         },
         canReplyTo(message) {
@@ -26026,7 +26816,7 @@ module.exports = {
             }, () => { this.saveTo.saving = false; });
         },
         openAttachment(message, file) {
-            const href = (inline) => this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' });
+            const href = (inline) => moqui.withPageParameters(this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' }));
             const name = String(file.name || '').toLowerCase();
             if (/\.(png|jpe?g|gif|webp|pdf)$/.test(name) || /^image\/|pdf/.test(String(file.contentType || ''))) { window.open(href(true), '_blank', 'noopener'); return; }
             const link = document.createElement('a');
@@ -26093,11 +26883,19 @@ module.exports = {
             }, moqui.handleAjaxError);
         },
         unsubscribe(message) {
-            this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => {
-                this.post('unsubscribe', { emailMessageId: message.emailMessageId }).then((json) => {
-                    if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
-                }, () => {});
-            });
+            const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
+                if (json.method === 'url' && json.url) moqui.askOutside(json.url, () => window.open(json.url, '_blank', 'noopener'));
+                if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
+            }, () => {});
+            // a list that asks for a message has one question, with that message in it
+            if (message.unsubscribeMethod === 'mailto') leave(false);
+            else this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => leave(false));
+        },
+        confirmUnsubscribeMail(mail) {
+            const lines = [t('Stop getting mail from this list? It asks for this message from your address:'), '', t('To') + ': ' + mail.to,
+                t('Subject') + ': ' + mail.subject, t('Text') + ': ' + mail.body];
+            if (mail.isOwnDomain) lines.push('', t('This address is in your own mail domain.'));
+            return this.confirm(t('Unsubscribe'), lines.join('\n'), t('Send'));
         },
         blockSender(message) {
             const who = message.from ? this.personFull(message.from) : '';
@@ -26373,14 +27171,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-inbox') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.isPhone ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            // what still overflows the window (the page's own padding) comes off once it is laid out
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.isPhone ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.isPhone ? 420 : 480);
         },
         syncNow() {
             this.syncBusy = true;
@@ -26642,7 +27433,7 @@ module.exports = {
                 key('g t', t('Go to Sent'), () => { this.openView({ view: 'sent' }); return true; }),
                 key('g d', t('Go to Drafts'), () => { this.openView({ view: 'drafts' }); return true; }),
                 key('g a', t('Go to All mail'), () => { this.openView({ view: 'all' }); return true; }),
-                key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }),
+                { ...key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }), when: () => this.hasInternal },
                 key('g l', t('Go to a folder, label or mailbox'), () => { this.goto = { open: true, filter: '' }; return true; }),
                 key('Ctrl+Left', t('Focus the folders'), () => { if (this.inField()) return false; const el = this.$el.querySelector('.q-item'); if (el) el.focus(); return true; }),
                 key('Ctrl+Right', t('Focus the reading pane'), () => { if (this.inField() || !this.$refs.pane) return false; this.$refs.pane.setAttribute('tabindex', '-1'); this.$refs.pane.focus(); return true; })
@@ -26652,7 +27443,7 @@ module.exports = {
         // a confirmation (Quasar's Dialog plugin): resolves on OK; Cancel, Esc or a click outside resolves nothing
         confirm(title, message, okLabel, danger) {
             return new Promise((resolve) => {
-                this.$q.dialog({ title, message, ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
+                this.$q.dialog({ title, message, style: 'white-space:pre-line;overflow-wrap:anywhere', ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
                     cancel: { label: t('Cancel'), flat: true, noCaps: true } }).onOk(() => resolve());
             });
         },
@@ -26685,6 +27476,7 @@ module.exports = {
         this.restoreDocks();
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         document.addEventListener('keydown', this.onShift, true);
         document.addEventListener('keyup', this.onShift, true);
@@ -26707,6 +27499,7 @@ module.exports = {
     beforeUnmount() {
         if (this.outboxOff) this.outboxOff();
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         document.removeEventListener('keydown', this.onShift, true);
         document.removeEventListener('keyup', this.onShift, true);
         if (this.unregisterKeys) this.unregisterKeys();
@@ -26719,9 +27512,10 @@ module.exports = {
         {
             const target = component;
             target.render = (function () {
-                const { toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, resolveComponent: _resolveComponent, withCtx: _withCtx, createVNode: _createVNode, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass, vShow: _vShow } = Vue
+                const { resolveComponent: _resolveComponent, createVNode: _createVNode, toDisplayString: _toDisplayString, createTextVNode: _createTextVNode, withCtx: _withCtx, openBlock: _openBlock, createBlock: _createBlock, createCommentVNode: _createCommentVNode, withModifiers: _withModifiers, withKeys: _withKeys, createElementVNode: _createElementVNode, renderList: _renderList, Fragment: _Fragment, createElementBlock: _createElementBlock, resolveDirective: _resolveDirective, withDirectives: _withDirectives, normalizeStyle: _normalizeStyle, normalizeClass: _normalizeClass, vShow: _vShow } = Vue
 
                 return function render(_ctx, _cache) {
+                  const _component_m_screen_context = _resolveComponent("m-screen-context")
                   const _component_q_tooltip = _resolveComponent("q-tooltip")
                   const _component_q_btn = _resolveComponent("q-btn")
                   const _component_m_text_line = _resolveComponent("m-text-line")
@@ -26746,6 +27540,7 @@ module.exports = {
                   const _component_q_skeleton = _resolveComponent("q-skeleton")
                   const _component_m_ext_actions = _resolveComponent("m-ext-actions")
                   const _component_m_html_view = _resolveComponent("m-html-view")
+                  const _component_m_file_openers = _resolveComponent("m-file-openers")
                   const _component_m_dynamic_container = _resolveComponent("m-dynamic-container")
                   const _component_m_dialog = _resolveComponent("m-dialog")
                   const _component_q_spinner = _resolveComponent("q-spinner")
@@ -26758,11 +27553,12 @@ module.exports = {
                   const _component_q_tabs = _resolveComponent("q-tabs")
                   const _directive_close_popup = _resolveDirective("close-popup")
 
-                  return (_openBlock(), _createElementBlock("div", { class: "m-inbox-root" }, [
+                  return (_openBlock(), _createElementBlock("div", { class: "m-inbox-root m-page-fill" }, [
                     _createElementVNode("div", {
                       class: "m-inbox column no-wrap",
                       style: _normalizeStyle({height: _ctx.height + 'px'})
                     }, [
+                      _createVNode(_component_m_screen_context, { state: _ctx.inboxState }, null, 8, ["state"]),
                       _createElementVNode("div", { class: "row items-center no-wrap q-px-sm q-py-xs q-gutter-x-xs" }, [
                         (_ctx.isPhone)
                           ? (_openBlock(), _createBlock(_component_q_btn, {
@@ -27902,16 +28698,25 @@ module.exports = {
                                       class: "q-ma-sm"
                                     }, {
                                       default: _withCtx(() => [
-                                        _createVNode(_component_q_card_section, { class: "row items-center no-wrap q-gutter-x-md" }, {
+                                        _createVNode(_component_q_card_section, {
+                                          class: "m-inbox-setup row items-center justify-end",
+                                          style: {"gap":"12px"}
+                                        }, {
                                           default: _withCtx(() => [
-                                            _createVNode(_component_q_icon, {
-                                              name: "sym_o_mail",
-                                              size: "md",
-                                              color: "primary"
-                                            }),
-                                            _createElementVNode("div", { class: "col" }, [
-                                              _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.t('Read your email here')), 1),
-                                              _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')), 1)
+                                            _createElementVNode("div", {
+                                              class: "row items-center no-wrap",
+                                              style: {"flex":"1 1 260px","min-width":"0"}
+                                            }, [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_mail",
+                                                size: "md",
+                                                color: "primary",
+                                                class: "q-mr-sm"
+                                              }),
+                                              _createElementVNode("div", { class: "col" }, [
+                                                _createElementVNode("div", { class: "text-subtitle2" }, _toDisplayString(_ctx.t('Read your email here')), 1),
+                                                _createElementVNode("div", { class: "text-caption m-muted" }, _toDisplayString(_ctx.hasInternal ? _ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.') : _ctx.t('Add a mail account (Gmail, Outlook, your own domain) to read and send email.')), 1)
+                                              ])
                                             ]),
                                             _createVNode(_component_q_btn, {
                                               unelevated: "",
@@ -27987,7 +28792,7 @@ module.exports = {
                                       rounded: ""
                                     }, {
                                       default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(_ctx.failedStores.includes('email') ? _ctx.t('Your mail could not be read just now; internal messages are shown.') : _ctx.t('Internal messages could not be read just now; mail is shown.')), 1)
+                                        _createTextVNode(_toDisplayString(_ctx.failedStores.includes('email') ? (_ctx.hasInternal ? _ctx.t('Your mail could not be read just now; internal messages are shown.') : _ctx.t('Your mail could not be read just now.')) : _ctx.t('Internal messages could not be read just now; mail is shown.')), 1)
                                       ]),
                                       _: 1
                                     }))
@@ -29152,7 +29957,7 @@ module.exports = {
                                                             [_directive_close_popup]
                                                           ])
                                                         : _createCommentVNode("", true),
-                                                      (_ctx.data.recordsAvailable)
+                                                      (_ctx.data.recordsAvailable && !_ctx.hide.mailRequests)
                                                         ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                             key: 5,
                                                             clickable: "",
@@ -29724,7 +30529,7 @@ module.exports = {
                                                                                 [_directive_close_popup]
                                                                               ])
                                                                             : _createCommentVNode("", true),
-                                                                          (_ctx.data.recordsAvailable)
+                                                                          (_ctx.data.recordsAvailable && !_ctx.hide.mailRequests)
                                                                             ? _withDirectives((_openBlock(), _createBlock(_component_q_item, {
                                                                                 key: 6,
                                                                                 clickable: "",
@@ -30022,7 +30827,7 @@ module.exports = {
                                                                 }, null, 8, ["label", "onClick"])
                                                               ]),
                                                               default: _withCtx(() => [
-                                                                _createTextVNode(_toDisplayString(_ctx.t('Sends')) + " " + _toDisplayString(_ctx.longDate(item.message.scheduledSendDate)) + " ", 1)
+                                                                _createTextVNode(_toDisplayString(_ctx.t('Sends##Verb')) + " " + _toDisplayString(_ctx.longDate(item.message.scheduledSendDate)) + " ", 1)
                                                               ]),
                                                               _: 2
                                                             }, 1024))
@@ -30176,9 +30981,31 @@ module.exports = {
                                                                     ]),
                                                                     _: 2
                                                                   }, 1032, ["icon", "onClick"]),
-                                                                  (_ctx.hasDrive)
+                                                                  (_ctx.canAskAssist)
                                                                     ? (_openBlock(), _createBlock(_component_q_btn, {
                                                                         key: 0,
+                                                                        flat: "",
+                                                                        round: "",
+                                                                        dense: "",
+                                                                        size: "sm",
+                                                                        icon: "sym_o_auto_awesome",
+                                                                        "aria-label": _ctx.t('Ask Assist'),
+                                                                        onClick: $event => (_ctx.askAttachment(item.message, file))
+                                                                      }, {
+                                                                        default: _withCtx(() => [
+                                                                          _createVNode(_component_q_tooltip, null, {
+                                                                            default: _withCtx(() => [
+                                                                              _createTextVNode(_toDisplayString(_ctx.t('Ask Assist')) + " · " + _toDisplayString(file.name), 1)
+                                                                            ]),
+                                                                            _: 2
+                                                                          }, 1024)
+                                                                        ]),
+                                                                        _: 2
+                                                                      }, 1032, ["aria-label", "onClick"]))
+                                                                    : _createCommentVNode("", true),
+                                                                  (_ctx.hasDrive)
+                                                                    ? (_openBlock(), _createBlock(_component_q_btn, {
+                                                                        key: 1,
                                                                         flat: "",
                                                                         round: "",
                                                                         dense: "",
@@ -30197,7 +31024,13 @@ module.exports = {
                                                                         ]),
                                                                         _: 1
                                                                       }, 8, ["aria-label", "onClick"]))
-                                                                    : _createCommentVNode("", true)
+                                                                    : _createCommentVNode("", true),
+                                                                  _createVNode(_component_m_file_openers, {
+                                                                    source: { kind: 'mail', store: item.message.store, attachmentId: String(file.id) },
+                                                                    name: file.name,
+                                                                    round: "",
+                                                                    size: "sm"
+                                                                  }, null, 8, ["source", "name"])
                                                                 ]))
                                                               }), 128))
                                                             ]))
@@ -31253,6 +32086,7 @@ module.exports = {
                                       name: "memberPartyIds",
                                       multiple: "",
                                       "server-search": "",
+                                      "server-min-length": 1,
                                       "options-url": _ctx.url('searchUsers'),
                                       label: _ctx.t('Members'),
                                       class: "q-mt-xs"
@@ -31502,6 +32336,7 @@ module.exports = {
                                               "onUpdate:modelValue": $event => ((_ctx.mailboxDialog.addPartyId) = $event),
                                               name: "addMember",
                                               "server-search": "",
+                                              "server-min-length": 1,
                                               "options-url": _ctx.url('searchUsers'),
                                               label: _ctx.t('Add a member')
                                             }, null, 8, ["modelValue", "onUpdate:modelValue", "options-url", "label"])
@@ -31918,94 +32753,98 @@ module.exports = {
                                     : _createCommentVNode("", true)
                                 ], 64))
                               }), 128)),
-                              _createVNode(_component_q_separator, { spaced: "" }),
-                              _createVNode(_component_q_item_label, {
-                                header: "",
-                                class: "q-py-xs text-caption text-weight-medium"
-                              }, {
-                                default: _withCtx(() => [
-                                  _createTextVNode(_toDisplayString(_ctx.t('Internal messages')), 1)
-                                ]),
-                                _: 1
-                              }),
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.inbox.internalItems, (item) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: item.key,
-                                  clickable: "",
-                                  dense: "",
-                                  active: _ctx.inbox.isActiveView(item.params),
-                                  "active-class": "text-primary text-weight-medium",
-                                  onClick: $event => (_ctx.inbox.openView(item.params))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, {
-                                      avatar: "",
-                                      style: {"min-width":"30px"}
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: item.icon,
-                                          size: "18px"
-                                        }, null, 8, ["name"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, { class: "ellipsis" }, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(item.label), 1)
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    (item.count)
-                                      ? (_openBlock(), _createBlock(_component_q_item_section, {
-                                          key: 0,
-                                          side: ""
-                                        }, {
-                                          default: _withCtx(() => [
-                                            _createElementVNode("span", { class: "text-caption text-weight-bold" }, _toDisplayString(item.count), 1)
-                                          ]),
-                                          _: 2
-                                        }, 1024))
-                                      : _createCommentVNode("", true)
-                                  ]),
-                                  _: 2
-                                }, 1032, ["active", "onClick"]))
-                              }), 128)),
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((_ctx.inbox.internalAccount ? _ctx.inbox.internalAccount.labelList : []), (label) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: label.emailLabelId,
-                                  clickable: "",
-                                  dense: "",
-                                  active: _ctx.inbox.isActiveView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}),
-                                  "active-class": "text-primary text-weight-medium",
-                                  onClick: $event => (_ctx.inbox.openView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, {
-                                      avatar: "",
-                                      style: {"min-width":"30px"}
-                                    }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: "sym_o_label",
-                                          size: "18px",
-                                          color: label.color || undefined
-                                        }, null, 8, ["color"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, { class: "ellipsis" }, {
-                                      default: _withCtx(() => [
-                                        _createTextVNode(_toDisplayString(label.labelName), 1)
-                                      ]),
-                                      _: 2
-                                    }, 1024)
-                                  ]),
-                                  _: 2
-                                }, 1032, ["active", "onClick"]))
-                              }), 128)),
-                              (_ctx.inbox.data.mailboxesAvailable)
+                              (_ctx.inbox.hasInternal)
                                 ? (_openBlock(), _createElementBlock(_Fragment, { key: 0 }, [
+                                    _createVNode(_component_q_separator, { spaced: "" }),
+                                    _createVNode(_component_q_item_label, {
+                                      header: "",
+                                      class: "q-py-xs text-caption text-weight-medium"
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createTextVNode(_toDisplayString(_ctx.t('Internal messages')), 1)
+                                      ]),
+                                      _: 1
+                                    }),
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.inbox.internalItems, (item) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: item.key,
+                                        clickable: "",
+                                        dense: "",
+                                        active: _ctx.inbox.isActiveView(item.params),
+                                        "active-class": "text-primary text-weight-medium",
+                                        onClick: $event => (_ctx.inbox.openView(item.params))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, {
+                                            avatar: "",
+                                            style: {"min-width":"30px"}
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: item.icon,
+                                                size: "18px"
+                                              }, null, 8, ["name"])
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_section, { class: "ellipsis" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(item.label), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          (item.count)
+                                            ? (_openBlock(), _createBlock(_component_q_item_section, {
+                                                key: 0,
+                                                side: ""
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createElementVNode("span", { class: "text-caption text-weight-bold" }, _toDisplayString(item.count), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024))
+                                            : _createCommentVNode("", true)
+                                        ]),
+                                        _: 2
+                                      }, 1032, ["active", "onClick"]))
+                                    }), 128)),
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList((_ctx.inbox.internalAccount ? _ctx.inbox.internalAccount.labelList : []), (label) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: label.emailLabelId,
+                                        clickable: "",
+                                        dense: "",
+                                        active: _ctx.inbox.isActiveView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}),
+                                        "active-class": "text-primary text-weight-medium",
+                                        onClick: $event => (_ctx.inbox.openView({account: _ctx.inbox.internalAccount.emailAccountId, label: label.emailLabelId}))
+                                      }, {
+                                        default: _withCtx(() => [
+                                          _createVNode(_component_q_item_section, {
+                                            avatar: "",
+                                            style: {"min-width":"30px"}
+                                          }, {
+                                            default: _withCtx(() => [
+                                              _createVNode(_component_q_icon, {
+                                                name: "sym_o_label",
+                                                size: "18px",
+                                                color: label.color || undefined
+                                              }, null, 8, ["color"])
+                                            ]),
+                                            _: 2
+                                          }, 1024),
+                                          _createVNode(_component_q_item_section, { class: "ellipsis" }, {
+                                            default: _withCtx(() => [
+                                              _createTextVNode(_toDisplayString(label.labelName), 1)
+                                            ]),
+                                            _: 2
+                                          }, 1024)
+                                        ]),
+                                        _: 2
+                                      }, 1032, ["active", "onClick"]))
+                                    }), 128))
+                                  ], 64))
+                                : _createCommentVNode("", true),
+                              (_ctx.inbox.data.mailboxesAvailable)
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
                                     _createVNode(_component_q_item_label, {
                                       header: "",
                                       class: "q-py-xs text-caption text-weight-medium"
@@ -32125,7 +32964,7 @@ module.exports = {
                                   ], 64))
                                 : _createCommentVNode("", true),
                               (_ctx.inbox.data.searchList.length)
-                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 1 }, [
+                                ? (_openBlock(), _createElementBlock(_Fragment, { key: 2 }, [
                                     _createVNode(_component_q_separator, { spaced: "" }),
                                     _createVNode(_component_q_item_label, {
                                       header: "",
@@ -32231,6 +33070,9 @@ module.exports = {
         const returned = (function (exports) {
 const t = (text) => moqui.t(text);
 let composeCount = 0;
+// restoreKey to the draft of an internal message just sent, which Undo opens again: in the page's memory, for the message's
+// text is not left in the browser's storage in the clear (ASVS 14.3.3)
+const undoCopies = moqui.composeUndo || (moqui.composeUndo = new Map());
 // whether the user has a drive for Attach from Files, asked once per transition URL (pickerData checkOnly)
 const driveChecks = {};
 // the most a save posted as the page goes may carry: a keepalive request's body is capped at about 64 KB (as WebrootRum's)
@@ -32271,7 +33113,7 @@ module.exports = {
     data() {
         composeCount += 1;
         return {
-            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], me: {}, undoSeconds: 10, kind: 'new',
+            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], mailboxesHidden: false, me: {}, undoSeconds: 10, kind: 'new',
             adding: { to: null, cc: null, bcc: null }, showCc: false, showBcc: false, showQuote: false, dragOver: false, uploading: false, picked: null,
             sending: false, sent: false, savedAt: null, saving: false, saveError: null, dirty: false, saveTimer: null, scheduleOpen: false, scheduleCustom: '',
             blocksOpen: false, blocks: [], blocksState: '', blockRequest: 0, blockSearch: '', blockInserted: false, slashPending: false, slashAt: null, signature: null, signaturePlacement: 'above', belowSignature: null,
@@ -32322,7 +33164,7 @@ module.exports = {
             return list.map((item) => ({ value: item.value, label: item.label }));
         },
         recipientFields() {
-            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? t('People or mailboxes') : t('Recipients') }];
+            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? (this.mailboxesHidden ? t('People') : t('People or mailboxes')) : t('Recipients') }];
             if (this.showCc || this.draft.cc.length) fields.push({ name: 'cc', label: t('Cc'), placeholder: '' });
             if ((this.showBcc || this.draft.bcc.length) && this.mode === 'email') fields.push({ name: 'bcc', label: t('Bcc'), placeholder: '' });
             return fields;
@@ -32507,6 +33349,8 @@ module.exports = {
         },
         apply(compose) {
             this.identities = compose.identityList || [];
+            // the app that mounts the composer has no mailboxes
+            if (compose.mailboxesHidden) this.mailboxesHidden = true;
             this.me = compose.me || {};
             this.undoSeconds = compose.undoSeconds != null ? Number(compose.undoSeconds) : 10;
             this.signaturePlacement = compose.signaturePlacement === 'below' ? 'below' : 'above';
@@ -32774,9 +33618,9 @@ module.exports = {
         },
         restoreLocal() {
             // what Undo send gave back, an internal message's draft from this browser, or an email's kept offline in the desktop client
-            let saved = null;
-            try { if (this.query.restoreKey) saved = JSON.parse(sessionStorage.getItem(this.query.restoreKey) || 'null'); } catch (err) { saved = null; }
-            if (saved || this.query.restoreKey) { this.applyLocal(saved); return; }
+            const undone = this.query.restoreKey ? undoCopies.get(this.query.restoreKey) : null;
+            // kept as a draft at once: a page read again has no copy to undo with
+            if (undone) { this.applyLocal(undone); this.$nextTick(() => this.onChange()); return; }
             if (this.query.copyRef && this.clientRef) { this.restoreCopy(String(this.query.copyRef)); return; }
             if (this.mode === 'internal' ? this.draft.emailMessageId : !this.clientRef) return;
             const parse = (key) => { try { return JSON.parse(moqui.drafts.get(key) || 'null'); } catch (err) { return null; } };
@@ -32846,7 +33690,7 @@ module.exports = {
                 if (pointer && pointer.indexOf(JSON.stringify(this.clientRef)) >= 0) moqui.drafts.remove(this.emailRefKey);
                 this.localEmailKey = null;
             }
-            try { if (this.query.restoreKey) sessionStorage.removeItem(this.query.restoreKey); } catch (err) { /* no storage */ }
+            if (this.query.restoreKey) undoCopies.delete(this.query.restoreKey);
         },
         // an answer that says the server cannot be reached in the desktop client, whose outbox and drafts keep the message
         unreachable(err) { return !!(moqui.unreachable && moqui.unreachable(err)); },
@@ -33175,7 +34019,7 @@ module.exports = {
                 let restoreKey = null;
                 if (json.mode === 'internal') {
                     restoreKey = 'ironstone.compose.undo.' + Date.now().toString(36);
-                    try { sessionStorage.setItem(restoreKey, JSON.stringify({ draft: Object.assign({}, this.draft) })); } catch (err) { restoreKey = null; }
+                    undoCopies.set(restoreKey, { draft: Object.assign({}, this.draft) });
                 }
                 this.clearLocal();
                 const info = Object.assign({}, json, { holdSeconds: params.holdSeconds ? Number(params.holdSeconds) : 0, restoreKey });
@@ -33550,7 +34394,7 @@ module.exports = {
                                             dense: "",
                                             "no-caps": "",
                                             color: "primary",
-                                            href: _ctx.appLink() + 'Settings/MailAccounts',
+                                            href: _ctx.moqui.withPageParameters(_ctx.appLink() + 'Settings/MailAccounts'),
                                             target: "_blank",
                                             rel: "noopener",
                                             label: _ctx.t('Mail accounts (new tab)')
@@ -34654,7 +35498,7 @@ module.exports = {
     name: 'Dialer',
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
+        return { loaded: false, loadFailed: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
@@ -34664,6 +35508,9 @@ module.exports = {
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
+        words() { return this.data.mount?.words || {}; },
+        formsOff() { return this.loaded && !this.phone && !!this.data.mount?.hide.phoneForms && !(this.data.phoneActive && this.data.callerIdList.length); },
+        callsUrl() { return this.base.replace(/^\/apps\//, '/qapps/').replace(/\/(Panel|Calls)\/Dialer$/, '/Calls'); },
         compact() { return /\/Panel\//.test(this.base); },
         // the desktop client's server out of reach (never on the web)
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -34727,8 +35574,27 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadFailed = !!json.errors;
                 this.loadLines();
-            }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+            }, (err) => { this.loaded = this.loadFailed = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+        },
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers, and whether
+        // and from which numbers the user can call now (a provider turned on, a number given or taken, a first load that
+        // failed). What the user typed and chose stays, and so does the focus: the number to call from changes only when it is
+        // not theirs (any more), and Hide my number takes the user's setting only when no load brought it yet. The phone app
+        // shows its own Recents and lines, not these.
+        shellRefresh() {
+            if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
+            return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
+                const json = result.json || {};
+                if (json.errors || !Array.isArray(json.callerIdList)) return;
+                this.data = Object.assign({ recentList: [] }, json);
+                if (!json.callerIdList.some((n) => n.phoneNumber === this.fromNumber)) {
+                    this.fromNumber = json.callerIdList.length ? json.callerIdList[0].phoneNumber : null;
+                }
+                if (this.loadFailed) this.hideCallerId = this.hideCallerId || !!json.hideCallerId;
+                this.loadFailed = false;
+            }, () => null);
         },
         press(key, event) {
             // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click
@@ -35016,7 +35882,7 @@ module.exports = {
                             class: "m-tonal"
                           }, {
                             default: _withCtx(() => [
-                              _createTextVNode(_toDisplayString(_ctx.t('Phone calls are not available here.')), 1)
+                              _createTextVNode(_toDisplayString(_ctx.words.phoneOff || _ctx.t('Phone calls are not available here.')), 1)
                             ]),
                             _: 1
                           }))
@@ -35028,289 +35894,301 @@ module.exports = {
                               class: "m-tonal"
                             }, {
                               default: _withCtx(() => [
-                                _createTextVNode(_toDisplayString(_ctx.t('You have no number to call from; an administrator can give you one.')), 1)
+                                _createTextVNode(_toDisplayString(_ctx.words.phoneNoNumber || _ctx.t('You have no number to call from; an administrator can give you one.')), 1)
                               ]),
                               _: 1
                             }))
                           : _createCommentVNode("", true),
-                    _createVNode(_component_q_input, {
-                      outlined: "",
-                      modelValue: _ctx.text,
-                      "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
-                      label: _ctx.t('Name or number'),
-                      autofocus: "",
-                      clearable: "",
-                      class: "text-h6",
-                      onKeyup: _withKeys(_ctx.call, ["enter"]),
-                      "input-class": "text-mono",
-                      "aria-label": "Name or number"
-                    }, {
-                      append: _withCtx(() => [
-                        (_ctx.text)
-                          ? (_openBlock(), _createBlock(_component_q_btn, {
-                              key: 0,
-                              flat: "",
-                              dense: "",
-                              round: "",
-                              icon: "sym_o_backspace",
-                              "aria-label": _ctx.t('Delete'),
-                              onClick: _ctx.back
-                            }, null, 8, ["aria-label", "onClick"]))
-                          : _createCommentVNode("", true)
-                      ]),
-                      _: 1
-                    }, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]),
-                    (_ctx.number)
-                      ? (_openBlock(), _createElementBlock("div", {
+                    (_ctx.formsOff)
+                      ? (_openBlock(), _createBlock(_component_q_btn, {
                           key: 4,
-                          class: "text-caption m-muted"
-                        }, [
-                          _createTextVNode(_toDisplayString(_ctx.t('Calls')) + " ", 1),
-                          _createElementVNode("span", { class: "text-mono" }, _toDisplayString(_ctx.number), 1)
-                        ]))
-                      : _createCommentVNode("", true),
-                    (_ctx.results.length)
-                      ? (_openBlock(), _createBlock(_component_q_list, {
-                          key: 5,
-                          dense: "",
-                          bordered: "",
-                          separator: "",
-                          class: "rounded-borders"
-                        }, {
-                          default: _withCtx(() => [
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.results, (r) => {
-                              return (_openBlock(), _createElementBlock(_Fragment, {
-                                key: r.sourceId + ':' + (r.itemId || r.name)
+                          unelevated: "",
+                          "no-caps": "",
+                          color: "primary",
+                          icon: "sym_o_call",
+                          label: _ctx.t('Call somebody here'),
+                          onClick: $event => (_ctx.$root.setUrl(_ctx.callsUrl))
+                        }, null, 8, ["label", "onClick"]))
+                      : (_openBlock(), _createElementBlock(_Fragment, { key: 5 }, [
+                          _createVNode(_component_q_input, {
+                            outlined: "",
+                            modelValue: _ctx.text,
+                            "onUpdate:modelValue": [$event => ((_ctx.text) = $event), _ctx.typed],
+                            label: _ctx.t('Name or number'),
+                            autofocus: "",
+                            clearable: "",
+                            class: "text-h6",
+                            onKeyup: _withKeys(_ctx.call, ["enter"]),
+                            "input-class": "text-mono",
+                            "aria-label": "Name or number"
+                          }, {
+                            append: _withCtx(() => [
+                              (_ctx.text)
+                                ? (_openBlock(), _createBlock(_component_q_btn, {
+                                    key: 0,
+                                    flat: "",
+                                    dense: "",
+                                    round: "",
+                                    icon: "sym_o_backspace",
+                                    "aria-label": _ctx.t('Delete'),
+                                    onClick: _ctx.back
+                                  }, null, 8, ["aria-label", "onClick"]))
+                                : _createCommentVNode("", true)
+                            ]),
+                            _: 1
+                          }, 8, ["modelValue", "onUpdate:modelValue", "label", "onKeyup"]),
+                          (_ctx.number)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 0,
+                                class: "text-caption m-muted"
                               }, [
-                                (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(r.phoneList, (ph) => {
-                                  return (_openBlock(), _createBlock(_component_q_item, {
-                                    key: ph.number,
-                                    clickable: "",
-                                    onClick: $event => (_ctx.pick(ph.number, r.userId))
-                                  }, {
-                                    default: _withCtx(() => [
-                                      _createVNode(_component_q_item_section, { avatar: "" }, {
+                                _createTextVNode(_toDisplayString(_ctx.t('Calls')) + " ", 1),
+                                _createElementVNode("span", { class: "text-mono" }, _toDisplayString(_ctx.number), 1)
+                              ]))
+                            : _createCommentVNode("", true),
+                          (_ctx.results.length)
+                            ? (_openBlock(), _createBlock(_component_q_list, {
+                                key: 1,
+                                dense: "",
+                                bordered: "",
+                                separator: "",
+                                class: "rounded-borders"
+                              }, {
+                                default: _withCtx(() => [
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.results, (r) => {
+                                    return (_openBlock(), _createElementBlock(_Fragment, {
+                                      key: r.sourceId + ':' + (r.itemId || r.name)
+                                    }, [
+                                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(r.phoneList, (ph) => {
+                                        return (_openBlock(), _createBlock(_component_q_item, {
+                                          key: ph.number,
+                                          clickable: "",
+                                          onClick: $event => (_ctx.pick(ph.number, r.userId))
+                                        }, {
+                                          default: _withCtx(() => [
+                                            _createVNode(_component_q_item_section, { avatar: "" }, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_icon, { name: "sym_o_person" })
+                                              ]),
+                                              _: 1
+                                            }),
+                                            _createVNode(_component_q_item_section, null, {
+                                              default: _withCtx(() => [
+                                                _createVNode(_component_q_item_label, null, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(r.name), 1)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024),
+                                                _createVNode(_component_q_item_label, {
+                                                  caption: "",
+                                                  class: "text-mono"
+                                                }, {
+                                                  default: _withCtx(() => [
+                                                    _createTextVNode(_toDisplayString(ph.number), 1),
+                                                    (ph.label)
+                                                      ? (_openBlock(), _createElementBlock("span", { key: 0 }, " · " + _toDisplayString(ph.label), 1))
+                                                      : _createCommentVNode("", true)
+                                                  ]),
+                                                  _: 2
+                                                }, 1024)
+                                              ]),
+                                              _: 2
+                                            }, 1024)
+                                          ]),
+                                          _: 2
+                                        }, 1032, ["onClick"]))
+                                      }), 128))
+                                    ], 64))
+                                  }), 128))
+                                ]),
+                                _: 1
+                              }))
+                            : _createCommentVNode("", true),
+                          _createElementVNode("div", {
+                            class: "m-dialer-keys",
+                            role: "group",
+                            "aria-label": _ctx.t('Keypad')
+                          }, [
+                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (k) => {
+                              return (_openBlock(), _createBlock(_component_q_btn, {
+                                key: k.key,
+                                outline: "",
+                                "no-caps": "",
+                                class: "m-dialer-key",
+                                onClick: $event => (_ctx.press(k.key, $event)),
+                                "aria-label": _ctx.voicemailKey(k.key) ? _ctx.t('1, hold for voicemail') : k.key,
+                                onPointerdown: $event => (_ctx.holdStart(k.key)),
+                                onPointerup: $event => (_ctx.holdUp(k.key)),
+                                onPointerleave: _ctx.holdEnd,
+                                onPointercancel: _ctx.holdEnd,
+                                onContextmenu: $event => (_ctx.phone && $event.preventDefault())
+                              }, {
+                                default: _withCtx(() => [
+                                  _createElementVNode("div", { class: "column items-center" }, [
+                                    _createElementVNode("span", { class: "text-h6" }, _toDisplayString(k.key), 1),
+                                    (_ctx.voicemailKey(k.key))
+                                      ? (_openBlock(), _createBlock(_component_q_icon, {
+                                          key: 0,
+                                          name: "sym_o_voicemail",
+                                          size: "16px",
+                                          class: "m-muted m-dialer-voicemail"
+                                        }))
+                                      : (_openBlock(), _createElementBlock("span", {
+                                          key: 1,
+                                          class: "text-caption m-muted",
+                                          style: {"line-height":"1"}
+                                        }, _toDisplayString(k.letters || '\u00a0'), 1))
+                                  ])
+                                ]),
+                                _: 2
+                              }, 1032, ["onClick", "aria-label", "onPointerdown", "onPointerup", "onPointerleave", "onPointercancel", "onContextmenu"]))
+                            }), 128))
+                          ], 8, ["aria-label"]),
+                          (_ctx.phone && _ctx.lineOptions.length)
+                            ? (_openBlock(), _createBlock(_component_q_select, {
+                                key: 2,
+                                dense: "",
+                                outlined: "",
+                                "emit-value": "",
+                                "map-options": "",
+                                modelValue: _ctx.lineKey,
+                                "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
+                                options: _ctx.lineOptions,
+                                label: _ctx.t('Call on'),
+                                class: "m-dialer-line"
+                              }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                            : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
+                              ? (_openBlock(), _createBlock(_component_q_select, {
+                                  key: 3,
+                                  dense: "",
+                                  outlined: "",
+                                  "emit-value": "",
+                                  "map-options": "",
+                                  modelValue: _ctx.fromNumber,
+                                  "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
+                                  options: _ctx.callerIdOptions,
+                                  label: _ctx.t('Call from')
+                                }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
+                              : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
+                                ? (_openBlock(), _createElementBlock("div", {
+                                    key: 4,
+                                    class: "text-caption m-muted"
+                                  }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
+                                : _createCommentVNode("", true),
+                          _createVNode(_component_q_toggle, {
+                            modelValue: _ctx.hideCallerId,
+                            "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
+                            label: _ctx.t('Hide my number'),
+                            dense: ""
+                          }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
+                          _createVNode(_component_q_btn, {
+                            unelevated: "",
+                            "no-caps": "",
+                            color: "positive",
+                            icon: "sym_o_call",
+                            label: _ctx.t('Call'),
+                            loading: _ctx.busy,
+                            disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
+                            onClick: _ctx.call
+                          }, null, 8, ["label", "loading", "disable", "onClick"]),
+                          (_ctx.phone)
+                            ? (_openBlock(), _createElementBlock("div", {
+                                key: 5,
+                                class: "m-dialer-recents"
+                              }, [
+                                _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
+                                _createVNode(_component_q_list, {
+                                  dense: "",
+                                  separator: ""
+                                }, {
+                                  default: _withCtx(() => [
+                                    (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
+                                      return (_openBlock(), _createBlock(_component_q_item, {
+                                        key: r.key + ':' + r.time,
+                                        clickable: "",
+                                        onClick: $event => (_ctx.pickRecent(r))
+                                      }, {
                                         default: _withCtx(() => [
-                                          _createVNode(_component_q_icon, { name: "sym_o_person" })
-                                        ]),
-                                        _: 1
-                                      }),
-                                      _createVNode(_component_q_item_section, null, {
-                                        default: _withCtx(() => [
-                                          _createVNode(_component_q_item_label, null, {
+                                          _createVNode(_component_q_item_section, { avatar: "" }, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(r.name), 1)
+                                              _createVNode(_component_q_icon, {
+                                                name: _ctx.recentIcon(r),
+                                                color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
+                                              }, null, 8, ["name", "color"])
                                             ]),
                                             _: 2
                                           }, 1024),
-                                          _createVNode(_component_q_item_label, {
-                                            caption: "",
-                                            class: "text-mono"
-                                          }, {
+                                          _createVNode(_component_q_item_section, null, {
                                             default: _withCtx(() => [
-                                              _createTextVNode(_toDisplayString(ph.number), 1),
-                                              (ph.label)
-                                                ? (_openBlock(), _createElementBlock("span", { key: 0 }, " · " + _toDisplayString(ph.label), 1))
-                                                : _createCommentVNode("", true)
+                                              _createVNode(_component_q_item_label, {
+                                                class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
+                                              }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
+                                                  (r.count > 1)
+                                                    ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
+                                                    : _createCommentVNode("", true)
+                                                ]),
+                                                _: 2
+                                              }, 1032, ["class"]),
+                                              _createVNode(_component_q_item_label, { caption: "" }, {
+                                                default: _withCtx(() => [
+                                                  _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
+                                                ]),
+                                                _: 2
+                                              }, 1024)
                                             ]),
                                             _: 2
                                           }, 1024)
                                         ]),
                                         _: 2
-                                      }, 1024)
-                                    ]),
-                                    _: 2
-                                  }, 1032, ["onClick"]))
-                                }), 128))
-                              ], 64))
-                            }), 128))
-                          ]),
-                          _: 1
-                        }))
-                      : _createCommentVNode("", true),
-                    _createElementVNode("div", {
-                      class: "m-dialer-keys",
-                      role: "group",
-                      "aria-label": _ctx.t('Keypad')
-                    }, [
-                      (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.keys, (k) => {
-                        return (_openBlock(), _createBlock(_component_q_btn, {
-                          key: k.key,
-                          outline: "",
-                          "no-caps": "",
-                          class: "m-dialer-key",
-                          onClick: $event => (_ctx.press(k.key, $event)),
-                          "aria-label": _ctx.voicemailKey(k.key) ? _ctx.t('1, hold for voicemail') : k.key,
-                          onPointerdown: $event => (_ctx.holdStart(k.key)),
-                          onPointerup: $event => (_ctx.holdUp(k.key)),
-                          onPointerleave: _ctx.holdEnd,
-                          onPointercancel: _ctx.holdEnd,
-                          onContextmenu: $event => (_ctx.phone && $event.preventDefault())
-                        }, {
-                          default: _withCtx(() => [
-                            _createElementVNode("div", { class: "column items-center" }, [
-                              _createElementVNode("span", { class: "text-h6" }, _toDisplayString(k.key), 1),
-                              (_ctx.voicemailKey(k.key))
-                                ? (_openBlock(), _createBlock(_component_q_icon, {
-                                    key: 0,
-                                    name: "sym_o_voicemail",
-                                    size: "16px",
-                                    class: "m-muted m-dialer-voicemail"
-                                  }))
-                                : (_openBlock(), _createElementBlock("span", {
-                                    key: 1,
-                                    class: "text-caption m-muted",
-                                    style: {"line-height":"1"}
-                                  }, _toDisplayString(k.letters || '\u00a0'), 1))
-                            ])
-                          ]),
-                          _: 2
-                        }, 1032, ["onClick", "aria-label", "onPointerdown", "onPointerup", "onPointerleave", "onPointercancel", "onContextmenu"]))
-                      }), 128))
-                    ], 8, ["aria-label"]),
-                    (_ctx.phone && _ctx.lineOptions.length)
-                      ? (_openBlock(), _createBlock(_component_q_select, {
-                          key: 6,
-                          dense: "",
-                          outlined: "",
-                          "emit-value": "",
-                          "map-options": "",
-                          modelValue: _ctx.lineKey,
-                          "onUpdate:modelValue": $event => ((_ctx.lineKey) = $event),
-                          options: _ctx.lineOptions,
-                          label: _ctx.t('Call on'),
-                          class: "m-dialer-line"
-                        }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                      : (!_ctx.phone && _ctx.data.callerIdList.length > 1)
-                        ? (_openBlock(), _createBlock(_component_q_select, {
-                            key: 7,
-                            dense: "",
-                            outlined: "",
-                            "emit-value": "",
-                            "map-options": "",
-                            modelValue: _ctx.fromNumber,
-                            "onUpdate:modelValue": $event => ((_ctx.fromNumber) = $event),
-                            options: _ctx.callerIdOptions,
-                            label: _ctx.t('Call from')
-                          }, null, 8, ["modelValue", "onUpdate:modelValue", "options", "label"]))
-                        : (!_ctx.phone && _ctx.data.callerIdList.length === 1)
-                          ? (_openBlock(), _createElementBlock("div", {
-                              key: 8,
-                              class: "text-caption m-muted"
-                            }, _toDisplayString(_ctx.t('Calls from')) + " " + _toDisplayString(_ctx.callerIdOptions[0].label), 1))
-                          : _createCommentVNode("", true),
-                    _createVNode(_component_q_toggle, {
-                      modelValue: _ctx.hideCallerId,
-                      "onUpdate:modelValue": $event => ((_ctx.hideCallerId) = $event),
-                      label: _ctx.t('Hide my number'),
-                      dense: ""
-                    }, null, 8, ["modelValue", "onUpdate:modelValue", "label"]),
-                    _createVNode(_component_q_btn, {
-                      unelevated: "",
-                      "no-caps": "",
-                      color: "positive",
-                      icon: "sym_o_call",
-                      label: _ctx.t('Call'),
-                      loading: _ctx.busy,
-                      disable: !_ctx.text || (!_ctx.phone && (!_ctx.data.phoneActive || _ctx.noConnection)),
-                      onClick: _ctx.call
-                    }, null, 8, ["label", "loading", "disable", "onClick"]),
-                    (_ctx.phone)
-                      ? (_openBlock(), _createElementBlock("div", {
-                          key: 9,
-                          class: "m-dialer-recents"
-                        }, [
-                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recents')), 1),
-                          _createVNode(_component_q_list, {
-                            dense: "",
-                            separator: ""
-                          }, {
-                            default: _withCtx(() => [
-                              (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.recents, (r) => {
-                                return (_openBlock(), _createBlock(_component_q_item, {
-                                  key: r.key + ':' + r.time,
-                                  clickable: "",
-                                  onClick: $event => (_ctx.pickRecent(r))
-                                }, {
-                                  default: _withCtx(() => [
-                                    _createVNode(_component_q_item_section, { avatar: "" }, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_icon, {
-                                          name: _ctx.recentIcon(r),
-                                          color: r.outcome === 'missed' || r.outcome === 'declined' || r.outcome === 'blocked' ? 'negative' : null
-                                        }, null, 8, ["name", "color"])
-                                      ]),
-                                      _: 2
-                                    }, 1024),
-                                    _createVNode(_component_q_item_section, null, {
-                                      default: _withCtx(() => [
-                                        _createVNode(_component_q_item_label, {
-                                          class: _normalizeClass(r.unseen ? 'text-weight-bold' : '')
-                                        }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.recentName(r)), 1),
-                                            (r.count > 1)
-                                              ? (_openBlock(), _createElementBlock("span", { key: 0 }, " (" + _toDisplayString(r.count) + ")", 1))
-                                              : _createCommentVNode("", true)
-                                          ]),
-                                          _: 2
-                                        }, 1032, ["class"]),
-                                        _createVNode(_component_q_item_label, { caption: "" }, {
-                                          default: _withCtx(() => [
-                                            _createTextVNode(_toDisplayString(_ctx.lineLabel(r.line)) + " · " + _toDisplayString(_ctx.when(r.time)), 1)
-                                          ]),
-                                          _: 2
-                                        }, 1024)
-                                      ]),
-                                      _: 2
-                                    }, 1024)
+                                      }, 1032, ["onClick"]))
+                                    }), 128))
                                   ]),
-                                  _: 2
-                                }, 1032, ["onClick"]))
-                              }), 128))
-                            ]),
-                            _: 1
-                          }),
-                          (_ctx.recentsLoaded && !_ctx.recents.length)
-                            ? (_openBlock(), _createElementBlock("div", {
-                                key: 0,
-                                class: "text-caption m-muted"
-                              }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                                  _: 1
+                                }),
+                                (_ctx.recentsLoaded && !_ctx.recents.length)
+                                  ? (_openBlock(), _createElementBlock("div", {
+                                      key: 0,
+                                      class: "text-caption m-muted"
+                                    }, _toDisplayString(_ctx.t('No calls yet')), 1))
+                                  : _createCommentVNode("", true),
+                                (_ctx.recentsBefore)
+                                  ? (_openBlock(), _createBlock(_component_q_btn, {
+                                      key: 1,
+                                      flat: "",
+                                      dense: "",
+                                      "no-caps": "",
+                                      label: _ctx.t('More'),
+                                      loading: _ctx.recentsBusy,
+                                      onClick: $event => (_ctx.loadRecents(false))
+                                    }, null, 8, ["label", "loading", "onClick"]))
+                                  : _createCommentVNode("", true)
+                              ]))
                             : _createCommentVNode("", true),
-                          (_ctx.recentsBefore)
-                            ? (_openBlock(), _createBlock(_component_q_btn, {
-                                key: 1,
-                                flat: "",
-                                dense: "",
-                                "no-caps": "",
-                                label: _ctx.t('More'),
-                                loading: _ctx.recentsBusy,
-                                onClick: $event => (_ctx.loadRecents(false))
-                              }, null, 8, ["label", "loading", "onClick"]))
+                          (!_ctx.phone && _ctx.data.recentList.length)
+                            ? (_openBlock(), _createElementBlock("div", { key: 6 }, [
+                                _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
+                                _createElementVNode("div", { class: "row q-gutter-xs" }, [
+                                  (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {
+                                    return (_openBlock(), _createBlock(_component_q_chip, {
+                                      key: r.number,
+                                      clickable: "",
+                                      dense: "",
+                                      icon: "sym_o_history",
+                                      onClick: $event => (_ctx.pick(r.number))
+                                    }, {
+                                      default: _withCtx(() => [
+                                        _createElementVNode("span", { class: "text-mono" }, _toDisplayString(r.number), 1)
+                                      ]),
+                                      _: 2
+                                    }, 1032, ["onClick"]))
+                                  }), 128))
+                                ])
+                              ]))
                             : _createCommentVNode("", true)
-                        ]))
-                      : _createCommentVNode("", true),
-                    (!_ctx.phone && _ctx.data.recentList.length)
-                      ? (_openBlock(), _createElementBlock("div", { key: 10 }, [
-                          _createElementVNode("div", { class: "text-caption m-muted q-mb-xs" }, _toDisplayString(_ctx.t('Recent')), 1),
-                          _createElementVNode("div", { class: "row q-gutter-xs" }, [
-                            (_openBlock(true), _createElementBlock(_Fragment, null, _renderList(_ctx.data.recentList, (r) => {
-                              return (_openBlock(), _createBlock(_component_q_chip, {
-                                key: r.number,
-                                clickable: "",
-                                dense: "",
-                                icon: "sym_o_history",
-                                onClick: $event => (_ctx.pick(r.number))
-                              }, {
-                                default: _withCtx(() => [
-                                  _createElementVNode("span", { class: "text-mono" }, _toDisplayString(r.number), 1)
-                                ]),
-                                _: 2
-                              }, 1032, ["onClick"]))
-                            }), 128))
-                          ])
-                        ]))
-                      : _createCommentVNode("", true)
+                        ], 64))
                   ], 6))
                 }
             })();

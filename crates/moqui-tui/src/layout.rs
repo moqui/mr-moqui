@@ -334,6 +334,13 @@ impl LaidOut {
     pub fn height(&self) -> usize {
         self.pieces.iter().map(Piece::height).sum()
     }
+
+    /// The words of each row, for the rows of texts; of the others it is empty.
+    pub fn texts(&self) -> Vec<&str> {
+        let mut rows = Vec::new();
+        self.pieces.iter().for_each(|piece| piece.texts(&mut rows));
+        rows
+    }
 }
 
 /// Something drawn on the canvas, `w` columns wide.
@@ -733,6 +740,20 @@ impl Piece {
             Self::Inline(_) | Self::Status(_) | Self::Placeholder { .. } | Self::Error { .. } => 1,
         }
     }
+
+    fn texts<'a>(&'a self, rows: &mut Vec<&'a str>) {
+        let end = rows.len() + self.height();
+        match self {
+            Self::Stack(pieces) => pieces.iter().for_each(|piece| piece.texts(rows)),
+            Self::Text(text) => rows.extend(text.lines.iter().map(String::as_str)),
+            Self::Box(laid) if !laid.collapsed => {
+                rows.resize(rows.len() + 1 + laid.toolbar.len(), "");
+                laid.body.iter().for_each(|piece| piece.texts(rows));
+            }
+            _ => {}
+        }
+        rows.resize(end, "");
+    }
 }
 
 fn form_line_height(line: &FormLine) -> usize {
@@ -1032,7 +1053,7 @@ fn place_one(node: &Node, ctx: &Ctx<'_>, width: u16) -> Vec<Piece> {
         Node::Text { id, text, style, tone } => {
             vec![Piece::Text(text_piece(id, text, style, tone, width, ctx.in_dialog))]
         }
-        Node::Markdown { id, text } => {
+        Node::Markdown { id, text, .. } => {
             let (blocks, links) = crate::markdown::blocks(text);
             let mut pieces = html_pieces(id, &blocks, width);
             pieces.extend(references(id, &links, width));

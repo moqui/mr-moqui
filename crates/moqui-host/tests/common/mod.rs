@@ -26,6 +26,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+// The built-in runtime files, as crates/moqui links them.
+use moqui_embedded_data as _;
 use moqui_host::{start_server, LoadFlags};
 
 #[cfg(feature = "test-client")]
@@ -41,6 +43,22 @@ pub fn load_data(runtime: &Path, framework: &Path, cluster_dir: &Path, flags: &L
         report.failed_files
     );
     report
+}
+
+/// Drive an app service under its caller's real screen grant. Nested services and queued jobs must
+/// be able to check that grant too, even when the fixture uses a disabled guard to prepare its rows.
+pub fn through_screen<T>(screen: &str, body: impl FnOnce() -> T) -> T {
+    use moqui_core::context::{Authz, ExecutionContext, Tarpit};
+    ExecutionContext::with_current(|context| {
+        let _checked = context.require_authz();
+        context
+            .push_checked("AT_XML_SCREEN", screen, "view", Authz::Required, Tarpit::Skip, None)
+            .unwrap_or_else(|err| panic!("could not open {screen}: {err}"));
+        let result = body();
+        context.pop().unwrap();
+        result
+    })
+    .expect("a screen needs an entered test context")
 }
 
 /// The fixture screen under the plain `html` root.
@@ -185,7 +203,7 @@ const OWN_PROCESS: &str = "MOQUI_TEST_OWN_PROCESS";
 /// In the test binary's process this runs the binary again for this test alone (`--exact`, by the name libtest gives
 /// the test's thread), shows the child's output, fails when the child failed, and answers false: the test is done. In
 /// the child it answers true and the test runs, with the process's properties to itself, so tests that start servers
-/// run in parallel instead of one at a time. At most half the CPUs' worth of children run at once
+/// run in parallel instead of one at a time. As many children as there are CPUs run at once
 /// (`MOQUI_TEST_PROCESSES` sets another number).
 pub fn own_process() -> bool {
     moqui_lib::env::set_property("MOQUI_SHARED_RUNTIME", "off");
@@ -225,6 +243,18 @@ pub fn own_process() -> bool {
     false
 }
 
+/// Whether the tests run from a git checkout of mr-moqui, for a test of what needs one: the Dev AIDE makes the tree of a
+/// spec run or a build from it (`container_run::tree`), and the repository is a root of the Workspace. Outside one (a
+/// source release) it says the test is skipped and answers false; ask it before [`own_process`].
+pub fn in_checkout() -> bool {
+    let top = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.git");
+    let found = top.exists();
+    if !found {
+        eprintln!("SKIPPED: this test needs a git checkout of mr-moqui");
+    }
+    found
+}
+
 /// Whether this is the child process of [`own_process`].
 pub fn in_own_process() -> bool {
     std::env::var_os(OWN_PROCESS).is_some()
@@ -251,7 +281,7 @@ impl ProcessSlot {
             .ok()
             .and_then(|text| text.parse::<usize>().ok())
             .filter(|limit| *limit > 0)
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |cpus| (cpus.get() / 2).max(1)));
+            .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, std::num::NonZero::get));
         let (running, freed) = &PROCESS_SLOTS;
         let mut count = running.lock().unwrap_or_else(|err| err.into_inner());
         while *count >= limit {
@@ -282,7 +312,7 @@ pub struct Gate {
     pub server: moqui_host::Server,
     /// The runtime directory the server reads, removed when the gate drops.
     pub runtime: PathBuf,
-    /// The embedded cluster directory: `data` is the socket directory, `pgpass` the password.
+    /// The embedded cluster directory: `data` is the socket directory, `pgpass-app` the password of the server's role.
     pub cluster_dir: PathBuf,
     _properties: PropertyReset,
     /// `None` for a second gate, which runs under the first one's lock ([`start_second`]).
@@ -378,9 +408,9 @@ pub fn start_token_route(label: &str) -> Gate {
     <moqui.resource.DbResource resourceId="TKR1" filename="tokendrive" isFile="N"/>
     <moqui.resource.DbResource resourceId="TKR2" parentResourceId="TKR1" filename="docs" isFile="N"/>
     <moqui.resource.ResourceShare resourceShareId="TKS1" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
-            permissionEnumId="RspView" note="For the gate" createdByUserId="EX_JOHN_DOE" openedCount="0"/>
+            permissionEnumId="RspView" comments="For the gate" createdByUserId="EX_JOHN_DOE" openedCount="0"/>
     <moqui.resource.ResourceShare resourceShareId="TKS2" driveId="TKD" path="" isDirectory="Y" isLink="Y" linkTokenHash="{}"
-            permissionEnumId="RspView" note="Revoked" createdByUserId="EX_JOHN_DOE" revokedDate="2026-01-01 00:00:00"/>
+            permissionEnumId="RspView" comments="Revoked" createdByUserId="EX_JOHN_DOE" revokedDate="2026-01-01 00:00:00"/>
 </entity-facade-xml>"#,
         hash(LINK_TOKEN),
         hash(REVOKED_TOKEN)
@@ -629,7 +659,8 @@ impl Drop for PropertyReset {
     }
 }
 
-/// The seeded cluster every gate starts from, built once and kept under `target/<profile>/moqui-test-template`.
+/// The seeded cluster every gate starts from, built once per moq suite. Standalone Cargo runs keep it under
+/// `target/<profile>/moqui-test-template`.
 ///
 /// Loading the seed (the framework files and each component's data), the demo users and the grants is most of the time a gate
 /// takes to start. Its result does not depend on the test, so it is loaded once into a template, and each gate copies the
@@ -641,7 +672,7 @@ struct Template {
     companion: PathBuf,
     widgets: PathBuf,
     static_list: PathBuf,
-    /// The stopped cluster directory after the loads: `data`, `pgpass` and the libxml2 shim.
+    /// The stopped cluster directory after the loads: `data`, the `pgpass` files and the libxml2 shim.
     cluster: PathBuf,
 }
 
@@ -749,14 +780,18 @@ pub fn profile_dir() -> PathBuf {
 }
 
 fn build_template(native_agents: bool) -> Template {
-    let profile_dir = profile_dir();
     // Each cache prunes stale keys. Keep the two component sets in separate caches.
-    let cache = profile_dir.join(if native_agents {
+    let name = if native_agents {
         "moqui-test-template-native-agents"
     } else {
         "moqui-test-template"
-    });
-    let key = template_key();
+    };
+    // moq gives all the suite's processes one new directory. No source-tree scan or prior seed is needed.
+    let run_cache = std::env::var_os("MOQUI_TEST_TEMPLATE_DIR").filter(|dir| !dir.is_empty());
+    let (cache, key) = match &run_cache {
+        Some(dir) => (PathBuf::from(dir).join(name), "seed".to_string()),
+        None => (profile_dir().join(name), template_key()),
+    };
     let fixtures = cache.join(format!("fixtures-{key}"));
     let done = cache.join(&key);
     std::fs::create_dir_all(&fixtures).unwrap();
@@ -785,7 +820,7 @@ fn build_template(native_agents: bool) -> Template {
         std::fs::create_dir_all(&runtime).unwrap();
         // the template is the gates' production runtime whichever test builds it: a test that set another purpose (a
         // dev instance's) would make a seal whose cluster password goes away with this runtime (plans/archive/Sealed-Secrets.md
-        // S4), where a production boot with no seal leaves the cluster its own pgpass, which every gate's copy reads
+        // S4), where a production boot with no seal leaves the cluster its own pgpass files, which each gate's copy reads
         const PURPOSE: &str = "moqui_conf__instance__purpose";
         let purpose = moqui_lib::env::get_property(PURPOSE);
         moqui_lib::env::clear_property(PURPOSE);
@@ -801,11 +836,13 @@ fn build_template(native_agents: bool) -> Template {
             // Another process built the same template first.
             let _ = std::fs::remove_dir_all(&building);
         }
-        // Templates and fixtures of other keys are stale.
-        for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if !name.contains(&key) {
-                let _ = std::fs::remove_dir_all(entry.path());
+        // Only the persistent cache has other keys to prune. moq removes the whole run directory.
+        if run_cache.is_none() {
+            for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !name.contains(&key) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
             }
         }
     }
@@ -876,6 +913,7 @@ fn seed(runtime: &Path, cluster_dir: &Path, fixtures: &Template, extra_conf: &st
     let demo_flags = LoadFlags {
         location: Some(demo.display().to_string()),
         data_types: Some(vec!["demo".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(runtime, &framework, cluster_dir, &demo_flags);
@@ -962,27 +1000,39 @@ fn drop_telemetry(cluster_dir: &Path) {
 #[cfg(not(feature = "embedded-postgres"))]
 fn drop_telemetry(_cluster_dir: &Path) {}
 
-/// The superuser password of the embedded cluster that [`load_data`] or a server of `runtime` made, for a test that
-/// opens the cluster again. A fresh runtime boots as a dev instance (the built-in `conf/MoquiDevConf.xml`), which keeps
-/// the password in the runtime's dev seal, not a `pgpass` beside the data (plans/archive/Sealed-Secrets.md S4). `None` for a
-/// runtime with no seal (a production one, as the template's): the start then reads the cluster's `pgpass`.
+/// The passwords of the embedded cluster that [`load_data`] or a server of `runtime` made, for a test that opens the
+/// cluster again. A fresh runtime boots as a dev instance (the built-in `conf/MoquiDevConf.xml`), which keeps them in
+/// the runtime's dev seal, not in files beside the data (plans/archive/Sealed-Secrets.md S4). None for a runtime with no
+/// seal (a production one, as the template's): the start then reads the cluster's `pgpass` files.
 #[cfg(feature = "embedded-postgres")]
 #[allow(dead_code)]
-pub fn cluster_password(runtime: &Path) -> Option<moqui_host::db::embedded::SuperuserPassword> {
-    if !moqui_core::seal::file::path_in(runtime).exists() {
-        return None;
+pub fn cluster_passwords(runtime: &Path) -> moqui_host::db::embedded::ClusterPasswords {
+    use moqui_core::seal::secrets;
+    let keeper = moqui_core::seal::file::path_in(runtime)
+        .exists()
+        .then(|| moqui_core::seal::keeper_of(runtime))
+        .flatten();
+    let kept = |name: &str| {
+        let value = keeper.as_ref()?.bootstrap_secret(name).unwrap()?;
+        Some(String::from_utf8(value.to_vec()).unwrap())
+    };
+    moqui_host::db::embedded::ClusterPasswords {
+        superuser: kept(secrets::DATASOURCE_PASSWORD),
+        app: kept(secrets::EMBEDDED_APP_PASSWORD),
+        replication: kept(secrets::EMBEDDED_REPLICATION_PASSWORD),
     }
-    moqui_core::seal::keeper_of(runtime)
-        .and_then(|keeper| {
-            keeper
-                .bootstrap_secret(moqui_core::seal::secrets::DATASOURCE_PASSWORD)
-                .unwrap()
-        })
-        .map(|value| moqui_host::db::embedded::SuperuserPassword(String::from_utf8(value.to_vec()).unwrap()))
 }
 
-/// Start the embedded cluster at `cluster_dir` that [`load_data`] made for `runtime`, with its password
-/// ([`cluster_password`]).
+/// The role a gate's server signs in to its embedded cluster as, and its password, for a connection of the test's own.
+#[cfg(feature = "embedded-postgres")]
+#[allow(dead_code)]
+pub fn app_login(gate: &Gate) -> (&'static str, String) {
+    let password = std::fs::read_to_string(gate.cluster_dir.join("pgpass-app")).unwrap();
+    (moqui_host::db::embedded::APP_ROLE, password.trim().to_string())
+}
+
+/// Start the embedded cluster at `cluster_dir` that [`load_data`] made for `runtime`, with its passwords
+/// ([`cluster_passwords`]).
 #[cfg(feature = "embedded-postgres")]
 #[allow(dead_code)]
 pub fn start_loaded(
@@ -994,7 +1044,7 @@ pub fn start_loaded(
     moqui_host::db::postgres::PostgresDriver,
 ) {
     let mut options = moqui_host::db::embedded::StartOptions::new(max_connections);
-    options.password = cluster_password(runtime);
+    options.passwords = cluster_passwords(runtime);
     moqui_host::db::embedded::EmbeddedCluster::start_with(cluster_dir, &options).unwrap()
 }
 
@@ -1232,6 +1282,7 @@ fn start_seeded_under(
         let extra_flags = LoadFlags {
             location: Some(extra.display().to_string()),
             data_types: data_types.map(|types| types.iter().map(|kind| (*kind).to_string()).collect()),
+            confirm_demo_data: true,
             ..LoadFlags::default()
         };
         load_data(&runtime, &framework, &cluster_dir, &extra_flags);
@@ -1389,10 +1440,27 @@ pub fn exchange_bytes(
     address: SocketAddr,
     request: &(impl AsRef<[u8]> + ?Sized),
 ) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let mut stream = begin_exchange(address, request);
+    end_exchange(&mut stream, "")
+}
+
+/// Send `request`, whole or its first part ([`end_exchange`]).
+#[allow(dead_code)]
+pub fn begin_exchange(address: SocketAddr, request: &(impl AsRef<[u8]> + ?Sized)) -> TcpStream {
     let mut stream = TcpStream::connect(address).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
     stream.set_write_timeout(Some(Duration::from_secs(30))).unwrap();
     stream.write_all(request.as_ref()).unwrap();
+    stream
+}
+
+/// Send the `rest` of a request and read its answer.
+#[allow(dead_code)]
+pub fn end_exchange(
+    stream: &mut TcpStream,
+    rest: &(impl AsRef<[u8]> + ?Sized),
+) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    stream.write_all(rest.as_ref()).unwrap();
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 8192];
     loop {
@@ -1557,16 +1625,131 @@ impl Drop for DirGuard {
     }
 }
 
-/// The rows of the dev agent and of its tool policy rules, a data file of their own, to put in a test's data.
+/// The rows of the dev agent and its workers and of their tool policy rules, to put in a test's data.
 #[allow(dead_code)]
 pub fn dev_agent_rows() -> String {
     [
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentData.xml"),
         include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideAgentPolicyData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerAgentData.xml"),
+        include_str!("../../../../runtime/components/dev/dev-aide/data/DevAideWorkerData.xml"),
     ]
     .map(|file| {
         let start = file.find("<moqui.agent.").unwrap();
         &file[start..file.rfind("</entity-facade-xml>").unwrap()]
     })
     .concat()
+}
+
+/// An account with john.doe's password.
+#[allow(dead_code)]
+pub fn add_user_like_john(facade: &moqui_core::entity::EntityFacade, user_id: &str, username: &str) {
+    use moqui_lib::object::Value;
+    let accounts = facade.find("moqui.security.UserAccount").unwrap();
+    let john = accounts
+        .eq("username", Value::string("john.doe"))
+        .one()
+        .unwrap()
+        .unwrap();
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    for field in ["currentPassword", "passwordHashType", "passwordSalt", "passwordBase64"] {
+        if let Some(value) = john.get(field) {
+            account.set(field, value.clone());
+        }
+    }
+    account.set("userId", Value::string(user_id));
+    account.set("username", Value::string(username));
+    account.create(facade).unwrap();
+}
+
+/// Put the account in a group that grants nothing: one in no group is an account from outside, which the terminal, others'
+/// presence and the Constitution are closed to.
+#[allow(dead_code)]
+pub fn put_in_a_group(facade: &moqui_core::entity::EntityFacade, user_id: &str) {
+    use moqui_lib::object::Value;
+    const GROUP: &str = "TEST_INSIDERS";
+    let groups = facade.find("moqui.security.UserGroup").unwrap();
+    if groups.eq("userGroupId", Value::string(GROUP)).one().unwrap().is_none() {
+        let mut group = facade.make_value("moqui.security.UserGroup").unwrap();
+        group.set("userGroupId", Value::string(GROUP));
+        group.create(facade).unwrap();
+    }
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string(GROUP));
+    member.set("userId", Value::string(user_id));
+    member.set("fromDate", Value::I64(0));
+    member.create(facade).unwrap();
+}
+
+/// `mail.user` (`MAIL_USER`), with john.doe's password and the email factor `MAIL_FACTOR`.
+#[allow(dead_code)]
+pub fn add_mail_user(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>) {
+    use moqui_lib::object::Value;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    add_user_like_john(&facade, "MAIL_USER", "mail.user");
+    let mut factor = facade.make_value("moqui.security.UserAuthcFactor").unwrap();
+    for (field, value) in [
+        ("factorId", "MAIL_FACTOR"),
+        ("userId", "MAIL_USER"),
+        ("factorTypeEnumId", "UafEmail"),
+        ("factorOption", "mail.user@example.com"),
+    ] {
+        factor.set(field, Value::string(value));
+    }
+    factor.set("fromDate", Value::I64(0));
+    factor.create(&facade).unwrap();
+}
+
+/// Make the code just sent to `user_id` be `code`, which only the mail has: its row, with the attempt it was sent for, is
+/// the server's own. The row's time goes back, as a factor gets one code in half a minute.
+#[allow(dead_code)]
+pub fn know_sent_code(
+    factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>,
+    user_id: &str,
+    code: &str,
+) {
+    use moqui_lib::object::Value;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let mut row = facade
+        .find("moqui.security.UserAuthcFactor")
+        .unwrap()
+        .eq("userId", Value::string(user_id))
+        .eq("factorTypeEnumId", Value::string("UafSingleUse"))
+        .order_by("fromDate", true)
+        .limit(1)
+        .one()
+        .unwrap()
+        .expect("a code was sent");
+    let from = moqui_lib::object::to_plain_string(row.get("fromDate").unwrap());
+    row.set("fromDate", Value::I64(from.parse::<i64>().expect("millis") - 60_000));
+    row.set(
+        "factorOption",
+        Value::string(moqui_core::user::single_use_hash(code).unwrap()),
+    );
+    row.update(&facade).unwrap();
+}
+
+/// End every grant of `permission` on this server as an administrator does, while its users' work goes on.
+#[allow(dead_code)]
+pub fn end_grants(factory: &std::sync::Arc<moqui_core::context::ExecutionContextFactory>, permission: &str) {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::internal_login_user("john.doe").unwrap();
+    let _authz = context.disable_authz();
+    let past = moqui_core::user::stamp_value(moqui_core::user::now_millis() - 1_000);
+    let ended = factory
+        .entity()
+        .unwrap()
+        .find("moqui.security.UserGroupPermission")
+        .unwrap()
+        .eq("userPermissionId", moqui_lib::object::Value::string(permission))
+        .update_all([("thruDate".to_string(), past)])
+        .unwrap();
+    assert!(ended > 0, "nobody was granted {permission}");
 }

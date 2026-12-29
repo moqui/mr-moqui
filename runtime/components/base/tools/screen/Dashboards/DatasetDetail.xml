@@ -11,11 +11,12 @@
     root in a screen of its own, taking in storeDataset, admitDataset, retireDataset and rebuildIndex (BOSS Insights ›
     Report builder › DatasetDetail). The scope field's words, and the name of its parameter under a policy that registers
     none, are the mount's policy (template/ReportMount.js). -->
+<!-- hemp: tools:outline/Datasets -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Dataset" default-menu-include="false">
     <parameter name="datasetId" required="true"/>
 
-    <transition name="storeDataset">
+    <transition name="storeDataset" method="post">
         <actions>
             <set field="request" from="ec.resource.script('component://tools/template/ReportDatasets.js').storeRequest(context)"/>
             <service-call name="org.moqui.report.ReportServices.store#BusinessDataset" in-map="request"/>
@@ -23,27 +24,27 @@
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="admitDataset">
+    <transition name="admitDataset" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDataset"
                 in-map="{datasetId:datasetId, admit:true, expectedVersion:expectedVersion}"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Dataset admitted</message></if></actions>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="retireDataset">
+    <transition name="retireDataset" method="post">
         <service-call name="org.moqui.report.ReportServices.store#BusinessDataset"
                 in-map="{datasetId:datasetId, retire:true, expectedVersion:expectedVersion}"/>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
-    <transition name="rebuildIndex">
+    <transition name="rebuildIndex" method="post">
         <service-call name="org.moqui.report.ReportServices.index#BusinessDataset" in-map="{datasetId:datasetId}" out-map="indexed"/>
         <actions><if condition="!ec.message.hasError()"><message type="success">Index rebuilt: ${indexed.documentsIndexed} documents</message></if></actions>
         <default-response url="." parameter-map="{datasetId:datasetId}"/>
         <error-response url="." parameter-map="{datasetId:datasetId}"/>
     </transition>
     <!-- Tools' own (no mount): the dataset's definition in the definition editor -->
-    <transition name="definition"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
+    <transition name="definition" method="get"><default-response url="${ec.resource.script('component://tools/template/ReportMount.js').url('definition')}"/></transition>
 
     <actions>
         <set field="detail" from="ec.resource.script('component://tools/template/ReportDatasets.js').detail(datasetId)"/>
@@ -66,22 +67,14 @@
                     <container style="row items-start q-col-gutter-x-md q-col-gutter-y-sm">
                         <container style="col-12 col-md m-record-title">
                             <container style="row items-center no-wrap">
-                                <render-mode>
-                                    <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none q-mr-sm text-mono">${WebUtilities.encodeHtml(datasetId)}</q-chip>]]></text>
-                                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", id: "DatasetKey", style: "strong", text: datasetId})}]]></text>
-                                </render-mode>
+                                <status-chip id="DatasetKey" text="${datasetId}" look="filled" style="q-mr-sm text-mono"/>
                                 <label text="${dataset.title}" type="h5"/>
                             </container>
                             <label type="p" style="text-caption m-muted q-mb-none"
                                     text="${dataset.documentName || dataset.dataDocumentId}${dataset.component ? ' · shipped by ' + dataset.component : ''}"/>
                         </container>
                         <container style="col-12 col-md-auto m-record-status">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${dataset.statusColor}">${
-                                    WebUtilities.encodeHtml(dataset.statusName)}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: dataset.statusName})}]]></text>
-                                <text type="html">${dataset.statusName}</text>
-                            </render-mode>
+                            <status-chip text="${dataset.statusName}" color="${dataset.statusColor}"/>
                         </container>
                     </container>
                     <container style="row items-center q-col-gutter-x-md q-col-gutter-y-sm m-record-foot">
@@ -112,16 +105,12 @@
                         <container-box>
                             <box-header title="Admission checks"/>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/Datasets#edm6k -->
                                 <form-list name="DatasetValidation" list="checks" skip-form="true" paginate="false">
                                     <field name="name"><default-field title="Check"><display/></default-field></field>
                                     <field name="passedText">
                                         <default-field title="Result">
-                                            <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${passed ? 'positive' : 'warning'}">${
-                                                    WebUtilities.encodeHtml(passedText)}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: passedText})}]]></text>
-                                                <text type="html">${passedText}</text>
-                                            </render-mode>
+                                            <status-chip text="${passedText}" color="${passed ? 'positive' : 'warning'}"/>
                                         </default-field>
                                     </field>
                                     <field name="message"><default-field title="Explanation"><display/></default-field></field>
@@ -147,6 +136,7 @@
                         <container-box>
                             <box-header title="Identity and scope"/>
                             <box-body>
+                                <!-- hemp: tools:outline/Datasets#ev5z0 -->
                                 <form-single name="EditDataDocument" transition="storeDataset" map="editValues">
                                     <field name="datasetId"><default-field><hidden/></default-field></field>
                                     <field name="expectedVersion"><default-field><hidden/></default-field></field>
@@ -178,6 +168,7 @@
                         <container-box>
                             <box-header title="Used in"/>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/Datasets#ee2un -->
                                 <form-list name="DatasetUses" list="uses" skip-form="true" paginate="false">
                                     <field name="title"><default-field title="Definition"><display/></default-field></field>
                                     <field name="type"><default-field title="Kind"><display/></default-field></field>

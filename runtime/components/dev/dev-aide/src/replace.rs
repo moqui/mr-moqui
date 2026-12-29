@@ -24,6 +24,7 @@
 //! others are still written. Open tabs are the client's: the Workspace leaves out a file with unsaved changes in a
 //! tab and reads the others again after.
 
+// hemp: dev-aide:outline/Workspace
 use std::collections::BTreeSet;
 
 use moqui_core::context::{Error, ExecutionContext};
@@ -469,6 +470,12 @@ fn apply(
 ) -> Result<Parameters, LibError> {
     if files.len() > MAX_FILES {
         return Err(LibError::new(format!("at most {MAX_FILES} files are replaced at once")));
+    }
+    // conf among them is asked about before the first file is written
+    for file in files {
+        if let Ok(resolved) = context.resolve(root, &file.path) {
+            context.confirm_conf(root, &resolved)?;
+        }
     }
     let mut replaced = Vec::new();
     let mut refused = Vec::new();

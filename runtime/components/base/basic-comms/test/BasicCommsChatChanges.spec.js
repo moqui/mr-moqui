@@ -317,6 +317,8 @@ feature("a change pushed to a message is the room's; retention is a range tombst
         const updated = roomSince()
         // the events up to the first message are past a day's retention
         const twoDaysAgo = String(Number(ec.user.nowTimestamp) - 2 * 86400000)
+        // The scheduled retention job removes expired messages from the index without a signed-in member.
+        ec.user.logoutLocal()
         const cleaned = sys(() => {
             ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", roomId).updateAll({retentionDays: 1})
             ec.entity

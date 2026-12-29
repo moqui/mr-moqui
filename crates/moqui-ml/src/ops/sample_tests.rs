@@ -103,6 +103,14 @@ fn bad_options_are_refused() {
 }
 
 #[test]
+fn a_temperature_too_small_to_divide_by_is_greedy() {
+    assert_eq!(
+        [0.0, 1e-60, 1e-7, 0.01, 1.0].map(super::temperature),
+        [0.0, 0.0, 0.0, 0.01, 1.0]
+    );
+}
+
+#[test]
 fn nan_and_infinite_logits_are_refused() {
     let opts = SampleOptions::default();
     for row in [

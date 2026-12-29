@@ -41,12 +41,23 @@ use tokio_xmpp::minidom::Element;
 use tokio_xmpp::parsers::iq::Iq;
 use tokio_xmpp::parsers::message::Message;
 use tokio_xmpp::parsers::presence::Presence;
+use tokio_xmpp::stanzastream::{Event, StanzaStage, StanzaState, StanzaStream, StreamEvent};
 use tokio_xmpp::xmlstream::{initiate_stream, PendingFeaturesRecv, StreamHeader, Timeouts};
-use tokio_xmpp::{Client, Event, Stanza};
+use tokio_xmpp::Stanza;
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
-    <moqui.security.UserAccount userId="XMPP_BEN" username="xmpp.ben" userFullName="Ben Xmpp"/>
+    <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_ANN" fromDate="0"/>
+    <moqui.security.UserGroup userGroupId="XMPP_CONF" description="Chat commands and one sealed permission"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="XMPP_CONF_1" userGroupId="XMPP_CONF" userPermissionId="CHAT_COMMAND" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="XMPP_CONF_2" userGroupId="XMPP_CONF" userPermissionId="CONF_EDIT" fromDate="0"/>
+    <moqui.security.UserGroupMember userGroupId="XMPP_CONF" userId="XMPP_ANN" fromDate="0"/>
+    <moqui.chat.ChatCommand verb="confstatus" serviceName="org.moqui.chat.ChatCommandServices.run#Status" requiredPermission="CONF_EDIT"
+        description="the status, for who edits the conf" sequenceNum="90"/>
+    <moqui.security.UserAccount userId="XMPP_BEN" username="xmpp.ben" userFullName="Ben Xmpp"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_BEN" fromDate="0"/>
 </entity-facade-xml>"#;
 
 pub(crate) const WAIT: Duration = Duration::from_secs(5);
@@ -56,7 +67,10 @@ pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String,
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
-    let out = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
+    let out = crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", || {
+        moqui_core::service::sync(name, &parameters)
+    })
+    .unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
         let mut message = ec.message();
         let errors = message.errors().to_vec();
@@ -66,6 +80,24 @@ pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String,
     .unwrap_or_default();
     assert!(errors.is_empty(), "{name}: {errors:?}");
     out
+}
+
+/// Creating an app password needs a recent sign-in. The XMPP client uses only that scoped password.
+pub(crate) fn app_password(
+    factory: &Arc<moqui_core::context::ExecutionContextFactory>,
+    username: &str,
+    name: &str,
+) -> String {
+    let context = factory.new_context();
+    let _entered = context.enter();
+    moqui_core::user::login_user(username, "moqui").unwrap();
+    get(
+        &call(
+            "org.moqui.impl.UserServices.create#UserAppPassword",
+            &[("name", Value::string(name)), ("scope", Value::string("xmpp"))],
+        ),
+        "password",
+    )
 }
 
 pub(crate) fn as_user<T>(
@@ -201,12 +233,49 @@ fn element(stanza: Stanza) -> Element {
     }
 }
 
+/// A client of tokio-xmpp, its stanza stream used whole. Its `Client` shares the stream between a sender and a receiver
+/// behind a lock, and a receive that finds the lock held by a send waits with nothing to wake it (tokio-xmpp 6.0.0's
+/// `StanzaReceiver::poll_next`): a stanza that comes while the test sends one was then never seen.
+pub(crate) struct Client(StanzaStream);
+
+impl Client {
+    pub(crate) fn new_with_connector(
+        jid: tokio_xmpp::jid::Jid,
+        password: String,
+        connector: DirectTls,
+        timeouts: Timeouts,
+    ) -> Self {
+        Self(StanzaStream::new_c2s(connector, jid, password, timeouts, 16))
+    }
+
+    /// Signed in: the JID the stream is bound to.
+    pub(crate) async fn online(&mut self) -> tokio_xmpp::jid::Jid {
+        let event = tokio::time::timeout(WAIT, self.0.next())
+            .await
+            .expect("signed in in time")
+            .expect("an event");
+        let Event::Stream(StreamEvent::Reset { bound_jid, .. }) = event else {
+            panic!("not online: {event:?}");
+        };
+        bound_jid
+    }
+
+    /// Sends `stanza`, once it is written.
+    pub(crate) async fn send_stanza(&mut self, stanza: Stanza) -> Result<(), std::io::Error> {
+        let mut token = self.0.send(Box::new(stanza)).await;
+        match token.wait_for(StanzaStage::Sent).await {
+            Some(StanzaState::Sent { .. } | StanzaState::Acked { .. }) => Ok(()),
+            other => Err(std::io::Error::other(format!("not sent: {other:?}"))),
+        }
+    }
+}
+
 /// The next stanza the client gets that `wanted` takes.
 pub(crate) async fn next_where(client: &mut Client, wanted: impl Fn(&Element) -> bool) -> Element {
     let until = tokio::time::Instant::now() + WAIT;
     let mut seen = Vec::new();
     loop {
-        let Ok(event) = tokio::time::timeout_at(until, client.next()).await else {
+        let Ok(event) = tokio::time::timeout_at(until, client.0.next()).await else {
             panic!("not in time; got {seen:#?}");
         };
         match event.expect("an event") {
@@ -312,24 +381,8 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
     let factory = Arc::clone(gate.server.factory());
 
     // app passwords (made with their SCRAM verifiers) and a room of the two
-    let ann_password = as_user(&factory, "xmpp.ann", || {
-        get(
-            &call(
-                "org.moqui.impl.UserServices.create#UserAppPassword",
-                &[("name", Value::string("phone")), ("scope", Value::string("xmpp"))],
-            ),
-            "password",
-        )
-    });
-    let ben_password = as_user(&factory, "xmpp.ben", || {
-        get(
-            &call(
-                "org.moqui.impl.UserServices.create#UserAppPassword",
-                &[("name", Value::string("laptop")), ("scope", Value::string("xmpp"))],
-            ),
-            "password",
-        )
-    });
+    let ann_password = app_password(&factory, "xmpp.ann", "phone");
+    let ben_password = app_password(&factory, "xmpp.ben", "laptop");
     let room = as_user(&factory, "xmpp.ann", || {
         get(
             &call(
@@ -355,10 +408,7 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
         // ---- Ann: tokio-xmpp, SCRAM-SHA-256-PLUS over tls-exporter ----
         let jid: tokio_xmpp::jid::Jid = "xmpp.ann@moqui.local".parse().unwrap();
         let mut ann = Client::new_with_connector(jid, ann_password.clone(), DirectTls(xmpp_tls), Timeouts::tight());
-        let online = tokio::time::timeout(WAIT, ann.next()).await.expect("signed in in time").expect("an event");
-        let Event::Online { bound_jid, .. } = online else {
-            panic!("not online: {online:?}");
-        };
+        let bound_jid = ann.online().await;
         assert!(bound_jid.to_string().starts_with("xmpp.ann@moqui.local/"));
         ann.send_stanza(stanza("<presence xmlns='jabber:client'/>")).await.unwrap();
 
@@ -376,6 +426,44 @@ fn xmpp_clients_sign_in_chat_with_the_web_page_the_archive_upload_publish_and_re
         .unwrap();
         let reflected = next_where(&mut ann, |el| el.name() == "message" && el.attr("id") == Some("hello-1")).await;
         assert_eq!(reflected.attr("from"), Some(format!("{room_jid}/xmpp.ann").as_str()));
+
+        // lines to the node: a registered command is answered, one whose permission is sealed is not from an app
+        // password's session, and is from the web
+        let mut answers = Vec::new();
+        for (id, line) in [("node-1", "status"), ("node-2", "confstatus")] {
+            ann.send_stanza(stanza(&format!(
+                "<message xmlns='jabber:client' type='chat' to='_node_@moqui.local' id='{id}'><body>{line}</body></message>"
+            )))
+            .await
+            .unwrap();
+            let answer = next_where(&mut ann, |el| {
+                el.name() == "message" && el.attr("from").is_some_and(|from| from.starts_with("_node_@")) && el.has_child("body", "jabber:client")
+            })
+            .await;
+            answers.push(answer.get_child("body", "jabber:client").unwrap().text());
+        }
+        let refused = moqui_core::service::chat_command::REFUSED;
+        assert_ne!(answers[0], refused);
+        assert_eq!(answers[1], refused);
+        let factory_node = Arc::clone(&factory);
+        tokio::task::spawn_blocking(move || {
+            as_user(&factory_node, "xmpp.ann", || {
+                let room = get(&call("org.moqui.chat.ChatCommandServices.open#NodeRoom", &[]), "chatRoomId");
+                call(
+                    "org.moqui.chat.ChatServices.send#Message",
+                    &[("chatRoomId", Value::string(room)), ("body", Value::string("<p>confstatus</p>"))],
+                );
+            });
+        })
+        .await
+        .unwrap();
+        let whole = next_where(&mut ann, |el| {
+            el.name() == "message"
+                && el.attr("from").is_some_and(|from| from.starts_with("_node_@"))
+                && el.has_child("body", "jabber:client")
+        })
+        .await;
+        assert_ne!(whole.get_child("body", "jabber:client").unwrap().text(), refused);
 
         // Ben, on the web, reads it, and answers from the web
         let (factory_web, room_web) = (Arc::clone(&factory), room.clone());

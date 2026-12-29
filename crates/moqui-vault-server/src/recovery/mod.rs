@@ -63,6 +63,9 @@ const VAULT_RECOVERY: &str = "VAULT_RECOVERY";
 /// The notification topic of a recovery's start and end, to every member of the vault.
 const TOPIC: &str = "VaultRecovery";
 
+/// The notification topic of a member who left a vault, or whose account was closed, to its managers.
+const MEMBER_TOPIC: &str = "VaultMember";
+
 /// Refuses a caller without `VAULT_RECOVERY`, or whose sign-in is not recent (`require#RecentAuth`'s rule): what every
 /// holder's step of a recovery needs.
 pub(crate) fn require_holder_rights() -> Result<(), LibError> {
@@ -191,13 +194,22 @@ pub(crate) fn check_one_recovery(entry: &KeyVersion) -> Result<(), LibError> {
     Ok(())
 }
 
-/// Marks a recovery key used: a recovery rebuilt it whole in the recovering holder's client (the limit of Shamir,
-/// §3.12). The managers of every vault that lists it are told to replace it (`remove#VaultMember` of it with a new
-/// recovery key listed in the same rotation), and the key list shows it as used.
+/// Marks a recovery key used: a recovery has the shares that rebuild it whole in the recovering holder's client (the
+/// limit of Shamir, §3.12). The managers of every vault that lists it are told that they can replace it now
+/// (`remove#VaultMember` of it with a new recovery key listed in the same rotation), and the key list shows it as used.
+/// It still recovers the vaults that list it until then. Its first use is marked and told; a later one changes nothing.
 pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<(), LibError> {
-    if let Some(mut row) = key_row(facade, recovery_key_id)? {
-        row.set("usedDate", crate::common::now());
-        row.update(facade)?;
+    let row = find(facade, RECOVERY_KEY)?
+        .eq("recoveryKeyId", Value::string(recovery_key_id))
+        .for_update(true)
+        .one()?;
+    match row {
+        Some(row) if !field(&row, "usedDate").is_empty() => return Ok(()),
+        Some(mut row) => {
+            row.set("usedDate", crate::common::now());
+            row.update(facade)?;
+        }
+        None => {}
     }
     let listed = find(facade, crate::common::MEMBER)?
         .eq(
@@ -238,7 +250,8 @@ pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<
         .topic(TOPIC)
         .user_ids(managers)
         .title(format!(
-            "Recovery key {recovery_key_id} was used: replace it in the vaults you manage that list it"
+            "Recovery key {recovery_key_id} was used: you can replace it now in the vaults you manage that list it (a \
+             recovery under way there starts again with the new one)"
         ))
         .message_map(message)
         .persist(true)
@@ -246,32 +259,68 @@ pub(crate) fn mark_used(facade: &EntityFacade, recovery_key_id: &str) -> Result<
         .map_err(|err| fail(format!("The notice to replace a used recovery key: {}", err.message())))
 }
 
-/// Deletes a deleted vault's recovery sessions and their shares.
+/// Ends a deleted vault's recovery sessions and empties their shares. The rows stay: who gave a share of a recovery key to
+/// whom counts for its use in other vaults (`deliver#VaultRecoveryShare`).
 pub(crate) fn forget_vault(facade: &EntityFacade, vault_id: &str) -> Result<(), LibError> {
-    let sessions = find(facade, RECOVERY_SESSION)?
+    let of_vault = find(facade, RECOVERY_SESSION)?
         .eq("vaultId", Value::string(vault_id))
         .list()?;
-    for session in sessions.iter() {
+    for session in of_vault.iter() {
         let shares = find(facade, RECOVERY_DELIVERY)?
             .eq("recoverySessionId", Value::string(field(session, "recoverySessionId")))
             .list()?;
         for share in shares.iter() {
-            share.delete(facade)?;
+            let mut share = share.clone();
+            share.set("sealedShare", Value::Null);
+            share.set("signature", Value::Null);
+            share.update(facade)?;
         }
-        session.delete(facade)?;
+        if field(session, "statusId") == sessions::OPEN {
+            let mut session = session.clone();
+            session.set("statusId", Value::string(sessions::CANCELLED));
+            session.set("endedDate", crate::common::now());
+            session.update(facade)?;
+        }
     }
     Ok(())
 }
 
-/// Tells every person of a vault's member list about a recovery: a notification persisted in the transaction of the
+/// Tells `managers` of a vault about a member of it: a notification persisted in the transaction of the change, as
+/// [`notify_members`].
+pub(crate) fn tell_managers(
+    managers: std::collections::BTreeSet<String>,
+    vault_id: &str,
+    subject_user_id: &str,
+    title: &str,
+) -> Result<(), LibError> {
+    let mut message = moqui_lib::object::ValueMap::default();
+    message.insert("vaultId".to_string(), Value::string(vault_id));
+    message.insert("subjectUserId".to_string(), Value::string(subject_user_id));
+    moqui_core::notify::NotificationMessage::new()
+        .topic(MEMBER_TOPIC)
+        .user_ids(managers)
+        .title(title)
+        .message_map(message)
+        .persist(true)
+        .send()
+        .map_err(|err| fail(format!("The notice to the vault's managers: {}", err.message())))
+}
+
+/// Tells every person of a vault's member list, but who left it, about a recovery: a notification persisted in the transaction of the
 /// change, so a recovery whose notice cannot be written does not happen, and sent to them only once it commits.
 pub(crate) fn notify_members(
+    facade: &EntityFacade,
     entry: &KeyVersion,
     vault_id: &str,
     subject_user_id: &str,
     title: &str,
 ) -> Result<(), LibError> {
-    let users: Vec<String> = people(entry).map(|m| m.user_id.clone()).collect();
+    let vault = crate::common::vault_row(facade, vault_id, false)?;
+    let left = crate::members::left_people(facade, &vault, entry)?;
+    let users: Vec<String> = people(entry)
+        .map(|m| m.user_id.clone())
+        .filter(|user_id| !left.contains(user_id))
+        .collect();
     let mut message = moqui_lib::object::ValueMap::default();
     message.insert("vaultId".to_string(), Value::string(vault_id));
     message.insert("subjectUserId".to_string(), Value::string(subject_user_id));

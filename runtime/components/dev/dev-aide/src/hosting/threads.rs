@@ -20,6 +20,7 @@
 //! other through the framework's (`mergeRequests/{n}/threads`, which the server's `review-thread-service` answers).
 //! Each write is EXTERNAL: made on the server as the user, from a session, never by a header login (21.9).
 
+// hemp: dev-aide:outline/MergeRequests
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;
@@ -177,13 +178,21 @@ pub(crate) fn review_call(
     number: &str,
     decision: &str,
     text: &str,
+    head: &str,
 ) -> Call {
     let base = merge_request_path(via, repositories, repository_id, number);
+    // the head the reviewer read: an approval of another one is refused by the server
+    let head = if head.is_empty() { Json::Null } else { json!(head) };
     let body = match via {
-        Via::Framework => body(&[("decision", json!(decision)), ("note", json!(text))]),
+        Via::Framework => body(&[
+            ("decision", json!(decision)),
+            ("note", json!(text)),
+            ("expectedHeadCommitId", head),
+        ]),
         Via::Application(_) => body(&[
             ("decision", json!(decision)),
             ("body", json!(text)),
+            ("expectedHeadCommitId", head),
             ("sourceFormat", json!("markdown")),
             ("operationId", json!(client::operation_id())),
         ]),
@@ -431,7 +440,8 @@ pub fn author_emails(changes: &Json) -> Result<Vec<String>, String> {
 }
 
 /// Threads of a merge request whose diff an agent may not have: each without the code of the diff (its line's text,
-/// fenced code and quoted lines in the comments, a suggestion block among them).
+/// fenced code and quoted lines in the comments, a suggestion block among them; of a comment that came as HTML, what
+/// `pre`, `code` and `blockquote` hold).
 #[must_use]
 pub fn without_diff(threads: &Json) -> Json {
     let strip = |body: &str| -> String {
@@ -457,12 +467,76 @@ pub fn without_diff(threads: &Json) -> Json {
     for thread in threads.as_array_mut().into_iter().flatten() {
         thread["lineText"] = Json::Null;
         for comment in thread["comments"].as_array_mut().into_iter().flatten() {
+            let html = comment["bodyFormat"]
+                .as_str()
+                .is_some_and(|format| format.to_ascii_lowercase().contains("html"));
             if let Some(body) = comment["body"].as_str() {
-                comment["body"] = Json::String(strip(body));
+                comment["body"] = Json::String(if html { html_without_code(body) } else { strip(body) });
             }
         }
     }
     threads
+}
+
+/// `html` with no `pre`, `code` or `blockquote` in it: one that is not closed ends with the text, and an end tag of another
+/// of them closes nothing.
+fn html_without_code(html: &str) -> String {
+    let mut out = String::new();
+    // the elements open that hold code, the innermost last
+    let mut open: Vec<&str> = Vec::new();
+    let mut rest = html;
+    while let Some((before, tag)) = rest.split_once('<') {
+        if open.is_empty() {
+            out.push_str(before);
+        }
+        let comment = tag.strip_prefix("!--");
+        let (inside, after) = match comment {
+            Some(comment) => ("", comment.split_once("-->").map_or("", |(_, after)| after)),
+            None => split_tag(tag),
+        };
+        rest = after;
+        let closes = inside.starts_with('/');
+        let name = inside.trim_start_matches('/');
+        let name = name.split(|ch: char| !ch.is_ascii_alphanumeric()).next().unwrap_or("");
+        let holds = ["pre", "code", "blockquote"]
+            .into_iter()
+            .find(|one| name.eq_ignore_ascii_case(one));
+        match (holds, closes) {
+            (Some(one), true) => {
+                open.pop_if(|innermost| *innermost == one);
+            }
+            (Some(one), false) => {
+                if open.is_empty() {
+                    out.push_str("(code left out)");
+                }
+                open.push(one);
+            }
+            (None, _) if open.is_empty() && comment.is_none() => {
+                out.push('<');
+                out.push_str(inside);
+                out.push('>');
+            }
+            (None, _) => {}
+        }
+    }
+    if open.is_empty() {
+        out.push_str(rest);
+    }
+    out
+}
+
+/// What is in a tag and what is after it, a `>` in a quoted attribute being the tag's; one with no end is all the rest.
+fn split_tag(tag: &str) -> (&str, &str) {
+    let mut quote = None;
+    for (at, ch) in tag.char_indices() {
+        match (quote, ch) {
+            (None, '>') => return (&tag[..at], &tag[at + 1..]),
+            (None, '"' | '\'') => quote = Some(ch),
+            (Some(open), _) if open == ch => quote = None,
+            _ => {}
+        }
+    }
+    (tag, "")
 }
 
 fn json_text(first: &Json, second: &Json) -> Value {
@@ -619,7 +693,8 @@ fn resolve_review_thread(
     Ok(out)
 }
 
-/// `submit#Review`: a review of a merge request on the server: `approve`, `comment` or `request_changes`, with text.
+/// `submit#Review`: a review of a merge request on the server: `approve`, `comment` or `request_changes`, with text, and
+/// `headCommitId`, the head the reviewer read.
 fn submit_review(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -642,6 +717,7 @@ fn submit_review(
         &number,
         &decision,
         &text(parameters, "body"),
+        &text(parameters, "headCommitId"),
     );
     send(&hosted, &call)?;
     audit_git(

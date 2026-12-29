@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     them reaches the person. The services are org.moqui.chat.ChatPeopleServices (ChatPeople.js). -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#dpf0v -->
     <entity entity-name="ChatPerson" package="moqui.chat" use="transactional" cache="never">
         <description>One person in a user's own list (ownerUserId), made by a merge, a split or a rename. displayName is the
             user's own name for them; empty: the name comes from the user account, the app's contact, the phone's contacts

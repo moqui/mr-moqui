@@ -140,7 +140,7 @@ impl Bed {
             &[
                 ("chatBridgeDeliveryId", text(id)),
                 ("chatBridgeId", text(BRIDGE)),
-                ("statusEnumId", text("CdsPending")),
+                ("statusId", text("CdsPending")),
                 ("createdDate", Value::I64(self.clock.load(Ordering::SeqCst) - age)),
             ],
         );

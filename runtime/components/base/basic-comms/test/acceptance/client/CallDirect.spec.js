@@ -10,7 +10,7 @@
 // Run: ./moq accept basic-comms --spec CallDirect
 const CALLEE = "calls.client.b"
 const THIRD = "calls.client.c"
-const PASSWORD = "CallsClient1!!"
+const PASSWORD = "Meadow-quartz-43!"
 let caller = null
 let callee = null
 

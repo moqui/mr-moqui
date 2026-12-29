@@ -12,22 +12,27 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DataViews -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Data View Results" default-menu-index="1">
 
     <parameter name="dbViewEntityName" required="true"/>
 
-    <transition name="edit"><default-response url="../EditDbView"/></transition>
-    <transition name="filter">
+    <transition name="edit" method="get"><default-response url="../EditDbView"/></transition>
+    <transition name="filter" method="post">
         <default-response url="."/>
     </transition>
-    <transition name="DbView.csv">
+    <transition name="DbView.csv" method="get">
         <default-response url="."><parameter name="renderMode" value="csv"/>
             <parameter name="pageNoLimit" value="true"/><parameter name="lastStandalone" value="true"/></default-response>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
+    <pre-actions><script>ec.resource.script('component://tools/template/ListExport.js').ask(sri)</script></pre-actions>
     <actions>
+        <set field="viewRefusal" from="ec.resource.script('component://tools/template/DataViews.js').viewRefusal(dbViewEntityName)"/>
+        <if condition="viewRefusal"><message error="true">${viewRefusal}</message><return/></if>
         <entity-find-one entity-name="moqui.entity.view.DbViewEntityMember" value-field="masterMember">
             <field-map field-name="dbViewEntityName"/><field-map field-name="entityAlias" value="MASTER"/></entity-find-one>
         <set field="masterDef" from="ec.entity.getEntityDefinition(masterMember.entityName)"/>
@@ -39,18 +44,21 @@ along with this software (see the LICENSE.md file). If not, see
         </entity-find>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container>
             <link url="edit" text="${ec.l10n.localize('Edit')} ${dbViewEntityName}"/>
-            <link url="DbView.csv" text="Get as CSV"/>
+            <link url="DbView.csv" text="Get as CSV" recent-auth="true"/>
         </container>
         <label text="Data View for: ${dbViewEntityName}" type="h2"/>
         <container-dialog id="FilterViewDialog" button-text="Filter ${ec.entity.getEntityDefinition(dbViewEntityName).getPrettyName(null, null)}">
+            <!-- hemp: tools:outline/DataViews#ei7nm -->
             <form-single name="FilterDbView" transition="filter" dynamic="true">
                 <auto-fields-entity exclude-deprecated="true" entity-name="${dbViewEntityName}" field-type="find"/>
                 <field name="dbViewEntityName"><default-field><hidden/></default-field></field>
                 <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
             </form-single>
         </container-dialog>
+        <!-- hemp: tools:outline/DataViews#ei7nm -->
         <form-list name="ViewList" list="dbViewList" dynamic="true">
             <auto-fields-entity exclude-deprecated="true" entity-name="${dbViewEntityName}" field-type="display"/>
         </form-list>

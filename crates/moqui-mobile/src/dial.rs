@@ -23,8 +23,8 @@
 //!   choose the number. So nothing is called by itself.
 //! - **The call** is the user's: the Dialer of the account that calls ([`DialAccounts::choose`]) shows the number
 //!   ([`dialer_path`]) and the user presses Call, once, which places it through the server (`place#PhoneCall`). When
-//!   the current account cannot call and several others can, the user picks which ([`DialChoice`]); the app does not
-//!   switch accounts for a number on its own.
+//!   the current account cannot call, the one other account that can is made current; when several can, the user picks
+//!   which ([`DialChoice`]), and the app switches to none of them on its own.
 
 // The dialer's link is Android's; it is tested on the desktop.
 #![cfg_attr(not(target_os = "android"), allow(dead_code))]

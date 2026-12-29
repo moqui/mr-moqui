@@ -13,8 +13,8 @@
  */
 
 //! A workbook file opened as a CalcGrid workbook (plans/archive/IronCalc-DB2.md CG1.5, CG5.3): the engine's reader for
-//! an xlsx it takes, else calamine's values with the formulas of an xlsb or ods typed over them. An xls is refused
-//! (`moqui_core::service::spreadsheet::check_book`).
+//! an xlsx it takes, else calamine's values with the formulas of an xlsb or ods typed over them; a CSV or TSV is read by
+//! [`crate::delimited`]. An xls is refused (`moqui_core::service::spreadsheet::check_book`).
 
 use moqui_core::context::Error;
 use moqui_core::workbook;
@@ -22,25 +22,101 @@ use moqui_core::workbook::ironcalc::base::expressions::parser::Node;
 
 use crate::fill::CellData;
 
+/// A workbook file opened ([`workbook_model`]).
+pub struct Opened {
+    pub model: workbook::ironcalc::base::Model<'static>,
+    /// The sheets that could not be read, by name: they are not in the model.
+    pub left_out: Vec<String>,
+    /// What the file has that the model does not, so that a copy written from it does not have it either: the parts the
+    /// file's own names tell of ([`moqui_core::service::spreadsheet::CheckedBook::lost`]) and the engine's notes on the
+    /// drawings it left out, in English. Never the whole of it: print settings, data validation and protection go unsaid.
+    pub lost: Vec<String>,
+    /// The file was read as its values, with its formulas typed over them and no style: an xlsb, an ods, and an xlsx the
+    /// engine's reader does not take. Not so a CSV or TSV, which has nothing else.
+    pub as_values: bool,
+}
+
 /// A workbook file as a model: the engine's reader for an xlsx it takes, else the cells of each sheet as values
 /// (`read#Spreadsheet`'s reader: xlsb, ods, and an xlsx without the parts the engine needs), read from the file
 /// once and written a sheet at a time (an xlsx or xlsb sheet is also parsed only then; calamine parses an ods book
 /// whole when it opens, after [`check_book`](moqui_core::service::spreadsheet::check_book) held it to what it may
 /// make), each value in its own cell: a sheet's rows start at its used area's first column, which
 /// is not always A. A sheet that cannot be read, or is over the cell cap, is logged and left out, and its name is in
-/// the answer's second part; the workbook is refused only when no sheet could be read. The formulas of an xlsb
+/// [`Opened::left_out`]; the workbook is refused only when no sheet could be read. The formulas of an xlsb
 /// or ods sheet are then typed over its values ([`type_formulas`]), so the engine calculates them; no style is read.
-pub(crate) fn workbook_model(
-    bytes: &[u8],
-    name: &str,
-) -> Result<(moqui_core::workbook::ironcalc::base::Model<'static>, Vec<String>), Error> {
+///
+/// The file is read in a process of its own where there is one ([`moqui_core::apart`]), and in this one elsewhere.
+///
+/// # Errors
+///
+/// The refusal of the file, or the reader's error.
+pub fn workbook_model(bytes: &[u8], name: &str) -> Result<Opened, Error> {
+    if !moqui_core::apart::on() {
+        return workbook_model_here(bytes, name);
+    }
+    let unread = |err: moqui_lib::error::Error| Error::new(err.message().to_string());
+    let _slot = moqui_core::service::spreadsheet::book_slot().map_err(unread)?;
+    let args = serde_json::json!({ "name": name });
+    let time = moqui_core::service::spreadsheet::APART_TIME;
+    let mut reading = moqui_core::apart::read(APART, &args, bytes, time, None).map_err(|err| unread(err.into()))?;
+    let answer = reading.answer().map_err(unread)?;
+    let model = reading.bytes().map_err(|err| unread(err.into()))?;
+    let texts = |key: &str| {
+        let list = answer[key].as_array().into_iter().flatten();
+        list.filter_map(|text| text.as_str().map(str::to_string)).collect()
+    };
+    Ok(Opened {
+        model: workbook::model_of_bytes(&model)?,
+        left_out: texts("leftOut"),
+        lost: texts("lost"),
+        as_values: answer["asValues"] == true,
+    })
+}
+
+/// The work's name.
+const APART: &str = "calcgrid";
+
+/// Have this executable's `parse` mode open a workbook for CalcGrid ([`moqui_core::apart::register`]).
+pub fn offer_apart() {
+    moqui_core::apart::register(APART, |args, file, out| {
+        match workbook_model_here(file, args["name"].as_str().unwrap_or_default()) {
+            Ok(opened) => {
+                let head = serde_json::json!({"leftOut": opened.left_out, "lost": opened.lost,
+                    "asValues": opened.as_values});
+                moqui_core::apart::answer(out, &head)?;
+                out.send(&opened.model.to_bytes())
+            }
+            Err(refused) => moqui_core::apart::refuse(out, refused.message()),
+        }
+    });
+}
+
+fn workbook_model_here(bytes: &[u8], name: &str) -> Result<Opened, Error> {
+    if crate::delimited::is_delimited(name, bytes) {
+        let _slot = moqui_core::service::spreadsheet::book_slot().map_err(|err| Error::new(err.to_string()))?;
+        return Ok(Opened {
+            model: crate::delimited::model(bytes, name)?,
+            left_out: Vec::new(),
+            lost: Vec::new(),
+            as_values: false,
+        });
+    }
     // refused before either reader parses it (a zip past its expansion, SEC-TLS-114; an xls; an ods past its cells; more
     // styles, strings, sheets or cells than the engine is given), checked once, both readers in its one slot
     let checked =
         moqui_core::service::spreadsheet::checked_book(bytes, moqui_core::service::spreadsheet::MAX_SHEET_CELLS, true)
             .map_err(|err| Error::new(err.to_string()))?;
+    let mut lost: Vec<String> = checked.lost().iter().map(ToString::to_string).collect();
     match workbook::open_xlsx_checked(&checked, name) {
-        Ok(model) => Ok((model, Vec::new())),
+        Ok((model, notes)) => {
+            lost.extend(notes);
+            Ok(Opened {
+                model,
+                left_out: Vec::new(),
+                lost,
+                as_values: false,
+            })
+        }
         Err(engine_error) => {
             let mut sheets = moqui_core::service::spreadsheet::read_book_checked(checked).map_err(|_| engine_error)?;
             let mut writer = workbook::WorkbookWriter::new()?;
@@ -103,7 +179,12 @@ pub(crate) fn workbook_model(
             for (sheet, sheet_name, found) in formulas {
                 type_formulas(&mut model, sheet, &found, name, &sheet_name);
             }
-            Ok((model, left_out))
+            Ok(Opened {
+                model,
+                left_out,
+                lost,
+                as_values: true,
+            })
         }
     }
 }

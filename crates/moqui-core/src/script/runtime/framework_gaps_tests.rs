@@ -423,6 +423,19 @@ fn resource_streams_and_text_filenames() {
     holds(
         r#"ec.resource.isTextFilename("a.txt") && ResourceReference.isTextFilename("A.JSON") && !ResourceReference.isTextFilename("a.png") && !ec.resource.isTextFilename("noext")"#,
     );
+    // what may be edited as text is more, and its text is extracted; a name of no known kind still gives none
+    holds(
+        r#"ec.resource.isEditableTextFilename("a.SQL") && !ec.resource.isTextFilename("a.SQL") && !ec.resource.isEditableTextFilename("a.docx") && !ec.resource.isEditableTextFilename(null)"#,
+    );
+    std::fs::write(dir.join("query.sql"), "select 1").unwrap();
+    std::fs::write(dir.join("query.unknown"), "select 1").unwrap();
+    holds(
+        r#"(function () {
+            const key = "gaps-" + Date.now();
+            return ec.resource.extractText(dir + "/query.sql", key, 100, false) === "select 1"
+                && ec.resource.extractText(dir + "/query.unknown", key + "-u", 100, false) === "";
+        })()"#,
+    );
     holds(
         r#"(function () {
             const source = ec.resource.getLocationReference(dir + "/source.txt");
@@ -1319,7 +1332,12 @@ fn a_registered_callback_hears_each_call_and_on_end_needs_a_transaction() {
     crate::service::sync("heard#Call", &std::collections::BTreeMap::new()).unwrap();
     assert_eq!(count.0.load(Ordering::SeqCst), 2);
     // With no transaction in place there is nothing to wait for.
-    assert!(crate::service::register_on_end("heard#Call", &std::collections::BTreeMap::new(), true).is_err());
+    assert!(crate::service::register_on_end(
+        "heard#Call",
+        &std::collections::BTreeMap::new(),
+        crate::service::OnEnd::Commit
+    )
+    .is_err());
     let _ = std::fs::remove_file(&path);
 }
 
@@ -1641,6 +1659,13 @@ fn resource_digests_archives_and_line_windows() {
                 && ec.resource.getLocationText(dir + "/out/dump/rows.sql") === "first\r\nsecond\nthird";
         })()"#,
     );
+    // ASVS 5.2.3: past its entries or bytes an archive is refused before a file of it is written
+    holds(
+        r#"["maxEntries", "maxBytes"].every((name, i) => {
+            try { ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/over" + i, {[name]: [2, 1000][i]}); return false }
+            catch (e) { return !ec.resource.getLocationReference(dir + "/over" + i + "/dump/rows.sql").exists }
+        }) && ec.resource.extractArchive(dir + "/archive.tar.gz", dir + "/within", {maxEntries: 3, maxBytes: 100000}).entries.length === 1"#,
+    );
     holds(
         r#"(function () {
             const first = ec.resource.readLines(dir + "/out/dump/rows.sql", 0, 2, 1000);
@@ -1660,6 +1685,15 @@ fn resource_digests_archives_and_line_windows() {
     holds(
         r#"(function () { try { ec.resource.gunzip(dir + "/dump.sql.gz", dir + "/small.sql", 4); return false } catch (e) { return true } })()"#,
     );
+    // one past the limit writes nothing over what is there
+    let mut long = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut long, &vec![b'x'; 1 << 20]).unwrap();
+    std::fs::write(dir.join("long.gz"), long.finish().unwrap()).unwrap();
+    std::fs::write(dir.join("kept.txt"), "kept").unwrap();
+    holds(
+        r#"(function () { try { ec.resource.gunzip(dir + "/long.gz", dir + "/kept.txt", 900000); return false } catch (e) { return String(e.message).includes("size limit") } })()"#,
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("kept.txt")).unwrap(), "kept");
     holds(
         r#"(function () {
             ec.resource.writeTarGz(dir + "/round.tar.gz", [{path: "a/abc.txt", location: dir + "/abc.txt"}]);
@@ -1765,4 +1799,33 @@ fn no_script_starts_a_process() {
         );
     }
     clear_context_stack();
+}
+
+/// A reference's `tryExists()` is true or false where that is known, and an error where the file cannot be looked at
+/// (its folder listed but not searched), where `exists` says false.
+#[cfg(unix)]
+#[test]
+fn try_exists_is_an_error_where_a_file_cannot_be_looked_at() {
+    use std::os::unix::fs::PermissionsExt;
+    let context = ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    clear_context_stack();
+    let dir = std::env::temp_dir().join(format!("moqui-gaps-try-exists-{}", std::process::id()));
+    let folder = dir.join("locked");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("page.md"), "x").unwrap();
+    set_dir(&dir);
+    holds(
+        r#"ec.resource.getLocationReference(dir + "/locked/page.md").tryExists() === true
+            && ec.resource.getLocationReference(dir + "/locked/gone.md").tryExists() === false"#,
+    );
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let thrown = r#"(function () {
+            const ref = ec.resource.getLocationReference(dir + "/locked/page.md");
+            try { ref.tryExists(); return false; } catch (e) { return ref.exists === false; }
+        })()"#;
+    let result = std::panic::catch_unwind(|| holds(thrown));
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(result.is_ok(), "tryExists throws where exists says false");
 }

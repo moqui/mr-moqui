@@ -23,6 +23,7 @@ use std::sync::Arc;
 use moqui_db::sql::Lock;
 use moqui_lib::error::Error;
 
+use super::super::value::put_update;
 use super::{write_pk, FieldMap, MemRow, Op};
 
 /// One held write: the values as given (`plain`), as written to the database (`sealed`), and the primary key text.
@@ -89,6 +90,8 @@ struct EntityHold {
     /// while it holds them they are not on the database, so these rows stay as read. A write of the frame to the
     /// database (an early flush, or any write in read-through mode) drops them.
     stored: HashMap<String, Option<Arc<FieldMap>>>,
+    /// Avoid scanning all stored rows on each lock when every lookup found its row.
+    has_misses: bool,
     /// List finds of the entity with no limit or offset, by the find's key, as the database answered them
     /// (plans/archive/TX-Cache.md D3); dropped as `stored` is.
     lists: HashMap<String, KeptList>,
@@ -251,6 +254,7 @@ impl FrameHold {
             Some(hold) => hold,
             None => self.entities.entry(entity.to_string()).or_default(),
         };
+        hold.has_misses |= row.is_none();
         if hold.stored.insert(pk.to_string(), row).is_none() {
             self.kept += 1;
         }
@@ -277,12 +281,28 @@ impl FrameHold {
         hold.lists.insert(key.to_string(), rows);
     }
 
+    /// A lock can serialize creation on a different entity. Even a nonempty list can be missing
+    /// the new row. Keep individual rows already found, held writes and the locks themselves.
+    pub(super) fn forget_misses(&mut self) {
+        self.kept = 0;
+        for hold in self.entities.values_mut() {
+            if hold.has_misses {
+                hold.stored.retain(|_, row| row.is_some());
+                hold.has_misses = false;
+            }
+            hold.lists.clear();
+            hold.projected.clear();
+            self.kept += hold.stored.len();
+        }
+    }
+
     /// Drop what the frame read of `entity`, or of every entity: the database changed under it.
     pub(super) fn forget_reads(&mut self, entity: Option<&str>) {
         for (name, hold) in &mut self.entities {
             if entity.is_none_or(|entity| entity == name) {
                 self.kept = self.kept.saturating_sub(hold.stored.len());
                 hold.stored.clear();
+                hold.has_misses = false;
                 hold.lists.clear();
                 hold.projected.clear();
             }
@@ -419,10 +439,7 @@ impl<'h> Overlay<'h> {
                 }
                 Op::Update | Op::Upsert => {
                     if let Some(row) = self.at_pk.get(pk).and_then(|&index| self.rows[index].as_mut()) {
-                        let fields = Arc::make_mut(&mut row.fields);
-                        for (key, value) in &held.plain {
-                            fields.insert(key.clone(), value.clone());
-                        }
+                        put_update(Arc::make_mut(&mut row.fields), &held.plain);
                         row.trusted = false;
                         continue;
                     }
@@ -434,7 +451,7 @@ impl<'h> Overlay<'h> {
                     let fields = match (base, held.operation) {
                         (Some(base), _) => {
                             let mut fields = FieldMap::clone(&base);
-                            fields.extend(held.plain.iter().map(|(key, value)| (key.clone(), value.clone())));
+                            put_update(&mut fields, &held.plain);
                             fields
                         }
                         (None, Op::Upsert) => held.plain.clone(),

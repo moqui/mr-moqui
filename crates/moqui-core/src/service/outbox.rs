@@ -20,6 +20,8 @@
 //! (another run took it) does nothing. A full or stopping service queue leaves the row. The scheduler's pass runs a
 //! row still there after its `nextAttemptDate` ([`replay`]) on a job worker, under a new dispatch generation. Only a
 //! failed execution counts against the retry budget; a failed run records its error and waits longer, up to [`MAX_ATTEMPTS`].
+//! Each rule runs in a transaction of its own: one that fails is logged, the others run, and the run's row is replaced in
+//! its transaction by one naming only the failed rules (`pendingRules`, [`write_failed`]), which a later run tries alone.
 //! Delivery is at least once (a crash after a rule's email was sent but before its commit sends it again), so such
 //! rules de-duplicate. The row is written only where the call's transaction is the default group's, the one the rules
 //! run in, and never in a sim session.
@@ -63,9 +65,10 @@ fn backoff_millis(attempts: i64) -> i64 {
     GRACE_MILLIS.saturating_mul(1_i64 << doublings).min(MAX_BACKOFF_MILLIS)
 }
 
-/// Write `rules` (tx-commit rules of a call, with the caller `user_name` and `origin`) to the outbox in the transaction
-/// `tx` has in place. Its initial reservation, or None when that transaction is not the outbox's (not the default group's), so the rules
-/// run from memory only, as before the outbox.
+/// Write `rules` (tx-commit rules of a call with the original caller) to the outbox in the transaction
+/// `tx` has in place. Its initial reservation, or None when that transaction is not the outbox's (not the default
+/// group's), or when the call has a value under a secret's name, which no stored call keeps: the rules run from memory
+/// only, as before the outbox. A workflow admission is refused instead, since its delivery must be kept.
 ///
 /// # Errors
 ///
@@ -74,8 +77,6 @@ pub(crate) fn write(
     facade: &EntityFacade,
     tx: &TransactionManager,
     rules: &TxRules,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
 ) -> Result<Option<OutboxEntry>, Error> {
     // the framework's own bookkeeping of a queued call: a command over a mesh keeps its mark in the stored row
     let _framework = super::mesh_admin::FrameworkWrites::enter(super::mesh_admin::QUEUE_ENTITIES);
@@ -87,23 +88,27 @@ pub(crate) fn write(
         tracing::debug!(service = %rules.service, "the call's transaction is not the outbox's; its tx-commit rules are not kept in the outbox");
         return Ok(None);
     }
+    let results = rules.results.as_ref();
+    if let Some(name) =
+        super::jobs::secret_named(&rules.parameters).or_else(|| results.and_then(super::jobs::secret_named))
+    {
+        if rules.service == START_WORKFLOW {
+            return Err(Error::new(format!(
+                "workflow admission cannot keep {name}, which holds a secret"
+            )));
+        }
+        tracing::info!(service = %rules.service, "{name} of the call holds a secret, so its tx-commit rules are not kept in the outbox: they run after the commit only");
+        return Ok(None);
+    }
     // a value leased from a vault is never kept in a stored call (Vault-Instances §3.7)
     let what = format!("tx rules of {}", rules.service);
     crate::vault_hooks::refuse_leased(&what, &rules.parameters).map_err(Error::from)?;
-    if let Some(results) = &rules.results {
+    if let Some(results) = results {
         crate::vault_hooks::refuse_leased(&what, results).map_err(Error::from)?;
     }
     // Written by the framework for the call, whatever the caller may write.
     let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
-    let mut row = facade.make_value(OUTBOX)?;
-    row.set_sequenced_id_primary(facade)?;
-    let id = field_text(&row, "serviceOutboxId");
-    row.set("serviceName", Value::string(&rules.service));
-    row.set("phase", Value::string(&rules.when));
-    row.set(
-        "queuedCall",
-        Value::string(super::jobs::rules_json(rules, user_name, origin)),
-    );
+    let mut row = new_row(facade, rules)?;
     let now = crate::cluster::db_now(facade);
     let scheduled = if rules.service == START_WORKFLOW {
         rules.parameters.get("notBefore").and_then(|date| match date {
@@ -121,8 +126,27 @@ pub(crate) fn write(
     // A future request must bypass the immediate post-commit hook (generation zero).
     let generation = i64::from(scheduled.is_some());
     row.set("dispatchGeneration", Value::I64(generation));
+    let id = field_text(&row, "serviceOutboxId");
     row.create(facade)?;
     Ok(Some(OutboxEntry { id, generation }))
+}
+
+/// A row of `rules`, its call signed under its new id, not yet created; the caller has authorization off.
+fn new_row(facade: &EntityFacade, rules: &TxRules) -> Result<EntityValue, Error> {
+    let mut row = facade.make_value(OUTBOX)?;
+    row.set_sequenced_id_primary(facade)?;
+    let id = field_text(&row, "serviceOutboxId");
+    row.set("serviceName", Value::string(&rules.service));
+    row.set("phase", Value::string(&rules.when));
+    row.set(
+        "queuedCall",
+        Value::string(super::queued_authz::sign(
+            &format!("outbox:{id}"),
+            &rules.service,
+            super::jobs::rules_json(rules),
+        )?),
+    );
+    Ok(row)
 }
 
 fn generation(row: &EntityValue) -> i64 {
@@ -133,8 +157,60 @@ fn due(row: &EntityValue, now: i64) -> bool {
     matches!(row.get("nextAttemptDate"), Some(Value::Timestamp(date)) if date.as_millisecond() <= now)
 }
 
-/// Lock before checking eligibility. The delete and the local mutation share the lock until commit.
-pub(crate) fn take(facade: &EntityFacade, entry: &OutboxEntry) -> Result<bool, Error> {
+/// In the transaction of a run that took its row: a row of `rules` naming only the rules that `failed` (their keys and
+/// errors), with `attempts` runs counted, to try them again after the backoff. Past [`MAX_ATTEMPTS`] it is kept and not
+/// tried again, logged as an error. The keys only narrow the signed call: a row can name no rule it does not hold.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be written; the run's transaction then fails, and its taken row comes back.
+pub(crate) fn write_failed(
+    facade: &EntityFacade,
+    tx: &TransactionManager,
+    rules: &TxRules,
+    failed: &[(String, String)],
+    attempts: i64,
+) -> Result<(), Error> {
+    let outbox_tx = facade.transactions_for(OUTBOX)?;
+    if !outbox_tx.shares_stack(tx) {
+        return Err(Error::new("the tx rules' run is not in the outbox's transaction"));
+    }
+    // Written by the framework for the call, whatever the caller may write.
+    let _authz = ExecutionContext::with_current(|ctx| ctx.disable_authz());
+    let mut row = new_row(facade, rules)?;
+    let now = crate::cluster::db_now(facade);
+    let keys: Vec<&str> = failed.iter().map(|(key, _)| key.as_str()).collect();
+    let errors: Vec<String> = failed.iter().map(|(key, error)| format!("{key}: {error}")).collect();
+    row.set("pendingRules", Value::string(keys.join(",")));
+    row.set("attemptCount", Value::I64(attempts));
+    row.set("lastAttemptDate", stamp(now));
+    row.set("nextAttemptDate", stamp(now.saturating_add(backoff_millis(attempts))));
+    row.set(
+        "lastError",
+        Value::string(errors.join("\n").chars().take(4000).collect::<String>()),
+    );
+    // A new row, which no commit hook holds: the scheduler's claim gives it its first generation.
+    row.set("dispatchGeneration", Value::I64(0));
+    let id = field_text(&row, "serviceOutboxId");
+    row.create(facade)?;
+    record_workflow_failure(facade, &row, now, attempts)?;
+    if attempts >= MAX_ATTEMPTS {
+        tracing::error!(outbox = %id, service = %rules.service, attempts, rules = %keys.join(","),
+            "tx-commit rules failed {attempts} times; their outbox row is kept and not tried again");
+    } else {
+        tracing::warn!(outbox = %id, service = %rules.service, rules = %keys.join(","), "failed tx-commit rules are kept in the outbox to try again");
+    }
+    Ok(())
+}
+
+/// Delete the row of `entry` in the transaction in place, before its rules run in it: its `attemptCount` when this run
+/// took it, None when the delivery is no longer current (another run took the row, or a later claim owns it). The row is
+/// locked before it is checked, and the lock is held until the transaction ends.
+///
+/// # Errors
+///
+/// Returns an error when the row cannot be read or deleted.
+pub(crate) fn take(facade: &EntityFacade, entry: &OutboxEntry) -> Result<Option<i64>, Error> {
     let id = &entry.id;
     let Some(row) = facade
         .find(OUTBOX)?
@@ -143,20 +219,21 @@ pub(crate) fn take(facade: &EntityFacade, entry: &OutboxEntry) -> Result<bool, E
         .for_update(true)
         .one()?
     else {
-        return Ok(false);
+        return Ok(None);
     };
+    let counted = number(&row, "attemptCount").unwrap_or(0);
     if generation(&row) != entry.generation
-        || number(&row, "attemptCount").unwrap_or(0) >= MAX_ATTEMPTS
+        || counted >= MAX_ATTEMPTS
         || (entry.generation > 0 && due(&row, crate::cluster::db_now(facade)))
     {
-        return Ok(false);
+        return Ok(None);
     }
     let (sql, tx) = facade.with_group(OUTBOX, |entity, dialect, _, tx| {
         let by_id = Condition::bound("serviceOutboxId", CompareOp::Equals);
         Ok((delete(entity, dialect, Some(&by_id))?.sql, tx.clone()))
     })?;
     let deleted = tx.with_connection(|conn| conn.execute(&sql, &[Value::string(id)]))?;
-    Ok(deleted > 0)
+    Ok((deleted > 0).then_some(counted))
 }
 
 /// Count a failure only while this generation owns the row. Never charge a reservation or a lost worker.
@@ -211,7 +288,7 @@ pub(crate) fn record_failure(factory: &Arc<ExecutionContextFactory>, entry: &Out
 }
 
 /// The scheduler pass's part: run at most `slots` rows whose `nextAttemptDate` has passed and that have attempts left,
-/// the longest waiting first, each claimed with a conditional update (so one member runs it) and queued for a job
+/// the longest waiting first, each claimed under a new generation (so one member runs it) and queued for a job
 /// worker. Out: the rows queued. A row that cannot be read as rules is recorded as failed; each failure is logged and the
 /// others go on.
 ///
@@ -259,25 +336,30 @@ pub(crate) fn replay(
                 continue;
             }
         };
-        let call = QueuedCall::parse(&field_text(&row, "queuedCall"));
+        let call = QueuedCall::read(
+            &format!("outbox:{}", entry.id),
+            &service,
+            &field_text(&row, "queuedCall"),
+        );
         let job = match call {
             Ok(QueuedCall {
                 parameters,
-                user_name,
-                origin,
+                caller,
                 rules: Some(rules),
                 ..
             }) => RulesJob::from_outbox(
                 TxRules {
+                    caller,
                     service: service.clone(),
                     when: rules.when,
                     parameters,
                     results: rules.results,
                     authz: rules.authz,
+                    only: Some(field_text(&row, "pendingRules"))
+                        .filter(|keys| !keys.is_empty())
+                        .map(|keys| keys.split(',').map(str::to_string).collect()),
                 },
                 Arc::clone(factory),
-                user_name,
-                origin,
                 entry.clone(),
             ),
             Ok(_) => {
@@ -346,7 +428,8 @@ fn record_workflow_failure(facade: &EntityFacade, row: &EntityValue, now: i64, a
     if field_text(row, "serviceName") != START_WORKFLOW {
         return Ok(());
     }
-    let Some(results) = QueuedCall::parse(&field_text(row, "queuedCall"))
+    let owner = format!("outbox:{}", field_text(row, "serviceOutboxId"));
+    let Some(results) = QueuedCall::read(&owner, START_WORKFLOW, &field_text(row, "queuedCall"))
         .ok()
         .and_then(|call| call.rules)
         .and_then(|rules| rules.results)

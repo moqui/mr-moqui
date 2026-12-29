@@ -8,7 +8,7 @@
  *
  *   - moqui.floats, the store: the kinds of content that float (register), the windows (state.floats: id, kind, key, title,
  *     x, y, w, h, z, minimized, maximized, hidden), what opens, docks, closes, raises and arranges them, and the places kept
- *     in localStorage per device (D13), under moqui.scopedKey("moqui.floats");
+ *     in sessionStorage, separately per account and window;
  *   - m-float-layer, in the shell's root outside #m-canvas: a fixed layer over the page, the header and the drawers, below
  *     dialogs, menus, notices and the call's ring bar. It draws what the store lists and holds no content of its own; the
  *     minimized windows are chips in a strip at its bottom, beside the Arrange menu;
@@ -29,6 +29,7 @@
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml): its components are in moqui.qvtComponents, which
  * WebrootVue.qvt.js registers and precompiles into WebrootVue.qvt.render.js. Its tests are test/client/WebrootFloats.spec.js.
  */
+// hemp: webroot:outline/AppearanceDialog
 (function (root) {
     "use strict";
 
@@ -41,6 +42,11 @@
     // a drag whose pointer is this close to an edge snaps to that half, and this close to a corner along an edge to its quarter
     const EDGE = 16;
     const CORNER = 96;
+    // an open strip above or below the page has landing zones of its own (stripZone): each an eighth of its width, this far from
+    // the strip's outer edge and from the page, so a title bar resting at either is outside them
+    const STRIP_MARGIN = 48;
+    // CSS pixels from the bottom for following a taller viewport, or from a line for a resize grip.
+    const MAGNET = 16;
     // what an arrow key moves or resizes a window by, the gap arranging leaves, and the offset of a cascade
     const STEP = 16;
     const GAP = 8;
@@ -56,8 +62,22 @@
     // an id as an element id and a selector: letters, digits, - and _
     const domIdOf = (id) => String(id).replace(/[^A-Za-z0-9_-]/g, "-");
     const valueOf = (value, key, float) => (typeof value === "function" ? value(key, float) : value);
-    const storage = () => { try { return root.localStorage || null; } catch (err) { return null; } };
-    const storeKey = () => (moqui && moqui.scopedKey ? moqui.scopedKey(STORE_KEY) : STORE_KEY);
+    const edgeNames = ["top", "bottom"];
+    const pageMinimum = 360;
+    const edgeOf = (zone) => zone && zone.split("-")[0];
+    const validSnap = (zone) => typeof zone === "string" && /^(top|bottom)(-left|-right|-free)?$/.test(zone);
+    const freeSnap = (zone) => zone === "top-free" || zone === "bottom-free";
+    const edgeMinimum = (f) => Math.max(200, floats.kinds[f.kind]?.minSize?.h || MIN_SIZE.h);
+    const edgesOf = (saved) => Object.fromEntries(edgeNames.map((name) => {
+        const edge = saved?.[name];
+        const height = num(edge?.height) ? Math.max(0, Math.round(edge.height)) : 0;
+        return [name, {height, last: num(edge?.last) && edge.last > 0 ? Math.round(edge.last) : height || 360}];
+    }));
+    const storage = () => { try { return root.sessionStorage || null; } catch (err) { return null; } };
+    const storeKey = (account = floats.account) => {
+        const key = STORE_KEY + (account ? "." + account : "");
+        return moqui.scopedKey ? moqui.scopedKey(key) : key;
+    };
     const rectOf = (obj) => ({ x: Math.round(obj.x), y: Math.round(obj.y), w: Math.round(obj.w), h: Math.round(obj.h) });
     const num = (value) => typeof value === "number" && isFinite(value);
 
@@ -71,12 +91,20 @@
         kinds: {},
         // the windows in the order they opened (never reordered: a moved element loses its scroll, so z orders them); the
         // bodies mounted (ready, by id); the snap outline of a drag; the area the windows keep to; a handheld screen
-        state: reactive({ floats: [], ready: {}, snap: null, area: { x: 0, y: 0, w: 0, h: 0 }, handheld: false }),
+        state: reactive({ floats: [], ready: {}, snap: null, edges: edgesOf(), reserved: {top: 0, bottom: 0}, area: { x: 0, y: 0, w: 0, h: 0 }, handheld: false }),
         // what the storage had at load: the places by kind and key (also of windows docked since), and the windows that were
         // floating, which their kinds open again when they register (wasFloated)
         saved: { places: {} },
         restoring: {},
-        loaded: false,
+        loaded: false, account: "",
+        bindAccount(userId) {
+            const account = userId || "";
+            if (account !== floats.account) {
+                floats.account = account;
+                floats.state.floats.splice(0);
+                floats.load(true);
+            }
+        },
         waiters: [],
 
         // ---- kinds ----
@@ -84,14 +112,16 @@
         // A kind of content that floats (§10.1). def:
         //   title, icon, badge, dot: a value or a function (key, float) of the window's title, icon, count badge and status dot
         //     (a dot is a color name: positive, warning, negative, grey), read at each render so a reactive count shows;
-        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header) or "center" (the default);
+        //   defaultSize {w, h}, minSize {w, h}; place "right" (at the right below the header), "bottom-right" (in
+        //     that corner, clear of a page's action buttons, which are at its top right) or "center" (the default);
         //   dock(shown, key, float): put the content back where it lives, shown there or closed; the window is gone by then;
         //   inReach: true when Assist may read the floated content (§10.7, D18), false or absent when it may not;
+        //   opensItself: true for a window the user did not open, which leaves the keys where they are: a region and not a dialog;
         //   focus(key, bodyEl): give the content the keys (the first focusable element of the body otherwise);
         //   gatherLabel: an Arrange item that docks every window of the kind (§10.4's Gather);
         //   home(key, float): where the content docks, measured when a drag starts: {rect, edge}, or null for nowhere now. A
-        //     window dragged to that edge of the area (left, right, top or bottom; outside the corners), or with no edge onto
-        //     the rect, shows the rect as a Dock outline and docks at the drop, in place of that edge's snap (§15);
+        //     window dragged to that edge of the area (left, right, top or bottom; outside the corners and the open strips), or
+        //     with no edge onto the rect, shows the rect as a Dock outline and docks at the drop, in place of that edge's snap (§15);
         //   overModal(): true while the kind's window is to be used over a modal dialog (Assist beside a page's dialog): the layer
         //     goes over the dialogs and the other windows are hidden until it answers false (overKind);
         //   close(key, float): Close asked; true keeps the window, minimized, instead of ending it (a call goes on, Terminal-Fancy2
@@ -185,6 +215,10 @@
             const f = { id: idOf(kind, k), kind, key: k, title, data, x: rect.x, y: rect.y, w: rect.w, h: rect.h,
                 z: floats.topZ() + 1, minimized: !!(was && was.minimized), maximized: !!(was && was.maximized), hidden: !!(was && was.hidden), restoreRect: null };
             if (was && num(was.z)) f.z = was.z;
+            f.snap = validSnap(was?.snap) ? was.snap : null;
+            f.edgeGap = was?.edgeGap;
+            f.collapsed = !!(f.snap && was.collapsed);
+            floats.fitSnap(f);
             s.floats.push(f);
             floats.save();
             return f.id;
@@ -224,12 +258,16 @@
         show(id) {
             const f = floats.get(id);
             if (!f) return false;
+            if (f.collapsed) {
+                // Restoring a chip while the target is gone brings it back as a free window.
+                floats.release(f);
+            }
             f.hidden = false;
             f.minimized = false;
             floats.raise(id);
             return true;
         },
-        minimize(id) { const f = floats.get(id); if (!f) return false; f.minimized = true; floats.save(); return true; },
+        minimize(id) { const f = floats.get(id); if (!f) return false; f.minimized = true; f.collapsed = false; floats.save(); return true; },
         // whether a window is shown: not hidden and not minimized
         shown(f) { return !!f && !f.hidden && !f.minimized; },
         // the kind whose window is over the modal dialogs now (its overModal), else null
@@ -285,7 +323,8 @@
             const f = floats.get(id);
             if (!f) return false;
             f.maximized = on === undefined ? !f.maximized : !!on;
-            if (f.maximized && f.restoreRect) { Object.assign(f, f.restoreRect); f.restoreRect = null; }
+            if (!f.maximized && f.snap) floats.fitSnap(f);
+            else if (f.maximized && !f.snap && f.restoreRect) floats.release(f);
             floats.raise(id);
             return true;
         },
@@ -307,11 +346,22 @@
         measure() {
             const view = floats.viewport();
             const top = Math.min(view.top || 0, Math.max(0, view.h - 200));
-            floats.state.area = { x: 0, y: top, w: view.w, h: Math.max(0, view.h - top) };
+            const s = floats.state, previousBottom = s.area.y + s.area.h;
+            // A free window resting near the lower edge follows that edge down with its gap intact.
+            // Compare viewport bottoms, since a wrapping header can also change the available height.
+            if (view.h > previousBottom) {
+                for (const f of s.floats) {
+                    if (f.snap || f.restoreRect || f.maximized) continue;
+                    const gap = previousBottom - (f.y + f.h);
+                    if (gap >= 0 && gap <= MAGNET) f.y = view.h - gap - f.h;
+                }
+            }
+            s.area = { x: 0, y: top, w: view.w, h: Math.max(0, view.h - top) };
+            floats.layout();
             return floats.state.area;
         },
         // A browser resize: the windows stay inside the viewport; a viewport that can no longer float docks them, closed.
-        onViewport() {
+        onViewport(save = true) {
             const area = floats.measure();
             if (!floats.canFloat()) { floats.dockAll(false); return; }
             floats.state.floats.forEach((f) => {
@@ -319,24 +369,195 @@
                 Object.assign(f, floats.clampRect(f, area, def.minSize));
                 if (f.restoreRect) f.restoreRect = floats.clampRect(f.restoreRect, area, def.minSize);
             });
-            floats.save();
+            if (save) floats.save();
         },
         // the handheld screen of the root (m-float-layer watches it): nothing floats while it is shown
         setHandheld(on) {
             floats.state.handheld = !!on;
+            floats.layout();
             if (on) floats.dockAll(false);
+        },
+        // Heights in edges are the user's preference. Effective heights shrink together on a shorter
+        // monitor. The float layer always spans the entire area below the header.
+        layout() {
+            const s = floats.state, {top, bottom} = s.edges;
+            const total = top.height + bottom.height;
+            const room = s.area.w >= MIN_VIEWPORT && !s.handheld && moqui.currentScreenDensity !== "handheld"
+                ? Math.max(0, s.area.h - pageMinimum) : 0;
+            const space = Math.min(total, room);
+            s.reserved.top = total ? Math.round(space * top.height / total) : 0;
+            s.reserved.bottom = space - s.reserved.top;
+            const body = root.document?.body;
+            if (body) {
+                body.classList.toggle("m-layout-open", space > 0);
+                body.style.setProperty("--m-layout-top", s.reserved.top + "px");
+                body.style.setProperty("--m-layout-bottom", s.reserved.bottom + "px");
+                body.style.setProperty("--m-layout-height", (s.area.h - space) + "px");
+            }
+            s.floats.forEach(floats.fitSnap);
+        },
+        edgeLimit(name) {
+            const s = floats.state;
+            return Math.max(0, s.area.h - pageMinimum - s.reserved[name === "top" ? "bottom" : "top"]);
+        },
+        // Capture the facing edges once per gesture. Passing another window mid-drag must
+        // not pick it up. The outer gap stays fixed, including across a collapse and reload.
+        edgeGroup(name) {
+            const {area, reserved, floats: windows} = floats.state;
+            const top = name === "top", bottom = area.y + area.h;
+            const line = top ? area.y + reserved.top : bottom - reserved.bottom;
+            const followers = [];
+            let minimum = 0;
+            for (const f of windows) {
+                if (f.maximized || f.hidden || (f.minimized && !f.collapsed)) continue;
+                if (f.snap && edgeOf(f.snap) !== name) continue;
+                if (f.snap && !freeSnap(f.snap)) {
+                    minimum = Math.max(minimum, edgeMinimum(f));
+                    continue;
+                }
+                const facing = top ? f.y + f.h : f.y;
+                if (!f.snap && (f.restoreRect || !reserved[name] || Math.abs(facing - line) > MAGNET)) continue;
+                const gap = f.snap ? f.edgeGap || 0 : top ? f.y - area.y : bottom - f.y - f.h;
+                minimum = Math.max(minimum, edgeMinimum(f) + gap);
+                const before = {y: f.y, h: f.h, snap: f.snap, edgeGap: f.edgeGap, collapsed: f.collapsed, minimized: f.minimized};
+                followers.push({f, gap, before});
+            }
+            return {followers, minimum};
+        },
+        setEdge(name, value, save = true, group) {
+            const s = floats.state;
+            if (!edgeNames.includes(name) || !num(value)) return;
+            const edge = s.edges[name];
+            const {followers, minimum} = group || floats.edgeGroup(name);
+            const limit = floats.edgeLimit(name);
+            let height = Math.max(0, Math.min(Math.round(value), limit));
+            // Keep the whole row visible or close it. Arrow keys step onto the minimum
+            // before closing and reopen directly to a usable height.
+            if (height && height < minimum) {
+                if (minimum > limit) height = height < s.reserved[name] ? 0 : s.reserved[name];
+                else height = height < s.reserved[name] && s.reserved[name] <= minimum ? 0 : minimum;
+            }
+            // During a temporary viewport reduction the stored heights can exceed the available
+            // room. A key at the limit must not change either preference. On a real adjustment
+            // hold the opposite boundary at its visible position.
+            if (height === s.reserved[name] && edge.height !== height) return;
+            const other = name === "top" ? "bottom" : "top";
+            if (height !== s.reserved[name]) {
+                s.edges[other].height = s.reserved[other];
+                for (const {f, gap} of followers) {
+                    f.snap = name + "-free";
+                    f.edgeGap = gap;
+                }
+            }
+            edge.height = height;
+            if (height && save) edge.last = height;
+            floats.layout();
+            if (save) floats.save();
+        },
+        toggleEdge(name) {
+            const edge = floats.state.edges[name];
+            floats.setEdge(name, edge.height ? 0 : edge.last);
+        },
+        edgeKey(name, event) {
+            const key = event.key;
+            if (key === "Enter" || key === " ") floats.toggleEdge(name);
+            else if (key === "Home" || key === "End") floats.setEdge(name, key === "Home" ? 0 : floats.edgeLimit(name));
+            else if (key === "ArrowDown" || key === "ArrowUp") {
+                const step = (key === "ArrowDown") === (name === "top") ? STEP : -STEP;
+                floats.setEdge(name, floats.state.reserved[name] + step);
+            } else return;
+            event.preventDefault();
+        },
+        edgeStart(name, event) {
+            if (!primary(event)) return;
+            event.preventDefault();
+            const s = floats.state, before = edgesOf(s.edges), start = s.reserved[name], y0 = event.clientY;
+            const group = floats.edgeGroup(name);
+            // A shorter viewport may already have compressed a snapped row below its
+            // preferred height. Pulling outward at that limit must never close it.
+            const minimum = Math.min(group.minimum, floats.edgeLimit(name));
+            let opening = start < minimum;
+            const move = (_, y, save) => {
+                if (Math.abs(y - y0) < SLOP && start === s.reserved[name]) return;
+                let height = start + (name === "bottom" ? y0 - y : y - y0);
+                // An empty area can be any height. With tools, hold the last usable size
+                // across the magnet, then jump straight to zero without a blank strip.
+                if (height >= minimum) opening = false;
+                if (height < Math.min(EDGE, start || EDGE) || (!opening && height < minimum - MAGNET)) height = 0;
+                else if (minimum && height <= minimum + MAGNET) height = minimum;
+                floats.setEdge(name, height, save, group);
+            };
+            track(event, {
+                move: (x, y) => move(x, y, false),
+                end: (x, y) => move(x, y, true),
+                cancel: () => {
+                    for (const item of group.followers) Object.assign(item.f, item.before);
+                    s.edges = before;
+                    floats.layout();
+                }
+            });
+        },
+        // What a window tiled in an open strip takes: its full width (top, bottom) or a half. Null for a closed strip.
+        edgeRect(zone) {
+            const side = edgeOf(zone), {area, reserved} = floats.state;
+            const h = reserved[side];
+            if (!h) return null;
+            const half = Math.floor(area.w / 2);
+            const x = zone.endsWith("-right") ? half : 0;
+            return { x, y: side === "top" ? area.y : area.y + area.h - h, w: zone === side ? area.w : x ? area.w - x : half, h };
+        },
+        targetRect(f, zone) {
+            if (!zone) return null;
+            const edge = floats.edgeRect(zone);
+            const rect = edge || floats.snapRect(zone, floats.state.area);
+            const min = floats.kinds[f.kind]?.minSize || MIN_SIZE;
+            return rect.w >= min.w && rect.h >= (edge ? edgeMinimum(f) : min.h) ? rect : null;
+        },
+        fitSnap(f) {
+            if (!f.snap || f.maximized) return;
+            // A custom-width window keeps its opposite edge. Remember the side only while
+            // collapsed, so another drag can restore it without turning it into a half or tile.
+            if (freeSnap(f.snap)) {
+                const {area, reserved} = floats.state;
+                const gap = num(f.edgeGap) ? Math.max(0, f.edgeGap) : 0;
+                const height = reserved[edgeOf(f.snap)] - gap;
+                if (height >= edgeMinimum(f)) {
+                    f.h = height;
+                    if (f.collapsed) f.minimized = f.collapsed = false;
+                } else if (!f.minimized) {
+                    f.minimized = f.collapsed = true;
+                }
+                const y = f.snap === "top-free" ? area.y + gap : area.y + area.h - gap - f.h;
+                f.y = Math.max(area.y, Math.min(y, area.y + area.h - f.h));
+                if (!f.collapsed) f.snap = null;
+                return;
+            }
+            if (!f.restoreRect) f.restoreRect = rectOf(f);
+            const rect = floats.edgeRect(f.snap) && floats.targetRect(f, f.snap);
+            if (rect) {
+                Object.assign(f, rect);
+                if (f.collapsed) f.minimized = f.collapsed = false;
+            } else if (!f.minimized) {
+                f.minimized = f.collapsed = true;
+            }
+        },
+        release(f) {
+            if (f.restoreRect) Object.assign(f, f.restoreRect);
+            f.restoreRect = f.snap = null;
+            f.collapsed = false;
         },
         defaultRect(def) {
             const area = floats.state.area;
             const size = def.defaultSize || { w: 400, h: 480 };
             const w = Math.min(size.w, area.w - 2 * GAP);
             const h = Math.min(size.h, area.h - 2 * GAP);
-            let x = def.place === "right" ? area.x + area.w - w - GAP : area.x + Math.round((area.w - w) / 2);
-            let y = def.place === "right" ? area.y + GAP : area.y + Math.round((area.h - h) / 3);
+            const [atRight, atBottom] = [def.place === "right" || def.place === "bottom-right", def.place === "bottom-right"];
+            let x = atRight ? area.x + area.w - w - GAP : area.x + Math.round((area.w - w) / 2);
+            let y = atBottom ? area.y + area.h - h - GAP : atRight ? area.y + GAP : area.y + Math.round((area.h - h) / 3);
             // a window opened where another already is goes down and in a step, so both can be seen
             while (floats.state.floats.some((f) => Math.abs(f.x - x) < 4 && Math.abs(f.y - y) < 4)) {
-                x += def.place === "right" ? -CASCADE : CASCADE;
-                y += CASCADE;
+                x += atRight ? -CASCADE : CASCADE;
+                y += atBottom ? -CASCADE : CASCADE;
             }
             return { x, y, w, h };
         },
@@ -364,6 +585,21 @@
             if (top) return "top";
             if (bottom) return "bottom";
             return null;
+        },
+        // The zone of a pointer over an open strip, which has its own in place of the edges' and corners': undefined outside the
+        // strips; the strip's half around the middle of its left or right half, its full width around its center; null elsewhere,
+        // out to the edges and into the corners, where the window stays as it is dragged. rect is the window under the pointer,
+        // before it is kept inside the area: one that just rests on the outer edge stays free too, wherever its bar is.
+        stripZone(px, py, area, reserved, rect) {
+            const bottom = area.y + area.h;
+            const side = reserved.top && py < area.y + reserved.top ? "top" : reserved.bottom && py >= bottom - reserved.bottom ? "bottom" : null;
+            if (!side) return undefined;
+            const depth = side === "top" ? py - area.y : bottom - py;
+            if (depth < STRIP_MARGIN || depth > reserved[side] - STRIP_MARGIN) return null;
+            const gap = side === "top" ? rect.y - area.y : bottom - rect.y - rect.h;
+            if (Math.abs(gap) <= MAGNET) return null;
+            const near = (part) => Math.abs(px - area.x - area.w * part) <= area.w / 16;
+            return near(1 / 4) ? side + "-left" : near(1 / 2) ? side : near(3 / 4) ? side + "-right" : null;
         },
         snapRect(zone, area) {
             const halfW = Math.round(area.w / 2), halfH = Math.round(area.h / 2);
@@ -394,9 +630,12 @@
         snapTo(id, zone, before) {
             const f = floats.get(id);
             if (!f) return false;
-            f.restoreRect = rectOf(before || f);
-            f.maximized = false;
-            Object.assign(f, floats.snapRect(zone, floats.state.area));
+            const target = floats.targetRect(f, zone);
+            if (!target) return false;
+            f.restoreRect = rectOf(before || f.restoreRect || f);
+            f.snap = floats.edgeRect(zone) ? zone : null;
+            f.collapsed = f.maximized = false;
+            Object.assign(f, target);
             floats.save();
             return true;
         },
@@ -420,26 +659,30 @@
                 if (!gesture.moved) {
                     gesture.moved = true;
                     if (f.maximized || f.restoreRect) {
-                        const own = f.maximized ? rectOf(f) : f.restoreRect;
+                        const own = f.restoreRect || rectOf(f);
                         const fraction = start.w ? (cx - start.x) / start.w : 0.5;
                         start = { x: cx - fraction * own.w, y: start.y, w: own.w, h: own.h };
                         f.maximized = false;
-                        f.restoreRect = null;
+                        floats.release(f);
                         f.w = own.w;
                         f.h = own.h;
                     }
                 }
-                const rect = floats.clampRect({ x: start.x + x - cx, y: start.y + y - cy, w: start.w, h: start.h }, s.area, min);
+                const dragged = { x: start.x + x - cx, y: start.y + y - cy, w: start.w, h: start.h };
+                const rect = floats.clampRect(dragged, s.area, min);
                 f.x = rect.x;
                 f.y = rect.y;
                 if (home === undefined) home = floats.homeOf(f);
-                const zone = floats.snapZone(x, y, s.area);
-                if (floats.atHome(home, zone, x, y)) {
+                const strip = floats.stripZone(x, y, s.area, s.reserved, dragged);
+                const zone = strip === undefined ? floats.snapZone(x, y, s.area) : strip;
+                // a home at an edge is at the window's edge zones, never over an open strip, whose zones have the same names
+                if (floats.atHome(home, strip === undefined ? zone : null, x, y)) {
                     gesture.zone = "home";
                     s.snap = { id, zone: "home", rect: rectOf(home.rect) };
                 } else {
-                    gesture.zone = zone;
-                    s.snap = zone ? { id, zone, rect: floats.snapRect(zone, s.area) } : null;
+                    const target = floats.targetRect(f, zone);
+                    gesture.zone = target ? zone : null;
+                    s.snap = target ? { id, zone, rect: target } : null;
                 }
             };
             gesture.end = (x, y) => {
@@ -449,7 +692,7 @@
                     // its place before the drag is the one kept for the next time it floats
                     Object.assign(f, floats.clampRect(start, s.area, min));
                     floats.dock(id);
-                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, start);
+                } else if (gesture.moved && gesture.zone) floats.snapTo(id, gesture.zone, floats.clampRect(start, s.area, min));
                 else floats.save();
                 return gesture;
             };
@@ -468,20 +711,37 @@
             gesture.move = (x, y) => {
                 gesture.moved = gesture.moved || Math.abs(x - cx) >= SLOP || Math.abs(y - cy) >= SLOP;
                 if (!gesture.moved) return;
-                Object.assign(f, floats.resized(start, edge, x - cx, y - cy, s.area, min));
-                f.restoreRect = null;
+                Object.assign(f, floats.resized(start, edge, x - cx, y - cy, s.area, min, s.reserved));
+                f.snap = f.restoreRect = null;
             };
             gesture.end = (x, y) => { if (num(x) && num(y)) gesture.move(x, y); floats.save(); return gesture; };
             gesture.cancel = () => { Object.assign(f, start); floats.save(); };
             return gesture;
         },
-        resized(start, edge, dx, dy, area, min) {
+        // Align only the dragged sides. Magnetism is for pointer gestures, so one keyboard step
+        // (also 16 px) can always move off a line. A resize never attaches a window to a snap zone.
+        resized(start, edge, dx, dy, area, min, reserved) {
             let { x, y, w, h } = start;
-            const right = start.x + start.w, bottom = start.y + start.h;
-            if (edge.indexOf("e") >= 0) w = Math.min(Math.max(start.w + dx, min.w), area.x + area.w - start.x);
-            if (edge.indexOf("w") >= 0) { x = Math.min(Math.max(start.x + dx, area.x), right - min.w); w = right - x; }
-            if (edge.indexOf("s") >= 0) h = Math.min(Math.max(start.h + dy, min.h), area.y + area.h - start.y);
-            if (edge.indexOf("n") >= 0) { y = Math.min(Math.max(start.y + dy, area.y), bottom - min.h); h = bottom - y; }
+            const right = x + w, bottom = y + h;
+            const align = (value, low, high, lines) => {
+                const line = lines.find(at => at >= low && at <= high && Math.abs(at - value) <= MAGNET);
+                return line ?? Math.min(Math.max(value, low), high);
+            };
+            // Match edgeRect's center seam even when the viewport is an odd number of pixels wide.
+            const columns = reserved && dx ? [area.x + Math.round(area.w / 3), area.x + Math.floor(area.w / 2),
+                area.x + Math.round(2 * area.w / 3)] : [];
+            const minW = Math.min(min.w, area.w), minH = Math.min(min.h, area.h);
+            if (edge.includes("e")) w = align(right + dx, x + minW, area.x + area.w, columns) - x;
+            if (edge.includes("w")) { x = align(x + dx, area.x, right - minW, columns); w = right - x; }
+            if (edge.includes("s")) {
+                const line = reserved?.top && dy ? [area.y + reserved.top] : [];
+                h = align(bottom + dy, y + minH, area.y + area.h, line) - y;
+            }
+            if (edge.includes("n")) {
+                const line = reserved?.bottom && dy ? [area.y + area.h - reserved.bottom] : [];
+                y = align(y + dy, area.y, bottom - minH, line);
+                h = bottom - y;
+            }
             return rectOf({ x, y, w, h });
         },
         // The keys of a focused title bar: the arrows move a step, with Shift they resize. Answers whether it took the key.
@@ -492,7 +752,7 @@
             const s = floats.state;
             const min = (floats.kinds[f.kind] || {}).minSize || MIN_SIZE;
             if (f.maximized) { f.maximized = false; }
-            f.restoreRect = null;
+            f.snap = f.restoreRect = null;
             if (event.shiftKey) Object.assign(f, floats.resized(rectOf(f), "se", step[0], step[1], s.area, min));
             else Object.assign(f, floats.clampRect({ x: f.x + step[0], y: f.y + step[1], w: f.w, h: f.h }, s.area, min));
             floats.save();
@@ -508,12 +768,12 @@
             if (mode === "gather") { floats.dockAll(true, kind); return true; }
             const list = s.floats.filter((f) => !f.hidden);
             if (!list.length) return false;
-            if (mode === "minimizeAll") { list.forEach((f) => { f.minimized = true; }); floats.save(); return true; }
+            if (mode === "minimizeAll") { list.forEach((f) => { f.minimized = true; f.collapsed = false; }); floats.save(); return true; }
             const n = list.length;
             const place = (f, rect) => {
-                f.minimized = false;
+                f.collapsed = f.minimized = false;
                 f.maximized = false;
-                f.restoreRect = null;
+                f.snap = f.restoreRect = null;
                 Object.assign(f, floats.clampRect(rect, area, (floats.kinds[f.kind] || {}).minSize));
             };
             if (mode === "tile") {
@@ -547,17 +807,38 @@
 
         // ---- kept and restored (§10.9, D13) ----
 
-        // the windows (place, size, order, minimized, maximized, hidden) and the places of the ones docked, in localStorage;
-        // none when storage is off
+        snapshot() {
+            const s = floats.state;
+            const places = {...floats.saved.places};
+            const windows = s.floats.map((f) => {
+                const rect = rectOf(f.restoreRect || f);
+                places[placeKey(f.kind, f.key)] = rect;
+                return {kind: f.kind, key: f.key, z: f.z, minimized: f.minimized, maximized: f.maximized, hidden: f.hidden,
+                    edgeGap: freeSnap(f.snap) ? f.edgeGap : undefined,
+                    snap: f.snap || undefined, collapsed: !!f.collapsed, title: f.title || undefined, data: f.data, ...rect};
+            });
+            return {edges: edgesOf(s.edges), floats: windows, places};
+        },
+        // Opening tools or switching to a screen is the owner's job. Reuse their live contents.
+        applyGeometry(snapshot) {
+            floats.state.edges = edgesOf(snapshot.edges);
+            for (const item of snapshot.floats || []) {
+                const f = floats.find(item.kind, item.key);
+                if (!f) continue;
+                const rect = floats.clampRect(item, floats.state.area, floats.kinds[f.kind]?.minSize);
+                Object.assign(f, rect, {restoreRect: null, snap: validSnap(item.snap) ? item.snap : null, edgeGap: item.edgeGap, z: num(item.z) ? item.z : f.z,
+                    // one that belongs to a shell not shown now stays out of sight (the tray's, WebrootVue.qvt.js changeTrayShell)
+                    hidden: !!item.hidden || !!(f.data && f.data.away), minimized: !!item.minimized, maximized: !!item.maximized, collapsed: !!item.collapsed});
+            }
+            floats.layout();
+            floats.save();
+        },
+        // The live arrangement belongs to this browser tab. Other windows of the account only share
+        // an explicitly saved layout, never a move, resize or close.
         save() {
             const store = storage();
             if (!store) return;
-            const s = floats.state;
-            const out = { floats: s.floats.map((f) => Object.assign({ kind: f.kind, key: f.key, z: f.z, minimized: f.minimized, maximized: f.maximized, hidden: f.hidden,
-                title: f.title || undefined, data: f.data },
-                rectOf(f.restoreRect || f))), places: floats.saved.places };
-            s.floats.forEach((f) => { out.places[placeKey(f.kind, f.key)] = rectOf(f.restoreRect || f); });
-            try { store.setItem(storeKey(), JSON.stringify(out)); } catch (err) { /* full or off */ }
+            try { store.setItem(storeKey(), JSON.stringify(floats.snapshot())); } catch (err) { /* full or off */ }
         },
         // what the storage has, once (and again with force, for a spec)
         load(force) {
@@ -568,6 +849,14 @@
             const store = storage();
             let kept = null;
             try { kept = store ? JSON.parse(store.getItem(storeKey()) || "null") : null; } catch (err) { kept = null; }
+            // Only free rectangles can safely seed a new tab from the old shared storage. Never
+            // reopen a URL, tool or session named by a different account.
+            if (!kept) {
+                try { kept = {places: JSON.parse(root.localStorage.getItem(storeKey("")) || "null")?.places}; }
+                catch (err) { /* no local storage */ }
+            }
+            floats.state.edges = edgesOf(kept?.edges);
+            floats.layout();
             if (!kept || typeof kept !== "object") return;
             const places = kept.places && typeof kept.places === "object" ? kept.places : {};
             Object.keys(places).forEach((pk) => {
@@ -577,7 +866,7 @@
             (Array.isArray(kept.floats) ? kept.floats : []).forEach((f) => {
                 if (!f || typeof f.kind !== "string") return;
                 const pk = placeKey(f.kind, f.key);
-                floats.restoring[pk] = { z: num(f.z) ? f.z : 0, minimized: !!f.minimized, maximized: !!f.maximized, hidden: !!f.hidden,
+                floats.restoring[pk] = { snap: f.snap, edgeGap: f.edgeGap, collapsed: !!f.collapsed, z: num(f.z) ? f.z : 0, minimized: !!f.minimized, maximized: !!f.maximized, hidden: !!f.hidden,
                     title: typeof f.title === "string" ? f.title : "", data: f.data && typeof f.data === "object" ? f.data : undefined };
                 if (num(f.x) && num(f.y) && num(f.w) && num(f.h)) floats.saved.places[pk] = rectOf(f);
             });
@@ -613,6 +902,13 @@
             labels() { return labelsOf(this); },
             chips() { return this.s.floats.filter((f) => f.minimized && !f.hidden); },
             anyShown() { return this.s.floats.some((f) => !f.hidden); },
+            layoutsOn() { return !!moqui.layouts; },
+            handles() {
+                if (!floats.canFloat() || this.over || this.s.area.h <= pageMinimum) return [];
+                return edgeNames.map(name => ({name, height: this.s.reserved[name], max: floats.edgeLimit(name),
+                    title: L(name === "top" ? "Space above the page" : "Space below the page"),
+                    style: name === "top" ? {top: (this.s.area.y + this.s.reserved.top) + "px"} : {bottom: this.s.reserved.bottom + "px"}}));
+            },
             // the kinds with a Gather item and a window open
             gatherKinds() {
                 return Object.keys(floats.kinds).filter((kind) => floats.kinds[kind].gatherLabel && this.s.floats.some((f) => f.kind === kind))
@@ -627,6 +923,7 @@
             over: { immediate: true, handler(kind) { if (root.document && root.document.body) root.document.body.classList.toggle("m-float-over-modal", !!kind); } }
         },
         methods: {
+            edgeStart: floats.edgeStart, edgeKey: floats.edgeKey, toggleEdge: floats.toggleEdge,
             arrange(mode, kind) { floats.arrange(mode, kind); },
             restore(id) { floats.focus(id); },
             titleOf(f) { return floats.titleOf(f); },
@@ -634,13 +931,28 @@
             badgeOf(f) { return floats.badgeOf(f); },
             rectStyle(rect) { return { left: rect.x + "px", top: rect.y + "px", width: rect.w + "px", height: rect.h + "px" }; },
             onResize() {
+                // Follow a live window resize immediately. Only the session write waits for the drag to stop.
+                floats.onViewport(false);
                 clearTimeout(this.resizeTimer);
-                this.resizeTimer = setTimeout(() => floats.onViewport(), 100);
+                this.resizeKey = storeKey();
+                this.resizeTimer = setTimeout(this.saveResize, 100);
+            },
+            saveResize() {
+                if (!this.resizeTimer) return;
+                clearTimeout(this.resizeTimer);
+                this.resizeTimer = null;
+                if (this.resizeKey === storeKey()) floats.save();
             }
         },
         mounted() {
             floats.measure();
             root.addEventListener("resize", this.onResize);
+            root.addEventListener("pagehide", this.saveResize);
+            const header = root.document.getElementById("top");
+            if (header && root.ResizeObserver) {
+                this.headerObserver = new root.ResizeObserver(this.onResize);
+                this.headerObserver.observe(header);
+            }
             // the Arrange items as key map actions: no keys of their own, a KEYMAP preference gives them some
             // ({"global": {"floatsTile": "Mod+Alt+T"}}, docs/ui/Qvt-Client.md "Keys")
             const keymap = moqui.keymap;
@@ -653,18 +965,26 @@
         unmounted() {
             if (root.document && root.document.body) root.document.body.classList.remove("m-float-over-modal");
             root.removeEventListener("resize", this.onResize);
-            clearTimeout(this.resizeTimer);
+            root.removeEventListener("pagehide", this.saveResize);
+            if (this.headerObserver) this.headerObserver.disconnect();
+            root.document.body.classList.remove("m-layout-open");
+            this.saveResize();
             if (this.keysOff) this.keysOff();
         },
         template:
-            '<div v-if="s.floats.length" class="m-float-layer" :class="{\'m-float-layer--over-modal\': !!over}" data-float-layer :data-float-over="over || undefined">' +
+            '<div v-if="s.floats.length || handles.length" class="m-float-layer" :class="{\'m-float-layer--over-modal\': !!over}" data-float-layer :data-float-over="over || undefined">' +
+                '<div v-for="handle in handles" :key="handle.name" class="m-layout-handle" :data-layout-edge="handle.name" :style="handle.style"' +
+                    ' role="separator" tabindex="0" aria-orientation="horizontal" :aria-label="handle.title" :title="handle.title"' +
+                    ' aria-valuemin="0" :aria-valuemax="handle.max" :aria-valuenow="handle.height"' +
+                    ' @keydown="edgeKey(handle.name, $event)" @pointerdown="edgeStart(handle.name, $event)" @dblclick="toggleEdge(handle.name)"></div>' +
                 '<m-float v-for="f in s.floats" :key="f.id" :float="f"></m-float>' +
                 '<div v-if="s.snap" class="m-float-snap" :class="{\'m-float-snap--home\': s.snap.zone === \'home\'}" :style="rectStyle(s.snap.rect)" aria-hidden="true" data-float-snap :data-float-snap-zone="s.snap.zone">' +
                     '<span v-if="s.snap.zone === \'home\'" class="m-float-snap-label">{{labels.dock}}</span></div>' +
-                '<div v-if="anyShown" class="m-float-strip row items-center no-wrap" role="toolbar" :aria-label="labels.windows">' +
+                '<div v-if="anyShown || (layoutsOn && handles.length)" class="m-float-strip row items-center no-wrap" role="toolbar" :aria-label="labels.windows">' +
                     '<q-btn flat round dense size="sm" icon="sym_o_view_quilt" id="m-float-arrange" class="m-float-strip-btn" :aria-label="labels.arrange">' +
                         '<q-tooltip>{{labels.arrange}}</q-tooltip>' +
                         '<q-menu anchor="top left" self="bottom left"><q-list dense style="min-width:200px;">' +
+                            '<template v-if="anyShown">' +
                             '<q-item clickable v-close-popup data-float-arrange="tile" @click="arrange(\'tile\')"><q-item-section avatar><q-icon name="sym_o_grid_view"></q-icon></q-item-section><q-item-section>{{labels.tile}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup data-float-arrange="cascade" @click="arrange(\'cascade\')"><q-item-section avatar><q-icon name="sym_o_stacks"></q-icon></q-item-section><q-item-section>{{labels.cascade}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup data-float-arrange="column" @click="arrange(\'column\')"><q-item-section avatar><q-icon name="sym_o_view_column"></q-icon></q-item-section><q-item-section>{{labels.column}}</q-item-section></q-item>' +
@@ -672,6 +992,7 @@
                             '<template v-if="gatherKinds.length"><q-separator></q-separator>' +
                                 '<q-item v-for="one in gatherKinds" :key="one.kind" clickable v-close-popup :data-float-arrange="\'gather-\' + one.kind" @click="arrange(\'gather\', one.kind)">' +
                                     '<q-item-section avatar><q-icon name="sym_o_dock_to_right"></q-icon></q-item-section><q-item-section>{{one.label}}</q-item-section></q-item></template>' +
+                            '</template><slot></slot><m-layout-actions v-if="layoutsOn"></m-layout-actions>' +
                         '</q-list></q-menu></q-btn>' +
                     '<q-chip v-for="f in chips" :key="f.id" clickable dense square :icon="iconOf(f)" class="m-float-chip" :data-float-chip="f.id" :aria-label="labels.show + \' \' + titleOf(f)" @click="restore(f.id)">' +
                         '<span class="ellipsis">{{titleOf(f)}}</span><q-badge v-if="badgeOf(f)" color="negative" rounded class="q-ml-xs">{{badgeOf(f)}}</q-badge></q-chip>' +
@@ -679,8 +1000,8 @@
             '</div>'
     };
 
-    // One window (§10.2): a non-modal dialog labelled by its title. The title bar moves it (pointer capture, so a drag outside
-    // the window keeps going) and its arrow keys move or resize it; a double click maximizes and restores. A click anywhere
+    // One window (§10.2): a non-modal dialog, or a region when it opened by itself, labelled by its title. The title bar moves
+    // it (pointer capture, so a drag outside the window keeps going) and its arrow keys move or resize it; a double click maximizes and restores. A click anywhere
     // raises it; Esc is the content's, never the window's. The body is empty: its owner's teleport fills it.
     components["m-float"] = {
         name: "mFloat",
@@ -689,6 +1010,7 @@
         computed: {
             labels() { return labelsOf(this); },
             title() { return floats.titleOf(this.float); },
+            role() { const def = floats.kinds[this.float.kind]; return def && def.opensItself ? "region" : "dialog"; },
             icon() { return floats.iconOf(this.float); },
             badge() { return floats.badgeOf(this.float); },
             dot() { return floats.dotOf(this.float); },
@@ -729,7 +1051,7 @@
         template:
             '<section class="m-float column no-wrap" :class="{\'m-float--top\': top, \'m-float--max\': float.maximized, \'m-float--hidden\': !shown}" :style="frame"' +
                     ' :aria-hidden="shown ? undefined : \'true\'"' +
-                    ' role="dialog" aria-modal="false" :aria-label="title" :id="domId" :data-float-kind="float.kind" :data-float-key="float.key" @pointerdown.capture="raise">' +
+                    ' :role="role" :aria-modal="role === \'dialog\' ? \'false\' : undefined" :aria-label="title" :id="domId" :data-float-kind="float.kind" :data-float-key="float.key" @pointerdown.capture="raise">' +
                 '<div class="m-float-bar row items-center no-wrap" tabindex="0" role="group" :aria-label="title + \': \' + labels.moveKeys" data-float-bar' +
                         ' @pointerdown="startMove" @dblclick="toggleMax" @keydown="onBarKey">' +
                     '<span v-if="dot" class="m-float-dot" :class="\'bg-\' + dot" aria-hidden="true"></span>' +

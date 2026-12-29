@@ -72,6 +72,7 @@ pub(super) fn pause_code(kind: PauseKind) -> &'static str {
         PauseKind::Worker => "worker",
         PauseKind::Wait => "wait",
         PauseKind::Page => "page",
+        PauseKind::Watch => "watch",
     }
 }
 
@@ -81,15 +82,17 @@ pub(super) fn surface_code(row: &EntityValue) -> Json {
         .map_or(Json::Null, |surface| json!(surface.as_str()))
 }
 
-/// The agents the user may use in the drawer: not disabled, serving the drawer surface, in id order.
-pub(super) fn drawer_agents(facade: &EntityFacade) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
-    surface_agents(facade, Surface::Drawer)
+/// The agents the user may use in the drawer ([`surface_agents`]).
+pub(super) fn drawer_agents(caller: &Caller) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
+    surface_agents(&caller.facade, Surface::Drawer, &caller.user_id)
 }
 
-/// The agents the user may use on `surface`: not disabled, serving it, in id order.
+/// The agents `user_id` may use on `surface`: not disabled, serving it, offered to them, in id order. Those reached by
+/// name only ([`AgentDef::unlisted`]) are among them.
 pub(crate) fn surface_agents(
     facade: &EntityFacade,
     surface: Surface,
+    user_id: &str,
 ) -> Result<Vec<(AgentDef, EntityValue)>, DrawerError> {
     let rows = quietly(|| {
         facade
@@ -103,15 +106,46 @@ pub(crate) fn surface_agents(
         .values()
         .iter()
         .map(|row| (AgentDef::of(row), row.clone()))
-        .filter(|(agent, _)| !agent.disabled && agent.serves(surface))
+        .filter(|(agent, _)| !agent.disabled && agent.serves(surface) && agent.offered_to(user_id))
         .collect())
+}
+
+/// The agent a user starts with who picked none: `assist`, else the first, of those that are listed.
+pub(super) fn first_agent(agents: &[(AgentDef, EntityValue)]) -> Option<&AgentDef> {
+    let listed = || agents.iter().map(|(agent, _)| agent).filter(|agent| !agent.unlisted);
+    listed()
+        .find(|agent| agent.agent_id == "assist")
+        .or_else(|| listed().next())
+}
+
+/// When the last completed self audit began (docs/ai/Self-Audit.md); `None` for none, and when it cannot be read.
+fn last_audit(facade: &EntityFacade) -> Option<i64> {
+    let read = quietly(|| {
+        facade
+            .find("moqui.agent.AgentSelfAudit")?
+            .eq("statusId", Value::string("SaCompleted"))
+            .select_field("startedDate")
+            .order_by("startedDate", true)
+            .limit(1)
+            .list()
+    });
+    match read {
+        Ok(rows) => rows
+            .values()
+            .first()
+            .and_then(|row| row.get("startedDate").and_then(crate::millis_of)),
+        Err(error) => {
+            tracing::error!("the last self audit could not be read: {error}");
+            None
+        }
+    }
 }
 
 /// `GET bootstrap`.
 pub(super) fn bootstrap(caller: &Caller) -> Answer {
     let llm = crate::facade(&caller.factory);
     let registry = quietly(|| llm.registry(&caller.facade));
-    let agents = drawer_agents(&caller.facade)?;
+    let agents = drawer_agents(caller)?;
     // the development-only dialects (screen-xml) for a user of the development tools on a dev instance
     let dev = moqui_core::devtools::dev_aide_user(&caller.factory, &caller.user_id);
     let mut drawer_caps = crate::tools::ClientCaps::for_surface(crate::prompt::Surface::Drawer);
@@ -176,19 +210,19 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
                 // the canvas dialects the drawer offers this agent (built here, with the drawer's capability, and the agent's)
                 "dialects": dialects_of(agent),
                 "startPath": agent.start_path,
+                // false: reached by its name only (a page that opens Assist at it), in no list to pick from
+                "listed": !agent.unlisted,
                 // the modes the user may choose; empty is Manual only, with no chip
                 "modes": super::mode::names(agent),
                 // who judges in Auto-approve and how it did in our test, by the tier the user picks; null without the mode
                 "judge": judge(None),
                 "judgeByTier": judge_by_tier,
+                // how long a private conversation is kept, and where it goes with no local model
+                "private": super::private::of_agent(&registry, agent),
             })
         })
         .collect();
-    let default_agent = agents
-        .iter()
-        .find(|(agent, _)| agent.agent_id == "assist")
-        .or_else(|| agents.first())
-        .map(|(agent, _)| agent.agent_id.clone());
+    let default_agent = first_agent(&agents).map(|agent| agent.agent_id.clone());
     let conf = llm.conf();
     let transcribe = registry.bindings.contains_key("transcribe") && registry.resolve_feature("transcribe").is_ok();
     let speak = registry.bindings.contains_key(crate::speak::FEATURE)
@@ -215,6 +249,7 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // the user lets a Vue SFC canvas open other sites and show their images (ASSIST_CANVAS_EXTERNAL)
             "canvasExternal": canvas_external(&caller.user_id),
             "attachments": true,
+            "documents": true,
             // dictation through the model bound to transcribe; else the browser's speech API only when the admin allows it
             "transcribe": transcribe,
             "browserDictation": !transcribe && conf.assist.browser_dictation,
@@ -229,6 +264,8 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             "languages": languages(Some(&moqui_core::l10n::locale())),
             "saveSkill": caller.has_permission(crate::skills::learn::AUTHOR_PERMISSION),
             "memory": true,
+            // when conversations were last read by a self audit, which its users are told of; null for never
+            "lastAudit": last_audit(&caller.facade),
             "admin": caller.has_permission("AgentAdmin"),
             "audit": caller.has_permission("AgentAudit"),
         },
@@ -242,9 +279,10 @@ pub(super) fn bootstrap(caller: &Caller) -> Answer {
             // the user's Turns allowed, else the conf's (an agent may set its own)
             "maxSteps": crate::turns::user_turns(&caller.user_id, &conf.limits).unwrap_or(conf.limits.max_steps),
             "maxRunSeconds": conf.limits.max_run_seconds,
-            "maxAttachmentBytes": conf.assist.max_attachment_bytes,
+            "maxAttachmentBytes": super::files::attachment_limit(&conf.assist),
             "maxAttachments": conf.assist.max_attachments,
             "attachmentTypes": conf.assist.attachment_types,
+            "attachmentExtensions": moqui_core::document::media_types(),
             "maxAudioBytes": conf.assist.max_audio_bytes,
             "maxTextActionChars": conf.assist.max_text_action_chars,
         },
@@ -436,6 +474,7 @@ pub(super) fn conversations(caller: &Caller, params: &Params) -> Answer {
                 "createdDate": millis(row, "createdDate"),
                 "recordEntityName": text_of(row, "recordEntityName"),
                 "recordId": text_of(row, "recordId"),
+                "private": super::private::is_marked(row),
             })
         })
         .collect();
@@ -473,6 +512,8 @@ fn run_json(run: &RunRow, row: Option<&EntityValue>, admin: bool) -> Json {
         "tier": run.tier.map(|tier| tier.as_str()),
         // the mode it started with
         "mode": run.mode.as_str(),
+        // a change its agent watches for began it, and no message
+        "woken": run.woken,
         "errorCode": field("errorCode"),
         "errorText": field("errorText"),
         "cost": if admin { json!(run.cost.to_string()) } else { Json::Null },
@@ -538,20 +579,12 @@ pub(super) fn question_card(row: &EntityValue, budget: bool) -> Json {
 fn handoff_json(row: &EntityValue, approval: Option<&EntityValue>) -> Json {
     let view = approval.map(ApprovalView::of);
     let target = view.as_ref().and_then(ApprovalView::handoff_target);
-    let values: Vec<Json> = view
-        .as_ref()
-        .map(|view| {
-            view.changes()
-                .iter()
-                .map(|change| json!({"field": change.field, "label": change.label, "value": change.proposed}))
-                .collect()
-        })
-        .unwrap_or_default();
     json!({
         "path": target.as_ref().map(|target| target.path.clone()),
         "parameters": target.as_ref().map(|target| json!(target.parameters)),
         "form": target.as_ref().map(|target| target.form.clone()),
-        "values": values,
+        "values": view.as_ref().map(ApprovalView::handoff_values).unwrap_or_default(),
+        "hidden": view.as_ref().map(ApprovalView::hidden_json),
         "handoffId": text_of(row, "agentHandoffId"),
         "approvalId": text_of(row, "agentApprovalId"),
         "runId": text_of(row, "agentRunId"),
@@ -643,6 +676,9 @@ pub(crate) fn part_json(
         }
         "AgpkFile" => {
             let data = json_field(part, "dataJson");
+            if let Some(kind) = data.get("document") {
+                return json!({"part":seq,"kind":"document","ref":data["ref"],"fileName":kind,"reasonCode":data["reasonCode"]});
+            }
             json!({
                 "part": seq,
                 "kind": "file",
@@ -779,7 +815,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
                 .find(APPROVAL)?
                 .condition(Condition::is_in("agentRunId", card_run_ids.clone()))
                 .eq("userId", Value::string(&caller.user_id))
-                .order_by("createdDate", false)
+                .order_by("requestedDate", false)
                 .disable_authz()
                 .list()
         })?;
@@ -946,6 +982,7 @@ pub(super) fn conversation(caller: &Caller, params: &Params) -> Answer {
             "summarizeNext": text_of(&row, "summarizeNext").as_deref() == Some("Y"),
             "mode": super::mode::now(caller, &row)?,
             "modes": super::mode::of_conversation(caller, &row),
+            "private": super::private::state(caller, &row)?,
             // a worker's: where its user came from, as it is shown to be read
             "openedFrom": super::workers::opened_from(caller, &row)?,
         },
@@ -1066,7 +1103,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             .find(APPROVAL)?
             .eq("userId", user.clone())
             .eq("statusId", Value::string(approval::ApprovalStatus::Pending.status_id()))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .limit(50)
             .disable_authz()
             .list()
@@ -1133,7 +1170,10 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
             runs.insert(run.run_id.clone(), run);
         }
     }
-    let conversation_ids: BTreeSet<String> = runs.values().map(|run| run.conversation_id.clone()).collect();
+    let watched = quietly(|| crate::agent_watch::of_user(facade, &caller.user_id))?;
+    let mut conversation_ids: BTreeSet<String> = runs.values().map(|run| run.conversation_id.clone()).collect();
+    let of_conversations = watched.iter().filter(|watch| !watch.conversation_id.is_empty());
+    conversation_ids.extend(of_conversations.map(|watch| watch.conversation_id.clone()));
     let conversations = conversations_by_id(facade, &conversation_ids)?;
     let context = |run_id: Option<String>| -> (Json, Json, Json) {
         let run = run_id.as_ref().and_then(|id| runs.get(id));
@@ -1154,7 +1194,7 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         let view = ApprovalView::of(row);
         waiting.push(json!({
             "kind": "approval", "approvalId": view.approval_id, "runId": view.run_id, "conversationId": conversation_id,
-            "conversationTitle": title, "surface": surface, "summary": view.summary(), "targetName": view.target_name,
+            "conversationTitle": title, "surface": surface, "summary": view.said(), "targetName": view.target_name,
             "createdDate": view.created, "expiresAt": view.expires,
         }));
     }
@@ -1203,6 +1243,16 @@ pub(super) fn tasks(caller: &Caller) -> Answer {
         "running": run_items(&at_work),
         "failed": run_items(&failed.values().iter().collect::<Vec<_>>()),
         "done": run_items(&done.values().iter().collect::<Vec<_>>()),
+        // what the user's agents watch for changes, each to be ended with stopWatch
+        "watching": watched.iter().map(|watch| {
+            let conversation = conversations.get(&watch.conversation_id);
+            // one of an agent of another program has no conversation here
+            let conversation_id = Some(&watch.conversation_id).filter(|id| !id.is_empty());
+            json!({"kind": "watch", "watchId": watch.watch_id, "conversationId": conversation_id,
+                "outside": watch.caller.is_some(),
+                "conversationTitle": conversation.and_then(|row| text_of(row, "title")), "summary": watch.target.plain(),
+                "wakes": watch.wake, "expiresAt": watch.expires})
+        }).collect::<Vec<_>>(),
         // threads started by triggered agents come with phase 13.9
         "inbox": Json::Array(Vec::new()),
         "counts": {"waiting": count, "running": at_work.len()},
@@ -1224,12 +1274,14 @@ pub(super) fn prompts(caller: &Caller, params: &Params) -> Answer {
             .disable_authz()
             .list()
     })?;
+    // the prompts of an agent the user is not offered would tell of it
+    let offered = quietly(|| AgentDef::load(facade, &agent_id))?.is_none_or(|agent| agent.offered_to(&caller.user_id));
     let mut out: Vec<Json> = Vec::new();
     for row in rows.values() {
         if text_of(row, "disabled").as_deref() == Some("Y") {
             continue;
         }
-        if text_of(row, "agentId").is_some_and(|agent| agent != agent_id) {
+        if text_of(row, "agentId").is_some_and(|agent| agent != agent_id || !offered) {
             continue;
         }
         if let Some(pattern) = text_of(row, "screenPathPattern") {
@@ -1380,8 +1432,9 @@ pub(super) fn mentions(caller: &Caller, params: &Params) -> Answer {
     };
     match kind.as_str() {
         "agents" => {
-            let items: Vec<Json> = drawer_agents(&caller.facade)?
+            let items: Vec<Json> = drawer_agents(caller)?
                 .into_iter()
+                .filter(|(agent, _)| !agent.unlisted)
                 .filter(|(agent, row)| {
                     fits(&[
                         Some(agent.agent_id.clone()),

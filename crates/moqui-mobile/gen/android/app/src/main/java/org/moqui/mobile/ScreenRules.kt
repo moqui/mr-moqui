@@ -7,6 +7,28 @@ package org.moqui.mobile
  * from the screen's, and the bitrate the encoder is given.
  */
 object ScreenRules {
+    /**
+     * The share the page wants now, by the ask that began it: a consent given after the page ended its share (its call
+     * over, or its wait) starts nothing. The page only being paused, as it is under the system's dialog, ends no ask. An
+     * ask's number is random, so one of a process that is gone is not taken for one of this.
+     */
+    class Asks(private val number: () -> Long = { kotlin.random.Random.nextLong() }) {
+        private var wanted: Long? = null
+
+        /** A new ask, in place of any before. */
+        @Synchronized
+        fun begin(): Long = number().also { wanted = it }
+
+        /** The page's share is over: no ask is wanted. */
+        @Synchronized
+        fun stop() {
+            wanted = null
+        }
+
+        @Synchronized
+        fun wanted(ask: Long): Boolean = wanted == ask
+    }
+
     /** The long side of the capture, in pixels: enough for a phone's text at a viewer's tile size. */
     const val MAX_SIDE = 1280
 

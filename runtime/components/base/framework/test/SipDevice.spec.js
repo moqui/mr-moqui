@@ -98,7 +98,7 @@ let first = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         makeUser(A)
         makeUser(B)
         clean()
@@ -141,10 +141,17 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
         const listed = as(A, "find#SipDevices")
         const legacy = as(A, "create#SipDevice", {name: "Old phone", deviceProfile: "legacy"})
         const legacyAuth = internal("get#SipDeviceAuth", {username: legacy.username, realm: legacy.domain})
+        // MD5 turned off: no legacy phone is made, this one gets no new password, and its MD5 answer is not worked out
+        const off = withConf("sip-server@md5-digest", "false", () => ({
+            made: as(A, "create#SipDevice", {name: "Old phone", deviceProfile: "legacy"}),
+            rotated: as(A, "rotate#SipDeviceCredential", {sipDeviceId: legacy.sipDeviceId}),
+            responses: ["MD5", "SHA-256"].map((algorithm) => internal("compute#SipDigestResponse",
+                {algorithm, ha1: "0".repeat(32), nonce: "n", ha2: "0".repeat(32)}).response || "")
+        }))
         as(A, "revoke#SipDevice", {sipDeviceId: legacy.sipDeviceId})
-        return {auth, listed, legacyAuth, row: deviceRow(first.sipDeviceId)}
+        return {auth, listed, legacyAuth, off, row: deviceRow(first.sipDeviceId)}
     },
-    then({auth, listed, legacyAuth, row}) {
+    then({auth, listed, legacyAuth, off, row}) {
         first.errors == ""
         /^[1-9][0-9]{9}$/.test(first.username)
         first.password.length == 22
@@ -157,6 +164,9 @@ feature("a phone's credentials are shown once: only its verifiers are kept", {
         /^[0-9a-f]{64}$/.test(auth.verifierList[0].ha1)
         auth.verifierList[0].ha1 != first.password
         legacyAuth.verifierList.map((v) => v.algorithm).sort().join(",") == "MD5,SHA-256"
+        off.made.reasonCode == "md5Off" && !off.made.password
+        off.rotated.reasonCode == "md5Off" && !off.rotated.password
+        off.responses[0] == "" && off.responses[1].length == 64
         listed.deviceList.length == 1
         !JSON.stringify(listed).includes(first.password)
         row.deviceProfile == "standard"
@@ -218,6 +228,55 @@ feature("another user is refused with the same parameters; a voice admin is not"
         adminList.deviceList.length == 1
         row.statusId == "SdsActive"
         Number(row.credentialRevision) == 1
+    }
+})
+
+feature("a phone's password is made after a recent sign-in: another is asked to confirm who they are", {
+    when() {
+        const PASSWORD = "Lagoon-quartz-9!"
+        sys(() => {
+            const account = ec.entity.find("moqui.security.UserAccount").condition("userId", ADMIN).one()
+            account.setFields({currentPassword: ec.user.hashPassword(PASSWORD), passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N"}, true, null, null)
+            account.update()
+        })
+        // the services with authorization on, as a component's own grant would have them
+        const grant = {artifactGroupId: "SIPDEV_SPEC_SERVICES"}
+        const install = ec.resource.script("component://framework/test/GrantFixtures.js").install
+        install(() => sys(() => {
+            for (const [entity, fields] of [["ArtifactGroup", {}], ["ArtifactGroupMember", {artifactName: "org\\.moqui\\.call\\.SipDeviceServices\\..*",
+                nameIsPattern: "Y", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y"}],
+                ["ArtifactAuthz", {artifactAuthzId: "SIPDEV_SPEC", userGroupId: "ADMIN", authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}]])
+                ec.entity.makeValue("moqui.security." + entity).setFields({...grant, ...fields}, true, null, null).create()
+        }))
+        ec.user.logoutUser()
+        ec.user.internalLoginUser(username(ADMIN))
+        // with authorization on, as a page or a REST call has it
+        const call = (name, parameters) => {
+            const out = ec.service.sync().name("org.moqui.call.SipDeviceServices." + name).parameters(parameters).call() || {}
+            const errors = ec.message.hasError() ? ec.message.errorsString : ""
+            ec.message.clearErrors()
+            return Object.assign({errors}, out)
+        }
+        const asked = call("create#SipDevice", {name: "Voice desk"})
+        const askedRotate = call("rotate#SipDeviceCredential", {sipDeviceId: first.sipDeviceId})
+        const confirmed = as(null, "org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: PASSWORD})
+        const made = call("create#SipDevice", {name: "Voice desk"})
+        const rotated = call("rotate#SipDeviceCredential", {sipDeviceId: made.sipDeviceId})
+        const removed = call("revoke#SipDevice", {sipDeviceId: made.sipDeviceId})
+        install(() => sys(() => {
+            ec.entity.find("moqui.call.SipDevice").condition("userId", ADMIN).deleteAll()
+            for (const entity of ["ArtifactAuthz", "ArtifactGroupMember", "ArtifactGroup"]) ec.entity.find("moqui.security." + entity).condition(grant).deleteAll()
+        }))
+        return {asked, askedRotate, confirmed, made, rotated, removed, row: deviceRow(first.sipDeviceId)}
+    },
+    then({asked, askedRotate, confirmed, made, rotated, removed, row}) {
+        asked.reasonCode == "reauthRequired" && asked.password == null
+        askedRotate.reasonCode == "reauthRequired"
+        Number(row.credentialRevision) == 1
+        confirmed.reauthenticated == true
+        made.errors == "" && !!made.password
+        rotated.errors == "" && rotated.password != made.password
+        removed.errors == ""
     }
 })
 

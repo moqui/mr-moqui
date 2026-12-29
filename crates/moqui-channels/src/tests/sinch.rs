@@ -377,7 +377,7 @@ fn sinch_answers_are_read_by_their_class() {
             "moqui.chat.ChatBridgeDelivery",
             &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(held))],
         );
-        assert_eq!(row["statusEnumId"], "CdsPending", "{said}: {row:?}");
+        assert_eq!(row["statusId"], "CdsPending", "{said}: {row:?}");
         assert!(row["lastError"].starts_with(said), "{row:?}");
         assert_eq!(
             bed.one("moqui.chat.ChatBridge", &[("chatBridgeId", text(BRIDGE))])["statusId"],

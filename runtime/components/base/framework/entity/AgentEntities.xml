@@ -25,7 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Agents and policy ========== -->
 
-    <entity entity-name="AgentDefinition" package="moqui.agent" use="configuration" cache="true">
+    <!-- hemp: framework:data-statement/AgentRecord#dmc8t -->
+    <entity entity-name="AgentDefinition" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>An agent: its instructions (Markdown, inline or at instructionsLocation), the model it uses (a feature
             binding, else a tier), its default reasoning level, the role group that bounds what it may do (its
             authority is the user's, intersected with the group's and the tool policy), the surfaces it serves (a
@@ -60,8 +61,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="featureId" type="id"/>
         <field name="tier" type="text-short"/>
         <field name="reasoningLevel" type="text-short"/>
-        <field name="surfaces" type="text-medium"/>
+        <field name="surfaces" type="text-long"/>
         <field name="startPath" type="text-medium"/>
+        <field name="screenPaths" type="text-long"><description>The screens its screen tool may be at, a comma list of path
+            prefixes by whole names (/apps/Warehouse; /qapps and /tapps count as /apps); empty is any the user may see. It
+            keeps the agent to its work, and is no limit on what the user may see</description></field>
         <field name="maxSteps" type="number-integer"/>
         <field name="maxToolCalls" type="number-integer"/>
         <field name="maxTokens" type="number-integer"/>
@@ -70,23 +74,28 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="minContextWindow" type="number-integer"><description>The context window, in tokens, its work needs:
             assumed for a model that gives none, and a model with less is flagged</description></field>
         <field name="localOnly" type="text-indicator"><description>Use only endpoints marked local</description></field>
-        <field name="requireSkill" type="text-medium"/>
-        <field name="canvasDialects" type="text-medium"/>
-        <field name="constitutionDomains" type="text-medium"/>
+        <field name="requireSkill" type="text-long"/>
+        <field name="canvasDialects" type="text-long"/>
+        <field name="constitutionDomains" type="text-long"/>
         <!-- the agents this one may give tasks to as workers, agentIds comma separated (delegate_task; docs/ai/Assist.md "Workers") -->
-        <field name="allowedWorkers" type="text-medium"/>
+        <field name="allowedWorkers" type="text-long"/>
         <field name="exposeA2a" type="text-indicator"/>
         <field name="exposeMcp" type="text-indicator"/>
         <field name="a2aSkillsJson" type="text-very-long"/>
         <field name="isSystem" type="text-indicator"/>
         <field name="disabled" type="text-indicator"/>
-        <!-- A presenter profile (surfaces has presenter; plans/archive/Assist-Presenter.md §2.1): who may pick it besides AgentUse,
-            and the cap of one presenter session over all its requests, which a host may raise once up to the max -->
-        <field name="usePermissionId" type="id"/>
+        <field name="usePermissionId" type="id"><description>Who it is offered to besides AgentUse: the holders of this
+            permission, whatever they withheld from agents; empty is all. To anyone else it is as an agent that does not
+            exist. A presenter's asks who may pick it for a call, a worker's nobody</description></field>
+        <field name="isListed" type="text-indicator"><description>N: no list to pick an agent from shows it, and none starts
+            with it; it is reached by its name, as from a page that opens Assist at it</description></field>
+        <!-- A presenter profile (surfaces has presenter; plans/archive/Assist-Presenter.md §2.1): the cap of one presenter
+            session over all its requests, which a host may raise once up to the max -->
         <field name="sessionMaxTokens" type="number-integer"/>
         <field name="sessionMaxCost" type="currency-amount"/>
         <field name="sessionCapMaxTokens" type="number-integer"/>
         <field name="sessionCapMaxCost" type="currency-amount"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmFeatureBinding"/>
         <relationship type="one-nofk" title="Role" related="moqui.security.UserGroup" short-alias="roleGroup">
             <key-map field-name="roleGroupId" related="userGroupId"/></relationship>
         <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount" short-alias="runAsUser">
@@ -96,12 +105,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRemoteEndpoint" short-alias="remoteEndpoint"/>
         <relationship type="many" related="moqui.agent.AgentToolPolicy" short-alias="toolPolicies">
             <key-map field-name="agentId"/></relationship>
+        <relationship type="one-nofk" title="UsePermission" related="moqui.security.UserPermission">
+            <key-map field-name="usePermissionId" related="userPermissionId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#dqk2x -->
     <entity entity-name="AgentToolPolicy" package="moqui.agent" use="configuration" cache="true">
         <description>Which tools an agent may call, in sequence order, the first matching pattern deciding: toolPattern is a
-            tool name or a pattern with *, the classification ceiling is the highest it may run (read, write, destructive,
-            external), the approval mode is ask (the user decides each), policy (runs without asking, background agents
+            tool name, a pattern with *, or data:artifact (of data the rest of a long result alone), the classification
+            ceiling is the highest it may run (read, write, destructive, external), the approval mode is ask (the user decides each), policy (runs without asking, background agents
             only) or never (the tool is not offered), and callsPerRun limits the calls of one run. A rule has an id of its
             own; its place is sequenceNum, unique for the agent (AGENT_TOOL_POLICY_SEQ), changed by
             AgentAdminServices.reorder#AgentToolPolicies, which moves the rules it changes past the last place and then into
@@ -145,6 +157,8 @@ along with this software (see the LICENSE.md file). If not, see
             beside the tool's answer: ui://moqui/report-chart (docs/ai/MCP.md, Apps); empty for none</description></field>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
+        <relationship type="one" title="McpApprovalMode" related="moqui.basic.Enumeration">
+            <key-map field-name="mcpApprovalModeEnumId" related="enumId"/></relationship>
     </entity>
 
     <entity entity-name="AgentConstitutionSnapshot" package="moqui.agent" use="transactional" cache="never">
@@ -165,6 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="domain" type="id" is-pk="true"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
     <entity entity-name="AgentConversation" package="moqui.agent" use="transactional" cache="never">
         <description>A conversation of a user with an agent on one surface; it is an A2A context (conversationId is the
             contextId). A chat-room conversation names its room and thread root. One run at a time is active
@@ -214,9 +229,9 @@ along with this software (see the LICENSE.md file). If not, see
             earlier messages)</description></field>
         <field name="compactionSummary" type="text-very-long"/>
         <field name="screenStateJson" type="text-very-long"/>
-        <field name="screenToolsJson" type="text-long"><description>The pages whose tools its agent was told of, the last
+        <field name="screenToolsJson" type="text-very-long"><description>The pages whose tools its agent was told of, the last
             told last (path, parameters, tools): a call of a screen's tool is of the page it was offered on</description></field>
-        <field name="pageStateJson" type="text-long"><description>What its user's page showed when their tab last told (path,
+        <field name="pageStateJson" type="text-very-long"><description>What its user's page showed when their tab last told (path,
             shown: the values by name of the page's m-screen-context), for the tools of that page</description></field>
         <field name="recordEntityName" type="text-medium"/>
         <field name="recordId" type="text-medium"/>
@@ -228,6 +243,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sentToEndpoint" type="text-medium"><description>The endpoint, with a digest of its address, that its user sent
             a local worker's answer to, which its history has: its runs keep to that one and to local ones
             (crates/moqui-llm/src/run/wall.rs)</description></field>
+        <field name="isPrivate" type="text-indicator"><description>Y: its user made it private (plans/archive/Self-Audit.md, Private
+            conversations). Its calls go to a local model while one can take them; no analysis reads it, it leaves no
+            memory, lesson or logged content, and it goes after llm-facade/retention@private-days. A worker's conversation
+            follows its manager's (crates/moqui-llm/src/private.rs)</description></field>
+        <field name="privateDate" type="date-time"><description>When it was made private, from which its days count when
+            that is later than its last message</description></field>
+        <field name="privateToEndpoint" type="text-medium"><description>The endpoint elsewhere, with a digest of its address,
+            that its user was told a private conversation goes to with no local model there: the only one that gets it</description></field>
         <!-- the Constitution domains its prefix carries, set at its start: its agent's and its screen's (AS31) -->
         <field name="constitutionDomains" type="text-medium"/>
         <field name="clientId" type="id"/>
@@ -252,12 +275,20 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
         <relationship type="many" related="moqui.agent.AgentRun" short-alias="runs">
             <key-map field-name="conversationId"/></relationship>
+        <relationship type="one-nofk" title="Remote" related="moqui.agent.AgentRemoteTurn">
+            <key-map field-name="remoteTurnId" related="turnId"/></relationship>
+        <relationship type="one-nofk" title="ActiveRun" related="moqui.agent.AgentRun">
+            <key-map field-name="activeRunId" related="agentRunId"/></relationship>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+        <relationship type="one-nofk" title="ParentRun" related="moqui.agent.AgentRun">
+            <key-map field-name="parentRunId" related="agentRunId"/></relationship>
         <index name="AGENT_CONV_USER"><index-field name="userId"/><index-field name="lastMessageDate"/></index>
         <index name="AGENT_CONV_ROOM"><index-field name="chatRoomId"/><index-field name="threadRootEventSeq"/></index>
         <index name="AGENT_CONV_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
     </entity>
 
-    <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
+    <entity entity-name="AgentRun" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>One user request carried to an end, across pauses; it is an A2A task (agentRunId is the task id). Its status
             is an A2A task state (AgentRun status type; llm/run/state.rs). A paused run (input or auth required) names what
             it waits for: pauseKindEnumId, pauseRef and pauseExpireDate. The node running it holds a lease (leaseOwner,
@@ -275,7 +306,8 @@ along with this software (see the LICENSE.md file). If not, see
             tool, script or trigger), so a run it starts never widens what it may do</description></field>
         <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app password
             taken for one route, an access token, a key made for one service) the session the run was started from
-            signed in with: the run's steps withhold every sealed permission but the scope's own, as that request did
+            signed in with, and of those its later messages came under, separated by commas: the run's steps withhold
+            every sealed permission but those that every scope holds, as those requests did
             (plans/archive/Sealed-Secrets.md §3.6 "Credential scope")</description></field>
         <field name="surfaceEnumId" type="id"/>
         <field name="runtimeModeEnumId" type="id"><description>The runtime mode the run started with</description></field>
@@ -351,6 +383,13 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="parentRunId" related="agentRunId"/></relationship>
         <relationship type="many" related="moqui.agent.AgentRunStep" short-alias="steps">
             <key-map field-name="agentRunId"/></relationship>
+        <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount">
+            <key-map field-name="runAsUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Narrow" related="moqui.security.UserAccount">
+            <key-map field-name="narrowUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentTrigger"/>
+        <relationship type="one-nofk" title="FellBackFrom" related="moqui.llm.LlmModel">
+            <key-map field-name="fellBackFromModelId" related="modelId"/></relationship>
         <index name="AGENT_RUN_CONV"><index-field name="conversationId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_USER"><index-field name="userId"/><index-field name="submittedDate"/></index>
         <index name="AGENT_RUN_STATUS"><index-field name="statusId"/><index-field name="leaseExpireDate"/></index>
@@ -400,7 +439,7 @@ along with this software (see the LICENSE.md file). If not, see
             user sent it to: it goes to no other elsewhere. With the result at its user again, where they sent it
             before</description></field>
         <field name="sentToModel" type="text-medium"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>Where its user decided, or time: they did not, and the
             time for it ran out (sentAs is done then)</description></field>
@@ -409,6 +448,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="shareCost" type="currency-precise"/>
         <field name="settledDate" type="date-time"><description>When what this turn spent was charged to its manager and the
             rest of its share given back</description></field>
+        <field name="pathsJson" type="text-very-long"><description>The files or components the worker changes, as delegate_task
+            named them: another open task of the same manager with one of them is refused</description></field>
+        <field name="worktreeText" type="text-long"><description>Where a worker that writes works: the worktrees made for it,
+            one a line, which its task ends (dev-aide)</description></field>
+        <field name="treeHeld" type="text-indicator"><description>Y while the run of a worker that writes waits for what it works
+            in: the recovery sweep leaves it alone, and the delegate_task call made again after a crash makes that and hands the
+            run on</description></field>
+        <field name="landedDate" type="date-time"><description>When its manager took its commits into its own worktree</description></field>
+        <field name="droppedDate" type="date-time"><description>When its manager dropped its work: with landedDate, it holds its
+            paths no more</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="endedDate" type="date-time"/>
         <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentRun" short-alias="parentRun">
@@ -424,6 +473,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="Delivery" related="moqui.basic.StatusItem" short-alias="deliveryStatus">
             <key-map field-name="deliveryStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentToolCall">
+            <key-map field-name="parentToolCallId" related="toolCallId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <index name="AGENT_TASK_RUN"><index-field name="parentRunId"/></index>
         <index name="AGENT_TASK_ASKED"><index-field name="deliveryStatusId"/><index-field name="askedDate"/></index>
         <index name="AGENT_TASK_CONV"><index-field name="parentConversationId"/><index-field name="createdDate"/></index>
@@ -432,6 +485,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_TASK_CHCONV"><index-field name="childConversationId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#d3st0 -->
     <entity entity-name="AgentRunStep" package="moqui.agent" use="transactional" cache="never">
         <description>One step of a run: one model call (callId, the last attempt) and the tool calls it asked for.</description>
         <field name="agentRunId" type="id" is-pk="true"/>
@@ -453,6 +507,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="call"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmModel"/>
+        <relationship type="one-nofk" title="FellBackFrom" related="moqui.llm.LlmModel">
+            <key-map field-name="fellBackFromModelId" related="modelId"/></relationship>
     </entity>
 
     <entity entity-name="AgentRunEvent" package="moqui.agent" use="transactional" cache="never">
@@ -489,8 +546,58 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" title="AgentInputKind" related="moqui.basic.Enumeration" short-alias="inputKind">
             <key-map field-name="inputKindEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_INPUT_RUN"><index-field name="agentRunId"/><index-field name="consumedDate"/></index>
         <index name="AGENT_INPUT_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
+    </entity>
+
+    <entity entity-name="AgentWatch" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="none">
+        <description>What an agent watches for changes (the watch tool, crates/moqui-llm/src/agent_watch): a wiki page (targetId), a
+            sheet (targetId, its definition), a record (targetEntity, targetId) or a screen (targetPath, with a record the one of
+            those it reads). Access is asked again before each telling, as userId narrowed as agentRunId is, the run that asked.
+            One of an agent outside has callerId in the place of a conversation and a run: its connection to the MCP server
+            (grant: and the id of an OAuth grant, key: and a login key's hash, or app: and the id of an app password), whose
+            credential's scope is narrowScope; it ends with that. For that hash no generic tool reads the entity. With tellOwn the changes made over the connection are told too.
+            markText is what the target was when last looked at: hashes and a number, never a value or a text. A change adds to
+            changesJson (who, when, which sections or fields; no names of people, no text) and counts changeSeq up; toldSeq is the
+            last the agent was told, and changesJson is empty then. With wake a change starts a turn when the conversation has
+            none; inboxSeq is the change of which the user's inbox said that it waits for them. An agent outside is woken at the
+            AgentWakeEndpoint of its connection instead, and wakeSeq is the last change it was woken for. An ended watch
+            (endedDate, endReason) is told once and goes a day later, or after 30 days while an agent outside is still to be
+            woken for it.</description>
+        <field name="agentWatchId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="conversationId" type="id"/>
+        <field name="agentRunId" type="id"/>
+        <field name="agentId" type="id"/>
+        <field name="callerId" type="text-medium"/>
+        <field name="narrowScope" type="text-short"/>
+        <field name="tellOwn" type="text-indicator"/>
+        <field name="targetType" type="text-short"><description>page, sheet, record or screen</description></field>
+        <field name="targetEntity" type="text-medium"/>
+        <field name="targetId" type="text-medium"/>
+        <field name="targetPath" type="text-long"/>
+        <field name="wake" type="text-indicator"/>
+        <field name="fromDate" type="date-time"/>
+        <field name="expireDate" type="date-time"/>
+        <field name="endedDate" type="date-time"/>
+        <field name="endReason" type="text-short"><description>stopped, expired, refused or closed</description></field>
+        <field name="changeSeq" type="number-integer"/>
+        <field name="toldSeq" type="number-integer"/>
+        <field name="inboxSeq" type="number-integer"/>
+        <field name="wakeSeq" type="number-integer"/>
+        <field name="changeDate" type="date-time"/>
+        <field name="markText" type="text-very-long"/>
+        <field name="markDate" type="date-time"/>
+        <field name="checkedDate" type="date-time"/>
+        <field name="changesJson" type="text-very-long"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <index name="AGENT_WATCH_CONV"><index-field name="conversationId"/></index>
+        <index name="AGENT_WATCH_CALLER"><index-field name="callerId"/></index>
+        <index name="AGENT_WATCH_USER"><index-field name="userId"/><index-field name="endedDate"/></index>
+        <index name="AGENT_WATCH_ENDED"><index-field name="endedDate"/></index>
     </entity>
 
     <entity entity-name="AgentMessage" package="moqui.agent" use="transactional" cache="never">
@@ -519,6 +626,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentConversation" short-alias="conversation"/>
         <relationship type="many" related="moqui.agent.AgentMessagePart" short-alias="parts">
             <key-map field-name="agentMessageId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="ReplayEndpoint" related="moqui.llm.LlmEndpoint">
+            <key-map field-name="replayEndpointId" related="llmEndpointId"/></relationship>
+        <relationship type="one-nofk" title="Replay" related="moqui.llm.LlmModel">
+            <key-map field-name="replayModelId" related="modelId"/></relationship>
         <index name="AGENT_MSG_SEQ" unique="true"><index-field name="conversationId"/><index-field name="messageSeq"/></index>
         <index name="AGENT_MSG_CLIENT" unique="true"><index-field name="userId"/><index-field name="clientMessageId"/></index>
         <index name="AGENT_MSG_RUN"><index-field name="agentRunId"/></index>
@@ -542,8 +655,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.agent.AgentMessage" short-alias="message"/>
         <relationship type="one" title="AgentPartKind" related="moqui.basic.Enumeration" short-alias="partKind">
             <key-map field-name="partKindEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRunRecord#djbd9 -->
     <entity entity-name="AgentToolCall" package="moqui.agent" use="transactional" cache="never">
         <description>A tool call of a run: the provider's id of it, the tool, its classification, its arguments and their
             canonical hash. A call left running when its node stopped is UnknownOutcome: a read may run again, a write never
@@ -576,12 +691,17 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one" title="AgentClassification" related="moqui.basic.Enumeration" short-alias="classification">
             <key-map field-name="classificationEnumId"/></relationship>
+        <relationship type="one-nofk" title="AgentApproval" related="moqui.agent.AgentApproval"/>
+        <relationship type="one-nofk" title="Surface" related="moqui.basic.Enumeration">
+            <key-map field-name="surfaceEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_TCALL_RUN"><index-field name="agentRunId"/><index-field name="stepSeq"/></index>
     </entity>
 
     <!-- ========== Approvals, questions and hand-offs ========== -->
 
-    <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/AgentRunRecord#dtmpb -->
+    <entity entity-name="AgentApproval" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A write the agent asked to make, decided by its user (userId) in an interactive session, or in their place as
             decisionChannel says: bound to
             the tool and the canonical hash of its arguments, single use and expiring (expireDate). targetKind and
@@ -604,15 +724,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="recordRefsJson" type="text-very-long"/>
         <field name="previewJson" type="text-very-long"/>
         <field name="statusId" type="id" enable-audit-log="true"/>
-        <field name="decisionUserId" type="id"/>
+        <field name="decidedByUserId" type="id"/>
         <field name="decisionDate" type="date-time"/>
         <field name="decisionChannel" type="text-short"><description>drawer, chat, tui, link, mesh, canvas (the click), policy
             (a background agent's), mode (a plan file written in Plan), grant (the user's leave for the document, AgentDocumentGrant)
             or auto (Auto-approve)</description></field>
-        <field name="feedback" type="text-long"/>
-        <field name="feedbackWords" type="text-long"><description>The feedback without what its user pasted or quoted in it, for
+        <field name="reason" type="text-long"><description>What its user said with the decision (the services' feedback)</description></field>
+        <field name="reasonWords" type="text-long"><description>The reason without what its user pasted or quoted in it, for
             Auto-approve; none when all of it is their own words</description></field>
-        <field name="createdDate" type="date-time"/>
+        <field name="requestedDate" type="date-time"/>
         <field name="expireDate" type="date-time"/>
         <field name="resultJson" type="text-very-long"/>
         <field name="policy" type="text-medium"/>
@@ -628,8 +748,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.agent.AgentToolCall" short-alias="toolCall"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
-        <relationship type="one-nofk" title="Decision" related="moqui.security.UserAccount" short-alias="decisionUser">
-            <key-map field-name="decisionUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount" short-alias="decidedByUser">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
         <relationship type="one-nofk" related="moqui.llm.LlmCall" short-alias="llmCall">
             <key-map field-name="llmCallId" related="callId"/></relationship>
         <relationship type="one-nofk" title="Verdict" related="moqui.llm.LlmModel" short-alias="verdictModel">
@@ -643,7 +763,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGENT_APPR_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
-    <entity entity-name="AgentDocumentGrant" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentDocumentGrant" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A user's leave for their agent to change one document (documentField, the id field of its kind, and
             documentId) with the tools of one screen, in one conversation, without asking again: given by approving the first
             change (agentApprovalId). audienceJson is who saw the document when the user was last asked; someone new from
@@ -683,6 +803,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="answeredDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_QUEST_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
@@ -703,6 +825,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="AGENT_HOFF_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -728,6 +852,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.chat.ChatAttachment" short-alias="chatAttachment"/>
         <relationship type="many" related="moqui.agent.AgentArtifactPart" short-alias="parts">
             <key-map field-name="agentArtifactId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_ART_CONV"><index-field name="conversationId"/></index>
         <index name="AGENT_ART_CHAT"><index-field name="chatAttachmentId"/></index>
     </entity>
@@ -768,6 +893,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="aliases" type="text-medium"/>
         <field name="sourceLocation" type="text-medium"/>
         <field name="contentHash" type="text-medium"/>
+        <field name="overridesHash" type="text-medium"><description>For a row that replaces a file's skill: the hash of the file's text
+            when it was saved, so that a newer file is told of</description></field>
         <field name="ownerUserId" type="id"/>
         <field name="locked" type="text-indicator"/>
         <field name="statusId" type="id"/>
@@ -806,11 +933,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="versionNum" type="number-integer"><description>The skill version that ran</description></field>
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_SKUSE_SKDATE"><index-field name="skillId"/><index-field name="usedDate"/></index>
         <index name="AGENT_SKUSE_RUN"><index-field name="agentRunId"/></index>
         <index name="AGENT_SKUSE_CONV"><index-field name="conversationId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#dc9fi -->
     <entity entity-name="AgentLesson" package="moqui.agent" use="transactional" cache="never">
         <description>A lesson learned in use, anchored to a skill, a screen path or a service: visible to its author at once,
             to others once a reviewer approves it (AglApproved). Proposed by the agent's remember with about, by a
@@ -836,11 +965,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one-nofk" related="moqui.agent.AgentSkill" short-alias="skill"/>
         <relationship type="one-nofk" related="moqui.agent.AgentApproval" short-alias="approval"/>
+        <relationship type="one-nofk" title="Reviewer" related="moqui.security.UserAccount">
+            <key-map field-name="reviewerUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
         <index name="AGENT_LESSON_SKILL"><index-field name="skillName"/></index>
         <index name="AGENT_LESSON_SCREEN"><index-field name="screenPath"/></index>
         <index name="AGENT_LESSON_SKID"><index-field name="skillId"/><index-field name="statusId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#drwcz -->
     <entity entity-name="AgentMemory" package="moqui.agent" use="transactional" cache="never">
         <description>A fact the agent keeps about its user (for one agent when agentId is set), from the conversation that
             made it. Used while active; a temporary memory ends at thruDate.</description>
@@ -855,6 +988,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="thruDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
+        <relationship type="one-nofk" title="Source" related="moqui.agent.AgentConversation">
+            <key-map field-name="sourceConversationId" related="conversationId"/></relationship>
         <index name="AGENT_MEMORY_USER"><index-field name="userId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -871,6 +1007,33 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="withholdTypeEnumId"/></relationship>
     </entity>
 
+    <entity entity-name="AgentUserPolicy" package="moqui.agent" use="configuration" cache="true" generic-access="read">
+        <description>What whoever looks after a guarded account (the permission GUARDED_ACCOUNT, such as a child's) allows it
+            (docs/ai/Guarded-Accounts.md), one row for an account that somebody set something for. An account with no row has
+            the starting values: everything off but allowOutsideSites. One whose row cannot be read is allowed nothing. Read by
+            crates/moqui-core/src/user/models.rs and written only by AccountPolicyServices.store#AccountPolicy, whose caller
+            decides who may.</description>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="disabled" type="text-indicator" enable-audit-log="true"><description>Y: the row allows nothing more than
+            the starting values, and what it turned off stays off</description></field>
+        <field name="allowLinks" type="text-indicator" enable-audit-log="true"><description>Y: may make a link that works
+            without an account, to a call, a chat room, a live location, a file or a calendar</description></field>
+        <field name="allowOutsideSites" type="text-indicator" enable-audit-log="true"><description>N: a page shows the address
+            of another site as text. It holds for the links of pages here, not for the browser</description></field>
+        <field name="allowOutsideMail" type="text-indicator" enable-audit-log="true"><description>Y: may add a mail account of
+            another server, or change its server</description></field>
+        <field name="allowOutsideCalls" type="text-indicator" enable-audit-log="true"><description>Y: may call, forward calls to
+            and text outside numbers, where the voice settings let them. An emergency number needs no leave</description></field>
+        <field name="allowAgentsAround" type="text-indicator" enable-audit-log="true"><description>Y: others' agents, captions
+            and transcripts may be in a room or call with the account, when every guarded account there has it. It gives the
+            account none of its own</description></field>
+        <field name="setByUserId" type="id"/>
+        <field name="setDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="SetBy" related="moqui.security.UserAccount" short-alias="setByUser">
+            <key-map field-name="setByUserId" related="userId"/></relationship>
+    </entity>
+
     <entity entity-name="AgentSuggestedPrompt" package="moqui.agent" use="configuration" cache="true">
         <description>A prompt the drawer suggests: on screens whose path matches screenPathPattern, or for records of
             entityName; sent at once (sendMode send) or put in the composer (prefill).</description>
@@ -883,11 +1046,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="entityName" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition"/>
     </entity>
 
     <!-- ========== Triggers ========== -->
 
-    <entity entity-name="AgentTrigger" package="moqui.agent" use="configuration" cache="true">
+    <!-- hemp: framework:data-statement/AgentRecord#d0fe0 -->
+    <entity entity-name="AgentTrigger" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>An agent run started on a schedule (cronExpression, through the ServiceJob agent_trigger_[triggerId]
             that store#AgentTrigger keeps) or by a record change (a DataDocument the AgentTriggers DataFeed delivers): its
             instructions, the user it runs as (runAsUserId, else the agent's), a batch window that gathers events into
@@ -904,6 +1069,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dataDocumentId" type="id"/>
         <field name="conditionExpression" type="text-long"/>
         <field name="instructions" type="text-very-long"/>
+        <field name="documentsJson" type="text-very-long"><description>Array of typed document source selections. Each run
+            resolves its own versions under the run-as user's grants.</description></field>
         <field name="runAsUserId" type="id"/>
         <field name="batchSeconds" type="number-integer"/>
         <field name="maxBatchEvents" type="number-integer"><description>Events one run takes at most (default 50); the
@@ -926,6 +1093,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="triggerTypeEnumId"/></relationship>
         <relationship type="one-nofk" title="RunAs" related="moqui.security.UserAccount" short-alias="runAsUser">
             <key-map field-name="runAsUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument"/>
     </entity>
     <entity entity-name="AgentTriggerState" package="moqui.agent" use="transactional" cache="never">
         <description>What a trigger's firings did (D4: running state off the cached configuration row, so a firing does not
@@ -972,12 +1140,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="receivedDate" type="date-time"/>
         <field name="agentRunId" type="id"/>
         <relationship type="one-nofk" related="moqui.agent.AgentTrigger" short-alias="trigger"/>
+        <relationship type="one-nofk" related="moqui.entity.document.DataDocument"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGENT_TREV_TRIGGER"><index-field name="triggerId"/><index-field name="agentRunId"/></index>
     </entity>
 
     <!-- ========== A2A and MCP ========== -->
 
-    <entity entity-name="AgentPushConfig" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentPushConfig" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>An A2A push notification config of a task: where to post its updates, with a token and credentials that
             are stored encrypted and never returned.</description>
         <field name="pushConfigId" type="id" is-pk="true"/>
@@ -988,9 +1158,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authenticationJson" type="text-very-long" encrypt="true"/>
         <!-- the wake of a remote member's turn (no task): the turn it carries -->
         <field name="remoteTurnId" type="id"/>
+        <!-- the wake of an agent outside for what it watches (no task): the watch, and the endpoint it is sent to -->
+        <field name="agentWatchId" type="id"/>
+        <field name="wakeEndpointId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Remote" related="moqui.agent.AgentRemoteTurn">
+            <key-map field-name="remoteTurnId" related="turnId"/></relationship>
         <index name="AGENT_PUSH_RUN"><index-field name="agentRunId"/></index>
+        <index name="AGENT_PUSH_WATCH"><index-field name="agentWatchId"/></index>
+        <index name="AGENT_PUSH_WAKE"><index-field name="wakeEndpointId"/></index>
     </entity>
 
     <entity entity-name="AgentPushDelivery" package="moqui.agent" use="transactional" cache="never">
@@ -1008,14 +1186,16 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="deliveredDate" type="date-time"/>
         <field name="failedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentPushConfig" short-alias="pushConfig"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGENT_PUSHD_NEXT"><index-field name="deliveredDate"/><index-field name="nextAttemptDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#d4xsb -->
     <entity entity-name="AgentRemoteA2a" package="moqui.agent" use="configuration" cache="true">
         <description>A remote A2A agent an agent may delegate to (the tool a2a__remoteId, docs/ai/A2A.md): its card URL
             (admin configuration only), its authentication (encrypted, never shown: {"bearer": key}, {"basic": {username,
             password}} or {"header": {name, value}}), the card as last read, the local agents that may delegate to it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentRemoteA2aAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork: loopback, LAN), and the seconds a delegation may wait (timeoutSeconds, else the conf's
             a2a client-timeout).</description>
         <field name="remoteId" type="id" is-pk="true"/>
@@ -1025,13 +1205,21 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="cardJson" type="text-very-long"/>
         <field name="cardReadDate" type="date-time"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
     </entity>
+    <entity entity-name="AgentRemoteA2aAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may delegate to a remote A2A agent</description>
+        <field name="remoteId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentRemoteA2a"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
+    </entity>
 
-    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true">
+    <entity entity-name="AgentRemoteEndpoint" package="moqui.agent" use="configuration" cache="true" generic-access="read">
         <description>Where a remote member of chat rooms is woken (docs/ai/Assist.md "Remote members"): an outside agent,
             an agent's chatUserId whose AgentDefinition names this row in remoteEndpointId, is posted each message it would
             answer and replies over the MCP server. kindEnumId ArekWebhook posts an A2A push shaped JSON body to url with
@@ -1051,7 +1239,33 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="kindEnumId"/></relationship>
     </entity>
 
-    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentWakeEndpoint" package="moqui.agent" use="transactional" cache="never" watch="false" generic-access="none">
+        <description>Where an agent of another program is woken for what it watches (docs/ai/MCP.md "Being woken"): one for each
+            connection (callerId, as on AgentWatch) of a user, set by an administrator (store#AgentWakeEndpoint). An AgentWatch
+            with wake has its id and a position posted to url when it changes, and nothing of the change. kindEnumId ArekWebhook
+            posts {"watch", "position"} with the token as X-A2A-Notification-Token; ArekRoutine posts {"text"} to a Claude Code
+            routine's fire URL with the token as its Bearer credential. The url is https and a public address, as an A2A push URL
+            is; the token is encrypted and never shown back. failureCount counts the wakes in a row that failed for good, and
+            lastError is why the last try did; from pausedDate on nothing is sent until it is saved again.</description>
+        <field name="wakeEndpointId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="callerId" type="text-medium"/>
+        <field name="kindEnumId" type="id"/>
+        <field name="url" type="text-medium"/>
+        <field name="token" type="text-medium" encrypt="true"/>
+        <field name="disabled" type="text-indicator"/>
+        <field name="pausedDate" type="date-time"/>
+        <field name="failureCount" type="number-integer"/>
+        <field name="lastError" type="text-long"/>
+        <field name="lastWakeDate" type="date-time"><description>When a wake last got through</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one" title="AgentRemoteEndpointKind" related="moqui.basic.Enumeration" short-alias="kind">
+            <key-map field-name="kindEnumId"/></relationship>
+        <index name="AGENT_WAKE_CALLER" unique="true"><index-field name="callerId"/></index>
+        <index name="AGENT_WAKE_USER"><index-field name="userId"/></index>
+    </entity>
+
+    <entity entity-name="AgentRemoteTurn" package="moqui.agent" use="transactional" cache="never" generic-access="read">
         <description>A remote member's turn: the message that woke it (the room, the message and its thread root, who sent
             it) and the token it was given, kept as its SHA-256 hash. Over MCP the member replies in the turn
             (chat_reply, at most mcp@turn-replies times, which closes it) and its writes carry the token, so their
@@ -1070,9 +1284,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="closedDate" type="date-time"/>
         <!-- the sender's later messages in the thread that came while the turn was unanswered, eventSeqs comma
             separated: they woke nothing, and the member reads them in the room -->
-        <field name="foldedEventSeqs" type="text-medium"/>
+        <field name="foldedEventSeqs" type="text-long"/>
         <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="chatRoom"/>
+        <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount">
+            <key-map field-name="senderUserId" related="userId"/></relationship>
         <index name="AGENT_RTURN_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="AGENT_RTURN_ROOM"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
@@ -1096,14 +1312,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastUpdatedDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRemoteA2a" short-alias="remote"/>
         <relationship type="one-nofk" related="moqui.agent.AgentRun" short-alias="run"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentMcpServer"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentToolCall"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="AGENT_RTASK_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/AgentRecord#d4xsb -->
     <entity entity-name="AgentMcpServer" package="moqui.agent" use="configuration" cache="true">
         <description>A remote MCP server whose tools agents may call (the tools mcp__server__tool, docs/ai/MCP.md): its
             URL (admin configuration only), its authentication (encrypted, never shown, as AgentRemoteA2a's), whether
             each user calls with a token of their own (AgentMcpUserToken), the local agents that may call it
-            (allowedAgents, comma separated, * for all; empty for none), whether its address may be a private one
+            (AgentMcpServerAgent rows, or allAgents), whether its address may be a private one
             (allowPrivateNetwork), and the seconds a call may take (timeoutSeconds, else the conf's mcp
             call-timeout-seconds).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
@@ -1112,10 +1332,18 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="url" type="text-medium"/>
         <field name="authJson" type="text-very-long" encrypt="true"/>
         <field name="perUserAuth" type="text-indicator"/>
-        <field name="allowedAgents" type="text-medium"/>
+        <field name="allAgents" type="text-indicator"><description>Y: every local agent may use it, whatever rows name</description></field>
         <field name="allowPrivateNetwork" type="text-indicator"/>
         <field name="timeoutSeconds" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+    </entity>
+    <entity entity-name="AgentMcpServerAgent" package="moqui.agent" use="configuration" cache="true">
+        <description>A local agent that may use a remote MCP server</description>
+        <field name="mcpServerId" type="id" is-pk="true"/>
+        <field name="agentId" type="id" is-pk="true"/>
+        <relationship type="one" related="moqui.agent.AgentMcpServer"/>
+        <!-- no foreign key: an agent may be the conf's, with no row -->
+        <relationship type="one-nofk" related="moqui.agent.AgentDefinition" short-alias="agent"/>
     </entity>
 
     <entity entity-name="AgentMcpServerTool" package="moqui.agent" use="configuration" cache="true">
@@ -1160,9 +1388,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="currentUrl" type="text-long"/>
         <field name="currentTitle" type="text-medium"/>
         <field name="usedTokens" type="number-integer"/>
-        <field name="usedCost" type="currency-amount"/>
+        <field name="usedCost" type="currency-precise"/>
         <field name="capTokens" type="number-integer"/>
-        <field name="capCost" type="currency-amount"/>
+        <field name="capCost" type="currency-precise"/>
         <field name="capRaised" type="text-indicator"/>
         <field name="failedInRow" type="number-integer"/>
         <field name="lastRequestDate" type="date-time"/>
@@ -1175,6 +1403,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="StartedBy" related="moqui.security.UserAccount" short-alias="startedBy">
             <key-map field-name="startedByUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
         <index name="AGPS_CALL"><index-field name="callSessionId"/><index-field name="statusId"/></index>
     </entity>
 
@@ -1190,6 +1419,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.agent.AgentPresenterSession" short-alias="session"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
         <index name="PRESENTER_DIR_PERIOD">
             <index-field name="presenterSessionId"/><index-field name="userId"/><index-field name="fromDate"/>
         </index>
@@ -1220,11 +1451,14 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount" short-alias="requestedBy">
             <key-map field-name="requestedByUserId" related="userId"/></relationship>
         <relationship type="one" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="AGPR_SESSION"><index-field name="presenterSessionId"/><index-field name="statusId"/></index>
         <index name="AGPR_RUN"><index-field name="agentRunId"/></index>
     </entity>
 
-    <entity entity-name="BrowserWorker" package="moqui.agent" runtime="true" use="nontransactional" cache="never">
+    <entity entity-name="BrowserWorker" package="moqui.agent" watch="false" runtime="true" use="nontransactional" cache="never">
         <description>A browser worker a node holds a link to (plans/archive/Assist-Presenter.md §2.2, D23), kept as CallMediaNode
             is: the node refreshes it while the link is up; one whose heartbeat is older than a minute is gone.</description>
         <field name="workerId" type="text-medium" is-pk="true"/>
@@ -1239,7 +1473,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="draining" type="text-indicator"/>
     </entity>
 
-    <entity entity-name="AgentMcpUserToken" package="moqui.agent" use="transactional" cache="never">
+    <entity entity-name="AgentMcpUserToken" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>A user's own token for a remote MCP server (encrypted).</description>
         <field name="mcpServerId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
@@ -1251,10 +1485,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== The MCP server's OAuth 2.1 authorization server (docs/ai/MCP.md "OAuth") ========== -->
 
-    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
+    <entity entity-name="AgentMcpOAuthClient" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>An OAuth client of the MCP server: one a client registered (RFC 7591, POST /oauth/mcp/register), or
             the cached Client ID Metadata Document of one whose client_id is an https URL (clientIdUrl, fetched again
-            after a day). Public clients only: no secret. One with no grant is removed a day after it was made or last
+            after a day). No client has a secret: one may have keys (jwksJson, jwksUri). One with no grant is removed a day after it was made or last
             used (clean#McpOAuth).</description>
         <field name="mcpOAuthClientId" type="id" is-pk="true"/>
         <field name="clientName" type="text-medium"><description>As the client gave it, cut to 100 characters; not
@@ -1266,13 +1501,18 @@ along with this software (see the LICENSE.md file). If not, see
             of dcr: and the mcpOAuthClientId: one row per client, unique where the URL itself is too long to index</description></field>
         <field name="metadataJson" type="text-very-long"><description>The metadata document as fetched</description></field>
         <field name="metadataFetched" type="date-time"/>
+        <field name="jwksJson" type="text-very-long"><description>The public keys (a JWK Set) of a client that signs its
+            token requests (private_key_jwt): its own, or those read from jwksUri</description></field>
+        <field name="jwksUri" type="text-long"><description>The https URL of its key set, fetched again after a day</description></field>
+        <field name="jwksFetched" type="date-time"/>
         <field name="createdDate" type="date-time"/>
         <field name="lastUsedDate" type="date-time"/>
         <field name="registeredByAddress" type="text-medium"/>
         <index name="AGT_MCP_OAC_KEY" unique="true"><index-field name="clientKeyHash"/></index>
     </entity>
 
-    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/AgentRecord#dyt4k -->
+    <entity entity-name="AgentMcpOAuthGrant" package="moqui.agent" use="transactional" cache="never" generic-access="none">
         <description>A user's consent to an OAuth client of the MCP server (GET /oauth/mcp/authorize): its single-use code
             (stored hashed, PKCE S256 codeChallenge, redirectUri and resource), then the refresh token (hashed, rotated on
             each use; it names its grant, so any but the current one presented revokes the grant) and the current access
@@ -1294,6 +1534,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="codeUsedDate" type="date-time"/>
         <field name="loginKey" type="text-medium"><description>The hash of the current access token's UserLoginKey</description></field>
         <field name="refreshHash" type="text-medium"/>
+        <field name="dpopThumbprint" type="text-medium"><description>The SHA-256 thumbprint of the client's key (RFC 9449)
+            its code and tokens are bound to; empty for tokens any holder can use</description></field>
         <field name="refreshExpireDate" type="date-time"><description>Set once, when the code is exchanged: the
             grant's hard end (oauth-refresh-days)</description></field>
         <field name="approvedDate" type="date-time"/>
@@ -1323,6 +1565,31 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="auditDate" type="date-time"/>
         <relationship type="one-nofk" title="Auditor" related="moqui.security.UserAccount" short-alias="auditor">
             <key-map field-name="auditorUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Target" related="moqui.security.UserAccount">
+            <key-map field-name="targetUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
+        <relationship type="one-nofk" related="moqui.llm.LlmCall"/>
         <index name="AGENT_AUDIT_DATE"><index-field name="auditDate"/></index>
+    </entity>
+
+    <!-- ========== Answers for people from outside ========== -->
+
+    <entity entity-name="AgentOutsideQuestion" package="moqui.agent" use="transactional" cache="never">
+        <description>A question of an account from outside and what it was answered (OutsideServices.ask#Question,
+            docs/ai/Outside-Answers.md). The limits count these rows. clean#AgentData deletes one after 13 days, since the
+            asker is told 14. Its words are read by get#Question, which logs each reading.</description>
+        <field name="questionId" type="id" is-pk="true"/>
+        <field name="userId" type="id"/>
+        <field name="askedDate" type="date-time"/>
+        <field name="statusCode" type="text-short"><description>asked while it is in progress, then the state it ended with:
+            answered, notFound, noArticle or unavailable</description></field>
+        <field name="question" type="text-very-long" ai-opt-out="true"/>
+        <field name="answer" type="text-very-long" ai-opt-out="true"/>
+        <field name="sources" type="text-very-long"><description>JSON: the id and title of each article that was found</description></field>
+        <field name="modelId" type="id"/>
+        <field name="answeredDate" type="date-time"/>
+        <index name="AGENT_OUTQ_DATE"><index-field name="askedDate"/></index>
+        <index name="AGENT_OUTQ_USER"><index-field name="userId"/><index-field name="askedDate"/></index>
     </entity>
 </entities>

@@ -17,7 +17,8 @@
 use super::*;
 use crate::l10n;
 
-const LOCALIZE_LIMIT: usize = 256;
+/// A text this long has no `LocalizedMessage` row.
+pub(crate) const LOCALIZE_LIMIT: usize = 256;
 
 pub(crate) fn localized(template: &str) -> Result<String, Error> {
     if template.chars().count() < LOCALIZE_LIMIT {
@@ -27,10 +28,35 @@ pub(crate) fn localized(template: &str) -> Result<String, Error> {
     }
 }
 
-/// `expand` with the localization Java does first. Nothing to expand is the localized text.
+/// `expand` with the localization Java does first, and the words its expressions show localized each on their own
+/// (`shown_words`): a text a person reads. Nothing to expand is the localized text.
 pub fn expand_localized(template: &str) -> Result<String, Error> {
     if template.is_empty() {
         return Ok(String::new());
     }
+    expand_source(&localized(template)?, shown_template_source)
+}
+
+/// `expand` with the localization Java does first, for a URL or its type: what its expressions give is no word of a
+/// text, so none is localized.
+pub fn expand_localized_url(template: &str) -> Result<String, Error> {
+    if template.is_empty() {
+        return Ok(String::new());
+    }
     expand(&localized(template)?)
+}
+
+/// [`template_source`] with the words the expressions show localized, kept by the thread in the same way.
+pub(crate) fn shown_template_source(template: &str) -> (std::rc::Rc<str>, u64) {
+    thread_local! {
+        static SOURCES: std::cell::RefCell<TemplateSources> = std::cell::RefCell::default();
+    }
+    if !template.contains(['\'', '"', '`']) || !crate::script::shown_words::applies(template) {
+        return template_source(template);
+    }
+    SOURCES.with(|sources| {
+        kept_source(sources, template, || {
+            template_literal(&crate::script::shown_words::in_template(template))
+        })
+    })
 }

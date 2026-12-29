@@ -26,12 +26,12 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::{Arc, Mutex};
 
 use moqui_lib::cache::{CacheConfig, MCache};
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, try_lock};
 
 use super::definition::ScreenDef;
 use super::url::ScreenUrlInfo;
@@ -187,6 +187,8 @@ pub struct ScreenConf {
     pub stream_threshold: usize,
     /// The providers of the conf-answerable hooks registered in `shell-providers` (super::shell::conf_providers_of).
     pub providers: Vec<super::shell::ProviderDecl>,
+    /// What the custom fields of a user or a party are records of.
+    pub custom_field_records: Vec<super::custom_fields::RecordType>,
 }
 
 /// The default `stream-threshold`, 64 KiB.
@@ -290,6 +292,7 @@ impl ScreenConf {
             );
         }
         conf.providers = super::shell::conf_providers_of(&facade);
+        conf.custom_field_records = super::custom_fields::record_types_of(&facade);
         for screen in facade.named_iter("screen") {
             let Some(location) = screen.attribute("location").filter(|text| !text.is_empty()) else {
                 continue;
@@ -516,11 +519,7 @@ impl ScreenFacade {
         // each other cannot wait on each other. An include whose location another thread is loading is loaded again here.
         let held = location_lock.as_ref().and_then(|mutex| {
             if nested {
-                match mutex.try_lock() {
-                    Ok(guard) => Some(guard),
-                    Err(TryLockError::Poisoned(err)) => Some(err.into_inner()),
-                    Err(TryLockError::WouldBlock) => None,
-                }
+                try_lock(mutex)
             } else {
                 Some(lock(mutex))
             }

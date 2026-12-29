@@ -10,12 +10,10 @@ use std::{
 
 use cef::{rc::*, *};
 use dioxus_debug_cell::RefCell;
-use html5ever::{LocalName, interface::QualName, namespace_url, ns};
 use http::{
   HeaderMap, HeaderName, HeaderValue,
   header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, ORIGIN},
 };
-use kuchiki::{Attribute, ExpandedName, NodeRef};
 use tauri_runtime::{
   UserEvent,
   webview::{NavigationHandler, UriSchemeProtocolHandler},
@@ -23,7 +21,7 @@ use tauri_runtime::{
 };
 use tauri_utils::{
   config::{Csp, CspDirectiveSources},
-  html::{parse as parse_html, serialize_node},
+  html::{parse_doc as parse_html, serialize_doc},
 };
 use url::Url;
 
@@ -36,6 +34,9 @@ use crate::{
   runtime::RuntimeContext,
   webview::{CefInitScript, INITIAL_LOAD_URL},
 };
+
+// MR Moqui patch: the name `moqui_client_tauri::scheme::MAIN_FRAME_HEADER` reads
+const MAIN_FRAME_HEADER: &str = "x-moqui-main-frame";
 
 type HttpResponse = Arc<RefCell<Option<http::Response<Cursor<Vec<u8>>>>>>;
 /// Runs a closure on the runtime's main thread, see [`WebResourceHandler`]. Type-erased so
@@ -74,7 +75,7 @@ fn csp_inject_initialization_scripts_hashes(
   }
 
   let mut csp_map: std::collections::HashMap<String, CspDirectiveSources> =
-    Csp::Policy(existing_csp.to_string()).into();
+    Csp::Policy(existing_csp).into();
 
   let script_src = csp_map
     .entry("script-src".to_string())
@@ -96,73 +97,54 @@ fn inject_scripts_into_html_body(
 
   let document = parse_html(body_str.to_string());
 
-  let head = if let Ok(ref head_node) = document.select_first("head") {
-    head_node.as_node().clone()
-  } else {
-    let head_node = NodeRef::new_element(
-      QualName::new(None, ns!(html), LocalName::from("head")),
-      None,
-    );
-    document.prepend(head_node.clone());
-    head_node
-  };
+  let head = document.head().unwrap_or_else(|| {
+    let html = document.html_root();
+    let head = document.tree.new_element("head");
+    html.prepend_child(&head);
+    head
+  });
 
   for init_script in initialization_scripts
     .iter()
     .rev()
     .filter(|script| script.runs_in_frame(is_main_frame))
   {
-    let script_el = NodeRef::new_element(QualName::new(None, ns!(html), "script".into()), None);
-    script_el.append(NodeRef::new_text(init_script.script.as_str()));
-    head.prepend(script_el);
+    let script = document.tree.new_element("script");
+    script.set_text(init_script.script.as_str());
+    head.prepend_child(&script);
   }
 
-  keep_encoding_declaration_first(&document, &head);
-
-  Some(serialize_node(&document))
-}
-
-/// Keeps the document's character encoding declaration ahead of the injected scripts.
-///
-/// Chromium only pre-scans the first 1024 bytes of a document for a `<meta charset>`
-/// declaration. The initialization scripts we prepend to `<head>` are much larger than
-/// that, so an encoding declaration that used to be in the pre-scan window ends up out
-/// of reach and the document is decoded with the fallback encoding (windows-1252)
-/// instead. That mojibakes every non-ASCII byte in the page and in the injected scripts,
-/// which additionally breaks the CSP hashes we compute over the UTF-8 source, so the
-/// browser refuses to execute the affected script.
-fn keep_encoding_declaration_first(document: &NodeRef, head: &NodeRef) {
-  let existing_declaration = document.select("meta").ok().and_then(|metas| {
-    metas.into_iter().find(|meta| {
-      let attributes = meta.attributes.borrow();
-      attributes.get("charset").is_some()
-        || attributes
-          .get("http-equiv")
-          .map(|value| value.trim().eq_ignore_ascii_case("content-type"))
-          .unwrap_or(false)
-    })
-  });
+  // Chromium only pre-scans the first 1024 bytes for an encoding declaration. Keep it
+  // ahead of the injected scripts so the document and scripts are decoded as UTF-8,
+  // matching the source used for CSP hashes.
+  let existing_declaration = document
+    .select("meta")
+    .nodes()
+    .iter()
+    .copied()
+    .find(|meta| {
+      meta.attr("charset").is_some()
+        || meta
+          .attr("http-equiv")
+          .is_some_and(|value| value.trim().eq_ignore_ascii_case("content-type"))
+    });
 
   match existing_declaration {
     // the document declares its encoding, move that declaration back into the pre-scan window
     Some(declaration) => {
-      let node = declaration.as_node().clone();
-      node.detach();
-      head.prepend(node);
+      declaration.remove_from_parent();
+      head.prepend_child(&declaration);
     }
     // no declaration at all: the assets are served as UTF-8 (this handler parses them as
     // such), so make that explicit instead of leaving it to the fallback encoding
-    None => head.prepend(NodeRef::new_element(
-      QualName::new(None, ns!(html), LocalName::from("meta")),
-      [(
-        ExpandedName::new(ns!(), LocalName::from("charset")),
-        Attribute {
-          prefix: None,
-          value: "utf-8".into(),
-        },
-      )],
-    )),
+    None => {
+      let declaration = document.tree.new_element("meta");
+      declaration.set_attr("charset", "utf-8");
+      head.prepend_child(&declaration);
+    }
   }
+
+  Some(serialize_doc(&document))
 }
 
 wrap_with_args! {
@@ -273,7 +255,7 @@ wrap_with_args! {
       browser: Option<&mut Browser>,
       frame: Option<&mut Frame>,
       request: Option<&mut Request>,
-      _user_gesture: ::std::os::raw::c_int,
+      user_gesture: ::std::os::raw::c_int,
       _is_redirect: ::std::os::raw::c_int,
     ) -> ::std::os::raw::c_int {
       let _ = (&self.context, self.window_id, self.webview_id);
@@ -297,8 +279,12 @@ wrap_with_args! {
 
       // Preserve the portable main-frame policy. Native observers receive only
       // admitted navigations, so a denied navigation cannot strand their barrier.
+      // MR Moqui patch: the handler can ask whether the user did it (by_user_gesture)
       if frame.is_main() != 0
-        && self.navigation_handler.as_ref().is_some_and(|handler| !handler(&url))
+        && self
+          .navigation_handler
+          .as_ref()
+          .is_some_and(|handler| !crate::web_hooks::deciding_by(user_gesture != 0, || handler(&url)))
       {
         return 1;
       }
@@ -382,6 +368,11 @@ wrap_with_args! {
   }
 }
 
+/// MR Moqui patch: the handler of a request that no browser makes, past `filter` alone.
+pub(crate) fn filtered(filter: Arc<crate::WebRequestFilter>) -> ResourceRequestHandler {
+  WebFilterResourceRequestHandler::build(WebFilterResourceRequestHandlerArgs { filter, next: None })
+}
+
 // MR Moqui patch: the first byte of the range a 206 response's Content-Range names (`bytes 297-408/409`).
 fn served_start(headers: &HeaderMap) -> Option<i64> {
   headers
@@ -450,7 +441,9 @@ wrap_with_args! {
         let response_store = ThreadSafe(self.response.clone());
         let initialization_scripts = self.initialization_scripts.clone();
         let is_main_frame = self.is_main_frame;
-        let responder = Box::new(move |response: http::Response<Cow<'static, [u8]>>| {
+        // MR Moqui patch: its type said, as `process_request` calls it itself for a request it does not hand on
+        type Responder = Box<dyn FnOnce(http::Response<Cow<'static, [u8]>>) + Send>;
+        let responder: Responder = Box::new(move |response: http::Response<Cow<'static, [u8]>>| {
           let is_html = response
             .headers()
             .get(CONTENT_TYPE)
@@ -493,6 +486,17 @@ wrap_with_args! {
         let data = read_request_body(request);
         let mut headers = get_request_headers(request);
 
+        // MR Moqui patch: the window's own document (its main frame's) is marked by the
+        // runtime, as Chromium sends a custom scheme no `Sec-Fetch-Dest`. A copy of the
+        // mark that a page sent is taken off.
+        headers.remove(MAIN_FRAME_HEADER);
+        if matches!(
+          request.resource_type().as_ref(),
+          sys::cef_resource_type_t::RT_MAIN_FRAME
+        ) {
+          headers.insert(MAIN_FRAME_HEADER, HeaderValue::from_static("1"));
+        }
+
         // The renderer can issue an IPC request before its execution context is
         // fully wired to the loader; in that window Chromium sends the request
         // with `Origin: null` even though the document already has a real
@@ -514,11 +518,21 @@ wrap_with_args! {
         let method = http::Method::from_bytes(method_str.as_bytes()).unwrap_or(http::Method::GET);
 
         (self.main_thread)(Box::new(move || {
-          let mut http_request = http::Request::builder()
+          // MR Moqui patch: an address `http` does not take (one over its longest) is answered 414
+          let mut http_request = match http::Request::builder()
             .method(method)
             .uri(url.as_str())
             .body(data)
-            .unwrap();
+          {
+            Ok(http_request) => http_request,
+            Err(error) => {
+              log::warn!("a request of {label} was not taken: {error}");
+              let mut refused = http::Response::new(Cow::Borrowed(&[][..]));
+              *refused.status_mut() = http::StatusCode::URI_TOO_LONG;
+              responder(refused);
+              return;
+            }
+          };
           *http_request.headers_mut() = headers;
           // handler is Arc<Box<UriSchemeProtocol>>, so we need to dereference to call it
           (**handler)(&label, http_request, responder);
@@ -779,14 +793,44 @@ fn get_request_headers(request: &mut Request) -> HeaderMap {
   // Iterate through all entries
   for (name, value) in map {
     for v in value {
-      headers.append(
-        HeaderName::from_bytes(name.as_bytes()).unwrap(),
-        HeaderValue::from_str(&v).unwrap(),
-      );
+      append_header(&mut headers, &name, &v);
     }
   }
 
   headers
+}
+
+// MR Moqui patch: a header a page sent, as its bytes (`fetch` takes a value of any byte but a line's end and a NUL, as a
+// file's name has); one that is no header is left out, and the others go on.
+fn append_header(headers: &mut HeaderMap, name: &str, value: &str) {
+  match (
+    HeaderName::from_bytes(name.as_bytes()),
+    HeaderValue::from_bytes(value.as_bytes()),
+  ) {
+    (Ok(name), Ok(value)) => {
+      headers.append(name, value);
+    }
+    _ => log::debug!("a header of a page's request was left out"),
+  }
+}
+
+#[cfg(test)]
+mod header_tests {
+  use super::*;
+
+  #[test]
+  fn a_header_that_is_none_is_left_out_and_the_others_stay() {
+    let mut headers = HeaderMap::new();
+    append_header(&mut headers, "x-first", "1");
+    append_header(&mut headers, "x-file-name", "r\u{e9}sum\u{e9}.pdf");
+    append_header(&mut headers, "x-lines", "a\nb");
+    append_header(&mut headers, "no name", "2");
+    append_header(&mut headers, "x-first", "3");
+    let names: Vec<&str> = headers.keys().map(HeaderName::as_str).collect();
+    assert_eq!(names, ["x-first", "x-file-name"]);
+    assert_eq!(headers.get_all("x-first").iter().count(), 2);
+    assert_eq!(headers["x-file-name"].as_bytes(), "r\u{e9}sum\u{e9}.pdf".as_bytes());
+  }
 }
 
 // ==== Renderer termination boundary ====

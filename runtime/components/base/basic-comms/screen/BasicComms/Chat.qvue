@@ -75,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
     says when its phone is waiting or signed out, and its waiting texts so; a compose from the phone (simTo, simText) opens
     the thread of its numbers, a synced room's draft, or a new thread (plans/archive/Comms-Messaging2.md §2). Brand
     color names and Quasar classes only (style-guide §4.8, §5); the m-* inputs for what is typed. -->
-<template><div class="m-chat-root" :class="single ? 'm-chat-single-room' : ''"><div class="m-chat row no-wrap" :style="{height: height + 'px'}">
+<template><div class="m-chat-root m-page-fill" :class="single ? 'm-chat-single-room' : ''"><div class="m-chat row no-wrap" :style="{height: height + 'px'}">
     <m-screen-context :state="contextState"></m-screen-context>
     <!-- the rail (none in the single-room mode) -->
     <div v-show="!single && (!stacked || !(roomId || pendingDirect))" class="column no-wrap" :style="stacked ? 'width:100%' : 'width:300px;min-width:300px'">
@@ -123,7 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <q-item-section>{{t('New direct message')}}</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="openNewRoom()"><q-item-section avatar><q-icon name="sym_o_group_add"></q-icon></q-item-section>
                             <q-item-section>{{t('New room')}}</q-item-section></q-item>
-                        <q-item clickable v-close-popup @click="openBrowse()"><q-item-section avatar><q-icon name="sym_o_travel_explore"></q-icon></q-item-section>
+                        <q-item v-if="loaded && !mount.hide.publicRooms" clickable v-close-popup @click="openBrowse()"><q-item-section avatar><q-icon name="sym_o_travel_explore"></q-icon></q-item-section>
                             <q-item-section>{{t('Browse rooms')}}</q-item-section></q-item>
                         <q-item v-if="me.nodeCommands" clickable v-close-popup class="m-chat-node-room" @click="openNodeRoom()"><q-item-section avatar><q-icon name="sym_o_terminal"></q-icon></q-item-section>
                             <q-item-section>{{t('Server commands')}}</q-item-section></q-item>
@@ -247,9 +247,9 @@ along with this software (see the LICENSE.md file). If not, see
             <div v-if="loaded && !rooms.length" class="column items-center q-pa-lg text-center">
                 <q-icon name="sym_o_forum" size="48px" class="m-muted"></q-icon>
                 <div class="text-subtitle2 q-mt-sm">{{t('Start a conversation')}}</div>
-                <div class="text-caption m-muted q-mb-md">{{t('Message a colleague, or make a room for a team or a topic.')}}</div>
+                <div class="text-caption m-muted q-mb-md">{{mount.words.chatStart || t('Message a colleague, or make a room for a team or a topic.')}}</div>
                 <q-btn unelevated no-caps color="primary" icon="sym_o_person_add" :label="t('New direct message')" @click="openNewDirect()"></q-btn>
-                <q-btn flat no-caps color="primary" icon="sym_o_travel_explore" :label="t('Browse rooms')" class="q-mt-xs" @click="openBrowse()"></q-btn>
+                <q-btn v-if="!mount.hide.publicRooms" flat no-caps color="primary" icon="sym_o_travel_explore" :label="t('Browse rooms')" class="q-mt-xs" @click="openBrowse()"></q-btn>
             </div>
             <div v-else-if="loaded && !shownRooms.length" class="q-pa-md text-caption m-muted text-center">
                 {{t('No rooms match')}} <a href="#" class="text-primary" @click.prevent="clearFilters">{{t('Clear filters')}}</a>
@@ -274,7 +274,7 @@ along with this software (see the LICENSE.md file). If not, see
             <div class="row items-center no-wrap q-pa-sm">
                 <q-btn v-if="stacked" flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" @click="closeRoom"></q-btn>
                 <q-icon name="sym_o_person_add" size="22px" class="q-mx-sm m-muted"></q-icon>
-                <div class="col text-subtitle1 ellipsis">{{pendingDirect.name || t('New direct message')}}</div>
+                <div class="col text-subtitle1 ellipsis m-chat-pending-name" dir="auto">{{pendingDirect.name || t('New direct message')}}</div>
             </div>
             <q-separator></q-separator>
             <!-- the label of the room the first send makes (encryptionDefault: everyone in it has a crypto device, §6.5) -->
@@ -311,7 +311,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- NewDirect: one person, or several for a group message (with a name, a room), or a phone number to text -->
     <m-dialog v-model="newDirect.open" :title="t('New direct message')" width="520">
-        <m-drop-down v-model="newDirect.userIds" name="directUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions"
+        <m-drop-down v-model="newDirect.userIds" name="directUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions"
                 :label="(newDirect.numbers || []).length ? t('To: people or a phone number') : t('To')"></m-drop-down>
         <m-text-line v-if="pickKind === 'group'" v-model="newDirect.name" name="directRoomName" :label="t('Name (optional): makes a room')" class="q-mt-xs"></m-text-line>
         <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && (newDirect.numbers || []).length > 1" v-model="newDirect.fromNumber" name="directFromNumber" :options="newDirect.numbers"
@@ -334,7 +334,7 @@ along with this software (see the LICENSE.md file). If not, see
     </m-dialog>
     <!-- NewRoom: name, topic, private or public, members -->
     <m-dialog v-model="newRoom.open" :title="t('New room')" width="560">
-        <q-btn-toggle v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
+        <q-btn-toggle v-if="loaded && !mount.hide.publicRooms" v-model="newRoom.type" spread dense no-caps unelevated toggle-color="primary" class="q-mb-xs"
                 :options="[{label: t('Private'), value: 'private', icon: 'sym_o_groups'}, {label: t('Public'), value: 'public', icon: 'sym_o_tag'}]"></q-btn-toggle>
         <div class="text-caption m-muted q-mb-sm">{{newRoom.type === 'public' ? t('Anyone can find this room, read it and join.') : t('Only the people in it see it; members add others.')}}</div>
         <template v-if="newRoom.type !== 'public'">
@@ -345,7 +345,7 @@ along with this software (see the LICENSE.md file). If not, see
         </template>
         <m-text-line v-model="newRoom.name" name="roomName" :label="t('Name')" required></m-text-line>
         <m-text-area v-model="newRoom.topic" name="roomTopic" rows="2" :label="t('Topic')" class="q-mt-xs"></m-text-area>
-        <m-drop-down v-model="newRoom.userIds" name="roomUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
+        <m-drop-down v-model="newRoom.userIds" name="roomUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
         <div class="row q-gutter-sm q-mt-md">
             <q-btn unelevated no-caps color="primary" icon="sym_o_add" :label="t('Create')" :loading="newRoom.busy" :disable="!String(newRoom.name || '').trim()" @click="createRoom"></q-btn>
             <q-btn flat no-caps :label="t('Cancel')" v-close-popup></q-btn>
@@ -625,7 +625,7 @@ const messageTemplate = `
             <chat-edit v-if="room.isEditing(item)" :room="room" :item="item"></chat-edit>
             <chat-rich v-else-if="item.event.rich" :item="item" :room="room"></chat-rich>
             <div v-else-if="item.bodyHtml && !item.poll && !item.event.calEvent && !item.event.sticker && !item.event.location" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                    v-html="item.bodyHtml" @click="room.bodyClick($event)"></div>
+                    v-html="item.bodyHtml" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
             <!-- an answer to a button (content.postback: tapped here, or an RCS reply) -->
             <div v-if="item.event.postback" class="row items-center no-wrap text-caption m-muted q-mt-xs m-chat-postback">
                 <q-icon name="sym_o_reply" size="14px" class="q-mr-xs"></q-icon><span class="ellipsis">{{room.t('Chose a suggestion')}}</span></div>
@@ -638,7 +638,7 @@ const messageTemplate = `
                 <div class="q-pl-sm" style="min-width:0">
                     <div class="text-caption m-muted"><q-icon name="sym_o_forward" size="14px" class="q-mr-xs"></q-icon>{{room.forwardedText(item.forwardOf)}}</div>
                     <div v-if="item.forwardOf.body" class="m-rich-text-content text-body2" style="padding:0;cursor:auto;max-height:none;overflow:visible;overflow-wrap:anywhere"
-                            v-html="item.forwardOf.body" @click="room.bodyClick($event)"></div>
+                            v-html="item.forwardOf.body" :data-links-off="room.filtered === 'spam' || undefined" @click="room.bodyClick($event)"></div>
                 </div>
             </div>
             <chat-cal-card v-if="item.event.calEvent" :item="item" :room="room"></chat-cal-card>
@@ -732,7 +732,7 @@ const messageTemplate = `
                         <q-tooltip>{{room.isVideo(file) ? room.t('Play') : room.t('Download')}} {{file.fileName}}</q-tooltip></q-chip>
                 </template>
             </div>
-            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px">
+            <div v-if="item.linkPreviews.length" class="q-mt-xs" style="max-width:440px" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-card v-for="preview in item.linkPreviews" :key="preview.url" flat bordered class="row no-wrap q-pa-sm q-mb-xs m-chat-link-preview">
                     <div class="self-stretch bg-primary q-mr-sm" style="width:3px;border-radius:2px"></div>
                     <div class="col" style="min-width:0">
@@ -924,7 +924,7 @@ const calCardTemplate = `
             <div class="text-weight-medium m-chat-cal-title" :class="{ 'text-strike': cal.cancelled }" style="overflow-wrap:anywhere">{{cal.title}}</div>
             <div class="text-body2 m-chat-cal-when">{{when}}</div>
             <div v-if="zoneNote" class="text-caption m-muted m-chat-cal-zone">{{zoneNote}}</div>
-            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place">
+            <div v-if="cal.place" class="row no-wrap items-center text-body2 m-chat-cal-place" :data-links-off="room.filtered === 'spam' || undefined">
                 <q-icon name="sym_o_location_on" size="16px" class="q-mr-xs"></q-icon>
                 <a :href="placeUrl" target="_blank" rel="noopener noreferrer" class="ellipsis" :title="room.t('Find it on the map')" @click.stop>{{cal.place}}</a></div>
         </div>
@@ -1028,7 +1028,7 @@ const chatCalCard = {
             this.busy = true;
             this.room.answerCalEvent(this.item, params).then((json) => {
                 this.busy = false;
-                if (json && json.eventUrl) this.eventUrl = json.eventUrl;
+                if (json && json.eventUrl) this.eventUrl = moqui.withPageParameters(json.eventUrl);
             }, () => { this.busy = false; });
         }
     },
@@ -1225,7 +1225,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div v-if="state === 'live'" class="row q-mt-xs" style="gap:4px">
-        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(position)"></q-btn>
+        <q-btn v-if="position" unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(position)"></q-btn>
         <q-btn v-if="position" flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(position)"></q-btn>
         <template v-if="view.owner">
             <q-btn v-if="!sentFrom" flat dense no-caps size="sm" color="primary" class="m-chat-live-here" :label="nativeApp ? room.t('Send from this device') : room.t('Send from here')" @click.stop="sendHere"></q-btn>
@@ -1244,7 +1244,7 @@ const locationCardTemplate = `
         </div>
     </div>
     <div class="row q-mt-xs" style="gap:4px">
-        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" @click.stop="room.openPlace(place)"></q-btn>
+        <q-btn unelevated dense no-caps size="sm" color="primary" icon="sym_o_map" class="m-chat-location-open" :label="room.t('Open in maps')" :disable="room.filtered === 'spam'" @click.stop="room.openPlace(place)"></q-btn>
         <q-btn flat dense no-caps size="sm" color="primary" icon="sym_o_content_copy" class="m-chat-location-copy" :label="room.t('Copy')" @click.stop="room.copyPlace(place)"></q-btn>
     </div>
 </q-card>`;
@@ -1562,7 +1562,7 @@ const editTemplate = `
 
 // ---- the composer of the room or of a thread ----
 const composerTemplate = `
-<div class="m-chat-composer" @keydown.capture="onKeydown" @paste="onPaste">
+<div class="m-chat-composer" data-page-foot @keydown.capture="onKeydown" @paste="onPaste">
     <!-- the room's scheduled messages (Comms-Messaging phase 15): a line that opens their list -->
     <div v-if="!threadRoot && room.scheduledLineText" class="row items-center no-wrap q-pl-sm q-mb-xs text-caption cursor-pointer m-chat-scheduled-bar"
             role="button" tabindex="0" @click="room.openScheduled()" @keydown.enter="room.openScheduled()">
@@ -1780,9 +1780,10 @@ const chatComposer = {
             const has = !isEmptyHtml(this.body);
             // an encrypted room's draft stays in this page, never in the browser's storage (C7)
             if (this.room.sealed) { sealedDrafts[this.draftKey] = has ? this.body : null; storage.set(this.draftKey, null); return; }
-            storage.set(this.draftKey, has ? this.body : null);
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            moqui.chat.storeDraft(this.draftKey, has ? this.body : null, storage.set);
+            this.draftChanged();
         },
+        draftChanged() { window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } })); },
         focus() {
             const editor = this.$refs.editor && this.$refs.editor.editor;
             if (editor) editor.commands.focus('end');
@@ -1841,10 +1842,13 @@ const chatComposer = {
             this.nextRcsOnly = null;
             this.sending = true;
             if (!this.threadRoot) this.room.composerSuggests = [];
+            // the stored draft goes once the message is kept or answered: a page closed before that still has the text
+            const release = this.room.sealed || isEmptyHtml(body) ? null : moqui.chat.holdDraft(this.draftKey, body, storage.set);
+            const safe = release && (() => { release(); this.draftChanged(); });
             this.clear();
             this.viewOnce = false;
             this.room.sendMessage({ body: isEmptyHtml(body) ? '' : body, attachmentIds: ids, files: files.filter((file) => file.chatAttachmentId),
-                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }).then(() => {
+                threadRoot: this.threadRoot || null, viewOnce, rcsOnly }, safe).then(() => {
                 this.sending = false;
                 this.$nextTick(() => this.focus());
             }, () => {
@@ -1852,6 +1856,7 @@ const chatComposer = {
                 this.sending = false;
                 this.body = body;
                 this.files = files;
+                if (safe) { safe(); this.saveDraft(); }
             });
         },
         // Send's RCS item: this one message RCS only, or with SMS allowed (plans/archive/Comms-Messaging2.md §1)
@@ -1870,9 +1875,9 @@ const chatComposer = {
         clear() {
             this.body = '';
             this.files = [];
-            storage.set(this.draftKey, null);
+            moqui.chat.storeDraft(this.draftKey, null, storage.set);
             sealedDrafts[this.draftKey] = null;
-            window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: this.room.roomId } }));
+            this.draftChanged();
             this.room.typingStop();
         },
         // the network button's choice (Comms-Messaging §11.1): the room opens that way with this draft's text added to its
@@ -2104,10 +2109,11 @@ const chatComposer = {
     mounted() {
         // dictation only where the page has moqui.speech and a way to it (the device's model, the server's, the browser's)
         if (moqui.speech) moqui.speech.how('transcribe').then((way) => { if (!this.gone) this.dictateWay = way; }, () => {});
-        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : storage.get(this.draftKey);
+        const stored = () => moqui.chat.ownDraft(this.draftKey, storage.get(this.draftKey));
+        const saved = this.room.sealed ? sealedDrafts[this.draftKey] : stored();
         if (saved) this.body = saved;
         // the desktop client's drafts, once read
-        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = storage.get(this.draftKey); if (later && isEmptyHtml(this.body)) this.body = later; });
+        else if (!this.room.sealed) moqui.drafts.ready().then(() => { const later = stored(); if (later && isEmptyHtml(this.body)) this.body = later; });
         this.room.registerComposer(this, this.threadRoot);
     },
     beforeUnmount() {
@@ -2622,7 +2628,7 @@ const roomTemplate = `
             <div v-else-if="side === 'links'" class="col scroll m-chat-tab" style="min-height:0" data-pane="links" @scroll="onTabScroll">
                 <div v-if="sealed" class="q-pa-sm m-muted text-caption m-chat-links-sealed" role="note"><q-icon name="sym_o_lock" class="q-mr-xs"></q-icon>{{t('The server cannot read the links of an encrypted room: these are the links of the messages opened on this device.')}}</div>
                 <q-linear-progress v-if="tabs.links.loading" indeterminate color="primary"></q-linear-progress>
-                <q-list dense separator>
+                <q-list dense separator :data-links-off="filtered === 'spam' || undefined">
                     <q-item v-for="link in tabs.links.list" :key="link.eventSeq + ':' + link.url" class="m-chat-link" :data-seq="link.eventSeq">
                         <q-item-section avatar><q-avatar size="40px" rounded class="m-tonal text-primary" icon="sym_o_link"></q-avatar></q-item-section>
                         <q-item-section style="min-width:0">
@@ -2694,9 +2700,11 @@ const roomTemplate = `
                 <div class="q-pa-sm text-caption row no-wrap items-start m-chat-room-label" :data-e2ee="label.state">
                     <q-icon :name="label.icon" size="16px" class="q-mr-xs" :class="label.lock ? 'text-positive' : 'm-muted'"></q-icon><span class="col">{{label.banner || label.text}}</span></div>
                 <div v-if="isMember && !isDirect && !access.isArchived" class="q-pa-sm row no-wrap items-end q-gutter-x-xs">
-                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="addPeople.userIds" name="addUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add people')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps color="primary" :label="t('Add')" :loading="addPeople.busy" :disable="!(addPeople.userIds || []).length" @click="addMembers"></q-btn>
                 </div>
+                <!-- a guest whom the app that mounts Chat can invite to the room (inviteOutside of its root) -->
+                <q-btn v-if="outsideOffered" flat no-caps icon="sym_o_group_add" class="q-ml-sm m-chat-invite-outside" :label="inviteOutside.text" @click="goInviteOutside"></q-btn>
                 <m-chat-text-members v-if="!isDirect" :base="base" :room-id="roomId" :can-moderate="canModerate" @changed="reloadMeta"></m-chat-text-members>
                 <q-list dense>
                     <q-item v-for="person in members.filter((one) => !one.textMember)" :key="person.userId || person.chatActorId">
@@ -2728,6 +2736,17 @@ const roomTemplate = `
                                 </q-list></q-menu>
                             </q-btn>
                         </q-item-section>
+                    </q-item>
+                </q-list>
+                <!-- people of other XMPP servers who were taken out, for the owner and moderators -->
+                <q-list v-if="canModerate && removedMembers.length" dense class="m-chat-removed">
+                    <q-item-label header>{{t('Taken out of the room')}}</q-item-label>
+                    <q-item v-for="person in removedMembers" :key="person.chatActorId">
+                        <q-item-section avatar><m-avatar :name="person.name" size="32px"></m-avatar></q-item-section>
+                        <q-item-section><q-item-label>{{person.name}}</q-item-label>
+                            <q-item-label v-if="person.name !== person.remoteJid" caption>{{person.remoteJid}}</q-item-label></q-item-section>
+                        <q-item-section side><q-btn flat dense no-caps size="sm" color="primary" class="m-chat-invite-back" :label="t('Invite back')"
+                                :loading="invitingBack === person.chatActorId" :disable="!!invitingBack" @click="inviteBack(person)"></q-btn></q-item-section>
                     </q-item>
                 </q-list>
             </div>
@@ -2791,7 +2810,7 @@ const roomTemplate = `
             <span class="col">{{t('RCS only')}}: {{rcsOnlyLabel}}</span>
             <q-btn flat dense no-caps color="primary" :label="t('Change')" @click="openRcsOnly"></q-btn></div>
         <template v-if="isOwner">
-            <m-drop-down v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
+            <m-drop-down v-if="visibilityOptions.length > 1" v-model="settings.visibility" :name="'settingsVisibility' + uid" :options="visibilityOptions" :label="t('Who may join')" class="q-mt-xs"></m-drop-down>
         </template>
         <!-- XMPP federation (plans/archive/JMP-Chat.md J2d): users of other servers may join, while this server federates -->
         <template v-if="isOwner && me && me.xmppFederation && !sealed && !isDirect && room && room.roomTypeEnumId !== 'CrtExternal'">
@@ -2809,7 +2828,7 @@ const roomTemplate = `
             <q-list dense separator class="m-chat-room-bridges">
                 <q-item v-for="bridge in roomBridges" :key="bridge.chatRoomBridgeId || ('mesh-' + bridge.chatBridgeId)">
                     <q-item-section>
-                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridge.externalRoomUrl" :href="bridge.externalRoomUrl" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
+                        <q-item-label>{{bridge.networkName || bridge.name}}<span v-if="bridge.externalRoomName"> · <a v-if="bridgeLink(bridge)" :href="bridgeLink(bridge)" target="_blank" rel="noopener noreferrer">{{bridge.externalRoomName}}</a><template v-else>{{bridge.externalRoomName}}</template></span></q-item-label>
                         <q-item-label caption>{{directionText(bridge.directionEnumId)}} · <span :class="bridge.connected ? 'text-positive' : 'text-warning'">{{bridge.connected ? t('connected') : t('not connected')}}</span></q-item-label>
                         <q-item-label caption class="m-chat-bridge-encryption" :data-encryption="bridge.encryption">{{bridgeEncryptionText(bridge.encryption, bridge.meshChannel)}}</q-item-label>
                         <q-item-label v-if="bridgePolicyText(bridge)" caption class="m-chat-bridge-policy">{{bridgePolicyText(bridge)}}</q-item-label>
@@ -3197,7 +3216,7 @@ const chatRoom = {
     data() {
         roomCount += 1;
         return {
-            uid: roomCount, state: 'loading', room: null, member: null, access: {}, members: [], names: {}, block: null,
+            uid: roomCount, state: 'loading', hide: {}, inviteOutside: null, room: null, member: null, access: {}, members: [], removedMembers: [], invitingBack: '', names: {}, block: null,
             joinUi: { links: false, requests: false, count: 0 },
             composerSuggests: [],
             menuLinks: [],
@@ -3268,7 +3287,7 @@ const chatRoom = {
         // Android's FLAG_SECURE while this room is shown (phase 21): the setting, or the member's own switch here
         screenWanted() { return this.state === 'ready' && moqui.chat.screen.wanted((this.prefs || {}).screenSecurity || 'off', this.room, this.member); },
         screenAvailable() { return moqui.chat.screen.available(); },
-        stickerManageUrl() { return String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'; },
+        stickerManageUrl() { return moqui.withPageParameters(String(this.base || '').replace(/\/Chat(\/.*)?$/, '') + '/Settings/Stickers'); },
         timerNote() { return this.timerSeconds ? fill(t('This room\'s messages disappear after {time}: the event\'s card goes too'), { time: this.timerLabel }) : ''; },
         timerShort() { return moqui.chat.expiry.short(this.timerSeconds, t); },
         timerBlocked() {
@@ -3321,8 +3340,11 @@ const chatRoom = {
         // invite links (Comms-Messaging §18.3 phase 17): a private room's moderators, a public room's members
         inviteOffered() {
             const type = this.room && this.room.roomTypeEnumId;
-            if (!this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
+            if (this.hide.outsideLinks || !this.access.isMember || this.access.isArchived || (this.room && this.room.recordEntityName)) return false;
             return (type === 'CrtPrivate' && this.canModerate) || type === 'CrtPublic';
+        },
+        outsideOffered() {
+            return !!this.inviteOutside && this.canModerate && !this.access.isArchived && this.room.roomTypeEnumId === 'CrtPrivate';
         },
         textMemberCount() { return this.members.filter((person) => person.textMember).length; },
         // radios that follow the room on a mesh (docs/interfaces/Chat-Mesh.md): they got its messages as they came
@@ -3486,7 +3508,10 @@ const chatRoom = {
         visibilityOptions() {
             if (this.room && this.room.roomTypeEnumId === 'CrtRecord')
                 return [{ value: 'CrvRecord', label: t('Anyone who can see the record') }, { value: 'CrvMembers', label: t('Members only: added by a member') }];
-            return [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }, { value: 'CrvUsers', label: t('Anyone in the organization (public)') }];
+            const options = [{ value: 'CrvMembers', label: t('Members only: added by a member (private)') }];
+            // a room that is public already keeps its choice where the app that mounts Chat makes none
+            if (!this.hide.publicRooms || (this.room && this.room.visibilityEnumId === 'CrvUsers')) options.push({ value: 'CrvUsers', label: t('Anyone in the organization (public)') });
+            return options;
         },
         readersBySeq() {
             const out = {};
@@ -3519,15 +3544,11 @@ const chatRoom = {
         typingText() {
             void this.tick;
             if (!moqui.chat || this.prefs.typing === false) return '';
-            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
-            if (!ids.length) return '';
-            const names = ids.map((id) => this.nameOf(id).split(' ')[0]);
-            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
-            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
-            if (said) return fill(t('{name}: {text}'), { name: names[0], text: said });
-            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
-            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
-            return t('Several people are typing…');
+            // the user's own other tabs after the others
+            const own = moqui.chat.typingOwnTabs(moqui.chat.state, this.roomId, Date.now());
+            const mine = !own.length ? '' : own.length === 1 ? fill(t('You are typing in another tab ({tab})…'), { tab: own[0] })
+                : fill(t('You are typing in other tabs ({tabs})…'), { tabs: own.join(', ') });
+            return [this.othersTyping(), mine].filter((text) => text).join(' ');
         }
     },
     watch: {
@@ -3586,8 +3607,10 @@ const chatRoom = {
         waveBars,
         fileIcon,
         url(name) { return this.base + '/' + name; },
+        // the address of what the browser fetches by itself: it says what the page is of, as no header does (moqui.withPageParameters)
+        fetchedUrl(name, query) { return moqui.withPageParameters(this.url(name) + '?' + query); },
         // a video's poster (make#AttachmentMedia, Media §2.5)
-        posterUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'; },
+        posterUrl(file) { return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + '&poster=true'); },
         get(name, params) {
             return moqui.request(this.url(name), { params: params || {} }).then((result) => this.openPage(result.json || {}), (err) => {
                 // the desktop client offline, for what it does not keep: said where it shows (the gap, the room), not as an error
@@ -3716,7 +3739,7 @@ const chatRoom = {
                     // an encrypted room's draft stays in this page (C7); the room's own draft is kept, this one after it
                     const key = draftPrefix() + target;
                     if (sealed) sealedDrafts[key] = moqui.chat.joinDrafts(sealedDrafts[key], text);
-                    else storage.set(key, moqui.chat.joinDrafts(storage.get(key), text));
+                    else moqui.chat.addToDraft(key, text, storage);
                     window.dispatchEvent(new CustomEvent('boss-chat-draft', { detail: { chatRoomId: target } }));
                     const note = moqui.chat.moveNote(this.sealed, sealed, way.network);
                     if (note) moqui.notifyMessages([{ type: 'info', message: note }]);
@@ -3841,6 +3864,9 @@ const chatRoom = {
             if (moqui.call) moqui.call.startCall(Object.assign({ chatRoomId: this.roomId, video: video !== false }, this.sealed ? { requireE2ee: true } : {}));
         },
         go(target) { if (target) this.$root.setUrl(target); },
+        goInviteOutside() {
+            moqui.request(this.inviteOutside.url, { params: { thing: 'room:' + this.roomId } }).then((result) => this.go((result.json || {}).screenUrl), moqui.handleAjaxError);
+        },
         // Sign out (the single-room mode): the client's shell signs the account out itself (its confirm, what waits unsent);
         // the web page follows the logout link, through m-qapps-root's logoutClick (the push, crypto and screens' hooks first)
         signOut(event) {
@@ -3953,6 +3979,9 @@ const chatRoom = {
             return this.get('roomView', { chatRoomId: roomId, aroundSeq: aroundSeq || '', limit: 50 }).then((json) => {
                 if (this.roomId !== roomId || (json.room && json.room.chatRoomId !== roomId)) return;
                 if (!json.room) { this.state = 'missing'; return; }
+                // what the app that mounts Chat leaves out of a room
+                this.hide = json.hide || {};
+                this.inviteOutside = json.inviteOutside || null;
                 this.applyMeta(json, settings);
                 const page = json.timeline || {};
                 this.mergeNames(page.userNames);
@@ -3990,6 +4019,7 @@ const chatRoom = {
             this.member = member;
             this.access = json.access || {};
             this.members = json.memberList || [];
+            this.removedMembers = json.removedList || [];
             this.members.forEach((person) => { if (person.name) this.names[person.userId] = person.name; });
             if (moqui.chat) moqui.chat.watchUsers(this.members.map((person) => person.userId));
             this.loadTrust();
@@ -4294,14 +4324,15 @@ const chatRoom = {
             if (event.type === 'message') {
                 const person = this.members.find((item) => item.userId === event.senderUserId);
                 // a member who turned read receipts off has no marker to move
-                if (person && person.lastReadEventSeq != null) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
-                if (event.senderUserId === me) this.myLastRead = Math.max(this.myLastRead, seq);
+                // (nor does a message that came late: its sender may not have seen what came before it, append#Event)
+                if (person && person.lastReadEventSeq != null && !event.late) person.lastReadEventSeq = Math.max(Number(person.lastReadEventSeq || 0), seq);
+                if (event.senderUserId === me) { if (!event.late) this.myLastRead = Math.max(this.myLastRead, seq); }
                 else {
                     this.maybeMarkRead();
                     const mentioned = (event.mentions || []).includes(me);
                     const level = (this.member && this.member.notificationLevelEnumId) || 'CnlAll';
                     const wants = mentioned || (level === 'CnlAll' && !(this.member && this.member.isMuted));
-                    if (wants && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
+                    if (wants && !event.backfill && this.prefs.sounds !== false && !(moqui.chat && moqui.chat.quiet()) && document.visibilityState !== 'visible') chime();
                 }
             }
             // the timer changed (by anyone): an encrypted room's next message here starts a new key, so no session spans two
@@ -4332,6 +4363,20 @@ const chatRoom = {
             this.reloadMeta();
         },
         onVisible() { if (document.visibilityState === 'visible') this.maybeMarkRead(); },
+        // what the others in the room type, as one line
+        othersTyping() {
+            const ids = moqui.chat.typingIn(this.roomId).filter((id) => id !== this.me.userId);
+            if (!ids.length) return '';
+            // a name each, or one for each tab of who types in two
+            const names = moqui.chat.typingNames(moqui.chat.state, this.roomId, ids, (id) => this.nameOf(id).split(' ')[0]);
+            // what the member says it does (signal#Typing statusText, e.g. "Looking up open orders…") instead of "is typing"
+            const said = ids.length === 1 && moqui.chat.typingText ? moqui.chat.typingText(this.roomId, ids[0]) : '';
+            if (said) return fill(t('{name}: {text}'), { name: this.nameOf(ids[0]).split(' ')[0], text: said });
+            if (names.length === 1) return fill(t('{name} is typing…'), { name: names[0] });
+            if (names.length === 2) return fill(t('{a} and {b} are typing…'), { a: names[0], b: names[1] });
+            if (ids.length === 1) return fill(t('{a} and {b} are typing…'), { a: names.slice(0, -1).join(', '), b: names[names.length - 1] });
+            return t('Several people are typing…');
+        },
         typingNow() { if (this.prefs.typing !== false && this.canPost && moqui.chat) moqui.chat.typing(this.roomId); },
         typingStop() { if (moqui.chat) moqui.chat.typing(this.roomId, false); },
 
@@ -4342,7 +4387,8 @@ const chatRoom = {
         // A message goes through the chat store's outbox (moqui.chat.send): kept in the page first, so one sent offline, or
         // one whose answer is lost, goes later and is not sent twice (the server knows its clientRef). Its row is the
         // outbox's until the answer or its push (onSent). Rejects when the outbox cannot keep it; resolves otherwise.
-        sendMessage(message) {
+        // onSafe is called once the message is safe (moqui.chat.send), or answered where there is no outbox
+        sendMessage(message, onSafe) {
             const threadRoot = message.threadRoot ? Number(message.threadRoot) : null;
             const replyTo = threadRoot ? null : (message.replyTo || this.replyTo);
             const params = { body: message.body || '', replyToEventSeq: replyTo ? replyTo.eventSeq : '', threadRootEventSeq: threadRoot || '',
@@ -4385,18 +4431,19 @@ const chatRoom = {
             }
             if (!moqui.chat || !moqui.chat.send) {
                 return this.post('send', Object.assign({ chatRoomId: this.roomId }, params)).then((json) => {
+                    if (onSafe) onSafe();
                     this.onSent({ chatRoomId: this.roomId, threadRootEventSeq: threadRoot, json });
                     return json;
                 }, restore);
             }
+            const noWait = () => moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
             return moqui.chat.send({ chatRoomId: this.roomId, url: this.url('send'), params, text: plainOf(message.body) || t('Files'),
-                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }).then((outcome) => {
+                threadRootEventSeq: threadRoot, hasFiles: !!(message.attachmentIds || []).length }, onSafe).then((outcome) => {
                 if (outcome && outcome.failed && outcome.error) moqui.notifyMessages([{ type: 'warning', message: outcome.error }]);
-                return outcome;
-            }, (err) => {
-                moqui.notifyMessages([{ type: 'warning', message: t('This message cannot wait to be sent: it is too large, or too many wait. Send it when you are back online.') }]);
-                return restore(err);
-            });
+                else if (outcome && outcome.unkept) noWait();
+                // neither sent nor waiting: the composer takes it back
+                return outcome && outcome.unkept ? restore(outcome) : outcome;
+            }, (err) => { noWait(); return restore(err); });
         },
         // a message of this room answered (now, or later from the outbox): in its place, and read
         onSent(payload) {
@@ -4555,7 +4602,7 @@ const chatRoom = {
                 form.append('chatAttachmentId', json.chatAttachmentId);
                 if (moqui.sessionToken) form.append('moquiSessionToken', moqui.sessionToken);
                 const type = kept && kept.contentType ? kept.contentType : json.contentType;
-                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, credentials: 'same-origin', cache: 'no-store' }).then((response) => {
+                const fetched = fetch(this.url('viewOnceFile'), { method: 'POST', body: form, headers: moqui.tabHeaders(), credentials: 'same-origin', cache: 'no-store' }).then((response) => {
                     if (!response.ok) throw new Error('status ' + response.status);
                     return response.arrayBuffer();
                 }).then((data) => (this.sealed && kept && kept.sealed ? moqui.crypto.decryptFile(data, kept.sealed) : data));
@@ -5142,7 +5189,7 @@ const chatRoom = {
             if (!link) return;
             const href = link.getAttribute('href') || '';
             event.preventDefault();
-            // a room in Spam: its links do not open (Not spam first)
+            // a room in Spam: its links do not open (Not spam first), here and, by data-links-off, wherever else a message has one
             if (this.filtered === 'spam') return;
             const origin = window.location.origin;
             const local = href.indexOf(origin + '/qapps') === 0 ? href.slice(origin.length) : href;
@@ -5151,7 +5198,7 @@ const chatRoom = {
         },
         fileUrl(file, inline) {
             if (file && file.sealed) return file.blobUrl || '';
-            return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : '');
+            return this.fetchedUrl('attachment', 'chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId) + (inline ? '&inline=true' : ''));
         },
         // an encrypted room's file is fetched as ciphertext and decrypted here
         sealedUrl(file) { return this.url('attachment') + '?chatAttachmentId=' + encodeURIComponent(file.chatAttachmentId); },
@@ -5271,7 +5318,7 @@ const chatRoom = {
 
         // ---- the side pane ----
         boardPreview(id) {
-            return moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg';
+            return moqui.withPageParameters(moqui.call.base().replace(/Calls$/, 'Boards/Board/image') + '?wikiPageId=' + encodeURIComponent(id) + '&filename=_board.svg');
         },
         openBoard(id) { this.$root.setUrl(moqui.call.appRoot() + '/Boards/Board?wikiPageId=' + encodeURIComponent(id)); },
         async loadBoards() {
@@ -5526,7 +5573,8 @@ const chatRoom = {
             return !item.mine && this.canPost && !this.roomBridges.some((bridge) => bridge.outbound !== false) && !(this.room && this.room.roomTypeEnumId === 'CrtExternal');
         },
         tapSuggestion(item, one, index, cardIndex) {
-            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) window.open(one.url, '_blank', 'noopener,noreferrer'); return; }
+            if (this.filtered === 'spam' && (one.type === 'url' || one.type === 'dial')) return;
+            if (one.type === 'url') { if (/^https?:\/\//i.test(one.url || '')) moqui.askOutside(one.url, () => window.open(one.url, '_blank', 'noopener,noreferrer')); return; }
             if (one.type === 'dial') { if (/^\+[1-9]\d{3,14}$/.test(one.phone || '')) window.open('tel:' + one.phone, '_self'); return; }
             if (!this.canTap(item, one)) return;
             this.post('replySuggestion', { chatRoomId: this.roomId, eventSeq: item.eventSeq, index, cardIndex: cardIndex == null ? '' : cardIndex,
@@ -5662,7 +5710,7 @@ const chatRoom = {
                 }, () => {});
             });
         },
-        calIcsUrl(item) { return this.url('calEventIcs') + '?chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq); },
+        calIcsUrl(item) { return this.fetchedUrl('calEventIcs', 'chatRoomId=' + encodeURIComponent(this.roomId) + '&eventSeq=' + encodeURIComponent(item.eventSeq)); },
         downloadCalEvent(item) {
             const link = document.createElement('a');
             link.href = this.calIcsUrl(item);
@@ -5721,7 +5769,7 @@ const chatRoom = {
             this.post('keepCode', { chatRoomId: this.roomId, eventSeq: item.eventSeq }).then(() => this.applyFields(item.eventSeq, { expireDate: null }), () => {});
         },
         // ---- stickers and locations (Comms-Messaging §18.3 phase 20) ----
-        stickerUrl(chatStickerId, thumb) { return this.url('stickerImage') + '?chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : ''); },
+        stickerUrl(chatStickerId, thumb) { return this.fetchedUrl('stickerImage', 'chatStickerId=' + encodeURIComponent(chatStickerId) + (thumb ? '&thumb=true' : '')); },
         loadStickers() {
             if (this.stickerPacksLoaded) return;
             this.get('stickerPacks', {}).then((json) => {
@@ -5740,7 +5788,7 @@ const chatRoom = {
             const content = moqui.chat.stickers.clean(sticker);
             if (!threadRoot) this.replyTo = null;
             if (this.sealed) {
-                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin' }).then((answer) => {
+                return fetch(this.stickerUrl(sticker.chatStickerId, false), { credentials: 'same-origin', headers: moqui.tabHeaders() }).then((answer) => {
                     if (!answer.ok) throw new Error(t('The sticker could not be read'));
                     return answer.blob();
                 }).then((blob) => moqui.chat.sealFile(new File([blob], 'sticker', { type: blob.type || sticker.contentType || 'image/png' })).then((sealed) => {
@@ -5871,8 +5919,10 @@ const chatRoom = {
         openPlace(place) {
             const desktop = window.moquiDesktop;
             const phone = !!(desktop && typeof desktop.dialAccount === 'function' && typeof desktop.openExternal === 'function');
-            if (phone) { Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(() => window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener')); return; }
-            window.open(moqui.chat.place.osmUrl(place), '_blank', 'noopener');
+            const map = moqui.chat.place.osmUrl(place);
+            const openMap = () => moqui.askOutside(map, () => window.open(map, '_blank', 'noopener'));
+            if (phone) Promise.resolve(desktop.openExternal(moqui.chat.place.geoUri(place))).catch(openMap);
+            else openMap();
         },
         copyPlace(place) {
             const text = place.latitude != null ? moqui.chat.place.coordinatesText(Object.assign({}, place, { accuracy: null })) : place.address || '';
@@ -5893,6 +5943,15 @@ const chatRoom = {
             }, () => { this.addPeople.busy = false; });
         },
         setRole(person, roleEnumId) { this.post('setRole', { chatRoomId: this.roomId, userId: person.userId, roleEnumId }).then(() => this.reloadMeta(), () => {}); },
+        inviteBack(person) {
+            if (needsConnection()) return;
+            this.invitingBack = person.chatActorId;
+            this.post('inviteBack', { chatRoomId: this.roomId, remoteJid: person.remoteJid }).then(() => {
+                this.invitingBack = '';
+                moqui.notifyMessages([{ type: 'success', message: fill(t('{name} is invited and may join again'), { name: person.name }) }]);
+                this.reloadMeta();
+            }, () => { this.invitingBack = ''; });
+        },
         removeMember(person) {
             if (needsConnection()) return;
             this.confirm(t('Take out of the room?'), fill(t('{name} no longer sees the room or hears of it.'), { name: person.name }), t('Take out'), true).then(() => {
@@ -5977,6 +6036,8 @@ const chatRoom = {
             const hours = Math.round(minutes / 60);
             return hours < 36 ? fill(t('Newest from the mesh: {hours} h ago'), { hours }) : fill(t('Newest from the mesh: {days} days ago'), { days: Math.round(hours / 24) });
         },
+        // the room's address on its network, when a page may follow it
+        bridgeLink(bridge) { return moqui.followableLink(bridge.externalRoomUrl); },
         newBridge() {
             this.bridgeForm = { open: true, chatRoomBridgeId: null, chatBridgeId: null, externalRoomId: '', externalRoomName: '', externalRoomUrl: '', directionEnumId: 'CrbBoth',
                 mesh: false, filterEnumId: 'CrfAll', digestMinutes: 0, priorityEnumId: 'CrpRest', busy: false };
@@ -6347,7 +6408,7 @@ const simThreadTemplate = `
                 :data-shared="file.shared ? 'yes' : 'no'" @remove="unattach(at)">
             <q-avatar v-if="file.thumb" rounded><img :src="file.thumb" :alt="file.label"></q-avatar>{{file.label}}</q-chip>
     </div>
-    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer">
+    <div v-if="room && !unavailable" class="row items-end no-wrap q-pa-sm q-gutter-x-sm m-chat-sim-composer" data-page-foot>
         <q-btn v-if="!noReply" flat round dense icon="sym_o_attach_file" class="m-chat-sim-attach" :aria-label="t('Add a picture or video')" @click="pick">
             <q-tooltip>{{t('Add a picture or video')}}</q-tooltip></q-btn>
         <input ref="picker" type="file" accept="image/*,video/*" multiple style="display:none" @change="picked">
@@ -6553,7 +6614,7 @@ module.exports = {
             simLoaded: false, simNew: null, simDraft: null, simSpam: [],
             // a share into a room (shareText): the text, and the room picked, whose draft it becomes
             share: { open: false, text: '', roomId: null },
-            loaded: false, height: 600, me: {}, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
+            loaded: false, height: 600, me: {}, mount: { hide: {}, words: {} }, prefs: {}, rooms: [], spamRooms: [], filteredCount: 0, filter: 'all', search: '', drafts: {}, roomId: null, seq: null, thread: null,
             newDirect: { open: false, userIds: [], busy: false, name: '', fromNumber: '', numbers: [] }, newRoom: { open: false, type: 'private', name: '', topic: '', userIds: [], busy: false },
             browse: { open: false, search: '', list: [], loading: false, listed: [] },
             // the folded groups of the rail, by key (kept per user: foldKey), the Activity or Threads feed and each direct
@@ -6588,7 +6649,7 @@ module.exports = {
             return this.rooms.find((room) => room.chatRoomId === this.roomId) || this.simSpam.find((room) => room.chatRoomId === this.roomId) || null;
         },
         // the single-room mode (single=true in the URL, for example a client's start-path): one room full screen, with no
-        // rail and no app chrome (the body's m-chat-single class hides the page's header, drawer and footer); the room is
+        // rail and no app chrome (the body's m-chat-single class hides the page's header and drawer); the room is
         // chatRoomId, else the first of the user's rooms
         single() { return ['true', 'Y', '1'].includes(String(this.params.single || '')); },
         // the query that keeps the single-room mode on a room's link
@@ -6996,7 +7057,7 @@ module.exports = {
                     if (text) {
                         const key = draftPrefix() + found.chatRoomId;
                         const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                        storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+                        moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
                         this.readDrafts();
                     }
                     if (files.length) this.sharedNotAttached();
@@ -7033,7 +7094,7 @@ module.exports = {
             if (!roomId) return;
             const key = draftPrefix() + roomId;
             const escape = (line) => line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-            storage.set(key, moqui.chat.joinDrafts(storage.get(key), '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>'));
+            moqui.chat.addToDraft(key, '<p>' + text.split(/\r?\n/).map(escape).join('<br>') + '</p>', storage);
             this.readDrafts();
             this.share = { open: false, text: '', roomId: null };
             this.replaceRoom(roomId);
@@ -7072,6 +7133,8 @@ module.exports = {
         loadRooms() {
             return this.get('chatData').then((json) => {
                 this.me = json.me || {};
+                // what the app that mounts Chat leaves out of it, and its words
+                this.mount = json.mount || { hide: {}, words: {} };
                 this.prefs = json.prefs || {};
                 // the whole app's screen security, as the account has it now (phase 21)
                 if (moqui.chat && moqui.chat.screen) moqui.chat.screen.applyApp(this.prefs.screenSecurity || 'off');
@@ -7111,7 +7174,11 @@ module.exports = {
                 const pending = { userIds: ids, name, text: kept, busy: false, encrypted: null };
                 this.pendingDirect = pending;
                 this.get('encryptionDefault', { userIds: ids.join(',') }).then((json) => {
-                    if (this.pendingDirect && this.pendingDirect.userIds.join(',') === ids.join(',')) this.pendingDirect.encrypted = json.encrypted === true;
+                    const now = this.pendingDirect;
+                    if (!now || now.userIds.join(',') !== ids.join(',')) return;
+                    now.encrypted = json.encrypted === true;
+                    // what the server calls them goes before what the link says, and a link needs to say nothing
+                    if (json.names && json.names.length) now.name = json.names.join(', ');
                 }, () => null);
             });
         },
@@ -7178,15 +7245,15 @@ module.exports = {
             if (!room) { this.scheduleRooms(); return; }
             const me = this.me.userId;
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
-            // only up to itself, as the server does (append#Event)
-            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            // a message a bridge brings late with its own time (a SIM import, a network's archive) is not the last when the room has a newer one,
+            // and dates the room only up to itself, as the server does (append#Event)
+            const older = event.late && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
             if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
+                room.lastEventDate = Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0));
             } else if (event.type === 'edit' && room.lastMessage && Number(event.editsEventSeq) === Number(room.lastMessage.eventSeq)) {
                 room.lastMessage.snippet = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
             } else if (event.type === 'redaction' && room.lastMessage && Number(event.relatesToEventSeq) === Number(room.lastMessage.eventSeq)) {
@@ -7371,13 +7438,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-chat') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.stacked ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.stacked ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.stacked ? 420 : 480);
         },
         setSingleChrome(on) { if (document.body && document.body.classList) document.body.classList.toggle('m-chat-single', !!on); },
         escape() { const room = this.$refs.room; return room ? room.onEscape() : false; },
@@ -7397,6 +7458,7 @@ module.exports = {
     mounted() {
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         this.onDraft = () => this.readDrafts();
         window.addEventListener('boss-chat-draft', this.onDraft);
@@ -7435,6 +7497,7 @@ module.exports = {
         this.setSingleChrome(false);
         if (moqui.chat && moqui.chat.showsVerify) moqui.chat.showsVerify('chat:' + this.$.uid, false);
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         window.removeEventListener('boss-chat-draft', this.onDraft);
         (this.unsubscribe || []).forEach((off) => off());
         if (this.unregisterKeys) this.unregisterKeys();

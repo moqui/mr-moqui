@@ -27,7 +27,11 @@ fn plain_http_is_for_this_machine_only() {
         base_url("https://erp.example.com/moqui/").unwrap(),
         "https://erp.example.com/moqui"
     );
-    assert!(base_url("http://127.0.0.1:8080").is_ok());
+    for local in ["http://127.0.0.1:8080", "http://127.0.0.2:8080", "http://[::1]:8080"] {
+        assert!(base_url(local).is_ok(), "{local}");
+    }
+    // a name that only starts as an address of this machine is not one
+    assert!(base_url("http://127.example.net/x").is_err());
     assert!(base_url("http://erp.example.com").is_err());
     assert!(base_url("ftp://localhost").is_err());
 }
@@ -69,6 +73,14 @@ fn a_new_socket_joins_the_rooms_again_and_frames_are_told_from_notifications() {
     rooms.note(&place);
     rooms.note(&frame("leave", "r2"));
     assert_eq!(rooms.again(), [frame("join", "r1")]);
+    // who fill in a form together wait for what is typed: it is sent sooner while one is joined
+    let form = |kind: &str| serde_json::json!({"form": kind, "key": "aa", "tab": "t1"});
+    let idle = rooms.poll();
+    rooms.note(&form("join"));
+    assert!(rooms.poll() < idle);
+    assert_eq!(rooms.again().len(), 1, "the session joins it again itself");
+    rooms.note(&form("leave"));
+    assert_eq!(rooms.poll(), idle);
     let changed = serde_json::json!({"topic": "calc:r1", "type": "changed", "seq": 4});
     let pushed = crate::tui::socket_push(&changed);
     assert!(pushed.frame && pushed.message == changed);
@@ -165,7 +177,19 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
                 (403, vec![], r#"{"errors": "no session"}"#.to_string())
             }
         }
-        ("/rest/login", Some(code)) if code == "123456" => {
+        // a sent code is good only in the session that asked for it: the first try there is wrong and moves the
+        // session to a new id, and the second is posted to that one
+        ("/rest/login", Some(code)) if code == "000000" => {
+            assert_eq!(request.headers.get("cookie").map(String::as_str), Some("JSESSIONID=s1"));
+            (
+                200,
+                vec![("Set-Cookie", "JSESSIONID=s2; Path=/; HttpOnly")],
+                r#"{"secondFactorRequired": true}"#.to_string(),
+            )
+        }
+        ("/rest/login", Some(code))
+            if code == "123456" && request.headers.get("cookie").map(String::as_str) == Some("JSESSIONID=s2") =>
+        {
             (200, vec![], r#"{"loggedIn": true, "loginKey": "K1"}"#.to_string())
         }
         _ => (
@@ -192,6 +216,10 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
         }
     );
     assert_eq!(http.send_code("ada", "Secret1!", "F1").unwrap(), "F1");
+    assert!(matches!(
+        http.login("ada", "Secret1!", "000000"),
+        Err(LinkError::Code(_))
+    ));
     assert_eq!(http.user(), None);
     http.login("ada", "Secret1!", "123456").unwrap();
     assert_eq!(http.user().as_deref(), Some("ada"));
@@ -199,7 +227,16 @@ fn the_tui_signs_in_with_a_second_factor_and_keeps_the_key() {
 
     let taken = lock(&taken).clone();
     let paths: Vec<&str> = taken.iter().map(|request| request.path.as_str()).collect();
-    assert_eq!(paths, ["/rest/login", "/rest/login", "/rest/sendOtp", "/rest/login"]);
+    assert_eq!(
+        paths,
+        [
+            "/rest/login",
+            "/rest/login",
+            "/rest/sendOtp",
+            "/rest/login",
+            "/rest/login"
+        ]
+    );
     // the pre-authenticating login asks for no key
     assert_eq!(taken[1].form.get("createLoginKey"), None);
     assert_eq!(taken[2].form.get("factorId").map(String::as_str), Some("F1"));
@@ -254,6 +291,9 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
             tui: false,
             remember: false,
             page: String::new(),
+            // what the screen shown was opened for reaches the server ([`crate::tui::Link`] sets it)
+            page_parameters: if path == "/apps/show" { "houseId=H+2" } else { "" }.to_string(),
+            suite: if path == "/apps/show" { "home" } else { "" }.to_string(),
         })
         .unwrap()
     };
@@ -264,6 +304,12 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
         .contains(r#""oneTimeValue":"shown""#));
     send("/outside", "GET");
     let taken = lock(&taken);
+    let page_header = moqui_core::screen::PAGE_PARAMETERS_HEADER.to_ascii_lowercase();
+    let told: Vec<_> = taken.iter().map(|request| request.headers.get(&page_header)).collect();
+    assert_eq!(told, [None, None, Some(&"houseId=H+2".to_string()), None]);
+    let suite_header = moqui_core::screen::SUITE_HEADER.to_ascii_lowercase();
+    let told: Vec<_> = taken.iter().map(|request| request.headers.get(&suite_header)).collect();
+    assert_eq!(told, [None, None, Some(&"home".to_string()), None]);
     assert_eq!(
         taken[1].headers.get("cookie").map(String::as_str),
         Some("moqui.session=first")
@@ -276,6 +322,22 @@ fn screen_redirects_keep_session_cookies_in_memory_with_their_scope() {
     assert!(taken
         .iter()
         .all(|request| request.headers.get("login_key").map(String::as_str) == Some("K1")));
+}
+
+/// The server knows a frame of a form filled in together by its first name, whatever its values hold.
+#[test]
+fn a_frame_of_a_form_begins_with_its_kind() {
+    let frame = serde_json::json!({ "field": "a", "form": "set", "value": { "form": "x" } });
+    assert_eq!(
+        socket_text(&frame),
+        r#"{"form":"set","field":"a","value":{"form":"x"}}"#
+    );
+    assert_eq!(
+        socket_text(&serde_json::json!({ "form": "join" })),
+        r#"{"form":"join"}"#
+    );
+    let other = serde_json::json!({ "topic": "calc:1", "a": 1 });
+    assert_eq!(socket_text(&other), other.to_string());
 }
 
 #[test]

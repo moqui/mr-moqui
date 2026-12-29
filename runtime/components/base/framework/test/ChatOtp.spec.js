@@ -64,11 +64,13 @@ spec({
             }
         })
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat codes spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat codes spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.(chat|comms)\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat codes spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.(chat|comms)\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - DAY)})
         sys(() => ec.entity.find("moqui.security.UserPreference").condition("userId", "in", USERS).deleteAll())
         shared.team = room(A, {roomName: "Otp team", memberUserIdList: [B]})
@@ -164,9 +166,16 @@ feature("the codes of the last minutes are a member's own, newest first (the des
         })
         const member = as(B, PRIV + "get#RecentCodes", {})
         const stranger = as(C, PRIV + "get#RecentCodes", {})
-        return {codes: Array.from(member.codeList || []).map((one) => one.code), room: (member.codeList || [])[0], stranger}
+        // out of the member's sight (Spam), then back
+        const outOfSight = (filterEnumId) => sys(() => ec.entity.find("moqui.chat.ChatRoomMember").condition({chatRoomId: shared.team, userId: B})
+            .updateAll({filterEnumId}))
+        outOfSight("CmfSpam")
+        const inSpam = Array.from(as(B, PRIV + "get#RecentCodes", {}).codeList || []).filter((one) => one.chatRoomId == shared.team)
+        outOfSight(null)
+        return {inSpam, codes: Array.from(member.codeList || []).map((one) => one.code), room: (member.codeList || [])[0], stranger}
     },
-    then({codes, room, stranger}) {
+    then({inSpam, codes, room, stranger}) {
+        inSpam.length == 0
         codes == ["4821", "663344", "551177"]
         room.roomName == "Otp team"
         room.chatRoomId == shared.team

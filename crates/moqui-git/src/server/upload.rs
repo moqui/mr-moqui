@@ -45,7 +45,8 @@ fn v0_capabilities(advertised: &Advertised) -> String {
 }
 
 /// The v0/v1 ref advertisement: HEAD (when its branch has commits) and every ref, each annotated tag followed by
-/// what it peels to; an empty repository advertises only its capabilities.
+/// what it peels to; an empty repository advertises only its capabilities. A repository whose own history was cut (a
+/// shallow mirror) says where after them, as git does, so a clone of it is shallow there too.
 pub(crate) fn advertise_v0(out: &mut dyn Write, advertised: &Advertised) -> Result<(), Error> {
     let caps = v0_capabilities(advertised);
     let mut first = true;
@@ -76,6 +77,9 @@ pub(crate) fn advertise_v0(out: &mut dyn Write, advertised: &Advertised) -> Resu
         bytes.extend_from_slice(caps.as_bytes());
         bytes.push(b'\n');
         pktline::data(out, &bytes).map_err(io_error)?;
+    }
+    for id in &advertised.shallow {
+        pktline::text(out, &format!("shallow {id}")).map_err(io_error)?;
     }
     pktline::flush(out).map_err(io_error)
 }
@@ -353,8 +357,9 @@ impl Send<'_> {
     /// Work out the shallow boundary of `request`, adding wants for unshallowed commits. The response's shallow
     /// lines and the grafts for the walk.
     fn shallow(&self, request: &mut Request) -> Result<(plan::ShallowInfo, HashSet<ObjectId>), Error> {
-        let info = if request.deepen.deepens() {
-            plan::shallow(self.store, &mut request.wants, &request.deepen)?
+        let store_shallow = !self.advertised.shallow.is_empty();
+        let info = if request.deepen.deepens() || store_shallow {
+            plan::shallow(self.store, &mut request.wants, &request.deepen, store_shallow)?
         } else {
             plan::ShallowInfo::default()
         };
@@ -810,7 +815,7 @@ fn fetch_v2(
         threads,
     };
     let (info, grafts) = sender.shallow(&mut request)?;
-    if request.deepen.deepens() || !request.deepen.client_shallow.is_empty() {
+    if request.deepen.deepens() || !request.deepen.client_shallow.is_empty() || !advertised.shallow.is_empty() {
         pktline::text(out, "shallow-info").map_err(io_error)?;
         for id in &info.shallow {
             pktline::text(out, &format!("shallow {id}")).map_err(io_error)?;

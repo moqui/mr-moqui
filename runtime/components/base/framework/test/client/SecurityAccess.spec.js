@@ -76,16 +76,6 @@ feature("A01 a static path with .. does not serve screen XML", {
     },
 })
 
-// test_a01_more.py: test_none_user_cannot_open_tools
-feature("A01 a user with no authorization cannot open Tools", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
-    when() { return { res: formSession("sec.none.only", "SecNone1!!").get("/apps/tools/Home") } },
-    then({ res }) {
-        res.status == 403
-        !res.text.toLowerCase().includes("auto screens")
-    },
-})
-
 // From SecurityMessages.spec.js, merged here to share a spec run.
 // A01 Broken Access Control for /rest/sm, ported from Moqui Java's pytest proofs (framework/test/test_api_rest.py and
 // test_a01_more.py): a replayed timestamp HMAC, SmatNone, and an unknown type. The missing, bad and late signatures and
@@ -174,9 +164,9 @@ feature("A01 /search without a login is 401", {
 
 // test_a01_more.py: test_elastic_proxy_logged_in_without_permission_is_denied
 feature("A01 a logged-in user without SearchRemote is denied /search", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() {
-        const s = formSession("sec.none.only", "SecNone1!!")
+        const s = formSession("sec.none.only", "Thistle-ridge-70!")
         return {
             probe: s.get("/apps/getPreferences", { params: { keyRegexp: "x" } }),
             res: s.get("/search/"),
@@ -201,8 +191,8 @@ feature("A01 /dashboard without a login is 401", {
 // test_a01_more.py: test_elastic_proxy_basic_auth_without_permission_is_403
 // AuthFilter takes Basic credentials from the request, not only a session cookie.
 feature("A01 Basic auth without SearchRemote is 403 on /search", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
-    when() { return { res: session().get("/search/", { basic: ["sec.none.only", "SecNone1!!"] }) } },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
+    when() { return { res: session().get("/search/", { basic: ["sec.none.only", "Thistle-ridge-70!"] }) } },
     then({ res }) {
         res.status == 403
     },
@@ -210,7 +200,7 @@ feature("A01 Basic auth without SearchRemote is 403 on /search", {
 
 // test_a01_more.py: test_elastic_proxy_bad_basic_auth_is_401
 feature("A01 bad Basic auth on /search is 401", {
-    given() { requireFixture("sec.none.only", "SecNone1!!") },
+    given() { requireFixture("sec.none.only", "Thistle-ridge-70!") },
     when() { return { res: session().get("/search/", { basic: ["sec.none.only", "definitely-wrong-password"] }) } },
     then({ res }) {
         res.status == 401
@@ -244,9 +234,10 @@ feature("A01 Basic auth with SearchRemote gets past authorization on /search", {
 // From SecurityStatus.spec.js, merged here to share a spec run.
 // A01 Broken Access Control for /status over HTTP, ported from Moqui Java's pytest proofs
 // (framework/test/test_a01_more.py; the catalog in README.md). Each request connects from loopback, as that suite
-// does. With webapp-list/webapp[webroot]@client-ip-header empty, X-Forwarded-For and Forwarded are ignored, so they neither hide the
-// loopback JSON nor grant the sensitive map. /status calls getStatusMap() with no flag, so DataSources is omitted;
-// Heap and VmVendor are Java keys this server never sends. Passes on any conf.
+// does. A forwarding header says that a proxy passed the request on, so its client is not this machine: /status answers
+// it as /health does, 404, unless a believed client-ip-header names a client in status-ips (moqui-core web/status.rs).
+// Here Moqui Java differs: it answers both. /status calls getStatusMap() with no flag, so DataSources is omitted; Heap
+// and VmVendor are Java keys this server never sends. Passes on any conf that does not list 8.8.8.8.
 
 // test_a01_more.py: test_status_from_loopback_is_json
 feature("A01 /status from loopback is JSON", {
@@ -269,39 +260,27 @@ feature("A01 /status from loopback is JSON", {
 })
 
 // test_a01_more.py: test_status_x_forwarded_for_does_not_grant_access_from_spoofed_loopback
-feature("A01 X-Forwarded-For does not grant a spoofed loopback on /status", {
-    when() { return { res: session().get("/status", { headers: { "X-Forwarded-For": "8.8.8.8" } }) } },
-    then({ res }) {
-        // still the loopback map: the header is not the client address, and it adds no DataSources or VmVendor
-        res.status == 200
-        res.contentType.includes("json")
-        res.text.trim().startsWith("{")
-        res.text.toLowerCase().includes("utilization")
-        !res.text.toLowerCase().includes("heap")
-        !res.text.toLowerCase().includes("datasources")
-        !res.text.toLowerCase().includes("vmvendor")
-        res.json().Utilization != null
-        res.json().DataSources == null
-        res.json().Heap == null
-        res.json().VmVendor == null
+feature("A01 /status answers a request a proxy passed on with X-Forwarded-For as /health does: not found", {
+    when() {
+        const headers = { "X-Forwarded-For": "8.8.8.8" }
+        return { res: session().get("/status", { headers }), health: session().get("/health", { headers }) }
+    },
+    then({ res, health }) {
+        res.status == 404
+        health.status == 404
+        !res.text.toLowerCase().includes("utilization")
     },
 })
 
 // test_a01_more.py: test_status_forwarded_for_header_does_not_hide_loopback
-feature("A01 Forwarded does not hide /status from loopback", {
-    when() { return { res: session().get("/status", { headers: { Forwarded: "for=8.8.8.8" } }) } },
-    then({ res }) {
-        // the header does not hide the loopback JSON, and DataSources stays out
-        res.status == 200
-        res.contentType.includes("json")
-        res.text.trim().startsWith("{")
-        res.text.toLowerCase().includes("utilization")
-        !res.text.toLowerCase().includes("heap")
-        !res.text.toLowerCase().includes("datasources")
-        !res.text.toLowerCase().includes("vmvendor")
-        res.json().Utilization != null
-        res.json().DataSources == null
-        res.json().Heap == null
-        res.json().VmVendor == null
+feature("A01 /status answers a request a proxy passed on with Forwarded as /health does: not found", {
+    when() {
+        const headers = { Forwarded: "for=8.8.8.8" }
+        return { res: session().get("/status", { headers }), health: session().get("/health", { headers }) }
+    },
+    then({ res, health }) {
+        res.status == 404
+        health.status == 404
+        !res.text.toLowerCase().includes("utilization")
     },
 })

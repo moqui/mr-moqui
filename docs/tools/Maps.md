@@ -43,6 +43,9 @@ Three artifact groups in `tools/data/MapsSecurityData.xml`:
   saved-view, overlay and place services, each acting on the signed-in user's own (a shared overlay is read through its
   file's drive access), the offline package services (`estimate#`, `create#`, `update#`, `cancel#`, `delete#Package`,
   `find#Packages`, `get#PackageAccess`: the user's own packages only), and the address and place search (`find#Places`).
+  A search at a service outside this server asks for the permission `MAPS_OUTSIDE_SEARCH` besides, which `MAPS_USERS` has not: the
+  framework grants it to `ADMIN`, mr-boss to `BOSS_USERS`, and an installation to the groups of its other Maps users
+  who are to have it ([Address and place search](#address-and-place-search)).
 - `MAPS_DIALOG`: LocalMap and its transitions, the effective configuration, the user's own preferences
   (`get#Preferences`), the postal lookup (`get#PostalLocation`, public reference data only), the map-source check (`MapSourceServices.get#SourceAccess`, [Archives](#archives)) and the adapter registry, for every signed-in user (`ALL_USERS`, always-allow, not inherited). Opening a record's map needs neither the Maps app, System
   nor any app's access.
@@ -66,6 +69,11 @@ outline profile (`OUTLINE`, the default) and the OpenFreeMap provider and profil
 provider under Configuration, run its test (which enables it when it passes), enable the OpenFreeMap profile and make
 it the default. A provider is enabled only by a passing test of its configuration as it is; a profile drawn from a
 provider that has not passed is not drawn, whatever its own state, and Configuration says why.
+
+**An application's profile.** A profile with no basemap (`basemapLayerId` empty) is drawn over the installation's default
+profile: its basemap and projection, and its view unless the profile has one, while the layers and overrides are the
+profile's own. An application that opens Maps with layers of its own (`profileId`, as IronStone HOME's `HOME`) so follows the
+default an administrator chooses. While that cannot be drawn it is drawn over the outline.
 
 The installation-wide switches are attributes of the `maps` conf element (`MoquiDefaultConf.xml`), set in a conf file
 or the environment (`moqui_conf__maps__external_requests`) and shown read-only under Configuration:
@@ -351,7 +359,12 @@ A user adds a geographic file (the formats below) as a personal overlay with Add
 upload, kept as it was sent in `Maps/overlays` of their personal drive ("My files"; a name already there gets "name
 (2).ext"), or a file chosen with the drive picker (basic-comms' `FilePickerServices` through Browse's `pickerData`,
 `pickerFolder` and `pickerSearch`: the drives they may open, their folders, recent files and a search by name, listing only
-files of those formats), which stays where it is (`MapServices.store#Overlay`, `MapOverlays.js`). The file is read before
+files of those formats), which stays where it is (`MapServices.store#Overlay`, `MapOverlays.js`). **Show on a map** in the menu
+of a GeoJSON, TopoJSON, EsriJSON, GPX, KML, GML, WKT or WKB file (in Files, a mail or a page; the `file-opener` of `Maps.xml`)
+opens Browse with `fileSource`, and so Add overlay with that file chosen; it is added when Add overlay is pressed, and
+the map then goes to its area (`bounds` of `store#Overlay`). A drive's file
+is then a pick of that drive; a message's or a page's is read where it is and, once it is found to draw, kept in
+`Maps/overlays` as an upload is. In the terminal Browse says that a file is added in the browser. The file is read before
 anything is kept (`MapSourceServices.convert#Overlay`, in Rust: `moqui-lib` `geo/overlay.rs` and a reader a format in
 `geo/overlay/`), an upload as its bytes, so a binary format arrives whole:
 
@@ -377,8 +390,15 @@ dependencies for what a few hundred lines do. The rules every format shares:
 - At most `maps@overlay-max-bytes` (10 MiB, within `maps@import-max-bytes`), and at most a position for every four of its
   bytes in all its features, whatever the format (only a format whose features share parts could pass it), and at most 4 MiB of characters as the
   GeoJSON it is served as: an overlay is drawn whole in the browser. At most `maps@max-features` features (5000 when that
-  is 0, which turns only record layers off); a file with more is refused, not cut. A label or description is read from at
-  most eight times its kept length, so a large field costs no more than a short one.
+  is 0, which turns only record layers off); a file with more is refused, not cut, and so is one with more than 50,000
+  features left out (or `maps@max-features`, when that is more). A label or description is read from at
+  most eight times its kept length, so a large field costs no more than a short one, and a table's columns for them are
+  found once in its header.
+- Large files are read in turns, for reading one may take many times its size in memory: of the files of a MiB or more
+  (a zip of 64 KiB or more) two at once on a server, of different users. The others wait up to 20 seconds; past that, or
+  with six of one user's or ten in all already read or waiting, adding one is refused (`BUSY`, try again) and showing one
+  is a 503: the map says that the server is busy with other large files, asks again up to four times with a longer pause
+  each time (from 5 to 40 seconds, `map.busyPauses`), and leaves Retry.
 - Coordinates WGS84 (GPX and KML always are), Web Mercator or a [registered projection](#projections), converted: a GeoJSON or TopoJSON file's pre-2016 `crs`, an
   EsriJSON `spatialReference` (WKID 4326, or 3857, 102100 and Web Mercator's other codes; none is WGS84, noted), a GML
   geometry's `srsName` or the nearest one above it (EPSG:4326 as a URN or an `opengis.net/def/crs` URL is latitude first,
@@ -415,11 +435,13 @@ upload in `Maps/overlays`, a picked file where it is, which the user must be abl
 `MapOverlayTiles` ServiceJob starts as the user (`MapSourceServices.build#OverlayTiles`, `MapOverlays.js`). It cuts the
 file into vector tiles in Rust (`generalize#Overlay`, `moqui-tools` `maps_simplify.rs` over `moqui-lib` `geo/tiles.rs`,
 `geo/simplify.rs` and `geo/mvt.rs`): projected to Web Mercator, and for each zoom from 0 simplified by Douglas–Peucker to
-half a pixel of a 256-pixel tile, clipped to each tile it touches with a small buffer (Sutherland–Hodgman for rings,
+half a pixel of a 256-pixel tile (in time that goes by its positions: a line that would take far more than lines do is
+cut into pieces of 256 points, each simplified by itself, which keeps a few points more), clipped to each tile it touches
+with a small buffer (Sutherland–Hodgman for rings,
 Liang–Barsky for lines), points thinned to one a pixel, written as one MVT layer `overlay` with each feature's label and
 description. It stops at the first zoom from 12 that keeps every position and point (a map draws that zoom's tiles larger
-past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. Before a zoom is made
-its cost is counted without making it: the feature and tile pairs it would clip (two million at most; a feature's tiles
+past it), at zoom 14, or before a zoom that would pass a limit, the note on the row saying which. The shapes are
+simplified first; then, before a zoom's tiles are made, their cost is counted without making them: the feature and tile pairs it would clip (two million at most; a feature's tiles
 counted from its own points and segments, not only its box, so points far apart or a line across the antimeridian count
 the tiles they touch), the label and description text those pairs carry (256 MiB), and the positions clipped over the
 whole run (100 million); then the tiles allowed (50,000) and their compressed bytes (64 MiB). A zoom is made a tile at a
@@ -435,13 +457,16 @@ tile. A drive that keeps it in git outside Git LFS is refused (every tile would 
 overlay, or a failed run, leaves the archive in the user's files, as removing an overlay leaves its file. Browse then draws it from the tile transition above, as `overlay:ID` with the archive's
 revision, which checks the reader's access to the overlay's **file** in its drive on every request, as the overlay
 transition does: a share of the file reaches its tiles, and a revoked share is refused at the next request. Layers shows
-the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one;
-Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting twice as long each time up to a minute and not
+the run's progress (written to the row in a transaction of its own after each zoom and at most once a second within one,
+as its shapes are simplified and its tiles made; Browse asks for it with a light call, `get#OverlayTilesStatus`, waiting
+twice as long each time up to a minute and not
 while the page is hidden) with **Stop simplifying** (`cancel#OverlayTiles`: the run reads it when it writes its progress
 and stops), and the user is notified when it ends (topic `MapOverlayTiles`). The row records its job run: a run that
 ended without saying so (its run gone or ended, or older than the job's hour-long transaction) is ended by Stop
 simplifying or by adding the file again, and the outcome is written in a transaction of its own. Adding the file again simplifies it again; until then a change of the file does not change its
-tiles. The MVT writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
+tiles. A user has two files being simplified or waiting at most (`TILES_RUNNING`), and the runs of one job take every
+job worker but one ([External systems](../security/External-Systems.md)), so other jobs go on beside them. The MVT
+writer, the simplification and the clipping are our own, not the `mvt` or `geo` crates (MIT or
 Apache-2.0), which bring a protobuf runtime or a dozen geometry crates for these few functions.
 
 **Editing.** Edit, beside one of the user's own overlays under Layers (not one shared with them, not one simplified into
@@ -499,7 +524,8 @@ is. While `maps@external-requests` is false nothing is sent. The test and the re
 
 `MapServices.find#Places` (`MapGeocoders.js`) asks one provider, the enabled, tested geocoder first by `sequenceNum` that may
 be asked now (an outside one while outside requests are on, the local one while a region's addresses are active), for a
-text. The local geocoder answers from this server's rows ([Overture addresses](#overture-addresses)); an outside one is asked by
+text. An outside one is asked only for a user who has `MAPS_OUTSIDE_SEARCH`; anybody else has the local one, and with none is
+told that outside search is not turned on for them (`SEARCH_NOT_PERMITTED`), with nothing sent. The local geocoder answers from this server's rows ([Overture addresses](#overture-addresses)); an outside one is asked by
 one GET with no credentials, following no redirect, ten seconds, reading at most 1 MiB of the answer whether or
 not it says its length (`text(maxBytes)` of the RestClient), to no internal address unless the provider is allowed the
 private network, and only when its allowed operations are empty or name geocode or search. Each candidate has its label, point, match kind (address, street, postal,
@@ -532,7 +558,9 @@ plain `longitude`, `latitude` and `label` (with `pick=true` to let the user choo
 `countryGeoId` (an address with no point), and `dialogId` when the dialog's id is not `LocalMapDialog` (a list with one
 per row). Optional for any of them: `profileId`, a consumer's map profile (HOME's), which the effective configuration's
 precedence weighs as any consumer's (a profile the user may not be offered falls back), and `routeApp`, the host app
-whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse.
+whose routes the record's [links](#record-links) resolve to; Open in Maps carries both to Browse. With `passRecord` false
+Open in Maps carries the place and not the record (its point, or an approximate one's area): for a wrapper whose
+records are read only under its app's own root, which Browse is not.
 
 - **A record.** LocalMap reads the record's place in its actions through `get#EffectiveConfig`, which calls the
   registered adapter's `get#RecordMapContext` as the user; the adapter checks access first (no record layer's adapter
@@ -588,7 +616,7 @@ never `component://tools/screen/Maps/LocalMap.xml`:
 ```
 
 Leave `storeLocation` out where the app offers no Choose location. An app whose routes the record's links should resolve to
-sets `routeApp` (a field of its wrapper before the include, or a parameter of its View map). The app's mount narrows what is shown; it never grants
+sets `routeApp` (a field of its wrapper before the include, or a parameter of its View map), as it sets `profileId` and `passRecord`. The app's mount narrows what is shown; it never grants
 authority, and the dialog does not need the app's other grants or System's.
 
 ### Record adapters
@@ -603,8 +631,8 @@ only the key. The framework's test adapter (`framework/test/service/org/moqui/ma
 
 ### Record links
 
-An adapter names its record's links by route key (`{label, route, parameters}`: Mantle's `partyDetail`, `facilityDetail`,
-`assetDetail`), never a URL. A component registers where a key goes in its app as a `moqui.maps.MapRoute` seed row:
+An adapter names its record's links by route key (`{label, route, parameters}`: Mantle's `partyDetail`, `eventDetail`,
+`facilityDetail`, `assetDetail`), never a URL. A component registers where a key goes in its app as a `moqui.maps.MapRoute` seed row:
 `routeKey`, `routeApp` (the app whose maps it is for, empty for every app's), `urlTemplate` (a path of this site with
 `{name}` placeholders of the link's parameters, each URL-encoded: `/apps/myapp/Party/PartyDetail?partyId={partyId}`),
 `screenLocation` (the screen whose grant opens it), `priority` (lower first) and `componentName`:
@@ -629,6 +657,10 @@ resolves Mantle's keys itself under its mount (mr-boss `service/ironstone/shared
 `routeApp` alone does not keep rows of no app out: the app's rows come first and those of no app after them. An app that
 resolves its links itself sets `routeLinks` false on its wrapper (a field before the include, or a parameter of View map),
 and LocalMap shows none of `record.resolvedLinks`; BOSS's wrapper does so, and sets `routeApp` `boss` for Browse.
+
+The same rows serve links that are on no map: a component gives keys of its own for its pages and reads them with the
+exports of `MapRoutes.js`, `rowsOf` and `firstRoute`. Mantle's `mantle.record.RecordRouteServices` does so for a record of a
+household, with keys that begin `page.`.
 
 ## Geo data
 
@@ -984,7 +1016,9 @@ there until it is deleted there, also after the server revokes access to what is
 so does the apps' [privacy notice](../Privacy.md). It is kept in the app's own files, readable only by the app, outside
 the account's store (`client/data/<account>.packages/`). A personal device keeps it across sign-outs; a shared device's
 go with the account's data at its sign-out, and removing an account always deletes them. The server records which
-device downloaded which revision (`MapPackageDownload`); the account's Devices list does not show them yet. Browsing a
+device downloaded which revision (`MapPackageDownload`), and the account's Apps and devices list shows them: under each of
+the user's own devices the packages its key downloaded, each at the newest revision it took and marked when built again
+since (`get#DevicePackages`, by `/qapps/clientDevices`); a renewed device key keeps them. Browsing a
 package sends nothing: no tile, style or search leaves the device, and only a saved place goes to the server, when it
 answers.
 
@@ -1018,7 +1052,8 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   once.
 - **Who a share is for.** A user the owner may message (the chat directory's rule, `ChatServices.get#RefusedUsers`: a
   user it refuses, or one who blocked the owner, answers as one that does not exist, and so does an account that cannot
-  sign in); a group the owner is in now (never `ALL_USERS` or a group of external users); a contact of the owner's XMPP
+  sign in); a group `find#ShareGroups` offers them, which is one they are in now (never `ALL_USERS` or a group of external users;
+  [Groups of an application](#groups-of-an-application)); a contact of the owner's XMPP
   roster (`username@xmpp-server@domain`, a person of one of the owner's direct rooms, a user of this server, since XMPP
   has no federation); or one guest link a share, whose token is answered once by the call that makes it and kept only
   as its digest (as `ResourceShare`'s link). Each person added is told who shares with them and until when (the
@@ -1031,10 +1066,11 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   (the latest position, and a kept trail in pages of up to 1000 points) answer the owner and the share's current
   audience only: a user whose entry is not revoked, or a member of a group whose entry is not revoked who is in the
   entry's snapshot and whose membership row of the snapshot is still current, checked again at every read and every
-  push. A viewer sees the latest position and a kept trail the server received from when the audience first reached
-  them only (by the server's receive time, `receivedDate`, never the device's; from their entry's `fromDate`, or their
-  group snapshot's `reachedDate`, kept when the group is added again only for the same membership row), so no position
-  reported before a person was added, or while they were out of the group, reaches them; the owner sees everything.
+  push. A viewer sees, and is pushed, only positions both taken by the device (`observedDate`, its minute for an
+  approximate share) and received by the server (`receivedDate`) from when the audience first reached them on (their
+  entry's `fromDate`, or their group snapshot's `reachedDate`, kept when the group is added again only for the same
+  membership row), so no position taken before a person was added, or while they were out of the group, reaches them, a
+  batch sent later included; the owner sees everything.
 - **A group's snapshot** (`LocationShareAudienceMember`) is the group's members when the owner adds the group, each with
   the membership row that makes them one, less every one the chat directory refuses the owner at that act (its hooks,
   the external-caller rule, the people who blocked the owner; a block made later applies at the next re-add, as for a
@@ -1050,7 +1086,11 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   `SHARE_NOT_FOUND` to every call, an administrator's included, and a household's organizer, a group's owner or a
   manager has no reader of them either. The generic entity tools, entity REST, entity-auto services and the agents'
   `data` tool refuse the seven entities, an administrator's included (`moqui-entity` `sensitive.rs`). Positions never
-  go to a log, a telemetry attribute, an error message, a notification row or a cache.
+  go to a log, a telemetry attribute, an error message, a notification row or a cache. Monitor shows counts only
+  ([Monitoring](Monitoring.md), System › Monitor › Live location): `get#LiveShareCounts` answers how many shares are on
+  now, how many of them have a guest link that was not taken out or a chat link (a share with both is in both counts)
+  and how many end within the hour, and nothing of any share. It is not one of `LocationShareServices`: it runs under
+  the System app's screens and is refused to every other signed-in user, a share's owner included.
 - **What the server's operator can still reach.** These services keep a share from other users, not from whoever runs
   the server: an administrator who signs in as the person (`ADMIN_LOGIN_AS`) sees what that person sees; a holder of the
   Tools SQL runner reads the tables; a holder of the sealed script permission (`GROOVY_SHELL_WEB`), or any server
@@ -1059,6 +1099,20 @@ The share count is serialized by a `moqui.server.NamedLock` row with scope `Loca
   and see pushes in transit; and the database, its backups and its own logs hold what the tables hold. Who shared with
   whom and until when (never a position) stays in the entity audit log and in the `LocationShared` notification rows of
   the people told, under their own retention.
+
+### Groups of an application
+
+`LocationServices.find#ShareGroups` answers the groups the user may share with, by name, and with `userGroupIdList` the names of
+those groups for a list of whom a share is with. Browse's choices, the lists of a share's audience, the reminder's mail and the refusal
+`GROUP_NOT_ALLOWED` all ask it. A component whose user groups people know by another name, or whose groups are no circle of
+people, changes `groupList` in a service ECA after it (`when="post-service"`), as Mantle does for a household (`MapsHousehold.secas.xml`).
+
+A group in a share is told to its owner with the people it reaches and as of when, `peopleText` of its entry ("4 people, as of
+Tuesday"): the members of the snapshot who are still in the group, and the last time the owner added it.
+
+When a person's place in an application ends that let others share with them, `end#SharesWithUser` (not remote) ends what the
+people it is given, or the members a group has now, share with that person: their entry is revoked, and a share left with nobody
+ends. What they see by a group or a room ends with their membership (`end#GroupShares`, `end#RoomShares`).
 
 ### The owner's acts
 
@@ -1186,7 +1240,26 @@ accepted invite:
   the share keeps a trail, and goes out on the share's topic to the audience's current users only (and to its XMPP
   contacts, [Over XMPP](#over-xmpp)), never saved as a notification or pushed to a phone. The stored and answered
   `observedDate` of an approximate share is rounded down to the minute; the push itself goes out when the report comes,
-  so its arrival tells the time.
+  so its arrival tells the time. A report may carry the device's `batteryLevel` (a whole percent, 0 to 100, else 400
+  `BAD_BATTERY`), kept with the latest position and the trail point and shown to the audience with them.
+- **Batches.** A device that had no network sends what it kept in one batch: `report#Positions` (the
+  `reportClientLocations` transition) with `positions`, a JSON list of 1 to 500 `{latitude, longitude, accuracy,
+  heading, speed, batteryLevel, observedDate}` (epoch milliseconds, required). The share, device and audience checks
+  are the report's; the batch counts as one report for the interval. Each position is checked alone and taken in the
+  order of its time: one not later than the newest taken is a duplicate, so a batch sent again after a lost answer is
+  taken once; a bad one is dropped and the rest are taken. Each taken goes on a kept trail, at the pace of single
+  reports (one nearer to the point before it than half of the interval is left out of the trail), and the newest becomes
+  the latest position and is pushed once. The answer gives `taken`, `duplicates`, `dropped` and `throughDate`, the newest
+  time the batch held, up to which the device lets go of what it kept.
+- **The Android app.** Its service keeps the latest unsent fix, or the ordered queue when the owner chose a trail (`LocationQueue.kt`: AES-GCM with a data key sealed by the
+  Android Keystore, at most 100,000 fixes or 7 days a share). Approximate fixes are reduced to a cell and minute
+  before storage. Replaying a previously stored minute cannot overwrite it. The service sends batches, or one point at a time to a
+  server without `reportClientLocations`, at once when a network comes back. Fixes come every 10 s while the phone
+  moves and every 5 min at balanced accuracy once it was still for 2 min; the significant motion sensor speeds them up
+  again. An ongoing share is not ended by the phone at its end: the server moves it. The shares sent are kept in the
+  app's preferences: a phone restart or an app update sends them again with "Allow all the time" (with a notice), or
+  else the next app open asks to resume them. After a share starts, the app asks for "Allow all the time" and to be left
+  out of battery optimization, each with its reason.
 
 ### Precision
 
@@ -1209,8 +1282,9 @@ for that share, for its days after the share ends (at most `location@trail-max-d
 time (`delete#Trail`, Delete trail). The hourly job (`clean#LocationShares`) ends the shares past their end, deletes the
 trails whose purge date has come (`trailPurgeDate`, set when the share ends) and removes the shares ended more than
 `location@trail-max-days` ago, with their audience, their snapshot and their chat links (`ChatLiveShare`, which stay
-until then so that a block or a removal from a room still reaches a share sent there). Each part goes on when one share
-fails, which is logged by its id.
+until then so that a block or a removal from a room still reaches a share sent there, also after its message has
+disappeared). Each part goes on when one share fails, which is logged by its id; a share whose chat links could not be
+deleted is kept, with them, for the next run.
 
 ### Devices
 
@@ -1289,7 +1363,7 @@ feed a share where there is no other network: a MeshCore advert carries its radi
 hears it. The owner turns it on for a share ("Also use my mesh radio's position (to everyone who sees this share)" in
 My location shares; `takeMeshLocation` on `create#Share` and `update#Share`, audited, off by default; the audience is
 the same, so the version stays). Over a trusted link to the radio only (a serial radio, a loopback TCP address, or one
-whose network an administrator trusts), since anyone who can take a radio over could send a position for any address.
+whose network an administrator trusts), since a radio on TCP is only as safe as its network.
 The adapter passes an advert from a registered address to `report#MeshPosition` as its
 user, and each such share takes it under its own rules (the rate, the values, staleness, an approximate share's cell)
 as it takes a position from the device: its latest position (`LocationLatest.positionSource` `mesh`), its trail, its
@@ -1362,7 +1436,8 @@ effective configuration's `locationShares` and a share's device (another device 
 and Send from this device, the app's `reportClientLocation` and `stopClientLocation`, a renewed key, and over XMPP an
 XMPP position taken by the share with XMPP contacts only and each report pushed to those contacts alone),
 `framework/test/LocationShares.spec.js` (with the XMPP opt-in: none refused, the contacts alone reached, the version
-raised), with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); a mesh radio's advert taken
+raised), the groups of an application, what a share says of a group's people and the end of what is shared with one person in
+`framework/test/LocationShareGroups.spec.js`, with the XMPP session's side in `moqui-xmpp` (`session::tests`, user location); a mesh radio's advert taken
 by a share that takes it and not by one that does not, and the Mesh radios layer for a bridge administrator only,
 `moqui-channels` `mesh::tests::care`; the phone's sending, `moqui-client` `location_tests.rs` (`report_location`: the
 newest point only, 429, stale, the clock, a 410, 404, another device or a sign-out stopping it), `moqui-mobile`
@@ -1472,6 +1547,9 @@ device's rounded up and its time to the minute; an ended share hidden, 410 to a 
 a trail kept only when chosen, deleted by its owner and purged past its days; the audit rows with no position; a link's
 token answered once and only its digest kept), with the generic tools' refusal of the seven entities in Rust
 (`moqui-entity` `sensitive.rs`) and the agents' `data` tool's (`moqui-llm` `core_tests.rs`).
+Monitor's counts are `tools/test/MonitorLiveShares.spec.js` (the counts by kind and by end, a stopped share and one
+past its end left out, an ongoing share's end, the screen's one render with nothing of a share in it, and the service
+refused to a share's owner).
 The acceptance walk `LocationShareWalk` (`./moq accept tools --spec LocationShareWalk`, its fixture
 `LocationShareWalkFixtures`) is the whole of it in three browsers: a share started from Browse's Share my location
 with a group and the chip saying so, seen in Shared with me with its marker moved by push, extended, a member taken out

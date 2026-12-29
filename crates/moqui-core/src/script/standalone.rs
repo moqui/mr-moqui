@@ -34,6 +34,10 @@ impl Host for Interrupt {
     fn interrupt(&mut self) -> bool {
         (self.0)()
     }
+
+    fn regexp_step_limit(&mut self) -> Option<u64> {
+        Some(crate::script::REGEXP_STEPS)
+    }
 }
 
 impl Standalone {

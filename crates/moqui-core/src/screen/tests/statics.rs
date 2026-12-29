@@ -302,6 +302,40 @@ fn the_template_holds_no_request_data_and_compiles_without_with() {
     assert!(html.contains("<template v-if=\"(item != null)\">"), "{html}");
 }
 
+/// The lanes of a server-static list: the settings and one `lane` slot in the template, a tree's deepest level, and the names of
+/// the view's fields in the rows of its form request, as text the client reads.
+#[test]
+fn a_static_list_has_its_lanes_and_the_fields_they_read() {
+    let context = ExecutionContextFactory::test_context();
+    let output = render(context.factory(), "/Steps.qvt", &[]);
+    assert_eq!(output.status, 200, "{}", output.body_text());
+    let html = html_of(context.factory(), "Steps", "/Steps");
+    for expected in [
+        ":lanes=\"{",
+        "'laneField':'actor'",
+        "'nextField':'next'",
+        "'numberField':'stepId'",
+        "'laneOrder':(() =&gt; { try { return (actorList); }",
+        "'linkTransition':'/Steps/link','linkParameters':$mq.merge($mq.given({'storyId':$scope['storyId'],'mapId':$scope['mapId']}),{'storyId':",
+        "'linkScreen':'/Land','linkScreenParameters':$mq.merge($mq.given({'landId':$scope['landId']}),{'storyId':",
+        "'createTitle':ec.resource.expand('Add ${storyId}',{'storyId':",
+        "'createScreen':'/Land','createParameters':$mq.merge($mq.given({'landId':$scope['landId']}),{'storyId':",
+        "'transition':'/Steps/link','parameters':$mq.merge($mq.given({'storyId':$scope['storyId'],'mapId':$scope['mapId']}),{'listName':",
+        "'maxLevel':1",
+        "<template v-slot:lane=",
+    ] {
+        assert!(html.contains(expected), "{expected} in {html}");
+    }
+    let rows = json_of(&render(context.factory(), "/Steps/actions/StepForm", &[]));
+    let row = &rows["stepList"][0];
+    assert_eq!(
+        [&row["stepId"], &row["actor"], &row["next"]],
+        ["S1", "Buyer", "S2"],
+        "{rows}"
+    );
+    assert!(row.get("unshown").is_none(), "{rows}");
+}
+
 /// A server-static anchor uses the alias screen path. The transition path stays available for a submit. The parameters
 /// the target gives a link are in the template as scope reads under the link's own, as the server render reads them.
 #[test]
@@ -416,6 +450,9 @@ fn actions_answers_the_package_without_the_lists_and_with_plain_values() {
     assert_eq!(package["item"]["note"], "ZEBRA note");
     assert!(package.get("password").is_none(), "{package}");
     assert!(package["item"].get("currentPassword").is_none(), "{package}");
+    // nor are a record's custom fields, which may be limited to groups
+    let limited = crate::testing::json_fields::SHUT_VALUE;
+    assert!(!output.body_text().contains(limited), "{package}");
     // the list of the form-list is a request of its own
     assert!(package.get("itemList").is_none(), "{package}");
     golden("Items.package.json", &String::from_utf8(output.body.clone()).unwrap());
@@ -451,6 +488,10 @@ fn a_form_request_answers_its_rows_and_page_keys() {
     assert_eq!(rows[1]["name"], "ZEBRA row two");
     // an entry's key that no column shows and the template does not read is left out (SEC-RTE-02)
     assert!(rows[0].get("owner").is_none(), "{body}");
+    assert!(
+        !body.to_string().contains(crate::testing::json_fields::SHUT_VALUE),
+        "{body}"
+    );
     // the body is the context-shaped map, not a bare array
     assert!(body.is_object());
     golden("Items.ItemList.json", &output.body_text());
@@ -692,6 +733,8 @@ fn a_status_chip_is_bound_over_the_scope_in_a_static_template() {
     let (html, report) = static_fixture("StatusChips");
     for expected in [
         r#"<q-chip square class="q-ma-none m-tonal text-primary q-ml-sm" id="Headline" icon="sym_o_rocket_launch" :label="ec.l10n.localize('Released')"><q-tooltip v-text="ec.l10n.localize('Since Monday')"></q-tooltip></q-chip>"#,
+        // a record's key: no tonal class or color, and its value not localized (the browser localizes the template)
+        r#"<q-chip dense square class="q-ma-none q-mr-sm text-mono" id="RecordKey" :label="ec.resource.expand('${recordId}',{'recordId':()=&gt;(recordId)})"></q-chip>"#,
         r#"<q-chip dense square class="q-ma-none m-tonal text-negative" :label="ec.l10n.localize('Overdue')"></q-chip>"#,
         r#"<template v-if="(showHidden)"><template v-if="#,
         // the color checked in the browser as on the server: a value that is no color name is grey-7
@@ -1044,6 +1087,11 @@ fn hidden_parameters_pass_through_and_all_checked_read_the_scope() {
     assert_eq!(output.status, 200, "{}", output.body_text());
     assert_eq!(header(&output, "X-Moqui-Qvt"), "static-template");
     let html = html_of(factory, "Pass", "/Pass");
+    // the keys of the texts the server makes, without their digests
+    let html = regex::Regex::new("mqPlain_[0-9a-f]+")
+        .unwrap()
+        .replace_all(&html, "mqPlain")
+        .into_owned();
     assert!(
         html.contains("$mq.merge(($scope['mqPassThrough']||{}),{'partyId':$scope['partyId'],'fromStatus':(statusId)},"),
         "{html}"
@@ -1058,11 +1106,11 @@ fn hidden_parameters_pass_through_and_all_checked_read_the_scope() {
         "{html}"
     );
     assert!(
-        html.contains(":row-initial=\"(_ctx) =&gt; ({'rowId':$mq.str($scope['rowId'])})\""),
+        html.contains(":row-initial=\"(_ctx) =&gt; ({'rowId':$mq.dflt($scope['mqPlain'],$mq.str($scope['rowId']))})\""),
         "{html}"
     );
     assert!(
-        html.contains("$mq.merge({'partyId':$scope['partyId']},{'rowId':$mq.str($scope['rowId']),'moquiFormName':'SingleRows','pageIndex':$mq.str($scope['pageIndex']||0)})"),
+        html.contains("$mq.merge({'partyId':$scope['partyId']},{'rowId':$mq.dflt($scope['mqPlain'],$mq.str($scope['rowId'])),'moquiFormName':'SingleRows','pageIndex':$mq.str($scope['pageIndex']||0)})"),
         "{html}"
     );
     assert!(
@@ -1075,7 +1123,7 @@ fn hidden_parameters_pass_through_and_all_checked_read_the_scope() {
         html.contains("$mq.url('/Pass',$mq.merge({},($scope['mqPassThrough']||{})),"),
         "{html}"
     );
-    let plain_at = html.find("Plain").expect("plain link");
+    let plain_at = html.find("'Plain'").expect("plain link");
     let plain_href = &html[html[..plain_at].rfind("<m-link").expect("plain m-link")..plain_at];
     assert!(
         plain_href.contains("$mq.url('/Pass',{},") && !plain_href.contains("mqPassThrough"),
@@ -1358,7 +1406,8 @@ fn a_server_static_template_names_its_client_libraries() {
     .unwrap();
     std::fs::write(
         dir.join("Root/Plain.xml"),
-        "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"plain\"/></widgets></screen>",
+        "<screen require-authentication=\"false\" server-static=\"qvt\"><widgets><label text=\"plain\"/>\
+         <section name=\"Terminal\" condition=\"sri.getRenderMode() === 'tui'\"><widgets><label text=\"typed\"/></widgets></section></widgets></screen>",
     )
     .unwrap();
     let root = dir.join("Root.xml").to_string_lossy().into_owned();
@@ -1382,6 +1431,8 @@ fn a_server_static_template_names_its_client_libraries() {
     let plain = get("/Plain.qvt");
     assert_eq!(header(&plain, "X-Moqui-Qvt"), "static-template");
     assert_eq!(plain.header("X-Moqui-Libraries"), None);
+    // the browser has no render to ask: the mode of a static template is written into its conditions
+    assert!(!plain.body_text().contains("getRenderMode"), "{}", plain.body_text());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

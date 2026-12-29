@@ -28,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     ChatBridgeInbound and ChatBridgeDelivery (org.moqui.chat.ChatBridgeServices, crates/moqui-core/src/service/chat_bridge.rs). -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dnc5e -->
     <entity entity-name="ChatRoom" package="moqui.chat" use="transactional" cache="never">
         <description>A room: a direct message between two or more users (CrtDirect, one per set of users, reused), a private
             group (CrtPrivate), a public room (CrtPublic) or a room bound to a record (CrtRecord, one per record). Who may
@@ -54,6 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             of them do not fit an index.</description></field>
         <field name="retentionDays" type="number-integer"><description>How many days the room keeps its events; empty for
             always. The daily job clean#ChatRetention deletes the older ones.</description></field>
+        <!-- hemp: framework:data-statement/ChatRoomRecord#d7ye4 -->
         <field name="messageTimerSeconds" type="number-integer"><description>Disappearing messages (plans/archive/Comms-Messaging.md
             §18.3 phase 16; ChatExpiryServices): a new message goes this many seconds after it is sent (30 to 2419200, 4
             weeks), on the server and on every device; empty is off. set#RoomTimer sets it.</description></field>
@@ -99,6 +101,10 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="chatRoomId"/></relationship>
         <relationship type="many" related="moqui.chat.ChatEvent" short-alias="events">
             <key-map field-name="chatRoomId"/></relationship>
+        <relationship type="one-nofk" title="LastMessage" related="moqui.security.UserAccount">
+            <key-map field-name="lastMessageUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastMessageActor" related="moqui.chat.ChatActor">
+            <key-map field-name="lastMessageActorId" related="chatActorId"/></relationship>
         <index name="CHAT_ROOM_RECORD"><index-field name="recordEntityName"/><index-field name="recordId"/></index>
         <index name="CHAT_ROOM_DIRECT" unique="true"><index-field name="directKeyHash"/></index>
         <index name="CHAT_ROOM_VISIBLE"><index-field name="visibilityEnumId"/><index-field name="archivedDate"/></index>
@@ -120,7 +126,8 @@ along with this software (see the LICENSE.md file). If not, see
         </master>
     </entity>
 
-    <entity entity-name="ChatRoomMember" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
+    <entity entity-name="ChatRoomMember" package="moqui.chat" watch="false" use="transactional" cache="never" generic-access="read">
         <description>An actor in a room, now (leftDate empty) or before: a local user (userId, the actor's own, kept here for
             the reads by user) or an external actor of a bridge (userId empty; C1). A member reads up to lastReadEventSeq; the events
             after it are unread. notificationLevelEnumId says what counts and notifies: every message (CnlAll), mentions
@@ -159,6 +166,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="roleEnumId"/></relationship>
         <relationship type="one" title="ChatNotificationLevel" related="moqui.basic.Enumeration" short-alias="notificationLevel">
             <key-map field-name="notificationLevelEnumId"/></relationship>
+        <relationship type="one-nofk" title="AddedBy" related="moqui.security.UserAccount">
+            <key-map field-name="addedByUserId" related="userId"/></relationship>
+        <relationship type="one" title="Filter" related="moqui.basic.Enumeration">
+            <key-map field-name="filterEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="RemovedBy" related="moqui.security.UserAccount">
+            <key-map field-name="removedByUserId" related="userId"/></relationship>
         <index name="CHAT_MEMBER_USER"><index-field name="userId"/><index-field name="leftDate"/></index>
         <index name="CHAT_MEMBER_ROOM_USER" unique="true"><index-field name="chatRoomId"/><index-field name="userId"/></index>
         <index name="CHAT_MEMBER_FILTER"><index-field name="filterEnumId"/></index>
@@ -195,6 +208,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="SetBy" related="moqui.security.UserAccount">
+            <key-map field-name="setByUserId" related="userId"/></relationship>
     </entity>
 
     <entity entity-name="ChatRoomMenuLink" package="moqui.chat" use="transactional" cache="never">
@@ -211,8 +226,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="setDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="SetBy" related="moqui.security.UserAccount">
+            <key-map field-name="setByUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dd2y6 -->
     <entity entity-name="ChatEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event of a room's timeline, numbered per room (eventSeq: 1, 2, ... in the order they happened).
             A message (CetMessage) has its content in contentJson: {body (safe HTML), mentions [userId], attachments
@@ -268,6 +286,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="senderActorId" related="chatActorId"/></relationship>
         <relationship type="one" title="ChatEventType" related="moqui.basic.Enumeration" short-alias="type">
             <key-map field-name="eventTypeEnumId"/></relationship>
+        <relationship type="one-nofk" title="RedactedBy" related="moqui.security.UserAccount">
+            <key-map field-name="redactedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="PinnedBy" related="moqui.security.UserAccount">
+            <key-map field-name="pinnedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="ThreadLast" related="moqui.security.UserAccount">
+            <key-map field-name="threadLastUserId" related="userId"/></relationship>
         <index name="CHAT_EVENT_THREAD"><index-field name="chatRoomId"/><index-field name="threadRootEventSeq"/></index>
         <index name="CHAT_EVENT_RELATES"><index-field name="chatRoomId"/><index-field name="relatesToEventSeq"/></index>
         <index name="CHAT_EVENT_EDITS"><index-field name="chatRoomId"/><index-field name="editsEventSeq"/></index>
@@ -304,6 +328,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_MENTION_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatEventRecord" package="moqui.chat" use="transactional" cache="never">
         <description>A record a message names (its record cards, contentJson's records), so which messages name a record is a
             query, and a merge or an import that changes the record's id reaches it: the JSON copy is for display. Written
@@ -351,6 +376,7 @@ along with this software (see the LICENSE.md file). If not, see
             <econdition entity-alias="CEM" field-name="eventSeq" operator="greater" to-entity-alias="CRM" to-field-name="lastReadEventSeq"/>
         </entity-condition>
     </view-entity>
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatAttachment" package="moqui.chat" use="transactional" cache="never">
         <description>A file of a message, stored as a DbResource under dbresource://chat/(room)/(attachment)/(file name).
             upload#Attachment makes the row before the message is sent (eventSeq empty); send#Message gives it the
@@ -364,10 +390,25 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="contentType" type="text-medium"/>
         <field name="fileSize" type="number-integer"/>
         <field name="uploadedByUserId" type="id"/>
+        <field name="firstUploadedByUserId" type="id"><description>Of a forward's copy: the user who first put the file into a
+            room, whose voice a voice note is (transcribe#VoiceNote). Empty for a file that is no copy</description></field>
         <field name="uploadedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" title="UploadedBy" related="moqui.security.UserAccount">
+            <key-map field-name="uploadedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="FirstUploadedBy" related="moqui.security.UserAccount">
+            <key-map field-name="firstUploadedByUserId" related="userId"/></relationship>
         <index name="CHAT_ATTACH_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
     </entity>
+    <view-entity entity-name="ChatAttachmentBytes" package="moqui.chat">
+        <description>The bytes of the files a user put into rooms, in all: the files, their renditions, and the posters and variants of
+            sounds and videos. Find with uploadedByUserId.</description>
+        <member-entity entity-alias="CA" entity-name="moqui.chat.ChatAttachment"/>
+        <alias entity-alias="CA" name="uploadedByUserId"/>
+        <alias entity-alias="CA" name="fileBytes" field="fileSize" function="sum"/>
+        <alias entity-alias="CA" name="renditionBytes" field="renditionSize" function="sum"/>
+        <alias entity-alias="CA" name="mediaBytes" field="mediaSize" function="sum"/>
+    </view-entity>
     <view-entity entity-name="ChatEventDueRoom" package="moqui.chat">
         <description>The rooms with events due (phase 16, expire#DueMessages): find with expireDate up to now, select
             chatRoomId and firstDue (grouped by room), so a round takes rooms, not one room's rows.</description>
@@ -399,6 +440,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatPoll" package="moqui.chat" use="transactional" cache="never">
         <description>A poll: a message (CetMessage, content.poll) whose options are ChatPollOption and whose votes are
             ChatPollVote. Anonymous: who voted is not shown. Multiple: a user may choose more than one option. It closes at
@@ -414,6 +456,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdByUserId" type="id"/>
         <field name="voterCount" type="number-integer"/>
         <relationship type="one" related="moqui.chat.ChatEvent" short-alias="event"/>
+        <relationship type="one-nofk" title="ClosedBy" related="moqui.security.UserAccount">
+            <key-map field-name="closedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="ChatPollOption" package="moqui.chat" use="transactional" cache="never">
         <description>An option of a poll, with the count of its votes.</description>
@@ -506,11 +552,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ownerUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" related="moqui.maps.LocationShare"/>
+        <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
         <index name="CHAT_LIVE_SHARE_OWNER"><index-field name="ownerUserId"/></index>
         <index name="CHAT_LIVE_SHARE_SHARE"><index-field name="locationShareId"/></index>
     </entity>
 
-    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dfr4c -->
+    <entity entity-name="ChatInviteLink" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A room's invite link, /join/&lt;token&gt; (plans/archive/Comms-Messaging.md §18.3 phase 17,
             org.moqui.chat.ChatInviteServices): a private room's moderators make them, any member of a public room. The token
             is found by its hash (tokenHash); its text is kept encrypted, so the room's moderators can copy it and show its QR
@@ -534,10 +584,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount" short-alias="createdBy">
             <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="RevokedBy" related="moqui.security.UserAccount">
+            <key-map field-name="revokedByUserId" related="userId"/></relationship>
         <index name="CHAT_INVITE_TOKEN" unique="true"><index-field name="tokenHash"/></index>
         <index name="CHAT_INVITE_ROOM"><index-field name="chatRoomId"/><index-field name="revokedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dfr4c -->
     <entity entity-name="ChatJoinRequest" package="moqui.chat" use="transactional" cache="never">
         <description>A person's request to join a room (plans/archive/Comms-Messaging.md §18.3 phase 17): from an invite link with
             approval (chatInviteLinkId), from a person taken out of the room coming back by a link, or from Browse (a listed
@@ -547,24 +600,30 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="userId" type="id"/>
         <field name="chatInviteLinkId" type="id"/>
-        <field name="statusEnumId" type="id"/>
-        <field name="note" type="text-medium"/>
+        <field name="statusId" type="id"/>
+        <field name="comments" type="text-medium"/>
         <field name="requestedDate" type="date-time"/>
         <field name="decidedDate" type="date-time"/>
         <field name="decidedByUserId" type="id"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
-        <relationship type="one" title="ChatJoinRequestStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_JOIN_REQ_ROOM"><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
-        <index name="CHAT_JOIN_REQ_USER"><index-field name="userId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="ChatJoinRequestStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatInviteLink"/>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <index name="CHAT_JOIN_REQ_ROOM"><index-field name="chatRoomId"/><index-field name="statusId"/></index>
+        <index name="CHAT_JOIN_REQ_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Join Request Status" enumTypeId="ChatJoinRequestStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CjrPending" enumCode="pending" enumTypeId="ChatJoinRequestStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Approved" enumId="CjrApproved" enumCode="approved" enumTypeId="ChatJoinRequestStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Denied" enumId="CjrDenied" enumCode="denied" enumTypeId="ChatJoinRequestStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Cancelled" enumId="CjrCancelled" enumCode="cancelled" enumTypeId="ChatJoinRequestStatus" sequenceNum="4"/>
-            <moqui.basic.Enumeration description="Expired" enumId="CjrExpired" enumCode="expired" enumTypeId="ChatJoinRequestStatus" sequenceNum="5"/>
+            <moqui.basic.StatusType statusTypeId="ChatJoinRequestStatus" description="Chat Join Request Status"/>
+            <moqui.basic.StatusItem statusId="CjrPending" statusTypeId="ChatJoinRequestStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CjrApproved" statusTypeId="ChatJoinRequestStatus" statusCode="approved" sequenceNum="2" description="Approved"/>
+            <moqui.basic.StatusItem statusId="CjrDenied" statusTypeId="ChatJoinRequestStatus" statusCode="denied" sequenceNum="3" description="Denied"/>
+            <moqui.basic.StatusItem statusId="CjrCancelled" statusTypeId="ChatJoinRequestStatus" statusCode="cancelled" sequenceNum="4" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="CjrExpired" statusTypeId="ChatJoinRequestStatus" statusCode="expired" sequenceNum="5" description="Expired"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrApproved" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrDenied" transitionName="Deny"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CjrPending" toStatusId="CjrExpired" transitionName="Expire"/>
         </seed-data>
     </entity>
 
@@ -579,23 +638,25 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>The invited person</description></field>
         <field name="invitedByUserId" type="id"/>
         <field name="invitedDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="decidedDate" type="date-time"/>
         <field name="joinedDate" type="date-time"><description>When the accepted invite let its person in: once only</description></field>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one-nofk" title="InvitedBy" related="moqui.security.UserAccount" short-alias="invitedBy">
             <key-map field-name="invitedByUserId" related="userId"/></relationship>
-        <relationship type="one" title="ChatRoomInviteStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="ChatRoomInviteStatus" related="moqui.basic.StatusItem" short-alias="status"/>
         <index name="CHAT_ROOM_INVITE_ROOM"><index-field name="chatRoomId"/><index-field name="userId"/></index>
-        <index name="CHAT_ROOM_INVITE_USER"><index-field name="userId"/><index-field name="statusEnumId"/></index>
+        <index name="CHAT_ROOM_INVITE_USER"><index-field name="userId"/><index-field name="statusId"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Room Invite Status" enumTypeId="ChatRoomInviteStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CriPending" enumCode="pending" enumTypeId="ChatRoomInviteStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Accepted" enumId="CriAccepted" enumCode="accepted" enumTypeId="ChatRoomInviteStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Declined" enumId="CriDeclined" enumCode="declined" enumTypeId="ChatRoomInviteStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Expired" enumId="CriExpired" enumCode="expired" enumTypeId="ChatRoomInviteStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatRoomInviteStatus" description="Chat Room Invite Status"/>
+            <moqui.basic.StatusItem statusId="CriPending" statusTypeId="ChatRoomInviteStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CriAccepted" statusTypeId="ChatRoomInviteStatus" statusCode="accepted" sequenceNum="2" description="Accepted"/>
+            <moqui.basic.StatusItem statusId="CriDeclined" statusTypeId="ChatRoomInviteStatus" statusCode="declined" sequenceNum="3" description="Declined"/>
+            <moqui.basic.StatusItem statusId="CriExpired" statusTypeId="ChatRoomInviteStatus" statusCode="expired" sequenceNum="4" description="Expired"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriDeclined" transitionName="Decline"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CriPending" toStatusId="CriExpired" transitionName="Expire"/>
         </seed-data>
     </entity>
 
@@ -667,7 +728,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="UserStatus" package="moqui.security" use="transactional" cache="never">
+    <entity entity-name="UserStatus" package="moqui.security" watch="false" use="transactional" cache="never">
         <description>A user's presence and status (design-drawers-commons §1.8), set from the account menu: online, away, do
             not disturb or invisible, a status text with an emoji, and a time it clears at. The client's heartbeat keeps
             lastSeenDate (offline after a few minutes without one) and lastActiveDate (away after the CHAT_AUTO_AWAY_MINUTES
@@ -699,6 +760,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Actors and bridges (plans/archive/Comms-Framework.md §4.1, §4.3, §4.4; C1) ========== -->
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#d0sbe -->
     <entity entity-name="ChatActor" package="moqui.chat" use="transactional" cache="never" sequence-primary-prefix="XA">
         <description>Who acts in chat: a local user (CakLocal, userId; agents are local service users) or an external actor
             of a bridge (CakExternal, chatExternalUserId), never both, each unique within its kind. An external actor has no
@@ -724,7 +786,8 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
-    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#dcawf -->
+    <entity entity-name="ChatBridge" package="moqui.chat" use="transactional" cache="never" generic-access="read">
         <description>A connector account or federated network: one row each. typeEnumId is the network; adapterName picks the
             ChatBridgeAdapter registered through moqui_core::extension that serves it (empty: the network's code; an SMS
             bridge's names its provider's adapter: sms for Telnyx; an RCS bridge, CbtRcs, rcs-twilio or rcs-sinch; a GroupMe bridge,
@@ -749,6 +812,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="webhookPublicKey" type="text-medium"/>
         <field name="webhookToleranceSeconds" type="number-integer"/>
         <field name="statusId" type="id"/>
+        <field name="held" type="text-indicator"><description>Y while a bridge that signs in as its person waits because
+            their account here is closed: nothing is sent and no webhook taken, by an edge node either</description></field>
         <field name="lastStatusDate" type="date-time"/>
         <field name="lastError" type="text-long"/>
         <field name="lastErrorDate" type="date-time"/>
@@ -810,6 +875,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#duf6y -->
     <entity entity-name="ChatRoomBridge" package="moqui.chat" use="transactional" cache="never">
         <description>A connector's mapping of a Moqui room to a room or conversation elsewhere (externalRoomId), in from it,
             out to it or both (directionEnumId). An external room has one active mapping (thruDate empty) per bridge; delivery
@@ -851,6 +917,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatBridgeDirection" related="moqui.basic.Enumeration" short-alias="direction">
             <key-map field-name="directionEnumId"/></relationship>
+        <relationship type="one-nofk" title="Member" related="moqui.chat.ChatActor">
+            <key-map field-name="memberChatActorId" related="chatActorId"/></relationship>
+        <relationship type="one-nofk" title="AddedBy" related="moqui.security.UserAccount">
+            <key-map field-name="addedByUserId" related="userId"/></relationship>
         <index name="CHAT_ROOM_BRIDGE_ROOM"><index-field name="chatRoomId"/><index-field name="thruDate"/></index>
         <index name="CHAT_ROOM_BRIDGE_EXT"><index-field name="chatBridgeId"/><index-field name="externalRoomId"/></index>
         <index name="CHAT_ROOM_BRIDGE_MEMBER"><index-field name="memberChatActorId"/><index-field name="thruDate"/></index>
@@ -863,6 +933,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#dpf0v -->
     <entity entity-name="ChatExternalUser" package="moqui.chat" use="transactional" cache="never">
         <description>A person on a bridge's network, unique on the bridge and their id there (externalUserId: for a native
             endpoint the JID or Matrix ID). linkedUserId is a verified puppet link to a local user: provenance, never
@@ -903,6 +974,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="ChatEventOrigin" related="moqui.basic.Enumeration" short-alias="origin">
             <key-map field-name="originEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoomBridge"/>
         <index name="CHAT_EVENT_EXT_ID" unique="true"><index-field name="chatBridgeId"/><index-field name="externalRoomId"/><index-field name="externalEventId"/></index>
         <index name="CHAT_EVENT_EXT_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
         <seed-data>
@@ -928,28 +1000,36 @@ along with this software (see the LICENSE.md file). If not, see
         <description>An authenticated batch from a bridge (the Matrix application service transaction contract), stored
             before it is acknowledged: the bridge and its transaction id are unique together, so a batch sent again does
             nothing. batchJson is the bounded batch, outcomesJson each item's outcome by its itemId (accepted, duplicate,
-            echo, waiting, stale, rejected with a reason code). statusEnumId: CbiReceived (stored, not yet worked),
-            CbiWaiting (items wait for their target's mapping), CbiDone. Kept 30 days, longer than a provider retries. A
+            echo, waiting, stale, rejected with a reason code). statusId: CbiReceived (stored, not yet worked),
+            CbiWaiting (items wait for their target's mapping or their files), CbiDone. Kept 30 days, longer than a provider retries. A
             webhook event applied that is no batch (an SMS provider's opt-out signal, SmsServices.note#SmsOptSignal) is a
             CbiDone row with transactionId signal:(event id) and no items, so the same event is never applied twice.</description>
         <field name="chatBridgeId" type="id" is-pk="true"/>
         <field name="transactionId" type="text-medium" is-pk="true"/>
         <field name="receivedDate" type="date-time"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="itemCount" type="number-integer"/>
         <field name="waitingCount" type="number-integer"/>
         <field name="batchJson" type="text-very-long"/>
         <field name="outcomesJson" type="text-very-long"/>
         <field name="processedDate" type="date-time"/>
+        <field name="filesDate" type="date-time"><description>When the files a sender's own server holds (an item's
+            filesLater) may be fetched: set while the batch waits for them, moved on by the node that fetches
+            them.</description></field>
+        <field name="filesSource" type="text-medium"><description>Whose those files are (the sender's domain): one of a
+            source is worked at a time, and only so many wait.</description></field>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
-        <relationship type="one" title="ChatInboundStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="CHAT_INBOUND_STATUS"><index-field name="statusEnumId"/><index-field name="receivedDate"/></index>
+        <relationship type="one" title="ChatInboundStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <index name="CHAT_INBOUND_STATUS"><index-field name="statusId"/><index-field name="receivedDate"/></index>
+        <index name="CHAT_INBOUND_FILES"><index-field name="filesDate"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Inbound Status" enumTypeId="ChatInboundStatus"/>
-            <moqui.basic.Enumeration description="Received" enumId="CbiReceived" enumCode="received" enumTypeId="ChatInboundStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Waiting for targets" enumId="CbiWaiting" enumCode="waiting" enumTypeId="ChatInboundStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Done" enumId="CbiDone" enumCode="done" enumTypeId="ChatInboundStatus" sequenceNum="3"/>
+            <moqui.basic.StatusType statusTypeId="ChatInboundStatus" description="Chat Inbound Status"/>
+            <moqui.basic.StatusItem statusId="CbiReceived" statusTypeId="ChatInboundStatus" statusCode="received" sequenceNum="1" description="Received"/>
+            <moqui.basic.StatusItem statusId="CbiWaiting" statusTypeId="ChatInboundStatus" statusCode="waiting" sequenceNum="2" description="Waiting for targets"/>
+            <moqui.basic.StatusItem statusId="CbiDone" statusTypeId="ChatInboundStatus" statusCode="done" sequenceNum="3" description="Done"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiReceived" toStatusId="CbiWaiting" transitionName="Wait"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiReceived" toStatusId="CbiDone" transitionName="Finish"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CbiWaiting" toStatusId="CbiDone" transitionName="Finish"/>
         </seed-data>
     </entity>
 
@@ -969,10 +1049,11 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="CHAT_WEBHOOK_REFUSED_DATE"><index-field name="refusedDate"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#df9hi -->
     <entity entity-name="ChatBridgeDelivery" package="moqui.chat" use="transactional" cache="never">
         <description>One local event to one destination (a connector's mapping), written in the event's transaction and
             unique on the event and mapping. idempotencyKey goes with every attempt; dependsOnDeliveryId is the delivery of
-            the message an edit, reaction or delete needs first. statusEnumId: CdsPending, CdsAccepted (remoteEventId is the
+            the message an edit, reaction or delete needs first. statusId: CdsPending, CdsAccepted (remoteEventId is the
             network's id), CdsFailed (permanent, or out of attempts: visible, with an authorized retry), CdsUncertain (an
             attempt whose result was lost to a destination that cannot dedupe: it may or may not have arrived). A worker
             holds a row while it sends (leaseOwner until leaseExpireDate). The row stays after the event's content is
@@ -984,7 +1065,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatBridgeId" type="id"/>
         <field name="idempotencyKey" type="text-medium"/>
         <field name="dependsOnDeliveryId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="attemptCount" type="number-integer"/>
         <field name="nextAttemptDate" type="date-time"/>
         <field name="lastAttemptDate" type="date-time"/>
@@ -997,17 +1078,27 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="acceptedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
-        <relationship type="one" title="ChatDeliveryStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="ChatDeliveryStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" title="DependsOnDelivery" related="moqui.chat.ChatBridgeDelivery">
+            <key-map field-name="dependsOnDeliveryId" related="chatBridgeDeliveryId"/></relationship>
         <index name="CHAT_DELIVERY_EVENT" unique="true"><index-field name="chatRoomId"/><index-field name="eventSeq"/><index-field name="chatRoomBridgeId"/></index>
-        <index name="CHAT_DELIVERY_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="CHAT_DELIVERY_MAPPING"><index-field name="chatRoomBridgeId"/><index-field name="statusEnumId"/><index-field name="eventSeq"/></index>
+        <index name="CHAT_DELIVERY_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
+        <index name="CHAT_DELIVERY_MAPPING"><index-field name="chatRoomBridgeId"/><index-field name="statusId"/><index-field name="eventSeq"/></index>
         <seed-data>
-            <moqui.basic.EnumerationType description="Chat Delivery Status" enumTypeId="ChatDeliveryStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="CdsPending" enumCode="pending" enumTypeId="ChatDeliveryStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Accepted" enumId="CdsAccepted" enumCode="accepted" enumTypeId="ChatDeliveryStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Failed" enumId="CdsFailed" enumCode="failed" enumTypeId="ChatDeliveryStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Uncertain" enumId="CdsUncertain" enumCode="uncertain" enumTypeId="ChatDeliveryStatus" sequenceNum="4"/>
+            <moqui.basic.StatusType statusTypeId="ChatDeliveryStatus" description="Chat Delivery Status"/>
+            <moqui.basic.StatusItem statusId="CdsPending" statusTypeId="ChatDeliveryStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="CdsAccepted" statusTypeId="ChatDeliveryStatus" statusCode="accepted" sequenceNum="2" description="Accepted"/>
+            <moqui.basic.StatusItem statusId="CdsFailed" statusTypeId="ChatDeliveryStatus" statusCode="failed" sequenceNum="3" description="Failed"/>
+            <moqui.basic.StatusItem statusId="CdsUncertain" statusTypeId="ChatDeliveryStatus" statusCode="uncertain" sequenceNum="4" description="Uncertain"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsPending" toStatusId="CdsUncertain" transitionName="Lose the Answer"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsAccepted" transitionName="Accept"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsUncertain" toStatusId="CdsPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsFailed" toStatusId="CdsPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="CdsFailed" toStatusId="CdsAccepted" transitionName="Accept"/>
         </seed-data>
     </entity>
 
@@ -1036,6 +1127,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="ChatUserActivityKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="activityKindEnumId"/></relationship>
+        <relationship type="one-nofk" title="Actor" related="moqui.security.UserAccount">
+            <key-map field-name="actorUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatActor"/>
         <index name="CHAT_ACTIVITY_USER"><index-field name="userId"/><index-field name="activityDate"/></index>
         <index name="CHAT_ACTIVITY_EVENT"><index-field name="chatRoomId"/><index-field name="eventSeq"/></index>
         <index name="CHAT_ACTIVITY_MESSAGE"><index-field name="chatRoomId"/><index-field name="messageEventSeq"/></index>
@@ -1074,7 +1168,7 @@ along with this software (see the LICENSE.md file). If not, see
             unencrypted. A pending or held push of the same device and room takes a new message in (messageCount, the
             newest eventSeq): a phone offline for a week gets one per room. kindEnumId: PokMessage (a notification to show,
             high priority) or PokClear (the room was read on another device: remove its notification, normal priority).
-            statusEnumId: PosPending, PosHeld (the user is on do not disturb: sent as one summary when it ends), PosSent
+            statusId: PosPending, PosHeld (the user is on do not disturb: sent as one summary when it ends), PosSent
             (its push service took it: sentDate; ackedDate once the app showed it, ack#Push), PosFailed (gone, refused, out
             of tries or out of time), PosDropped (read before it was sent). A worker holds a row while it sends it
             (leaseOwner until leaseExpireDate). pushOutboxId is the push id the device acknowledges.</description>
@@ -1084,7 +1178,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="chatRoomId" type="id"/>
         <field name="eventSeq" type="number-integer"/>
         <field name="kindEnumId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="messageCount" type="number-integer"/>
         <field name="mention" type="text-indicator"><description>Y: one of its messages mentions or replies to the user</description></field>
         <field name="payloadJson" type="text-very-long"/>
@@ -1103,21 +1197,31 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.user.WebPushSubscription" short-alias="device"/>
         <relationship type="one" title="PushOutboxKind" related="moqui.basic.Enumeration" short-alias="kind">
             <key-map field-name="kindEnumId"/></relationship>
-        <relationship type="one" title="PushOutboxStatus" related="moqui.basic.Enumeration" short-alias="status">
-            <key-map field-name="statusEnumId"/></relationship>
-        <index name="PUSH_OUTBOX_DUE"><index-field name="statusEnumId"/><index-field name="nextAttemptDate"/></index>
-        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
-        <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusEnumId"/></index>
+        <relationship type="one" title="PushOutboxStatus" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <index name="PUSH_OUTBOX_DUE"><index-field name="statusId"/><index-field name="nextAttemptDate"/></index>
+        <index name="PUSH_OUTBOX_DEVICE"><index-field name="webPushSubscriptionId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
+        <index name="PUSH_OUTBOX_USER"><index-field name="userId"/><index-field name="chatRoomId"/><index-field name="statusId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Push Outbox Kind" enumTypeId="PushOutboxKind"/>
             <moqui.basic.Enumeration description="Message" enumId="PokMessage" enumCode="message" enumTypeId="PushOutboxKind" sequenceNum="1"/>
             <moqui.basic.Enumeration description="Clear" enumId="PokClear" enumCode="clear" enumTypeId="PushOutboxKind" sequenceNum="2"/>
-            <moqui.basic.EnumerationType description="Push Outbox Status" enumTypeId="PushOutboxStatus"/>
-            <moqui.basic.Enumeration description="Pending" enumId="PosPending" enumCode="pending" enumTypeId="PushOutboxStatus" sequenceNum="1"/>
-            <moqui.basic.Enumeration description="Held (do not disturb)" enumId="PosHeld" enumCode="held" enumTypeId="PushOutboxStatus" sequenceNum="2"/>
-            <moqui.basic.Enumeration description="Sent" enumId="PosSent" enumCode="sent" enumTypeId="PushOutboxStatus" sequenceNum="3"/>
-            <moqui.basic.Enumeration description="Failed" enumId="PosFailed" enumCode="failed" enumTypeId="PushOutboxStatus" sequenceNum="4"/>
-            <moqui.basic.Enumeration description="Dropped (read first)" enumId="PosDropped" enumCode="dropped" enumTypeId="PushOutboxStatus" sequenceNum="5"/>
+            <moqui.basic.StatusType statusTypeId="PushOutboxStatus" description="Push Outbox Status"/>
+            <moqui.basic.StatusItem statusId="PosPending" statusTypeId="PushOutboxStatus" statusCode="pending" sequenceNum="1" description="Pending"/>
+            <moqui.basic.StatusItem statusId="PosHeld" statusTypeId="PushOutboxStatus" statusCode="held" sequenceNum="2" description="Held (do not disturb)"/>
+            <moqui.basic.StatusItem statusId="PosSent" statusTypeId="PushOutboxStatus" statusCode="sent" sequenceNum="3" description="Sent"/>
+            <moqui.basic.StatusItem statusId="PosFailed" statusTypeId="PushOutboxStatus" statusCode="failed" sequenceNum="4" description="Failed"/>
+            <moqui.basic.StatusItem statusId="PosDropped" statusTypeId="PushOutboxStatus" statusCode="dropped" sequenceNum="5" description="Dropped (read first)"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosHeld" transitionName="Hold"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosPending" toStatusId="PosDropped" transitionName="Drop"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosPending" transitionName="Release"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosSent" transitionName="Send"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosHeld" toStatusId="PosDropped" transitionName="Drop"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosFailed" toStatusId="PosPending" transitionName="Try Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="PosSent" toStatusId="PosDropped" transitionName="Drop"/>
         </seed-data>
     </entity>
     <!-- ========== end activity and push ========== -->
@@ -1161,13 +1265,19 @@ along with this software (see the LICENSE.md file). If not, see
     <entity entity-name="ChatCommandMore" package="moqui.chat" runtime="true" use="transactional" cache="never">
         <description>The rest of the last chat command answer in a room that was cut to fit its network, which the room's
             next more gives: one row per room, replaced by the next answer, taken by more, ignored after expireDate (30
-            minutes) or for another user.</description>
+            minutes) or for another user. chatBridgeId and externalRoomId are where the command's line came from, empty for
+            a local session: over a bridge, more gives only what was asked from the same place. answerKind commandLine is an
+            answer of the command line's commands, whose more is gated as they are.</description>
         <field name="chatRoomId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
+        <field name="answerKind" type="text-short"/>
+        <field name="chatBridgeId" type="id"/>
+        <field name="externalRoomId" type="text-medium"/>
         <field name="restText" type="text-very-long"/>
         <field name="totalChars" type="number-integer"><description>The whole answer's size, for the note of what is left</description></field>
         <field name="expireDate" type="date-time"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
     <!-- ========== end chat commands ========== -->
 
@@ -1204,8 +1314,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="strangersEnabled" type="text-indicator"/>
         <field name="trustNetwork" type="text-indicator"><description>Y: an administrator trusts the network of this TCP
             radio, so its registered addresses' lines count as verified senders (a chat command), as a serial radio's and
-            one on a loopback address do; anyone on that network can take the radio over and post as any registered
-            user</description></field>
+            one on a loopback address do. A radio on TCP has no password, so it is only as safe as its network</description></field>
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatBridge" short-alias="bridge"/>
         <relationship type="one" title="MeshNetwork" related="moqui.basic.Enumeration" short-alias="network">
@@ -1286,6 +1395,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="MR"/>
         <alias-all entity-alias="MRS"><exclude field="meshRadioId"/></alias-all>
     </view-entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="ChatAddress" package="moqui.chat" use="transactional" cache="never">
         <description>A registered address of a user: in the first version a mesh radio's key (networkEnumId MnMeshCore,
             externalKey its full public key in hex), linked by its holder with a one-time code. Its direct messages to the
@@ -1323,8 +1433,12 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="usedDate" type="date-time"/>
         <field name="chatAddressId" type="id"><description>The address it linked</description></field>
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="Network" related="moqui.basic.Enumeration">
+            <key-map field-name="networkEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatAddress"/>
         <index name="CHAT_ADDRESS_CODE"><index-field name="codeHash"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="MeshFollow" package="moqui.chat" use="transactional" cache="never">
         <description>A room a radio's holder follows on the mesh, with its short tag (tagNum: the 1 of "1 Ops"; 0 is the
             user's room with the node, for commands). Each follow has a room mapping of its own (chatRoomBridgeId: a
@@ -1348,6 +1462,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
         <relationship type="one-nofk" related="moqui.chat.ChatRoomBridge" short-alias="mapping"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatActor"/>
         <index name="MESH_FOLLOW_KEY"><index-field name="chatBridgeId"/><index-field name="externalKey"/><index-field name="thruDate"/></index>
         <index name="MESH_FOLLOW_MAPPING"><index-field name="chatRoomBridgeId"/></index>
     </entity>
@@ -1364,22 +1480,28 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="adminFromDate" type="date-time"/>
         <field name="adminThruDate" type="date-time"><description>Admin commands end then, when set</description></field>
         <field name="lastSenderStamp" type="number-integer"><description>The sender timestamp (seconds, as the sending
-            radio set it) of the last command line accepted from it: a later line's may not be earlier</description></field>
+            radio set it) of the last command line accepted from it: a later line's may not be earlier. Empty where the
+            network's messages carry no time</description></field>
         <field name="failureCount" type="number-integer"><description>Failures in a row (a wrong code, a bad MAC, a
             replay, a wrong confirmation): each doubles the wait before the next try, 30 seconds to an hour</description></field>
         <field name="nextAttemptDate" type="date-time"><description>No command line from it is taken before then
             (the backoff of failureCount)</description></field>
         <field name="commandKey" type="text-medium" encrypt="true"><description>An app's command key, 32 random bytes in
             base64url (create#CommandKey, over IP): each command line from it ends with ~(counter).(MAC)</description></field>
+        <field name="commandLoginKey" type="text-medium"><description>The stored hash (UserLoginKey.loginKey) of the device
+            key that made the command key: revoking the device ends the command key and turns admin off, renewing the key
+            moves it (service/mesh_admin.rs)</description></field>
         <field name="lastCounter" type="number-integer"><description>The last command counter accepted under the key</description></field>
     </extend-entity>
     <extend-entity entity-name="ChatCommand" package="moqui.chat">
         <field name="changing" type="text-indicator"><description>Y: the command changes something, so over a mesh it runs
             only when the same address sends its confirmation number</description></field>
     </extend-entity>
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#djad2 -->
     <entity entity-name="MeshAdminTrust" package="moqui.chat" use="transactional" cache="never">
         <description>The trusted mark: an admin other than the user (holding MESH_ADMIN_TRUST) lets the user's registered
-            addresses open an admin session with unlock alone, without a second factor. It trades the second factor's
+            addresses open an admin session with unlock alone, without a second factor (on a network whose messages carry no
+            time, Meshtastic, only with a command key). It trades the second factor's
             defence of a stolen radio for access: lock all and the notices remain. Ends at thruDate, or when removed.</description>
         <field name="meshAdminTrustId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
@@ -1391,6 +1513,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="GrantedBy" related="moqui.security.UserAccount" short-alias="grantedBy">
             <key-map field-name="grantedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="EndedBy" related="moqui.security.UserAccount">
+            <key-map field-name="endedByUserId" related="userId"/></relationship>
         <index name="MESH_ADMIN_TRUST_USER"><index-field name="userId"/><index-field name="thruDate"/></index>
     </entity>
     <entity entity-name="MeshAdminSession" package="moqui.chat" use="transactional" cache="never">
@@ -1411,7 +1535,9 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
     <entity entity-name="MeshAdminLine" package="moqui.chat" use="transactional" cache="never">
         <description>A command line accepted from a registered address (the replay checks passed): lineHash, the SHA-256 of
-            the address, the sender timestamp and the text, is seen once (kept until expireDate). externalEventId is the
+            the address, the sender timestamp (or the packet's id, on a network whose messages carry no time, senderStamp
+            then empty) and the text, is seen once (kept until expireDate). A line that changes what a radio follows is
+            kept so too, one of a radio linked to no one under x and the start of its key as chatAddressId. externalEventId is the
             id the adapter posts the line under (its CeoInbound ChatEventExternal), by which the node finds it: a bridged
             line with no row here met none of the replay checks. agentRunId: the assist run it started.</description>
         <field name="lineHash" type="id-long" is-pk="true"/>
@@ -1424,6 +1550,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="expireDate" type="date-time"/>
         <field name="agentRunId" type="id"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatBridge"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentRun"/>
         <index name="MESH_ADMIN_LINE_EVENT"><index-field name="chatBridgeId"/><index-field name="externalEventId"/></index>
         <index name="MESH_ADMIN_LINE_ADDRESS"><index-field name="chatAddressId"/><index-field name="expireDate"/></index>
         <index name="MESH_ADMIN_LINE_RUN"><index-field name="agentRunId"/></index>
@@ -1447,6 +1575,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="settledDate" type="date-time"/>
         <field name="outcome" type="text-short"/>
         <relationship type="one-nofk" related="moqui.chat.ChatAddress" short-alias="address"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
+        <relationship type="one-nofk" related="moqui.chat.MeshAdminSession"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentApproval"/>
         <index name="MESH_ADMIN_CONFIRM_ADDRESS"><index-field name="chatAddressId"/><index-field name="settledDate"/></index>
     </entity>
     <entity entity-name="MeshAdminRun" package="moqui.chat" use="transactional" cache="never">
@@ -1514,7 +1646,7 @@ along with this software (see the LICENSE.md file). If not, see
             when the oldest of the lowest are dropped over a radio's queue cap. Empty until tried.</description></field>
         <relationship type="one" title="ChatBridgePriority" related="moqui.basic.Enumeration" short-alias="priority">
             <key-map field-name="priorityEnumId"/></relationship>
-        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusEnumId"/></index>
+        <index name="CHAT_DELIVERY_BRIDGE"><index-field name="chatBridgeId"/><index-field name="statusId"/></index>
     </extend-entity>
     <!-- ========== end outbound policy and airtime ========== -->
 
@@ -1543,6 +1675,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="filedDate" type="date-time"/>
         <field name="confirmedDate" type="date-time"/>
         <relationship type="one" related="moqui.chat.ChatRoom" short-alias="room"/>
+        <relationship type="one-nofk" title="Sender" related="moqui.security.UserAccount">
+            <key-map field-name="senderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="FiledBy" related="moqui.security.UserAccount">
+            <key-map field-name="filedByUserId" related="userId"/></relationship>
         <index name="MESH_DIRECT_FILED_ONCE" unique="true"><index-field name="chatRoomId"/><index-field name="senderKey"/>
             <index-field name="senderStamp"/><index-field name="textHash"/></index>
         <index name="MESH_DIRECT_FILED_REF"><index-field name="chatRoomId"/><index-field name="senderKey"/>

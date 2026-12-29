@@ -25,11 +25,15 @@ use tauri::{Url, Webview};
 
 use super::*;
 
-/// A host whose one page, `main`, shows the current account, and which can make no request: these tests never reach a
-/// server. What it was asked to show is kept.
+/// A host whose page `main` shows the current account and `theirs` always [`THEIRS`], and which can make no request unless `network` says so (a
+/// test with a server of its own on a local port). What it was asked to show is kept.
 pub(crate) struct TestHost {
     client: Mutex<Option<Arc<Client>>>,
     pub(crate) shown: Mutex<Vec<String>>,
+    /// Whether the host lets requests be made.
+    pub(crate) network: Mutex<bool>,
+    /// The accounts whose key the host was asked to check.
+    pub(crate) checked: Mutex<Vec<String>>,
     /// What the host answers of the device's screen lock.
     pub(crate) secure: Mutex<Option<bool>>,
     /// The accounts the host was told are signed out.
@@ -46,6 +50,11 @@ pub(crate) struct TestHost {
     pub(crate) vault_panics: Mutex<bool>,
     pub(crate) vault_busy: Mutex<bool>,
     pub(crate) vault_asked: Mutex<Vec<(vault::MemoryAsk, String)>>,
+    /// Whether `main` shows the shell, or a server page; whether the person is at something else when a page asks for a
+    /// sign-in; and the pages the host was told to go back to.
+    pub(crate) shell_page: Mutex<bool>,
+    pub(crate) busy: Mutex<bool>,
+    pub(crate) back_to: Mutex<Vec<(String, String)>>,
 }
 
 impl ClientHost for TestHost {
@@ -54,18 +63,24 @@ impl ClientHost for TestHost {
         let current = moqui_lib::sync::lock(client.accounts())
             .current()
             .map(|account| account.id.clone());
-        (page == "main").then_some(current).flatten()
+        match page {
+            "main" => current,
+            "theirs" => Some(THEIRS.to_string()),
+            _ => None,
+        }
     }
 
     fn is_shell(&self, page: &str) -> bool {
-        page == "main"
+        page == "main" && *moqui_lib::sync::lock(&self.shell_page)
     }
 
     fn notify_pages(&self, _account: &str, _event: &Value) {}
 
     fn socket_event(&self, _page: &str, _id: u64, _event: &Value) {}
 
-    fn check_key(&self, _account: &Account) {}
+    fn check_key(&self, account: &Account) {
+        moqui_lib::sync::lock(&self.checked).push(account.id.clone());
+    }
 }
 
 impl ShellHost for TestHost {
@@ -77,6 +92,14 @@ impl ShellHost for TestHost {
 
     fn open_remote(&self, path: &str) -> Result<(), String> {
         Err(format!("no pages here: {path}"))
+    }
+
+    fn may_show_sign_in(&self, _page: &str) -> bool {
+        !*moqui_lib::sync::lock(&self.busy)
+    }
+
+    fn back_to_page(&self, page: &str, path: &str) {
+        moqui_lib::sync::lock(&self.back_to).push((page.to_string(), path.to_string()));
     }
 
     fn open_external(&self, _url: &Url) {}
@@ -94,7 +117,7 @@ impl ShellHost for TestHost {
     }
 
     fn network_ready(&self) -> bool {
-        false
+        *moqui_lib::sync::lock(&self.network)
     }
 
     fn device_secure(&self) -> Option<bool> {
@@ -128,6 +151,9 @@ impl ShellHost for TestHost {
         yes.into()
     }
 }
+
+/// The account the page `theirs` was opened for, in a fixture never the current one unless a test makes it so.
+pub(crate) const THEIRS: &str = "moqui.example-theirs";
 
 pub(crate) struct Fixture {
     pub(crate) state: ClientState,
@@ -173,6 +199,8 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
     let host = Arc::new(TestHost {
         client: Mutex::new(Some(Arc::clone(&client))),
         shown: Mutex::new(Vec::new()),
+        network: Mutex::new(false),
+        checked: Mutex::new(Vec::new()),
         secure: Mutex::new(None),
         signed_out: Mutex::new(Vec::new()),
         storage_cleared: Mutex::new(0),
@@ -182,6 +210,9 @@ pub(crate) fn fixture_with(name: &str, signed_in: bool, conf: fn() -> ClientConf
         vault_panics: Mutex::new(false),
         vault_busy: Mutex::new(false),
         vault_asked: Mutex::new(Vec::new()),
+        shell_page: Mutex::new(true),
+        busy: Mutex::new(false),
+        back_to: Mutex::new(Vec::new()),
     });
     let files = Assets::new(dir.join("shell"), dir.join("webroot"));
     let state = ClientState::new(client, host.clone(), host.clone(), Box::new(files));
@@ -337,6 +368,90 @@ fn a_sign_out_tells_the_host_even_with_no_network() {
     crate::commands::signed_out_in(&state, &account, false);
     assert_eq!(moqui_lib::sync::lock(&host.signed_out).clone(), vec![account.clone()]);
     assert!(state.core.keys().get(&account).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-AUTH-3 (docs/security/proofs/clients/README.md): a shared account's
+/// sign-out leaves nothing of it on the device: its store and the store's files, its device key, its chat stores'
+/// passphrases and its entry in the list, in memory and on disk. Another account's stay.
+#[test]
+fn a_shared_accounts_sign_out_deletes_its_store_its_keys_and_its_entry() {
+    let Fixture {
+        state, dir, account, ..
+    } = fixture("shared-sign-out", true);
+    let other = account_id("https://moqui.example", "jane.roe");
+    {
+        let mut accounts = moqui_lib::sync::lock(state.core.accounts());
+        let mut second = accounts.get(&account).unwrap().clone();
+        second.id = other.clone();
+        second.username = "jane.roe".to_string();
+        accounts.put(second);
+        accounts.set_current(&account);
+        accounts.set_device_mode(&account, moqui_client::conf::DeviceMode::Shared);
+        accounts.set_device_mode(&other, moqui_client::conf::DeviceMode::Personal);
+        accounts.save().unwrap();
+    }
+    let keys = state.core.keys();
+    keys.set(&other, "the-other-key").unwrap();
+    for id in [&account, &other] {
+        keys.set_chat_store_key(id, "DEVICE1", "a passphrase").unwrap();
+        let kept = state.core.with_store(id, |store| {
+            store.put_answer("/qapps/clientConfig", "", "application/json", b"{}")
+        });
+        assert!(kept.is_some(), "a store of {id}");
+        std::fs::create_dir_all(dir.join(format!("client/data/{id}.files"))).unwrap();
+        std::fs::write(dir.join(format!("client/data/{id}.files/a")), b"a file").unwrap();
+    }
+    // every file whose name or text names the account, or holds its key
+    let left = |id: &str, key: &str| -> Vec<PathBuf> {
+        let mut dirs = vec![dir.clone()];
+        let mut found = Vec::new();
+        while let Some(at) = dirs.pop() {
+            for path in std::fs::read_dir(at).unwrap().map(|entry| entry.unwrap().path()) {
+                let named = path.file_name().unwrap().to_string_lossy().contains(id);
+                if path.is_dir() {
+                    dirs.push(path.clone());
+                    if named {
+                        found.push(path);
+                    }
+                } else {
+                    let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
+                    if named || text.contains(id) || text.contains(key) {
+                        found.push(path);
+                    }
+                }
+            }
+        }
+        found
+    };
+    assert!(left(&account, "the-key").len() >= 5, "what is kept before the sign-out");
+    crate::commands::signed_out_in(&state, &account, false);
+    assert!(keys.get(&account).is_none(), "its device key goes");
+    assert!(
+        keys.chat_store_key(&account, "DEVICE1").is_none(),
+        "its chat store's passphrase goes"
+    );
+    assert!(
+        moqui_lib::sync::lock(state.core.accounts()).get(&account).is_none(),
+        "its entry goes"
+    );
+    assert!(
+        state.core.with_store(&account, |_| ()).is_none(),
+        "no store of it is opened again"
+    );
+    assert_eq!(
+        left(&account, "the-key"),
+        Vec::<PathBuf>::new(),
+        "nothing of it on disk"
+    );
+    // the other account's are as they were
+    assert_eq!(keys.get(&other).as_deref(), Some("the-other-key"));
+    assert_eq!(keys.chat_store_key(&other, "DEVICE1").as_deref(), Some("a passphrase"));
+    let kept = state
+        .core
+        .with_store(&other, |store| store.answer("/qapps/clientConfig", "").is_some());
+    assert_eq!(kept, Some(true));
+    assert!(dir.join(format!("client/data/{other}.files/a")).exists());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

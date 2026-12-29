@@ -212,6 +212,7 @@ impl Session {
             self.assist.thread = Thread::default();
             self.assist.thread.context_version = version;
             self.assist.serial += 1;
+            self.assist.documents.clear();
             self.assist.thread.snapshot(value, client);
             self.assist.card_at = 0;
             self.assist.scroll = 0;
@@ -236,6 +237,10 @@ impl Session {
             Command::Allow => self.ask_to_allow(),
             Command::Back => self.ask_to_take_back(),
             Command::Grants => self.read_grants(),
+            Command::Document(argument) => self.attach_document(&argument),
+            Command::File(argument) => self.attach_path(&argument),
+            Command::Files(search) => self.pick_document(&search),
+            Command::Cite(reference) => self.show_citation(&reference),
             Command::Help => self.assist.thread.note(plan::help(&modes)),
             Command::Plan(_) | Command::Mode(_) if modes.is_empty() => {
                 self.set_message(format!("{} has no modes to choose.", self.assist.agent_name()), true);

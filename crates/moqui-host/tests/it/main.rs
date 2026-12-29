@@ -40,11 +40,14 @@ mod agent_eval;
 mod agent_members;
 mod agent_remote;
 mod agent_screens;
+mod agent_watch;
 mod agentws;
 mod assist;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod assist_files;
 mod authz_revocation;
+#[cfg(feature = "devtools")]
+mod auto_mode;
 mod backup;
 mod baseline;
 mod carried_live;
@@ -59,6 +62,10 @@ mod component_load;
 mod create_or_update_race;
 mod database_external;
 mod database_jobs;
+#[cfg(feature = "devtools")]
+mod dev_implement;
+#[cfg(feature = "devtools")]
+mod dev_workers;
 mod devaide;
 mod devaide_group;
 #[cfg(all(feature = "rtc", feature = "sip"))]
@@ -89,8 +96,8 @@ mod entity_db;
 mod etl_runs;
 #[cfg(feature = "llm")]
 mod extract_file;
-mod fence_services;
 mod factory_restart;
+mod fence_services;
 mod field_rw;
 mod gate1;
 mod gate2;
@@ -101,19 +108,25 @@ mod git_storage;
 mod grant_periods;
 mod import_evidence;
 mod jingle;
+mod json_fields;
 mod lan_reach;
+#[cfg(feature = "devtools")]
+mod landing;
 mod listener_control;
 mod llm;
 mod load_feed;
+mod local_helper_container;
 mod lock_then_insert;
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod lsp;
+mod malware_scan;
 mod manage_link;
 mod managed_sealed_start;
 mod mantle_search;
 mod mcp;
 mod mesh_outbox;
 mod ml_engine;
+mod monitor_client_regressions;
 mod monitor_edge;
 mod monitor_grpc;
 mod monitor_operations;
@@ -123,18 +136,19 @@ mod monitor_regressions;
 mod monitor_rum;
 mod monitor_tui;
 mod notws;
+mod notws_room;
 mod opensearch_start;
 mod pdf;
 mod pg_external;
 #[cfg(feature = "devtools")]
-mod auto_mode;
-#[cfg(feature = "devtools")]
 mod plan_mode;
 mod presenter_worker;
+mod proposed_code;
 mod query_rest;
 mod qvt_report;
 mod remote_member;
 mod report_alerts;
+mod report_cases;
 mod report_documents;
 mod report_monitoring;
 mod report_schedule_lock;
@@ -145,6 +159,7 @@ mod rtc;
 mod screen_stream;
 mod sealed_start;
 mod search;
+mod search_embed_job;
 mod search_logs_postgres;
 mod search_opensearch;
 mod search_replica;
@@ -154,14 +169,14 @@ mod server_restart;
 mod sim_steps;
 #[cfg(feature = "sip")]
 mod sip;
+mod slow_request;
 mod smtp;
-#[cfg(feature = "devtools")]
-mod landing;
 #[cfg(feature = "devtools")]
 mod spec_runs;
 mod ssh;
 mod sso;
 mod system_sync;
+mod table_check;
 mod telemetry_partitions;
 mod telemetry_rollup;
 mod termws;
@@ -174,8 +189,10 @@ mod tool_components;
 mod tools_screens;
 mod tools_services;
 mod tui_remote;
+mod tui_watch;
 mod types;
 mod user_status;
+mod vector_field;
 mod wasm_browser;
 mod web_protection;
 mod web_scripts;

@@ -63,8 +63,9 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
             none.engine.max_memory_mb,
             none.engine.idle_unload_minutes
         ),
-        (4, 0, 30)
+        (4, 0, 120)
     );
+    assert_eq!(none.parked_mb, moqui_ml_meta::catalog::DEFAULT_PARKED_MB);
     assert!(none.models.is_empty() && none.scripts.is_none() && none.listen.is_none());
 
     let text = r#"
@@ -75,6 +76,8 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         max-concurrent = "auto"
         max-memory-mb = 8192
         idle-unload-minutes = 5
+        call-timeout-seconds = 900
+        parked-mb = 4096
         listen = "127.0.0.1:8090"
         keys = "keys.txt"
         tls-cert = "/etc/tls/cert.pem"
@@ -107,6 +110,8 @@ fn settings_read_their_defaults_their_paths_in_the_files_directory_and_the_flags
         ),
         (6, 0, 8192, 5)
     );
+    assert_eq!(read.engine.call_timeout, std::time::Duration::from_secs(900));
+    assert_eq!(read.parked_mb, 4096);
     assert_eq!(read.listen.as_deref(), Some("127.0.0.1:8090"));
     assert_eq!(read.keys, Some(PathBuf::from("/etc/helper/keys.txt")));
     assert_eq!(read.tls_cert, Some(PathBuf::from("/etc/tls/cert.pem")));
@@ -670,6 +675,9 @@ fn pull_downloads_hash_checked_resumes_and_refuses_a_mismatch() {
     assert_eq!(server.seen.lock().unwrap().len(), 2);
     assert!(pull::line(&standalone, standalone.catalog.get("tiny-embed").unwrap(), true).contains("present, verified"));
 
+    // All three entries have the same expected hash. Leave no verified local copy that could
+    // satisfy either of the following fetches without contacting the test server.
+    std::fs::remove_file(got.join("model.safetensors")).unwrap();
     // bytes that are not the catalog's are refused and never put in place
     let refused = pull::pull(&standalone, "tiny-bad", false, &fetch, &mut Vec::new()).unwrap_err();
     assert!(refused.contains("SHA-256"), "{refused}");
@@ -748,6 +756,7 @@ fn serve_runs_from_its_settings_with_a_model_in_a_files_location_of_its_own() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let setup = Setup {
+        admin: None,
         config,
         keys: None,
         tls: None,

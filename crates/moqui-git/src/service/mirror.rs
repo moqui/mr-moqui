@@ -109,9 +109,13 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("repositoryId is required");
         return none();
     };
-    let Some(_provider) = administered(&repository_id) else {
+    let Some(provider) = administered(&repository_id) else {
         return none();
     };
+    if provider.keeps_part_of_history(&repository_id)? {
+        add_error(mirror::PART_OF_HISTORY);
+        return none();
+    }
     let existing = match text(parameters, "mirrorId") {
         Some(id) => match mirror_row(facade, &id)? {
             Some(row) if field(&row, "repositoryId").as_deref() == Some(repository_id.as_str()) => Some(row),
@@ -258,7 +262,9 @@ fn store_mirror(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
     let now_enabled = enabled.map_or(was_enabled, |value| value == "Y");
     if now_enabled && (creating || !was_enabled) {
-        row.set("nextAttemptDate", moqui_core::user::now_value());
+        for (name, value) in mirror::push_request(moqui_core::user::now_millis())? {
+            row.set(name, value);
+        }
     }
     if creating {
         row.create(facade)?;
@@ -410,6 +416,10 @@ fn run_mirrors(parameters: &Parameters, _facade: &EntityFacade) -> Out {
 /// `queue#GitRepositoryMirrorPushes`: for the framework's post-receive rule: a push of each enabled mirror of the
 /// repository, soon. Out: `queuedCount`.
 fn queue_mirror_pushes(parameters: &Parameters, _facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        add_error("queue#GitRepositoryMirrorPushes is called by the post-receive gitECA rule only");
+        return none();
+    }
     let Some((provider, id)) = provider_and_id(parameters, true) else {
         return none();
     };

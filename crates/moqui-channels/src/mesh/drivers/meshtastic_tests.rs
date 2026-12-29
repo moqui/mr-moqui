@@ -29,6 +29,7 @@ fn row(reach: Option<Reach>) -> RadioRow {
         strangers: false,
         budget: Budget::of(None, None, None, (None, None)),
         airtime_used: None,
+        last_frame: None,
     }
 }
 

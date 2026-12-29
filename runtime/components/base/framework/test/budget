@@ -6,7 +6,7 @@
 # Nov 14, 2026: raised to the final suites of the Dogfood build (DG0 to DG10, Dev AIDE P11 to P13) with the Sales and
 # Marketing apps merged, with the user's agreement: 20.4 s measured, rounded up. A review of regression vs acceptance follows.
 # Nov 18, 2026: the client budget split, its total kept, when the security proofs moved from test/client to test/proofs
-# (plans/Proofs-Initial.md, P3): measured 3.2 s client and 2.0 s proofs.
+# (plans/archive/Proofs-Initial.md, P3): measured 3.2 s client and 2.0 s proofs.
 # Nov 18, 2026: proofs raised with the user's agreement for P4's first batch (nine new proofs): 2.3 s measured, set to 3.
 # Nov 20, 2026: raised with the user's agreement (the measured share, rounded up) for the vaults, sealed start and managed
 # instances build (plans/archive/Vault-Instances.md V0 to V5, M1 to M6; plans/archive/Sealed-Secrets.md S3, S4, S11): server 28.3 s measured, set to 29.
@@ -18,7 +18,11 @@
 # Dec 16, 2026: server raised further with the user's agreement to the final ./moq test-framework and test-apps of the data
 # model review through Step 9 (mr-moqui plans/archive/Data-Model-Review.md): 42.5 s measured, the higher of the day's two runs,
 # rounded up. A review of regression vs acceptance is due.
-server = 43
+# Dec 25, 2026: server raised with the user's agreement to the full ./moq test-all after the order, task and custom field work and the
+# second security review's fixes: 63.3 s measured, rounded up. Most of it is new specs: account notices, recent sign-ins, factor recovery.
+# Dec 28, 2026: server raised with the user's agreement by the share of the File Opening build alone (plans/archive/File-Opening.md), rounded up:
+# 1.3 s of the 70.0 s measured in the full run. The run was over the budget without it, and still is over this figure: a review is due.
+server = 66
 # Nov 20, 2026: raised with the user's agreement (the measured share, rounded up) for the vaults, sealed start and managed
 # instances build (plans/archive/Vault-Instances.md V0 to V5, M1 to M6; plans/archive/Sealed-Secrets.md S3, S4, S11): client 4.4 s measured, set to 5.
 # Dec 10, 2026: raised 1 s with the user's agreement after the Assist model testing and the Marble duplicates work: 5.2 to 5.4 s measured in ./moq test-framework.
@@ -29,4 +33,7 @@ server = 43
 # rounded up. A review of regression vs acceptance is due.
 client = 8
 # Nov 18, 2026: proofs raised with the user's agreement for P5 (level 2): 4.0 s measured, set to 5.
-proofs = 5
+# Dec 23, 2026: proofs raised with the user's agreement for the web edge batch (plans/archive/Proofs-Complete.md, B1), whose two proofs in
+# a real browser take most of it: 14.0 s measured beside other builds, set to 15. An interim figure, so that CI passes: it is
+# set again from a quiet run when the set is complete.
+proofs = 15

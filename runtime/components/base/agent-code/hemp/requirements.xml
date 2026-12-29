@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <requirement id="rnxj1">
+        <text>A request sent twice changes something once.</text>
+        <link type="requires" ref="story/CodeWithAgents#agivm"/>
+    </requirement>
+    <requirement id="re572">
+        <text>A user sees and changes their own threads and runs; an administrator of Agent Code can read all
+            recorded runs.</text>
+        <link type="requires" ref="story/CodeWithAgents#a8fub"/>
+        <link type="requires" ref="story/CodeWithAgents#aeuju"/>
+    </requirement>
+    <requirement id="rrvc0">
+        <text>While the socket is turned off, nothing of Agent Code answers.</text>
+        <link type="requires" ref="story/CodeWithAgents#a4m1p"/>
+    </requirement>
+    <requirement id="r2dhn">
+        <text>One user cannot hold so many connections, or send so much, that others wait.</text>
+        <link type="requires" ref="story/CodeWithAgents#a8fub"/>
+    </requirement>
+</requirements>

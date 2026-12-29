@@ -108,6 +108,32 @@ feature('a field is named from its title: a title that names nothing or a field 
     },
 })
 
+feature('the answer to a restricted field is kept encrypted, answered as any other, and the field stays restricted when edited', {
+    when() {
+        for (const [title, isRestricted] of [['Tax Number', 'Y'], ['Color', null]]) {
+            invoke('create#DbFormField', { formId: LEGACY, title, fieldTypeEnumId: 'DBFFT_text-line', isRestricted })
+        }
+        const answers = { taxNumber: '123-45-6789', color: 'blue' }
+        const made = invoke('create#FormResponse', { formId: LEGACY, responseMap: answers })
+        const rows = () => sys(() => Array.from(ec.entity.find('moqui.screen.form.FormResponseAnswer')
+            .condition('formResponseId', made.formResponseId).orderBy('fieldName').list()).map((row) => [row.fieldName, row.valueText, row.restrictedText]))
+        const first = rows()
+        const shown = invoke('get#FormResponse', { formResponseId: made.formResponseId }).responseMap
+        invoke('update#FormResponse', { formResponseId: made.formResponseId, responseMap: { taxNumber: '987-65-4321' } })
+        const second = rows()
+        invoke('update#DbFormField', { formId: LEGACY, fieldName: 'taxNumber', title: 'Tax Number', tooltip: 'Changed' })
+        const field = sys(() => ec.entity.find('moqui.screen.form.DbFormField').condition({ formId: LEGACY, fieldName: 'taxNumber' }).one())
+        return { errors: made.errors, first, shown, second, kept: [field?.isRestricted, field?.tooltip] }
+    },
+    then({ errors, first, shown, second, kept }) {
+        errors == ''
+        first == [['color', 'blue', null], ['taxNumber', null, '123-45-6789']]
+        shown.taxNumber == '123-45-6789' && shown.color == 'blue'
+        second == [['color', 'blue', null], ['taxNumber', null, '987-65-4321']]
+        kept == ['Y', 'Changed']
+    }
+})
+
 feature('a dated form leaves a draft out until it is published, and logs its key fields', {
     when() {
         const dated = invoke('set#DbFormDated', { formId: FORM, fromDate: new Date(Date.now() - 2 * 86400000) })

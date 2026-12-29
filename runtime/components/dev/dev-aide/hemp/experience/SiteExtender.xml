@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<experience-story actor="SiteExtender" title="A Site Extender adds a field that the shop needs" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>A draft written from the guide and the plans, for Expert User and the team to correct.</description>
+    <paragraph id="p2as4">
+        <text>Site Extender looks after an application that another company maintains. A colleague on the shop floor
+            asks for a delivery note on each order. Site Extender opens the order's page and starts from there; the site
+            component that holds all their changes has been there since the first week.</text>
+        <link type="experience" ref="story/BuildScreens#ac3e5"/>
+        <link type="experience" ref="story/SetUpInstance#aqewq"/>
+    </paragraph>
+    <paragraph id="ps3fg">
+        <text>They look for a field that already holds such a note, and at what else shows the order. Nothing fits,
+            and nobody on the team has extended this part before.</text>
+        <link type="experience" ref="story/FindArtifacts#a4wpi"/>
+        <link type="experience" ref="story/FindArtifacts#a8oye"/>
+        <link type="experience" ref="story/FindArtifacts#abrp4"/>
+    </paragraph>
+    <paragraph id="pxhk1">
+        <text>They add the field to the site's extension of the order and put it on the page below the address,
+            where the colleague pointed. The page they see is the real one, with an order of last week on it.</text>
+        <link type="experience" ref="story/ModelData#abjf9"/>
+        <link type="experience" ref="story/BuildScreens#ap9wp"/>
+        <link type="experience" ref="story/BuildScreens#aepmb"/>
+    </paragraph>
+    <paragraph id="pfs3g">
+        <text>It looks right on the first morning of trying it. They publish the change with the task's number; what
+            the change is for is offered to them and they leave it as it is.</text>
+        <link type="experience" ref="story/VersionAndPublish#afvhf"/>
+        <link type="experience" ref="story/PickUpTask#au15s"/>
+    </paragraph>
+    <paragraph id="pl10z">
+        <text>A month later the maintainers send a new version. Site Extender takes it and reads that one extension
+            no longer finds its place, because the address part was renamed. They move the field, look at the page again
+            and are done before lunch.</text>
+        <link type="experience" ref="story/TakeUpdates#avrfb"/>
+        <link type="experience" ref="story/TakeUpdates#aafp4"/>
+        <link type="experience" ref="story/TakeUpdates#afb6i"/>
+    </paragraph>
+</experience-story>

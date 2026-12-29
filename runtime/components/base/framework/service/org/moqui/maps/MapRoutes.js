@@ -13,7 +13,7 @@
 const ROUTE = "moqui.maps.MapRoute"
 // at most this many of an answer's links are resolved
 const MAX_LINKS = 20
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 // A route's URL for the parameters, or null: a path of this site (one "/", not "//" or "/\", no space, quote, angle bracket
 // or backslash), each {name} the parameter's value URL-encoded (so a value stays one path segment or one query value); a
@@ -50,6 +50,42 @@ function linksToShown(link, shownKey) {
     return names.every(name => shownNames.includes(name) && text(shownKey[name]) === text(parameters[name]))
 }
 
+// Whether the user's own grants open a row's screen
+function opens(row) {
+    try {
+        return (
+            !!text(row.screenLocation) && !!ec.artifactExecution.isPermittedOwn(text(row.screenLocation), "AT_XML_SCREEN", "view")
+        )
+    } catch (err) {
+        ec.logger.warn("Map route " + row.mapRouteId + " not checked: " + (err?.message ?? err))
+        return false
+    }
+}
+
+// The rows of a key in an app's context, in the order they are tried
+const rowsOf = (routeKey, routeApp) =>
+    candidates(
+        ec.entity
+            .find(ROUTE)
+            .condition("routeKey", routeKey)
+            .orderBy("priority")
+            .orderBy("mapRouteId")
+            .useCache(true)
+            .disableAuthz()
+            .list(),
+        routeApp
+    )
+
+// The first of a key's rows that has a URL for the parameters and that admits says yes to (by default, whose screen the user may
+// open): {row, url}, or null. For links beside records too, not of maps alone: an app's own keys, with its own routeApp.
+function firstRoute(rows, parameters, admits = opens) {
+    for (const row of rows) {
+        const url = fillTemplate(row.urlTemplate, parameters)
+        if (url && admits(row)) return {row, url}
+    }
+    return null
+}
+
 // resolveLinks(links, routeApp, shownKey): [{label, route, url}] of an adapter's links ({label, route, parameters}) a registered
 // route resolves, in the host app's context, to a screen the user may open, in the answer's order; a link to the record the
 // map shows (shownKey, its key fields) is left out.
@@ -59,36 +95,11 @@ function resolveLinks(links, routeApp, shownKey) {
     for (const link of Array.from(links || []).slice(0, MAX_LINKS)) {
         const routeKey = text(link?.route)
         if (!/^[A-Za-z0-9_.-]{1,60}$/.test(routeKey) || linksToShown(link, shownKey)) continue
-        if (!byKey.has(routeKey))
-            byKey.set(
-                routeKey,
-                candidates(
-                    ec.entity
-                        .find(ROUTE)
-                        .condition("routeKey", routeKey)
-                        .orderBy("priority")
-                        .orderBy("mapRouteId")
-                        .useCache(true)
-                        .disableAuthz()
-                        .list(),
-                    routeApp
-                )
-            )
-        for (const row of byKey.get(routeKey)) {
-            const url = fillTemplate(row.urlTemplate, link.parameters)
-            if (!url || !text(row.screenLocation)) continue
-            let permitted = false
-            try {
-                permitted = !!ec.artifactExecution.isPermittedOwn(text(row.screenLocation), "AT_XML_SCREEN", "view")
-            } catch (err) {
-                ec.logger.warn("Map route " + row.mapRouteId + " not checked: " + (err?.message ?? err))
-            }
-            if (!permitted) continue
-            out.push({label: text(link.label) || routeKey, route: routeKey, url})
-            break
-        }
+        if (!byKey.has(routeKey)) byKey.set(routeKey, rowsOf(routeKey, routeApp))
+        const found = firstRoute(byKey.get(routeKey), link.parameters)
+        if (found) out.push({label: text(link.label) || routeKey, route: routeKey, url: found.url})
     }
     return out
 }
 
-;({resolveLinks, fillTemplate})
+;({resolveLinks, fillTemplate, rowsOf, firstRoute, opens})

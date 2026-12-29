@@ -18,7 +18,8 @@
 //! grouped into sections by the other side's kind and filtered as the browser filters them ([`sections`], the port of
 //! `pure.browserSections` in `devstatic/DevAideBrowser.js`, and [`center_links`], its `centerLinks`). A HEMP item or
 //! file has its sides by the links' flow instead, toward requirements and toward implementation, with the boards it is
-//! drawn on; any other artifact keeps the direction's sides with a Designed by group ([`flow`], plans/Dev-HEMP.md H9).
+//! drawn on; any other artifact keeps the direction's sides with a Designed by group ([`flow`],
+//! plans/archive/Dev-HEMP.md H9).
 
 use moqui_core::context::ExecutionContext;
 use moqui_core::native::{Parameters, ServiceInfo};

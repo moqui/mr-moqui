@@ -192,10 +192,15 @@ fn what_cannot_be_built_says_what_to_do() {
         ..image(&engine)
     };
     let no_rust = why(prepared_by(ANN, without, &scratch, &mut a_tree));
-    assert!(
-        no_rust.contains("has no Rust") && no_rust.contains("build.sh --agent-image --chromium --engine docker --rust"),
-        "{no_rust}"
-    );
+    if cfg!(target_os = "linux") {
+        assert!(
+            no_rust.contains("has no Rust")
+                && no_rust.contains("build.sh --agent-image --chromium --engine docker --rust"),
+            "{no_rust}"
+        );
+    } else {
+        assert!(no_rust.contains("only where the server is on Linux"), "{no_rust}");
+    }
     let other = why(prepared_by(ANN, image(&engine), &scratch, &mut |tree| {
         tree.put("rust-toolchain.toml", b"[toolchain]\nchannel = \"1.101.0\"\n")
             .map(|()| Made::default())
@@ -665,4 +670,114 @@ fn in_a_real_engine_this_checkout_is_built() {
     assert_eq!(many.ended, Ended::NoRoom(NoRoom::Target), "{}", many.output);
     let (after, _, _) = build("ls target | wc -l", false);
     assert_eq!(after.output.trim(), "0", "its slot was emptied");
+}
+
+/// A clean build has a volume of its own as `target`, made for it and gone with it, with the crates and the limits of an agent's
+/// build and none of its slots; a run of its `moqui` has that volume read only and not the server's `moqui`. The sweep removes
+/// such a volume that this server holds no more, and leaves one it holds.
+#[test]
+fn a_clean_build_has_a_volume_of_its_own_until_it_ends() {
+    use std::sync::Arc;
+
+    use crate::container_run::build::{Clean, CLEAN_MOQUI};
+    use crate::container_run::clean::{self, CleanVolume};
+
+    let scratch = Scratch::new("clean-build");
+    let engine = FakeEngine::docker();
+    engine.every_run_ends(0, "    Finished\n");
+    let volume = Arc::new(CleanVolume::make(&local(&engine, Engine::Docker), &scratch.0, "EX_ANN").unwrap());
+    let name = volume.name.clone();
+    assert!(name.starts_with(clean::NAME_PREFIX), "{name}");
+    let labels = engine.volumes()[&name]["Labels"].clone();
+    assert_eq!(labels[clean::LABEL_CLEAN], "true");
+    assert_eq!(labels["moqui.devaide.user"], "EX_ANN");
+    assert!(labels.get(slots::LABEL_BUILDS).is_none(), "no build slot");
+    let build = AgentRun::clean_build_on(
+        image(&engine),
+        &LIMITS,
+        &|| None,
+        100 * MB,
+        crates(Some(&home(&scratch))),
+        &scratch.0,
+        ANN,
+        &volume,
+        &|| false,
+        &mut |_| {},
+        &mut a_tree,
+    )
+    .unwrap_or_else(|why| panic!("{why:?}"));
+    let argv = ["cargo", "build", "-p", "moqui", "--bin", "moqui"].map(str::to_string);
+    let command = Command {
+        argv: &argv,
+        ..Command::default()
+    };
+    assert_eq!(
+        build.run(&command, &|| false, &mut |_| {}).unwrap().ended,
+        Ended::Exited(0)
+    );
+    let made = last(&engine);
+    let mounts = made.body["HostConfig"]["Mounts"].as_array().unwrap().clone();
+    let of = |target: &str| mounts.iter().find(|mount| mount["Target"] == target).cloned();
+    let target = of("/workspace/target").unwrap();
+    assert_eq!(
+        (&target["Source"], &target["ReadOnly"]),
+        (&serde_json::json!(name), &serde_json::json!(false))
+    );
+    assert_eq!(of("/cargo/registry").unwrap()["ReadOnly"], true);
+    assert!(env_of(&made).iter().any(|set| set == "CARGO_NET_OFFLINE=true"));
+    assert!(
+        !made.body["Cmd"].to_string().contains(".agent-built"),
+        "not an agent's build script"
+    );
+    assert_eq!(engine.volumes().len(), 1, "no build slot was taken");
+    drop(build);
+
+    let run = AgentRun::prepare_on(
+        image(&engine),
+        &LIMITS,
+        &scratch.0,
+        ANN,
+        &|| false,
+        &mut |_| {},
+        &mut a_tree,
+    )
+    .unwrap_or_else(|why| panic!("{why:?}"));
+    let run = AgentRun {
+        uses: Some(Uses::Clean(Clean {
+            volume: Arc::clone(&volume),
+            build: None,
+        })),
+        ..run
+    };
+    let argv = [CLEAN_MOQUI, "test", "a"].map(str::to_string);
+    let command = Command {
+        argv: &argv,
+        ..Command::default()
+    };
+    run.run(&command, &|| false, &mut |_| {}).unwrap();
+    let made = last(&engine);
+    let mounts = made.body["HostConfig"]["Mounts"].as_array().unwrap();
+    assert_eq!(
+        mounts.len(),
+        2,
+        "the tree and the volume, and not the server's moqui: {mounts:?}"
+    );
+    assert_eq!(
+        (&mounts[1]["Source"], &mounts[1]["ReadOnly"]),
+        (&serde_json::json!(name), &serde_json::json!(true))
+    );
+    drop(run);
+
+    let here = [local(&engine, Engine::Docker)];
+    clean::sweep(&here, &scratch.0);
+    assert!(engine.volumes().contains_key(&name), "it is held");
+    drop(volume);
+    assert!(engine.volumes().is_empty(), "it goes with its build");
+    // as a server that stopped while it built left it
+    let left = format!("{}left", clean::NAME_PREFIX);
+    let mut labels = crate::container_run::labels(&scratch.0, &left, "EX_ANN");
+    labels.push((clean::LABEL_CLEAN.to_string(), "true".to_string()));
+    here[0].host.create_volume(&left, &labels).unwrap();
+    clean::sweep(&here, &scratch.0);
+    assert!(engine.volumes().is_empty(), "one left behind goes");
 }

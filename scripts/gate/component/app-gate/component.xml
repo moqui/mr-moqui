@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The app gate's specs (docs/tools/Gate.md). ./moq gate links this component into a gate runtime of its own; no
+    other runtime loads it. It has no data, entities, services or screens. -->
+<component xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd"
+        name="app-gate" version="${moqui_version}"/>

@@ -8,7 +8,7 @@
 // transition (JobDetail's updateJob, an entity-auto update the mount's always-allow would pass) is refused under a mount
 // that mounts the screen by location, and runs under System, as other areas' do (GroupDetail's updateUserGroup,
 // Localization's createLocalizedMessage). And the rule that keeps it so, read from the screens' sources at no render's
-// cost: every transition of an area's screens that acts either calls only org.moqui.admin services, which check the
+// cost: every transition of an area's screens that acts either calls only delegated services (DELEGATED), which check the
 // delegated permissions themselves, or carries raw() as its condition (the Data area has no raw part: its four
 // transitions are all of the first kind). No other component's app takes in an area's own file (System/<Area>.xml), which
 // holds what only System shows of the area.
@@ -38,11 +38,20 @@ const NOT_AREA_SCREENS = {
 }
 const RAW_CONDITION =
     "<condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>"
+// Services that check the delegated permission themselves, with why: a package's by its prefix, and one by its whole name.
+const DELEGATED = {
+    "org.moqui.admin.": "the delegated administration services",
+    ...Object.fromEntries(["find", "store", "end"].map(verb => ["org.moqui.impl.CustomFieldServices." + verb + "#CustomField",
+        "checks CUSTOM_FIELD_ADMIN, or that the user manages the field's screens and groups (CustomFields.js)"]))
+}
 // A transition that is deliberately neither delegated nor raw, as "<file under screen/System>#<transition>", with why.
 const UNGUARDED = {
     "Security/SignInPolicy.xml#reviewRule":
         "carries the change form's values to the review as parameters: no service, nothing written"
 }
+// The terminal's "Confirm it is you" (tools/template/ConfirmSignIn.xml), which any screen takes in: it checks the password of
+// the session's own user and gives them nothing but a recent sign-in.
+const OWN_SIGN_IN = "confirmSignIn"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -118,22 +127,24 @@ spec({
                 make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate: from})
                 // the mount's root and the probe on its own, each opened as an app's area is: an inheritable always-allow, to the
                 // delegate's group and to the instance administrator's; neither grant names System
-                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "AdminMounts spec"})
-                for (const artifactName of [mount, probe])
-                    make("moqui.security.ArtifactGroupMember", {
-                        artifactGroupId: GROUP,
-                        artifactName,
-                        artifactTypeEnumId: "AT_XML_SCREEN",
-                        inheritAuthz: "Y"
-                    })
-                for (const userGroupId of [GROUP, "ADMIN"])
-                    make("moqui.security.ArtifactAuthz", {
-                        artifactAuthzId: GROUP + "_" + userGroupId,
-                        artifactGroupId: GROUP,
-                        userGroupId,
-                        authzTypeEnumId: "AUTHZT_ALWAYS",
-                        authzActionEnumId: "AUTHZA_ALL"
-                    })
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "AdminMounts spec"})
+                    for (const artifactName of [mount, probe])
+                        make("moqui.security.ArtifactGroupMember", {
+                            artifactGroupId: GROUP,
+                            artifactName,
+                            artifactTypeEnumId: "AT_XML_SCREEN",
+                            inheritAuthz: "Y"
+                        })
+                    for (const userGroupId of [GROUP, "ADMIN"])
+                        make("moqui.security.ArtifactAuthz", {
+                            artifactAuthzId: GROUP + "_" + userGroupId,
+                            artifactGroupId: GROUP,
+                            userGroupId,
+                            authzTypeEnumId: "AUTHZT_ALWAYS",
+                            authzActionEnumId: "AUTHZA_ALL"
+                        })
+                })
             }
         })
     },
@@ -360,7 +371,7 @@ feature("no other component's app root or area takes in a System area's own file
     }
 })
 
-feature("every acting transition of an area's screens calls only org.moqui.admin services or carries raw() as its condition", {
+feature("every acting transition of an area's screens calls only delegated services or carries raw() as its condition", {
     when() {
         const base = "component://tools/screen/System/"
         const problems = []
@@ -373,8 +384,8 @@ feature("every acting transition of an area's screens calls only org.moqui.admin
                 for (const {name, body} of actingTransitions(location)) {
                     const services = Array.from(body.matchAll(/<service-call\s+name="([^"]+)"/g)).map(match => match[1])
                     if (body.includes(RAW_CONDITION)) raw++
-                    else if (services.length > 0 && services.every(service => service.startsWith("org.moqui.admin."))) delegated++
-                    else if (!Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
+                    else if (services.length > 0 && services.every(service => Object.keys(DELEGATED).some(name => name.endsWith(".") ? service.startsWith(name) : service === name))) delegated++
+                    else if (name !== OWN_SIGN_IN && !Object.hasOwn(UNGUARDED, file + "#" + name)) problems.push(file + "#" + name)
                 }
             }
         return {problems: problems.join(", "), delegated, raw}

@@ -3,7 +3,8 @@
 // sets a backup job's directory or mirror nor repoints the remote it mirrors to, its message type or that type's send path
 // (Security.eecas.xml BackupDestination*, BackupDestination.js),
 // and backup#EmbeddedDatabase called by name with another destination is refused before anything is dumped
-// (service/backup.rs). Another job's parameters and the remote's name stay open; a holder changes the destination.
+// (service/backup.rs). Another job's parameters and the remote's name stay open; a holder changes the destination, after a
+// sign-in in the last five minutes (docs/security/Recent-Auth.md).
 // Run: ./moq test framework --spec BackupDestination
 const JOB = "backup_EmbeddedDatabase_daily"
 const REMOTE = "EmbeddedDbBackup"
@@ -51,8 +52,10 @@ const updateRemote = fields => () => {
     row.setFields(fields, true, null, null)
     row.update()
 }
-const as = (userId, run) => {
+// as the user, whose sign-in was that many minutes ago
+const as = (userId, run, minutesAgo = 0) => {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    signedInAgo(minutesAgo)
     try {
         return run()
     } finally {
@@ -64,17 +67,19 @@ spec({
     setupSpec() {
         sys(() => {
             // the rows System's job and connection screens write, to both
-            make("moqui.security.ArtifactGroup", {artifactGroupId: ROWS, description: "Spec backup rows"})
-            make("moqui.security.ArtifactGroupMember", {artifactGroupId: ROWS, artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "Y",
-                artifactName: "moqui\\.service\\.(job|message)\\..*", inheritAuthz: "Y"})
-            for (const [key, userId] of Object.entries(users)) {
-                make("moqui.security.UserAccount", {userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec backup " + key})
-                make("moqui.security.UserGroup", {userGroupId: groups[key], description: "Spec backup " + key})
-                make("moqui.security.UserGroupMember", {userGroupId: groups[key], userId, fromDate: 0})
-                make("moqui.security.ArtifactAuthz", {artifactAuthzId: ROWS + "_" + key, userGroupId: groups[key], artifactGroupId: ROWS,
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
-            }
-            make("moqui.security.UserGroupPermission", {userGroupId: groups.holder, userPermissionId: "ADMIN_BACKUP_DOWNLOAD", fromDate: 0})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: ROWS, description: "Spec backup rows"})
+                make("moqui.security.ArtifactGroupMember", {artifactGroupId: ROWS, artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "Y",
+                    artifactName: "moqui\\.service\\.(job|message)\\..*", inheritAuthz: "Y"})
+                for (const [key, userId] of Object.entries(users)) {
+                    make("moqui.security.UserAccount", {userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec backup " + key})
+                    make("moqui.security.UserGroup", {userGroupId: groups[key], description: "Spec backup " + key})
+                    make("moqui.security.UserGroupMember", {userGroupId: groups[key], userId, fromDate: 0})
+                    make("moqui.security.ArtifactAuthz", {artifactAuthzId: ROWS + "_" + key, userGroupId: groups[key], artifactGroupId: ROWS,
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+                }
+                make("moqui.security.UserGroupPermission", {userGroupId: groups.holder, userPermissionId: "ADMIN_BACKUP_DOWNLOAD", fromDate: 0})
+            })
             make("moqui.service.job.ServiceJob", {jobName: OTHER_JOB, serviceName: "org.moqui.impl.ServerServices.clean#PrintJobs", paused: "Y"})
         })
     },
@@ -82,10 +87,12 @@ spec({
         sys(() => {
             ec.entity.find(PARAMETER).condition("jobName", "in", [JOB, OTHER_JOB]).condition("parameterName", "in", ["backupDir", "daysToKeep"]).deleteAll()
             ec.entity.find("moqui.service.job.ServiceJob").condition("jobName", OTHER_JOB).deleteAll()
-            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", groups.holder).deleteAll()
-            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactGroupId", ROWS).deleteAll()
-            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", ROWS).deleteAll()
-            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", ROWS).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", groups.holder).deleteAll()
+                ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactGroupId", ROWS).deleteAll()
+                ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", ROWS).deleteAll()
+                ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", ROWS).deleteAll()
+            })
             ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", Object.values(users)).deleteAll()
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", Object.values(groups)).deleteAll()
         })
@@ -96,6 +103,8 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
     when() {
         const before = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl}
+        const PIN = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        const pinned = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: PIN})))
         const out = as(users.operator, () => ({
             dir: attempt(setParameter(JOB, "backupDir", "static")),
             mirror: attempt(setParameter(JOB, "systemMessageRemoteId", "SPEC_TAKER")),
@@ -107,6 +116,10 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
                 row.setFields({sendPath: "../../srv/www/static"}, true, null, null)
                 row.update()
             }),
+            // the host key that ties the mirror to its server is neither changed nor cleared
+            pin: attempt(updateRemote({sshHostKeyHash: PIN.replace("AAAA", "BBBB")})),
+            unpinned: attempt(updateRemote({sshHostKeyHash: null})),
+            inside: attempt(updateRemote({allowPrivateNetwork: "Y"})),
             renamed: attempt(updateRemote({description: "Embedded database backup mirror (spec)"})),
             other: attempt(setParameter(OTHER_JOB, "daysToKeep", "30")),
             byName: attempt(() => {
@@ -115,6 +128,10 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
                 if (ec.message.hasError()) throw new Error(ec.message.getErrorsString())
             })
         }))
+        out.pinned = pinned
+        out.stale = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: null})), 10)
+        out.kept = one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sshHostKeyHash === PIN
+        out.cleared = as(users.holder, () => attempt(updateRemote({sshHostKeyHash: null})))
         out.afterOperator = {mirror: one(PARAMETER, {jobName: JOB, parameterName: "systemMessageRemoteId"})?.parameterValue,
             sendUrl: one("moqui.service.message.SystemMessageRemote", {systemMessageRemoteId: REMOTE})?.sendUrl,
             dir: one(PARAMETER, {jobName: JOB, parameterName: "backupDir"})}
@@ -133,6 +150,13 @@ feature("a backup's directory and mirror are set only by a holder of ADMIN_BACKU
         out.remoteType.includes("ADMIN_BACKUP_DOWNLOAD")
         out.sendPath.includes("ADMIN_BACKUP_DOWNLOAD")
         out.byName.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.pin.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.unpinned.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.inside.includes("ADMIN_BACKUP_DOWNLOAD")
+        out.pinned == ""
+        out.stale.includes("Confirm it is you")
+        out.kept
+        out.cleared == ""
         out.renamed == ""
         out.other == ""
         out.afterOperator.mirror == out.before.mirror

@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Experience Stories" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Experience Story (plans/Dev-HEMP.md §3, §4): a component's experience stories, one per
-        actor, and an actor's story in paragraphs, each linking the activities it tells of.</description>
+    <description>Requirements › Experience Story: a component's experience stories, one per actor, and an actor's
+        story in paragraphs, each linking the activities it tells of.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Experience/Links.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>
@@ -28,7 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
             <shows>each story's actor, title and number of paragraphs</shows>
             <interaction>an actor clicked; New experience story for an actor that has none</interaction>
             <response>the actor's story</response>
-            <link type="designs" ref="story/GatherRequirements#a6was"/>
+            <link type="designs" ref="story/GatherRequirements#a6was" pin="aedbd6f5"/>
         </element>
     </section>
     <section id="sl1ue" title="Story">
@@ -38,19 +38,19 @@ along with this software (see the LICENSE.md file). If not, see
                 in More; Activities</interaction>
             <response>the story saved, or the Activities dialog</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Experience.xml#ParagraphRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Experience.xml#saveParagraph:any"/>
-            <link type="designs" ref="story/GatherRequirements#a6was"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Experience.xml#saveParagraph:post"/>
+            <link type="designs" ref="story/GatherRequirements#a6was" pin="aedbd6f5"/>
         </element>
         <element id="effa2" kind="form" label="Activities of a paragraph">
             <shows>the activities the paragraph tells of</shows>
             <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
             <response>the link written in the story, or taken out</response>
-            <link type="designs" ref="story/GatherRequirements#a2dax"/>
+            <link type="designs" ref="story/GatherRequirements#a2dax" pin="f98d4e34"/>
         </element>
         <element id="e0qkc" kind="link" label="Read">
             <interaction>clicked</interaction>
             <response>the story as prose, each paragraph with its activities</response>
-            <link type="designs" ref="story/GatherRequirements#a2dax"/>
+            <link type="designs" ref="story/GatherRequirements#a2dax" pin="f98d4e34"/>
         </element>
     </section>
 </screen-outline>

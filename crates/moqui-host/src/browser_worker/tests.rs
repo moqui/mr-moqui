@@ -33,6 +33,15 @@ fn the_worker_needs_an_address_with_a_port_and_a_token() {
     assert_eq!(options.token, "secret");
     assert_eq!(options.max_sessions, 3);
     assert_eq!(options.listen.port(), 7700);
+    // a child tells the port it got to the server that started it
+    let child = [
+        "--listen",
+        "127.0.0.1:0",
+        "--token-env",
+        "MOQUI_TEST_WORKER_TOKEN",
+        "--with-parent",
+    ];
+    assert_eq!(WorkerOptions::parse(&args(&child)).unwrap().listen.port(), 0);
     for bad in [
         &["--token-env", "MOQUI_TEST_WORKER_TOKEN"][..],
         &["--listen", "127.0.0.1:0", "--token-env", "MOQUI_TEST_WORKER_TOKEN"],

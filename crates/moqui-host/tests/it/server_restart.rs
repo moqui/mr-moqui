@@ -163,11 +163,17 @@ struct Running {
 
 /// A seeded dev runtime served by the binary's server in a child process, booted and listening.
 fn start(label: &str) -> Running {
+    start_prepared(label, |_| {})
+}
+
+/// [`start`] on a database `prepare` changed before the server opened it.
+fn start_prepared(label: &str, prepare: impl FnOnce(&crate::common::Seeded)) -> Running {
     // dev in the conf file: the seal does not take it from the child's environment, and would wait for its init
     let seeded = crate::common::seeded(label, r#"<instance purpose="dev"/>"#);
     // the binary's server reads its cluster in the runtime
     std::fs::create_dir_all(seeded.runtime.join("db")).unwrap();
     std::os::unix::fs::symlink(&seeded.cluster_dir, seeded.runtime.join("db/embedded")).unwrap();
+    prepare(&seeded);
     let data_dir = seeded.cluster_dir.join("data");
     let no_postmaster = NoPostmaster {
         data_dir: data_dir.clone(),
@@ -301,6 +307,10 @@ fn a_restart_runs_the_server_again() {
     let _ = sign_in(server.address, "john.doe", "moqui");
     let restarted = started.elapsed();
 
+    // an ordinary database has no value in a format of Moqui Java, so neither start said anything of one
+    let said = std::fs::read_to_string(&server.child.log).unwrap_or_default();
+    assert!(!said.contains(OLD_VALUES), "{}", log_tail(&server.child.log));
+
     let postmaster = postmaster_pid(&server.data_dir).expect("the restarted server's postmaster");
     let log = server.child.log.clone();
     drop(server);
@@ -336,4 +346,53 @@ fn a_signal_during_a_restart_stops_the_server() {
     let images = server.seen.iter().filter(|line| line.contains(STARTED)).count();
     assert_eq!(images, 1, "the process ran again: {:#?}", server.seen);
     assert_gone(postmaster, &server.child.log);
+}
+
+/// What the start's line of values in a format of Moqui Java says of them (`moqui_core::seal::v2_only`).
+const OLD_VALUES: &str = "in a format of Moqui Java";
+
+/// A server whose database holds a row copied from Moqui Java with its encrypted value as it was, a format refused by
+/// default (`entity-facade@crypt-read-java`): the server starts and serves, and its log has an error that names the entity, the
+/// setting and the rewrap; the value is still as it was stored (ASVS 11.3.1 to 11.3.3). A start with none says nothing
+/// ([`a_restart_runs_the_server_again`]). What a read of the value gives is `field_rw.rs`'s test.
+#[test]
+fn a_server_that_holds_java_values_starts_and_names_the_setting_and_the_rewrap() {
+    if !crate::common::own_process() {
+        return;
+    }
+    // Java 21's own text for TestEntityFieldValue, whatever pass this server has
+    const JAVA: &str = ":YWMS3u2Ct95vQrzfkJnX0ujHZwEyoTeuiqWrUb9dlEw=";
+    let server = start_prepared("java-values", |seeded| {
+        use moqui_core::driver::DbDriver;
+        let (cluster, driver) = crate::common::start_loaded(&seeded.runtime, &seeded.cluster_dir, 10);
+        let mut conn = driver.connect().unwrap();
+        conn.execute(
+            &format!("INSERT INTO deployed_component (component_name, access_token) VALUES ('Java', '{JAVA}')"),
+            &[],
+        )
+        .unwrap();
+        drop(conn);
+        drop(driver);
+        drop(cluster);
+    });
+    let (status, _, text) = exchange(server.address, &http_request("GET", "/Login", &[], ""));
+    assert_eq!(status, 200, "{text}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let line = loop {
+        let said = std::fs::read_to_string(&server.child.log).unwrap_or_default()
+            + &server.lines.try_iter().collect::<Vec<_>>().join("\n");
+        if let Some(line) = said.lines().find(|line| line.contains(OLD_VALUES)) {
+            break line.to_string();
+        }
+        assert!(Instant::now() < deadline, "no line\n{}", log_tail(&server.child.log));
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for part in [
+        "ERROR",
+        "accessToken of moqui.server.DeployedComponent",
+        "entity-facade@crypt-read-java",
+        "org.moqui.impl.EntityServices.rewrap#EncryptedFields",
+    ] {
+        assert!(line.contains(part), "{part}: {line}");
+    }
 }

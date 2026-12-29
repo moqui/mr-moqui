@@ -37,7 +37,8 @@ One shared, per-node, in-memory `LoadShedder<K>` (zero database I/O on the hot p
   - Tracks `(requests, bytes)` per actor across rolling 60s buckets (`current` vs `previous`).
   - Ranks actors with positive raw growth by `max(req_growth / total_cur_reqs, byte_growth / total_cur_bytes)` so both
     request floods and oversized-payload floods are caught without punishing tiny tenants or steady high-volume clients.
-  - Falls back to biggest current senders on cold start or when fewer actors grew than `target_count`.
+  - All of a new actor's traffic counts as growth (since 2026-12-23), so on a cold start every actor grew; falls back to the
+    biggest current senders when fewer actors grew than `target_count`.
   - Freezes the `previous` baseline of actively shed actors across minute rotations and keeps counting their shed
     attempts so a multi-minute surge stays targeted until load drops or capacity scales.
 - **Modes (`off` | `shadow` | `enforce`, default `off`):**

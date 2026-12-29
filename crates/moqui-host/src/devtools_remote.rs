@@ -64,16 +64,7 @@ impl Remote {
     ///
     /// Returns an error when no login key is stored for it, or the HTTP client cannot be made.
     pub fn connect(url: &str) -> Result<Self, Error> {
-        let base = url.trim().trim_end_matches('/').to_string();
-        if !(base.starts_with("https://") || base.starts_with("http://")) {
-            return Err(Error::new(format!("--server {url}: an http or https URL")));
-        }
-        // the login key goes in a header: in the clear only to this machine
-        if base.starts_with("http://") && !loopback(&base) {
-            return Err(Error::new(format!(
-                "--server {url}: the login key is sent with each call, so a server not on this machine is https"
-            )));
-        }
+        let base = crate::tui_remote::base_url(url)?;
         let key = std::env::var("MOQUI_LOGIN_KEY")
             .ok()
             .filter(|key| !key.is_empty())
@@ -89,6 +80,8 @@ impl Remote {
             })?;
         // no outbound address guard (moqui_lib::http): the operator's own command, to the server they name on their machine
         let client = moqui_lib::dev_ca::builder(false)?
+            // the key goes to that server alone
+            .redirect(reqwest::redirect::Policy::none())
             .timeout(std::time::Duration::from_secs(60))
             .user_agent(concat!("moqui-devtools/", env!("CARGO_PKG_VERSION")))
             .build()
@@ -160,6 +153,17 @@ impl Remote {
     ///
     /// Returns the server's error, or why the answer did not come.
     pub fn call(&self, tool: &str, arguments: Json) -> Result<Json, Error> {
+        let result = self.result(tool, arguments)?;
+        let content = result["content"][0]["text"].as_str().unwrap_or_default();
+        Ok(serde_json::from_str(content).unwrap_or_else(|_| json!({ "text": content })))
+    }
+
+    /// A tool's whole result (`content`, `structuredContent`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the server's error, or why the answer did not come.
+    pub fn result(&self, tool: &str, arguments: Json) -> Result<Json, Error> {
         // a stateless call: each names the protocol and the client, as the MCP server asks
         let meta = json!({"io.modelcontextprotocol/protocolVersion": PROTOCOL, "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {"name": "moqui-devtools", "version": env!("CARGO_PKG_VERSION")}});
@@ -179,6 +183,9 @@ impl Remote {
             .send()
             .map_err(|err| Error::new(format!("{}: {err}", self.base)))?;
         let status = response.status();
+        if let Some(moved) = crate::tui_remote::moved(status, response.headers()) {
+            return Err(Error::new(format!("{}: {moved}", self.base)));
+        }
         let text = response.text().unwrap_or_default();
         if !status.is_success() {
             return Err(Error::new(format!(
@@ -197,7 +204,7 @@ impl Remote {
                 .rfind(|data| data.starts_with('{'))
                 .unwrap_or(text.as_str())
         };
-        let answer: Json = serde_json::from_str(body).map_err(|err| Error::new(format!("{}: {err}", self.base)))?;
+        let mut answer: Json = serde_json::from_str(body).map_err(|err| Error::new(format!("{}: {err}", self.base)))?;
         if let Some(error) = answer.get("error") {
             return Err(Error::new(format!(
                 "{tool}: {}",
@@ -208,7 +215,7 @@ impl Remote {
         if answer["result"]["isError"].as_bool() == Some(true) {
             return Err(Error::new(format!("{tool}: {content}")));
         }
-        Ok(serde_json::from_str(content).unwrap_or_else(|_| json!({ "text": content })))
+        Ok(answer["result"].take())
     }
 
     /// The problems of `text` as the file at `path`.
@@ -320,8 +327,8 @@ impl Remote {
         self.call("artifact", args)
     }
 
-    /// The `trace` answer of the artifact tool (plans/Dev-HEMP.md §3.5): the trace's JSON from the artifact `id`
-    /// (looked up exactly), `toward` requirements or implementation when given, at most `limit` artifacts.
+    /// The `trace` answer of the artifact tool (plans/archive/Dev-HEMP.md §3.5): the trace's JSON from the artifact
+    /// `id` (looked up exactly), `toward` requirements or implementation when given, at most `limit` artifacts.
     ///
     /// # Errors
     ///
@@ -423,21 +430,6 @@ fn component_dirs_in(runtime: &Path) -> HashMap<String, PathBuf> {
     out
 }
 
-/// Whether an `http://` URL's host is this machine.
-fn loopback(url: &str) -> bool {
-    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
-    let authority = rest.split('/').next().unwrap_or(rest);
-    let host = authority
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once(']').map(|(host, _)| host))
-        .unwrap_or_else(|| authority.split(':').next().unwrap_or(authority));
-    // an IP literal that is loopback, never a name that only starts with 127. (127.example.net) (SEC-DEV-86)
-    host == "localhost"
-        || host
-            .parse::<std::net::IpAddr>()
-            .is_ok_and(|address| address.is_loopback())
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -467,14 +459,7 @@ mod tests {
     }
 
     #[test]
-    fn the_login_key_goes_in_the_clear_to_this_machine_only() {
-        assert!(super::loopback("http://localhost:8080"));
-        assert!(super::loopback("http://127.0.0.1:8080/x"));
-        assert!(super::loopback("http://[::1]:8080"));
-        assert!(!super::loopback("http://dev.example.com"));
-        // SEC-DEV-86: a name that only starts with 127. is not this machine
-        assert!(!super::loopback("http://127.example.net/x"));
-        assert!(super::loopback("http://127.0.0.2:8080"));
+    fn a_server_not_on_this_machine_is_reached_over_https() {
         assert!(super::Remote::connect("http://dev.example.com").is_err());
     }
 }

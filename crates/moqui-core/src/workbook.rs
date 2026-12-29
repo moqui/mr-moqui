@@ -23,7 +23,7 @@ use std::collections::HashMap;
 
 pub use ironcalc;
 use ironcalc::base::expressions::utils::column_to_number;
-use ironcalc::base::types::{Alignment, Cell, Color, Fill, HorizontalAlignment, Style, VerticalAlignment};
+use ironcalc::base::types::{Alignment, Cell, Color, Fill, HorizontalAlignment, Style, VerticalAlignment, Workbook};
 use ironcalc::base::Model;
 
 use crate::context::Error;
@@ -69,6 +69,9 @@ pub struct WorkbookWriter {
     sheets: usize,
     strings: HashMap<String, i32>,
     styles: HashMap<CellStyle, i32>,
+    /// The engine's style of each index of `styles`, and the index of the same with Excel's quote mark once a text needed
+    /// it ([`Self::text`]).
+    made: HashMap<i32, (Style, Option<i32>)>,
     /// The widest text of each column of each sheet, in characters, for [`Self::fit_columns`].
     widths: Vec<HashMap<i32, usize>>,
 }
@@ -86,6 +89,7 @@ impl WorkbookWriter {
             sheets: 0,
             strings: HashMap::new(),
             styles: HashMap::new(),
+            made: HashMap::new(),
             widths: Vec::new(),
         })
     }
@@ -136,10 +140,22 @@ impl WorkbookWriter {
         }
         let index = self.model.workbook.styles.create_new_style(&made);
         self.styles.insert(style.clone(), index);
+        self.made.insert(index, (made, None));
         index
     }
 
-    /// Write a text cell. The text is stored as it is: nothing is parsed as a formula, a number or a date.
+    /// The style `style` with Excel's quote mark (`quotePrefix`).
+    fn quoted(&mut self, style: i32) -> i32 {
+        let (made, quoted) = self.made.entry(style).or_default();
+        *quoted.get_or_insert_with(|| {
+            made.quote_prefix = true;
+            self.model.workbook.styles.create_new_style(made)
+        })
+    }
+
+    /// Write a text cell. The text is stored as it is: nothing is parsed as a formula, a number or a date. One a
+    /// spreadsheet would run as a formula if it were typed ([`moqui_lib::string::csv_formula_guarded`]) has Excel's quote
+    /// mark in its style, so it stays a text when a person edits the cell too; the mark is no part of what is read back.
     ///
     /// # Errors
     ///
@@ -153,6 +169,10 @@ impl WorkbookWriter {
             self.model.workbook.shared_strings.push(text.to_string());
             self.strings.insert(text.to_string(), index);
             index
+        };
+        let style = match moqui_lib::string::csv_formula_guarded(text) {
+            std::borrow::Cow::Owned(_) => self.quoted(style),
+            std::borrow::Cow::Borrowed(_) => style,
         };
         let longest = text.lines().map(|line| line.chars().count()).max().unwrap_or(0);
         self.note_width(sheet, column, longest);
@@ -236,7 +256,7 @@ impl WorkbookWriter {
     ///
     /// Returns the engine's error when the workbook is not one it takes.
     pub fn into_model(self) -> Result<Model<'static>, Error> {
-        Model::from_workbook(self.model.workbook, "en").map_err(engine_error)
+        model_of(self.model.workbook)
     }
 
     /// The `.xlsx` file.
@@ -269,15 +289,28 @@ pub fn model_xlsx(model: &Model<'_>) -> Result<Vec<u8>, Error> {
 /// Returns the reader's error, or the refusal of [`crate::service::spreadsheet::check_book`]: a file whose parts expand
 /// past [`crate::service::spreadsheet::MAX_EXPANDED_BYTES`], do not read, or hold more styles or shared strings than its
 /// caps; or of [`crate::service::spreadsheet::book_slot`] when the server is reading as many books as it reads at once.
+///
+/// It is read in a process of its own where there is one ([`crate::apart`]).
 pub fn open_xlsx(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
+    if crate::apart::on() {
+        let model = crate::service::spreadsheet::model_apart(bytes, name)
+            .map_err(|err| Error::new(err.message().to_string()))?;
+        return model_of_bytes(&model);
+    }
+    open_xlsx_here(bytes, name)
+}
+
+/// [`open_xlsx`] in this process.
+pub(crate) fn open_xlsx_here(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
     // the engine's reader builds each part's XML tree in memory with no bound of its own (SEC-TLS-114), makes a style of
     // each one the part lists and a cell of each `c`
     let checked = crate::service::spreadsheet::checked_book(bytes, crate::service::spreadsheet::MAX_SHEET_CELLS, true)
         .map_err(|err| Error::new(err.to_string()))?;
-    open_xlsx_checked(&checked, name)
+    open_xlsx_checked(&checked, name).map(|(model, _)| model)
 }
 
-/// [`open_xlsx`] of bytes that already passed the engine's check, in their slot.
+/// [`open_xlsx`] of bytes that already passed the engine's check, in their slot, with the engine's notes on the drawings
+/// it left out (a shape, a chart of a kind it has none of), each a sentence in English.
 ///
 /// # Errors
 ///
@@ -285,10 +318,40 @@ pub fn open_xlsx(bytes: &[u8], name: &str) -> Result<Model<'static>, Error> {
 pub fn open_xlsx_checked(
     checked: &crate::service::spreadsheet::CheckedBook<'_>,
     name: &str,
-) -> Result<Model<'static>, Error> {
-    let workbook = ironcalc::import::load_from_xlsx_bytes(checked.bytes(), name, "en", "UTC")
+) -> Result<(Model<'static>, Vec<String>), Error> {
+    // the workbook as the file has it, its values those the file holds: the caller calculates it
+    let (workbook, notes) = ironcalc::import::load_from_xlsx_bytes_with_notes(checked.bytes(), name, "en", "UTC")
         .map_err(|err| Error::new(format!("Error reading xlsx: {err}")))?;
-    Model::from_workbook(workbook, "en").map_err(engine_error)
+    Ok((model_of(workbook)?, notes))
+}
+
+/// The engine's model of `workbook`, its cells with the values it holds. The engine itself works out the conditional
+/// formats of a workbook as it takes it, before a caller can bound them or set a time limit; here they are kept and the
+/// first calculation draws them.
+///
+/// # Errors
+///
+/// Returns the engine's error when the workbook is not one it takes.
+pub fn model_of(mut workbook: Workbook) -> Result<Model<'static>, Error> {
+    let rules: Vec<_> = workbook
+        .worksheets
+        .iter_mut()
+        .map(|sheet| std::mem::take(&mut sheet.conditional_formatting))
+        .collect();
+    let mut model = Model::from_workbook(workbook, "en").map_err(engine_error)?;
+    for (sheet, rules) in model.workbook.worksheets.iter_mut().zip(rules) {
+        sheet.conditional_formatting = rules;
+    }
+    Ok(model)
+}
+
+/// [`model_of`] the workbook that [`Model::to_bytes`] wrote.
+///
+/// # Errors
+///
+/// Returns the engine's error for bytes that are not one.
+pub fn model_of_bytes(bytes: &[u8]) -> Result<Model<'static>, Error> {
+    model_of(ironcalc::base::stored::workbook_from_bytes(bytes).map_err(engine_error)?)
 }
 
 /// A cell or a range of one sheet, rows and columns from 1.

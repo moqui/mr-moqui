@@ -6,12 +6,19 @@
         ./moq load -c conf/MoquiDemoConf.xml               all data, the demo users and the lock-down
         ./moq run-production -c conf/MoquiDemoConf.xml -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
-    <!-- a first start on an empty database loads the demo data too, with the john.doe login -->
-    <tools empty-db-load="all"/>
+    <!-- a first start on an empty database loads the demo data too, with the john.doe login; demo-data-confirmed: this
+        production instance is meant to have it -->
+    <tools empty-db-load="all" demo-data-confirmed="true"/>
 
     <entity-facade query-stats="true">
         <!-- add datasource elements here to configure databases -->
     </entity-facade>
+
+    <!-- the limits on each client's requests and sign-ins (docs/Run-Deploy.md, Behind a proxy or load balancer): on by
+        themselves only when trusted-proxies names a proxy, so on here for a demo that visitors reach directly -->
+    <webapp-list>
+        <webapp name="webroot"><web-protection enabled="true"/></webapp>
+    </webapp-list>
 
     <!-- the demo Shop and PASS checkouts pay through Mantle's local test gateways (TEST_APPROVE and the hosted test gateway the
         demo data binds), which a production instance refuses unless allowed (mr-mantle account/TestGateways.js, SEC-BOS-129) -->

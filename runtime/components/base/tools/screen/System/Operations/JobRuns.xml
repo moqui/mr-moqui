@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
     numbers among its results; a run that ended without an error while its results count failed items is "ended with failed
     items", never a success. A run opens JobRunDetail. No message, result text or parameter is listed, and a job run carries no
     organization. Reading needs ADMIN_OPERATION_VIEW, checked by the service. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job runs" default-menu-index="2" menu-image="sym_o_history" menu-image-type="icon">
     <parameter name="jobName"/>
@@ -37,7 +38,6 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- ignore-error clears a refusal's message -->
         <set field="available" from="!!found?.runList"/>
         <script><![CDATA[
-            ec.message.clearErrors()
             const colors = {failed: 'negative', itemsFailed: 'deep-orange', stopped: 'deep-orange', running: 'info', waiting: 'info', succeeded: 'positive'}
             const duration = value => value == null ? '' : value < 1000 ? value + ' ms' : value < 120000 ? Math.round(value / 1000) + ' s' : Math.round(value / 60000) + ' min'
             runs = Array.from(found?.runList || []).map(row => Object.assign({}, row, {
@@ -69,6 +69,7 @@ along with this software (see the LICENSE.md file). If not, see
         <label type="p" style="text-negative" condition="!available" text="Job runs are not available to you."/>
         <section name="RunsSection" condition="available">
             <widgets>
+                <!-- hemp: tools:outline/JobsAndTopics#ekvpc -->
                 <form-single name="RunFind" transition="." map="findValues">
                     <field name="jobName"><default-field title="Job" tooltip="A job's whole name"><text-line size="36"/></default-field></field>
                     <field name="state">
@@ -84,6 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="text-caption text-warning" condition="periodFrom != null &amp;&amp; found?.fromDate &amp;&amp; periodFrom &lt; Date.parse(found.fromDate)"
                         text="Only the last ${found.rangeDays} days of this period are shown, from ${ec.l10n.format(found.fromDate, 'yyyy-MM-dd')}."/>
                 <label type="p" style="m-muted" condition="!runs.length" text="No run matches."/>
+                <!-- hemp: tools:outline/JobsAndTopics#ekvpc -->
                 <form-list name="RunList" list="runs" skip-form="true" paginate="true">
                     <field name="jobRunId">
                         <default-field title="Run">
@@ -99,11 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="durationText"><default-field title="Took"><display/></default-field></field>
                     <field name="stateText">
                         <default-field title="State">
-                            <render-mode>
-                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                <text type="html">${stateText}</text>
-                            </render-mode>
+                            <status-chip text="${stateText}" color="${stateColor}"/>
                         </default-field>
                     </field>
                     <field name="problemText"><default-field title="Failure"><display/></default-field></field>

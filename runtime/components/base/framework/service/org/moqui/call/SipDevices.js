@@ -26,17 +26,8 @@ const MAX_DEVICES = 10
 const NODE_STALE_MS = 60000
 const STATUS_CODES = { SdsActive: 'active', SdsRevoked: 'revoked' }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
+const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const yes = (value) => value === true || value === 'Y' || value === 'true' || value === 'y' || value === '1'
-const blank = (value) => value == null || String(value).trim() === ''
 const property = (name) => String((name.includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)) || '').trim()
 
 function refuse(reasonCode, text) {
@@ -199,6 +190,21 @@ function view(device, now) {
   }
 }
 
+/** Why a phone of the legacy profile (MD5) gets no password, or null: sip-server@md5-digest is off. */
+const md5Refusal = (profile) => profile === 'legacy' && property('sip-server@md5-digest') === 'false' ?
+  refuse('md5Off', 'Phones that know only MD5 are turned off on this server: use one that knows SHA-256') : null
+
+/**
+ * Null when the caller signed in, or confirmed who they are, in the last five minutes, as a phone's password calls as its user
+ * until it is replaced (docs/security/Recent-Auth.md), else the refusal, with the error and header that a page answers by
+ * asking. A caller with authorization disabled answers for itself: the pages ask before they call so.
+ */
+function unconfirmed() {
+  if (ec.artifactExecution.authzDisabled()) return null
+  const recent = ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent
+  return recent ? null : { reasonCode: 'reauthRequired' }
+}
+
 // ---------- the user's phones ----------
 
 function create(p) {
@@ -207,11 +213,13 @@ function create(p) {
   const userId = blank(p.userId) ? me : String(p.userId)
   if (userId !== me && !isAdmin()) return refuse('notAllowed', 'You may add phones only for yourself')
   const account = one('moqui.security.UserAccount', { userId })
-  if (!account || account.disabled === 'Y') return refuse('notFound', 'User not found')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notFound', 'User not found')
   if (find(DEVICE).condition('userId', userId).condition('statusId', 'SdsActive').count() >= MAX_DEVICES) {
     return refuse('tooManyDevices', 'Remove a phone before adding another')
   }
   const profile = p.deviceProfile === 'legacy' ? 'legacy' : 'standard'
+  const refusal = md5Refusal(profile) || unconfirmed()
+  if (refusal) return refusal
   const realm = domain()
   let credential = null
   for (let i = 0; i < 5 && !credential; i++) {
@@ -233,6 +241,8 @@ function rotate(p) {
   if (found.refusal) return found.refusal
   const device = found.device
   if (device.statusId !== 'SdsActive') return refuse('revoked', 'This phone was removed')
+  const refusal = md5Refusal(device.deviceProfile) || unconfirmed()
+  if (refusal) return refusal
   const revision = Number(device.credentialRevision || 1) + 1
   const realm = domain()
   const credential = makeCredential(realm, device.username, device.deviceProfile === 'legacy')
@@ -303,7 +313,10 @@ function deviceAuth(p) {
   const verifierList = []
   for (const v of rows(VERIFIER, { sipDeviceId: device.sipDeviceId, realm: String(p.realm || device.realm || '') })) {
     try {
-      if (Number(v.credentialRevision) === Number(device.credentialRevision)) verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
+      if (Number(v.credentialRevision) !== Number(device.credentialRevision)) continue
+      // a verifier that did not decrypt is none: the phone is asked for a digest nothing answers
+      if (v.isUnreadable('ha1')) ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier could not be decrypted, so it is not used`)
+      else verifierList.push({ algorithm: v.algorithm, ha1: v.ha1 })
     } catch (err) {
       ec.logger.error(`SIP device ${device.sipDeviceId}: its ${v.algorithm} verifier does not read: ${err && err.message ? err.message : err}`)
     }
@@ -484,7 +497,7 @@ function receiveDeviceCall(p) {
     return refuse('notAllowed', 'The edge node had no digest answer of this phone checked')
   }
   const account = one('moqui.security.UserAccount', { userId: device.userId })
-  if (!account || account.disabled === 'Y') return refuse('notAllowed', 'This phone was removed')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notAllowed', 'This phone was removed')
   try {
     ec.user.internalLoginUser(account.username)
   } catch (err) {
@@ -495,7 +508,7 @@ function receiveDeviceCall(p) {
   const to = String(p.toUser || '').trim()
   if (!to) return refuse('notFound', 'Nothing was dialed')
   const callee = /^[+0-9*#]+$/.test(to) ? null : find('moqui.security.UserAccount').condition('username', to).one()
-  if (callee && callee.disabled !== 'Y' && callee.userId !== device.userId) {
+  if (callee && ec.user.accountOpen(callee.username) && callee.userId !== device.userId) {
     const out = ec.resource.script(CALLS).execute('startFromDevice', { calleeUserIdList: [callee.userId], sipDeviceId: device.sipDeviceId,
       mediaNodeId: p.instanceId }) || {}
     return out.callSessionId ? { callSessionId: out.callSessionId, callLegId: out.callLegId } : { reasonCode: out.reasonCode || 'notFound' }

@@ -39,6 +39,32 @@ fn a_stream_is_read_in_pieces_and_stanzas_come_out_whole() {
     assert_eq!(frames.len(), 4);
 }
 
+/// A stream's longest stanza is set again once its sender signed in, and a message to many devices is within the parts
+/// one may have.
+#[test]
+fn a_longer_stanza_is_taken_once_the_limit_is_raised() {
+    let mut reader = StreamReader::new(1024);
+    reader
+        .feed(b"<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>")
+        .unwrap();
+    assert_eq!(reader.feed(b"<presence/>").unwrap().len(), 1);
+    reader.set_max(256 * 1024);
+    let keys: String = (0..500).map(|n| format!("<key rid='{n}'>c2VjcmV0</key>")).collect();
+    let message = format!("<message><encrypted xmlns='urn:xmpp:omemo:2'>{keys}</encrypted></message>");
+    let frames = reader.feed(message.as_bytes()).unwrap();
+    assert!(matches!(&frames[..], [Frame::Element(message)] if message.has_child("encrypted", ns::OMEMO2)));
+}
+
+/// A stanza's memory is told from its text and its parts.
+#[test]
+fn a_stanza_weighs_its_text_and_its_parts() {
+    let message =
+        |body: &str| parse_element(&format!("<message xmlns='x' id='1'><body>{body}</body></message>")).unwrap();
+    let (short, long) = (weight(&message("hi")), weight(&message(&"a".repeat(1002))));
+    assert_eq!(long - short, 1000);
+    assert!((400..1000).contains(&short), "{short}");
+}
+
 #[test]
 fn entities_and_oversized_stanzas_are_refused() {
     let mut reader = StreamReader::new(1024);

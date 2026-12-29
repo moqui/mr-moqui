@@ -16,7 +16,8 @@ user guide is [Comms](../tools/Comms.md#calls).
 ## Turning it on
 
 Calls need a binary with the `rtc` feature (Maximal, Enterprise, Debug, or `./moq build -- --features rtc`) and call media
-switched on:
+switched on. The dev conf (`runtime/conf/MoquiDevConf.xml`) has it on, on this machine's own address, so calls work
+between its browsers:
 
 | Property | Default | |
 | --- | --- | --- |
@@ -26,6 +27,7 @@ switched on:
 | `media-server@public-address` | empty: the bound address | What browsers are told: an IP, or IP:port, for a server behind 1:1 NAT. Required when `media-server@host` binds every address |
 | `calls@ring-seconds` | `45` | How long a call rings before it is missed |
 | `calls@guest-joins-per-minute` | `20` | The most guests who join by one call link in a minute, whatever their client |
+| `media-server@leg-packets-per-second` | `5000` | The packets taken of one leg in a second, about 45 Mbit/s; more are dropped (`moqui.rtc.sfu.over_allowance` counts them), so a participant that floods does not hold up the others. `0` is no limit |
 | `media-server@cascade-enabled` | `false` | Cascading media nodes ([Cluster](#cluster)): a leg's media goes to the node of its own socket, which relays to the call's node |
 | `calls@direct-path` | `true` | One-to-one calls of two users go peer to peer first ([The direct path](#the-direct-path)); `false` keeps every call on the media server |
 
@@ -60,17 +62,96 @@ call's media may be on another member; a frame for media that is off is answered
    refused one is answered as one that does not exist (`noCallee`). Transfer and Add (`transfer#Call`,
    `add#CallParticipant`) ask the same hook (`notFound`); without a provider anyone enabled may be reached; a provider
    that fails refuses.
-2. The callee answers (`answer#Call`). The first answer wins, and the other tabs hear it.
+2. The callee answers (`answer#Call`). The first answer wins, and the ring ends in the other tabs, which may join after
+   ([Several tabs](#several-tabs-of-one-person)).
 3. Each page sends `{rtc: 'join', callSessionId, callLegId, sdp}` on its notification socket. The socket's node runs
    `bind#Connection` as the socket's user. That checks the leg and claims its next connection generation, and the frame
    goes to the call's media node with that generation.
 4. The media node answers. As other people's tracks arrive, it offers them to the page, and the page answers. Video
    goes in three simulcast layers (rids `l`, `m`, `h`), and each subscriber gets the one that fits its bandwidth
    estimate.
-5. Leaving (`leave#Call`, or the socket's `leave`) closes the leg. A direct call ends with either side, and a group call
-   with its last leg. A socket that closes keeps its leg for a minute, so a phone that loses its network comes back to
-   the call with no new ring. A reconnect joins again with the next generation, and the media node refuses the old
-   connection's frames.
+5. Leaving (`leave#Call`, or the socket's `leave`) closes the leg. With `generation`, the connection of a page that an
+   app lost and leaves for, the leg stays (`cameBack`) once a later connection was bound to it. A direct call ends with
+   either side, and a group call with its last leg. A socket that closes keeps its leg for a minute, so a phone that
+   loses its network comes back to the call with no new ring. A reconnect joins again with the next generation, and the
+   media node refuses the old connection's frames.
+
+## A room's meeting
+
+A page of another component can have people meet in a chat room without calling anyone: they walk in and out, and those who
+are not there see that it goes on. The call is the room's own, with everything a call has.
+
+- **Starting it.** `start#Call` with `chatRoomId` and `quiet` starts the call of a group room with nobody asked to it: no
+  ring, no push to a device, no history row or missed call for who was not in it, no agent of the room asked to join. It is
+  going on from its start, and the first one in is its host. The room keeps its line of the call, which counts nobody's
+  unread. Where a call goes on in the room already the answer is that one (`callActive`, no leg): join it with `join#Call`.
+  The room's row is locked meanwhile, so of two who walk in at once one starts it and the other is told of it. A direct room
+  has no quiet call (`notAllowed`). The last person in it may leave between the two answers: `join#Call` is then refused
+  `callEnded`, and the page starts quietly again. It is quiet and not secret: the room has its line that a call began and
+  ended, with who began it, and each person who was in it has it in their call history, with their times, as of any call.
+- **Calling the others to it.** `start#Call` without `quiet`, for a room whose quiet call goes on, is the room's ordinary
+  call: it rings the members who are not in it, once, puts the caller into it, and the call is quiet no more (`quiet` is
+  null, the agents asked to the room's calls join). Who is in it already is answered `callActive`.
+- **Rooms whose calls are for members alone.** With `ChatRoom.callMembersOnly` = Y nobody comes into the room's call but its
+  current members: nobody else is added or merged into it (`notAllowed`), no call link is made for the room, a link made
+  before has a meeting of its own, and a participant who is no member of the room any more sees the call no longer. It is for a room whose
+  members are kept by a rule of its own.
+- **Its name.** A call's view has `roomName`, the name of its chat room, for a user who is a member of it; null in a direct or
+  a phone call and for everybody else, such as a guest or somebody added from outside the room.
+- **One call.** Those who walk in, those who join on the call page and the guests of the room's call links are in one call: a
+  link of the room leads into the call that goes on there, whoever began it ([Guests by link](#guests-by-link)).
+- **What does not start by itself.** `CallSession.quiet` stays with the call: a room that keeps transcripts
+  (`keepCallTranscript`) keeps none of it until a host asks. Recording and captions start by somebody asking in every call.
+- **What goes on.** `get#RoomCalls` with `chatRoomIdList` (at most 100, else `tooManyRooms`) answers `roomCallList`,
+  each `{chatRoomId, callSessionId, inCount, startedDate, isE2ee}`, for the rooms whose call the user may join;
+  `callSessionId` is null where none goes on, and `isE2ee` says then whether one would be encrypted. Any other room is
+  left out, whether it is there or not, and nothing is read of it, so that the time of the answer tells nothing either.
+  `inCount` counts people, one with two devices once, and no agent.
+- **The push.** As a room's call begins or ends, or the number in it changes, those same members get `{type: 'roomCall',
+  chatRoomId, callSessionId, inCount}` on `chatUser:<userId>` (it has no `kind`; nobody is named), after the change is
+  committed. In a room of more than 30 members the changes of two seconds are one push (`publish#RoomCall`,
+  `service/room_call.rs`, which has `send#RoomCall` read the state and send it).
+- **The transitions.** `component://basic-comms/template/CallTransitions.xml` has all that `moqui.call` and the call
+  window ask about a call, which the Calls screen includes: `startCall`, `joinCall`, `leaveCall`, `callState`,
+  `roomCalls`, `iceServers`, `capabilities`, the call settings, people added (`searchUsers`, `addParticipant`),
+  recording, captions, the transcript, the whiteboards, the presenter and the rest. The call links' own are not among
+  them. A screen of another component includes those it needs by name (`transition-include`). They are then its own,
+  open to whom that screen is open; the services check the user's part in the call, and the screen checks what they
+  cannot know, such as that the room or the call named is the one it is for (`startCall` takes `calleeUserIdList` too,
+  and `addParticipant` and `transferCall` reach people and phone numbers outside the room). `searchUsers` needs a grant
+  that reaches `org.moqui.comms.CommsServices.search#Users`. The stage and a raised hand go over the socket.
+
+## Several tabs of one person
+
+A user who has a call open in two browser tabs is in it twice: each tab is a leg of its own, with its own microphone,
+picture and hand. There is still one `CallParticipant` a user.
+
+- **Which tab.** The page says a random id of its tab (`moqui.tab`, [Qvt-Client](../ui/Qvt-Client.md#the-browser-tab)) as
+  `tab` in `start#Call`, `answer#Call`, `join#Call` and `move#Call`. The leg keeps it (`CallLeg.tabId`) while it is open and
+  loses it as it closes. 8 to 32 small hexadecimal digits are an id, anything else is none, and without one a call goes
+  as it does for a user with one page. An app window of the desktop client says none for a call it starts there: the main
+  window is another tab, takes the call's media, and its join gets the leg that was made.
+- **Joining.** `join#Call` answers the leg the tab has (`repeated`: a reload), else takes over one of the user's that says no
+  tab and has no socket (a call started by a form), else makes a new leg. It never answers with the leg of another tab, also
+  when that tab is gone: such a leg leaves by itself a minute after its socket. A user has at most four browser legs in a call.
+  At the fifth, legs that lost their socket leave first; if none did it is refused (`tooManyTabs`).
+- **In the page.** In a second tab Join here too stands beside Move to this device. It joins with the microphone and the camera
+  off (`joinHereToo`). The user's own other tabs are not heard there until Hear this tab on their tile is pressed, or there
+  would be an echo; a tab that comes after one that was heard is silent again. The bar *You are in a call* has the same choices
+  on every other screen, and is not shown on the call's own, where the lobby has them, Leave too, nor on a page that has a
+  lobby of its own for the call (`showLobby`).
+- **What is told.** Where a participant has more than one answered browser leg, each of those in the view has `tab`, the first
+  four digits of its id; else none has. The view is one for all of the user's tabs, so a page goes by its own leg and
+  its own tab, and `myLegId` is for one that has no tab. People are shown as "John Doe · a3f2" (tiles, the people list,
+  captions, hands, the stage), and the user's own other tab as "Your tab a3f2". Counts are of people. The terminal's list has
+  a row for each tab too, and its Leave leaves with all of the user's, as it is none of them.
+- **Leaving.** Leave leaves with that tab only, a direct call too. A host's removal closes every leg of the person, and so does
+  their transfer of the call, their phones' too, whichever of them they asked for it from and whether that one is still there. The status "in a call" ends with the last leg. A move goes from the leg it names
+  (`fromLegId`) and no other leaves; Hold is of one leg, and `onHold` of the person is true when all of theirs are held.
+- **Two people.** Someone with two tabs in a direct call takes it off the direct path for good, and neither the video prompt
+  nor another thing for a call of two is shown while either person has two.
+- **Notices.** What a person answers to the notice of a recording or a kept transcript is their answer in all their tabs, and in
+  one that joins later or takes the call from another ([The notice and consent](Call-Recording.md#the-notice-and-consent)).
 
 ## The call's flow
 
@@ -100,10 +181,10 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 - **Move to this device.** A page of the user's where they are in a call elsewhere (their answered leg is `live`: its
   socket is open there) offers Move to this device. `move#Call` makes a new answered leg of the same participant
   (`movedFromLegId`), named in the push `moving`; the page joins it through the media server. When the media node notes
-  its media connected (`note#MediaEvent` `connected`), the user's other browser legs close (`CerMoved`), the push
+  its media connected (`note#MediaEvent` `connected`), the leg it moves from closes (`CerMoved`; another tab's stays), the push
   `legMoved` (with `fromLegIds`) stops the first page's media, and the media node's `ended` reaches it too. The other
   side's connection is untouched: it gets the new leg's tracks before the old ones go. A move that never connects is
-  left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move at a time: a new
+  left (`leave#Call` with its `callLegId`), and the call goes on with the first leg. One move of a leg at a time: a new
   `move#Call` closes a move that has not connected (`CerCanceled`). A direct call ends when its person has no leg in it
   that connected or a socket holds: a move that never bound keeps nothing going. A call on the direct path stays on it
   (`directPath` allows a person two pages while one moves from the other, and no more): the new page binds direct and
@@ -131,6 +212,42 @@ items 4's picture-in-picture, 5 and the native call screen, are later). The user
 - **Terminal.** `CallTui` shows a person on hold; the rest needs the call's media or (a message to an encrypted room)
   its encryption, so it is the browser's.
 
+## Voices in a place
+
+People in a [place](../tools/Comms.md#voices-in-a-place) of a component hear each other without a call. Their sound goes over the same
+UDP and ICE-TCP ports as the calls', and nothing else is shared: it has an engine of its own (`crates/moqui-rtc/src/voices.rs`) on a thread of its own
+(`crates/moqui-host/src/rtc/place_voices.rs`), so **nothing of a call reaches it**. The engine has no way to take a voice out or to
+put one in: no recording, captions, agent or phone leg, no video, no data channel, no relay to another node, and no row or event of it is
+written.
+
+- **One connection a page**, its line, which the page offers: one `m=audio` that is `sendonly`, for the microphone, and eight that are
+  `recvonly`. Any other offer is refused before it is parsed. Opus alone, without RED; another voice on a line, or the microphone going on or off, changes no SDP.
+- **Eight slots.** Of those a page may hear, the nearest who talk have one; who falls silent keeps it until another needs it. The page is told whose voice is on
+  each before the first packet of it, and a slot that somebody else had within the last second is quiet for 200 ms between the two. The time stamps run on over the change.
+- **It fails closed.** The rooms of the notification socket tell the engine all of who hears whom at each change and once a second. A frame goes on only when its
+  speaker speaks, the listener hears the speaker, and the speaker lets the listener hear. A line that is not told of is closed; without word for three seconds nobody
+  hears anybody, and after ten all lines are closed. Who listens is let in only once the speaker's page answered a ping sent after the card that says so.
+- **The driver of the calls** hands on what is a line's, and what no leg takes. A STUN check names the connection it is for, so it goes there wherever it came
+  from. Everything else goes by its address, which is that of whose check came from there **first**, a line or a leg, until none came for 30 seconds: nobody takes what
+  another sends by a check of their own with a forged source. It protects no address that was forged before its owner's first check. A line keeps the eight addresses
+  it was checked from last, and is closed after 512 checks from others. What waits for the thread is bounded; a voice that waited 60 ms is dropped, a datagram of a call never for one.
+  A failure of the thread closes the lines, which come back, and leaves the calls.
+- **Limits:** 150 packets a second of a line, 400 bytes a frame, SDP of 64 KiB, and the settings `room-voice-people` and `room-voice-lines`.
+- **ICE:** each line has a TURN credential of its own, as a leg has, revoked at this server's TURN when the line ends.
+- **Kept:** nothing. The log has at most "the voices of a place failed" with a code, and the one number, `moqui.rtc.voices.dropped`, counts datagrams.
+
+What it takes, the engine on a thread of its own in a release build on an Apple M1 Pro that had other work, every line talking and sent eight voices, beside a call
+of four that lost no frame in any of these:
+
+| Lines | Of a core | Datagrams sent | |
+| --- | --- | --- | --- |
+| 50 | 36% | 21,000/s, 21 Mbit/s | |
+| 100 | 59% | 42,000/s, 42 Mbit/s | |
+| 150 | 82% | 63,000/s, 63 Mbit/s | |
+| 200 | 97% | 80,000/s, 80 Mbit/s | as much as one core does: words come late, and are dropped |
+
+It is a server where all talk at once: a line that is silent, or hears nobody, costs next to nothing. Linux was not measured.
+
 ## On a bad network
 
 What keeps a call going on a mobile network (plans/archive/Comms-Messaging.md §8.3 items 8 to 14). The in-memory tests that
@@ -139,8 +256,8 @@ measured each part, and the browser suite, are under [Tests](#tests).
 - **Audio.** Opus carries in-band FEC. RED (RFC 2198) is negotiated when the browser offers it, as current browsers do
   (`SfuConfig::red`): each frame goes again in the next packet, both ways, and the SFU recovers a frame lost on the way
   in before it forwards. At 10% loss 99% of the audio arrives, against 91% without. The page asks DTX of its Opus
-  (`usedtx=1`), so silence goes as a packet every 400 ms. An end-to-end encrypted call leaves RED out of its offers and
-  answers: its SFrame transform sees the RED payload whole, which neither the SFU nor the other page could take apart.
+  (`usedtx=1`), so silence goes as a packet every 400 ms. An end-to-end encrypted call leaves RED out of its offers (that of a page which
+  joins to listen too, whose first offer sets it for every voice) and answers: its SFrame transform sees the RED payload whole, which neither the SFU nor the other page could take apart.
   Its FEC stays, inside each Opus frame.
 - **No long hold on a lost packet.** The SFU forwards a leg's audio in order and waits at most 120 ms for a packet that
   is late (`SfuConfig::audio_reorder_wait`); before, a lost packet held the leg's audio for everyone for 15 packets
@@ -203,15 +320,27 @@ account (`basic-comms` `CallGuest.xml`, the `call` token route). The token is sh
 
 1. The guest gives a name. `join#AsGuest` opens the link's meeting, starting one when none is going. The guest is a
    participant with no login and a guest leg. With a lobby, they wait until someone in the call lets them in (Let in,
-   Turn away); a link set to "straight in" admits them at once.
+   Turn away); a link set to "straight in" admits them at once, until someone in that meeting removes a guest or turns
+   one away: a guest is known only by the name they give, so from then on every new guest of the meeting waits to be let
+   in.
+   A link made in a room leads into the call the room has, whoever began it, while the link's owner may post there. In a call
+   the link did not open its guests wait in the lobby, also by a link set to "straight in", unless the link's owner is in the
+   call; those in it let them in, and the link's owner from outside too. Beside a direct call, which is of its two people,
+   and a phone call the link has a meeting of its own, and so it has in a room whose calls are for its members alone
+   ([A room's meeting](#a-rooms-meeting)).
 2. The guest's page gets a credential that lasts 4 hours. It sends the credential in the first frame of its own socket,
    `/callws`, never in a URL. That socket takes only the rtc frames of the guest's own call and leg: no topics, no
    notifications, nothing of the room or its history.
 3. Revoking the link, or removing or denying the guest, ends the credential and closes the guest's legs. The socket
    checks the credential every 30 seconds and closes when it no longer works.
 
-The link's owner opens its meeting from Calls (Open) as its host. A meeting nobody is in or waiting for ends after two
-minutes.
+A link takes no one, and its guests' credentials do not work, while its owner's account is disabled or past its end date;
+they work again once the account is open, until the link expires.
+
+The link's owner opens its meeting from Calls (Open) as its host; the call the link's room has already they join as any
+member does, and it keeps its hosts. A link that must be encrypted opens no call that is not (`callNotEncrypted`). When
+the owner leaves the room or is taken out of it, the guests of their links leave the room's call with them; a meeting
+the link opened goes on, no more the room's. A meeting nobody is in or waiting for ends after two minutes.
 
 ## Recording
 
@@ -243,7 +372,9 @@ How they work:
 
 1. Someone in the call presses CC: `start#Captions` (`org.moqui.call.CallCaptionServices`, `CallCaptions.js`). It
    refuses with a reason code when the switch is off (`captionsOff`), the user is not in the call (`notFound`, as for a
-   call that does not exist), the call ended (`callEnded`), its media is end-to-end encrypted (`encrypted`: the server
+   call that does not exist), the user is a person from outside (`EXTERNAL_USER`, `notAllowed`: they read captions others
+   turned on), someone in the call is a [guarded account](../ai/Guarded-Accounts.md) (`guardedInCall`; when one joins, captions
+   that are on stop), the call ended (`callEnded`), its media is end-to-end encrypted (`encrypted`: the server
    cannot hear it, and captions never downgrade it), or no provider is set up (`noProvider`). It keeps the state in
    `CallCaptions` and tells the media node (`send#MediaControl`, `startCaptions`).
 2. The media node (`crates/moqui-host/src/rtc/captions.rs`) takes the call's audio through a tap and decodes it on a
@@ -388,10 +519,16 @@ detection, simulcast layers and the W7 relay work unchanged; those bytes are SFr
 frame. A frame is `clear bytes || SFrame header || ciphertext || tag`, the layout of the `sframe` crate's frames with
 metadata.
 
-**One tab.** The keys travel over the user's crypto device, whose store one tab of a browser holds at a time
-([Chat keys](Chat-Keys.md#devices), `busy`). The tab that answers or joins takes it; while another tab of the same browser
-and user holds it (My devices, or a call in that tab), this one says so and does not join. Close the other or take the
-call there.
+**Tabs of one browser.** The keys travel over the user's crypto device, whose store one tab of a browser holds at a time; the
+others ask that tab ([Chat keys](Chat-Keys.md#devices); `busy` when it does not answer, and then the call is not joined).
+Two tabs of a browser in one call share the device, and nothing is sent by Olm to the own device. So a page gives each new
+key to the user's other tabs in the browser, while the roster has a leg of one on its device: `moqui.crypto.tellTabs`,
+over the `BroadcastChannel` those tabs share for the device. Nothing of it goes to the server. The other tab takes it by the
+rules of point 3: the leg is this user's, on this device, and the KID has its key index. The channel's name has the user, the
+device and a tag of the store's key, which the server gives to that user alone, so a page of another account in the
+same browser profile does not know the name. Nothing is stored: a tab has a call's keys in memory while it is in the call.
+What stays is what was there before: script that runs in a page of the user reaches the keys, and a page left open in the
+call keeps them after another account signed in in the profile, until it is closed or its socket ends.
 
 **What the server still sees.** RTP headers and their extensions (the audio level, for the active speaker), frame sizes
 and timing, the clear VP8 bytes, the SFrame header, and who is in the call with which device. The roster is the server's:
@@ -425,14 +562,27 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
   across.
 - **Room frames.** The notices (recording, captions), `participant`, the relayed `mute`, `hand` and `reaction`, and the
   captions' lines go to the room's other nodes too (kind `roomFrame`); the origin passes a leg node's on to the others.
-  Each node works out the active speaker itself, since it hears every leg.
+  Each node keeps which legs are connected and tells a leg that joins later of each (`participant`, `connected: true`);
+  a leg node also asks the origin (`participantQuery`, answered by `participantState`), since a leg that connected
+  there before the room was linked was told only to the nodes the room had then. With each leg connected a later one is told
+  what that leg last said of itself, its `mute` and its raised hand, and everyone is told again of a leg that comes back;
+  what a leg said is kept until it leaves the call, and on a leg node, of another node's leg, only while it hears of that leg
+  (what changes while the link is down is not told there). A node keeps with each leg the node
+  that told of it, and a leg node tells the origin of its own connected legs as their link comes up. Each node works out
+  the active speaker itself, since it hears every leg.
+- **Raised hands.** The call's media node numbers the hands in the order they go up (`{rtc: 'hand', from, callLegId, raised,
+  handOrder}`), from 1: a hand keeps its number while it is up, one raised again is the last, and no number is given twice in
+  a call, so every page has the same order. A leg node asks it and tells its legs what it answered. The page whose hand it is
+  gets the same frame without `from`, also as it comes back with its hand up.
 - **Limits.** At most 8 links a room and 64 a node (`SfuConfig`). Past them the origin refuses the link explicitly
   (`tooManyRelays`): the leg node's legs get `mediaLost` and, as they reconnect, bind to the call's node
   (`CallLeg.mediaNodePinned`).
 - **Losses.** The origin lost ends the call ("media server lost"), as before. A leg node lost ends only its legs, with
   the same reason (`expire#Calls`). A link lost (its ICE or DTLS failed) is fenced at both ends: the leg node's legs get
   `mediaLost`, reconnect, and the leg node links again with a new link; a room with phone legs on the leg node links
-  again at once. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the
+  again at once. Whatever ended a link, each end takes the legs it heard of over it off the connected ones and tells its
+  legs and other nodes (`participant`, `connected: false`), so a leg that joins then is not told of them; each is told of
+  again as its media reconnects. A link that does not connect within 10 seconds (`unreachable`: its offer or answer was lost, or the
   nodes do not reach each other's media ports) is handled as a refused one: the leg node's browsers go back to the
   call's node. Phone legs on such a leg node cannot move and are logged as cut off.
 - **Late messages.** A room that ended on a node takes no new link there: a leg node's late offer gets a `Close`
@@ -441,7 +591,9 @@ With `media-server@cascade-enabled` (off by default; set it on every node) a cal
 - **Calls across nodes merge** (`merge#Calls`): without cascading they are refused (`differentNodes`).
 
 The relay link uses the media ports of both nodes (`media-server@port`): the leg node sends from its port to the origin's
-public address, so the nodes must reach each other's media port. It carries no TCP or TURN fallback and does not share
+public address, so the nodes must reach each other's media port. Two nodes have as many links as rooms they share, all on
+those two ports, so each datagram of a link starts with a byte that nothing else on the port has (0xF0) and the link's id
+(8 bytes): it goes to that link, and never by its address to another or to a leg. It carries no TCP or TURN fallback and does not share
 out a bandwidth estimate: the link between servers is not a browser's last mile.
 
 The choice of one peer per room and leg node, beside one peer for every pair of legs or a single link per node pair:
@@ -469,9 +621,9 @@ the edge node is not a member of the local node's cluster:
   control for the edge node's instance id goes over the link (`Link.Signal` up, `LocalLink.Signal` down, one ordered
   stream each way per link) instead of the cluster's sender: `moqui_core::edge::signal`, the seam in
   `cluster::send_to`. As the cluster's direct send it is one try from a bounded queue (1,024), `overloaded` when full.
-- **The edge node's services.** Its media events (`note#MediaEvent`) and its captions' reads, writes and transcription
-  (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`, `transcribe#CaptionAudio`, the audio chunk as
-  base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
+- **The edge node's services.** Its media events (`note#MediaEvent`), the end of a voice agent's leg (`leave#AgentLeg`)
+  and its captions' reads, writes and transcription (`CallCaptionServices.get#CaptionSpeaker`, `store#CallTranscript`,
+  `transcribe#CaptionAudio`, the audio chunk as base64) are delegated to the local node, which has the call state and the agent runtime's quota; its recordings are
   queued ([Call-Recording](Call-Recording.md)). With the link down they fail at once as "local node offline", and
   the media goes on.
 - **TURN** runs on the edge node; the local node signs its credentials with its pairing's secret, which the edge node
@@ -523,17 +675,24 @@ between the edge node and a local media node is later work.
   node, and a recording made on the edge node whose segments reach the local node. About 6 seconds.
 - `cargo test -p moqui-rtc`: the media gate on an in-memory network with simulated time. It covers two and five parties,
   simulcast layers following the bandwidth estimate, audio only below the floor, renegotiation both ways and glare, ICE
-  restart, ICE-TCP, generations, and media taken out and put in.
+  restart, ICE-TCP, generations, media taken out and put in, and whose the datagrams from an address are
+  (`sfu::address_tests`: checks with a forged source, a phone that moves, too many addresses).
+- `cargo test -p moqui-rtc --lib voices`, `cargo test -p moqui-host --lib -- room:: place_voices` and `cargo test -p moqui-host --test it notws_room`: the voices of a
+  place: who is sent whose on the in-memory network, who may sound where, and two pages that talk over a real server until one blocks the other.
 - `cargo test -p moqui-host --test it rtc::`: a direct call on a real server, with str0m peers on loopback UDP signaling
-  through `/notws`, and a guest on `/callws`: a bad credential refused, media both ways, another leg's frames refused,
-  and revoking the link ending it.
-- `./moq test framework --spec Calls`: the call state machine, and the node of a leg with cascading on: its signaling
+  through `/notws`, a later one told who is muted and whose hand is up, and the push of a room's call; and a guest on
+  `/callws`: a bad credential refused, media both ways, another leg's frames refused, and revoking the link ending it.
+- `cargo test -p moqui-host --lib rtc::driver`: the frames of a room by themselves: who is told of whom, and the order of the
+  raised hands, with a leg node too.
+- `./moq test framework --spec Calls`: the call state machine; a room's meeting, two who walk in at once, that it rings
+  nobody, and who is told of it; and the node of a leg with cascading on: its signaling
   node, the call's node when that is no media node or its relay was refused, and a leg node lost ending only its legs.
   `--spec Transfer` merges calls on two nodes, and refuses a transfer, an add and a call to a user a `call-target`
   provider keeps out (the example gallery's); `--spec SipDevice` rings a phone registered with another node.
   `./moq test mr-boss --spec CallTarget`: IronStone's provider, another organization's user refused with the same calls
   that reach a user of a shared party. `--spec CallCaptions` logs the captions notice per leg, a late joiner's too.
-- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, a track
+- `cargo test -p moqui-rtc sfu::relay_tests`: two SFUs on the in-memory network: media both ways over one link, many
+  rooms linked between the same two nodes, a link taking only its own datagrams, a track
   crossing once in the layers up to the highest wanted (a layer change at the leg node, nothing wanted), a leg node's
   tracks reaching the origin's taps in every layer, the caps refusing a link, a lost link reported and replaced (an old
   link's message dropped), the link closed when the leg node's last leg leaves or the room ends, an audio-only tap
@@ -541,7 +700,7 @@ between the edge node and a local media node is later work.
   unreachable.
 - `cargo test -p moqui-host --test it rtc::cascade`: two servers of one cluster on one test database, the second in a
   child process of the test binary (the media driver and the socket bindings are process globals, and its loss is a real
-  kill): media both ways between a leg on each, a layer change at the leg node, and the leg node lost ending only its
+  kill): media both ways between a leg on each, another call on the same two nodes meanwhile, their hands in one order, a layer change at the leg node, and the leg node lost ending only its
   leg.
 - `cargo test -p moqui-host --lib rtc::captions`: captions with a fake transcriber on simulated time: speaker and chunk
   order with answers out of order, a timeout, backpressure with its gap, silence making nothing, and a provider that
@@ -555,6 +714,14 @@ between the edge node and a local media node is later work.
   `./moq test-client webroot --offline --spec WebrootCall`: the side panel or the call screen, the voice-to-video
   prompt, the move's offer and push, and a declined call's quick text (sealed in an encrypted room).
   `cargo test -p moqui-host --lib notws::rtc`: a socket keeps its newest bindings, and the page's held call's.
+- `./moq test framework --spec Calls`: the tabs of one user (a leg each, four at most, one that lost its socket giving way; no
+  leg of another tab bound; four digits told, and only of two; the direct path left; leaving, holding and moving one; a removal
+  of both), `Transfer` and `CallQueue`: who transfers leaves with both, and an agent's wrap-up starts with the last, and
+  `CallRecording`, `CallTranscript`: one answer to the notice for both. `WebrootCall`: the names, the sound, the people list, the
+  call of two, which leg is this tab's, the bar and the lobby, the keys between tabs, and a join given up.
+- `./moq accept basic-comms --spec CallTabs` (acceptance): a user in two tabs and another person: both tiles there, each its own
+  microphone and hand, a reload that keeps its leg, and one tab leaving while the other stays; and two tabs of one browser
+  in an encrypted call, each decrypting the other and the other person.
 - `./moq accept basic-comms --spec CallFlow,EncryptedCallFlow` (acceptance): a voice call started with audio only, video
   turned on in it as a prompt on the other side and off again (encrypted too, under the same keys); Move to this device
   to a second page of the caller, the other side's connection and phase unchanged; call waiting's hold and answer, swap,

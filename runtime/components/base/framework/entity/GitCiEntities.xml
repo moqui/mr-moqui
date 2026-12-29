@@ -15,8 +15,9 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Pipelines (docs/interfaces/Pipelines.md, plans/Dogfood.md §8): the records of the CI engine, beside the hosting rows of
     ResourceEntities.xml. No Java counterpart. Entity filters do not apply to moqui.* entities: these rows are read
     through the services of org.moqui.git.GitCiServices, which check the repository's rights, and written by the
-    engine (crates/moqui-git/src/ci). States are plain codes, as GitCommitStatus.state is. -->
+    engine (crates/moqui-git/src/ci). States are plain codes, as GitCommitStatus.stateCode is. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
+    <!-- hemp: framework:data-statement/Pipeline#dt2w2 -->
     <entity entity-name="GitPipelineRun" package="moqui.resource" use="nontransactional" cache="never">
         <description>One run of a pipeline for a commit of a repository: its jobs are GitJobRun rows.</description>
         <field name="pipelineRunId" type="id" is-pk="true"/>
@@ -34,17 +35,22 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="triggeredByUserId" type="id"/>
         <field name="ownerId" type="id-long"><description>Whose secrets and usage the run counts under, as the
             application's run check gave it (a group, an account); empty when it gave none</description></field>
+        <!-- hemp: framework:data-statement/Pipeline#d8d61 -->
         <field name="trusted" type="text-indicator"><description>Y for a ref of the repository itself pushed or asked
             for by an account with the update right. An untrusted run gets no secrets, reads caches and writes none,
             and uses only a pool that takes untrusted runs.</description></field>
         <field name="protectedRef" type="text-indicator"><description>Y when a branch rule names the ref (or, for a
             merge request, never): a secret of the protected or tags scope is given only then</description></field>
+        <field name="outsideRef" type="text-indicator"><description>Y for a run made again of a ref that is protected
+            now, when the run it repeats was not a protected one or the ref no longer has the commit: it is given no
+            secrets, and its protectedRef is N</description></field>
         <field name="hidden" type="text-indicator"><description>Y for a run of a hidden merge request's head: read
             only with authorization disabled, or by the merge request's author</description></field>
         <field name="approvalState" type="text-short"><description>none, waiting, approved, or refused (the
             application's check refused the run: it is not run again)</description></field>
-        <field name="approvedByUserId" type="id"/>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>waiting (for approval), queued,
+        <field name="decidedByUserId" type="id"><description>Who approved it</description></field>
+        <field name="decidedDate" type="date-time"/>
+        <field name="statusId" type="id" enable-audit-log="true"><description>waiting (for approval), queued,
             running, success, failure, error or cancelled</description></field>
         <field name="statusMessage" type="text-long"><description>Why it is an error, was refused or waits</description></field>
         <field name="gitCiEnvironmentId" type="id"/>
@@ -59,12 +65,51 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="triggeredByUserId" related="userId"/></relationship>
         <relationship type="many" related="moqui.resource.GitJobRun" short-alias="jobs">
             <key-map field-name="pipelineRunId"/></relationship>
+        <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
+        <relationship type="one-nofk" title="RetryOfRun" related="moqui.resource.GitPipelineRun">
+            <key-map field-name="retryOfRunId" related="pipelineRunId"/></relationship>
         <index name="GIT_RUN_NUM" unique="true"><index-field name="repositoryId"/><index-field name="runNum"/></index>
         <index name="GIT_RUN_COMMIT"><index-field name="repositoryId"/><index-field name="commitId"/></index>
         <index name="GIT_RUN_STATUS"><index-field name="statusId"/></index>
         <index name="GIT_RUN_MR"><index-field name="mergeRequestId"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="GitPipeline" description="Pipeline run or job"/>
+            <moqui.basic.StatusItem statusId="GciWaiting" statusTypeId="GitPipeline" statusCode="waiting" sequenceNum="1" description="Waiting"/>
+            <moqui.basic.StatusItem statusId="GciQueued" statusTypeId="GitPipeline" statusCode="queued" sequenceNum="2" description="Queued"/>
+            <moqui.basic.StatusItem statusId="GciRunning" statusTypeId="GitPipeline" statusCode="running" sequenceNum="3" description="Running"/>
+            <moqui.basic.StatusItem statusId="GciSuccess" statusTypeId="GitPipeline" statusCode="success" sequenceNum="4" description="Succeeded"/>
+            <moqui.basic.StatusItem statusId="GciFailure" statusTypeId="GitPipeline" statusCode="failure" sequenceNum="5" description="Failed"/>
+            <moqui.basic.StatusItem statusId="GciError" statusTypeId="GitPipeline" statusCode="error" sequenceNum="6" description="Error"/>
+            <moqui.basic.StatusItem statusId="GciCancelled" statusTypeId="GitPipeline" statusCode="cancelled" sequenceNum="7" description="Cancelled"/>
+            <moqui.basic.StatusItem statusId="GciSkipped" statusTypeId="GitPipeline" statusCode="skipped" sequenceNum="8" description="Skipped"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciQueued" transitionName="Queue"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciSkipped" transitionName="Skip"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciWaiting" toStatusId="GciError" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciRunning" transitionName="Start"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciError" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciSuccess" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciQueued" toStatusId="GciFailure" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciQueued" transitionName="Queue Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciSuccess" transitionName="Succeed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciFailure" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciError" transitionName="Break Off"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciRunning" toStatusId="GciCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciSkipped" toStatusId="GciWaiting" transitionName="Wait Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciSuccess" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciFailure" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciError" toStatusId="GciQueued" transitionName="Run Again"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GciCancelled" toStatusId="GciQueued" transitionName="Run Again"/>
+        </seed-data>
     </entity>
-    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never">
+    <entity entity-name="GitPipelineSchedule" package="moqui.resource" rebuilt="true" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A pipeline of a repository's default branch that runs on schedule, kept by the engine whenever
             that branch moves, so the schedule job reads no file.</description>
         <field name="repositoryId" type="id" is-pk="true"/>
@@ -73,7 +118,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="refName" type="text-medium"><description>The branch it runs on</description></field>
         <field name="lastCheckDate" type="date-time"><description>It runs when its cron came due after this</description></field>
     </entity>
-    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#dt2w2 -->
+    <entity entity-name="GitJobRun" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>One job of a pipeline run, run once in a container or on a registered runner. Its commit status
             has the context ci/pipeline/job.</description>
         <field name="gitJobRunId" type="id" is-pk="true"/>
@@ -89,7 +135,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="runnerPoolId" type="id"><description>The pool it runs in, once chosen</description></field>
         <field name="runnerId" type="id"><description>The registered runner that took it</description></field>
         <field name="image" type="text-medium"/>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>waiting (for the jobs it needs,
+        <field name="statusId" type="id" enable-audit-log="true"><description>waiting (for the jobs it needs,
             or for the run's approval), queued, running, success, failure, error, cancelled or skipped (a job it
             needs did not succeed)</description></field>
         <field name="statusMessage" type="text-long"/>
@@ -100,6 +146,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="instanceRef" type="text-medium"><description>The container's id on the host</description></field>
         <field name="tokenHash" type="text-medium"><description>The SHA-256 of the job token. Kept when the job ends, so a late call with it is answered 410 Gone; only the token of a running job within tokenExpireDate is taken</description></field>
         <field name="tokenExpireDate" type="date-time"/>
+        <field name="mayHoldSecrets" type="text-indicator"><description>Y once it was given secrets or restored a cache that may
+            hold some: the caches it stores are marked so</description></field>
         <field name="logBlobId" type="id-long"><description>The whole log, once the job has ended</description></field>
         <field name="logBytes" type="number-integer"/>
         <field name="nextChunkSeq" type="number-integer"><description>The sequence the next log chunk takes, from 1</description></field>
@@ -118,6 +166,10 @@ along with this software (see the LICENSE.md file). If not, see
             keeps the blob from gc#ContentBlobs. -->
         <relationship type="one-nofk" title="Log" related="moqui.resource.ContentBlob">
             <key-map field-name="logBlobId" related="blobId"/></relationship>
+        <relationship type="one" title="GitPipeline" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRunner"/>
+        <relationship type="one-nofk" related="moqui.server.instance.InstanceHost"/>
+        <relationship type="one-nofk" related="moqui.resource.GitCommitStatus"/>
         <index name="GIT_JOB_PIPELINE"><index-field name="pipelineRunId"/></index>
         <index name="GIT_JOB_STATUS"><index-field name="statusId"/><index-field name="runnerPoolId"/></index>
         <index name="GIT_JOB_TOKEN"><index-field name="tokenHash"/></index>
@@ -127,7 +179,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="stepSeq" type="number-integer" is-pk="true"><description>From 1, in the job's order</description></field>
         <field name="stepName" type="text-medium"/>
         <field name="command" type="text-very-long"/>
-        <field name="statusId" type="text-short"><description>pending, running, success, failure or skipped</description></field>
+        <field name="statusCode" type="text-short"><description>pending, running, success, failure or skipped</description></field>
         <field name="exitCode" type="number-integer"/>
         <field name="firstChunkSeq" type="number-integer"><description>The first log chunk of the step</description></field>
         <field name="startedDate" type="date-time"/>
@@ -145,6 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitJobRun"/>
     </entity>
+    <!-- hemp: framework:data-statement/Pipeline#dt2w2 -->
     <entity entity-name="GitRunArtifact" package="moqui.resource" use="nontransactional" cache="never">
         <description>A file a job uploaded, a content blob: an artifact (a tar.gz of the files), a report (one JUnit
             XML file) or a cache (a tar.gz of the directory, by key).</description>
@@ -162,8 +215,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="contentHash" type="id-long"><description>The SHA-256 of the file's bytes, lowercase hex (the
             blob's id); the artifact API answers it as sha256</description></field>
         <field name="cacheKey" type="text-medium"><description>A cache's key, hashes and matrix values expanded</description></field>
-        <field name="protectedRef" type="text-indicator"><description>A cache written by a run for a protected ref:
-            such a run reads only these, an untrusted run never these, and another trusted run both</description></field>
+        <field name="protectedRef" type="text-indicator"><description>Y when a run for a protected ref wrote it: such a
+            run reads only these caches</description></field>
+        <field name="mayHoldSecrets" type="text-indicator"><description>Y for a cache of a job that may have had secrets, a
+            protected run's or one given an environment's: an untrusted run never reads it</description></field>
         <field name="keep" type="text-indicator"><description>Y: not removed when it expires</description></field>
         <field name="expireDate" type="date-time"/>
         <field name="lastUsedDate" type="date-time"><description>When a cache was last restored</description></field>
@@ -171,6 +226,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitJobRun"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.ContentBlob"/>
+        <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
         <index name="GIT_ARTIFACT_JOB"><index-field name="gitJobRunId"/></index>
         <index name="GIT_ARTIFACT_CACHE"><index-field name="repositoryId"/><index-field name="artifactKind"/><index-field name="cacheKey"/></index>
         <index name="GIT_ARTIFACT_EXPIRE"><index-field name="expireDate"/></index>
@@ -188,7 +244,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="durationMillis" type="number-integer"/>
         <relationship type="one" related="moqui.resource.GitJobRun"/>
     </entity>
-    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#d3sga -->
+    <entity entity-name="GitCiSecret" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A secret a job may ask for (a secret element in ci.xml), of a repository or of an owner the
             application names (a group, an account). Given only to a job of a trusted run: for the protected scope on
             a protected branch or tag (one a branch rule keeps to a push group or to merge requests), for tags on a
@@ -208,6 +265,8 @@ along with this software (see the LICENSE.md file). If not, see
             encrypted value (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="GIT_CI_SECRET_REPO"><index-field name="repositoryId"/><index-field name="name"/></index>
         <index name="GIT_CI_SECRET_OWNER"><index-field name="ownerId"/><index-field name="name"/></index>
     </entity>
@@ -219,7 +278,9 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: a secret is deleted with its repository, which removes this row first -->
         <relationship type="one-nofk" related="moqui.resource.GitCiSecret"/>
     </entity>
-    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
+    <entity entity-name="GitCiEnvironment" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A place a repository deploys to, which scopes secrets. For deployments (plans/Dogfood.md §8.6,
             docs/interfaces/Pipelines.md "Deployments"): the managed instances' environment, or the target instance not
             managed here and the vault that holds the token it issued; the pipeline that must pass for a commit, and
@@ -246,12 +307,14 @@ along with this software (see the LICENSE.md file). If not, see
             pass for a commit before it deploys</description></field>
         <field name="approvalRequired" type="text-indicator"><description>Y: its secrets go only to a run someone
             approved, and a deployment waits for an approver once its pipeline passed</description></field>
-        <field name="approverUserGroupId" type="id"><description>The user group whose members approve (the services' approverGroupId); a maintainer of
-            the repository (the delete right) when empty. Never the requester.</description></field>
-        <field name="allowedRefs" type="text-medium"><description>Branch patterns (* is any run of characters; one
+        <field name="approverUserGroupId" type="id"><description>The user group whose members approve the environment's deployments (the services'
+            approverGroupId); a maintainer of the repository (the delete right) when empty. Never the requester. A run with a
+            job in an environment that asks for approval is approved by a maintainer, whatever the group. The services name it to
+            who maintains the repository only.</description></field>
+        <field name="allowedRefs" type="text-long"><description>Branch patterns (* is any run of characters; one
             that starts with refs/ is a full ref) whose runs get its secrets besides those of protected refs, and
             which deploy to it besides protected branches, separated by spaces. A merge request's run never does.</description></field>
-        <field name="dataTypes" type="text-medium"><description>The data types the target loads of a deployed component's
+        <field name="dataTypes" type="text-long"><description>The data types the target loads of a deployed component's
             data files, comma separated; signed in the attestation. Empty for the target's defaults.</description></field>
         <field name="lastCommitId" type="text-medium"/>
         <field name="lastDeploymentId" type="id"/>
@@ -259,9 +322,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Approver" related="moqui.security.UserGroup">
             <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
+        <relationship type="one-nofk" title="Instance" related="moqui.server.instance.InstanceEnvironment">
+            <key-map field-name="instanceEnvironmentId" related="environmentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="Last" related="moqui.resource.GitDeployment">
+            <key-map field-name="lastDeploymentId" related="deploymentId"/></relationship>
         <index name="GIT_CI_ENV_NAME"><index-field name="repositoryId"/><index-field name="name"/></index>
     </entity>
-    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
+    <entity entity-name="GitRunnerPool" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>Where jobs run: containers started on an InstanceHost through its host type's run services, or
             the registered runners of the pool. A job's pool attribute names poolName.</description>
         <field name="runnerPoolId" type="id" is-pk="true"/>
@@ -297,14 +366,15 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.server.instance.InstanceHost"/>
         <index name="GIT_POOL_NAME"><index-field name="poolName"/></index>
     </entity>
-    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#d0j6o -->
+    <entity entity-name="GitRunner" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A registered runner: a long-lived machine that asks its pool for jobs.</description>
         <field name="runnerId" type="id" is-pk="true"/>
         <field name="runnerPoolId" type="id"/>
         <field name="name" type="text-medium"/>
         <field name="platform" type="text-medium"><description>What it said it is (macos-arm64)</description></field>
         <field name="tokenHash" type="text-medium"/>
-        <field name="statusId" type="text-short"><description>active or revoked</description></field>
+        <field name="statusCode" type="text-short"><description>active or revoked</description></field>
         <field name="currentJobRunId" type="id"/>
         <field name="registeredDate" type="date-time"/>
         <field name="lastContactDate" type="date-time"/>
@@ -313,6 +383,8 @@ along with this software (see the LICENSE.md file). If not, see
             tokens expired counts from its registeredDate.</description></field>
         <field name="lastAddress" type="text-short"><description>The address of its last register, claim or rotate</description></field>
         <relationship type="one" related="moqui.resource.GitRunnerPool"/>
+        <relationship type="one-nofk" title="CurrentJobRun" related="moqui.resource.GitJobRun">
+            <key-map field-name="currentJobRunId" related="gitJobRunId"/></relationship>
         <index name="GIT_RUNNER_TOKEN"><index-field name="tokenHash"/></index>
     </entity>
     <entity entity-name="GitRunnerUsage" package="moqui.resource" use="nontransactional" cache="never">
@@ -327,10 +399,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="secondsUsed" type="number-integer"/>
         <field name="minutesUsed" type="number-integer"><description>Started minutes</description></field>
         <field name="finishedDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRunnerPool"/>
         <index name="GIT_USAGE_REPO"><index-field name="repositoryId"/><index-field name="periodKey"/></index>
         <index name="GIT_USAGE_OWNER"><index-field name="ownerId"/><index-field name="periodKey"/></index>
     </entity>
-    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Pipeline#dwrbh -->
+    <entity entity-name="GitDeployment" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A commit asked to be deployed to an environment (plans/Dogfood.md §8.6, docs/interfaces/Pipelines.md
             "Deployments"): the environment's pipeline runs for it with the deploy event; once that passed, an approver
             approves when the environment requires it; then the deploy step posts an attestation of the passed run,
@@ -353,15 +429,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="componentName" type="text-medium"><description>The component.xml name at the commit, set by the
             deploy step</description></field>
         <field name="pipelineRunId" type="id"><description>The run of the environment's pipeline with the deploy event</description></field>
-        <field name="statusId" type="text-short" enable-audit-log="true"><description>requested, waiting-pipeline,
+        <field name="statusId" type="id" enable-audit-log="true"><description>requested, waiting-pipeline,
             waiting-approval, deploying, deployed, failed, refused or cancelled</description></field>
         <field name="requestedByUserId" type="id"/>
         <field name="approvalRequired" type="text-indicator"><description>Y: it waits for decide#GitDeployment once
             its pipeline passed, because its environment requires approval or its branch is one no branch rule
             protects (named by allowedRefs only); set when asked for</description></field>
-        <field name="approvedByUserId" type="id"/>
-        <field name="approvedDate" type="date-time"/>
-        <field name="refusedByUserId" type="id"/>
+        <field name="decidedByUserId" type="id"><description>Who approved or refused it (the status says which)</description></field>
+        <field name="decidedDate" type="date-time"/>
+        <field name="decisionNote" type="text-long"><description>The reason given with the decision</description></field>
         <field name="leaseId" type="id"><description>The vault lease its approval opens (plans/archive/Vault-Instances.md §4.6):
             of the managed instances' items, or of the target's token; asked once its pipeline passed, on the cluster
             member that then runs its deploy step</description></field>
@@ -375,11 +451,40 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitCiEnvironment"/>
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" related="moqui.resource.GitPipelineRun"/>
+        <relationship type="one" title="GitDeployment" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultLease"/>
         <index name="GIT_DEPLOY_ENV"><index-field name="gitCiEnvironmentId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_REPO"><index-field name="repositoryId"/><index-field name="createdDate"/></index>
         <index name="GIT_DEPLOY_RUN"><index-field name="pipelineRunId"/></index>
         <index name="GIT_DEPLOY_FETCH"><index-field name="fetchTokenHash"/></index>
         <seed-data>
+            <moqui.basic.StatusType statusTypeId="GitDeployment" description="Deployment"/>
+            <moqui.basic.StatusItem statusId="GdpRequested" statusTypeId="GitDeployment" statusCode="requested" sequenceNum="1" description="Requested"/>
+            <moqui.basic.StatusItem statusId="GdpWaitingPipeline" statusTypeId="GitDeployment" statusCode="waiting-pipeline" sequenceNum="2" description="Waiting for its pipeline"/>
+            <moqui.basic.StatusItem statusId="GdpWaitingApproval" statusTypeId="GitDeployment" statusCode="waiting-approval" sequenceNum="3" description="Waiting for approval"/>
+            <moqui.basic.StatusItem statusId="GdpDeploying" statusTypeId="GitDeployment" statusCode="deploying" sequenceNum="4" description="Deploying"/>
+            <moqui.basic.StatusItem statusId="GdpDeployed" statusTypeId="GitDeployment" statusCode="deployed" sequenceNum="5" description="Deployed"/>
+            <moqui.basic.StatusItem statusId="GdpFailed" statusTypeId="GitDeployment" statusCode="failed" sequenceNum="6" description="Failed"/>
+            <moqui.basic.StatusItem statusId="GdpRefused" statusTypeId="GitDeployment" statusCode="refused" sequenceNum="7" description="Refused"/>
+            <moqui.basic.StatusItem statusId="GdpCancelled" statusTypeId="GitDeployment" statusCode="cancelled" sequenceNum="8" description="Cancelled"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpWaitingPipeline" transitionName="Wait for Pipeline"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpRequested" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpWaitingApproval" transitionName="Ask for Approval"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpDeploying" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingPipeline" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpDeploying" transitionName="Approve"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpRefused" transitionName="Refuse"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpWaitingApproval" toStatusId="GdpCancelled" transitionName="Cancel"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpDeployed" transitionName="Finish"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="GdpDeploying" toStatusId="GdpCancelled" transitionName="Cancel"/>
             <moqui.security.user.NotificationTopic topic="GitDeployment" description="A deployment waits for approval or ended"
                     typeString="info" showAlert="Y" persistOnSend="Y" receiveNotifications="Y"/>
         </seed-data>

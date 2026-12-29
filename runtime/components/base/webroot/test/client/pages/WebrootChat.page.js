@@ -22,6 +22,32 @@ test("presence and status from the userStatus topic, the user's own with the sta
     assert.equal(chat.reduce(state, null, "ann", 7), null);
 });
 
+test("who types in two tabs is said with both, and the user's own typing in another tab only there", () => {
+    const state = freshState(), was = moqui.tab;
+    moqui.tab = { id: "0f1e2d3c4b5a", label: "0f1e" };
+    const types = (more, now) => chat.reduce(state, push("chatRoom:R1", Object.assign({ kind: "typing", chatRoomId: "R1", userId: "bob", typing: true }, more)), "ann", now || 1000);
+    const said = (ids) => chat.typingNames(state, "R1", ids || chat.typingUsers(state, "R1", 2000), (id) => ({ bob: "Bob", cat: "Cat" })[id]);
+    try {
+        types({ tabs: ["9b7e", "a3f2"] });
+        assert.deepEqual(chat.typingUsers(state, "R1", 2000), ["bob"], "one person");
+        assert.deepEqual(said(), ["Bob · 9b7e", "Bob · a3f2"]);
+        types({ userId: "cat" });
+        assert.deepEqual(said(), ["Bob", "Cat"], "with somebody else, people");
+        types({});
+        assert.deepEqual(said(["bob"]), ["Bob"], "one tab again");
+        types({ userId: "ann", own: true, tab: "0f1e" });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), [], "this tab's own");
+        types({ userId: "ann", own: true, tab: "a3f2" });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), ["a3f2"]);
+        assert.ok(!chat.typingUsers(state, "R1", 2000).includes("ann"));
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 8000), []);
+        types({ userId: "ann", own: true, tab: "a3f2", typing: false });
+        assert.deepEqual(chat.typingOwnTabs(state, "R1", 2000), []);
+    } finally {
+        moqui.tab = was;
+    }
+});
+
 test("typing comes and goes, a message ends it; read markers are kept by room and user", () => {
     const state = freshState();
     chat.reduce(state, push("chatRoom:R1", { kind: "typing", chatRoomId: "R1", userId: "bob", typing: true }), "ann", 1000);
@@ -294,6 +320,7 @@ test("the store starts once: its topics, the user's status, the counts and a hea
     chat.typing("R1", false);
     const typed = requests.filter((request) => request.url.endsWith("/chatTyping"));
     assert.deepEqual(typed.map((request) => request.params.typing), [true, false]);
+    assert.ok(typed.every((request) => request.method === "POST" && request.params.tab === moqui.tab.id && !request.url.includes(moqui.tab.id)), "the tab in the body");
     // the status of the account menu, with a clear-at time
     await chat.setStatus({ status: "dnd", statusText: "Focus", clearAt: 30 });
     const set = requests.filter((request) => request.url.endsWith("/setUserStatus"))[0];
@@ -381,15 +408,77 @@ test("the outbox: at most 50 items of 64 KB, by room and thread, files that wait
     assert.deepEqual([1, 2, 3, 4, 9].map(chat.backoff), [2000, 5000, 15000, 60000, 60000]);
 });
 
+const until = async (check, what) => {
+    for (let i = 0; i < 200; i++) { const found = await check(); if (found) return found; await new Promise((resolve) => setTimeout(resolve, 10)); }
+    throw new Error("not in time: " + what);
+};
+// what a test kept under a storage scope, and its key
+const dropScope = async (scope) => {
+    moqui.storageScope = scope;
+    moqui.removeUnsent();
+    await moqui.draftSeal.forget();
+    ["moqui.drafts.turn", "moqui.unsent.user"].forEach((key) => localStorage.removeItem(moqui.scopedKey(key)));
+    chat.outboxKept.clear();
+    chat.outboxUnkept = {};
+};
+
+// The composer (Chat.qvue send) in its order: the draft of a message is held, the composer cleared, the message sent. A tab
+// closed at any moment of it leaves the text in the drafts or in the outbox. Of the composer itself it proves only what it calls.
+test("a sent message's stored draft stays until the outbox has the message, and what is typed after it is kept with it", async () => {
+    const original = { request: moqui.request, seal: moqui.sealUnsent };
+    const drafts = {};
+    const store = (key, html) => { if (html) drafts[key] = html; else delete drafts[key]; };
+    const stored = (clientRef) => localStorage.getItem("moqui.chat.outbox.ann/" + clientRef) !== null;
+    const item = (clientRef) => ({ clientRef, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>one</p>" }, text: "one" });
+    let open = null;
+    moqui.sealUnsent = (text) => new Promise((resolve) => { open = resolve; }).then(() => original.seal(text));
+    chat.state = freshState();
+    chat.state.online = false;
+    chat.me = "ann";
+    moqui.claimUnsent("ann");
+    try {
+        chat.storeDraft("d.R1", "<p>on</p>", store);
+        // Enter before the last letters were stored: the whole text is held
+        const safe = chat.holdDraft("d.R1", "<p>one</p>", store);
+        chat.storeDraft("d.R1", null, store);
+        const sending = chat.send(item("d1"), safe);
+        assert.deepEqual([drafts["d.R1"], stored("d1"), chat.ownDraft("d.R1", drafts["d.R1"])], ["<p>one</p>", false, null], "being sealed");
+        // typed on, and a text moved here from another room
+        chat.storeDraft("d.R1", "<p>two</p>", store);
+        chat.addToDraft("d.R1", "<p>three</p>", { get: (key) => drafts[key], set: store });
+        assert.ok(drafts["d.R1"].startsWith("<p>one</p>") && drafts["d.R1"].endsWith("<p>three</p>"), drafts["d.R1"]);
+        await until(() => open, "the seal asked for");
+        open();
+        await sending;
+        assert.ok(stored("d1"));
+        assert.equal(drafts["d.R1"], "<p>two</p><p><br></p><p>three</p>", "kept: its text goes from the draft, the rest stays");
+        assert.deepEqual(chat.draftsSent, {});
+        // a storage that refuses the message: the draft stays until the server has answered
+        store("d.R1", null);
+        moqui.sealUnsent = () => Promise.reject(new Error("no key"));
+        await chat.send(item("d2"), chat.holdDraft("d.R1", "<p>one</p>", store));
+        assert.deepEqual([drafts["d.R1"], stored("d2")], ["<p>one</p>", false]);
+        moqui.request = () => Promise.resolve({ json: { eventSeq: 9, event: { eventSeq: 9 } } });
+        chat.state.online = true;
+        await chat.sendItem(chat.state.outbox.find((one) => one.clientRef === "d2"));
+        assert.deepEqual([drafts, chat.whenSafe], [{}, {}]);
+        // one the outbox cannot take: the composer has its text back, and lets go of it itself
+        const back = chat.holdDraft("d.R1", "<p>one</p>", store);
+        await assert.rejects(chat.send({ ...item("d3"), params: { body: "x".repeat(70 * 1024) } }, back), (err) => err.outbox === true);
+        assert.equal(drafts["d.R1"], "<p>one</p>");
+        back();
+        back();
+        assert.deepEqual(drafts, {});
+    } finally {
+        moqui.request = original.request;
+        moqui.sealUnsent = original.seal;
+        chat.draftsSent = {};
+        chat.whenSafe = {};
+        await dropScope("");
+    }
+});
+
 test("a send goes through the outbox: answered now, waiting to try again, held, failed, offline, and dropped by its push", async () => {
-    const stored = new Map();
-    // Chrome will not replace localStorage. These three methods are the ones the outbox calls, and they are restored afterwards.
-    const realGet = localStorage.getItem.bind(localStorage);
-    const realSet = localStorage.setItem.bind(localStorage);
-    const realRemove = localStorage.removeItem.bind(localStorage);
-    localStorage.getItem = (key) => (stored.has(key) ? stored.get(key) : null);
-    localStorage.setItem = (key, value) => stored.set(key, String(value));
-    localStorage.removeItem = (key) => stored.delete(key);
     const original = moqui.request;
     const answers = [];
     const requests = [];
@@ -402,6 +491,7 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
     const off = chat.on("sent", (payload) => sent.push(payload.clientRef));
     chat.state = freshState();
     chat.me = "ann";
+    moqui.claimUnsent("ann");
     chat.started = true;
     const item = (clientRef, more) => Object.assign({ clientRef, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>hi</p>" }, text: "hi" }, more);
     try {
@@ -411,21 +501,37 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         assert.equal(requests[0].params.clientRef, "c1");
         assert.equal(requests[0].params.chatRoomId, "R1");
         assert.deepEqual(sent, ["c1"]);
-        assert.equal(stored.has("moqui.chat.outbox.ann"), false);
-        // no answer: it waits, kept in the page's storage, and is not due at once
+        assert.equal(localStorage.getItem("moqui.chat.outbox.ann/c1"), null);
+        // no answer: it waits, kept in the page's storage, sealed (v5.0.0-14.3.3), and is not due at once
         answers.push({ status: 0 });
         const waiting = await chat.send(item("c2"));
         assert.equal(waiting.queued, true);
-        const kept = JSON.parse(stored.get("moqui.chat.outbox.ann"));
-        assert.equal(kept[0].clientRef, "c2");
-        assert.equal(kept[0].attempts, 1);
-        assert.ok(kept[0].nextDate > Date.now() + 1000, "the next try in 2 seconds");
+        await until(() => !chat.outboxUnkept.c2, "the second try's time kept");
+        const sealed = localStorage.getItem("moqui.chat.outbox.ann/c2");
+        assert.ok(moqui.draftSeal.isSealed(sealed) && !/hi|R1/.test(atob(JSON.parse(sealed).data)), sealed);
+        const kept = JSON.parse(await moqui.openUnsent(sealed));
+        assert.equal(kept.params.body, "<p>hi</p>");
+        assert.equal(kept.attempts, 1);
+        assert.ok(kept.nextDate > Date.now() + 1000, "the next try in 2 seconds");
         assert.equal(chat.pendingIn("R1", null)[0].status, "waiting");
         await chat.flush(false);
         assert.equal(requests.length, 2, "not due yet");
         await chat.flush(true);
         assert.equal(requests.length, 3);
         assert.deepEqual(chat.state.outbox, []);
+        // what the page was opened for stays with a message that waits, though the page that sends it is of another place
+        const names = [moqui.pageParameters, moqui.pageParameterNames];
+        try {
+            moqui.pageParameterNames = { chat: ["placeId"] };
+            moqui.pageParameters = { placeId: "P1" };
+            answers.push({ status: 0 });
+            await chat.send(item("c2b"));
+            moqui.pageParameters = { placeId: "P2" };
+            await chat.flush(true);
+            assert.deepEqual([requests.at(-1).params.placeId, requests.at(-1).params.body], ["P1", "<p>hi</p>"]);
+            requests.length = 3;
+        } finally { [moqui.pageParameters, moqui.pageParameterNames] = names; }
+        sent.pop();
         // signed out: held until the next flush that sends all
         answers.push({ status: 403 });
         await chat.send(item("c3"));
@@ -452,6 +558,13 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         // its push came first (another tab sent it): it waits no more
         chat.receive(push("chatRoom:R1", { kind: "event", chatRoomId: "R1", event: event({ eventSeq: 11, senderUserId: "ann", clientRef: "c4" }) }));
         assert.deepEqual(chat.state.outbox, []);
+        // v5.0.0-14.3.1: another user signed in from another tab: this page alone has what is written here, its storage nothing
+        localStorage.setItem("moqui.unsent.user", "bob");
+        await chat.send(item("c6"));
+        assert.equal(chat.pendingIn("R1", null).length, 1);
+        assert.equal(localStorage.getItem("moqui.chat.outbox.ann/c6"), null);
+        chat.dropOutbox("c6");
+        localStorage.setItem("moqui.unsent.user", "ann");
         chat.state.online = true;
         // too large for the outbox: refused
         await assert.rejects(chat.send(item("c5", { params: { body: "x".repeat(70 * 1024) } })), (err) => err.outbox === true);
@@ -459,9 +572,96 @@ test("a send goes through the outbox: answered now, waiting to try again, held, 
         off();
         moqui.request = original;
         chat.started = false;
-        localStorage.getItem = realGet;
-        localStorage.setItem = realSet;
-        localStorage.removeItem = realRemove;
+        await dropScope("");
+    }
+});
+
+// v5.0.0-14.3.3
+test("the outbox is sealed in the browser's storage, and read back before anything is sent: after a reload, from another tab, and with the key out of reach for a while", async () => {
+    const savedScope = moqui.storageScope, original = moqui.request, key = moqui.draftSeal.key;
+    const requests = [];
+    moqui.request = (url, options) => { requests.push(options.params.clientRef); return Promise.resolve({ json: { eventSeq: 9, event: { eventSeq: 9 } } }); };
+    const text = "somebody's unsent words";
+    const item = (clientRef, createdDate) => ({ clientRef, createdDate, chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>" + text + "</p>" }, text });
+    const reload = () => { chat.state = freshState(); chat.outboxKept.clear(); chat.outboxUnkept = {}; moqui.draftSeal.making = null; };
+    const entry = (clientRef) => localStorage.getItem("c3:moqui.chat.outbox.ann/" + clientRef);
+    try {
+        moqui.storageScope = "c3";
+        chat.me = "ann";
+        moqui.claimUnsent("ann");
+        reload();
+        chat.started = true;
+        chat.state.online = false;
+        // resolved once it is kept, so a page closed after that loses nothing
+        assert.equal((await chat.send(item("c1", 1))).queued, true);
+        assert.equal((await chat.send(item("c2", 2))).queued, true);
+        const all = JSON.stringify(Object.assign({}, localStorage));
+        assert.ok(entry("c1") && entry("c2") && !all.includes(text), "both are there, and neither in the clear");
+        assert.equal(moqui.unsentCount(), 2, "a sign-out asks about them");
+        // the page read again with the key out of reach: nothing is sent, nothing is lost
+        reload();
+        moqui.draftSeal.key = () => Promise.reject(new Error("indexedDB.open failed"));
+        await chat.flush(true);
+        assert.deepEqual([requests, chat.state.outbox.length, entry("c1") !== null], [[], 0, true]);
+        // a message written then is not in the storage, waits in the page, and is kept once the key is back
+        chat.state.online = false;
+        await chat.send(item("c3", 3));
+        assert.equal(entry("c3"), null);
+        assert.deepEqual(chat.unkeptOutbox().map((one) => one.clientRef), ["c3"], "the page asks before it is left");
+        assert.equal(moqui.unsentCount(), 3);
+        moqui.draftSeal.key = key;
+        await chat.flush(false);
+        await until(() => entry("c3"), "the third message kept");
+        assert.equal(chat.unkeptOutbox().length, 0);
+        assert.deepEqual(chat.state.outbox.map((one) => [one.clientRef, one.text]), [["c1", text], ["c2", text], ["c3", text]], "read back, oldest first");
+        // another tab sent the second: it is not sent again, though this page has it
+        localStorage.removeItem("c3:moqui.chat.outbox.ann/c2");
+        // and another tab keeps a fourth, which shows here
+        localStorage.setItem("c3:moqui.chat.outbox.ann/c4", await moqui.sealUnsent(JSON.stringify(item("c4", 4))));
+        await chat.outboxChanged("c3:moqui.chat.outbox.ann/c4", entry("c4"));
+        assert.deepEqual(chat.pendingIn("R1", null).map((one) => one.clientRef).includes("c4"), true);
+        // one sealed for another user, whatever left it, is neither shown nor sent, and goes
+        moqui.unsentOwner = "bob";
+        const bobs = await moqui.sealUnsent(JSON.stringify(item("c5", 5)));
+        moqui.unsentOwner = "ann";
+        localStorage.setItem("c3:moqui.chat.outbox.ann/c5", bobs);
+        chat.state.online = true;
+        await chat.flush(true);
+        assert.deepEqual(requests, ["c1", "c3", "c4"]);
+        assert.deepEqual(["c1", "c2", "c3", "c4", "c5"].map(entry), [null, null, null, null, null]);
+        assert.deepEqual(chat.state.outbox, []);
+    } finally {
+        moqui.draftSeal.key = key;
+        moqui.request = original;
+        chat.started = false;
+        await dropScope("c3");
+        moqui.storageScope = savedScope;
+    }
+});
+
+test("over plain http, with no Web Crypto, an unsent message outlives its page all the same, for its user alone", async () => {
+    const savedScope = moqui.storageScope, able = moqui.draftSeal.able;
+    try {
+        moqui.storageScope = "c4";
+        moqui.draftSeal.able = () => false;
+        chat.me = "ann";
+        moqui.claimUnsent("ann");
+        chat.state = freshState();
+        chat.state.online = false;
+        await chat.send({ clientRef: "h1", chatRoomId: "R1", url: "/apps/chat/send", params: { body: "hi" }, text: "hi" });
+        assert.ok(localStorage.getItem("c4:moqui.chat.outbox.ann/h1"), "not in the tab's own storage");
+        chat.state = freshState();
+        chat.outboxKept.clear();
+        await chat.loadOutbox();
+        assert.deepEqual(chat.state.outbox.map((one) => one.text), ["hi"]);
+        // another user's page neither shows nor keeps it
+        chat.me = "bob";
+        moqui.claimUnsent("bob");
+        assert.equal(localStorage.getItem("c4:moqui.chat.outbox.ann/h1"), null);
+    } finally {
+        moqui.draftSeal.able = able;
+        await dropScope("c4");
+        moqui.storageScope = savedScope;
     }
 });
 
@@ -484,6 +684,8 @@ test("an agent's room card: any member decides an approval, only the requester a
     const landing = event({ assist: Object.assign({}, approval.assist, { inAssist: true, rows: [{ label: "Specs", proposed: "1 failed", origin: "failed" }] }) });
     assert.equal(chat.assistCard(landing, "ann").inAssist, "The whole of it, and Approve, are in Assist.");
     assert.equal(chat.assistCard(landing, "bob").inAssist, "Ann approves this in Assist");
+    const hides = Object.assign({}, landing, { assist: Object.assign({}, landing.assist, { hidden: { count: 2, names: "U+200B zero width space (2)" } }) });
+    assert.deepEqual([chat.assistCard(landing, "bob").hidden, chat.assistCard(hides, "bob").hidden], ["", "2 hidden characters in this: U+200B zero width space (2)"]);
     assert.ok(chat.assistCard(landing, "ann").rows[0].failed && !forBob.inAssist);
     // what an agent's worker waits with: the person who asked opens it in Assist, and nobody decides it here
     const waits = event({ assist: { kind: "waiting", conversationId: "C1", itemId: "T1-1", requesterUserId: "ann", requesterName: "Ann", title: "Decision needed", summary: "A worker waits for Ann", state: "pending" } });
@@ -537,7 +739,7 @@ test("a card's button posts to chatAssistCard; an agent's typing carries its sta
     const answer = await chat.decideCard("R1", 9, { decision: "approve" });
     assert.deepEqual(answer, { status: "approved" });
     assert.equal(sent[0].url, "/qapps/chatAssistCard");
-    assert.deepEqual(sent[0].options, { method: "POST", params: { chatRoomId: "R1", eventSeq: 9, decision: "approve" } });
+    assert.deepEqual(sent[0].options, { method: "POST", reauth: true, params: { chatRoomId: "R1", eventSeq: 9, decision: "approve" } });
     moqui.request = () => Promise.reject({ status: 409, json: { errors: "this approval was decided already" } });
     assert.deepEqual(await chat.decideCard("R1", 9, { decision: "reject" }), { error: "this approval was decided already" });
     moqui.request = original;
@@ -644,9 +846,9 @@ test("the outbox is kept under the storage scope of a desktop client's account",
     try {
         chat.me = "U1";
         moqui.storageScope = "";
-        assert.equal(chat.outboxKey(), "moqui.chat.outbox.U1");
+        assert.equal(chat.outboxKey("c1"), "moqui.chat.outbox.U1/c1");
         moqui.storageScope = "erp.example.com-0123abcd";
-        assert.equal(chat.outboxKey(), "erp.example.com-0123abcd:moqui.chat.outbox.U1");
+        assert.equal(chat.outboxKey("c1"), "erp.example.com-0123abcd:moqui.chat.outbox.U1/c1");
     } finally {
         chat.me = savedMe;
         moqui.storageScope = savedScope;
@@ -680,13 +882,6 @@ const fakeHostOutbox = () => {
 };
 
 test("with the desktop client's host the outbox is the host's: this browser's dropped, sent by it, shown here", async () => {
-    const stored = new Map();
-    const realGet = localStorage.getItem.bind(localStorage);
-    const realSet = localStorage.setItem.bind(localStorage);
-    const realRemove = localStorage.removeItem.bind(localStorage);
-    localStorage.getItem = (key) => (stored.has(key) ? stored.get(key) : null);
-    localStorage.setItem = (key, value) => stored.set(key, String(value));
-    localStorage.removeItem = (key) => stored.delete(key);
     const original = moqui.request;
     const requests = [];
     moqui.request = (url, options) => { requests.push(url); return Promise.resolve({ json: { eventSeq: 20, event: { eventSeq: 20 } } }); };
@@ -708,13 +903,13 @@ test("with the desktop client's host the outbox is the host's: this browser's dr
         // SEC-CLI-81: on the apps' one origin another server's page may have written this account's outbox key, so what
         // this browser kept is dropped, never moved into the host to be sent as the user
         const planted = { clientRef: "planted", chatRoomId: "R1", url: "/apps/chat/send", params: { body: "<p>not mine</p>" }, text: "" };
-        stored.set("acct1:moqui.chat.outbox.ann", JSON.stringify(older.concat([planted])));
+        localStorage.setItem("acct1:moqui.chat.outbox.ann/planted", JSON.stringify({ v: 1, user: "ann", text: JSON.stringify(planted) }));
         const warn = console.warn;
         const warned = [];
         console.warn = (...args) => warned.push(String(args[0]));
         try { await chat.startHost(host); } finally { console.warn = warn; }
         assert.equal(host.ops.length, 0);
-        assert.equal(stored.has("acct1:moqui.chat.outbox.ann"), false);
+        assert.equal(Object.keys(localStorage).some((key) => key.includes("moqui.chat.outbox.ann")), false);
         assert.equal(warned.length, 1, "the drop is told");
         // the host's own outbox is the one shown: its items with their refs, dates and ciphertext
         for (const item of older) await host.add("chat-send", item);
@@ -758,6 +953,13 @@ test("with the desktop client's host the outbox is the host's: this browser's dr
         assert.equal(direct.sent, true);
         assert.deepEqual(requests, ["/qapps/x/Chat/send"]);
         requests.length = 0;
+        // and one the server then refuses is nowhere: its composer is told to take it back, and lets go of its draft itself
+        const answer = moqui.request;
+        moqui.request = () => Promise.reject({ json: { errors: ["Join the room to post in it"] } });
+        const refused = await chat.send({ clientRef: "c6", chatRoomId: "R1", url: "/qapps/x/Chat/send", params: { body: "six" }, text: "six" }, () => assert.fail("not safe"));
+        moqui.request = answer;
+        assert.deepEqual(refused, { failed: true, unkept: true, clientRef: "c6", error: "Join the room to post in it" });
+        assert.deepEqual([chat.whenSafe, chat.state.outbox.some((item) => item.clientRef === "c6")], [{}, false]);
         // its outbox full: refused, and not shown
         host.failAdd = true;
         await assert.rejects(chat.send({ clientRef: "c4", chatRoomId: "R1", url: "/apps/chat/send", params: {}, text: "four" }), (err) => err.outbox === true);
@@ -774,9 +976,6 @@ test("with the desktop client's host the outbox is the host's: this browser's dr
         moqui.request = original;
         chat.started = false;
         chat.state = freshState();
-        localStorage.getItem = realGet;
-        localStorage.setItem = realSet;
-        localStorage.removeItem = realRemove;
     }
 });
 
@@ -932,6 +1131,8 @@ test("the app notifies a message by the room's level, not its own, not on do not
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { quiet: true })), null, "do not disturb");
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { seen: true })), null, "the room shows");
     assert.equal(chat.notification(message, "R1", Object.assign({}, base, { levels: { R1: "none" } })), null, "nothing");
+    assert.equal(chat.notification(event({ backfill: true, late: true }), "R1", base), null, "a bridge's old message");
+    assert.ok(chat.notification(event({ late: true }), "R1", base), "one that came some minutes late");
     const mentionsOnly = Object.assign({}, base, { levels: { R1: "mentions" } });
     assert.equal(chat.notification(message, "R1", mentionsOnly), null, "mentions only, not mentioned");
     assert.ok(chat.notification(event({ mentions: ["ann"] }), "R1", mentionsOnly));
@@ -1857,6 +2058,26 @@ test("a joinRequests push to a room's moderators passes through the store with i
         { kind: "joinRequests", chatRoomId: "R1", pendingCount: 3 });
 });
 
+test("an invite link that came without its address is asked for it, with who the user is, before it is copied", async () => {
+    const { address, urlOf } = moqui.qvt.components["m-chat-invites"].methods;
+    const dialog = { base: "/chat", urlOf };
+    const original = moqui.request;
+    const asked = [];
+    moqui.request = (url, options) => {
+        asked.push([url, options.params.chatInviteLinkId, options.reauth]);
+        return Promise.resolve({ json: { url: "https://home.example.com/join/abc" } });
+    };
+    try {
+        assert.ok((await address.call(dialog, { chatInviteLinkId: "L1", path: "/join/xyz" })).endsWith("/join/xyz"));
+        assert.deepEqual(asked, []);
+        // on the page's own address, as every link of the dialog
+        assert.equal(await address.call(dialog, { chatInviteLinkId: "L2", path: null, pathWaits: true }), urlOf({ path: "/join/abc" }));
+        assert.deepEqual(asked, [["/chat/inviteQr", "L2", true]]);
+    } finally {
+        moqui.request = original;
+    }
+});
+
 test("the join components compile, and WebrootVue.qvt.js registers them", () => {
     for (const name of ["m-chat-invites", "m-chat-join-requests", "m-chat-text-members"]) {
         const comp = moqui.qvt.components[name];
@@ -2338,4 +2559,14 @@ test("a voice note's WebM gets its duration in the Segment Info, added or writte
     // not a WebM: as it was
     const ogg = new Uint8Array([0x4f, 0x67, 0x67, 0x53, 0, 2]);
     assert.equal(chat.webmWithDuration(ogg, 1000), ogg);
+});
+
+test("the plain text of a message's HTML loads and runs nothing of it (SEC-CLI-201)", async () => {
+    window.plainTextRan = 0;
+    const text = chat.plainText('<p>Hello <b>Ann</b></p><p>two<br>three</p><img src="data:image/png;base64,no" onerror="window.plainTextRan++">');
+    assert.equal(text, "Hello Ann\ntwo\nthree");
+    // an image of a div made in the page would have loaded, and failed, by now
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(window.plainTextRan, 0);
+    delete window.plainTextRan;
 });

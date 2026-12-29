@@ -51,12 +51,14 @@ pub(crate) mod plan_tests;
 #[cfg(test)]
 mod tests;
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use moqui_db::sql::Condition;
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_lib::visible::{self, Hidden};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
@@ -251,11 +253,12 @@ pub struct ChangeRow {
     /// Where a value of a screen's tool comes from when the call does not give it: `default`; `page`; `replaceable`, the
     /// page's unless the screen sets another; `screen`, what the screen sets (no value when that is not known before it
     /// runs); `defaultOrScreen` and `maybeScreen`, a default or none unless a script of the screen sets one; and
-    /// `pageOnly`, of the page and no parameter of the tool.
+    /// `pageOnly`, of the page and no parameter of the tool. Of a value a screen write posts that is no change of a field:
+    /// `address`, `password`, `hidden` or `asItWas` ([`crate::screen::PostedOrigin`]). Empty for a change.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub origin: String,
     /// The card keeps it under "Details": the words of the tool's preview say what it comes to
-    /// ([`crate::tools::screen_tool`] decides, never the tool).
+    /// ([`crate::tools::screen_tool`] decides, never the tool), or the page had it before a screen write.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folded: bool,
     /// Of a folded one: the words do not say it whole, so the fold says that there is more.
@@ -350,6 +353,9 @@ pub struct ApprovalRequest {
     pub always_asks: bool,
     /// Why it may be asked for in Plan; `None` is a write, refused there ([`mode`]).
     pub plan_allows: Option<mode::PlanAllows>,
+    /// A read of another system, asked for only because its conversation is private ([`crate::private`]): the agent needs no
+    /// leave to write for it, and Plan does not refuse it.
+    pub outside_read: bool,
     /// Why the user decides it in Auto-approve, where its tool knows more than the arguments say ([`auto::file_asks`]).
     pub asks: Option<String>,
     /// What the server knows of the act, for Auto-approve's classifier ([`auto`]): facts of the tool's own, never a word
@@ -359,6 +365,52 @@ pub struct ApprovalRequest {
     pub document: Option<grant::DocumentAsk>,
     /// What the tool needs again when its call resumes ([`ApprovalView::kept`]); no card shows it.
     pub kept: Json,
+    /// The sign-in that approving it asks of the person ([`Decider::confirm`]).
+    pub sign_in: SignIn,
+}
+
+/// The sign-in that approving an act asks of the person, as doing it themselves would (docs/security/Recent-Auth.md, "An
+/// agent's action"). A service or a screen asks where it runs, and there refuses an agent, which has no sign-in, so its
+/// approval asks nothing here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SignIn {
+    #[default]
+    None,
+    /// A recent one: a write of the server's conf.
+    Recent,
+    /// What the command line asks: a recent one as it is opened, and none while it is used.
+    Shell,
+}
+
+impl SignIn {
+    fn as_str(self) -> &'static str {
+        match self {
+            SignIn::None => "",
+            SignIn::Recent => "recent",
+            SignIn::Shell => "shell",
+        }
+    }
+
+    /// Keeps it in the snapshot of an approval, which only the server writes.
+    fn keep(self, snapshot: &mut Json) {
+        if self != SignIn::None {
+            snapshot["signIn"] = json!(self.as_str());
+        }
+    }
+
+    /// Asks the person who decides in the request in progress.
+    fn confirm(self) -> Result<(), DecideError> {
+        let shell = moqui_core::service::OpenedTool::Shell;
+        if self == SignIn::None || (self == SignIn::Shell && shell.is_open()) {
+            return Ok(());
+        }
+        moqui_core::service::assert_person_confirmed()
+            .map_err(|error| DecideError::SignIn(error.message().to_string()))?;
+        if self == SignIn::Shell {
+            shell.open();
+        }
+        Ok(())
+    }
 }
 
 /// What [`request`] came to. A tool gives the model the text of [`Requested::Denied`] as it is.
@@ -437,11 +489,11 @@ impl ApprovalView {
             status: text_of(row, "statusId")
                 .and_then(|status| ApprovalStatus::from_status_id(&status))
                 .unwrap_or(ApprovalStatus::Pending),
-            decision_user_id: text_of(row, "decisionUserId"),
+            decision_user_id: text_of(row, "decidedByUserId"),
             decision_channel: text_of(row, "decisionChannel"),
-            feedback: text_of(row, "feedback"),
+            feedback: text_of(row, "reason"),
             expires: row.get("expireDate").and_then(millis_of),
-            created: row.get("createdDate").and_then(millis_of),
+            created: row.get("requestedDate").and_then(millis_of),
             result: json_of("resultJson"),
             policy: text_of(row, "policy"),
             verdict: text_of(row, "verdict").map(|decision| {
@@ -459,17 +511,66 @@ impl ApprovalView {
             .unwrap_or_default()
     }
 
+    /// The sign-in its approval asks for. One kept with none, which the user's edits made one that asks, is the tool's to
+    /// refuse as it runs.
+    pub fn sign_in(&self) -> SignIn {
+        [SignIn::Recent, SignIn::Shell]
+            .into_iter()
+            .find(|one| self.snapshot["signIn"] == one.as_str())
+            .unwrap_or_default()
+    }
+
     /// What the tool kept for the call's resume ([`ApprovalRequest::kept`]).
     pub fn kept(&self) -> &Json {
         &self.snapshot["kept"]
     }
 
+    /// What it is in a line, with a mark for what is hidden in that.
     pub fn summary(&self) -> String {
-        self.snapshot
-            .get("summary")
-            .and_then(Json::as_str)
-            .unwrap_or_default()
-            .to_string()
+        let summary = self.snapshot["summary"].as_str().unwrap_or_default();
+        visible::mark(summary, &mut Hidden::default()).into_owned()
+    }
+
+    /// The summary where there is no card: that something is hidden in what is approved comes with it.
+    pub fn said(&self) -> String {
+        match self.hidden().count() {
+            0 => self.summary(),
+            count => format!("{} ({})", self.summary(), hidden_said(count)),
+        }
+    }
+
+    /// What is hidden in what is approved: in its arguments, and in a landing in all that lands.
+    fn hidden(&self) -> Hidden {
+        let mut hidden = hidden_in(&without_kept_bom(&self.args, &self.snapshot["changeSet"]));
+        if hidden.count() == 0 {
+            for shown in ["summary", "changes", "record", "screenTool", "document", "changeSet"] {
+                hidden.add(&hidden_in(&self.snapshot[shown]));
+            }
+        }
+        hidden
+    }
+
+    /// [`hidden_json`] of what is approved, as its card has it.
+    pub(crate) fn hidden_json(&self) -> Json {
+        match &self.snapshot["landing"]["hidden"] {
+            Json::Null => hidden_json(&self.hidden()),
+            of_landing => of_landing.clone(),
+        }
+    }
+
+    /// The values of a hand-off: each as it goes into the form, and as its card shows it (`shown`) where something is hidden in it.
+    pub(crate) fn handoff_values(&self) -> Vec<Json> {
+        let given = self.changes().into_iter().filter(|change| change.origin.is_empty());
+        let each = given.map(|change| {
+            let mut value = json!({"field": change.field, "label": change.label, "value": change.proposed});
+            let mut hidden = Hidden::default();
+            let shown = visible::mark(&change.proposed, &mut hidden);
+            if hidden.count() > 0 {
+                value["shown"] = json!(shown);
+            }
+            value
+        });
+        each.collect()
     }
 
     /// Where an Edit in screen takes the user, when it is offered.
@@ -509,9 +610,17 @@ impl ApprovalView {
         card
     }
 
-    /// What a card shows: never the hash.
+    /// What a card shows: never the hash. What is hidden in a text that is read there has a mark in its place, and `hidden`
+    /// says how much there is and what; what an edit begins from (`arguments`, a change set's `values`) is as it is.
     pub fn to_json(&self) -> Json {
+        let hidden = self.hidden_json();
+        let shown = |value: &Json| marked(value, &mut Hidden::default());
+        let mut change_set = shown(&self.snapshot["changeSet"]);
+        if let Some(values) = self.snapshot["changeSet"].get("values") {
+            change_set["values"] = values.clone();
+        }
         json!({
+            "hidden": hidden,
             "approvalId": self.approval_id,
             "runId": self.run_id,
             "toolCallId": self.tool_call_id,
@@ -519,8 +628,8 @@ impl ApprovalView {
             "targetKind": self.target_kind.as_str(),
             "targetName": self.target_name,
             "summary": self.summary(),
-            "changes": self.changes(),
-            "record": self.snapshot.get("record").cloned().unwrap_or(Json::Null),
+            "changes": shown(&json!(self.changes())),
+            "record": shown(&self.snapshot["record"]),
             "recordRefs": self.record_refs,
             "status": self.status.as_str(),
             "decisionChannel": self.decision_channel,
@@ -529,20 +638,24 @@ impl ApprovalView {
             "auto": self.verdict,
             "expiresAt": self.expires,
             "canEdit": self.snapshot.get("handoff").is_some_and(|target| !target.is_null()),
-            "preview": self.preview,
+            "preview": self.preview.as_ref().map(shown),
             "result": self.result,
             // a change set's card: the artifacts it changes, its files with their counts, and its editable values
-            "changeSet": self.snapshot.get("changeSet").cloned().unwrap_or(Json::Null),
-            "plan": self.plan(),
+            "changeSet": change_set,
+            "plan": shown(&self.plan()),
             // a landing's: where it lands, its files with their changes, and the specs that ran on exactly it
-            "landing": self.snapshot["landing"],
+            "landing": shown(&self.snapshot["landing"]),
             // a screen's tool: its page, what it says it would change, and the document it asks for
-            "screenTool": crate::tools::screen_tool::card(&self.snapshot["screenTool"]),
-            "document": self.document(),
+            "screenTool": shown(&crate::tools::screen_tool::card(&self.snapshot["screenTool"])),
+            "document": shown(&self.document()),
             // a change set's, and a card whose Approve acts in the page first (`pageAction` in its snapshot: the drawer's
             // moqui.assist.approvalActions, as the dev tools' terminal open), which approves with them
             // a screen's tool: what the call gives it, which the user may edit
-            "arguments": if self.target_kind == TargetKind::File || self.snapshot["pageAction"] == json!(true) {
+            // a plan's, where its text has marks
+            "arguments": if self.target_kind == TargetKind::File
+                || self.snapshot["pageAction"] == json!(true)
+                || (self.target_kind == TargetKind::Plan && !hidden.is_null())
+            {
                 self.args.clone()
             } else if self.target_kind == TargetKind::ScreenTool {
                 self.args["arguments"].clone()
@@ -551,6 +664,71 @@ impl ApprovalView {
             },
         })
     }
+}
+
+/// `value` with a mark in each of its texts for what is hidden there, which is added to `hidden`.
+pub(crate) fn marked(value: &Json, hidden: &mut Hidden) -> Json {
+    match value {
+        Json::String(text) => json!(visible::mark(text, hidden)),
+        Json::Array(items) => items.iter().map(|item| marked(item, hidden)).collect(),
+        Json::Object(map) => map
+            .iter()
+            .map(|(key, value)| (visible::mark(key, hidden).into_owned(), marked(value, hidden)))
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+        other => other.clone(),
+    }
+}
+
+/// The arguments of a change of files with no byte order mark at the beginning of a text whose file has one already: it
+/// stays as it is. Its change set's snapshot names those files (`byteOrderMarks`).
+pub(crate) fn without_kept_bom<'a>(args: &'a Json, change_set: &Json) -> Cow<'a, Json> {
+    let Some(had) = change_set["byteOrderMarks"].as_array().filter(|had| !had.is_empty()) else {
+        return Cow::Borrowed(args);
+    };
+    let mut args = args.clone();
+    for file in args["files"].as_array_mut().into_iter().flatten() {
+        let text = file["text"]
+            .as_str()
+            .filter(|_| had.contains(&file["file"]))
+            .and_then(|text| text.strip_prefix('\u{feff}'));
+        if let Some(text) = text.map(str::to_string) {
+            file["text"] = json!(text);
+        }
+    }
+    Cow::Owned(args)
+}
+
+pub(crate) fn hidden_in(value: &Json) -> Hidden {
+    let mut hidden = Hidden::default();
+    marked(value, &mut hidden);
+    hidden
+}
+
+/// What a card says of `hidden`: how many characters, and which; null for none.
+#[must_use]
+pub fn hidden_json(hidden: &Hidden) -> Json {
+    match hidden.count() {
+        0 => Json::Null,
+        count => json!({"count": count, "names": hidden.names()}),
+    }
+}
+
+/// The summary of `card` ([`ApprovalView::to_json`]) after how much is hidden in what is approved, for a line that may be cut.
+pub(crate) fn said_first(card: &Json) -> String {
+    let summary = card["summary"].as_str().unwrap_or_default();
+    match card["hidden"]["count"]
+        .as_u64()
+        .and_then(|count| usize::try_from(count).ok())
+    {
+        Some(count) => format!("{}: {summary}", hidden_said(count)),
+        None => summary.to_string(),
+    }
+}
+
+/// `3 hidden characters in this`.
+pub(crate) fn hidden_said(count: usize) -> String {
+    format!("{} in this", crate::tools::title::counted(count, "hidden character"))
 }
 
 /// The state a run pauses in for `kind` on `surface`: over A2A and MCP an approval (or its hand-off) waits for the
@@ -586,7 +764,7 @@ pub fn link_data(view: &ApprovalView, url: &str) -> Json {
         .and_then(|at| jiff::Timestamp::from_millisecond(at).ok())
         .map(|at| at.to_string());
     json!({"type": "moqui.approval", "approvalId": view.approval_id, "url": url, "expiresAt": expires,
-        "summary": view.summary(), "status": view.status.as_str()})
+        "summary": view.said(), "hidden": hidden_json(&view.hidden()), "status": view.status.as_str()})
 }
 
 /// The hash an approval is bound by: SHA-256 over the RFC 8785 canonical JSON of `{v: 1, userId, agentId, toolName,
@@ -642,6 +820,9 @@ fn factory_and_facade() -> Option<(Arc<ExecutionContextFactory>, EntityFacade)> 
 /// is the card it would have been, with the reason on it. Whatever the mode, an Allow once of the user's for exactly this
 /// call is taken before anything is judged.
 pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requested {
+    // what takes words of a private conversation to another system is its user's alone to decide
+    let private = crate::private::must_ask(ctx, request);
+    let request = private.as_ref().unwrap_or(request);
     // the round's calls began in a mode that a stop, or the user, may have ended since
     // a call the user's leave may let through is as good as judged: it never runs by a mode they have ended
     if mode::judging(ctx) || (request.document.is_some() && !mode::planning(ctx)) {
@@ -653,7 +834,10 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     let rule = ctx.approvals.write_rule;
     let class = request.classification;
     let is_plan = request.target_kind == TargetKind::Plan;
-    if !is_plan && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive)) {
+    if !is_plan
+        && !request.outside_read
+        && (!rule.offered || (class == Classification::Destructive && !rule.allow_destructive))
+    {
         return Requested::Refused(format!(
             "this agent may not make {} calls with {}, so nothing was changed",
             class.as_str(),
@@ -769,6 +953,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     if !request.kept.is_null() {
         snapshot["kept"] = request.kept.clone();
     }
+    request.sign_in.keep(&mut snapshot);
     if let Some(target) = &request.handoff {
         snapshot["handoff"] = serde_json::to_value(target).unwrap_or(Json::Null);
     }
@@ -837,7 +1022,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                 if let Some(preview) = &previewed {
                     row.set("previewJson", Value::string(preview.to_string()));
                 }
-                row.set("createdDate", run::stamp(now));
+                row.set("requestedDate", run::stamp(now));
                 row.set("expireDate", run::stamp(expires));
                 if let Some(verdict) = &judged {
                     verdict.set_on(&mut row);
@@ -847,7 +1032,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
                         row.set("statusId", Value::string(ApprovalStatus::Approved.status_id()));
                         // no person decided what Auto-approve let through
                         if !by_auto {
-                            row.set("decisionUserId", Value::string(&ctx.user.user_id));
+                            row.set("decidedByUserId", Value::string(&ctx.user.user_id));
                         }
                         row.set("decisionDate", run::stamp(now));
                         row.set("decisionChannel", Value::string(channel.as_str()));
@@ -905,7 +1090,7 @@ pub fn request(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Requeste
     card["canPreview"] = json!(view.can_preview() && preview::available(&facade));
     ctx.events
         .signal(json!({"runId": run.run_id, "conversationId": run.conversation_id,
-        "approvalId": approval_id, "event": "approval.requested", "summary": what}));
+        "approvalId": approval_id, "event": "approval.requested", "summary": view.said()}));
     Requested::Pause(Pause {
         kind: PauseKind::Approval,
         reference: approval_id,
@@ -969,6 +1154,7 @@ fn deny(
         return refused();
     };
     let mut snapshot = json!({"summary": what, "changes": request.changes});
+    request.sign_in.keep(&mut snapshot);
     if request.target_kind == TargetKind::ScreenTool {
         // what the call is checked against as it runs, should the user allow it once
         snapshot["screenTool"] = request.snapshot.clone();
@@ -1001,7 +1187,7 @@ fn deny(
                 ] {
                     row.set(field, Value::string(value));
                 }
-                row.set("createdDate", run::stamp(now));
+                row.set("requestedDate", run::stamp(now));
                 row.set("decisionDate", run::stamp(now));
                 verdict.set_on(&mut row);
                 row.create(facade)?;
@@ -1205,6 +1391,15 @@ pub fn unjudged_files(ctx: &TurnContext<'_>) -> Result<Vec<String>, Error> {
     quietly(read)
 }
 
+/// The sign-in that the card of `approval_id` asked for: for a tool whose arguments the user may edit, which carries out no
+/// act that asks for one where its card did not. None when it cannot be read.
+#[must_use]
+pub fn sign_in_of(approval_id: &str) -> SignIn {
+    factory_and_facade()
+        .and_then(|(_, facade)| quietly(|| load(&facade, approval_id)).ok().flatten())
+        .map_or(SignIn::None, |view| view.sign_in())
+}
+
 /// The arguments of the run's executed approvals of `target_name`, oldest first: what each grant was for, when the
 /// target alone does not say (the dev tools' `terminal` open, whose session is made when the user approves it). Empty
 /// with no run, and when the rows cannot be read.
@@ -1250,7 +1445,7 @@ pub fn for_call(ctx: &TurnContext<'_>) -> Result<Option<ApprovalView>, Error> {
             .find(APPROVAL)?
             .eq("agentRunId", Value::string(&run.run_id))
             .eq("toolCallId", Value::string(&ctx.call.tool_call_id))
-            .order_by("createdDate", true)
+            .order_by("requestedDate", true)
             .limit(1)
             .disable_authz()
             .list()?
@@ -1657,6 +1852,9 @@ impl Channel {
 pub struct Decider {
     user_id: String,
     channel: Channel,
+    /// They confirmed who they are a moment ago by other means than the session's sign-in (a ticket), or are no person
+    /// (a scripted user): [`Decider::confirm`] does not ask.
+    confirmed: bool,
 }
 
 impl Decider {
@@ -1680,6 +1878,7 @@ impl Decider {
             Ok(Some((user_id, _address))) if !user_id.is_empty() => Ok(Self {
                 user_id,
                 channel: Channel::Mesh,
+                confirmed: false,
             }),
             Ok(_) => Err(refused()),
             Err(error) => Err(format!("the mesh admin session was not read: {error}")),
@@ -1717,7 +1916,11 @@ impl Decider {
             },
             None => return Err(refused()),
         };
-        Ok(Self { user_id, channel })
+        Ok(Self {
+            user_id,
+            channel,
+            confirmed: false,
+        })
     }
 
     /// [`Decider::from_request`], or for a request signed in by a `login_key` (the terminal pane over `moqui tui
@@ -1749,6 +1952,7 @@ impl Decider {
             .ok_or_else(|| refused.clone())?;
         if ticket::holds(decider_ticket, &user_id, &key_hash) {
             Ok(Self {
+                confirmed: ticket::is_recent(decider_ticket),
                 user_id,
                 channel: Channel::Tui,
             })
@@ -1764,7 +1968,36 @@ impl Decider {
         Self {
             user_id: user_id.to_string(),
             channel,
+            confirmed: true,
         }
+    }
+
+    /// A person as a request of theirs makes one, for the tests of what their approval asks.
+    #[cfg(test)]
+    pub(crate) fn person(user_id: &str, channel: Channel) -> Self {
+        Self {
+            confirmed: false,
+            ..Self::scripted(user_id, channel)
+        }
+    }
+
+    /// Asks the person for the sign-in that approving `view` asks for ([`SignIn`]). Over a mesh there is none to have.
+    ///
+    /// # Errors
+    ///
+    /// [`DecideError::SignIn`] when it is not recent, with the answer's header set, on which the client asks and sends
+    /// the decision again; [`DecideError::Refused`] over a mesh.
+    pub(crate) fn confirm(&self, view: &ApprovalView) -> Result<(), DecideError> {
+        let sign_in = view.sign_in();
+        if self.confirmed || sign_in == SignIn::None {
+            return Ok(());
+        }
+        if self.channel == Channel::Mesh {
+            return Err(DecideError::Refused(
+                "this is approved in the app, where a recent sign-in is asked for".to_string(),
+            ));
+        }
+        sign_in.confirm()
     }
 
     pub fn user_id(&self) -> &str {
@@ -1828,6 +2061,8 @@ pub enum DecideError {
     NotFound,
     /// It may not be decided (already decided, expired, its run ended, a decision it does not take): why.
     Refused(String),
+    /// It asks for a recent sign-in ([`Decider::confirm`]): the client asks for one and sends the decision again.
+    SignIn(String),
     Failed(String),
 }
 
@@ -1835,7 +2070,7 @@ impl std::fmt::Display for DecideError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             DecideError::NotFound => f.write_str("there is no such approval"),
-            DecideError::Refused(text) | DecideError::Failed(text) => f.write_str(text),
+            DecideError::Refused(text) | DecideError::SignIn(text) | DecideError::Failed(text) => f.write_str(text),
         }
     }
 }
@@ -1867,7 +2102,8 @@ impl DecideError {
 ///
 /// # Errors
 ///
-/// [`DecideError::NotFound`] for another user's approval or none, [`DecideError::Refused`] when it cannot be decided.
+/// [`DecideError::NotFound`] for another user's approval or none, [`DecideError::Refused`] when it cannot be decided,
+/// [`DecideError::SignIn`] when approving it asks for a recent sign-in ([`SignIn`]).
 pub fn decide(
     factory: &Arc<ExecutionContextFactory>,
     approval_id: &str,
@@ -1905,7 +2141,7 @@ pub(crate) fn suspended<T>(
 /// (`path_permitted`, the check the run made for the requester before it asked), a service's own permission
 /// ([`crate::tools::catalog::user_permitted`]). Any other write (another system's tool, an add-on's, a change set) has no
 /// check of the decider's, so only its requester approves it. The write still runs as the requester; the approval keeps
-/// both, `userId` the requester and `decisionUserId` the decider.
+/// both, `userId` the requester and `decidedByUserId` the decider.
 ///
 /// # Errors
 ///
@@ -2011,7 +2247,7 @@ fn decide_in(
         ));
     };
     let mut fields: Vec<(&str, Value)> = vec![
-        ("decisionUserId", Value::string(&decider.user_id)),
+        ("decidedByUserId", Value::string(&decider.user_id)),
         ("decisionDate", run::stamp(now)),
         ("decisionChannel", Value::string(decider.channel.as_str())),
     ];
@@ -2087,20 +2323,25 @@ fn decide_in(
         }
         Decision::Reject { feedback, pasted } => {
             if !member && !feedback.trim().is_empty() {
-                fields.push(("feedback", Value::string(feedback.trim())));
+                fields.push(("reason", Value::string(feedback.trim())));
                 if let Some(Json::String(words)) = auto::shown::said(feedback.trim(), pasted).get("words") {
-                    fields.push(("feedbackWords", Value::string(words)));
+                    fields.push(("reasonWords", Value::string(words)));
                 }
             }
             (ApprovalStatus::Rejected, "rejected")
         }
     };
+    // who may not approve it was told so; the act is asked for as the person's own would be
+    if to == ApprovalStatus::Approved {
+        decider.confirm(&view)?;
+    }
     let mut sink = EventSink::new(factory, facade, &view.run_id, &view.user_id);
     let feedback = match decision {
         Decision::Reject { .. } if member => None,
         Decision::Reject { feedback, .. } => Some(feedback.trim().to_string()).filter(|text| !text.is_empty()),
         _ => None,
     };
+    let fields_edited = fields.iter().any(|(name, _)| *name == "argumentsJson");
     in_tx(facade, || {
         if move_status(facade, approval_id, &[ApprovalStatus::Pending], to, fields)?.is_none() {
             return Ok(false);
@@ -2112,6 +2353,10 @@ fn decide_in(
         let edited = matches!(decision, Decision::Approve { arguments: Some(edited) } if *edited != view.args);
         if to == ApprovalStatus::Approved && !member && !edited && view.snapshot["grants"] == json!(true) {
             grant::give(facade, &view, &run.conversation_id)?;
+        }
+        // what they wrote with it drives the run as a message does
+        if feedback.is_some() || (!member && fields_edited) {
+            run::narrow::narrow_by_input(facade, &view.run_id, &view.user_id)?;
         }
         run::add_input(
             facade,
@@ -2297,7 +2542,7 @@ pub(crate) fn of_call(facade: &EntityFacade, run_id: &str, tool_call_id: &str) -
         .find(APPROVAL)?
         .eq("agentRunId", Value::string(run_id))
         .eq("toolCallId", Value::string(tool_call_id))
-        .order_by("createdDate", true)
+        .order_by("requestedDate", true)
         .limit(1)
         .disable_authz()
         .list()?

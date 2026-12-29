@@ -22,6 +22,7 @@
 
 pub mod feeds;
 pub mod flush;
+pub(crate) mod layout;
 pub mod mirror;
 pub mod outbox;
 pub mod push;

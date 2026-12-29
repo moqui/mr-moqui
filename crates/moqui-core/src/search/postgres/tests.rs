@@ -364,6 +364,30 @@ fn a_day_partitioned_table_conflicts_on_its_key_and_does_not_set_it() {
     );
     assert!(!statement.contains(r#""f_start" = EXCLUDED"#), "{statement}");
     assert!(statement.contains(r#""f_name" = EXCLUDED."f_name""#), "{statement}");
+
+    let sql = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let tx = TransactionManager::new(
+        Arc::new(Recording(Arc::clone(&sql))),
+        crate::transaction::PoolConfig {
+            min: 0,
+            max: 2,
+            reserve: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let backend = PostgresBackend::open(tx, None).unwrap();
+    let create_metrics = backend.create_statements_for(&metrics, "\"search\".\"otel_metrics\"", None);
+    assert!(
+        create_metrics
+            .iter()
+            .any(|stmt| stmt.contains(r#"("f_granularity", "f_bucket_start")"#)),
+        "expected composite (granularity, bucket_start) index: {create_metrics:?}"
+    );
+    assert!(
+        !create_metrics.iter().any(|stmt| stmt.contains("USING gin (all_text)")),
+        "otel_metrics should skip all_text GIN index: {create_metrics:?}"
+    );
 }
 
 /// A database with no rows that records the statements it is sent.
@@ -444,14 +468,288 @@ fn a_search_statement_runs_under_its_own_time_limit() {
         text: "SELECT 1".to_string(),
         params: Vec::new(),
     };
-    super::bounded_query(&tx, &sql).unwrap();
+    super::bounded_query(&tx, &sql, &[]).unwrap();
     assert_eq!(
-        *lock(&seen),
+        std::mem::take(&mut *lock(&seen)),
         [
             "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'",
             "SET LOCAL statement_timeout = '10000'",
             "SELECT 1",
             "SET LOCAL statement_timeout TO DEFAULT"
         ]
+    );
+
+    // A nearest-neighbor statement also runs with the index settings of its limit, for that statement alone.
+    super::bounded_query(&tx, &sql, &semantic_settings((1, 0, 0), 120)).unwrap();
+    assert_eq!(
+        *lock(&seen),
+        [
+            "SELECT setting FROM pg_settings WHERE name = 'statement_timeout'",
+            "SET LOCAL statement_timeout = '10000'",
+            "SET LOCAL hnsw.ef_search = '120'",
+            "SET LOCAL hnsw.iterative_scan = 'strict_order'",
+            "SELECT 1",
+            "SET LOCAL hnsw.ef_search TO DEFAULT",
+            "SET LOCAL hnsw.iterative_scan TO DEFAULT",
+            "SET LOCAL statement_timeout TO DEFAULT"
+        ]
+    );
+}
+
+/// The index looks at as many candidates as the search wants hits, within what pgvector allows, and from 0.8 it goes
+/// on scanning when a filter removed candidates, so a filtered search still finds its full count.
+#[test]
+fn the_index_settings_follow_the_limit_and_the_pgvector_version() {
+    let ef = |version, k| semantic_settings(version, k);
+    assert_eq!(ef((0, 7, 4), 10), [("hnsw.ef_search", "40".to_string())]);
+    assert_eq!(
+        ef((0, 8, 0), 200),
+        [
+            ("hnsw.ef_search", "200".to_string()),
+            ("hnsw.iterative_scan", "strict_order".to_string())
+        ]
+    );
+    assert_eq!(ef((1, 0, 0), 5000)[0], ("hnsw.ef_search", "1000".to_string()));
+}
+
+/// The vector columns and their three indexes: the columns carry the type, and the index names are short, apart
+/// per kind, and made from the table's name, so they are found again on any later start.
+#[test]
+fn vector_columns_and_indexes_are_named_from_the_table() {
+    let mapping = mapping("TestDoc", "test_doc");
+    let small = VectorStore {
+        representation: "halfvec".into(),
+        dimensions: 256,
+    };
+    let large = VectorStore {
+        representation: "halfvec".into(),
+        dimensions: 1024,
+    };
+    assert_ne!(
+        PostgresBackend::vector_columns(&small),
+        PostgresBackend::vector_columns(&large)
+    );
+    assert_eq!(PostgresBackend::vector_columns(&large)[0], "embedding halfvec(1024)");
+    let names: Vec<String> = ["hnsw", "wait", "model"]
+        .iter()
+        .map(|kind| PostgresBackend::vector_index_name(&mapping, kind))
+        .collect();
+    assert!(
+        names.iter().all(|name| name.len() <= 63 && name.starts_with("emb_")),
+        "{names:?}"
+    );
+    assert_eq!(names.iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
+    assert_ne!(
+        names[0],
+        PostgresBackend::vector_index_name(&self::mapping("TestDoc", "other_doc"), "hnsw")
+    );
+    let indexes = PostgresBackend::vector_indexes(&mapping, "\"search\".\"test_doc\"", &large);
+    assert_eq!(indexes.len(), 3);
+    assert!(
+        indexes
+            .iter()
+            .all(|sql| sql.starts_with("CREATE INDEX IF NOT EXISTS \"emb_")),
+        "{indexes:?}"
+    );
+    assert!(
+        indexes[0].contains("USING hnsw (embedding halfvec_cosine_ops)"),
+        "{}",
+        indexes[0]
+    );
+    assert!(
+        indexes[1].contains("WHERE embedding_indexed_at IS DISTINCT FROM indexed_at"),
+        "{}",
+        indexes[1]
+    );
+    assert!(indexes[2].contains("(embedding_model)"), "{}", indexes[2]);
+}
+
+type Responder = Arc<dyn Fn(&str) -> Vec<DbRow> + Send + Sync>;
+
+/// A driver that records every SQL statement and returns scripted rows for queries matching a predicate.
+struct ScriptedDriver {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    responder: Responder,
+}
+
+struct ScriptedConn {
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    responder: Responder,
+}
+
+impl crate::driver::DbDriver for ScriptedDriver {
+    fn connect(&self) -> Result<Box<dyn crate::driver::DbConnection>, Error> {
+        Ok(Box::new(ScriptedConn {
+            seen: Arc::clone(&self.seen),
+            responder: Arc::clone(&self.responder),
+        }))
+    }
+}
+
+impl crate::driver::DbConnection for ScriptedConn {
+    fn execute(&mut self, sql: &str, _params: &[Value]) -> Result<u64, Error> {
+        lock(&self.seen).push(sql.to_string());
+        Ok(0)
+    }
+    fn query(&mut self, sql: &str, _params: &[Value]) -> Result<Vec<DbRow>, Error> {
+        lock(&self.seen).push(sql.to_string());
+        Ok((self.responder)(sql))
+    }
+    fn query_once(&mut self, sql: &str, params: &[Value]) -> Result<Vec<DbRow>, Error> {
+        self.query(sql, params)
+    }
+    fn open_stream(&mut self, _sql: &str, _params: &[Value]) -> Result<(), Error> {
+        Ok(())
+    }
+    fn next_row(&mut self) -> Result<Option<DbRow>, Error> {
+        Ok(None)
+    }
+    fn close_stream(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn stream_open(&self) -> bool {
+        false
+    }
+    fn begin(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn commit(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn rollback(&mut self) -> Result<(), Error> {
+        Ok(())
+    }
+    fn savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn rollback_to_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn release_savepoint(&mut self, _name: &str) -> Result<(), Error> {
+        Ok(())
+    }
+    fn canceller(&self) -> Box<dyn crate::driver::DbCancel> {
+        Box::new(NoCancel)
+    }
+}
+
+fn test_backend(
+    seen: Arc<std::sync::Mutex<Vec<String>>>,
+    partitioning: Option<super::partitions::Partitioning>,
+    responder: impl Fn(&str) -> Vec<DbRow> + Send + Sync + 'static,
+) -> PostgresBackend {
+    let tx = TransactionManager::new(
+        Arc::new(ScriptedDriver {
+            seen,
+            responder: Arc::new(responder),
+        }),
+        crate::transaction::PoolConfig {
+            min: 0,
+            max: 2,
+            reserve: 1,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    PostgresBackend {
+        tx,
+        read: None,
+        fallbacks: std::sync::atomic::AtomicU64::new(0),
+        schema: "search".to_string(),
+        trigram: false,
+        text: TextSetup::default(),
+        accent: false,
+        vectors: None,
+        vector_version: (0, 0, 0),
+        known: std::sync::Mutex::new(std::collections::HashMap::new()),
+        absent: std::sync::Mutex::new(std::collections::HashMap::new()),
+        ensuring: std::sync::Mutex::new(()),
+        partitioning,
+        partitioned: std::sync::Mutex::new(std::collections::HashMap::new()),
+        maintained: std::sync::Mutex::new(std::collections::HashSet::new()),
+        maintaining: std::sync::Mutex::new(std::collections::HashMap::new()),
+        warned: std::sync::Mutex::new(std::collections::HashSet::new()),
+    }
+}
+
+#[test]
+fn stale_registry_entry_for_missing_telemetry_table_recreates_the_table() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend = test_backend(
+        Arc::clone(&seen),
+        Some(super::partitions::Partitioning { days_ahead: 1 }),
+        |sql| {
+            if sql.contains("FROM \"search\".document_index") {
+                return vec![DbRow::new(vec![
+                    ("signature".into(), Value::string("stale-sig")),
+                    ("existing".into(), Value::Null),
+                ])];
+            }
+            if sql.contains("SELECT to_regclass(?)::text AS existing") {
+                return vec![DbRow::new(vec![("existing".into(), Value::Null)])];
+            }
+            if sql.contains("AS present") {
+                return vec![DbRow::new(vec![
+                    ("present".into(), Value::Bool(false)),
+                    ("partitioned".into(), Value::Bool(false)),
+                ])];
+            }
+            Vec::new()
+        },
+    );
+    let mut logs = (*mapping("otel_logs", "otel_logs")).clone();
+    logs.root.fields.insert(
+        "observed_at".into(),
+        FieldMapping {
+            kind: FieldKind::Date,
+            sortable: true,
+        },
+    );
+    assert_eq!(backend.registered("otel_logs").unwrap(), None);
+    // a missing table is remembered, so that each search does not look it up, and a write still makes it
+    let looked_up = lock(&seen).len();
+    assert_eq!(backend.registered("otel_logs").unwrap(), None);
+    assert_eq!(lock(&seen).len(), looked_up);
+    backend.ensure_index(&logs).unwrap();
+    let statements = lock(&seen).clone();
+    assert!(
+        statements
+            .iter()
+            .any(|sql| sql.starts_with("CREATE TABLE \"search\".\"otel_logs\"")),
+        "{statements:?}"
+    );
+    assert!(
+        lock(&backend.warned).is_empty(),
+        "missing telemetry table must not emit an unpartitioned warning"
+    );
+}
+
+#[test]
+fn skip_total_omits_count_query_and_returns_candidates_relation() {
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let backend = test_backend(Arc::clone(&seen), None, |sql| {
+        if sql.contains("AS body") {
+            return vec![DbRow::new(vec![
+                ("document_id".into(), Value::string("otel_metrics")),
+                ("doc_id".into(), Value::string("m1")),
+                ("index_name".into(), Value::string("otel_metrics")),
+                ("score".into(), Value::F64(1.0)),
+                ("body".into(), Value::string(r#"{"bucket_start":1000}"#)),
+            ])];
+        }
+        Vec::new()
+    });
+    let metrics = mapping("otel_metrics", "otel_metrics");
+    let mut request = SearchRequest::new(Query::MatchAll);
+    request.limit = 1;
+    request.skip_total = true;
+    let page = backend.search(&[metrics], &request).unwrap();
+    assert_eq!(page.hits.len(), 1);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.total_relation, crate::search::TotalRelation::Candidates);
+    let statements = lock(&seen).clone();
+    assert!(
+        !statements.iter().any(|sql| sql.contains("AS total")),
+        "skip_total must not run COUNT(*): {statements:?}"
     );
 }

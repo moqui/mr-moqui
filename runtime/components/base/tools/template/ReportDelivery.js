@@ -812,7 +812,7 @@ function auditCsv(p) {
     // a cell: quoted when it holds a separator, and a leading formula character made text (a spreadsheet would run it)
     const cell = value => {
         let cellText = String(value ?? "")
-        if (/^[=+\-@\t\r]/.test(cellText)) cellText = "'" + cellText
+        if (/^[\t\r\0]|^\s*[=+\-@]/.test(cellText)) cellText = "'" + cellText
         return /[",\n\r]/.test(cellText) ? '"' + cellText.replace(/"/g, '""') + '"' : cellText
     }
     const header = ["Report", "Run", "Kind", "Delivery", "Run state", "Recipient", "Result", "Why", "Attempted", "Attempts"]

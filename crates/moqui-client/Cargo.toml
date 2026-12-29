@@ -41,10 +41,13 @@ moqui-ml = { workspace = true, optional = true }
 # The vault module run natively for the pages (src/vault/, plans/archive/Vault-Instances.md V5): ops::Session, randomness from
 # the OS; the fill rules for the host's session (src/vault/host.rs, plans/archive/Autofill-Tools.md §3.4, §3.5).
 moqui-vault = { workspace = true, features = ["std", "json", "fill"] }
-reqwest = { workspace = true }
+# http2: its keep-alive pings (src/http.rs, `alive`): a connection that died with a network change closes.
+reqwest = { workspace = true, features = ["http2"] }
 rusqlite = { workspace = true }
 rustls = { workspace = true }
 rustls-platform-verifier = { workspace = true }
+# The release check's version tags (src/release_check.rs), as the release tools compare them.
+semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }

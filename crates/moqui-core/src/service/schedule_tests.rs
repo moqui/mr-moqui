@@ -604,8 +604,8 @@ fn an_error_with_error_history_only_keeps_the_run() {
     );
 }
 
-/// A later success moves `lastRunTime` past the error, so the old error row does not hold the job
-/// for `minRetryTime`.
+/// A later success starts after the error, and so is `lastRunTime`: the old error row does not hold the job for
+/// `minRetryTime`.
 #[test]
 fn a_success_after_an_error_does_not_keep_the_retry_delay() {
     let world = jobs_world(2, 8);
@@ -625,7 +625,7 @@ fn a_success_after_an_error_does_not_keep_the_retry_delay() {
     std::thread::sleep(Duration::from_millis(1100));
     let held = world.ctx.factory().service_pools().tick();
     assert_eq!(held.jobs_run, 0, "{held:?}");
-    // What a success records: lastRunTime moves to now, past the error, and the success row is gone.
+    // What a success started now records: lastRunTime past the error, and the success row is gone.
     let mut lock = lock_row(&world, "RETRY").expect("the lock row");
     lock.set(
         "lastRunTime",
@@ -687,6 +687,7 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     let world = jobs_world_with(1, 1, Some(caller_service), move |factory| {
         factory
             .register_service("test::queued_caller", move |ec, _info, parameters| {
+                assert!(!ec.authz_disabled(), "the job worker must check delegated service work");
                 let user = crate::user::current_username().ok().flatten();
                 let names = parameters.keys().cloned().collect();
                 *heard.lock().unwrap() = Some((user, ec.agent_origin(), names));
@@ -716,6 +717,8 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     });
     crate::user::withhold::set_withheld(Some(Arc::clone(&withheld)));
     let pools = world.ctx.factory().service_pools();
+    pools.call_future("see#Caller", &BTreeMap::new()).unwrap();
+    assert_eq!(seen.lock().unwrap().take().unwrap().0.as_deref(), Some("queued-caller"));
     let hold = Hold::new();
     fill_queue(pools, &hold);
     let mut params = BTreeMap::new();
@@ -738,8 +741,10 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     assert_eq!(stored.len(), 2);
     let services: Vec<String> = stored.iter().map(|job| text(job, "serviceName")).collect();
     assert!(services.contains(&"mark#Row".to_string()), "{services:?}");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["userName"], "queued-caller");
+    assert_eq!(call["authority"]["userId"], "QUEUED_CALLER");
     assert_eq!(call["agentId"], "queue-agent");
     assert_eq!(call["agentRunId"], "QUEUE_RUN_1");
     assert_eq!(call["agentWithheld"]["permissions"], serde_json::json!(["QUEUED_PERM"]));
@@ -791,6 +796,58 @@ fn a_call_that_finds_the_queue_full_is_stored_as_a_job_and_run_later() {
     );
     assert!(names.contains(&"note".to_string()), "{names:?}");
     hold.open();
+}
+
+/// A username that was reused after submission cannot impersonate the original actor on a job worker.
+#[test]
+fn a_stored_call_refuses_a_reassigned_username() {
+    let world = jobs_world(1, 1);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let mut account = world.facade.make_value("moqui.security.UserAccount").unwrap();
+    account.set("userId", Value::string("ORIGINAL"));
+    account.set("username", Value::string("caller"));
+    account.create(&world.facade).unwrap();
+    crate::user::internal_login_user("caller").unwrap();
+    let pools = world.ctx.factory().service_pools();
+    let hold = Hold::new();
+    fill_queue(pools, &hold);
+    pools
+        .submit("mark#Row", &BTreeMap::from([("note".into(), Value::string("REUSED"))]))
+        .unwrap();
+    crate::user::logout().unwrap();
+    account.set("username", Value::string("old"));
+    account.set("canonicalUsername", Value::string("old"));
+    account.update(&world.facade).unwrap();
+    create(
+        &world.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", "NEW"),
+            ("username", "caller"),
+            ("canonicalUsername", "caller"),
+        ],
+    );
+    assert_eq!(queued_jobs(&world.facade).len(), 1);
+    pools.tick();
+    // a failed queued call is paused and kept, so its refusal stays readable
+    wait_for("the queued call to be refused", || {
+        queued_jobs(&world.facade).iter().all(|job| text(job, "paused") == "Y")
+    });
+    hold.open();
+    let kept = queued_jobs(&world.facade);
+    assert_eq!(kept.len(), 1);
+    let history = runs(&world, &text(&kept[0], "jobName"));
+    assert_eq!(history.len(), 1);
+    assert_eq!(text(&history[0], "hasError"), "Y");
+    let row = world
+        .facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string("REUSED"))
+        .one()
+        .unwrap();
+    assert!(row.is_none());
 }
 
 /// A stored call whose narrowing does not read is refused (user/withhold.rs: never run with more than its caller had),
@@ -1063,6 +1120,66 @@ fn make_outbox_available(facade: &EntityFacade) {
         .unwrap();
 }
 
+/// The rules of a call that is not stored run where the queue has no room for them, and where the pool stops with them
+/// in it.
+#[test]
+fn the_rules_of_a_call_with_a_secret_run_when_the_queue_is_full_or_stops() {
+    for stops in [false, true] {
+        let world = map_rule_world(1, 1);
+        let _entered = world.ctx.enter();
+        let _authz = world.ctx.disable_authz();
+        let factory = world.ctx.factory();
+        let pools = factory.service_pools();
+        let hold = Hold::new();
+        let task_hold = hold.clone();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        pools
+            .submit_task(move || {
+                started_tx.send(()).unwrap();
+                task_hold.wait();
+            })
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        if !stops {
+            pools.submit_task(|| {}).unwrap();
+        }
+        let items = indexmap::IndexMap::from_iter([("color".to_string(), Value::string("blue"))]);
+        let rules = super::super::pool::TxRules {
+            caller: Default::default(),
+            service: "commit#Map".to_string(),
+            when: "tx-commit".to_string(),
+            parameters: BTreeMap::from([
+                ("items".to_string(), Value::Map(items)),
+                (
+                    "tags".to_string(),
+                    Value::List(vec![Value::string("a"), Value::string("b")]),
+                ),
+            ]),
+            results: Some(BTreeMap::from([
+                ("note".to_string(), Value::string("done")),
+                ("apiKey".to_string(), Value::string("a value")),
+            ])),
+            authz: world.ctx.registered_authz(),
+            only: None,
+        };
+        pools.spawn_rules(factory, rules, None);
+        if stops {
+            assert!(rule_row(&world.facade).is_none(), "the queue had room");
+            let stopping = {
+                let factory = Arc::clone(factory);
+                std::thread::spawn(move || factory.service_pools().shutdown_now())
+            };
+            wait_for("the rules to run", || rule_row(&world.facade).is_some());
+            hold.open();
+            stopping.join().unwrap();
+        } else {
+            hold.open();
+        }
+        assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
+        assert!(queued_jobs(&world.facade).is_empty() && outbox_rows(&world.facade).is_empty());
+    }
+}
+
 /// plans/archive/High-Level-Review.md HL-025: tx-commit rules that ran after their commit leave no outbox row: the row was
 /// written in the committing transaction and the run deleted it in its own.
 #[test]
@@ -1109,6 +1226,7 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
     let mut results = BTreeMap::new();
     results.insert("note".to_string(), Value::string("done"));
     let rules = super::super::pool::TxRules {
+        caller: Default::default(),
         service: "commit#Map".to_string(),
         when: "tx-commit".to_string(),
         parameters: BTreeMap::from([
@@ -1120,20 +1238,22 @@ fn tx_commit_rules_whose_hook_never_ran_run_from_the_outbox_with_their_maps() {
         ]),
         results: Some(results),
         authz: world.ctx.registered_authz(),
+        only: None,
     };
     let tx = world.facade.default_transactions().unwrap();
     tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-        super::super::outbox::write(&world.facade, &tx, &rules, Some("john.doe"), None).map_err(Into::into)
+        super::super::outbox::write(&world.facade, &tx, &rules).map_err(Into::into)
     })
     .unwrap()
     .expect("the default group's transaction keeps an outbox row");
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["when"], "tx-commit");
     assert_eq!(call["parameters"]["items"]["color"], "blue");
     assert_eq!(call["results"]["note"], "done");
-    assert_eq!(call["userName"], "john.doe");
+    assert_eq!(call["system"], true);
     assert_eq!(text(&stored[0], "phase"), "tx-commit");
     let pools = world.ctx.factory().service_pools();
     assert_eq!(pools.tick().outbox_runs, 0, "not before its grace");
@@ -1235,7 +1355,16 @@ fn one_slot_rotates_among_cron_recovery_and_queued_calls() {
     for job in ["CRON_A", "CRON_B", "CRON_C"] {
         add_job(&world, job, "echo#Note", "* * * * * *", &[("priority", "1")]);
     }
-    add_job(&world, "ASYNC_QUEUE_NEXT", "echo#Note", "", &[("priority", "9")]);
+    let proof = r#"{"userId":null,"service":"echo#Note","grants":[null,null],"parent":null,"scope":null}"#;
+    let body = format!(r#"{{"userName":"a","authority":{proof},"parameters":{{}}}}"#);
+    let call = super::super::queued_authz::sign("ASYNC_QUEUE_NEXT", "echo#Note", body).unwrap();
+    add_job(
+        &world,
+        "ASYNC_QUEUE_NEXT",
+        "echo#Note",
+        "",
+        &[("priority", "9"), ("queuedCall", &call)],
+    );
     let shared = pools.shared_handle();
     {
         let mut state = moqui_lib::sync::lock(&shared.state);
@@ -1272,7 +1401,9 @@ fn a_busy_callers_backlog_keeps_its_order_and_yields_to_other_callers() {
         ("06", "c"),
     ] {
         let name = format!("ASYNC_QUEUE_{id}");
-        let call = format!(r#"{{"userName":"{owner}","parameters":{{}}}}"#);
+        let proof = r#"{"userId":null,"service":"echo#Note","grants":[null,null],"parent":null,"scope":null}"#;
+        let body = format!(r#"{{"userName":"{owner}","authority":{proof},"parameters":{{}}}}"#);
+        let call = super::super::queued_authz::sign(&name, "echo#Note", body).unwrap();
         add_job(&world, &name, "echo#Note", "", &[("queuedCall", &call)]);
     }
     let order = |round| {
@@ -1299,15 +1430,17 @@ fn immediate_workflow_delivery_respects_a_reserved_job_slot_and_a_deferred_entry
     moqui_lib::sync::lock(&shared.state).stop = false;
     let tx = world.facade.default_transactions().unwrap();
     let mut rules = super::super::pool::TxRules {
+        caller: Default::default(),
         service: super::super::outbox::START_WORKFLOW.to_string(),
         when: "tx-commit".to_string(),
         parameters: BTreeMap::new(),
         results: None,
         authz: world.ctx.registered_authz(),
+        only: None,
     };
     let write = |rules: &super::super::pool::TxRules| {
         tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-            super::super::outbox::write(&world.facade, &tx, rules, None, None).map_err(Into::into)
+            super::super::outbox::write(&world.facade, &tx, rules).map_err(Into::into)
         })
         .unwrap()
         .unwrap()
@@ -1352,6 +1485,7 @@ fn exhausted_workflows_report_a_redacted_failure_and_preserve_cancellation() {
             &[("jobRunId", id), ("jobName", "WF_Test"), ("durableStatusId", initial)],
         );
         let rules = super::super::pool::TxRules {
+            caller: Default::default(),
             service: service.to_string(),
             when: "tx-commit".to_string(),
             parameters: BTreeMap::new(),
@@ -1360,11 +1494,12 @@ fn exhausted_workflows_report_a_redacted_failure_and_preserve_cancellation() {
                 ("repeated".to_string(), Value::Bool(false)),
             ])),
             authz: world.ctx.registered_authz(),
+            only: None,
         };
         let tx = facade.default_transactions().unwrap();
         let key = tx
             .run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
-                super::super::outbox::write(facade, &tx, &rules, None, None).map_err(Into::into)
+                super::super::outbox::write(facade, &tx, &rules).map_err(Into::into)
             })
             .unwrap()
             .unwrap();
@@ -1395,6 +1530,42 @@ fn exhausted_workflows_report_a_redacted_failure_and_preserve_cancellation() {
     }
 }
 
+/// The rules of a call with a value under a secret's name are not kept in the outbox, and the call goes on; an empty one
+/// is no secret.
+#[test]
+fn a_call_with_a_secret_keeps_no_outbox_row() {
+    let world = map_rule_world(2, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    let tx = world.facade.default_transactions().unwrap();
+    let written = |parameters: &[(&str, &str)], results: &[(&str, &str)]| {
+        let map = |entries: &[(&str, &str)]| {
+            entries
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), Value::string(*value)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let rules = super::super::pool::TxRules {
+            caller: Default::default(),
+            service: "commit#Map".to_string(),
+            when: "tx-commit".to_string(),
+            parameters: map(parameters),
+            results: Some(map(results)),
+            authz: world.ctx.registered_authz(),
+            only: None,
+        };
+        tx.run(crate::transaction::TransactionAttribute::UseOrBegin, None, || {
+            super::super::outbox::write(&world.facade, &tx, &rules).map_err(Into::into)
+        })
+        .unwrap()
+        .is_some()
+    };
+    assert!(!written(&[("newPassword", "a value")], &[]));
+    assert!(!written(&[], &[("apiKey", "a value")]));
+    assert!(outbox_rows(&world.facade).is_empty());
+    assert!(written(&[("newPassword", ""), ("note", "x")], &[]));
+}
+
 /// HL-025: tx-commit rules that find the service queue full stay in their outbox row (no job is stored), and the
 /// scheduler runs them on a job worker while the service queue is still full.
 #[test]
@@ -1410,7 +1581,8 @@ fn tx_commit_rules_that_find_the_queue_full_stay_in_the_outbox_and_run_later() {
     let stored = outbox_rows(&world.facade);
     assert_eq!(stored.len(), 1);
     assert_eq!(text(&stored[0], "serviceName"), "commit#Map");
-    let call: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let envelope: serde_json::Value = serde_json::from_str(&text(&stored[0], "queuedCall")).unwrap();
+    let call: serde_json::Value = serde_json::from_str(envelope["body"].as_str().unwrap()).unwrap();
     assert_eq!(call["parameters"]["tags"][1], "b");
     // Registered with authorization disabled, the rules run so.
     assert_eq!(call["authz"]["disabled"], true);
@@ -1536,6 +1708,70 @@ fn a_failed_tx_rules_run_is_counted_in_the_outbox_and_tried_again() {
     assert_eq!(rule_row(&world.facade).as_deref(), Some("blue-b-done"));
 }
 
+/// Two tx-commit rules of `commit#Map`: FIRST fails while a BLOCK_RULE row is there, SECOND makes its row (a second run of
+/// it would fail on the row's key).
+const TWO_RULES: &str = r#"<secas>
+        <seca id="FIRST" service="commit#Map" when="tx-commit">
+            <actions>
+                <script>if (ec.entity.find("moqui.test.TestEntity").condition("testId", "BLOCK_RULE").one() != null) throw new Error("the rule is blocked")</script>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+                <script>made.set("testId", "FIRST_RULE")</script>
+                <entity-create value-field="made"/>
+            </actions>
+        </seca>
+        <seca id="SECOND" service="commit#Map" when="tx-commit">
+            <actions>
+                <entity-make-value entity-name="moqui.test.TestEntity" value-field="made"/>
+                <script>made.set("testId", "SECOND_RULE")</script>
+                <entity-create value-field="made"/>
+            </actions>
+        </seca>
+    </secas>"#;
+
+fn has_row(facade: &EntityFacade, id: &str) -> bool {
+    facade
+        .find("moqui.test.TestEntity")
+        .unwrap()
+        .eq("testId", Value::string(id))
+        .one()
+        .unwrap()
+        .is_some()
+}
+
+/// A tx-commit rule that fails is logged and the rules after it run: their writes commit, and the outbox keeps a row
+/// naming only the failed rule, which a later run tries alone, so the rule that ran is not run again.
+#[test]
+fn a_failed_tx_rule_is_kept_alone_and_the_others_run() {
+    let world = jobs_world_with(2, 8, Some(MAP_SERVICE), |factory| {
+        crate::service::eca_rules::install(factory, crate::service::eca_rules::from_xml(TWO_RULES, ""));
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    create(&world.facade, "moqui.test.TestEntity", &[("testId", "BLOCK_RULE")]);
+    commit_map();
+    wait_for("the failure to be kept", || {
+        outbox_rows(&world.facade)
+            .first()
+            .is_some_and(|row| text(row, "pendingRules") == "FIRST")
+    });
+    assert!(
+        has_row(&world.facade, "SECOND_RULE"),
+        "the rule after the failed one ran"
+    );
+    assert!(!has_row(&world.facade, "FIRST_RULE"));
+    let row = outbox_rows(&world.facade).remove(0);
+    assert_eq!(text(&row, "attemptCount"), "1");
+    assert!(text(&row, "lastError").contains("FIRST"), "{}", text(&row, "lastError"));
+    let mut blocking = world.facade.make_value("moqui.test.TestEntity").unwrap();
+    blocking.set("testId", Value::string("BLOCK_RULE"));
+    blocking.delete(&world.facade).unwrap();
+    make_outbox_available(&world.facade);
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().outbox_runs, 1);
+    wait_for("the kept rule to run", || outbox_rows(&world.facade).is_empty());
+    assert!(has_row(&world.facade, "FIRST_RULE"));
+}
+
 fn lock_row_of(facade: &EntityFacade, name: &str) -> Option<crate::entity::EntityValue> {
     facade
         .find("moqui.service.job.ServiceJobRunLock")
@@ -1584,6 +1820,107 @@ fn with_both_job_workers_busy_a_third_due_job_is_not_claimed() {
     wait_for("a worker to be free and the third job to run", || {
         pools.tick();
         runs(&world, "C3").iter().any(|run| text(run, "hasError") == "N")
+    });
+}
+
+/// A job several people start leaves a job worker for the others: its second run waits while another job's runs, and
+/// goes when the first ends. As many wait as the queue has places, and they take none of another job's: a due job runs
+/// beside them.
+#[test]
+fn the_runs_of_one_job_leave_a_worker_for_the_others() {
+    let hold = Hold::new();
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let blocking = r#"<services>
+            <service verb="block" noun="Job" type="rust" location="test::blocking_job"/>
+        </services>"#;
+    let (job_hold, job_started) = (hold.clone(), Arc::clone(&started));
+    let world = jobs_world_with(1, 8, Some(blocking), move |factory| {
+        factory
+            .register_service("test::blocking_job", move |_ec, _info, _parameters| {
+                job_started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "ASKED", "block#Job", "", &[("errorHistoryOnly", "Y")]);
+    add_job(&world, "DUE", "echo#Note", "* * * * * *", &[]);
+    let pools = world.ctx.factory().service_pools();
+    let shared = pools.shared_handle();
+    let asked = 1 + shared.job_queue_max.max(shared.job_pool_max);
+    let ask = || super::super::jobs::run_job_now("ASKED", &BTreeMap::new());
+    ask().expect("asked for by name");
+    wait_for("the first run to start", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    for _ in 1..asked {
+        ask().expect("asked for by name");
+    }
+    let counted = || lock_row(&world, "ASKED").map(|lock| text(&lock, "runCount"));
+    assert_eq!(counted(), Some(asked.to_string()));
+    assert!(ask().is_err(), "every place of the runs held back is taken");
+    assert_eq!(
+        counted(),
+        Some(asked.to_string()),
+        "a run that does not start does not count"
+    );
+    assert_eq!(runs(&world, "ASKED").len(), asked);
+    let count = |job: &str| {
+        let found = runs(&world, job);
+        found.iter().filter(|run| text(run, "hasError") == "N").count()
+    };
+    wait_for("the due job to run beside the one asked for", || {
+        pools.tick();
+        count("DUE") > 0
+    });
+    assert_eq!(
+        started.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "the second run waits"
+    );
+    hold.open();
+    wait_for("the runs asked for to end", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == asked && runs(&world, "ASKED").is_empty()
+    });
+}
+
+/// A due job whose own runs, started by hand, are all the workers take of one job stays due: a pass does not claim its
+/// lock, and a later one runs it.
+#[test]
+fn a_due_job_waits_unclaimed_for_its_own_runs() {
+    let hold = Hold::new();
+    let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let blocking = r#"<services>
+            <service verb="block" noun="Job" type="rust" location="test::blocking_job"/>
+        </services>"#;
+    let (job_hold, job_started) = (hold.clone(), Arc::clone(&started));
+    let world = jobs_world_with(1, 8, Some(blocking), move |factory| {
+        factory
+            .register_service("test::blocking_job", move |_ec, _info, _parameters| {
+                job_started.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "BOTH", "block#Job", "* * * * * *", &[]);
+    super::super::jobs::run_job_now("BOTH", &BTreeMap::new()).expect("asked for by name");
+    wait_for("the run asked for to start", || {
+        started.load(std::sync::atomic::Ordering::SeqCst) == 1
+    });
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 0);
+    assert!(lock_row_of(&world.facade, "BOTH").is_none(), "its lock is not claimed");
+    assert_eq!(runs(&world, "BOTH").len(), 1);
+    hold.open();
+    wait_for("a later pass to run it", || {
+        pools.tick();
+        let found = runs(&world, "BOTH");
+        found.iter().filter(|run| text(run, "hasError") == "N").count() > 1
     });
 }
 
@@ -1822,8 +2159,7 @@ fn a_failed_queued_call_retains_terminal_history_without_running_again() {
         let call = super::super::jobs::QueuedCall {
             service: service.to_string(),
             parameters: BTreeMap::new(),
-            user_name: None,
-            origin: None,
+            caller: Default::default(),
             rules: None,
         };
         super::super::jobs::persist_queued(world.ctx.factory(), &call).unwrap();
@@ -1997,6 +2333,77 @@ fn blocking_world(hold: &Hold, started: &Arc<std::sync::atomic::AtomicUsize>) ->
             })
             .unwrap();
     })
+}
+
+/// A time of the schedule that comes while the job runs is not lost: the lock keeps when the run started, so the next pass
+/// after it ends starts the job once more, late, and gives it that time as what it has seen up to.
+#[test]
+fn a_time_that_comes_while_a_job_runs_starts_it_again_when_it_ends() {
+    let hold = Hold::new();
+    let seen: Arc<Mutex<Vec<Option<i64>>>> = Arc::default();
+    let services = r#"<services>
+            <service verb="block" noun="Seen" type="rust" location="test::blocking_seen">
+                <in-parameters><parameter name="lastRunTime" type="Timestamp"/></in-parameters>
+            </service>
+        </services>"#;
+    let (job_hold, job_seen) = (hold.clone(), Arc::clone(&seen));
+    let world = jobs_world_with(1, 8, Some(services), move |factory| {
+        factory
+            .register_service("test::blocking_seen", move |_ec, _info, parameters| {
+                job_seen
+                    .lock()
+                    .unwrap()
+                    .push(parameters.get("lastRunTime").and_then(crate::user::value_millis));
+                job_hold.wait();
+                Ok(BTreeMap::new())
+            })
+            .unwrap();
+    });
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    add_job(&world, "LONG", "block#Seen", "* * * * * *", &[]);
+    let last_run =
+        || lock_row(&world, "LONG").and_then(|lock| lock.get("lastRunTime").and_then(crate::user::value_millis));
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 1);
+    wait_for("the job to start", || seen.lock().unwrap().len() == 1);
+    let started = last_run().expect("the claim's time");
+    // at least one whole second comes while it runs, whose pass leaves it alone
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(pools.tick().jobs_run, 0, "it runs still");
+    hold.open();
+    wait_for("the run to end", || {
+        lock_row(&world, "LONG").is_some_and(|lock| text(&lock, "jobRunId").is_empty())
+    });
+    assert_eq!(last_run(), Some(started), "when it started, not when it ended");
+    assert_eq!(pools.tick().jobs_run, 1, "the time that came while it ran");
+    wait_for("the second run", || seen.lock().unwrap().len() == 2);
+    assert_eq!(*seen.lock().unwrap(), [None, Some(started)]);
+}
+
+/// A run claimed at the very time the schedule names is that time's run: it is not due again for it.
+#[test]
+fn a_run_started_at_the_scheduled_time_itself_is_that_times_run() {
+    let world = jobs_world(1, 8);
+    let _entered = world.ctx.enter();
+    let _authz = world.ctx.disable_authz();
+    // once a year, so no other time comes during the test
+    let yearly = "0 0 3 1 1 ?";
+    let due = super::super::jobs::last_occurrence(yearly, jiff::Timestamp::now())
+        .unwrap()
+        .unwrap();
+    add_job(&world, "EXACT", "mark#Row", yearly, &[]);
+    let mut lock = world.facade.make_value("moqui.service.job.ServiceJobRunLock").unwrap();
+    lock.set("jobName", Value::string("EXACT"));
+    let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
+    lock.set("lastRunTime", at(due));
+    lock.create(&world.facade).unwrap();
+    let pools = world.ctx.factory().service_pools();
+    assert_eq!(pools.tick().jobs_run, 0);
+    let mut lock = lock_row(&world, "EXACT").unwrap();
+    lock.set("lastRunTime", at(due - 1));
+    lock.update(&world.facade).unwrap();
+    assert_eq!(pools.tick().jobs_run, 1);
 }
 
 /// HL-026: the claim gives a running job's lock a lease, and a renewal moves it on while the job runs.

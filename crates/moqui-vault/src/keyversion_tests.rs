@@ -40,6 +40,10 @@ fn member(user: &str, role: Role, key: &PersonalKey) -> Member {
     }
 }
 
+fn anchor(user: &str, key: &PersonalKey) -> Anchor {
+    member(user, Role::Read, key).anchor()
+}
+
 fn sign(
     vault_id: &str,
     version: u64,
@@ -97,7 +101,7 @@ fn refused(result: Result<Chain<'_>, Error>) -> Error {
 fn a_chain_signed_by_managers_and_anchored_in_a_checked_key_is_accepted() {
     let p = people();
     let entries = chain(&p);
-    let verified = Chain::verify(&entries, &[p.alice.public().verify]).unwrap();
+    let verified = Chain::verify(&entries, &[anchor("alice", &p.alice)]).unwrap();
     assert_eq!((verified.latest().version, verified.latest().revision), (2, 1));
 }
 
@@ -108,9 +112,66 @@ fn a_chain_with_no_checked_signer_is_refused() {
     assert!(matches!(refused(Chain::verify(&entries, &[])), Error::Refused(_)));
     // Carol is a member, but never signed: checking her key does not place the signer.
     assert!(matches!(
-        refused(Chain::verify(&entries, &[p.carol.public().verify])),
+        refused(Chain::verify(&entries, &[anchor("carol", &p.carol)])),
         Error::Refused(_)
     ));
+}
+
+#[test]
+fn a_checked_key_anchors_the_entries_of_the_person_it_was_compared_with() {
+    let p = people();
+    let entries = chain(&p);
+    // the key signed as Alice's: a check of it as Bob's, or of another key id, places no signer
+    let as_bob = Anchor {
+        user_id: "bob".to_string(),
+        ..anchor("alice", &p.alice)
+    };
+    let another_id = Anchor {
+        key_id: "pk-alice2".to_string(),
+        ..anchor("alice", &p.alice)
+    };
+    for checked in [as_bob, another_id] {
+        assert!(matches!(
+            refused(Chain::verify(&entries, &[checked])),
+            Error::Refused(_)
+        ));
+    }
+    // Alice has a new key since and hands the list on with it: a check of either key opens the vault's chain
+    let alice2 = PersonalKey::generate(&mut TestRng::new("keyversion-alice2"));
+    let bob = member("bob", Role::Manage, &p.bob);
+    let rekeyed = Member {
+        key_id: "pk-alice2".to_string(),
+        ..member("alice", Role::Manage, &alice2)
+    };
+    let mut entries = vec![sign(
+        "v",
+        1,
+        1,
+        vec![member("alice", Role::Manage, &p.alice), bob.clone()],
+        "alice",
+        "pk-alice",
+        &p.alice,
+    )];
+    entries.push(sign(
+        "v",
+        1,
+        2,
+        vec![rekeyed.clone(), bob.clone()],
+        "bob",
+        "pk-bob",
+        &p.bob,
+    ));
+    entries.push(sign(
+        "v",
+        2,
+        1,
+        vec![rekeyed.clone(), bob],
+        "alice",
+        "pk-alice2",
+        &alice2,
+    ));
+    assert!(Chain::verify(&entries, &[anchor("alice", &p.alice)]).is_ok());
+    assert!(Chain::verify(&entries, &[rekeyed.anchor()]).is_ok());
 }
 
 #[test]
@@ -119,7 +180,7 @@ fn a_version_signed_by_a_member_without_manage_is_refused() {
     let mut entries = chain(&p);
     let members = entries[1].members.clone();
     entries[1] = sign("v", 1, 2, members, "bob", "pk-bob", &p.bob);
-    let checked = [p.alice.public().verify, p.bob.public().verify];
+    let checked = [anchor("alice", &p.alice), anchor("bob", &p.bob)];
     assert!(matches!(
         refused(Chain::verify(&entries[..2], &checked)),
         Error::Refused(_)
@@ -131,7 +192,7 @@ fn a_server_cannot_add_its_own_member_or_key() {
     let mut rng = TestRng::new("keyversion-server");
     let p = people();
     let server = PersonalKey::generate(&mut rng);
-    let checked = [p.alice.public().verify];
+    let checked = [anchor("alice", &p.alice)];
 
     // A member put into a signed list after signing.
     let mut entries = chain(&p);
@@ -159,7 +220,7 @@ fn a_server_cannot_add_its_own_member_or_key() {
 #[test]
 fn entries_out_of_order_or_of_another_vault_are_refused() {
     let p = people();
-    let checked = [p.alice.public().verify];
+    let checked = [anchor("alice", &p.alice)];
     let entries = chain(&p);
     let skipped = vec![entries[0].clone(), entries[2].clone(), entries[1].clone()];
     assert!(matches!(refused(Chain::verify(&skipped, &checked)), Error::Refused(_)));
@@ -179,7 +240,7 @@ fn a_wrap_is_accepted_only_from_a_manager_to_a_current_member() {
     let mut rng = TestRng::new("keyversion-wrap");
     let p = people();
     let entries = chain(&p);
-    let verified = Chain::verify(&entries, &[p.alice.public().verify]).unwrap();
+    let verified = Chain::verify(&entries, &[anchor("alice", &p.alice)]).unwrap();
     let vault_key = vault::new_vault_key(&mut rng);
     let carol_public = p.carol.public();
     let bob_public = p.bob.public();
@@ -232,7 +293,7 @@ fn a_wrap_is_accepted_only_from_a_manager_to_a_current_member() {
 fn a_remembered_version_refuses_rollbacks_and_forks() {
     let p = people();
     let entries = chain(&p);
-    let checked = [p.alice.public().verify];
+    let checked = [anchor("alice", &p.alice)];
     let remember = |upto: usize, before: Option<&Remembered>| {
         let chain = Chain::verify(&entries[..upto], &checked).unwrap();
         check_remembered(&chain, before)
@@ -263,7 +324,7 @@ fn a_fork_that_goes_higher_is_refused() {
     let mr = member("r", Role::Manage, &r);
     let v1 = sign("v", 1, 1, vec![mc.clone(), mr.clone()], "c", "pk-c", &c);
     let real = vec![v1.clone(), sign("v", 2, 1, vec![mc.clone()], "c", "pk-c", &c)];
-    let checked = [c.public().verify];
+    let checked = [anchor("c", &c)];
     let remembered = check_remembered(&Chain::verify(&real, &checked).unwrap(), None).unwrap();
 
     let mm = member("mallory", Role::Manage, &mallory);
@@ -304,7 +365,7 @@ fn nothing_before_the_first_checked_signer_is_trusted() {
         ),
         sign("v", 2, 1, vec![alice, carol], "alice", "pk-alice", &p.alice),
     ];
-    let verified = Chain::verify(&entries, &[p.alice.public().verify]).unwrap();
+    let verified = Chain::verify(&entries, &[anchor("alice", &p.alice)]).unwrap();
     let carol_public = p.carol.public();
     let to_carol = Recipient {
         user_id: "carol",
@@ -333,7 +394,7 @@ fn a_deposit_key_is_accepted_only_for_the_current_version_from_a_manager() {
     let mut rng = TestRng::new("keyversion-deposit");
     let p = people();
     let entries = chain(&p);
-    let verified = Chain::verify(&entries, &[p.alice.public().verify]).unwrap();
+    let verified = Chain::verify(&entries, &[anchor("alice", &p.alice)]).unwrap();
     let vault_key = vault::new_vault_key(&mut rng);
     let by_alice = Signer {
         user_id: "alice",
@@ -371,7 +432,7 @@ fn a_member_list_naming_one_key_twice_is_refused() {
     let mut entry = sign("v", 1, 1, vec![alice.clone()], "alice", "pk-alice", &p.alice);
     entry.members.push(alice);
     assert!(matches!(
-        Chain::verify(&[entry], &[p.alice.public().verify]),
+        Chain::verify(&[entry], &[anchor("alice", &p.alice)]),
         Err(Error::Refused(_))
     ));
 }
@@ -380,7 +441,7 @@ fn a_member_list_naming_one_key_twice_is_refused() {
 fn the_next_entry_is_signed_only_by_a_manager_of_the_latest() {
     let p = people();
     let entries = chain(&p);
-    let verified = Chain::verify(&entries, &[p.alice.public().verify]).unwrap();
+    let verified = Chain::verify(&entries, &[anchor("alice", &p.alice)]).unwrap();
     let members = entries[2].members.clone();
     let next = verified
         .next(2, 2, members.clone(), "alice", "pk-alice", &p.alice)
@@ -446,7 +507,7 @@ fn a_recovery_entry_only_gives_one_member_a_new_key() {
         let entry = sign("v", version, revision, members, "recovery:rk", "rk", &recovery);
         vec![first.clone(), entry]
     };
-    let checked = [p.alice.public().verify];
+    let checked = [anchor("alice", &p.alice)];
     let rekeyed = Member {
         key_id: "pk-alice2".to_string(),
         public: alice2.public(),
@@ -455,7 +516,7 @@ fn a_recovery_entry_only_gives_one_member_a_new_key() {
     let good = by_recovery(vec![rekeyed.clone(), bob.clone(), rk.clone()], 1, 2);
     assert!(Chain::verify(&good, &checked).is_ok());
     // the recovery key alone anchors it, for the recovered member's new client
-    assert!(Chain::verify(&good, &[recovery.public().verify]).is_ok());
+    assert!(Chain::verify(&good, &[rk.anchor()]).is_ok());
 
     let carol = member("carol", Role::Read, &p.carol);
     let added = by_recovery(vec![rekeyed.clone(), bob.clone(), rk.clone(), carol], 1, 2);
@@ -540,7 +601,7 @@ fn a_deposit_key_survives_its_signers_recovery_only() {
         first.clone(),
         sign("v", 1, 2, members.clone(), "recovery:rk", "rk", &recovery),
     ];
-    let checked = [p.alice.public().verify];
+    let checked = [anchor("alice", &p.alice)];
     let chain = Chain::verify(&recovered, &checked).unwrap();
     assert_eq!(chain.accept_deposit(&deposit).unwrap(), p.alice.public().verify);
     // Bob changing Alice's key (as add#VaultMember does) leaves her old key no say over the deposit key

@@ -30,29 +30,33 @@
 //! - An operation of the environment uses it as a lease approved by "machine" ([`machine_lease`]). The environment is
 //!   the operation's own: the provision, deploy and rotation operations (M1, M3, M5) pass the `InstanceEnvironment` of
 //!   the instance they act on, never one a request names, so an environment reaches only the items it was given.
+//! - The row keeps where the operations took the item, for a value that goes into a container (`places`): one that would
+//!   take it to another Docker host or image repository does not run under machine access until a member approved a
+//!   lease for it once, or gave machine access again ([`changed_place`], [`note_places`]).
 //! - An item written with a new item key (decision (c) of §9, after a key-version change) leaves the sealed key stale:
 //!   the row is marked stale at that write, and a lease under it is refused until machine access is given again.
 //! - Revoking it deletes the sealed keys, ends the machine leases of the environment open on the vault, and names the
 //!   items to rotate, since the server could have kept them (`revoke#VaultMachineAccess`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::EntityFacade;
+use moqui_core::entity::{EntityFacade, EntityFind};
 use moqui_core::extension::RustServiceFn;
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{Value, ValueMap};
 use moqui_vault::lease::{Lease, LeaseItem};
 use moqui_vault::rng::OsRng;
 use moqui_vault::text::{hex, unhex};
+use moqui_vault::vault::ItemRef;
 use moqui_vault::Key32;
 
 use crate::common::{
-    authz_off, check_id, fail, field, find, has_permission, now, out, refused, required, text, user, value, vault_for,
-    vault_row, Access, Out, Params, MACHINE_ACCESS,
+    authz_off, check_id, fail, field, find, has_permission, int_field, now, out, refused, required, text, user, value,
+    vault_for, vault_row, Access, Out, Params, MACHINE_ACCESS,
 };
 use crate::events::{self, Event};
 use crate::lease::{lease_json, registry, services::bindings_param, Ask, LeaseRegistry};
@@ -175,16 +179,22 @@ pub fn complete_grant(
         .ok_or_else(|| fail(format!("The lease {lease_id} has ended")))?;
     registry.wait_open(facade, lease_id, timeout)?;
     let _authz = authz_off();
-    let row = find(facade, crate::common::LEASE)?
-        .eq("leaseId", Value::string(lease_id))
-        .one()?
-        .ok_or_else(|| fail(format!("No lease {lease_id}")))?;
-    let approver = field(&row, "approvedByUserId");
     let machine_key = machine_key()?;
     let keys = registry.item_keys(lease_id)?;
     let tx = facade.transactions_for(MACHINE_ACCESS)?;
     tx.run(moqui_core::transaction::TransactionAttribute::UseOrBegin, None, || {
+        // the vault's row is locked first, as a deletion, a removal and a write of an item lock it: what they did since the
+        // approval is seen here, and what they do next finds the rows written here
+        vault_row(facade, &lease.vault_id, true)?;
+        let row = find(facade, crate::common::LEASE)?
+            .eq("leaseId", Value::string(lease_id))
+            .for_update(true)
+            .one()?
+            .filter(|row| field(row, "statusId") == crate::lease::OPEN)
+            .ok_or_else(|| fail(format!("The lease {lease_id} has ended")))?;
+        let approver = field(&row, "approvedByUserId");
         for (item_id, item_key) in &keys {
+            require_unchanged(facade, &lease, item_id, item_key)?;
             let sealed = moqui_vault::machine::seal(
                 &machine_key,
                 &environment_id,
@@ -223,6 +233,44 @@ pub fn complete_grant(
         }
         Ok(())
     })
+}
+
+/// Refuses to seal the key of an item that is no longer the one the lease names, or that was written since under a new
+/// key: the access would be stale as it is given.
+fn require_unchanged(facade: &EntityFacade, lease: &Lease, item_id: &str, item_key: &Key32) -> Result<(), LibError> {
+    let named = lease
+        .items
+        .iter()
+        .find(|item| item.item_id == item_id)
+        .ok_or_else(|| fail(format!("The lease does not name the item {item_id}")))?;
+    let changed = || {
+        fail(format!(
+            "The item bound to {} was changed or deleted since the lease was asked for: ask for the machine access again",
+            named.binding
+        ))
+    };
+    let row = find(facade, crate::common::ITEM)?
+        .eq("vaultItemId", Value::string(item_id))
+        .one()?
+        .ok_or_else(changed)?;
+    let item = ItemRef {
+        vault_id: &lease.vault_id,
+        item_id,
+        key_version: lease.key_version,
+        label: Some(moqui_vault::names::ItemLabel {
+            item_type: &named.item_type,
+            binding: &named.binding,
+            name: &named.name,
+        }),
+    };
+    let same = field(&row, "vaultId") == lease.vault_id
+        && field(&row, "bindingKey") == named.binding
+        && int_field(&row, "keyVersion") == i64::try_from(lease.key_version).unwrap_or(-1);
+    let sealed = moqui_vault::text::unhex(&field(&row, "bodyCipher")).map_err(refused)?;
+    if !same || moqui_vault::vault::open_item_body(item_key, item, &sealed).is_err() {
+        return Err(changed());
+    }
+    Ok(())
 }
 
 /// An environment's operation under its machine access (§3.8): a lease of the named items approved by "machine",
@@ -306,6 +354,82 @@ pub fn machine_lease(
         )?;
     }
     Ok(lease)
+}
+
+/// The environment's `VaultMachineAccess` row to the item bound to `binding` in the vault, if it has one.
+fn access_to(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    binding: &str,
+) -> Result<Option<moqui_core::entity::EntityValue>, LibError> {
+    let Some(item) = find(facade, crate::common::ITEM)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("bindingKey", Value::string(binding))
+        .one()?
+    else {
+        return Ok(None);
+    };
+    find(facade, MACHINE_ACCESS)?
+        .eq("environmentId", Value::string(environment_id))
+        .eq("vaultItemId", Value::string(field(&item, "vaultItemId")))
+        .one()
+}
+
+/// The kind of a place, its first word.
+fn kind_of(place: &str) -> &str {
+    place.split_whitespace().next().unwrap_or_default()
+}
+
+/// The first of `places` (a binding and where its value goes now) that is none of those the environment's operations
+/// took the item to ([`note_places`]), in words that name both; none when every item goes where one went, or none of the
+/// kind was kept yet.
+pub fn changed_place(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    places: &[(String, String)],
+) -> Result<Option<String>, LibError> {
+    let _authz = authz_off();
+    for (binding, place) in places {
+        let Some(access) = access_to(facade, environment_id, vault_id, binding)? else {
+            continue;
+        };
+        let kept = field(&access, "places");
+        let mut of_kind = kept.lines().filter(|line| kind_of(line) == kind_of(place)).peekable();
+        let Some(first) = of_kind.peek().copied() else {
+            continue;
+        };
+        if !of_kind.any(|line| line == place) {
+            return Ok(Some(format!("{binding} went to {first}, and would go to {place} now")));
+        }
+    }
+    Ok(None)
+}
+
+/// Keeps `places` with the environment's machine access to their items, for [`changed_place`]: those of an operation an
+/// approver's lease opened the items for, or the first ones. An item it has no access to is passed over.
+pub fn note_places(
+    facade: &EntityFacade,
+    environment_id: &str,
+    vault_id: &str,
+    places: &[(String, String)],
+) -> Result<(), LibError> {
+    let _authz = authz_off();
+    for (binding, place) in places {
+        let Some(mut access) = access_to(facade, environment_id, vault_id, binding)? else {
+            continue;
+        };
+        let kept = field(&access, "places");
+        if kept.lines().any(|line| line == place) {
+            continue;
+        }
+        let mut lines: Vec<&str> = kept.lines().collect();
+        lines.push(place);
+        access.set("places", Value::string(lines.join("\n")));
+        access.update(facade)?;
+    }
+    Ok(())
 }
 
 /// `moqui_core::vault_hooks::machine_run`: `body` under a machine lease of `bindings` for the environment, on the entered
@@ -460,6 +584,42 @@ fn list_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("accessList", Value::List(listed))]))
 }
 
+/// Deletes the machine access rows of `found`, each with its event; the ids of their items, once each, which are to be
+/// rotated at their source, since the server could have kept their keys.
+fn delete_access(facade: &EntityFacade, found: EntityFind, why: &str) -> Result<BTreeSet<String>, LibError> {
+    let mut items = BTreeSet::new();
+    for row in found.list()?.iter() {
+        let (vault_id, item_id) = (field(row, "vaultId"), field(row, "vaultItemId"));
+        row.delete(facade)?;
+        events::write(
+            facade,
+            Event {
+                kind: "VeMachineRevoked",
+                vault_id: Some(&vault_id),
+                item_id: Some(&item_id),
+                detail: Some(format!("environment {}{why}", field(row, "environmentId"))),
+                ..Event::default()
+            },
+        )?;
+        items.insert(item_id);
+    }
+    Ok(items)
+}
+
+/// The machine access to a deleted vault, or to one deleted item of it, deleted in the caller's transaction whatever its
+/// environment; the ids of the items it gave.
+pub(crate) fn delete_for_deleted(
+    facade: &EntityFacade,
+    vault_id: &str,
+    item_id: Option<&str>,
+) -> Result<BTreeSet<String>, LibError> {
+    let mut found = find(facade, MACHINE_ACCESS)?.eq("vaultId", Value::string(vault_id));
+    if let Some(item_id) = item_id {
+        found = found.eq("vaultItemId", Value::string(item_id));
+    }
+    delete_access(facade, found, ": what it opened was deleted")
+}
+
 /// `revoke#VaultMachineAccess`: a holder of `VAULT_ADMIN` deletes an environment's sealed keys of a vault (or of one
 /// item), with an event each. The items to rotate at their source, since the server could have kept them.
 fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
@@ -470,7 +630,8 @@ fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
     }
     let environment_id = required(params, "environmentId")?;
     let vault_id = required(params, "vaultId")?;
-    vault_row(facade, &vault_id, false)?;
+    // locked: a grant being completed, or a machine lease being opened, comes before this and is seen, or after it
+    vault_row(facade, &vault_id, true)?;
     let item_id = text(params, "vaultItemId");
     let mut found = find(facade, MACHINE_ACCESS)?
         .eq("environmentId", Value::string(&environment_id))
@@ -478,23 +639,10 @@ fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
     if !item_id.is_empty() {
         found = found.eq("vaultItemId", Value::string(&item_id));
     }
-    let rows = found.list()?;
-    let mut rotate = Vec::with_capacity(rows.len());
-    for row in rows.iter() {
-        let revoked = field(row, "vaultItemId");
-        row.delete(facade)?;
-        events::write(
-            facade,
-            Event {
-                kind: "VeMachineRevoked",
-                vault_id: Some(&vault_id),
-                item_id: Some(&revoked),
-                detail: Some(format!("environment {environment_id}")),
-                ..Event::default()
-            },
-        )?;
-        rotate.push(Value::string(revoked));
-    }
+    let rotate: Vec<Value> = delete_access(facade, found, "")?
+        .into_iter()
+        .map(Value::string)
+        .collect();
     // the machine leases of the environment open on the vault end too: the server forgets their keys
     let open = find(facade, crate::common::LEASE)?
         .eq("vaultId", Value::string(&vault_id))
@@ -502,7 +650,6 @@ fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
         .eq("machineAccess", Value::string("Y"))
         .eq("statusId", Value::string(crate::lease::OPEN))
         .list()?;
-    let registry = registry(&*factory()?);
     for lease in open.iter() {
         let lease_id = field(lease, "leaseId");
         crate::lease::mark_ended(
@@ -512,7 +659,6 @@ fn revoke_vault_machine_access(params: &Params, facade: &EntityFacade) -> Out {
             None,
             "its machine access was revoked",
         )?;
-        registry.forget(&lease_id);
         crate::lease::tell_member(facade, &lease_id, &field(lease, "clusterMemberId"), "revoked");
     }
     Ok(out([

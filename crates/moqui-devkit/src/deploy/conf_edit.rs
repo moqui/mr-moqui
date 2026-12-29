@@ -276,6 +276,10 @@ fn save_conf_file(
         );
         return Ok(out);
     }
+    // the conf decides what the server runs and lets in: a person who saves it confirms who they are, once it can be saved
+    if !moqui_core::service::require_recent_auth() {
+        return Ok(out);
+    }
     if let Err(err) = write_replacing(path, &text) {
         add_caught(format!("{} could not be written: {err}", path.display()), &err);
         return Ok(out);
@@ -310,19 +314,31 @@ fn save_conf_file(
 }
 
 /// Write `text` to `path` through a file beside it renamed over it, so a reader never sees half a file; the file keeps
-/// its permissions.
-fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
+/// its permissions. Until it has those, only this user reads the new one.
+pub(crate) fn write_replacing(path: &Path, text: &str) -> std::io::Result<()> {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default();
     let temp = path.with_file_name(format!(".{name}.saving-{}", std::process::id()));
-    std::fs::write(&temp, text)?;
-    if let Ok(meta) = std::fs::metadata(path) {
-        // best effort: the file's mode, as before the save
-        let _ = std::fs::set_permissions(&temp, meta.permissions());
-    }
-    std::fs::rename(&temp, path).inspect_err(|_| {
+    // one that a save which was cut off left
+    let _ = std::fs::remove_file(&temp);
+    let write = || -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = moqui_lib::private_fs::file_options()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        match std::fs::metadata(path) {
+            Ok(meta) => std::fs::set_permissions(&temp, meta.permissions())?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+        std::fs::rename(&temp, path)
+    };
+    write().inspect_err(|_| {
         let _ = std::fs::remove_file(&temp);
     })
 }

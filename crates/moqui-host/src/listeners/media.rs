@@ -127,6 +127,11 @@ impl Running<()> for MediaRun {
         Some(self.node.bound)
     }
 
+    /// Call media is UDP alone.
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        Vec::new()
+    }
+
     fn begin_stop(&mut self, how: StopHow) {
         self.node.begin_stop(super::grace_of(how));
     }

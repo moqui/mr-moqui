@@ -4,14 +4,19 @@ spec({ server: false, timeout: 60 })
 const states = `<option value=""></option><option value="AL">Alabama</option><option value="AK">Alaska</option><option value="AZ">Arizona</option>`
 
 function openHtml(body) {
-    const page = browser.newPage({ viewport: { width: 1200, height: 900 } })
+    const page = browser.newPage({viewport: {width: 1200, height: 900}, settleAfterAction: false})
     page.setContent(`<!doctype html><html data-theme="light">
         <link rel="stylesheet" href="/css/moqui-html.css">
         <link rel="stylesheet" href="/libs/tom-select/tom-select.css">
         ${body}
         <script src="/libs/tom-select/tom-select.complete.min.js"></script>
+        <script>
+        // the options are searched 60 ms after a key, not 300, and a quick ENTER waits until no key came for 200 ms, not 500
+        window.TomSelect = class extends TomSelect { constructor(select, settings) { super(select, Object.assign({ refreshThrottle: 60 }, settings)); } };
+        </script>
         <script src="/js/moqui-html.js"></script>`)
     page.evaluate(() => {
+        moqui.quickKeys.quiet = 200
         window.lastKey = null
         document.addEventListener("keydown", (event) => {
             window.lastKey = { key: event.key, prevented: event.defaultPrevented }

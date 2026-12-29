@@ -29,7 +29,9 @@ pub struct SchemaCatalogSql {
     /// `table_name`, `column_name`, `column_type`; a table with no columns has one row with null column.
     pub columns: &'static str,
     /// `table_name`, `index_name`, `is_unique`, `is_primary`, `is_valid`, `is_constraint` (the index behind a primary
-    /// key, unique or exclusion constraint), `column_names` (comma separated, in key order, with placeholders for expressions).
+    /// key, unique or exclusion constraint), `column_names` (comma separated, in key order, with placeholders for
+    /// expressions). On Postgres a descending column has ` DESC` after its name, and what the index has besides its key
+    /// follows as [`super::index_marks`] writes it.
     pub indexes: &'static str,
     /// `table_name`, `constraint_name`, `referenced_table`, `is_valid`, `column_names` (comma separated, in key order).
     pub foreign_keys: &'static str,
@@ -46,10 +48,15 @@ pub const POSTGRES_INDEXES: &str = "SELECT t.relname AS table_name, i.relname AS
      x.indisunique AS is_unique, x.indisprimary AS is_primary, x.indisvalid AS is_valid, \
      EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = x.indexrelid AND k.conrelid = x.indrelid \
      AND k.contype IN ('p', 'u', 'x')) AS is_constraint, \
-     (SELECT string_agg(coalesce(a.attname::text, '<expression>'), ',' ORDER BY k.ord) \
+     (SELECT string_agg(CASE WHEN k.ord > x.indnkeyatts THEN '<include ' || a.attname || '>' \
+     ELSE coalesce(a.attname::text, '<expression>') || \
+     CASE WHEN (x.indoption::int2[])[k.ord - 1] & 1 = 1 THEN ' DESC' ELSE '' END END, ',' ORDER BY k.ord) \
      FROM unnest(x.indkey::int2[]) WITH ORDINALITY AS k(attnum, ord) \
-     LEFT JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum \
-     WHERE k.ord <= x.indnkeyatts) || CASE WHEN x.indpred IS NULL THEN '' ELSE ',<partial>' END AS column_names \
+     LEFT JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum) \
+     || CASE (SELECT m.amname FROM pg_am m WHERE m.oid = i.relam) WHEN 'brin' THEN ',<brin>' \
+     WHEN 'gin' THEN ',<gin>' ELSE '' END \
+     || CASE WHEN to_jsonb(x) ->> 'indnullsnotdistinct' = 'true' THEN ',<nulls equal>' ELSE '' END \
+     || CASE WHEN x.indpred IS NULL THEN '' ELSE ',<partial>' END AS column_names \
      FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid JOIN pg_class t ON t.oid = x.indrelid \
      JOIN pg_namespace n ON n.oid = t.relnamespace \
      WHERE n.nspname = current_schema() AND t.relkind IN ('r', 'p')";
@@ -212,10 +219,12 @@ pub fn normalize_sql_type(text: &str) -> String {
     format!("{base}{rest}")
 }
 
-/// Whether a column's type is the one a field's type gives, by [`normalize_sql_type`].
+/// Whether a column's type is the one a field's type gives, by [`normalize_sql_type`]. MariaDB keeps a `JSON` column as
+/// a `longtext`.
 #[must_use]
 pub fn same_sql_type(expected: &str, actual: &str) -> bool {
-    normalize_sql_type(expected) == normalize_sql_type(actual)
+    let (expected, actual) = (normalize_sql_type(expected), normalize_sql_type(actual));
+    expected == actual || (expected == "json" && actual == "longtext")
 }
 
 #[cfg(test)]

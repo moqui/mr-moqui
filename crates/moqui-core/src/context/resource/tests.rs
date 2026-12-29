@@ -171,6 +171,50 @@ fn missing_dbresource_names_the_location() {
     assert!(err.to_string().contains(location), "{err}");
 }
 
+/// ASVS 5.3.2: a file name joined to a folder's location stays in the folder, whoever checked the name: a `..` after a
+/// named folder is refused in each scheme that is a directory of the install, for a read and for a write. Only a
+/// `runtime://` that begins with it, as the demo's `runtime://../docs`, goes beside the runtime.
+#[test]
+fn a_name_that_climbs_out_of_its_folder_is_refused() {
+    let framework = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/framework");
+    let resources = ResourceFacade::new(
+        PathBuf::from("/tmp/moqui-resource-test"),
+        HashMap::from([("framework".to_string(), framework)]),
+        Arc::new(RwLock::new(None)),
+    );
+    let inside = resources.get("runtime://tmp/a..b/..c.txt").unwrap();
+    assert!(inside.location().ends_with("..c.txt"));
+    assert!(resources.get("runtime://../docs/README.md").is_ok());
+    assert!(resources.get("runtime://./../docs/README.md").is_ok());
+    for location in [
+        "runtime://tmp/../conf/MoquiDevConf.xml",
+        "runtime://db/snapshot/../../conf/MoquiDevConf.xml",
+        "runtime:tmp/..",
+        "runtime://../docs/../../etc/passwd",
+        "runtime://../../etc/hosts",
+        "runtime://../../../../../etc/hosts",
+        "runtime://./../.././etc/hosts",
+        "component://framework/../../../conf/MoquiDevConf.xml",
+        "component://framework/template/../../secret.txt",
+        "classpath://template/../../secret.txt",
+    ] {
+        let read = resources
+            .get(location)
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default();
+        assert!(read.contains("has a '..' where none may be"), "{location}: {read}");
+        if location.starts_with("classpath:") {
+            continue; // not writable
+        }
+        let written = resources.write_bytes(location, b"x").unwrap_err().to_string();
+        assert!(
+            written.contains("has a '..' where none may be"),
+            "{location}: {written}"
+        );
+    }
+}
+
 #[test]
 fn db_scheme_stays_unsupported() {
     let err = empty_facade().get("db://notes/hello.txt").unwrap_err();
@@ -292,7 +336,7 @@ fn an_http_location_reaches_an_internal_address_only_off_production() {
     });
     let read = |production: bool, url: &str| {
         crate::web::TEST_PRODUCTION.with(|flag| flag.set(Some(production)));
-        let got = super::http_get(url, false);
+        let got = super::http_get(url, None);
         crate::web::TEST_PRODUCTION.with(|flag| flag.set(None));
         got
     };
@@ -310,4 +354,89 @@ fn an_http_location_reaches_an_internal_address_only_off_production() {
     assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing was sent");
     assert_eq!(read(false, &url).as_deref(), Ok("inside"), "off production");
     assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+/// A storage of one file with one version.
+#[derive(Debug)]
+struct Shelf;
+
+impl crate::native::ResourceProvider for Shelf {
+    fn read_bytes(&self, _location: &str) -> Result<Vec<u8>, Error> {
+        Ok(b"kept".to_vec())
+    }
+
+    fn stat(&self, _location: &str) -> Result<Option<ResourceStat>, Error> {
+        Ok(Some(ResourceStat {
+            is_file: true,
+            size: 4,
+            last_modified: None,
+        }))
+    }
+
+    fn list(&self, _location: &str) -> Result<Vec<ResourceEntry>, Error> {
+        Ok(Vec::new())
+    }
+
+    fn supports_version(&self, _location: &str) -> bool {
+        true
+    }
+
+    fn read_version(&self, _location: &str, _version_name: &str) -> Result<Option<Vec<u8>>, Error> {
+        Ok(Some(b"first".to_vec()))
+    }
+}
+
+/// A component's storage of its own is read by the code of the server, in each way of the facade; while proposed code
+/// runs none of them answers, and the files of components are read on.
+#[test]
+fn another_storage_is_not_open_to_proposed_code() {
+    let dir = std::env::temp_dir().join(format!("moqui-proposed-storage-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.txt"), "own").unwrap();
+    let real = std::fs::canonicalize(&dir).unwrap();
+    let resources = ResourceFacade::new(
+        dir.clone(),
+        HashMap::from([("shelved".to_string(), dir.clone())]),
+        Arc::new(RwLock::new(None)),
+    );
+    resources.install_provider("shelf", Arc::new(Shelf)).unwrap();
+    let at = "shelf://a/b.txt";
+    let asked = || -> Vec<Result<bool, Error>> {
+        vec![
+            resources
+                .get(at)
+                .and_then(|found| found.read_text())
+                .map(|text| text == "kept"),
+            resources.open(at).map(|found| found.is_some()),
+            resources.stat(at).map(|found| found.is_some()),
+            resources.list(at).map(|found| found.is_empty()),
+            resources.location_text(&format!("{at}#1")).map(|text| text == "first"),
+            resources.open(&format!("{at}#1")).map(|found| found.is_some()),
+            resources.location_bytes(at).map(|found| found.is_some()),
+            resources.read_version(at, "1").map(|found| found.is_some()),
+            resources.version_history(at).map(|found| found.is_empty()),
+            resources.version_diff(at, "1", "1").map(|_| true),
+            resources.last_change(at).map(|found| found.is_some()),
+            resources.change_log(at, 5).map(|_| true),
+            resources.tree_size(at).map(|size| size == 4),
+            resources.content_address(at).map(|found| found.is_none()),
+        ]
+    };
+    for (n, answer) in asked().into_iter().enumerate() {
+        assert!(answer.as_ref().is_ok_and(|right| *right), "{n}: {answer:?}");
+    }
+    let held = moqui_lib::proposal::enter(Arc::new(move |path| path.starts_with(&real)), true);
+    for (n, answer) in asked().into_iter().enumerate() {
+        let refused = answer
+            .as_ref()
+            .is_err_and(|err| err.to_string().contains("not open to proposed code"));
+        assert!(refused, "{n}: {answer:?}");
+    }
+    let own = "component://shelved/a.txt";
+    assert_eq!(resources.location_text(own).unwrap(), "own");
+    assert!(resources.open(own).unwrap().is_some());
+    drop(held);
+    assert!(resources.open(at).unwrap().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
 }

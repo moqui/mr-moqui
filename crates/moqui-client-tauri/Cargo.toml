@@ -23,7 +23,7 @@ speech = ["moqui-client/speech"]
 moqui-client = { path = "../moqui-client" }
 moqui-lib = { path = "../moqui-lib" }
 # As the apps': the desktop's on CEF, the mobile's on wry.
-tauri = { version = "=3.0.0-alpha.6", features = ["unstable"] }
+tauri = { version = "=3.0.0-alpha.7", features = ["unstable"] }
 serde_json = "1"
 tracing = "0.1"
 
@@ -33,5 +33,5 @@ tracing = "0.1"
 # For this crate built by itself with `speech`: an app names its own patches, as cargo takes them from the workspace it builds.
 [patch.crates-io]
 # candle 0.11.1 at moqui's fork, which moqui-ml's Qwen4 does not build without (docs/Build-Test.md Forks)
-candle-core = { git = "https://github.com/moqui/candle", rev = "ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1" }
-candle-nn = { git = "https://github.com/moqui/candle", rev = "ba749e047f918b4f56a65fe975a7a2e3cc3cd3c1" }
+candle-core = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }
+candle-nn = { git = "https://github.com/moqui/candle", rev = "07871cb2bf99bc6d5dc79c8dfc10708e378de479" }

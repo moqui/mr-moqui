@@ -35,9 +35,9 @@ pub(crate) struct SharedModel {
 }
 
 impl SharedModel {
-    pub(crate) fn new(model: EntityModel, conf: String) -> Self {
+    pub(crate) fn new(model: Arc<EntityModel>, conf: String) -> Self {
         Self {
-            model: RwLock::new(Arc::new(model)),
+            model: RwLock::new(model),
             conf: RwLock::new(Arc::from(conf)),
         }
     }

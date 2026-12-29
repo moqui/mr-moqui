@@ -212,7 +212,7 @@ impl Reader {
         member: &Value,
         max_bytes: usize,
     ) -> Result<(), OverlayError> {
-        self.number += 1;
+        self.next_feature()?;
         let Some(object) = member.as_object() else {
             self.reject("a member that is not a geometry");
             return Ok(());

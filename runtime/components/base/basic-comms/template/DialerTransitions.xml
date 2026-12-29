@@ -27,8 +27,10 @@ along with this software (see the LICENSE.md file). If not, see
             const out = ec.service.sync().name('org.moqui.call.CallHandlingServices.get#DialerData').requireNewTransaction(true).disableAuthz().call() || {}
             const errors = ec.message.hasError() ? ec.message.errorsString : null
             ec.message.clearErrors()
+            // what the app that mounts the dialer leaves out of it, and its words (ScreenMount.js)
+            const {mounted, hide, words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
             ec.web.sendJsonResponse({errors, callerIdList: out.callerIdList || [], hideCallerId: !!out.hideCallerId, recentList: out.recentList || [],
-                phoneActive: !!out.phoneActive, homeCountryCode: out.homeCountryCode || '1'})
+                phoneActive: !!out.phoneActive, homeCountryCode: out.homeCountryCode || '1', ...(mounted ? {mount: {hide, words}} : {})})
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -59,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="dialNumber">
+    <transition name="dialNumber" method="post">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.call.VoiceServices.place#PhoneCall').parameters({phoneNumber: phoneNumber || '',
                 fromNumber: fromNumber || null, hideCallerId: hideCallerId == null || hideCallerId === '' ? null : String(hideCallerId) === 'true',

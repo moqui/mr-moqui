@@ -273,9 +273,10 @@ pub trait ResourceProvider: Send + Sync + std::fmt::Debug {
             })
             .collect())
     }
-    /// The bytes of every file under a location (one file: its size), for a quota.
-    fn tree_size(&self, location: &str) -> Result<u64, Error> {
-        crate::context::tree_size_by_walk(self, location)
+    /// The bytes of every file under a location (one file: its size), for a quota: an error when there are more files
+    /// than `walk` counts, each counted as it is read.
+    fn tree_size(&self, location: &str, walk: &mut moqui_lib::resource::SizeWalk) -> Result<u64, Error> {
+        crate::context::tree_size_by_walk(self, location, walk)
     }
     /// Write a file as it was in `version_name` back as its newest version, with a note; the new version's name. `git`
     /// puts back a directory with everything under it too, in one commit.
@@ -344,10 +345,11 @@ impl NativeRegistry {
         crate::telemetry::register(&mut registry)?;
         // the framework's own tool factories (MailCapture; VCard and ICalendar are moqui-dav's), which
         // MoquiDefaultConf.xml selects
-        // and the mail and notification captures for specs (MailCapture, NotificationCapture)
+        // and those for specs (MailCapture, HttpFixtures, NotificationCapture, MalwareScanner)
         crate::service::mail_capture::register(&mut registry)?;
         crate::service::http_fixtures::register(&mut registry)?;
         crate::notify::capture::register(&mut registry)?;
+        crate::resource::malware::stand_in::register(&mut registry)?;
         for extension in crate::extension::linked() {
             (extension.register_native)(&mut registry)?;
         }
@@ -418,9 +420,10 @@ impl NativeRegistry {
         self.templates.get(class).cloned()
     }
 
-    pub(crate) fn configure(&self, factory: &Arc<ExecutionContextFactory>, conf: &MNode) -> Result<(), Error> {
+    /// A new instance of each tool factory `conf` names, none started, in their init order.
+    fn tools_of(&self, conf: &MNode) -> Result<Vec<Arc<dyn ToolFactory>>, Error> {
+        let mut nodes = Vec::new();
         if let Some(tools) = conf.first_named("tools") {
-            let mut nodes = Vec::new();
             for node in tools.named_iter("tool-factory") {
                 if node.attribute_is("disabled", "true") {
                     continue;
@@ -433,16 +436,33 @@ impl NativeRegistry {
                     .map_err(|_| Error::new(format!("invalid tool init-priority: {class}")))?;
                 nodes.push((priority, class));
             }
-            nodes.sort();
-            for (_, class) in nodes {
-                // A dev component's crate is linked only into the packages with the dev tools, so a Lite or Maximal
-                // binary on the dev conf has its component and not its tool factory (AGENTS.md: failure tolerance).
-                let Some(constructor) = self.tools.get(&class) else {
-                    tracing::error!("Leaving out tool-factory {class}: it is not linked into this binary");
-                    continue;
-                };
-                factory.native_tools.add(constructor(), factory)?;
+        }
+        nodes.sort();
+        let mut tools = Vec::with_capacity(nodes.len());
+        for (_, class) in nodes {
+            // A dev component's crate is linked only into the packages with the dev tools, so a Lite or Maximal
+            // binary on the dev conf has its component and not its tool factory (AGENTS.md: failure tolerance).
+            match self.tools.get(&class) {
+                Some(constructor) => tools.push(constructor()),
+                None => tracing::error!("Leaving out tool-factory {class}: it is not linked into this binary"),
             }
+        }
+        Ok(tools)
+    }
+
+    /// The TypeScript type of each tool of `conf` whose factory gives one, as (name, type). It starts no tool factory,
+    /// so a boot for the artifacts alone has them too.
+    pub(crate) fn tool_type_declarations(&self, conf: &MNode) -> Result<Vec<(String, &'static str)>, Error> {
+        let tools = self.tools_of(conf)?;
+        Ok(tools
+            .iter()
+            .filter_map(|tool| tool.type_declaration().map(|text| (tool.name().to_string(), text)))
+            .collect())
+    }
+
+    pub(crate) fn configure(&self, factory: &Arc<ExecutionContextFactory>, conf: &MNode) -> Result<(), Error> {
+        for tool in self.tools_of(conf)? {
+            factory.native_tools.add(tool, factory)?;
         }
         if let Some(resource) = conf.first_named("resource-facade") {
             for node in resource.children_named("resource-reference") {
@@ -567,13 +587,6 @@ impl ToolSet {
 
     pub(crate) fn names(&self) -> Vec<String> {
         lock(&self.tools).iter().map(|tool| tool.name().to_string()).collect()
-    }
-
-    pub(crate) fn type_declarations(&self) -> Vec<(String, &'static str)> {
-        lock(&self.tools)
-            .iter()
-            .filter_map(|tool| tool.type_declaration().map(|text| (tool.name().to_string(), text)))
-            .collect()
     }
 
     pub(crate) fn get(&self, name: &str) -> Option<Arc<dyn ToolFactory>> {

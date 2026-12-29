@@ -17,7 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     with the real qvt widgets over framework data, so a style decision is checked against the actual render mode in
     light and dark. Mounted under the apps root by this component's MoquiConf.xml. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        require-authentication="true" default-menu-title="Gallery" menu-image="sym_o_apps" menu-image-type="icon">
+        require-authentication="true" default-menu-title="Gallery" menu-image="sym_o_spatial_gallery" menu-image-type="icon">
 
     <subscreens default-item="Landing">
         <subscreens-item name="Landing" menu-title="Landing" menu-index="1" location="component://example/screen/Gallery/Landing.xml"/>
@@ -37,10 +37,15 @@ along with this software (see the LICENSE.md file). If not, see
         <subscreens-item name="Editor" menu-title="Editor" menu-index="15" location="component://example/screen/Gallery/Editor.xml"/>
         <subscreens-item name="Message" menu-title="Message" menu-index="16" location="component://example/screen/Gallery/Message.xml"/>
         <subscreens-item name="Views" menu-title="Views" menu-index="17" location="component://example/screen/Gallery/Views.xml"/>
+        <!-- a list as steps in lanes with arrows (form-list view-lanes), the form that adds an operation to its routing, and that of a
+            move of its status flow -->
+        <subscreens-item name="Lanes" menu-title="Lanes" menu-index="18" location="component://example/screen/Gallery/Lanes.xml"/>
+        <subscreens-item name="LanesOperation" menu-include="false" location="component://example/screen/Gallery/LanesOperation.xml"/>
+        <subscreens-item name="LanesMove" menu-include="false" location="component://example/screen/Gallery/LanesMove.xml"/>
         <!-- density="handheld" and the scan-input element (style guide 8.2) -->
-        <subscreens-item name="Handheld" menu-title="Handheld" menu-index="18" location="component://example/screen/Gallery/Handheld.xml"/>
+        <subscreens-item name="Handheld" menu-title="Handheld" menu-index="19" location="component://example/screen/Gallery/Handheld.xml"/>
         <!-- the nav-card element in both sizes, with and without child links -->
-        <subscreens-item name="NavCards" menu-title="Nav cards" menu-index="19" location="component://example/screen/Gallery/NavCards.xml"/>
+        <subscreens-item name="NavCards" menu-title="Nav cards" menu-index="20" location="component://example/screen/Gallery/NavCards.xml"/>
         <subscreens-item name="QuickNote" menu-include="false" location="component://example/screen/Gallery/QuickNote.xml"/>
         <subscreens-item name="QuickTask" menu-include="false" location="component://example/screen/Gallery/QuickTask.xml"/>
         <!-- an edit form whose save is refused with validation errors: what Assist's Edit in screen hands to the user -->

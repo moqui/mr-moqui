@@ -242,6 +242,9 @@ feature("an entity's element, Add field's naming and kinds, and a data file's ta
             .seed.some(xml => xml.includes('enumTypeId="ExampleContactChannel"') && xml.includes('description="Contact channel"'))
         ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Status", words: "", name: "reviewStatusId", statusTypeId: "ExampleReviewStatus", values: "Open, Done"})
             .seed[0].includes('description="Review Status"')
+        // the flow names the component it goes to
+        ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Status", words: "", values: "Open, Done", component: "my-site"})
+            .seed.some(xml => xml.includes("moqui.basic.StatusFlow ") && xml.includes('managedBy="my-site"'))
         // an upstream entity's extension takes no primary key; a related entity or values only where the kind takes them
         ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Text", words: "code", isPk: true, extension: true}).refused.includes("primary key")
         !ops.addFieldSpec(extension, "moqui.example.Example", {kind: "Text", words: "code", isPk: true, extension: false}).refused
@@ -660,9 +663,9 @@ feature("the screen builder's anchors and intents as the browser makes them", {
             ]
         )
         button[0].xml ==
-            '<transition name="approve"><service-call name="a.B.approve#C" in-map="true"/><default-response url="."/></transition>'
+            '<transition name="approve" method="post"><service-call name="a.B.approve#C" in-map="true"/><default-response url="."/></transition>'
         ops.rowActionXml({name: "approveRow", transition: "approve", text: "Approve", keyField: "orderId"}) ==
-            '<field name="approveRow"><default-field><link url="approve" text="Approve" link-type="anchor" parameter-map="{orderId: orderId}"/></default-field></field>'
+            '<field name="approveRow"><default-field><link url="approve" text="Approve" link-type="hidden-form-link" parameter-map="{orderId: orderId}"/></default-field></field>'
         ops.textAttribute(el("label", [0])) == "text"
         ops.textAttribute(el("form-list", [0])) == null
         // the terminal's own: a move as Alt+Up and Alt+Down make it, and the outline as tree rows with its anchors marked

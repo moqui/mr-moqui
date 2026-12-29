@@ -2,13 +2,14 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- One released version: its regressions against the version before it, with their confidence, data quality and
     locality, and the error groups first seen since it started. MONITOR_INCIDENT is checked by the services. -->
+<!-- hemp: tools:outline/Releases -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd" default-menu-title="Release" default-menu-include="false">
     <parameter name="serviceName" required="true"/><parameter name="version" required="true"/>
-    <transition name="incident"><default-response url="../IncidentDetail"/></transition>
-    <transition name="error"><default-response url="../ErrorDetail"/></transition>
-    <transition name="compare"><default-response url="../Split"/></transition>
-    <transition name="dismissRegression">
-        <service-call name="org.moqui.monitor.MonitorServices.update#Regression" in-map="{regressionId:regressionId, statusId:'Dismissed'}"/>
+    <transition name="incident" method="get"><default-response url="../IncidentDetail"/></transition>
+    <transition name="error" method="get"><default-response url="../ErrorDetail"/></transition>
+    <transition name="compare" method="get"><default-response url="../Split"/></transition>
+    <transition name="dismissRegression" method="post">
+        <service-call name="org.moqui.monitor.MonitorServices.update#Regression" in-map="{regressionId:regressionId, statusId:'MrgDismissed'}"/>
         <default-response url="."/>
     </transition>
     <actions><script><![CDATA[
@@ -63,6 +64,7 @@
             </box-body></container-box>
             <container-box><box-header title="Regressions against the previous version"/><box-body>
                 <section name="RegressionsFound" condition="regressionList.length"><widgets>
+                    <!-- hemp: tools:outline/Releases#exikd -->
                     <form-list name="RegressionList" list="regressionList" skip-form="true">
                         <field name="metric"><default-field title="Metric"><display/></default-field></field>
                         <field name="change"><default-field title="Baseline → candidate"><display/></default-field></field>
@@ -72,12 +74,13 @@
                         <field name="dataQuality"><default-field title="Data"><display/></default-field></field>
                         <field name="locality"><default-field title="Where"><display/></default-field></field>
                         <field name="affectedInstances"><default-field title="Affected"><display/></default-field></field>
-                        <field name="statusId"><default-field title="Status"><display/></default-field></field>
+                        <field name="statusId"><default-field title="Status"><display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId"
+                                text="${description}"/></default-field></field>
                         <field name="incidentId"><default-field title="Incident">
                             <link url="incident" text="${incidentId || ''}" condition="incidentId" parameter-map="{incidentId:incidentId}" link-type="anchor"/>
                         </default-field></field>
                         <field name="dismiss"><default-field title="">
-                            <link url="dismissRegression" text="Dismiss" condition="statusId == 'Open'" parameter-map="{regressionId:regressionId, serviceName:serviceName, version:version}"/>
+                            <link url="dismissRegression" text="Dismiss" condition="statusId == 'MrgOpen'" parameter-map="{regressionId:regressionId, serviceName:serviceName, version:version}"/>
                         </default-field></field>
                     </form-list>
                 </widgets><fail-widgets>
@@ -86,6 +89,7 @@
             </box-body></container-box>
             <container-box><box-header title="Error groups first seen since this release"/><box-body>
                 <section name="NewErrorsFound" condition="errorList.length"><widgets>
+                    <!-- hemp: tools:outline/Releases#eprp2 -->
                     <form-list name="NewErrorList" list="errorList" skip-form="true">
                         <field name="type"><default-field title="Error"><link url="error" text="${errorText}" style="m-wrap-anywhere" parameter-map="{fingerprint:fingerprint}" link-type="anchor"/></default-field></field>
                         <field name="message"><default-field title="Message"><display style="m-wrap-anywhere"/></default-field></field>

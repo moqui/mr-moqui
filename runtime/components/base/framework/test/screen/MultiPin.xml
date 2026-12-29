@@ -6,7 +6,7 @@
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-title="Multi pin">
     <always-actions><set field="testId" from="'MP_' + ec.user.username"/></always-actions>
-    <transition name="updateMine" require-session-token="false">
+    <transition name="updateMine" method="post" require-session-token="false">
         <service-call name="store#moqui.test.TestEntity" in-map="context"/><default-response type="none"/></transition>
     <widgets><label text="Mine"/></widgets>
 </screen>

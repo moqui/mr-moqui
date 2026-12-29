@@ -824,6 +824,88 @@ fn the_rows_of_a_created_parent_come_from_the_held_creates() {
     .unwrap();
 }
 
+/// A record made for one that is there, with the same key and no foreign key to it, is no created parent of it: the row
+/// is still found by its key with a further condition.
+#[test]
+fn a_stored_row_is_found_after_the_frame_creates_a_record_of_its_key() {
+    let facade = testing::open();
+    let geo = "moqui.basic.Geo";
+    let mut place = facade.make_value(geo).unwrap();
+    place.set("geoId", Value::string("G1"));
+    place.set("geoName", Value::string("Place"));
+    place.create(&facade).unwrap();
+    let tx = facade.transactions_for(geo).unwrap();
+    run(&tx, TransactionAttribute::Cache, || {
+        put(&facade, "moqui.basic.GeoPostalCode", "geoId", "G1");
+        let named = facade
+            .find(geo)?
+            .eq("geoId", Value::string("G1"))
+            .eq("geoName", Value::string("Place"));
+        assert!(named.one()?.is_some());
+        assert_eq!(named.count()?, 1);
+        assert_eq!(named.list()?.len(), 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A creator can commit between a first lookup and the lock on a different entity that serializes
+/// creation. A list can already have a match for someone else while missing the one we need.
+#[test]
+fn a_parent_lock_expires_cached_misses_across_entities() {
+    for read_through in [false, true] {
+        let facade = testing::open_with_row_locks(&[("enumeration_type", "enum_type_id")], 4);
+        put(&facade, TYPE, "enumTypeId", "A");
+        put_enum(&facade, "other", "A", "other owner");
+        let tx = facade.transactions_for(ENUM).unwrap();
+        run(&tx, TransactionAttribute::Cache, || {
+            if read_through {
+                super::flush_and_disable(&facade, &tx)?;
+            } else {
+                put(&facade, TEST, "testId", "held");
+            }
+            let by_id = facade.find(ENUM)?.eq("enumId", Value::string("one")).use_cache(false);
+            let by_type = facade.find(ENUM)?.eq("enumTypeId", Value::string("A")).use_cache(false);
+            let by_owner = facade
+                .find(ENUM)?
+                .eq("description", Value::string("mine"))
+                .use_cache(false);
+            let projected = by_owner.clone().select_field("enumId");
+            let check_misses = || -> Result<(), Error> {
+                assert!(by_id.one()?.is_none());
+                assert_eq!(enum_ids(&by_type.list()?), ["other"]);
+                assert!(by_owner.list()?.is_empty());
+                assert!(projected.list()?.is_empty());
+                Ok(())
+            };
+            check_misses()?;
+            std::thread::scope(|scope| {
+                scope.spawn(|| put_enum(&facade, "one", "A", "mine"));
+            });
+            check_misses()?;
+            let parent = facade
+                .find(TYPE)?
+                .eq("enumTypeId", Value::string("A"))
+                .select_field("enumTypeId");
+            let locked = if read_through {
+                parent.for_no_key_update(true)
+            } else {
+                parent.for_update(true)
+            };
+            assert!(locked.one()?.is_some());
+            assert!(by_id.one()?.is_some());
+            assert_eq!(enum_ids(&by_owner.list()?), ["one"]);
+            assert_eq!(enum_ids(&projected.list()?), ["one"]);
+            assert_eq!(by_type.list()?.len(), 2);
+            Ok(())
+        })
+        .unwrap();
+        if !read_through {
+            assert!(found(&facade, TEST, "testId", "held"));
+        }
+    }
+}
+
 /// D4: a for-update find always reads the database for its lock, and the rows it read are kept.
 #[test]
 fn a_for_update_find_locks_every_time_and_keeps_its_rows() {

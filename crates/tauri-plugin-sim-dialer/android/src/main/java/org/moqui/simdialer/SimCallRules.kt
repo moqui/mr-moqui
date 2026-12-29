@@ -102,6 +102,13 @@ object SimCallRules {
     /** Whether a call in [state] rings (its screen offers Answer). */
     fun ringing(state: Int) = state == STATE_RINGING || state == STATE_SIMULATED_RINGING
 
+    /**
+     * Which call an Answer, a Decline or a Reply that names [id] is for, its index (-1 for none): the call of that id
+     * among [ids] while it rings by its state in [states]; never another one that rings.
+     */
+    fun ringingNamed(ids: List<String?>, states: List<Int>, id: String?): Int =
+        if (id == null) -1 else ids.indices.firstOrNull { ids[it] == id && ringing(states[it]) } ?: -1
+
     /** Whether a call in [state] is over. */
     fun ended(state: Int) = state == STATE_DISCONNECTED || state == STATE_DISCONNECTING
 
@@ -174,6 +181,41 @@ object SimCallRules {
         !name.isNullOrBlank() -> name.trim()
         !number.isNullOrBlank() -> number.trim()
         else -> withheld
+    }
+
+    /** The longest name of the network's shown. */
+    const val NETWORK_NAME_MAX = 60
+
+    /**
+     * The name the network gave for a call (caller name delivery, a SIP display name), which the caller may have chosen,
+     * on one line with no control or format character, at most [NETWORK_NAME_MAX]; null for none, for one the network
+     * says is not to be shown ([presentation], TelecomManager's), and for the call's own [number] given as the name
+     * ([sameDigits]), which is shown already.
+     */
+    fun networkName(name: String?, presentation: Int, number: String): String? {
+        if (name == null || presentation == PRESENTATION_RESTRICTED) return null
+        val line = name.map { if (it.isISOControl()) ' ' else it }.filter { Character.getType(it) != Character.FORMAT.toInt() }
+        return line.joinToString("").replace(Regex("\\s+"), " ").trim().take(NETWORK_NAME_MAX).trim().ifEmpty { null }
+            ?.takeIf { !sameDigits(it, number) }
+    }
+
+    /** TelecomManager.PRESENTATION_RESTRICTED. */
+    const val PRESENTATION_RESTRICTED = 2
+
+    /**
+     * Who the call is with where one line says it: the contact, else the number with the network's name after it, marked
+     * as such ([marked]: `ACME (name from the network)`), else [withheld].
+     */
+    fun who(contact: String?, network: String?, number: String, withheld: String, marked: (String) -> String): String {
+        if (!contact.isNullOrBlank()) return contact.trim()
+        val shown = shown(null, number, withheld)
+        return if (network == null) shown else "$shown · ${marked(network)}"
+    }
+
+    /** Whether [name] is [number] written some other way: digits and their punctuation alone, the same ones in order. */
+    fun sameDigits(name: String, number: String): Boolean {
+        val digits = name.filter { it.isDigit() }
+        return digits.isNotEmpty() && name.none { it.isLetter() } && digits == number.filter { it.isDigit() }
     }
 
     /**

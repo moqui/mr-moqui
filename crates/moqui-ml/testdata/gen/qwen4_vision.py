@@ -1,5 +1,5 @@
 # Qwen4's vision tower: the test image, its recording from llama.cpp, and the same arithmetic in f64 (tests/qwen4_vision.rs,
-# plans/Qwen4-Local.md, Vision).
+# plans/archive/Qwen4-Local.md, Vision).
 #   qwen4_vision.py images <dir>          synthetic screens of several sizes, as <name>.png and <name>.rgb (needs Pillow)
 #   qwen4_vision.py pack <rec dir>        testdata/qwen4/vision_small.safetensors from a recording of `small` on the CPU
 #                                         (TENSORS below, by qwen4_vision.cpp)

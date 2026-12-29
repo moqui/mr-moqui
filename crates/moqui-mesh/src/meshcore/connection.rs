@@ -20,10 +20,10 @@
 //! probe after it) counts as lost. The driver also keeps the contact cache that resolves message prefixes current
 //! with the radio's new-contact and deleted-contact pushes.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -31,7 +31,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::command::Command;
 use super::consts::resp;
 use super::event::{Contact, DeviceInfo, Event, PublicKey, SelfInfo};
-use super::session::{ExchangeError, Framing, Output, Reply, Session, DEFAULT_TIMEOUT};
+use super::session::{ExchangeError, Framing, Output, Reply, Session, DEFAULT_TIMEOUT, MAX_CONTACTS};
 use crate::link::{Connector, Link};
 
 /// A link must stay up this long before a loss starts the backoff over; a port that accepts and then fails (not a
@@ -106,6 +106,9 @@ pub struct Status {
     pub dropped_events: u64,
 }
 
+/// Reads of a link that wait for the driver; past this many the reader waits, and with it the radio.
+const READ_AHEAD: usize = 64;
+
 /// Deletions remembered for reads in progress; a read that outlives more is not merged.
 const TOMBSTONES: usize = 256;
 /// Contacts heard again and not yet re-read; past this many the next check reads them all.
@@ -118,7 +121,7 @@ const PENDING_MAX: usize = 64;
 /// push never enters the cache, an advert push marks its key to be read again, and a deletion push removes it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ContactCache {
-    pub contacts: Vec<Contact>,
+    pub contacts: HashMap<PublicKey, Contact>,
     /// Read in full since the link last came up.
     pub complete: bool,
     /// The newest last-modified time seen, for the next `GetContacts { since }`.
@@ -157,7 +160,7 @@ impl ContactCache {
     }
 
     pub(crate) fn delete(&mut self, key: PublicKey) {
-        self.contacts.retain(|c| c.key != key);
+        self.contacts.remove(&key);
         self.pending.retain(|k| *k != key);
         self.deletions += 1;
         self.deleted.push_back((self.deletions, key));
@@ -180,7 +183,8 @@ impl ContactCache {
 
     /// Adds what a read begun at `mark` gave. Nothing is merged when the link changed since, or when more deletions
     /// came than are remembered (then the next check reads all the contacts). A contact deleted while the read ran
-    /// is not brought back, and the next check reads all the contacts, in case it was added again.
+    /// is not brought back, and the next check reads all the contacts, in case it was added again. Past
+    /// [`MAX_CONTACTS`], as contacts come and go over a long time, the cache starts over with a read of them all.
     pub fn merge(&mut self, mark: ReadMark, contacts: Vec<Contact>, newest: u32) -> Merged {
         if mark.link != self.link {
             return Merged::OtherLink;
@@ -201,10 +205,12 @@ impl ContactCache {
                 continue;
             }
             self.newest = self.newest.max(contact.last_modified);
-            match self.contacts.iter_mut().find(|c| c.key == contact.key) {
-                Some(known) => *known = contact,
-                None => self.contacts.push(contact),
+            if self.contacts.len() >= MAX_CONTACTS && !self.contacts.contains_key(&contact.key) {
+                self.contacts.clear();
+                self.complete = false;
+                return Merged::Forgotten;
             }
+            self.contacts.insert(contact.key, contact);
         }
         self.newest = self.newest.max(newest);
         merged
@@ -231,7 +237,8 @@ pub(crate) enum Merged {
     Partial,
     /// Not merged: the read was from another link.
     OtherLink,
-    /// Not merged: more deletions came during the read than are remembered; the cache is marked incomplete.
+    /// Not merged: more deletions came during the read than are remembered, or the cache was full; it is marked
+    /// incomplete.
     Forgotten,
 }
 
@@ -565,6 +572,8 @@ struct Live {
     writer: Box<dyn Write + Send>,
     closer: Box<dyn FnMut() + Send>,
     id: u64,
+    /// One for each read of the link not taken yet ([`READ_AHEAD`]); the reader ends when this is dropped.
+    reads: Receiver<()>,
     session: Session<Tag>,
     /// Bytes in any pieces (serial, TCP), or one whole frame per read (Bluetooth).
     framing: Framing,
@@ -663,9 +672,10 @@ impl Driver {
         } = link;
         let id = self.link_id;
         let tx = self.input_tx.clone();
+        let (ahead, reads) = mpsc::sync_channel(READ_AHEAD);
         let spawned = thread::Builder::new()
             .name(format!("mesh read {}", self.connector.describe()))
-            .spawn(move || read_loop(id, reader, tx));
+            .spawn(move || read_loop(id, reader, &ahead, &tx));
         if let Err(e) = spawned {
             return (End::Lost(format!("starting the reader failed: {e}")), false);
         }
@@ -674,6 +684,7 @@ impl Driver {
             writer,
             closer,
             id,
+            reads,
             session: Session::with_timeout(framing, self.options.command_timeout),
             framing,
             device_info: None,
@@ -760,6 +771,7 @@ impl Driver {
                     live.session.submit(command, Tag::Caller(reply), Instant::now())
                 }
                 Ok(Input::Bytes { link, bytes }) if link == live.id => {
+                    let _ = live.reads.try_recv();
                     let now = Instant::now();
                     live.last_activity = now;
                     self.update(|s| s.last_frame = Some(now));
@@ -936,7 +948,7 @@ impl Driver {
     }
 }
 
-fn read_loop(link: u64, mut reader: Box<dyn Read + Send>, tx: Sender<Input>) {
+fn read_loop(link: u64, mut reader: Box<dyn Read + Send>, ahead: &SyncSender<()>, tx: &Sender<Input>) {
     let mut buf = [0u8; 1024];
     loop {
         match reader.read(&mut buf) {
@@ -949,7 +961,7 @@ fn read_loop(link: u64, mut reader: Box<dyn Read + Send>, tx: Sender<Input>) {
             }
             Ok(n) => {
                 let bytes = buf.get(..n).unwrap_or_default().to_vec();
-                if tx.send(Input::Bytes { link, bytes }).is_err() {
+                if ahead.send(()).is_err() || tx.send(Input::Bytes { link, bytes }).is_err() {
                     return;
                 }
             }

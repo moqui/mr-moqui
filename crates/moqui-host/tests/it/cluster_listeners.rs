@@ -103,6 +103,9 @@ fn a_listener_change_for_all_members_is_made_by_each_member() {
     let answer = {
         let context = one.new_context();
         let _entered = context.enter();
+        // get#Listeners counts live rows directly. The sender can still have the empty peer list
+        // from before the second member joined, so refresh it before publishing the one change.
+        moqui_core::cluster::heartbeat(&one);
         let change = Change {
             all_members: true,
             reason: "set up the cluster".to_string(),

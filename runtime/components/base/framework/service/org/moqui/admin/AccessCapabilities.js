@@ -60,15 +60,22 @@ function pushTo(found, key, value) {
 // The registry by what it describes: each permission and each artifact group with the bundles in use that carry it, and whether
 // the actor may grant from each (Access.js delegable).
 function registryIndex(context) {
-    const delegable = new Map(
-        Array.from(context.registry.values()).map(bundle => [bundle.userGroupId, lib.delegable(bundle, context.privileged)])
-    )
     const permissions = new Map()
-    const artifacts = new Map()
     for (const row of lib.rows(BUNDLE_PERMISSION).map(lib.map)) {
         const bundle = context.registry.get(row.userGroupId)
-        if (bundle) pushTo(permissions, row.userPermissionId, {bundle, row, delegable: delegable.get(bundle.userGroupId)})
+        if (bundle) pushTo(permissions, row.userPermissionId, {bundle, row, delegable: context.delegable.has(bundle.userGroupId)})
     }
+    return {
+        ...artifactIndex(context),
+        permissions,
+        permissionDescriptions: new Map(
+            lib.rows("moqui.security.UserPermission").map(row => [row.userPermissionId, row.description || ""])
+        )
+    }
+}
+// Scope rules need the artifact bindings, without the permission catalog or the groups' membership and grant summaries.
+function artifactIndex(context) {
+    const artifacts = new Map()
     // each binding's filter sets (CapabilityBundleArtifactFilter), read once for the index
     const filterSets = new Map()
     for (const row of lib.rows(BUNDLE_ARTIFACT_FILTER))
@@ -77,14 +84,15 @@ function registryIndex(context) {
         const bundle = context.registry.get(row.userGroupId)
         const filterSetIds = (filterSets.get(row.userGroupId + "|" + row.artifactGroupId) || []).sort()
         if (bundle)
-            pushTo(artifacts, row.artifactGroupId, {bundle, row, filterSetIds, delegable: delegable.get(bundle.userGroupId)})
+            pushTo(artifacts, row.artifactGroupId, {
+                bundle,
+                row,
+                filterSetIds,
+                delegable: context.delegable.has(bundle.userGroupId)
+            })
     }
     return {
-        permissions,
         artifacts,
-        permissionDescriptions: new Map(
-            lib.rows("moqui.security.UserPermission").map(row => [row.userPermissionId, row.description || ""])
-        ),
         artifactDescriptions: new Map(
             lib.rows("moqui.security.ArtifactGroup").map(row => [row.artifactGroupId, row.description || ""])
         ),
@@ -92,15 +100,18 @@ function registryIndex(context) {
     }
 }
 // A group as a column or a review heading: its summary and whether the actor may change its grants, with the reason when not.
-function groupColumn(group, context, withRevision) {
+function groupColumn(group, context) {
+    return Object.assign(lib.groupSummary(group, context), grantControls(group, context))
+}
+function grantControls(group, context) {
     const refusal = lib.groupRefusal(group, context.registry, context.privileged)
     const mayManage = ec.user.hasPermission(MANAGE)
-    return Object.assign(lib.groupSummary(group, context), {
+    return {
         canManage: mayManage && !refusal,
         manageReasonCode: refusal?.reasonCode || (mayManage ? null : "PERMISSION_DENIED"),
         manageReason: refusal?.reason || (mayManage ? null : MANAGE + " is required to change grants"),
-        grantRevision: withRevision ? lib.grantRevision(group.userGroupId) : null
-    })
+        grantRevision: lib.grantRevision(group.userGroupId)
+    }
 }
 
 // ===== capabilities =====
@@ -280,7 +291,7 @@ function getCapabilities(p) {
         groupIds = appBundles.slice(0, defaultGroups).map(bundle => bundle.userGroupId)
         moreGroupCount = Math.max(0, appBundles.length - defaultGroups)
     }
-    const groups = groupIds.filter(id => index.groups.has(id)).map(id => groupColumn(index.groups.get(id), context, true))
+    const groups = groupIds.filter(id => index.groups.has(id)).map(id => groupColumn(index.groups.get(id), context))
     const proposed = new Map()
     for (const item of Array.from(p.proposedList || []).map(lib.map)) {
         const key = item.userPermissionId
@@ -342,18 +353,25 @@ function ruleSource(authz, filterSetId, entries) {
 // get#ScopeRules: the row rules in effect and the registered ones a registered binding lacks.
 function getScopeRules(p) {
     lib.requireView()
-    const context = lib.listContext()
-    const index = registryIndex(context)
+    const context = lib.bundleContext()
+    const index = artifactIndex(context)
     const sets = new Map(lib.rows(FILTER_SET).map(row => [row.entityFilterSetId, lib.map(row)]))
     const entityNames = new Map()
     for (const row of lib.rows(FILTER)) if (row.entityName) pushTo(entityNames, row.entityFilterSetId, row.entityName)
+    // a set's entities are also those of the set it includes, and of the one that includes in turn
+    const entitiesOf = (filterSetId, within = []) =>
+        !filterSetId || within.includes(filterSetId)
+            ? []
+            : (entityNames.get(filterSetId) || []).concat(
+                  entitiesOf(sets.get(filterSetId)?.includeFilterSetId, within.concat(filterSetId))
+              )
     const boundByAuthz = new Map()
     for (const row of lib.rows(AUTHZ_FILTER).map(lib.map)) pushTo(boundByAuthz, row.artifactAuthzId, row)
     const columns = new Map()
     const column = groupId => {
         if (!columns.has(groupId)) {
             const group = index.groups.get(groupId)
-            columns.set(groupId, group ? groupColumn(group, context, true) : {canManage: false, grantRevision: null})
+            columns.set(groupId, group ? grantControls(group, context) : {canManage: false, grantRevision: null})
         }
         return columns.get(groupId)
     }
@@ -378,7 +396,7 @@ function getScopeRules(p) {
             Object.assign({}, base, fields, {
                 entityFilterSetId: filterSetId,
                 filterDescription: sets.get(filterSetId)?.description || filterSetId,
-                entityNames: distinct(entityNames.get(filterSetId) || []).sort()
+                entityNames: distinct(entitiesOf(filterSetId)).sort()
             })
         for (const filter of bound)
             rules.push(
@@ -629,7 +647,7 @@ function encryptedSecrets() {
 function namesEntity(row, name) {
     if (row.nameIsPattern === "Y") {
         try {
-            return new RegExp("^(?:" + row.artifactName + ")$").test(name)
+            return StringUtilities.regexTest("^(?:" + row.artifactName + ")$", name)
         } catch (err) {
             return false
         }

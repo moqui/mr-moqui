@@ -14,7 +14,7 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
   it.
 
 - `src/device.rs`: the devices as built: the CPU, Metal, CUDA and Vulkan (features `metal`, `cuda`, `vulkan`,
-  `accelerate`; never `mkl`; plans/Candle-Vulkan.md); and `auto`: CUDA, Metal, a discrete Vulkan GPU, then an
+  `accelerate`; never `mkl`; plans/archive/Candle-Vulkan.md); and `auto`: CUDA, Metal, a discrete Vulkan GPU, then an
   integrated one that won its probe against the CPU (`src/device_probe.rs`, kept in the kernel cache), else the CPU.
   `gpu_memory`: a GPU's free and total memory for admission (CUDA and Metal by their own reading, Vulkan by its budget
   or estimated; plans/archive/ML-Helper.md H-6).
@@ -63,7 +63,7 @@ with PyTorch's layouts and meaning; an `Error` names the operation, its operands
 - `src/ops/qwen4/vision`: the images of a Qwen4 prompt: one decoded, sized and resampled as llama.cpp does
   (`prepare`, within `ImageLimits` and one budget of memory for the process), the vision tower of the `mmproj` GGUF
   (`Tower`, held at f16 on a GPU; `check_body` says whether it is the model's own), and the encoded image
-  and its place in a prompt, which the decoder takes ([Qwen4-Local](../../plans/Qwen4-Local.md#8-vision)).
+  and its place in a prompt, which the decoder takes ([Qwen4-Local](../../plans/archive/Qwen4-Local.md#8-vision)).
 - `src/ops` also has what candle lacks that `ec.ml` needs: `einsum`, `topk`, `sort` and `cumsum` along any dim,
   `tril`/`triu`, `pad`'s modes, `interpolate`, an LSTM, batch norm, weight norm, seeded `randn` and `multinomial`.
   For the speech codecs' vocoders: a `conv1d` without candle's im2col (dense and depthwise, stride 1) and

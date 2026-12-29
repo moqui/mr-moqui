@@ -22,9 +22,10 @@
 //!     for a value too long to be a key itself
 //! ec.resource.hmac(key, message, "hex" | "base64url")         -> HMAC-SHA256 of the message's UTF-8 bytes with the key's,
 //!     lower-case hex (or unpadded base64url): the same value for the same key and message, refused without a key
-//! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes
+//! ec.resource.gunzip(source, target, maxBytes)                 -> bytes written; refused past maxBytes, before anything is written
 //! ec.resource.extractArchive(source, targetDir, limits)        -> {entries: [{path, size}], skipped: [{path, reason}]}
-//!     a tar, gzip-compressed or not; regular files only, no absolute or parent paths, limits {maxBytes, maxEntries}
+//!     a tar, gzip-compressed or not; regular files only, no absolute or parent paths, limits {maxBytes, maxEntries}:
+//!     the archive is read through first, and one past a limit is refused with nothing written
 //! ec.resource.readLines(location, offset, maxLines, maxBytes)  -> {lines, nextOffset, done}
 //!     lines from a byte offset, so a long file is read in checkpointed pieces
 //! ec.resource.writeTarGz(target, [{path, location}])            -> entries written
@@ -173,12 +174,17 @@ fn resource_gunzip(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_bytes = call.number(2).unwrap_or_default();
-    let reader = reader_at(&source, 0)?;
-    let mut limited = Limited {
-        inner: flate2::read::GzDecoder::new(reader),
-        left: max_bytes.max(0.0) as u64,
+    let limit = max_bytes.max(0.0) as u64;
+    let expanded = || -> Result<_, HostError> {
+        Ok(Limited {
+            inner: flate2::read::GzDecoder::new(reader_at(&source, 0)?),
+            left: limit,
+        })
     };
-    let limit = limited.left;
+    // a gzip stream does not say how large it is: read through once, so one past the limit writes nothing
+    std::io::copy(&mut expanded()?, &mut std::io::sink())
+        .map_err(|err| HostError::message(format!("cannot expand {source}: {err}")))?;
+    let mut limited = expanded()?;
     let written = with_ec(|ec| ec.factory().resource().write_from(&target, &mut limited, None))?;
     written.map_err(|err| HostError::message(format!("cannot expand {source}: {}", err.message())))?;
     Ok(Value::F64((limit - limited.left) as f64).into())
@@ -212,6 +218,28 @@ fn number_of(value: Option<&Value>) -> Option<f64> {
     }
 }
 
+/// The tar at a location, gunzipped when it starts as a gzip does whatever its name, which fails past `max_bytes`.
+fn tar_at(source: &str, max_bytes: u64) -> Result<tar::Archive<Limited<Box<dyn Read>>>, HostError> {
+    let mut head = [0u8; 2];
+    let gzip = reader_at(source, 0)?.read(&mut head).unwrap_or(0) == 2 && head == [0x1f, 0x8b];
+    let reader = reader_at(source, 0)?;
+    let inner: Box<dyn Read> = if gzip {
+        Box::new(flate2::read::GzDecoder::new(reader))
+    } else {
+        Box::new(reader)
+    };
+    Ok(tar::Archive::new(Limited { inner, left: max_bytes }))
+}
+
+fn tar_entries<'a>(
+    source: &str,
+    archive: &'a mut tar::Archive<Limited<Box<dyn Read>>>,
+) -> Result<tar::Entries<'a, Limited<Box<dyn Read>>>, HostError> {
+    archive
+        .entries()
+        .map_err(|err| HostError::message(format!("{source} is not a tar archive: {err}")))
+}
+
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_possible_wrap)]
 fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
@@ -223,22 +251,20 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let limit = |name: &str, default: f64| number_of(limits.as_ref().and_then(|map| map.get(name))).unwrap_or(default);
     let max_bytes = limit("maxBytes", 4.0 * 1024.0 * 1024.0 * 1024.0).max(0.0) as u64;
     let max_entries = limit("maxEntries", 1_000_000.0).max(0.0) as usize;
-    // gzip by its magic bytes, not by the name
-    let mut head = [0u8; 2];
-    let gzip = reader_at(&source, 0)?.read(&mut head).unwrap_or(0) == 2 && head == [0x1f, 0x8b];
-    let reader = reader_at(&source, 0)?;
-    let stream: Box<dyn Read> = if gzip {
-        Box::new(flate2::read::GzDecoder::new(reader))
-    } else {
-        Box::new(reader)
-    };
-    let mut archive = tar::Archive::new(Limited {
-        inner: stream,
-        left: max_bytes,
-    });
-    let entries = archive
-        .entries()
-        .map_err(|err| HostError::message(format!("{source} is not a tar archive: {err}")))?;
+    // the whole archive is read once for its count and size, so one past a limit has written nothing (ASVS 5.2.3)
+    let mut count = 0_usize;
+    let mut archive = tar_at(&source, max_bytes)?;
+    for entry in tar_entries(&source, &mut archive)? {
+        let entry = entry.map_err(|err| HostError::message(format!("cannot read {source}: {err}")))?;
+        count += usize::from(!entry.header().entry_type().is_dir());
+        if count > max_entries {
+            return Err(HostError::message(format!(
+                "{source} is not unpacked: it has more than {max_entries} files"
+            )));
+        }
+    }
+    let mut archive = tar_at(&source, max_bytes)?;
+    let entries = tar_entries(&source, &mut archive)?;
     let base = target.trim_end_matches('/').to_string();
     let mut written = Vec::new();
     let mut skipped = Vec::new();
@@ -266,10 +292,6 @@ fn resource_extract_archive(call: &mut Call<'_>) -> Result<Ret, HostError> {
             skip(raw, "an absolute or parent path");
             continue;
         };
-        if written.len() >= max_entries {
-            skip(path, "past the entry limit");
-            continue;
-        }
         let size = entry.size();
         let location = format!("{base}/{path}");
         let result = with_ec(|ec| ec.factory().resource().write_from(&location, &mut entry, Some(size)))?;

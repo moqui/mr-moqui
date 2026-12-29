@@ -187,6 +187,13 @@ pub(crate) fn ring_account(dir: &Path, push_id: &str) -> Option<String> {
     calls::ring_account(&load_record(dir), push_id, &keyed)
 }
 
+/// How far the clock of `account`'s server was ahead of this phone's at its last answer (`Native.clockOffset`).
+pub(crate) fn clock_offset(dir: &Path, account: &str) -> Option<i64> {
+    let core = core_in(dir).ok()?;
+    let offset = moqui_lib::sync::lock(core.accounts()).get(account)?.clock_offset_ms;
+    offset
+}
+
 /// The native call tells the shell's call screen something (`Native.callTell`: audio, pip, hold).
 pub(crate) fn tell_page(what: &str, json: &str) {
     match (calls::tell_script(what, json), host()) {
@@ -295,6 +302,31 @@ pub(crate) struct ProxyPoster<'a>(pub(crate) &'a Client);
 
 impl Poster for ProxyPoster<'_> {
     fn post(&self, account: &Account, key: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Value), String> {
+        self.post_within(account, key, path, form, None)
+    }
+}
+
+/// How long the leave of a page that went may take, and how long a join of the same call waits for it at most.
+const LEAVE: Duration = Duration::from_secs(5);
+
+/// [`ProxyPoster`] for a leave, given up after [`LEAVE`].
+struct LeavePoster<'a>(&'a Client);
+
+impl Poster for LeavePoster<'_> {
+    fn post(&self, account: &Account, key: &str, path: &str, form: &[(&str, &str)]) -> Result<(u16, Value), String> {
+        ProxyPoster(self.0).post_within(account, key, path, form, Some(LEAVE))
+    }
+}
+
+impl ProxyPoster<'_> {
+    fn post_within(
+        &self,
+        account: &Account,
+        key: &str,
+        path: &str,
+        form: &[(&str, &str)],
+        timeout: Option<Duration>,
+    ) -> Result<(u16, Value), String> {
         let mut body = tauri::Url::parse("http://form.invalid/").map_err(|err| err.to_string())?;
         body.query_pairs_mut().extend_pairs(form.iter().copied());
         let request = Request {
@@ -313,7 +345,7 @@ impl Poster for ProxyPoster<'_> {
         let upstream = self
             .0
             .proxy()
-            .send(&account.server, Some(key), SHELL_ORIGIN, request)
+            .send_within(&account.server, Some(key), SHELL_ORIGIN, request, timeout)
             .map_err(|err| err.to_string())?;
         let status = upstream.status;
         let bytes = upstream.body().map_err(|err| err.to_string())?;
@@ -421,6 +453,61 @@ pub(crate) fn decline_call(dir: &Path, id: &str, account: &str) -> String {
         Declined::Refused(reason) => format!("the server of {account} did not decline it: {reason}"),
         Declined::Failed(why) => format!("the server of {account} was not told: {why}"),
     }
+}
+
+/// The shell's page went with its renderer (`MainActivity.onRendererGone`): whether it had a call to leave
+/// ([`leave_lost`]). Before the activity is made again, whose new page would have the legs forgotten.
+pub(crate) fn renderer_gone() -> bool {
+    host().is_some_and(|host| moqui_lib::sync::lock(&host.legs).renderer_gone())
+}
+
+/// Leave the calls of a page whose renderer went, on their account's server: what happened, for the log.
+pub(crate) fn leave_lost(dir: &Path) -> String {
+    let lost = host()
+        .map(|host| moqui_lib::sync::lock(&host.legs).take_lost())
+        .unwrap_or_default();
+    if lost.is_empty() {
+        return "no call to leave".to_string();
+    }
+    let done = leave_legs(dir, &lost);
+    if let Some(host) = host() {
+        moqui_lib::sync::lock(&host.legs).all_left();
+    }
+    done
+}
+
+/// A page goes back to a call (its request's `path` and `body`, [`calls::joins`]): a leave of that call on its way is
+/// waited for, no longer than it may take.
+pub(crate) fn await_leave(path: &str, body: &[u8]) {
+    let (Some(call), Some(host)) = (calls::joins(path, body), host()) else {
+        return;
+    };
+    let until = std::time::Instant::now() + LEAVE + Duration::from_secs(1);
+    while moqui_lib::sync::lock(&host.legs).comes_back(&call) && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn leave_legs(dir: &Path, lost: &[calls::Leg]) -> String {
+    let core = match core_in(dir) {
+        Ok(core) => core,
+        Err(err) => return format!("no client: {err}"),
+    };
+    let accounts = asked(&core);
+    let left: Vec<String> = lost
+        .iter()
+        .map(|leg| {
+            let Some(asked) = accounts.iter().find(|asked| asked.account.id == leg.account) else {
+                return format!("{}: its account is not signed in here", leg.call);
+            };
+            match calls::leave(asked, leg, &LeavePoster(&core)) {
+                Declined::Told => format!("{}: left", leg.call),
+                Declined::Refused(reason) => format!("{}: not left: {reason}", leg.call),
+                Declined::Failed(why) => format!("{}: the server was not told: {why}", leg.call),
+            }
+        })
+        .collect();
+    left.join("; ")
 }
 
 /// Each account's push keys on `record` (made at its first registration, sealed as the device keys are; `again`, an
@@ -1115,7 +1202,7 @@ pub(crate) fn report_location(dir: &Path, account: &str, share_id: &str, fix: &s
     // §4.11, CM16): the same fixes, with or without a network
     let point = fix
         .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok())
-        .and_then(|json| moqui_client::location::Fix::from_json(&json));
+        .and_then(|json| crate::location::latest_fix(&json));
     if let Some(point) = point {
         if let Some(core) = moqui_lib::sync::lock(&CORE).as_ref() {
             moqui_client::mesh::device_position(core, account, point.latitude, point.longitude);
@@ -1232,6 +1319,43 @@ impl Poster for LocationPoster<'_> {
     }
 }
 
+/// `Native.telemetrySettings(dataDir)`: what the shell's own telemetry (Measure.kt) collects at and where it sends,
+/// as `{"level", "server", "account", "optedOut"}` ([`telemetry_settings_of`]): the current account's id and server, the
+/// level its kept client config gives (`clientTelemetry.level`, the session's level from get#BrowserSettings) and whether
+/// its user chose `off` themselves. `off` with no account.
+pub(crate) fn telemetry_settings(dir: &Path) -> String {
+    let current = core_in(dir).ok().and_then(|core| {
+        let (account, _) = core.current()?;
+        let config = core
+            .with_store(&account.id, |store| store.answer("/qapps/clientConfig", ""))
+            .flatten()
+            .map(|answer| answer.body);
+        Some((config, account))
+    });
+    match current {
+        Some((config, account)) => telemetry_settings_of(config.as_deref(), &account.server, &account.id),
+        None => telemetry_settings_of(None, "", ""),
+    }
+}
+
+/// [`telemetry_settings`] of a kept client config's bytes and the server's address. A level that is not one of `off`,
+/// `crash`, `error` and `interaction` is `off`, and so is a missing one: the shell never collects more than the server
+/// said. `optedOut` only as the server gives it, so a config that cannot be read deletes nothing.
+pub(crate) fn telemetry_settings_of(config: Option<&[u8]>, server: &str, account: &str) -> String {
+    let config = config
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .unwrap_or_default();
+    let client = &config["clientTelemetry"];
+    let level = client["level"]
+        .as_str()
+        .map(str::to_string)
+        .filter(|level| matches!(level.as_str(), "off" | "crash" | "error" | "interaction"))
+        .unwrap_or_else(|| "off".to_string());
+    let server = if level == "off" { "" } else { server };
+    let opted_out = client["optedOut"] == true;
+    serde_json::json!({ "level": level, "server": server, "account": account, "optedOut": opted_out }).to_string()
+}
+
 /// Whether an account here has a key: the native code asks for the notification permission only then.
 pub(crate) fn has_account(dir: &Path) -> bool {
     match core_in(dir) {
@@ -1346,6 +1470,50 @@ mod entries {
             let done = super::decline_call(&dir, &id, &account);
             log::info!("Calls: the ring of {id}: {done}");
             env.new_string(done)
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.pageTapped()`: the person tapped the page, so it may save a file with no question (src/download_ask.rs).
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_pageTapped<'caller>(
+        _env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) {
+        crate::download_ask::gate().tapped(std::time::Instant::now());
+    }
+
+    /// `Native.webViewMade()`: the activity has a new WebView, which loads the shell.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_webViewMade<'caller>(
+        _env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) {
+        if let Some(host) = super::host() {
+            host.page.webview_made();
+        }
+    }
+
+    /// `Native.rendererGone()`: whether the page that went had a call to leave.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_rendererGone<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+    ) -> jboolean {
+        env.with_env(|_env| -> Result<jboolean, jni::errors::Error> { Ok(super::renderer_gone()) })
+            .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.leaveLost(dataDir)`: what happened.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_leaveLost<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            env.new_string(super::leave_lost(&dir))
         })
         .resolve::<LogErrorAndDefault>()
     }
@@ -1474,6 +1642,24 @@ mod entries {
                 Some(account) => env.new_string(account),
                 None => Ok(JString::default()),
             }
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.clockOffset(dataDir, account)`: milliseconds, or `Long.MIN_VALUE` when it is not known.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_clockOffset<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+        account: JString<'caller>,
+    ) -> jlong {
+        env.with_env(|env| -> Result<jlong, jni::errors::Error> {
+            // an error is no offset either, where the default would be one of 0
+            let (Ok(dir), Ok(account)) = (data_dir.try_to_string(env), account.try_to_string(env)) else {
+                return Ok(jlong::MIN);
+            };
+            Ok(super::clock_offset(&client_dir(&dir), &account).unwrap_or(jlong::MIN))
         })
         .resolve::<LogErrorAndDefault>()
     }
@@ -1808,6 +1994,20 @@ mod entries {
         env.with_env(|env| -> Result<bool, jni::errors::Error> {
             let dir = client_dir(&data_dir.try_to_string(env)?);
             Ok(super::push_known(&dir, &push_id.try_to_string(env)?))
+        })
+        .resolve::<LogErrorAndDefault>()
+    }
+
+    /// `Native.telemetrySettings(dataDir)`: the shell's telemetry level and server, as JSON.
+    #[no_mangle]
+    pub extern "system" fn Java_org_moqui_mobile_Native_telemetrySettings<'caller>(
+        mut env: EnvUnowned<'caller>,
+        _class: JClass<'caller>,
+        data_dir: JString<'caller>,
+    ) -> JString<'caller> {
+        env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+            let dir = client_dir(&data_dir.try_to_string(env)?);
+            env.new_string(super::telemetry_settings(&dir))
         })
         .resolve::<LogErrorAndDefault>()
     }

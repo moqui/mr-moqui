@@ -72,6 +72,24 @@ function appRoot(appsRoot, name) {
     return root
 }
 
+// What an answer kept for a user is also kept by: the organization they chose, and the part of the user context in which an app
+// says a request is narrower than that choice (Mantle's household mode), so that no answer of one is given in the other.
+const scopeKey = () => (ec.user.getPreference("ACTIVE_ORGANIZATION") || "") + "/" + JSON.stringify(ec.user.context.scopeMode ?? null)
+
+// body() with the user context as a page of its own finds it, with no scope of the page that asked, and that context as it was
+// after: the screens rendered set the filters of their own app, which are not the asking page's.
+function inOwnScope(body) {
+    const context = ec.user.context
+    const before = Object.fromEntries(Object.keys(context).map(name => [name, context[name]]))
+    context.scopeMode = null
+    try {
+        return body()
+    } finally {
+        for (const name of Object.keys(context)) if (!(name in before)) context.remove(name)
+        for (const [name, value] of Object.entries(before)) context[name] = value
+    }
+}
+
 // A render of path under screenRoot as the user, fenced (the read fence, every writing transition held: nothing it runs may
 // write, call a service asynchronously, send or reach outside) and in a transaction of its own that is always rolled back: a
 // refusal (an always-actions error, an authorization failure and the failure row it writes) marks only that transaction.
@@ -86,7 +104,7 @@ function renderReadOnly(screenRoot, path, parameters, renderMode, screensOnly) {
         try {
             const options = {rootScreen: screenRoot, screenPath: path, parameters, fenced: true, screensOnly: !!screensOnly}
             if (renderMode) options.renderMode = renderMode
-            const rendered = ec.screen.render(options)
+            const rendered = inOwnScope(() => ec.screen.render(options))
             if (rendered && (rendered.status == null || Number(rendered.status) === 200) && !ec.message.hasError()) {
                 out = {status: rendered.status, text: rendered.text || ""}
             }
@@ -109,7 +127,7 @@ function renderReadOnly(screenRoot, path, parameters, renderMode, screensOnly) {
 // answer with no count. Kept COUNT_SECONDS per user, active organization and find.
 function countOf(screenRoot, path, formName, formListFindId) {
     const cache = ec.cache.getCache(COUNT_CACHE)
-    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", formListFindId].join("|")
+    const key = [ec.user.userId || "", scopeKey(), formListFindId].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < COUNT_SECONDS * 1000) return kept.count
     let count = null
@@ -214,7 +232,7 @@ function note(p) {
 // any level rendered is not kept.
 function visible(screenRoot, row, until) {
     const cache = ec.cache.getCache(VISIBLE_CACHE)
-    const key = [ec.user.userId || "", ec.user.getPreference("ACTIVE_ORGANIZATION") || "", screenRoot, row.recordEntityName, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
+    const key = [ec.user.userId || "", scopeKey(), screenRoot, row.recordEntityName, row.recordId, row.screenPath || "", row.screenParameters || ""].join("|")
     const kept = cache.get(key)
     if (kept && Date.now() - kept.at < VISIBLE_SECONDS * 1000) return kept.shown
     let parameters = {}
@@ -276,8 +294,12 @@ function shellRecent(p) {
     if (!ec.user.userId || !p.appsRoot) return {records: []}
     const limit = Math.max(1, Math.min(Number(p.limit) || 15, 50))
     const out = []
+    // on a page of a suite of apps, not the records of another suite's (the grant of this service is not inherited)
+    const others = Array.from(ec.service.sync().name("org.moqui.ui.ShellServices.get#OtherSuiteApps").disableAuthz().call().appNameList)
     const until = Date.now() + VISIBLE_BUDGET_MS
-    for (const row of ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz().list()) {
+    let find = ec.entity.find(RECENT).condition("userId", ec.user.userId).orderBy("-lastViewedDate").disableAuthz()
+    if (others.length) find = find.condition("appName", "not-in", others)
+    for (const row of find.list()) {
         if (out.length >= limit || Date.now() >= until) break
         const screenRoot = appRoot(String(p.appsRoot), String(row.appName))
         if (!screenRoot || !visible(screenRoot, row, until)) continue

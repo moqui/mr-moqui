@@ -49,6 +49,8 @@ RCS labels ([Rich messages](#rich-messages) and below).
     a START on any opts them back in to all; a HELP is kept on all. A send is refused while any number of the bridge
     has the person's STOP, so a number given to the bridge after a STOP holds it too. Typing and read receipts follow
     the same rule.
+- **The rate.** `sendsPerMinute` counts for one bridge on one node, and bridges on one account share the provider's
+  limit, so divide it among them.
 - **The room.** One room for each outside number, `ours/theirs`, as for SMS. It is named after their number, and its
   topic says "RCS and texts".
   - The person's RCS replies come into it.

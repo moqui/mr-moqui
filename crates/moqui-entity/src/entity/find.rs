@@ -17,8 +17,8 @@
 use std::sync::{Arc, Mutex};
 
 use moqui_db::sql::{
-    count_view, count_with, select_view_with, select_with, select_with_head, Condition, ConditionValues, FieldRef,
-    LimitOffset, Lock, OrderBy, SelectOptions,
+    count_view, count_with, select_nearest, select_view_with, select_with, select_with_head, view_members_read,
+    Condition, ConditionValues, LimitOffset, Lock, Nearest, OrderBy, SelectOptions, NEAREST_SCORE,
 };
 use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
@@ -28,9 +28,11 @@ use super::cache::{self, FindLookup};
 use super::exec::{after_statement, query_tx};
 use super::facade::EntityFacade;
 use super::field_rw;
-use super::params::{entity_columns, map_row, view_columns};
+use super::params::{is_selected, keep_selected, known_names, map_row, selected_columns, view_columns};
 use super::sim_view;
 use super::value::{EntityArtifact, EntityList, EntityValue};
+use super::vector_field::{nearest_settings, query_nearest, NearestInput, NearestQuery, NEAREST_LIMIT, NEAREST_MOST};
+use super::watch::{self, rows::RowWatch};
 use crate::driver::DbRow;
 use crate::transaction::TransactionManager;
 
@@ -44,6 +46,17 @@ pub const TYPE_FORWARD_ONLY: i32 = 1003;
 pub const TYPE_SCROLL_INSENSITIVE: i32 = 1004;
 /// Java's `ResultSet.TYPE_SCROLL_SENSITIVE`, a find for update's iterator; here as scroll insensitive.
 pub const TYPE_SCROLL_SENSITIVE: i32 = 1005;
+
+/// The SQL a find and its clones ran, in their order: it is read after the find was used up too.
+#[derive(Clone, Default)]
+pub struct QueryTexts(Arc<Mutex<Vec<String>>>);
+
+impl QueryTexts {
+    #[must_use]
+    pub fn list(&self) -> Vec<String> {
+        lock(&self.0).clone()
+    }
+}
 
 /// A find builder. Methods consume `self` so conditions chain. A clone is the same find, for a count beside a list.
 #[derive(Clone)]
@@ -78,8 +91,10 @@ pub struct EntityFind {
     result_set_type: i32,
     /// Java's `useClone`: read from a clone datasource of the entity's group when one is open.
     use_clone: bool,
+    /// Set by [`Self::stored`]: the rows as the database has them.
+    stored: bool,
     /// SQL actually executed by this find; clones retain its diagnostic history.
-    query_texts: Arc<Mutex<Vec<String>>>,
+    query_texts: QueryTexts,
     /// Rows a bulk write reads in one query ([`Self::bulk_chunk`]); `None` is [`BULK_CHUNK`].
     bulk_chunk: Option<i64>,
     /// The conditions Java keeps in its `simpleAndMap`: a field value ([`Self::condition_field`]) or a map entry
@@ -89,6 +104,22 @@ pub struct EntityFind {
     /// Set by [`Self::generic_input`]: the entity of this find came from a request (entity REST, a Service REST entity
     /// resource, a generic tool), so `search_form_map` takes no condition at all on an encrypted field.
     pub(super) generic_input: bool,
+    /// Set by [`Self::nearest`]: the find reads the rows nearest to a vector, nearest first.
+    nearest: Option<NearestQuery>,
+    /// What the maps the conditions were read from have that is no condition.
+    pub(super) left_out: LeftOut,
+}
+
+/// What the maps a find's conditions were read from have that is no condition of it. A read goes on without them; a bulk
+/// update or delete, which would take more rows than its caller meant, refuses (bulk.rs).
+#[derive(Clone, Debug, Default)]
+pub(super) struct LeftOut {
+    /// Names of a caller's map that the entity does not have ([`EntityFind::leave_out_names`]).
+    pub(super) names: Vec<String>,
+    /// Conditions were read from the context or a search form's input ([`EntityFind::read_input`]).
+    pub(super) input: bool,
+    /// A json field that input has a value for.
+    pub(super) json: Option<String>,
 }
 
 /// A condition of a find that Java keeps in its `simpleAndMap` ([`EntityFind::simple`]).
@@ -130,19 +161,22 @@ impl EntityFind {
             scrollable: false,
             result_set_type: TYPE_FORWARD_ONLY,
             use_clone: false,
-            query_texts: Arc::new(Mutex::new(Vec::new())),
+            stored: false,
+            query_texts: QueryTexts::default(),
             bulk_chunk: None,
             simple: Vec::new(),
             generic_input: false,
+            nearest: None,
+            left_out: LeftOut::default(),
         }
     }
 
-    pub fn query_texts(&self) -> Arc<Mutex<Vec<String>>> {
-        Arc::clone(&self.query_texts)
+    pub fn query_texts(&self) -> QueryTexts {
+        self.query_texts.clone()
     }
 
     fn record_query(&self, sql: &str) {
-        lock(&self.query_texts).push(sql.to_string());
+        lock(&self.query_texts.0).push(sql.to_string());
     }
 
     /// Java's `useClone(true)`: read from a clone of the entity's group (`{group}#clone1` and so on) when one is open,
@@ -181,6 +215,19 @@ impl EntityFind {
     #[must_use]
     pub fn use_cache(mut self, flag: bool) -> Self {
         self.use_cache = Some(flag);
+        self
+    }
+
+    /// Read the rows as the database has them: past the entity cache, and past the transaction cache, whose held writes
+    /// of the entity are written first. For a path that carries an encrypted field as the text it is stored as
+    /// ([`EntityValue::sealed_field`]: a backup, a partner's replica): a transaction-cache frame gives its rows opened, as
+    /// it matches and sorts them in memory, and an opened value cannot be told from one that was never sealed. Nor does
+    /// the frame keep the rows, so a cursor over a whole table holds none of it in memory. In a sim the rows are the
+    /// sim's, each encrypted value sealed again, as the sim's own tables have it.
+    #[must_use]
+    pub fn stored(mut self) -> Self {
+        self.stored = true;
+        self.use_cache = Some(false);
         self
     }
 
@@ -265,6 +312,26 @@ impl EntityFind {
         self
     }
 
+    /// A map given as the find's condition names `names`, which the entity does not have: neither fields nor keys of a
+    /// json one. A read goes on without them, as a map may carry more than the conditions. A bulk update or delete
+    /// refuses: with a mistyped name it would take every row.
+    #[must_use]
+    pub fn leave_out_names(mut self, names: impl IntoIterator<Item = String>) -> Self {
+        self.left_out.names.extend(names);
+        self
+    }
+
+    /// The conditions are what the context or a search form's input has for the entity's fields. That holds whatever a
+    /// request or a script put there, so a name the entity does not have says nothing; a bulk update or delete refuses
+    /// when no condition at all is left to narrow it, or when the input has a value for the json field `json`, which no
+    /// condition compares as a whole.
+    #[must_use]
+    pub fn read_input(mut self, json: Option<String>) -> Self {
+        self.left_out.input = true;
+        self.left_out.json = self.left_out.json.or(json);
+        self
+    }
+
     /// Adds a field value or map entry: a plain equality is kept as a [`SimpleSlot`], anything else ANDed.
     fn push_simple(&mut self, condition: Condition, from_map: bool) {
         if plain_equality_field(&condition).is_some() {
@@ -307,6 +374,18 @@ impl EntityFind {
     /// An order-by entry as Java writes it: `-field`, `^field` for upper case, `field NULLS FIRST`.
     pub fn order_by_text(mut self, text: &str) -> Self {
         self.order.extend(OrderBy::parse(text));
+        self
+    }
+
+    /// Order by the primary key, ascending, after the orders given before. So a read with no order of its own has the same
+    /// rows in the same order each time, whatever index the database reads. A view has no key of its own: no change.
+    pub fn order_by_key(mut self) -> Self {
+        let (facade, name) = (&self.facade, &self.entity_name);
+        let keys: Vec<OrderBy> = facade.with_model(|model| match model.entity(name) {
+            Ok(entity) if !entity.is_view => pk_names(entity).map(OrderBy::asc).collect(),
+            _ => Vec::new(),
+        });
+        self.order.extend(keys);
         self
     }
 
@@ -401,7 +480,7 @@ impl EntityFind {
                 Ok(fields
                     .split(',')
                     .map(str::trim)
-                    .filter(|name| !name.is_empty() && entity.has_field(name))
+                    .filter(|name| !name.is_empty() && entity.can_read(name))
                     .map(str::to_string)
                     .collect())
             })
@@ -491,6 +570,7 @@ impl EntityFind {
     /// so a miss pushes nothing and counts no hit; the find that runs then does.
     fn cached_list(&self, operation: &str) -> Result<Option<EntityList>, Error> {
         if self.bypasses_cache()
+            || self.nearest.is_some()
             || (self.require_search_parameters && !self.has_search_parameters)
             || !self.facade.with_model(|model| model.entity(&self.entity_name).is_ok())
         {
@@ -506,6 +586,7 @@ impl EntityFind {
             return Ok(None);
         };
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        watch::rows::note_rows(&self.facade, &self.entity_name, cached.iter().map(EntityValue::fields));
         Ok(Some(self.attach_l10n(cached)))
     }
 
@@ -513,6 +594,9 @@ impl EntityFind {
         if self.require_search_parameters && !self.has_search_parameters {
             (crate::hooks::get().note_no_search_params)();
             return Ok(EntityList::new(Vec::new()));
+        }
+        if let Some(nearest) = &self.nearest {
+            return self.nearest_internal(nearest, operation).map(|(list, _)| list);
         }
         // The view frame is what authorizes the read, and the filters come from its record.
         let _authz = self.authz_guard();
@@ -528,13 +612,7 @@ impl EntityFind {
             return Ok(self.attach_l10n(EntityList::new(values)));
         }
         let bypass = self.bypasses_cache();
-        let cached = if bypass {
-            self.require_transaction_for_lock()?;
-            cache::before_selective_find(&self.facade, &lookup, &self.selective())?
-        } else {
-            cache::before_find(&self.facade, &lookup)?
-        };
-        if let Some(cached) = cached {
+        if let Some(cached) = self.before_query(&lookup)? {
             return Ok(self.attach_l10n(cached));
         }
         // As Java: a find on a table that does not exist finds nothing.
@@ -550,6 +628,9 @@ impl EntityFind {
         cache::note_db_read(&plan.tx);
         let values = self.rows_to_values(&plan, rows)?;
         let list = EntityList::new(values);
+        if self.stored {
+            return Ok(self.attach_l10n(list));
+        }
         if bypass {
             cache::after_selective_find(&self.facade, &lookup, &self.selective(), &list);
         }
@@ -560,6 +641,52 @@ impl EntityFind {
             }
         }
         Ok(self.attach_l10n(list))
+    }
+
+    /// The rows of a list or iterator find that the entity cache, the transaction cache or a sim answers with no query;
+    /// `None` for the database to answer, and always for [`Self::stored`] outside a sim.
+    fn before_query(&self, lookup: &FindLookup) -> Result<Option<EntityList>, Error> {
+        if self.stored && !cache::sim_session_open() {
+            cache::flush_held_of(&self.facade, &self.entity_name)?;
+            self.require_transaction_for_lock()?;
+            return Ok(None);
+        }
+        let answered = if self.bypasses_cache() {
+            self.require_transaction_for_lock()?;
+            cache::before_selective_find(&self.facade, lookup, &self.selective())?
+        } else {
+            let answered = cache::before_find(&self.facade, lookup)?;
+            if let Some(rows) = &answered {
+                watch::rows::note_rows(&self.facade, &self.entity_name, rows.iter().map(EntityValue::fields));
+            }
+            answered
+        };
+        match answered {
+            Some(rows) if self.stored => self.sealed_again(rows).map(Some),
+            answered => Ok(answered),
+        }
+    }
+
+    /// `rows` of a sim, which are opened, with each encrypted value sealed as a write of the row would. One that did not
+    /// open stays as it is, so a path that carries ciphertext leaves it out.
+    fn sealed_again(&self, rows: EntityList) -> Result<EntityList, Error> {
+        let facade = self.facade.clone();
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            let name: Arc<str> = Arc::from(entity.full_name.as_str());
+            let json = super::value::json_fields(entity);
+            let mut out = Vec::with_capacity(rows.len());
+            for row in rows.into_values() {
+                let fields = row.into_fields();
+                out.push(match field_rw::seal_stored(&facade, entity, fields.clone()) {
+                    Ok(sealed) => {
+                        let (stored, sealed) = field_rw::seal_read(&facade, entity, sealed)?;
+                        sealed_value(&facade, &name, &json, stored, sealed, &[])
+                    }
+                    Err(_) => EntityValue::from_fields(Arc::clone(&name), fields).with_json(&json),
+                });
+            }
+            Ok(EntityList::new(out))
+        })
     }
 
     /// The store fence of this find, taken before its query (plans/archive/High-Level-Review.md HL-023); `None` when its result
@@ -789,6 +916,7 @@ impl EntityFind {
             production.offset = None;
             Ok(production.list()?.into_values())
         })?;
+        plan.copy_named(&self.facade, self.combined().as_ref())?;
         Ok(Some(schema))
     }
 
@@ -823,13 +951,7 @@ impl EntityFind {
         let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", "iterator")?;
         let condition = self.combined();
         let lookup = self.lookup(condition.as_ref());
-        let cached = if self.bypasses_cache() {
-            self.require_transaction_for_lock()?;
-            cache::before_selective_find(&self.facade, &lookup, &self.selective())?
-        } else {
-            cache::before_find(&self.facade, &lookup)?
-        };
-        if let Some(cached) = cached {
+        if let Some(cached) = self.before_query(&lookup)? {
             return Ok(EntityListIterator::memory(self.facade, self.entity_name, cached));
         }
         if !self.facade.table_ready(&self.entity_name) {
@@ -849,7 +971,7 @@ impl EntityFind {
             Some(plan.tx.scope(None)?)
         };
         plan.tx
-            .with_connection(|conn| conn.open_stream(&plan.sql, &plan.params))?;
+            .with_own_connection(|conn| conn.open_stream(&plan.sql, &plan.params))?;
         self.record_query(&plan.sql);
         after_statement(&self.facade, &plan.tx, false);
         cache::note_db_read(&plan.tx);
@@ -858,7 +980,7 @@ impl EntityFind {
             self.facade,
             self.entity_name,
             plan.columns,
-            (plan.hidden, plan.checks),
+            (plan.hidden, plan.checks, plan.watch),
             StreamTx {
                 tx: plan.tx,
                 token,
@@ -937,8 +1059,177 @@ impl EntityFind {
         (crate::hooks::get().entity_filters)(&self.entity_name, condition)
     }
 
+    /// Read the rows nearest to a vector of the entity's `type="vector"` field `field` (docs/data/Vector-Search.md),
+    /// nearest first, among the rows the find's conditions and the user's entity filters leave. [`Self::list`] then
+    /// returns them in that order and [`Self::nearest_list`] returns them with their scores. Such a find reads its
+    /// own entity's table: it is not for a view-entity, and it takes no order, offset, distinct, having or row lock,
+    /// and is read as a list only (no count, iterator or one). It is never cached.
+    #[must_use]
+    pub fn nearest(mut self, query: NearestQuery) -> Self {
+        self.nearest = Some(query);
+        self
+    }
+
+    /// The nearest part of the find, when it has one.
+    pub fn nearest_query(&self) -> Option<&NearestQuery> {
+        self.nearest.as_ref()
+    }
+
+    /// The rows of a [`Self::nearest`] find with the score of each (its cosine similarity to the query: 1 for the
+    /// same direction, 0 for none in common), in the same order.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the find has no nearest part, when the vector field is not available (the message says
+    /// why: no pgvector, another database, no such profile), and the errors of a list find.
+    pub fn nearest_list(&self) -> Result<(EntityList, Vec<f64>), Error> {
+        let Some(nearest) = &self.nearest else {
+            return Err(Error::new(format!(
+                "the find of {} has no nearest part; call nearest first",
+                self.entity_name
+            )));
+        };
+        if self.require_search_parameters && !self.has_search_parameters {
+            (crate::hooks::get().note_no_search_params)();
+            return Ok((EntityList::new(Vec::new()), Vec::new()));
+        }
+        self.nearest_internal(nearest, "list")
+    }
+
+    fn nearest_internal(&self, nearest: &NearestQuery, operation: &str) -> Result<(EntityList, Vec<f64>), Error> {
+        let refused = if self.distinct {
+            Some("distinct")
+        } else if !self.having.is_empty() {
+            Some("a having condition")
+        } else if self.lock.is_locking() {
+            Some("a row lock")
+        } else if self.offset.is_some_and(|offset| offset > 0) {
+            Some("an offset")
+        } else if !self.order.is_empty() {
+            Some("an order; its rows come nearest first")
+        } else {
+            None
+        };
+        if let Some(refused) = refused {
+            return Err(Error::new(format!(
+                "a nearest find of {} cannot have {refused}",
+                self.entity_name
+            )));
+        }
+        // The view frame is what authorizes the read, and the filters come from its record.
+        let _authz = self.authz_guard();
+        let _artifact = EntityArtifact::push(&self.facade, &self.entity_name, "view", operation)?;
+        cache::sim_check_find(&self.facade, &self.entity_name)?;
+        if self.facade.sim_active() {
+            return Err(Error::new(format!(
+                "a nearest find of {} cannot run in a simulation",
+                self.entity_name
+            )));
+        }
+        let target = self.facade.vector_target(&self.entity_name, &nearest.field)?;
+        if !self.facade.table_ready(&self.entity_name) {
+            return Ok((EntityList::new(Vec::new()), Vec::new()));
+        }
+        let vector = match &nearest.input {
+            NearestInput::Vector(vector) => {
+                target.check_length(vector)?;
+                vector.clone()
+            }
+            NearestInput::Text(text) if text.trim().is_empty() => {
+                return Ok((EntityList::new(Vec::new()), Vec::new()));
+            }
+            NearestInput::Text(text) => target.embed_query(text)?,
+        };
+        let literal = super::vector::vector_literal(&vector);
+        let vector_type = target.profile.column_type();
+        // a framework-filled field compares only the rows embedded by the model in use now
+        let stamp = target.field.framework_filled().then(|| target.stamp()).flatten();
+        let limit = nearest
+            .limit
+            .or_else(|| self.limit.and_then(|limit| usize::try_from(limit).ok()))
+            .unwrap_or(NEAREST_LIMIT)
+            .clamp(1, NEAREST_MOST);
+        let condition = self.combined();
+        cache::flush_held_parents(&self.facade, condition.as_ref())?;
+        let plan = self
+            .facade
+            .with_read_group(&self.entity_name, false, |entity, dialect, model, tx| {
+                let (condition, checks) = field_rw::encrypt_condition(&self.facade, entity, condition.clone())?;
+                let select_fields = known_names(entity, &self.select_fields);
+                // as a list find: a field a blind check compares, and the key an encrypted field is bound to
+                let mut hidden: Vec<String> = Vec::new();
+                if !select_fields.is_empty() {
+                    for check in &checks {
+                        if !select_fields.contains(&check.name) && !hidden.contains(&check.name) {
+                            hidden.push(check.name.clone());
+                        }
+                    }
+                    let with_checked: Vec<String> = select_fields.iter().chain(hidden.iter()).cloned().collect();
+                    hidden.extend(field_rw::key_names_for(entity, &with_checked));
+                }
+                let all: Vec<String> = select_fields.iter().chain(hidden.iter()).cloned().collect();
+                let (fields, columns) = selected_columns(entity, model, &all)?;
+                let statement = select_nearest(
+                    entity,
+                    dialect,
+                    &fields,
+                    condition.as_ref(),
+                    &Nearest {
+                        field: &target.field,
+                        vector_type: &vector_type,
+                        literal: &literal,
+                        stamp: stamp.as_deref(),
+                        min_score: nearest.min_score,
+                        limit,
+                    },
+                )?;
+                Ok(ReadPlan {
+                    sql: statement.sql,
+                    params: statement.params,
+                    columns: columns.into(),
+                    hidden,
+                    checks,
+                    tx: tx.clone(),
+                    watch: RowWatch::of(&self.facade, &self.entity_name),
+                })
+            })?;
+        let settings = nearest_settings(target.version, limit);
+        let mut rows = query_nearest(&plan.tx, &plan.sql, &plan.params, &settings)?;
+        self.record_query(&plan.sql);
+        after_statement(&self.facade, &plan.tx, false);
+        cache::note_db_read(&plan.tx);
+        // the score is no field of the entity: taken out of each row before the row becomes a value
+        let mut scores = Vec::with_capacity(rows.len());
+        for row in &mut rows {
+            let score = match row.columns.iter().position(|(name, _)| name.as_ref() == NEAREST_SCORE) {
+                Some(at) => {
+                    let (_, value) = row.columns.remove(at);
+                    moqui_lib::object::to_plain_string(&value).parse::<f64>().unwrap_or(0.0)
+                }
+                None => 0.0,
+            };
+            scores.push(score);
+        }
+        // a row a blind check drops would shift the scores, so each row is converted with its score beside it
+        let mut values = Vec::with_capacity(rows.len());
+        let mut kept = Vec::with_capacity(rows.len());
+        for (row, score) in rows.into_iter().zip(scores) {
+            if let Some(value) = self.rows_to_values(&plan, vec![row])?.pop() {
+                values.push(value);
+                kept.push(score);
+            }
+        }
+        Ok((self.attach_l10n(EntityList::new(values)), kept))
+    }
+
     /// `condition` is [`Self::combined`], which the caller has made already.
     fn plan(&self, count_only: bool, condition: Option<Condition>) -> Result<ReadPlan, Error> {
+        if self.nearest.is_some() {
+            return Err(Error::new(format!(
+                "a nearest find of {} is read as a list: it has no count, one or iterator",
+                self.entity_name
+            )));
+        }
         let page = LimitOffset {
             limit: self.limit,
             offset: self.offset,
@@ -948,7 +1239,15 @@ impl EntityFind {
             [one] => Some(one.clone()),
             all => Some(Condition::and(all.to_vec())),
         };
-        let use_clone = self.use_clone && !self.lock.is_locking();
+        let use_clone = self.use_clone && !self.lock.is_locking() && !watch::read::reads_primary();
+        if use_clone && self.facade.reads_clone(&self.entity_name) {
+            watch::read::from_replica();
+        }
+        let mut row_watch = if count_only {
+            None
+        } else {
+            RowWatch::of(&self.facade, &self.entity_name)
+        };
         // In a transaction-cache frame, a view, and a distinct or having find of an entity the frame holds rows of, read
         // the frame's held rows through shadowed tables (or have them written first).
         let aggregate = (self.distinct || !self.having.is_empty()) && !self.lock.is_locking();
@@ -965,19 +1264,7 @@ impl EntityFind {
                         entry.field.name, entity.full_name
                     )));
                 }
-                // Java's `selectField` skips a name that is not a field of the entity.
-                let select_fields: Vec<String> = self
-                    .select_fields
-                    .iter()
-                    .filter(|name| {
-                        let known = entity.has_field(name);
-                        if !known {
-                            tracing::warn!("{} has no field {name}, not selecting it", entity.full_name);
-                        }
-                        known
-                    })
-                    .cloned()
-                    .collect();
+                let select_fields = known_names(entity, &self.select_fields);
                 // An encrypted field selected is read with the primary key its v2 value is bound to, which the find
                 // drops again after the decrypt (plans/archive/Sealed-Secrets.md §3.2). A distinct or aggregate find would
                 // count rows apart by that key, so it cannot read an encrypted field.
@@ -1010,7 +1297,7 @@ impl EntityFind {
                     )));
                 }
                 let select_fields: Vec<String> = select_fields.into_iter().chain(hidden.iter().cloned()).collect();
-                let options = SelectOptions {
+                let mut options = SelectOptions {
                     distinct: self.distinct,
                     lock: self.lock,
                     skip_locked: self.skip_locked,
@@ -1018,17 +1305,29 @@ impl EntityFind {
                     fields: select_fields.clone(),
                     shadows: shadows.clone(),
                 };
-                let wanted = |name: &str| select_fields.is_empty() || select_fields.iter().any(|field| field == name);
                 // Java's `orderBy` skips a name that is not a field of the entity, such as a default
                 // order a screen names for a column its entity does not have.
-                let order: Vec<OrderBy> = self
-                    .order
-                    .iter()
-                    .filter(|entry| entry.field.entity_alias.is_some() || entity.has_field(&entry.field.name))
-                    .filter(|entry| !self.form_order_only || select_fields.contains(&entry.field.name))
-                    .cloned()
-                    .collect();
-                let (statement, mut columns) = if entity.is_view {
+                let mut order: Vec<OrderBy> = Vec::with_capacity(self.order.len());
+                for entry in &self.order {
+                    if (entry.field.entity_alias.is_some() || entity.can_read(&entry.field.name))
+                        && (!self.form_order_only || is_selected(entity, &select_fields, &entry.field.name)?)
+                    {
+                        order.push(entry.clone());
+                    }
+                }
+                // The keys of the records the rows show, for the tab that shows them (docs/logic/Entity-Watch.md), dropped as the
+                // key of an encrypted field is. After the order, which goes by the fields the find itself selects.
+                let (mut select_fields, mut hidden) = (select_fields, hidden);
+                if let Some(watch) = row_watch.as_mut().filter(|_| !select_fields.is_empty()) {
+                    let add = !self.distinct && having.is_none() && !has_aggregate(entity);
+                    let more = watch.more_fields(entity, &select_fields, add, || {
+                        view_members_read(entity, model, dialect, &FindValues, condition.as_ref(), &order, &options)
+                    })?;
+                    select_fields.extend(more.iter().cloned());
+                    hidden.extend(more);
+                    options.fields.clone_from(&select_fields);
+                }
+                let (statement, columns) = if entity.is_view {
                     let statement = if count_only {
                         count_view(entity, model, dialect, &FindValues, condition.as_ref(), &options)?
                     } else {
@@ -1043,12 +1342,19 @@ impl EntityFind {
                             &options,
                         )?
                     };
-                    (statement, view_columns(entity))
+                    let columns = if count_only {
+                        Vec::new()
+                    } else {
+                        let mut columns = view_columns(entity);
+                        keep_selected(entity, &select_fields, &mut columns)?;
+                        columns
+                    };
+                    (statement, columns)
                 } else if count_only {
                     (count_with(entity, dialect, condition.as_ref(), &options)?, Vec::new())
                 } else if select_fields.is_empty() && !options.distinct {
                     // Every field: the columns and the select list are the entity's, rendered once.
-                    let shape = super::sql_cache::read_shape(&self.facade, entity, dialect);
+                    let shape = super::sql_cache::read_shape(&self.facade, entity, dialect)?;
                     let statement = match lone_pk_equals(entity, condition.as_ref(), &order, page, &options) {
                         Some(pk) => moqui_db::sql::Statement {
                             sql: shape
@@ -1066,7 +1372,7 @@ impl EntityFind {
                                     .sql)
                                 })?
                                 .to_string(),
-                            params: vec![pk.clone()],
+                            params: vec![pk],
                         },
                         None => {
                             select_with_head(&shape.head, entity, dialect, condition.as_ref(), &order, page, &options)?
@@ -1079,22 +1385,13 @@ impl EntityFind {
                         hidden: Vec::new(),
                         checks,
                         tx: tx.clone(),
+                        watch: row_watch.take(),
                     });
                 } else {
-                    let fields: Vec<FieldRef> = entity
-                        .fields
-                        .iter()
-                        .filter(|field| wanted(&field.name))
-                        .map(|field| FieldRef::new(&field.name))
-                        .collect();
+                    let (fields, columns) = selected_columns(entity, model, &select_fields)?;
                     let statement = select_with(entity, dialect, &fields, condition.as_ref(), &order, page, &options)?;
-                    (statement, entity_columns(entity, model))
+                    (statement, columns)
                 };
-                if count_only {
-                    columns.clear();
-                } else {
-                    columns.retain(|(name, _)| wanted(name));
-                }
                 Ok(ReadPlan {
                     sql: statement.sql,
                     params: statement.params,
@@ -1102,6 +1399,7 @@ impl EntityFind {
                     hidden,
                     checks,
                     tx: tx.clone(),
+                    watch: row_watch.take(),
                 })
             })
     }
@@ -1111,8 +1409,13 @@ impl EntityFind {
         self.facade.with_entity(&self.entity_name, |entity, _, _| {
             let mut values = Vec::with_capacity(rows.len());
             let name: Arc<str> = Arc::from(entity.full_name.as_str());
+            let json = super::value::json_fields(entity);
+            let mut watch = plan.watch.clone();
             for row in rows {
                 let mapped = map_row(&plan.columns, row);
+                if let Some(watch) = &mut watch {
+                    watch.note(&mapped);
+                }
                 // a `v2` value stays as stored until its field is read (plans/archive/Sealed-Secrets.md §3.5)
                 let (stored, sealed) = field_rw::seal_read(&facade, entity, mapped)?;
                 if !plan
@@ -1123,7 +1426,7 @@ impl EntityFind {
                     blind_mismatch(entity);
                     continue;
                 }
-                values.push(sealed_value(&facade, &name, stored, sealed, &plan.hidden));
+                values.push(sealed_value(&facade, &name, &json, stored, sealed, &plan.hidden));
             }
             Ok(values)
         })
@@ -1256,15 +1559,15 @@ fn pk_names(entity: &moqui_db::model::EntityDefinition) -> impl Iterator<Item = 
     aliases.chain(fields)
 }
 
-/// A find of every column by the single primary key, with no order or page. Its SQL does not change with the key, which
-/// is bound as given; text for a key that is not text is left to the full render, which converts it.
-fn lone_pk_equals<'a>(
+/// The key of a find of every column by the single primary key, with no order or page, as the condition binds it. The
+/// find's SQL does not change with the key.
+fn lone_pk_equals(
     entity: &moqui_db::model::EntityDefinition,
-    condition: Option<&'a Condition>,
+    condition: Option<&Condition>,
     order: &[OrderBy],
     page: LimitOffset,
     options: &SelectOptions,
-) -> Option<&'a Value> {
+) -> Option<Value> {
     if !order.is_empty() || page.is_set() || options.distinct || options.lock.is_locking() || options.having.is_some() {
         return None;
     }
@@ -1274,13 +1577,9 @@ fn lone_pk_equals<'a>(
     };
     match condition {
         Some(Condition::Equals(field, value))
-            if field.entity_alias.is_none()
-                && field.expr.is_none()
-                && field.name == key.name
-                && !value.is_null()
-                && (!matches!(value, Value::String(_)) || key.is_text()) =>
+            if field.entity_alias.is_none() && field.expr.is_none() && field.name == key.name && !value.is_null() =>
         {
-            Some(value)
+            Some(moqui_db::sql::typed_value(Some(&key.java_type), value.clone()))
         }
         _ => None,
     }
@@ -1300,6 +1599,8 @@ struct ReadPlan {
     /// The values a row found by a blind index must hold ([`field_rw::BlindCheck`]).
     checks: Vec<field_rw::BlindCheck>,
     tx: TransactionManager,
+    /// What is noted of the rows for the tab that shows them ([`super::watch`]).
+    watch: Option<RowWatch>,
 }
 
 /// A row a blind index found whose decrypted value is not the one asked for: a database writer copied an index from
@@ -1316,12 +1617,15 @@ fn blind_mismatch(entity: &moqui_db::model::EntityDefinition) {
 fn sealed_value(
     facade: &EntityFacade,
     name: &Arc<str>,
+    json: &super::value::JsonFields,
     stored: super::value::FieldMap,
     mut sealed: Vec<field_rw::SealedRead>,
     hidden: &[String],
 ) -> EntityValue {
     sealed.retain(|read| !hidden.iter().any(|column| *column == *read.name));
-    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden)).with_sealed(facade, sealed)
+    EntityValue::from_fields(Arc::clone(name), drop_hidden(stored, hidden))
+        .with_json(json)
+        .with_sealed(facade, sealed)
 }
 
 /// `values` without the columns a find read only to decrypt ([`ReadPlan::hidden`]).
@@ -1356,12 +1660,16 @@ pub struct EntityListIterator {
     hidden: Vec<String>,
     /// See [`ReadPlan::checks`].
     checks: Vec<field_rw::BlindCheck>,
+    /// See [`ReadPlan::watch`].
+    watch: Option<RowWatch>,
     tx: Option<StreamTx>,
     open: bool,
     /// In memory: every row.
     memory: Option<Vec<EntityValue>>,
     /// The localized fields each row returned reads.
     l10n: Option<Arc<field_rw::L10nTargets>>,
+    /// For each row read from the stream.
+    json: super::value::JsonFields,
     scrollable: bool,
     /// A scrollable stream's rows read so far, by index.
     seen: Vec<EntityValue>,
@@ -1379,21 +1687,24 @@ impl EntityListIterator {
         facade: EntityFacade,
         entity_name: String,
         columns: Arc<[(Arc<str>, String)]>,
-        (hidden, checks): (Vec<String>, Vec<field_rw::BlindCheck>),
+        (hidden, checks, watch): (Vec<String>, Vec<field_rw::BlindCheck>, Option<RowWatch>),
         tx: StreamTx,
         scrollable: bool,
     ) -> Self {
         let l10n = find_l10n(&facade, &entity_name);
+        let json = facade.with_entity(&entity_name, |entity, _, _| Ok(super::value::json_fields(entity)));
         Self {
             facade,
             entity_name,
             columns,
             hidden,
             checks,
+            watch,
             tx: Some(tx),
             open: true,
             memory: None,
             l10n,
+            json: json.unwrap_or_default(),
             scrollable,
             seen: Vec::new(),
             window: std::collections::VecDeque::new(),
@@ -1417,10 +1728,12 @@ impl EntityListIterator {
             columns: Arc::new([]),
             hidden: Vec::new(),
             checks: Vec::new(),
+            watch: None,
             tx: None,
             open: false,
             memory: Some(list.into_values()),
             l10n,
+            json: None,
             scrollable: true,
             seen: Vec::new(),
             window: std::collections::VecDeque::new(),
@@ -1677,12 +1990,15 @@ impl EntityListIterator {
             )));
         }
         loop {
-            let row = tx.with_connection(|conn| conn.next_row())?;
+            let row = tx.with_own_connection(|conn| conn.next_row())?;
             let Some(row) = row else {
                 self.close()?;
                 return Ok(None);
             };
             let mapped = map_row(&self.columns, row);
+            if let Some(watch) = &mut self.watch {
+                watch.note(&mapped);
+            }
             let facade = self.facade.clone();
             let hook = facade.clone();
             let checks = &self.checks;
@@ -1704,7 +2020,14 @@ impl EntityListIterator {
             };
             self.consumed += 1;
             let name: Arc<str> = Arc::from(self.entity_name.as_str());
-            return Ok(Some(sealed_value(&self.facade, &name, stored, sealed, &self.hidden)));
+            return Ok(Some(sealed_value(
+                &self.facade,
+                &name,
+                &self.json,
+                stored,
+                sealed,
+                &self.hidden,
+            )));
         }
     }
 

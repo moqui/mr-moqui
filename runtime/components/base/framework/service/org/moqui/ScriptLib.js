@@ -1,16 +1,17 @@
-// The framework's script library: the helpers server scripts copy, with one meaning for each name (Big-Reviews1 5.2,
-// plans/big-reviews1/Consolidation.md, Part 1). A script imports what it uses by destructuring, under its own name where
-// that differs, never as globals (a global would hide a service parameter of the same name):
+// The framework's script library: the helpers server scripts copy, with one meaning for each name (Big-Reviews1 5.2).
+// A script imports what it uses by destructuring, under its own name where that differs, never as globals (a global would
+// hide a service parameter of the same name):
 //
 //     const {blank, textOrNull: text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 //
 // docs/dev/JS-Globals.md, "The script library", has the table. The module imports only Refusals.js and keeps no state, so
 // it is inert: evaluated once for a request or job and kept (crates/moqui-core/src/script/parse.rs, module_is_inert).
-// `moqui lint --scripts` refuses a new local copy of one of these functions (script-lib-copy). Keep `L` local in each
-// file: a label table of `L("...")` is inert only with its own `L`.
+// `moqui lint --scripts` refuses a new local copy of one of these functions (script-lib-copy), and
+// scripts/script-lib-copies.mjs says which of the copies there are answer the same. Keep `L` local in each file:
+// a label table of `L("...")` is inert only with its own `L`.
 //
-// The entity reads (find, one, oneWith, rows, rowsIn) turn artifact authorization off: the caller checks its own
-// permission first. A read that must keep authorization on uses ec.entity.find itself.
+// The checked helpers keep the caller's authorization and row filters. Older entity reads disable authorization
+// and require the caller to enforce scope. Use the checked forms for new reads.
 const refusals = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
 
 // ----- text and values -----
@@ -78,7 +79,7 @@ function dayKey(value) {
     return millis == null ? "" : ec.l10n.format(new Date(millis), "yyyy-MM-dd")
 }
 // A time's day to read, d MMM yyyy in the session's zone; "" for null and what is not a time. Timestamps only: a date
-// field is calendarDateText.
+// field is calendarDayText.
 function dayText(value) {
     const millis = toMillis(value)
     return millis == null ? "" : ec.l10n.format(new Date(millis), "d MMM yyyy")
@@ -97,6 +98,11 @@ function calendarDateText(value) {
         String(date.getUTCMonth() + 1).padStart(2, "0"),
         String(date.getUTCDate()).padStart(2, "0")
     ].join("-")
+}
+// A date field's own day to read, d MMM yyyy, in any session zone; "" for null; a value that is not a time throws.
+function calendarDayText(value) {
+    const day = calendarDateText(value)
+    return day ? ec.l10n.format(day, "d MMM yyyy") : ""
 }
 // The day count since 1970-01-01 of a yyyy-MM-dd day; null for anything else.
 function dayNumber(key) {
@@ -124,22 +130,32 @@ const rowInEffect = (candidates, date = null, rank = () => 0) =>
         .filter(row => active(row, date))
         .sort((a, b) => rank(b) - rank(a) || (toMillis(b.fromDate) ?? 0) - (toMillis(a.fromDate) ?? 0))[0] || null
 
-// ----- entity reads, without artifact authorization: the caller checks first -----
+// ----- entity reads -----
+
+const checkedFind = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions)
+const checkedOne = (entity, conditions) => checkedFind(entity, conditions).one()
+const checkedOneWith = (entity, key, match) => matching(checkedOne(entity, key), match)
+const checkedRows = (entity, conditions) => Array.from(checkedFind(entity, conditions).orderByKey().list())
+const checkedRowsIn = (entity, field, values, conditions = {}) => matchingRows(checkedFind, entity, field, values, conditions)
+
+// Older reads without artifact authorization. The caller checks first.
 
 const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
 // The row of a whole primary key when it also has the values of match (its owner, parent, type), else null. Beside the
 // whole key one() leaves a map's other fields out, so they are checked on the row. A missing value matches no row.
-const oneWith = (entity, key, match) => {
-    const row = one(entity, key)
-    return row && Object.entries(match).every(([name, value]) => value != null && row[name] === value) ? row : null
-}
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+const matching = (row, match) =>
+    row && Object.entries(match).every(([name, value]) => value != null && row[name] === value) ? row : null
+const oneWith = (entity, key, match) => matching(one(entity, key), match)
+// The rows in the order of their key, so the first of several is the same one each time (an order's first part, a shipment's
+// first segment); a view has no key of its own, and a find that needs another order says it.
+const rows = (entity, conditions) => Array.from(find(entity, conditions).orderByKey().list())
 // The rows whose field is one of values (and that match conditions); none for no values.
-const rowsIn = (entity, field, values, conditions = {}) => {
+const matchingRows = (query, entity, field, values, conditions) => {
     const list = Array.from(values || [])
-    return list.length ? Array.from(find(entity, conditions).condition(field, "in", list).list()) : []
+    return list.length ? Array.from(query(entity, conditions).condition(field, "in", list).orderByKey().list()) : []
 }
+const rowsIn = (entity, field, values, conditions = {}) => matchingRows(find, entity, field, values, conditions)
 // A row as a plain map.
 const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
 // The fields of a row it has, as a plain map.
@@ -225,29 +241,57 @@ function check(test) {
 // The errors a call left, as an error to throw of their class: a refusal (4xx, not retried) when none of them is a
 // fault, a sign-in or authorization refusal keeping its kind, and a plain error when one is a fault.
 const errorsError = () => Object.assign(new Error(ec.message.getErrorsString()), ec.message.errorMark())
-// A service called without artifact authorization (the caller checks first): its results, its errors thrown.
-const call = (name, parameters = {}) => {
-    const out = ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
+// Service results, with message errors thrown so callers do not mistake a failed call for an empty result.
+function results(builder) {
+    const out = builder.call() || {}
     if (ec.message.hasError()) throw errorsError()
     return out
 }
-// A call whose failure is expected and independent: in a transaction and error frame of its own, its errors thrown and
-// cleared from the caller's.
-function probe(name, parameters) {
+// An expected failure is isolated in a transaction and message frame of its own. Never retry a denied call.
+function isolated(builder) {
     ec.message.pushErrors()
     try {
-        const result = ec.service.sync().name(name).parameters(parameters).disableAuthz().requireNewTransaction(true).call() || {}
-        if (ec.message.hasError()) throw errorsError()
-        return result
+        return results(builder().requireNewTransaction(true))
     } finally {
         ec.message.clearErrors()
         ec.message.popErrors()
     }
 }
 
+const call = (name, parameters = {}) => results(ec.service.sync().name(name).parameters(parameters))
+// A call with authorization off, as the user still: a write the calling service has answered for itself and that need not be of
+// the organizations the entity filters of the user's grant hold writes to. One call only: what its rules call in turn is held to them.
+const uncheckedCall = (name, parameters = {}) => results(ec.service.sync().name(name).parameters(parameters).disableAuthz())
+const probe = (name, parameters = {}) => isolated(() => ec.service.sync().name(name).parameters(parameters))
+const uncheckedProbe = (name, parameters = {}) =>
+    isolated(() => ec.service.sync().name(name).parameters(parameters).disableAuthz())
+const checkedCall = (name, parameters = {}) => call(name, parameters)
+const checkedProbe = (name, parameters = {}) => probe(name, parameters)
+
+// An email address or a phone number as it may be shown before its owner has signed in: enough for them to know it by. More
+// shows up to three letters of an email address, never above half of its name, and four digits of a number. One masked already
+// stays as it is.
+const MASK = "\u2022\u2022\u2022"
+function maskedAddress(address, more = false) {
+    const shown = text(address)
+    if (shown.includes(MASK)) return shown
+    const at = shown.lastIndexOf("@")
+    if (at <= 0) return MASK + shown.slice(more ? -4 : -2)
+    return shown.slice(0, more ? Math.max(1, Math.min(3, Math.floor(at / 2))) : 1) + MASK + shown.slice(at)
+}
+// The addresses a choice is made of, each masked: of those that read the same a little more shows, and what still does is numbered.
+function maskedAddresses(addresses) {
+    const alike = (list, value) => list.filter(other => other === value).length
+    const short = addresses.map(address => maskedAddress(address))
+    const shown = short.map((mask, index) => (alike(short, mask) > 1 ? maskedAddress(addresses[index], true) : mask))
+    return shown.map((mask, index) => (alike(shown, mask) > 1 ? mask + " (" + alike(shown.slice(0, index + 1), mask) + ")" : mask))
+}
+
 ;({
     blank,
     text,
+    maskedAddress,
+    maskedAddresses,
     textOrNull,
     dec,
     yes,
@@ -261,9 +305,17 @@ function probe(name, parameters) {
     dayKey,
     dayText,
     calendarDateText,
+    calendarDayText,
     dayNumber,
     active,
     rowInEffect,
+    checkedFind,
+    checkedOne,
+    checkedOneWith,
+    checkedRows,
+    checkedRowsIn,
+    checkedCall,
+    checkedProbe,
     find,
     one,
     oneWith,
@@ -281,5 +333,7 @@ function probe(name, parameters) {
     check,
     errorsError,
     call,
-    probe
+    uncheckedCall,
+    probe,
+    uncheckedProbe
 })

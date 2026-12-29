@@ -202,7 +202,8 @@ pub(crate) fn clean(text: &str) -> (String, Vec<(usize, String)>) {
     };
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(&markup::strip_reserved(text)));
+    let text = markup::strip_reserved(text);
+    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(&text)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let state = tokenizer.sink.state.into_inner();
@@ -338,19 +339,14 @@ impl State {
                     "http://www.w3.org/1999/xlink"
                 };
                 (value.trim() != expected).then(|| format!("a namespace other than {expected}"))
-            } else if kept == "style" {
-                markup::check_css(value, &policy, None)
-                    .first()
-                    .map(|found| found.message.clone())
-            } else if value.to_ascii_lowercase().contains("url(") {
-                let lower = value.to_ascii_lowercase();
-                let outside = lower
-                    .split("url(")
-                    .skip(1)
-                    .any(|rest| !rest.trim_start().trim_start_matches(['"', '\'']).starts_with('#'));
-                outside.then(|| "url() outside the SVG".to_string())
             } else {
-                None
+                let css = kept == "style" || markup::URL_ATTRIBUTES.contains(&kept);
+                let refused = css
+                    .then(|| markup::check_css(value, &policy, None).into_iter().next())
+                    .flatten();
+                refused.map(|found| found.message).or_else(|| {
+                    (kept != "style" && markup::url_outside(value)).then(|| "url() outside the SVG".to_string())
+                })
             };
             if let Some(reason) = unsafe_reason {
                 self.problems

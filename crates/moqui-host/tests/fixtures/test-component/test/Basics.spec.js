@@ -10,6 +10,7 @@ spec({
         ec.artifactExecution.disableAuthz()
         call("create#moqui.basic.EnumerationType", { enumTypeId: "FixtureType", description: "Fixture Type" })
         call("create#moqui.security.UserAccount", { userId: "FixtureUser", username: "fixture", userFullName: "Fixture User" })
+        call("create#moqui.security.UserGroup", { userGroupId: "FixtureGroup", description: "Fixture group" })
         ec.artifactExecution.enableAuthz()
     },
     setup() { ec.artifactExecution.disableAuthz() },
@@ -34,11 +35,11 @@ feature("a component service with a pinned id and clock", {
 
 feature("entity-auto fromDate is the effective time", {
     when() {
-        const { userGroupMemberId } = call("create#moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId: "FixtureUser" })
+        const { userGroupMemberId } = call("create#moqui.security.UserGroupMember", { userGroupId: "FixtureGroup", userId: "FixtureUser" })
         return {
             member: ec.entity.find("moqui.security.UserGroupMember").condition("userId", "FixtureUser").one(),
             errs: checkData(`<entity-facade-xml>
-                <moqui.security.UserGroupMember userGroupMemberId="${userGroupMemberId}" userGroupId="ADMIN" userId="FixtureUser" fromDate="${effectiveTime}"/>
+                <moqui.security.UserGroupMember userGroupMemberId="${userGroupMemberId}" userGroupId="FixtureGroup" userId="FixtureUser" fromDate="${effectiveTime}"/>
             </entity-facade-xml>`),
         }
     },

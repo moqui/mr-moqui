@@ -27,8 +27,7 @@ const COUNTS = { CcaGoing: 'goingCount', CcaMaybe: 'maybeCount', CcaNo: 'noCount
 const DATE = 'EEE d MMM yyyy'
 const TIME = 'HH:mm'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const millis = (value) => (value == null || value === '' ? null : Number(value))
 const now = () => Number(ec.user.nowTimestamp)
 const localize = (text) => ec.l10n.localize(text)
@@ -38,8 +37,7 @@ const words = (value) => String(value ?? '').replace(/\s+/g, ' ').trim()
 const paragraph = (value) => String(value ?? '').replace(/\r\n?/g, '\n').split('\n').map((line) => line.replace(/[ \t]+/g, ' ').trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 const message = (err) => (err && err.message ? err.message : String(err))
-const appRoot = () => (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '')
-const roomLink = (chatRoomId, eventSeq) => `${appRoot()}/Chat?chatRoomId=${encodeURIComponent(chatRoomId)}&eventSeq=${eventSeq}`
+const { roomLink } = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js')
 
 /** A refusal: its message an error, its reason code in the answer. */
 function refuse(reasonCode, text) {
@@ -238,8 +236,8 @@ function cancelReminders(answers) {
     if (blank(row.chatMessageReminderId)) continue
     try {
       const reminder = find(REMINDER).condition('chatMessageReminderId', row.chatMessageReminderId).forUpdate(true).one()
-      if (reminder && reminder.statusEnumId === 'CrmPending' && reminder.userId === row.userId) {
-        reminder.set('statusEnumId', 'CrmCancelled')
+      if (reminder && reminder.statusId === 'CrmPending' && reminder.userId === row.userId) {
+        reminder.set('statusId', 'CrmCancelled')
         reminder.update()
       }
     } catch (err) {
@@ -262,7 +260,7 @@ function create(p) {
   if (!check.fields) return Object.assign(out, check)
   const fields = check.fields
   const sent = ec.service.sync().name(CHAT + 'send#Message').parameters({ chatRoomId: p.chatRoomId, body: linesHtml(fallbackLines(fields), true),
-    threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null, roomUrl: p.roomUrl || null }).call()
+    threadRootEventSeq: p.threadRootEventSeq ?? null, clientRef: p.clientRef || null }).call()
   if (ec.message.hasError()) return Object.assign(out, { reasonCode: (sent && sent.reasonCode) || null })
   out.eventSeq = sent.eventSeq
   out.event = sent.event
@@ -521,9 +519,9 @@ function moveReminders(chatRoomId, eventSeq, start) {
   for (const row of answers) {
     try {
       const reminder = find(REMINDER).condition('chatMessageReminderId', row.chatMessageReminderId).forUpdate(true).one()
-      if (!reminder || reminder.statusEnumId !== 'CrmPending' || reminder.userId !== row.userId) continue
+      if (!reminder || reminder.statusId !== 'CrmPending' || reminder.userId !== row.userId) continue
       const at = start - Number(row.remindMinutes || 0) * MINUTE
-      if (at < now() + MINUTE) reminder.set('statusEnumId', 'CrmCancelled')
+      if (at < now() + MINUTE) reminder.set('statusId', 'CrmCancelled')
       else reminder.set('remindDate', new Date(at))
       reminder.update()
     } catch (err) {

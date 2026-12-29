@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The record of a GPU's probe against the CPU (plans/Candle-Vulkan.md §5, VK4): `ml@device` `auto` takes a GPU that is
+//! The record of a GPU's probe against the CPU (plans/archive/Candle-Vulkan.md §5, VK4): `ml@device` `auto` takes a GPU that is
 //! not a discrete one (an integrated, virtual or other Vulkan GPU) only where it is the best device there is and it won
 //! a short benchmark against the CPU. The engine (`moqui_ml::device`) measures it the first time `auto` meets such a GPU
 //! and keeps it here, in the kernel cache (the models location's `.kernels`, beside candle's Vulkan pipeline cache):

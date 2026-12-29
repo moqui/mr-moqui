@@ -43,6 +43,7 @@ pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
 ) -> Result<(), String> {
     rust_service!(map, run_as_sender)?;
+    rust_service!(map, get_caller_scope)?;
     Ok(())
 }
 
@@ -73,6 +74,18 @@ pub fn account_state(
         // a sign-in lock whose window passed: the next sign-in clears it, and a send does not wait for one
         Some(_) => "ok",
     }
+}
+
+/// `get#CallerScope`: out `narrowScope`, the scope of the narrow credential the caller's work goes by, if any.
+fn get_caller_scope(
+    _parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let scope = crate::user::withhold::floor_scope();
+    Ok(BTreeMap::from([(
+        "narrowScope".to_string(),
+        scope.map_or(Value::Null, Value::string),
+    )]))
 }
 
 /// `run#AsSender`: `serviceName` (one of [`ALLOWED`]) with `parameters` as `userId`, after the account and app checks.
@@ -126,7 +139,9 @@ fn run_as_sender(
         Some(Value::Map(map)) => map.iter().map(|(key, value)| (key.clone(), value.clone())).collect(),
         _ => BTreeMap::new(),
     };
+    let scope = text(parameters.get("narrowScope"));
     let ran = crate::user::as_user(&user, || {
+        crate::user::withhold::set_narrowing(None, scope.as_deref());
         ExecutionContext::with_current(
             |ec| -> (Option<&'static str>, Option<BTreeMap<String, Value>>, String) {
                 // the app's screens, root first, each checked as a render of the request checks it: every screen on

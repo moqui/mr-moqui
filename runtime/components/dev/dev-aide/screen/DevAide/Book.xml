@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Book (plans/Dev-HEMP.md §9): the HEMP book in the component's book/ directory, a chapter a page. The chapter is the
+<!-- Book (plans/archive/Dev-HEMP.md §9): the HEMP book in the component's book/ directory, a chapter a page. The chapter is the
     screen's extra path (Book/Gathering-Requirements.md), README.md with none, so the chapters' relative links open the
     chapters they name here; figures/<name> is the transition that sends a figure, so an image's relative link shows it.
     The contents on the left, the chapter in the middle, and that chapter's headings on the right (On this page).
@@ -41,7 +41,7 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="search"><default-response url="."/></transition>
+    <transition name="search" method="get"><default-response url="."/></transition>
 
     <actions>
         <script><![CDATA[

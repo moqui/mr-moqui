@@ -60,12 +60,9 @@ const WEEK_MILLIS = 7 * 86400000
 const PENDING_SESSION = 'moqui.chat.ChatExpirySession'
 const REMINDER = 'moqui.chat.ChatMessageReminder'
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 // a setting by its conf selector (chat@view-once-days), empty when it is not set
 const property = (name) => String(ec.factory.getConfValue(name) || '').trim()
-const millis = (value) => (value == null || value === '' ? null : ec.user.timestampMillis(value))
 const nowMillis = (p) => (p && p.nowMillis != null && String(p.nowMillis) !== '' ? Number(p.nowMillis) : millis(ec.user.nowTimestamp))
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 const message = (err) => (err && err.message ? err.message : String(err))
@@ -512,8 +509,8 @@ function expireRoom(p) {
     find(OPEN).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
     find(CHANGE).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
     // a reminder of what went is not sent (phase 15's ChatMessageReminder: dropped, as for a message deleted)
-    find(REMINDER).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).condition('statusEnumId', 'CrmPending')
-      .updateAll({ statusEnumId: 'CrmDropped', reasonCode: 'messageGone' })
+    find(REMINDER).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).condition('statusId', 'CrmPending')
+      .updateAll({ statusId: 'CrmDropped', reasonCode: 'messageGone' })
     deletedCount += find(EVENT).condition('chatRoomId', chatRoomId).condition('eventSeq', 'in', chunk).deleteAll()
   }
   // the thread roots that stand: their count and last reply

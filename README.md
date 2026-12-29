@@ -10,10 +10,11 @@
 >   it to the internet. The first security review is finished (every finding fixed, accepted, refuted or carried to
 >   [plans/Remaining-Work.md](plans/Remaining-Work.md#sessions-notifications-and-security), 2026-11-27); its register
 >   is [plans/archive/Security-Review.md](plans/archive/Security-Review.md) and its map
->   [docs/security/](docs/security/Attack-Surface.md). Until 0.1.0 findings, open vulnerabilities included, are recorded
->   openly in this repository: with no production systems to protect, the repository is the project's internal
->   disclosure. From 0.1.0 the project follows Moqui Java's policy: a vulnerability is reported
->   privately to the board ([SECURITY.md](SECURITY.md)) and kept in the board's private repository until it is fixed.
+>   [docs/security/](docs/security/Attack-Surface.md). No security review has read mr-home and
+>   mr-three yet. Until 0.1.0 findings, open vulnerabilities included, are recorded openly in this repository: with no
+>   production systems to protect, the repository is the project's internal disclosure. From 0.1.0 the project follows
+>   Moqui Java's policy: a vulnerability is reported privately to the board ([SECURITY.md](SECURITY.md)) and
+>   kept in the board's private repository until it is fixed.
 
 Moqui is a framework for building business applications. An application is a component made of artifacts written in
 XML: entities for the data model, services for the logic, and screens and forms for the user interface, with rules
@@ -31,10 +32,13 @@ under [Applications](#applications).
 
 ## Quick Start
 
+A release's builds (the server for Linux and macOS, the desktop and Android apps) and what to know before using them
+are in [Downloads](docs/Downloads.md). To build from source:
+
 ```sh
 git clone https://github.com/moqui/mr-moqui.git
 cd mr-moqui
-./moq component-get apps   # Optional: the applications (Marble ERP, IronStone BOSS and PASS, with Mantle)
+./moq component-get apps   # Optional: the applications (Marble ERP, IronStone BOSS, PASS, HOME and THREE, with Mantle)
 ./moq build                # Every feature and the dev tools; --lite for a smaller, quicker build
 ./moq load                 # Load all data, including demo; the first run on an empty database loads it too
 ./moq trust-dev-cert       # Trust the localhost development CA for this user (macOS, Linux and Windows; moq.cmd on Windows)
@@ -84,8 +88,8 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
 - **Maps.** A Maps app with saved views and map providers, a local map beside any address, and optional Overture data
   for places, buildings and address matching ([Maps](docs/tools/Maps.md)).
 - **Files and sync.** CalDAV, CardDAV, WebDAV and SFTP for phones and desktop apps ([Sync](docs/interfaces/Sync.md)).
-- **Git hosting and CI.** Repositories over HTTPS and SSH with merge requests, and pipelines on Docker or Podman
-  runners ([Git-Hosting](docs/interfaces/Git-Hosting.md), [Pipelines](docs/interfaces/Pipelines.md)).
+- **Git hosting and CI.** Repositories over HTTPS and SSH with merge requests, mirrors of whole lists of repositories (what
+  MR Moqui is built from, among others), and pipelines on Docker or Podman runners ([Git-Hosting](docs/interfaces/Git-Hosting.md), [Pipelines](docs/interfaces/Pipelines.md)).
 - **Agents and models.** The Assist drawer, whose writes wait for the user's approval, an MCP server and client, an
   A2A server and client, and an OpenAI-compatible gateway ([Assist](docs/ai/Assist.md), [MCP](docs/ai/MCP.md),
   [A2A](docs/ai/A2A.md), [Gateway](docs/ai/Gateway.md)); coding agents on conversations
@@ -109,7 +113,8 @@ Use `./moq clean` to prune obsolete build artifacts or `./moq clean-dev` to rese
   ([Terminal](docs/ui/Terminal.md)); type declarations, `check`, `lint` and a language server
   ([JS-Types-Tooling](docs/dev/JS-Types-Tooling.md)); server and browser specs and load scripts in JavaScript
   ([JS-Testkit](docs/dev/JS-Testkit.md), [JS-Test-Client](docs/dev/JS-Test-Client.md),
-  [Load-Runner](docs/tools/Load-Runner.md)); Markdown docs of the artifacts ([Autodoc](docs/dev/Autodoc.md)); and the
+  [Load-Runner](docs/tools/Load-Runner.md)); an app gate on production-scale data, `./moq gate`
+  ([Gate](docs/tools/Gate.md)); Markdown docs of the artifacts ([Autodoc](docs/dev/Autodoc.md)); and the
   release audit and release test ([Before a release](docs/Build-Test.md#before-a-release)).
 - **Native components.** A component can add Rust beside its XML: services, tools, resource schemes and template
   renderers in a `Cargo.toml` and `src/` next to its `component.xml`, which `./moq build` links into the binary
@@ -129,14 +134,14 @@ out under `runtime/components/addon/`. The repository, its directory and its `co
 | [mr-boss](https://github.com/moqui/mr-boss) | IronStone BOSS, the Business OS Suite: sixteen apps in one shell, from Commons and Comms (groupware and communication) through Sales, Warehouse, Accounting and People | Built |
 | [mr-pass](https://github.com/moqui/mr-pass) | IronStone PASS, the Public Application Software Suite: Forum, Shop, Smithy (git hosting), and the customer and supplier pages of the BOSS apps | Built |
 | [mr-marble](https://github.com/moqui/mr-marble) | Marble ERP and the Simple Screens library it is built from, ported from Moqui Java | Ported |
-| [mr-l10n](https://github.com/moqui/mr-l10n) | Language packs: Spanish and Simplified Chinese | Covers the framework, Mantle, Marble, the BOSS apps, and PASS |
-| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | In design |
-| [mr-three](https://github.com/moqui/mr-three) | IronStone THREE: 3D in business screens, and a town to walk through to reach them | In design |
+| [mr-l10n](https://github.com/moqui/mr-l10n) | Language packs: Spanish and Simplified Chinese | Covers the framework, Mantle, Marble, the BOSS apps, HOME and PASS |
+| [mr-home](https://github.com/moqui/mr-home) | IronStone HOME: BOSS's capabilities for a household | Being built. Today, Household, Commons, Comms, Home Lab and Maps work. The other apps are designs |
+| [mr-three](https://github.com/moqui/mr-three) | IronStone THREE: 3D in business screens, and a town to walk through to reach them | Being built. Working: viewers of boxes, racks, packing and product sizes in the business screens, the town as a map, a directory and in 3D, and meetings in 3D. Its characters do not talk yet |
 
 ```sh
-./moq component-get apps      # The 'apps' set: mr-marble, mr-boss and mr-pass, and mr-mantle, which they depend on
+./moq component-get apps      # The 'apps' set: mr-marble, mr-boss, mr-pass, mr-home and mr-three, and mr-mantle, which they depend on
 ./moq component-get mr-boss   # One component and what it depends on
-./moq component-get mr-l10n mr-home mr-three
+./moq component-get mr-l10n   # The language packs
 ./moq git-pull                # Pull this repository, each component's and the GPL helper's
 ```
 
@@ -207,7 +212,7 @@ Reference guides for built features are in [`docs/`](docs/), by tier and area wi
 [`docs/README.md`](docs/README.md). The two most people start with:
 
 - [Build and Test](docs/Build-Test.md): building from source, the build packages and their features, the `./moq`
-  tasks, the Rust tests and component specs, and the checks to run before a commit and before a release
+  tasks, the Rust tests and component specs, and the checks to run before a commit, at the end of a work session and before a release
   ([Validation](docs/Build-Test.md#validation)).
 - [Run and Deploy](docs/Run-Deploy.md): the runtime directory and conf, HTTPS certificates and ports, production
   archives, clusters, and PASS and team topologies; Podman and systemd are in [`podman/README.md`](podman/README.md); Kubernetes pins and the kind lab in [`deploy/README.md`](deploy/README.md).

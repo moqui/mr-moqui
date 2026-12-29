@@ -147,7 +147,7 @@ takes an `<else>`.
 
 ```js
 if (true) {
-    var call_service_result = ec.service.callXml("mantle.party.PartyServices.find#Party", 0, null, ec.context, null);
+    var call_service_result = ec.service.callXml("mantle.party.PartyServices.find#Party", 0, null, ec.context, null, "found");
     if (call_service_result != null) found = Object.assign({}, found || {}, call_service_result);
     if (ec.message.hasError()) return;
 }
@@ -158,14 +158,53 @@ if (true) {
 | `name` | The service; a `${}` in it is expanded |
 | `in-map` | An expression for the parameters. `true` or `context` passes the whole context, of which the service takes its declared in-parameters |
 | `<field-map field-name from value/>` | One parameter: `from` is an expression, `value` is text, and with neither the value is the name `field-name` |
-| `out-map` | The name the results are assigned to, merged over what it holds. With `out-map-add-to-existing="false"` it is replaced. `context` puts each result in the context by name |
+| `out-map` | The name the results are assigned to, merged over what it holds. With `out-map-add-to-existing="false"` it is replaced. `context` puts each result in the context by name. In a screen, a value that came with the request and that nothing has set is not part of the results ([below](#an-out-map-and-the-requests-values)) |
 | `transaction` | `ignore`, `force-new`, `cache`, `force-cache`; `transaction-timeout` in seconds |
-| `disable-authz="true"` | The call runs with authorization off |
+| `disable-authz="true"` | Turn off authorization for this synchronous call only. A service it calls as a signed-in user is checked by default. [Nested calls and queued work](JS-Service-Scripts.md#authorization) |
 | `multi="true"` | A multi call: once for each row of `name_0`, `name_1` parameters, each row's value first and the plain one for a name the row lacks. In a multi call a screen transition makes itself (not one of the services it calls), a posted `name_N` is taken only for a row field of the screen's multi forms that post to the transition (all in-parameters when none does, or a form's fields are assembled), and never for a name the path's screens or the transition pin: an always-actions `set` field, a `parameter` with `from` or `value`; a name a `script` assigns is not seen (SEC-RTE-81). `multi="parameter"` does that when the request's `_isMulti` is `true` |
 | `ignore-error="true"` | An error the call leaves is logged and cleared. An error that stood before it (which keeps the call from running) stays. Otherwise the actions return. A `clearErrors()` script right after one does nothing more (the call's errors are already gone): they can be deleted, and an optional call replaces most |
 | `optional="true"`, `failure-field` | A read the page can do without (Big-Reviews1 4.6): flag 64 of `callXml`, which answers `{out, failure}` (`ec.service.sync()...optional()` in a script). It runs in a transaction of its own, so it does not see the caller's uncommitted writes and must not write or lock what the caller wrote (it would wait on the caller's suspended transaction); when it refuses or fails its errors are taken back, with the calls skipped under it, the `out-map` gets nothing and the actions go on. With errors standing before it, it does not run, they stay, and the actions return there as after a plain call. `failure-field` is set to null when it worked, else to `{kind, code, reason}`: `refusal` (validation, and a thrown coded text such as `RECORD_UNAVAILABLE: ...`, for the optional call only), `unauthorized`, `authenticationRequired`, `fault` (its text stays in the log; the page gets one warning message for the request) or `skipped`. `code` is a refusal's `CODE: ` prefix, `reason` its words (at most 300 characters) or a fixed sentence. Refused when the actions load with `ignore-error`, `async`, `multi`, or a `transaction` other than `force-new` or `force-cache`, and `failure-field` without it |
 | `async="true"` | `ec.service.async().name(...).parameters(...).call()`. `async="distribute"` is refused when the actions load, and so is an `out-map` on an async call, which has no results to give |
 | `web-send-json-response` | `true` sends the results as the JSON response, a name sends that out-parameter; sent before the error check |
+
+#### An out-map and the request's values
+
+In a screen, a transition or an agent tool every value of the request (of the page, for a tool) is a context name, so a request can have a value under a name the
+actions use for results. After a `<service-call>` such a name holds the service's answer alone:
+
+- **`out-map="found"`.** When `found` is still what the request sent, the results begin a map of their own. After a call that
+  failed and that the actions go on from (`ignore-error`, `optional`), `found` is null.
+- **`out-map="context"`.** An out-parameter that the service declares and left out is null when its name is still what the
+  request sent, also after a call that failed and that the actions go on from. An in-parameter of the service keeps its
+  value, and so does a `<parameter>` that the transition or a screen on its path declares.
+
+A name is no longer the request's once something sets it: a `<set>`, a `<script>`, an entity find, an earlier call, or a
+`<parameter>` without `from` and `value`, which takes the request's value for the screen. So a map that the actions set
+before the call is merged, and a default that they set before it stays when the answer has no value for it. Changing a
+member of a map that came with the request does not make the map the screen's; assign it first. After a plain call that
+failed the request's values stay as they were, for the error response. In a service nothing is the request's: its context
+holds its own parameters.
+
+This is what the `<service-call>` element does. A script that calls a service takes the answer as it is, or merges it into
+a map of its own (`report = null` first, as the Accounting reports of mr-boss do; `found = Object.assign({}, found || {},
+answer)` alone keeps the request's `found`).
+
+A call that a condition, a loop or an earlier `<return>` passes by sets nothing. In the `actions`, `always-actions` and
+`pre-actions` of a screen and the `actions` of a section, two kinds of `<service-call>` may be passed by: one within
+another element, and one after an element that holds a `<return>`. The `out-map` name (not `context`) of such a call is null
+from their start when it is still what the request sent, so `<if condition="detail == null">` reads for a page that no
+parent screen gave `detail`. Declare a `<parameter>` for a name that the request is to give. In a transition's actions such a
+name keeps the request's value: set it to null before the condition.
+
+This holds for the names of the element's own calls, from when it starts, and for the screens and widgets after it:
+
+- A screen on the path runs its `always-actions` before those of its subscreens. A name that only a subscreen's call
+  sets is therefore still the request's in the parent's `always-actions`, and one that the parent's call may set is the
+  parent's (its answer or null) in every subscreen.
+- A `<set>`, an `<entity-find>` or an `<entity-find-one>` that a condition passes by leaves its name as it is, the request's
+  value too. Set the name to null before the condition where the page reads it as its own.
+
+Declare as `<parameter>` what a screen takes under the name of a result that one of its calls may leave out.
 
 ### Entity finds
 
@@ -208,7 +247,8 @@ it uses the fields of the context; `auto-field-map` may also be an expression fo
 | `<limit-range start size/>` | `.offset(start).limit(size)` |
 | `<limit-view view-index view-size/>` | `.offset((index - 1) * size).limit(size)` |
 | `<use-iterator/>` | `.iterator()` in place of `.list()`, unless the find is cached |
-| `<search-form-inputs input-fields-map default-order-by skip-fields paginate require-parameters>` | `.searchFormMap(inputMap, defaults, skipFields, defaultOrderBy, paginate, genericInput)`, the input map being the context when not given, `genericInput` true when the `entity-find`'s `entity-name` is expanded (`${aen}`). `<default-parameters>` gives the defaults |
+| `<nearest field text-from vector-from limit min-score score-list/>` | `.nearest("field", {text, vector, limit, minScore})`: the rows nearest to the text or vector by a `type="vector"` field, nearest first ([Vector-Search.md](../data/Vector-Search.md)); `score-list` names a list set to `find.nearestScores()` after the run. One of `text-from` and `vector-from`; not with `order-by`, `limit-range`, `limit-view`, `use-iterator`, `search-form-inputs` or `cache="true"` |
+| `<search-form-inputs input-fields-map default-order-by skip-fields paginate require-parameters>` | `.searchFormMap(inputMap, defaults, skipFields, defaultOrderBy, paginate, genericInput)`, the input map being the context when not given, `genericInput` true when the `entity-find`'s `entity-name` is expanded (`${aen}`). `skip-fields` and `default-order-by` are expanded when the find runs, so what a list skips can go by who reads it (`skip-fields="note${costShown ? '' : ',cost'}"`): a skipped field takes no condition in any form (`_op`, `_from` and the others) and no order. The default order is the list's own and may name any field, so a request's order goes in the input map, never in it. `<default-parameters>` gives the defaults |
 
 A find with `search-form-inputs` that paginates also sets `<list>Count`, `<list>PageIndex`, `<list>PageSize`,
 `<list>PageMaxIndex`, `<list>PageRangeLow` and `<list>PageRangeHigh`, which a form-list's pagination reads.
@@ -223,7 +263,7 @@ A find with `search-form-inputs` that paginates also sets `<list>Count`, `<list>
 | `<entity-update value-field/>`, `<entity-delete value-field/>` | `value.update();`, `value.delete();` |
 | `<entity-sequenced-id-primary value-field/>`, `<entity-sequenced-id-secondary value-field/>` | `value.setSequencedIdPrimary();`, `value.setSequencedIdSecondary();` |
 | `<entity-delete-related value-field relationship-name/>` | `value.deleteRelated("relationship");` |
-| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();` |
+| `<entity-delete-by-condition entity-name>` | The find of its conditions, then `.deleteAll();`, which refuses a name of an `econdition-object` map that the entity does not have |
 
 `disable-authz="true"` on `entity-create`, `entity-update`, `entity-delete` and the sequenced id elements wraps the
 call:
@@ -307,13 +347,18 @@ is its first child element only.
   returns. Setting the bare name `statusId` changes only the rule's frame.
 - A rule is skipped while `ec.message` has an error unless it has `run-on-error="true"`.
 - A failure is reported as "service ECA `<id>` on `<when>` of `<service>`: ...".
-- `tx-commit` and `tx-rollback` rules run on a service worker when the transaction ends, in a context and
-  transaction of their own, as the user and with the authorization the call had. A call's `tx-commit` rules are also
-  written to the outbox (`moqui.service.job.ServiceOutbox`) in the transaction that commits, and their run deletes
-  that row in its own transaction: when the process stops before they run, the service queue is full, or their run
-  fails, the scheduler runs them from the row a minute or more later (up to five attempts). So a `tx-commit` rule runs
-  at least once, and a rule with an effect outside the database, such as sending an email, checks that it has not
-  already had it (plans/archive/High-Level-Review.md HL-025).
+- `tx-commit` and `tx-rollback` rules run on a service worker when the transaction ends, in a context of their own, as
+  the user and with the authorization the call had. Each rule runs in a transaction of its own and is independent of
+  the others: one that fails, by an error or by error messages it leaves, is logged with its id and rolls back alone,
+  and the rules after it still run. A call's `tx-commit` rules are also written to the outbox
+  (`moqui.service.job.ServiceOutbox`) in the transaction that commits, and their run deletes that row: when the process
+  stops before they run or the service queue is full, the scheduler runs them from the row a minute or more later. A
+  rule that failed is kept in a row of its own (its `pendingRules`), which the scheduler tries alone later, up to five
+  attempts, so the rules that ran are not run again. So a `tx-commit` rule runs at least once, and a rule with an
+  effect outside the database, such as sending an email, checks that it has not already had it
+  (plans/archive/High-Level-Review.md HL-025). A call with a value under a secret's name (`newPassword`, `clientSecret`,
+  `apiKey`) is not kept in the outbox: its rules run once, after the commit, and on the caller's thread when the service
+  queue is full or stopping. Give a rule an `id`: it names the rule in the log and in the outbox.
 - **A refusal needs `force-new`.** A `pre-service` rule that calls a service which adds an error stops the guarded
   service. The refusing service joins the guarded service's transaction and marks it rollback-only, so the user sees
   a second error, "Transaction marked for rollback ...", beside the refusal. Give the refusing service

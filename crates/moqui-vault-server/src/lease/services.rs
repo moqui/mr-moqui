@@ -166,21 +166,29 @@ fn ask_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// A lease row for a reader: its state and the signed statement (which the dialog shows, never a column), with the
-/// item keys an approver unwraps and seals.
+/// A lease row for a reader: its state and the signed statement (which the dialog shows, never a column), and for one who
+/// may approve it (`approves`) the item keys their client unwraps and seals.
 fn lease_answer(
     facade: &EntityFacade,
     row: &EntityValue,
     held_here: bool,
+    approves: bool,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     let lease = lease_of_row(row)?;
     let mut wrapped = serde_json::Map::new();
+    let mut origins = serde_json::Map::new();
     for item in &lease.items {
         if let Some(item_row) = find(facade, ITEM)?
             .eq("vaultItemId", Value::string(&item.item_id))
             .one()?
         {
-            wrapped.insert(item.item_id.clone(), json!(field(&item_row, "wrappedItemKey")));
+            if approves {
+                wrapped.insert(item.item_id.clone(), json!(field(&item_row, "wrappedItemKey")));
+            }
+            let origin = field(&item_row, "depositOrigin");
+            if !origin.is_empty() && origin != "proved" {
+                origins.insert(item.item_id.clone(), json!(origin));
+            }
         }
     }
     let lease_key = key::verifying_key()?;
@@ -189,6 +197,7 @@ fn lease_answer(
         ("lease", value(&lease_json(&lease))),
         ("statusId", Value::string(shown_status(row))),
         ("wrappedItemKeys", value(&Json::Object(wrapped))),
+        ("unprovedItems", value(&Json::Object(origins))),
         ("leaseKey", Value::string(hex(lease_key.as_bytes()))),
         (
             "leaseKeyFingerprint",
@@ -224,7 +233,8 @@ fn get_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
     let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
         .ok_or_else(|| fail("No execution context is entered"))?;
     let held = registry(&factory).holds(&lease_id);
-    lease_answer(facade, &row, held)
+    let approves = approvers(facade, &field(&row, "vaultId"))?.contains(&me);
+    lease_answer(facade, &row, held, approves)
 }
 
 /// A lease row in a list: what the vault screens show, never a sealed key.
@@ -360,8 +370,10 @@ fn approve_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("An approval is signed by its approver, the caller"));
     }
     let mine = crate::personal::my_key(facade, &me)?;
-    let verify = crate::personal::public_of(&mine)?.verify;
-    approval.verify(&lease, &verify).map_err(refused)?;
+    let public = crate::personal::public_of(&mine)?;
+    approval.verify(&lease, &public.verify).map_err(refused)?;
+    // as the member that holds the lease checks again: the approver hears it now, not the operation later
+    super::require_listed_approver(facade, &vault_id, lease.key_version, &mine, &public)?;
     let named: Vec<&str> = lease.items.iter().map(|item| item.item_id.as_str()).collect();
     let mut sealed: Vec<&str> = approval.sealed.iter().map(|s| s.item_id.as_str()).collect();
     sealed.sort_unstable();
@@ -418,9 +430,6 @@ fn revoke_vault_lease(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail(format!("The lease {lease_id} has ended")));
     }
     mark_ended(facade, &lease_id, REVOKED, None, "revoked")?;
-    let factory = moqui_core::context::ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory()))
-        .ok_or_else(|| fail("No execution context is entered"))?;
-    registry(&factory).forget(&lease_id);
     tell_member(facade, &lease_id, &field(&row, "clusterMemberId"), "revoked");
     Ok(out([
         ("leaseId", Value::string(lease_id)),

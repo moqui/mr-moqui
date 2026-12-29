@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use moqui_core::context::ComponentInfo;
+
 use super::*;
 
 #[test]
@@ -39,5 +41,82 @@ fn a_save_replaces_the_file_whole_and_keeps_its_mode() {
     assert_eq!(names, ["MoquiConf.xml"]);
     assert_eq!(text_hash(&text), text_hash(&text.clone()));
     assert_ne!(text_hash(&text), text_hash("<moqui-conf/>"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A save by a person whose sign-in is not recent is refused with the file as it was, and taken once they signed in again
+/// (docs/security/Recent-Auth.md). The one conf file here that can be saved is a component's, in a directory of its own.
+#[test]
+fn a_save_asks_for_a_recent_sign_in() {
+    let dir = std::env::temp_dir().join(format!("moqui-conf-save-{}", std::process::id()));
+    let component = dir.join("app");
+    std::fs::create_dir_all(dir.join("framework/conf")).unwrap();
+    std::fs::create_dir_all(&component).unwrap();
+    std::fs::write(dir.join("framework/conf/MoquiDefaultConf.xml"), "<moqui-conf/>").unwrap();
+    let path = component.join("MoquiConf.xml");
+    std::fs::write(&path, "<moqui-conf/>").unwrap();
+    let app = ComponentInfo {
+        name: "app".to_string(),
+        version: String::new(),
+        location: component,
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    };
+    let context = ExecutionContextFactory::test_context_with_components(
+        "<moqui-conf/>",
+        moqui_core::service::ServicePools::idle(),
+        dir.join("framework"),
+        vec![app],
+    );
+    let entity = moqui_core::testing::open();
+    context.factory().set_entity(entity.clone());
+    let _entered = context.enter();
+    {
+        let _authz = context.disable_authz();
+        let row = |name: &str, fields: &[(&str, &str)]| {
+            let mut row = entity.make_value(name).unwrap();
+            for (field, value) in fields {
+                row.set(*field, Value::string(*value));
+            }
+            if name != "moqui.security.UserAccount" {
+                row.set("fromDate", moqui_core::user::stamp_value(1_000));
+            }
+            row.create(&entity).unwrap();
+        };
+        row(
+            "moqui.security.UserAccount",
+            &[("userId", "CONF_ADMIN"), ("username", "conf.admin")],
+        );
+        row(
+            "moqui.security.UserGroupMember",
+            &[("userId", "CONF_ADMIN"), ("userGroupId", "ADMIN")],
+        );
+        let grant = [
+            ("userGroupPermissionId", "CONF_EDITOR"),
+            ("userGroupId", "ADMIN"),
+            ("userPermissionId", EDIT_PERMISSION),
+        ];
+        row("moqui.security.UserGroupPermission", &grant);
+    }
+    moqui_core::user::internal_login_user("conf.admin").unwrap();
+    let text = "<moqui-conf>\n    <instance purpose=\"dev\"/>\n</moqui-conf>\n";
+    let save = |minutes_ago: i64| {
+        let signed_in = format!("{} CONF_ADMIN", moqui_core::user::now_millis() - minutes_ago * 60_000);
+        moqui_core::user::set_session_attribute(moqui_core::user::LAST_AUTH, Some(&signed_in));
+        let parameters = BTreeMap::from([
+            ("fileIndex".to_string(), Value::string("1")),
+            ("text".to_string(), Value::string(text)),
+            ("expectedHash".to_string(), Value::string(text_hash("<moqui-conf/>"))),
+        ]);
+        save_conf_file(&parameters, &entity).unwrap();
+        let errors = ExecutionContext::with_current(|ec| ec.message().errors().join("; ")).unwrap_or_default();
+        ExecutionContext::with_current(|ec| ec.message().clear_errors());
+        errors
+    };
+    assert!(save(10).contains("Confirm it is you"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "<moqui-conf/>");
+    let saved = save(1);
+    assert!(!saved.contains("Confirm it is you"), "{saved}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     std::fs::remove_dir_all(&dir).unwrap();
 }

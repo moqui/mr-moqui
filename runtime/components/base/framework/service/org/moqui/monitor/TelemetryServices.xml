@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="clean" noun="TelemetryData" type="rust" location="moqui_core::telemetry::clean" transaction="ignore">
         <description>Apply each configured telemetry retention independently. A failed index is logged and the remaining indexes continue.</description>
         <out-parameters><parameter name="deleted" type="Long"/><parameter name="droppedPartitions" type="Long"/>
@@ -14,16 +15,19 @@
         <out-parameters><parameter name="moved" type="Long"/><parameter name="rows" type="Long"/>
             <parameter name="kept" type="List"/><parameter name="failed" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="rollup" noun="Metrics" type="rust" location="moqui_core::telemetry::rollup" transaction="ignore">
         <description>Roll minute metrics into hours and hours into days, with deterministic document ids for safe retries.</description>
         <out-parameters><parameter name="written" type="Long"/><parameter name="failed" type="Long"/></out-parameters>
     </service>
+    <!-- hemp: framework:interface/TelemetryIngest framework:process/CollectTelemetry -->
     <service verb="scrape" noun="Targets" type="rust" location="moqui_core::telemetry::scrape_targets" transaction="ignore" outside-effect="remote-call">
         <description>Scrape each moqui.monitor.ScrapeTarget not disabled whose interval has passed into otel_metrics, or targetId now.
             A failed target is logged and recorded on its row, and the others are still scraped.</description>
         <in-parameters><parameter name="targetId"/></in-parameters>
         <out-parameters><parameter name="scraped" type="Long"/><parameter name="failed" type="Long"/><parameter name="written" type="Long"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/CollectTelemetry -->
     <service verb="run" noun="Checks" type="rust" location="moqui_core::telemetry::run_checks" transaction="ignore">
         <description>Run each moqui.monitor.SyntheticCheck not disabled whose interval has passed, or checkId now. Each is a root span
             (moqui.synthetic.check) kept whatever the sample ratio; a failed check is an error span, logged, and recorded on its row.</description>

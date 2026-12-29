@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What holds across the stories of these applications.</description>
+    <requirement id="r8v8f">
+        <text>Each change of access, secrets, settings and running work has a reason or a person on record.</text>
+        <link type="requires" ref="story/AdministerAccess#agoau"/>
+        <link type="requires" ref="story/AdministerSignIn#av4jy"/>
+        <link type="requires" ref="story/KeepOperating#a8q30"/>
+    </requirement>
+    <requirement id="rdjr1">
+        <text>An action that cannot be undone is confirmed by naming what it is done to.</text>
+        <link type="requires" ref="story/WorkWithDatabase#anklb"/>
+        <link type="requires" ref="story/ManageInstances#ap1u6"/>
+    </requirement>
+    <requirement id="r644e">
+        <text>Who may only look changes nothing on any screen, and a screen that needs a right of its own names
+            it.</text>
+        <link type="requires" ref="story/WorkWithRecords#a66d6"/>
+        <link type="requires" ref="story/WatchServers#a965w"/>
+    </requirement>
+    <requirement id="r91ah">
+        <text>A secret is never shown again once it is stored, except to the instance administrator in the record of
+            a connection.</text>
+        <link type="requires" ref="story/ConnectSystems#ac2ac"/>
+        <link type="requires" ref="story/AdministerSignIn#azg0w"/>
+    </requirement>
+    <requirement id="r5tbn">
+        <text>A field that is limited to groups is shown to nobody else, in any screen, list, export or history. General
+            administrators always see it, but not by a key or password made for one purpose; an administrator of one app
+            does as a member of those groups.</text>
+        <link type="requires" ref="story/ConfigureInstance#ak3vx"/>
+    </requirement>
+</requirements>

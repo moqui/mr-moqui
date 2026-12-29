@@ -15,20 +15,22 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The MCP server's OAuth clients and the grants users gave them (docs/ai/MCP.md "OAuth"), with Revoke for a grant and
     Delete for a client (and its grants). No code or token is shown: they are kept only as hashes. A user ends their own
     grants from their devices. -->
+<!-- hemp: tools:outline/RemoteAgents -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="MCP OAuth" default-menu-index="15">
 
-    <transition name="revokeGrant"><service-call name="org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
+    <transition name="revokeGrant" method="post"><service-call name="org.moqui.agent.McpOAuthServices.revoke#McpOAuthGrant"/>
         <default-response url="."/></transition>
-    <transition name="deleteClient"><service-call name="org.moqui.agent.McpOAuthServices.delete#McpOAuthClient"/>
+    <transition name="deleteClient" method="post"><service-call name="org.moqui.agent.McpOAuthServices.delete#McpOAuthClient"/>
         <default-response url="."/></transition>
 
     <widgets>
         <label text="Grants" type="h5"/>
+        <!-- hemp: tools:outline/RemoteAgents#ezsuy -->
         <form-list name="GrantList" list="grantList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthGrant" list="grantList">
                 <search-form-inputs default-order-by="-approvedDate"/>
-                <select-field field-name="mcpOAuthGrantId,mcpOAuthClientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate"/></entity-find>
+                <select-field field-name="mcpOAuthGrantId,mcpOAuthClientId,userId,accessLevelEnumId,approvedDate,lastUsedDate,refreshExpireDate,revokedDate,dpopThumbprint"/></entity-find>
             <field name="mcpOAuthGrantId"><header-field title="Grant"/><default-field><display/></default-field></field>
             <field name="mcpOAuthClientId"><header-field title="Client"><text-find size="10" hide-options="true"/></header-field><default-field>
                 <display-entity entity-name="moqui.agent.AgentMcpOAuthClient" key-field-name="mcpOAuthClientId" text="${clientName || mcpOAuthClientId}"/></default-field></field>
@@ -36,6 +38,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <display-entity entity-name="moqui.security.UserAccount" key-field-name="userId" text="${username ?? userId}"/></default-field></field>
             <field name="accessLevelEnumId"><header-field title="Access"/><default-field>
                 <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId"/></default-field></field>
+            <field name="dpopThumbprint"><header-field title="Bound to a Key"/><default-field>
+                <display text="${dpopThumbprint ? ec.l10n.localize('Yes') : ec.l10n.localize('No')}"/></default-field></field>
             <field name="approvedDate"><header-field title="Approved" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="lastUsedDate"><header-field title="Last Used" show-order-by="true"/><default-field><display/></default-field></field>
             <field name="refreshExpireDate"><header-field title="Ends"/><default-field><display/></default-field></field>
@@ -48,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         </form-list>
 
         <label text="Clients" type="h5"/>
+        <!-- hemp: tools:outline/RemoteAgents#e8miw -->
         <form-list name="ClientList" list="clientList" skip-form="true" header-dialog="true">
             <entity-find entity-name="moqui.agent.AgentMcpOAuthClient" list="clientList">
                 <search-form-inputs default-order-by="-createdDate"/>

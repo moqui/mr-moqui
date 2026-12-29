@@ -79,6 +79,7 @@ fn the_switch_decides_and_the_address_protocol_and_certificate_need_a_new_bind()
         ("authserv-id", "gw.example.com"),
         ("max-connections", "5"),
         ("proxy-protocol", "true"),
+        ("proxy-addresses", "127.0.0.2"),
         ("plus-separator", "-"),
         ("dsn", "true"),
     ] {
@@ -145,6 +146,15 @@ fn on_without_what_it_needs_is_failed_naming_it() {
             ON.iter().copied().chain([("require-tls", "true")]).collect(),
             "require-tls is on but starttls is off",
         ),
+        (
+            vec![
+                ("enabled", "true"),
+                ("listen-port", "25"),
+                ("internet", "true"),
+                ("proxy-protocol", "true"),
+            ],
+            "set smtp-server@proxy-addresses",
+        ),
     ] {
         let Wanted::Failed(reason) = wanted(&given) else {
             panic!("{given:?} is Failed");
@@ -156,6 +166,23 @@ fn on_without_what_it_needs_is_failed_naming_it() {
         wanted(&[("enabled", "true"), ("listen-port", "25"), ("internet", "true")]),
         Wanted::On { .. }
     ));
+}
+
+/// With PROXY on the proxies are those named, in internet mode too; with none named they are the allow-list's.
+#[test]
+fn the_proxies_are_those_named_else_the_allow_list() {
+    let nets = |list: &str| crate::smtp::AllowedNet::parse(list).map(|net| vec![net]).unwrap();
+    let (_, shared) = on_with(&[("proxy-protocol", "true")]);
+    assert_eq!(shared.proxies, nets("127.0.0.1"));
+    let (_, named) = on_with(&[("proxy-protocol", "true"), ("proxy-addresses", "10.8.0.1")]);
+    assert_eq!((named.proxies, named.allowed), (nets("10.8.0.1"), nets("127.0.0.1")));
+    let (_, internet) = on_with(&[
+        ("internet", "true"),
+        ("allowed-addresses", ""),
+        ("proxy-protocol", "true"),
+        ("proxy-addresses", "10.8.0.1"),
+    ]);
+    assert_eq!(internet.proxies, nets("10.8.0.1"));
 }
 
 /// A bind kept after a STARTTLS certificate did not load offers no STARTTLS: its row says so, and that `require-tls`

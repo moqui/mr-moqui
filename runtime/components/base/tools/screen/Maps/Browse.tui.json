@@ -1,4 +1,5 @@
 [
+  ${fileSource ? JSON.stringify({t: 'text', id: 'MapsAddInBrowser', text: ec.l10n.localize('A file is added to your maps in the browser: choose Show on a map in its menu there.')}) + ',' : ''}
   {
     "t": "component",
     "id": "MapsBrowseMap",

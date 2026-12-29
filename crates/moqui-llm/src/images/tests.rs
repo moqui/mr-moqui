@@ -108,6 +108,7 @@ fn bed(name: &str, model: &str) -> Bed {
     let conf = format!(
         r#"<moqui-conf><llm-facade>
             <endpoint id="{endpoint}" protocol="fake"/>
+            <endpoint id="local" protocol="local" url="" local="true"/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="65536" {model}/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
         </llm-facade></moqui-conf>"#
@@ -148,10 +149,15 @@ fn bed(name: &str, model: &str) -> Bed {
 /// One turn of `conversation_id` (or of a new one) whose model calls the camera and then answers. Out: the
 /// conversation.
 fn turn(bed: &Bed, conversation_id: Option<&str>, camera: &Json) -> String {
+    turn_of(bed, conversation_id, "camera", camera)
+}
+
+/// [`turn`] whose model calls `tool`.
+fn turn_of(bed: &Bed, conversation_id: Option<&str>, tool: &str, arguments: &Json) -> String {
     let call = Step::Tool {
         id: format!("shot-{}", fake::requests(&bed.endpoint).len()),
-        name: "camera".to_string(),
-        arguments: camera.to_string(),
+        name: tool.to_string(),
+        arguments: arguments.to_string(),
         pieces: 1,
     };
     // each reply gives reasoning back, named by how many requests came before it
@@ -348,6 +354,7 @@ fn a_tools_picture_is_stored_with_its_result_and_goes_with_the_conversation() {
         crate::retention::Retention {
             run_days: 90,
             conversation_days: 30,
+            private_days: 7,
         },
         jiff::Timestamp::now().as_millisecond() + 40 * 86_400_000,
         Instant::now() + WAIT,
@@ -620,7 +627,7 @@ fn a_pdf_without_a_browser_says_what_to_do() {
             ("conversationId", "C1"),
         ],
     );
-    let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf"}).to_string();
+    let data = json!({"userId": USER, "mediaType": "application/pdf", "fileName": "scan.pdf","location":"dbresource://scan.pdf","size":4}).to_string();
     let mut part = bed.facade.make_value("moqui.agent.AgentArtifactPart").unwrap();
     part.set("agentArtifactId", Value::string("900"));
     part.set("partSeq", Value::I64(1));
@@ -644,6 +651,150 @@ fn a_pdf_without_a_browser_says_what_to_do() {
             &crate::provider::CancelToken::new(),
         )
     };
+    assert!(read(USER).unwrap().is_none(), "unsent draft");
+    let mut message = bed.facade.make_value(crate::run::MESSAGE).unwrap();
+    for (key, value) in [
+        ("agentMessageId", "pdf"),
+        ("userId", USER),
+        ("conversationId", "C2"),
+        ("role", "user"),
+    ] {
+        message.set(key, Value::string(value));
+    }
+    message.create(&bed.facade).unwrap();
+    let mut sent = bed.facade.make_value(crate::run::PART).unwrap();
+    sent.set("agentMessageId", Value::string("pdf"));
+    sent.set("partSeq", Value::I64(1));
+    sent.set("partKindEnumId", Value::string("AgpkFile"));
+    sent.set("fileLocation", Value::string("dbresource://scan.pdf"));
+    sent.create(&bed.facade).unwrap();
+    assert!(read(USER).unwrap().is_none(), "file part in another conversation");
+    message.set("conversationId", Value::string("C1"));
+    message.update(&bed.facade).unwrap();
     assert_eq!(read(USER).unwrap_err().code, "no_pdf_reader");
     assert!(read("another").unwrap().is_none());
+}
+
+/// Exercise the actual catalog, result writer, and next provider request. Document bodies are ephemeral.
+#[test]
+fn document_read_reaches_the_model_once_and_only_the_receipt_is_replayed() {
+    let bed = bed("document", "");
+    let _entered = bed.ctx.enter();
+    let conversation = turn(&bed, None, &json!({}));
+    let upload = crate::assist::files::attach(
+        bed.factory.resource(),
+        &bed.facade,
+        USER,
+        Some(&conversation),
+        "values.txt",
+        "text/plain",
+        b"test-value-852",
+    )
+    .unwrap();
+    let reference = upload["ref"].as_str().unwrap().to_owned();
+    let field = reference.as_str();
+    let legacy = |user: &str| {
+        crate::assist::files::read_text(bed.factory.resource(), &bed.facade, user, &conversation, field).unwrap()
+    };
+    assert_eq!(legacy(USER), None, "legacy data cannot see an unsent draft");
+    {
+        let open = |user: &str, id: &str, reference: &str| {
+            crate::assist::documents::open(&bed.facade, user, id, reference, None, false)
+        };
+        assert!(open(USER, &conversation, field).is_err(), "unsent draft");
+        assert!(open(USER, &conversation, &field.replacen('F', "D", 1)).is_err());
+        assert!(open(USER, "other", field).is_err());
+        assert!(open("other", &conversation, field).is_err());
+    }
+    let result = Step::Tool {
+        id: "read-file".into(),
+        name: "run_tool".into(),
+        arguments: json!({"name":"document_read", "parameters":{"ref":field}}).to_string(),
+        pieces: 1,
+    };
+    let answer = || fake::Reply::steps(vec![Step::Text("Done.".into()), Step::Finish("stop".into())]);
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![result, Step::Finish("tool_calls".into())]),
+            answer(),
+            answer(),
+        ],
+    );
+    let send = |attachments| {
+        let request = StartRequest {
+            user_id: USER.into(),
+            text: "Look again".into(),
+            conversation_id: Some(conversation.clone()),
+            attachments,
+            ..StartRequest::default()
+        };
+        let started = start_run(&bed.factory, &request).unwrap();
+        assert_eq!(
+            wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+            RunState::Completed
+        );
+        fake::requests(&bed.endpoint).last().unwrap()["messages"].to_string()
+    };
+    let body = send(vec![upload]);
+    assert!(body.contains("test-value-852"), "{body}");
+    assert_eq!(legacy(USER).as_deref(), Some("test-value-852"));
+    assert_eq!(legacy("other"), None);
+    let history = send(vec![]);
+    assert!(
+        history.contains("documentRef") && !history.contains("test-value-852"),
+        "{history}"
+    );
+}
+
+/// `make_image` is refused to a user without the permission, and with it gives an image of the bound model, kept with the
+/// conversation as a file that says a model made it.
+#[test]
+fn an_image_a_model_made_is_kept_with_its_conversation_and_says_so() {
+    let bed = bed("make", "");
+    let _entered = bed.ctx.enter();
+    let model: &[(&str, &str)] = &[
+        ("modelId", "make-image"),
+        ("llmEndpointId", "local"),
+        ("providerModel", "fake:image"),
+    ];
+    row(&bed.facade, "moqui.llm.LlmModel", model);
+    let binding: &[(&str, &str)] = &[("featureId", "image"), ("modelId", "make-image")];
+    row(&bed.facade, "moqui.llm.LlmFeatureBinding", binding);
+    let ask = json!({"name": "make_image", "parameters": {"prompt": "A fox", "width": 512, "height": 256, "seed": 7}});
+    let conversation_id = turn_of(&bed, None, "run_tool", &ask);
+    let refused = results(&bed)[0]["text"].as_str().unwrap().to_string();
+    assert!(refused.contains("not_permitted"), "{refused}");
+    assert!(image_ids(&bed, &conversation_id).is_empty());
+
+    let mut permission = bed.facade.make_value("moqui.security.UserGroup").unwrap();
+    permission.set("userGroupId", Value::string("IMAGE_MAKERS"));
+    permission.create(&bed.facade).unwrap();
+    for (entity, field, id) in [
+        ("moqui.security.UserGroupMember", "userId", USER),
+        (
+            "moqui.security.UserGroupPermission",
+            "userPermissionId",
+            crate::imagine::PERMISSION,
+        ),
+    ] {
+        let mut value = bed.facade.make_value(entity).unwrap();
+        value.set("userGroupId", Value::string("IMAGE_MAKERS"));
+        value.set(field, Value::string(id));
+        value.set("fromDate", moqui_core::user::now_value());
+        value.create(&bed.facade).unwrap();
+    }
+    turn_of(&bed, Some(&conversation_id), "run_tool", &ask);
+    let made = results(&bed)[1]["text"].as_str().unwrap().to_string();
+    assert!(
+        made.contains("Made, 512 by 256 pixels, seed 7, by fake:image"),
+        "{made}"
+    );
+    let ids = image_ids(&bed, &conversation_id);
+    assert_eq!(ids.len(), 1, "{made}");
+    let history = crate::window::load(&bed.facade, &conversation_id).unwrap();
+    let image = history.images().next().unwrap().clone();
+    assert_eq!((image.width, image.height, image.name.as_str()), (512, 256, "A fox"));
+    let (_, file) = store::rendition(bed.factory.resource(), &bed.facade, &image, 2576).unwrap();
+    assert!(String::from_utf8_lossy(&file).contains("trainedAlgorithmicMedia"));
 }

@@ -32,6 +32,7 @@ Server
   serve            [options]                                Start the server in the background, with no console log
   tui              [--path P] [--user U] [options]          The apps in this terminal, on this runtime
   term             list | capture | send | wait | events     Read and drive your terminal sessions on a running server
+  watch            --server URL --page ID | ...               Wait until a page, sheet, screen or record changes
   operator         status | init | rekey | unseal | ...     The seal and the listeners: a running server's, or the files
   vault            --server URL --user U <command>          A vault client on this machine: your key, vaults and items
   browser-worker   --listen ADDR --token-file F [options]   Run the Assist presenter's browsers for the nodes that dial it
@@ -51,6 +52,7 @@ Check
   check            [paths] [--extensions] [--json]          Check Moqui XML files: schema, references, expressions
   refs             <name> [--in|--out] [--kind k] [--hemp] [--json]  What uses an artifact, or what it uses
   autodoc          [--out dir] [--kinds k,...] [options]    Markdown docs of the artifacts, with diagrams
+  surface          <component> [--write] [--grade dir]      What a component offers its callers, one fact a line
   lsp              [--server URL]                           A language server for editors and coding agents
   dev-cert         [--shared] [--replace] [--rotate]        Prepare the localhost development certificate
   install          [--from DIR] [--with-data] [--force]     Install this runtime for the current user
@@ -61,6 +63,7 @@ Test
   test             [component ...] [options]                Run component JavaScript specs
   test-client      [component | path ...] [options]         Run component client specs against a running server
   test-load        [component | path] [--script Name]       Run a component's load script against a running server
+  journey          run | record | gate | upgrade [options]  Run, record, gate or upgrade-check core user journeys
   ci-run           [register | poll] [options]              Run a pipeline job as its runner (in a job's container)
 
 Help
@@ -74,8 +77,12 @@ Server options
                      HTTPS 8443 and SSH 2222 and nothing else. (For moqui test-client and test-load, -p is
                      the HTTPS port of the server they reach.) Also: port=N, -port=N, --port=N.
   --https-port N     HTTPS port to listen on, or off: N sets https-listen-port (default 8443) and turns
-                     https-listen-enabled on; off sets it false. Certificates are looked up by domain in
-                     runtime/cert (<domain>.crt and <domain>.key). Also: https-port=N.
+                     https-listen-enabled on; off sets it false. N is also the port of generated URLs and
+                     of the redirect to https (https-port), over the conf files, unless a -D, the
+                     environment or runtime/.env names the one clients use
+                     (moqui_conf__webapp_list__webapp__WEBROOT__https_port=443 behind a proxy).
+                     Certificates are looked up by domain in runtime/cert (<domain>.crt and <domain>.key).
+                     Also: https-port=N, -https-port=N, --https-port=N.
   -c, --conf FILE    Runtime conf, relative to the runtime directory or absolute.
                      Also: conf=FILE, -conf=FILE, --conf=FILE. Same as MOQUI_CONF for this run.
   --no-run-es        Do not start OpenSearch (search-facade/cluster@run false). Also: no-run-es, -no-run-es.
@@ -229,6 +236,8 @@ Flags:
   disableAuditLog=true|false      Turn off the entity audit log.
   disableFkCreate=true|false      Do not create foreign keys.
   disableDataFeed=true|false      Turn off the entity data feed.
+  confirmDemoData=true|false      Load demo data into an instance whose purpose is production. Without
+                                  it such a load names the demo accounts and loads nothing.
 
 Booleans accept true/false, yes/no, y/n, and 1/0.
 ";
@@ -248,6 +257,10 @@ selected by the transactional datasource's database-conf-name. The usual directo
 With --recipient, an age public key (as age-keygen prints), each dump is sealed to it as pg_dump
 writes it, and only the sealed bytes reach the disk; name the file .dump.age. Only that key's
 identity restores it (load-save --identity).
+
+The cluster's passwords are in the runtime's seal. One that does not open by itself is asked for at a
+terminal, its passphrase or its recovery shares, before anything is written; with no terminal, the
+command stops unless the cluster has a pgpass file of its own.
 
 The job backup_EmbeddedDatabase_daily takes this same kind of dump while Moqui is running and rotates
 the archives. Stop Moqui before load-save of that dump onto a cluster Moqui is using. A physical or
@@ -269,12 +282,16 @@ A sealed dump (.age, from save-db --recipient or database-backup@recipient) need
 age identity file of its recipient, or - to read it from stdin. Each sealed dump is decrypted whole
 into an owner-only file under runtime/db before anything is restored, and that file is deleted after.
 
+The cluster's passwords are in the runtime's seal. One that does not open by itself is asked for at a
+terminal, its passphrase or its recovery shares, before anything is restored; with no terminal, the
+command stops unless the cluster has a pgpass file of its own.
+
 Stop Moqui before restoring a dump from backup_EmbeddedDatabase_daily onto a cluster it is using.
 A physical or incremental archive is restored with the cluster stopped. See plans/PostgresBackup.md.
 ";
 
 const LINT: &str = "\
-moqui lint [file | --screens [report-file] | --entities [options] | --scripts [options] | --groovy [--all] <dir> ...]
+moqui lint [file | --screens [report-file] | --report-defaults [report-file] | --entities [options] | --scripts [options] | --groovy [--all] <dir> ...]
     Lint services, screens, entities, scripts or leftover Groovy.
 
   moqui lint
@@ -282,6 +299,7 @@ moqui lint [file | --screens [report-file] | --entities [options] | --scripts [o
   moqui lint --screens
   moqui lint --screens /tmp/screen-lint.txt
   moqui lint --screens --qvt-static
+  moqui lint --report-defaults plans/archive/big-reviews1/defaults-sites.txt
   moqui lint --groovy runtime/components/addon/mr-mantle
   moqui lint --groovy --all runtime/components/addon/mr-mantle
 
@@ -297,6 +315,12 @@ Forms:
   moqui lint --screens --qvt-static [report-file]
       Compatibility report for server-static qvt. Writes the report to the file or to stdout.
       Does not fail the process.
+
+  moqui lint --report-defaults [report-file]
+      The sites of the screen and form XML under the runtime components where a form default that
+      Big-Reviews1 4.3 changes answers otherwise with the new defaults than with the old (file:line,
+      element@attribute, old, new), a form-list read with what it extends, and the written values
+      equal to the default under both. Writes the report to the file or to stdout. Does not fail.
 
   moqui lint --entities [--write-baseline FILE | --baseline FILE | --snapshot FILE [--base FILE] | --compare FILE]
       Check merged definitions for the loaded component set without opening a database.
@@ -372,9 +396,26 @@ login key moqui tui --server keeps for that server (or MOQUI_LOGIN_KEY); a comma
 another machine also wants --ticket, a ticket of confirm#TerminalUser for a recent sign-in.
 ";
 
+const WATCH: &str = "\
+moqui watch --server URL --page ID | --sheet ID | --path PATH | --entity NAME --id ID [--own] [--since POSITION] [--timeout S]
+    Wait until something changes on a running server: what and by whom, never the content.
+
+--page is a wiki page or board by its id or space/path, --sheet a CalcGrid sheet by its definitionId, --path a
+screen with its parameters, of which what it shows is watched; --entity and --id one record, with --path of those
+that screen shows, or by itself for a user who may watch all data (AgentWatchAll). It prints what changed and a
+position, and ends: 0 when something changed, 2 when --timeout passed (an hour without it), 1 on an error. Give
+the position as --since the next time, in the place of --page and the others, and nothing between two runs is
+missed. A program that works for an agent starts it in the background and goes on when it ends.
+
+Changes made with the same login key are not told, unless --own says that others work with it too. It signs in
+with the login key moqui tui --server keeps for that server (or MOQUI_LOGIN_KEY), and the server's MCP server is
+on (llm-facade/mcp@server-enabled) and its user has the permissions McpServerUse and AgentUse.
+";
+
 const CHECK: &str = "\
 moqui check [paths] [--extensions] [--json] [--server URL] [--project DIR | --java DIR]
 moqui check --hemp [paths] [--json] [--project DIR | --java DIR]
+moqui check --hemp --pin [paths] [--json] | --repin REF [--repin REF ...] [--json]
 moqui check --agreement
     Check Moqui XML files: schema, references, expressions; a HEMP set's links; or the contributor agreement.
 
@@ -407,14 +448,26 @@ to ...?\" when an artifact of the kind and short name is there; an actor actors.
 detailed story that does not exist), hemp.unverifiable (into a component or package not loaded, once a
 file for each), hemp.alias (resolved through an item's was, naming the new reference), hemp.kind (a
 target of a kind the link type does not point to), hemp.type (a type not allowed from the item, or the
-target in the wrong attribute), hemp.untagged (a built-for link whose target, in a writable component,
-has no tag naming the item; writable are the conf's dev-aide@site-component, every component with
-dev-aide@allow-upstream-edits, and with no site component every one but the framework's base set),
+target in the wrong attribute, or a pin on a type that takes none), hemp.changed (the activity of a
+designs, analysed, tests, reviews or serves link says something else than its pin, what it said when the
+link was made or last confirmed; a link with no pin is not reported), hemp.untagged (a built-for link whose target, in a writable component,
+has no tag naming the item; writable is every component, and under the upstream lock, which is
+dev-aide@developed-default=false or a shared server without dev-aide@allow-upstream-edits, the conf's
+dev-aide@site-component, or with none every one but the framework's base set),
 hemp.unlinked (a tag
 naming an item with no link to the tagged artifact), hemp.idea, hemp.story.* (no actor, System as an
-actor, a replaced verb), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
+actor, a replaced verb), hemp.secret (a deployment plan has what looks like a password, a key or a token;
+the text is never repeated), and the errors hemp.duplicate-id and hemp.loop (a loop of detailed stories).
 In the framework's checkout, with no paths or a path at or in crates/, the tags in crates/**/*.rs too
 (not the tests).
+
+--hemp --pin checks nothing: it writes a pin on every link of those components that takes one and has
+none, and never changes one that is there. --hemp --repin REF confirms links that hemp.changed reports,
+once someone read the activities again: REF a design, a deployment plan, an analysis, a scenario or a
+review, or an item of one (my-site:outline/Pack#e3m9), its own changed links; REF an activity (my-site:story/FulfilOrder#a7k2),
+every changed link to it in the components loaded; REF an actor that was renamed (my-site:actors#Packer),
+the links that its rename alone changed, for a rename that came by a pull or a merge. Both write the pin attribute alone, print what they
+wrote by file, and leave a component the upstream lock keeps read only as it is.
 
 --agreement asks the repository's group server whether the next commit's author (git's user.email) has
 signed its contributor agreement (AUTHORS.md; /rest/s1/moqui/hosting/agreement): the server is
@@ -427,6 +480,8 @@ AUTHORS.md (the signature itself); a server that cannot be asked or does not dec
   moqui check
   moqui check runtime/components/addon/my-site/service/my/MyServices.xml
   moqui check --extensions --json
+  moqui check --hemp --pin runtime/components/addon/my-site
+  moqui check --hemp --repin my-site:outline/Pack#e3m9
   moqui check --agreement
 ";
 
@@ -445,7 +500,7 @@ transition, form, anchor, seca, eeca, script, data ...). --type keeps those of a
 for every HEMP link). Each prints as path:line: how artifact;
 --json prints one JSON object per line. This does not open a database. --server URL asks a running dev
 instance's artifact index instead (its MCP artifact tool).
---hemp traces the name through the HEMP links and tags (plans/Dev-HEMP.md 3.5): from code to the
+--hemp traces the name through the HEMP links and tags (plans/archive/Dev-HEMP.md 3.5): from code to the
 designs, activities, stories and requirements it was built for, or from a HEMP item (an activity, a
 story, a design) to the screens, forms, services and tagged files built for it, with file:line. The
 name is looked up exactly: an artifact id, a HEMP reference with its component
@@ -502,6 +557,72 @@ does not open a database. --project DIR (or --java DIR) reads another Moqui proj
   moqui autodoc --kinds entity --packages mantle.order --out /tmp/order-docs
 ";
 
+const SURFACE: &str = "\
+moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]
+    What a component offers its callers, as six sorted text files of one fact a line.
+
+Compares entities.txt, services.txt, screens.txt, rest.txt, authz.txt and seed.txt in DIR (default the
+component's test/surface/) with the code: each entity, field, relationship, index, view member and entity ECA rule;
+each service with its in and out parameters and each service ECA rule; each screen with its
+parameters, subscreens, transitions and form fields with their widgets; each REST path and method;
+the artifact groups, members and authorizations of its data (not demo or test data); and the
+enumerations, status items, status flow transitions and type records of its seed data. Descriptions,
+file paths and line numbers are left out, so the files change only when behavior does. With --check or
+no flag it writes nothing and exits 1 when a file in DIR is missing or differs from the code. --write
+writes the files whose text changed; in a component's test/surface/ that needs the owner's approval of
+the difference. --grade DIR lists each fact that differs from the files in DIR as same, minor or
+significant (a removal, a rename, a type or default change, a new required input, any authz change)
+and exits 1 on a significant one. This does not open a database.
+
+  moqui surface example
+  moqui surface example --write
+  moqui surface my-site --grade /tmp/base-surface
+";
+
+const JOURNEY: &str = "\
+moqui journey run [component | path ...] [options]
+moqui journey record <component | path> [<App>/<name> ...] [options]
+moqui journey gate --require <name,...> [--artifacts DIR] [--catalog FILE]
+moqui journey upgrade [component ...] [--from-release VER|latest | --snapshot FILE] [options]
+    Run, record, gate or upgrade-check core user journeys in test/journeys/.
+
+A journey file (test/journeys/<App>/<name>.journey.js) runs named user steps in headless Chromium at
+desktop (1280x1000) and phone (390x844) widths. After each step the runner settles the page (no pending
+requests, no running finite animations, no visible spinner, 2 quiet frames) and captures its normalized
+accessibility transcript, region-relative layout, network/timing loading counts and step screenshots.
+
+Subcommands:
+  run       Compare transcripts, layout (no-golden bugs and graded changes), loading limits and times
+            against the recorded files beside each journey. Writes report.json into --out.
+  record    Run the named journeys and write their .transcript.txt, .layout.txt and .loading.txt files.
+            Refused when MOQUI_CI is set. Plants a temporary break on each recorded step to prove the
+            compare fails (disable with --no-prove).
+  gate      Check that every required artifact report (--require a,b,c, resolved under --artifacts or
+            $MOQUI_CI_NEEDS/<job>/<artifact>/) exists and passed, and that every catalog entry exists.
+  upgrade   Load a release database snapshot (runtime/save/release-<ver>/moqui.dump or --snapshot),
+            start the server on it, and run the first step of each journey read-only, failing on boot
+            or page errors or on any list that had rows in the recorded transcript and is now empty.
+
+Options:
+  --viewport desktop|phone|all  Viewports to run (default: desktop and phone)
+  --out DIR                     Output directory for report.json, screenshots and baselines
+  --server URL | --serve        Connect to a running server, or start the component's declared server
+  --changed                     Select components from MOQUI_CI_CHANGED_FILES and depends-on (fails open)
+  --dependents-of COMPONENT     Run journeys of components depending on COMPONENT
+  --journey NAME[,NAME...]      Run only the named journeys (App/Name)
+  --runs N                      Run each journey N times (default: 1; 3 for MR median, 5 for baseline)
+  --baseline FILE               Compare step times against a loading-baseline.json file
+  --write-baseline              Write loading-baseline.json into --out from this run's step times
+  --color-scheme light|dark     Emulated color scheme (default: light)
+  --reduced-motion              Emulate prefers-reduced-motion: reduce
+  --timeout S, --wait S, --insecure, --allow-http, --chromium PATH, --headed, --log-level LEVEL
+
+  moqui journey run example --viewport desktop --out journey-results
+  moqui journey record example Sales/LeadToWon --serve
+  moqui journey gate --require journey-results-desktop,journey-results-phone,upgrade-results
+  moqui journey upgrade --from-release latest --out upgrade-results
+";
+
 const LSP: &str = "\
 moqui lsp [--server URL] [--project DIR | --java DIR]
     A language server for editors and coding agents, over stdio.
@@ -516,8 +637,8 @@ Rename (with prepare) of an entity field, a service, a form field or a parameter
 definition, each reference the index resolves and what takes the name from it (aliases,
 auto-parameters, form fields, key maps, data records). It is refused, naming the place, where a
 reference does not resolve, something reads the name by another name, an edit would land in an
-upstream component under the lock (dev-aide@site-component, dev-aide@allow-upstream-edits), and with
---server. Its last gate is a plain-text scan of every component for the old name, so a common name
+upstream component under the lock (dev-aide@developed-default=false with dev-aide@site-component), and
+with --server. Its last gate is a plain-text scan of every component for the old name, so a common name
 practically always refuses.
 
 Code actions (quick fixes): the nearest known names for an unknown entity, service, field or
@@ -581,7 +702,8 @@ Options:
                                   not set database: false is refused before boot.
                                   fresh loads every data type into a scratch runtime and removes
                                   it at the end. It needs embedded-postgres.
-                                  snapshot saves that load under runtime/save and restores it
+                                  snapshot in a moq regression suite shares a fresh load only
+                                  within that run. Standalone it saves under runtime/save and restores it
                                   while the components the run loads, their entity and data
                                   files and the crate version are unchanged (a relink
                                   keeps it; remove runtime/save/test-* to reload).
@@ -650,6 +772,13 @@ The model that judges in Auto-approve (docs/Build-Test.md, The judge of Auto-app
                                   says it of the model that judges. A site's own results go in
                                   runtime/conf/auto-approve-results.json.
 
+The model of a self audit (docs/Build-Test.md, The model of a self audit):
+  moqui test framework --agents --self-audit --llm-profile claude-sonnet --runs 3
+
+  --self-audit                    With --agents: run whole self audits with the model of --llm-profile on
+                                  the seeded conversations of test/agent/self-audit, and check what they
+                                  find and what their reports hold. A run that does not pass exits 1.
+
 Skill retrieval (plans/archive/LLM-A2A-Assist.md 7.5):
   moqui test tools --skills
 
@@ -669,8 +798,9 @@ browser, load, parallel, server, params, files, skip, waitUntil and sleep instea
 the runtime that has test/client/*.spec.js (in test/client or a subdirectory of it other than
 process); a path is a test/client directory or one .spec.js file,
 for a machine with the test files and no runtime. This opens no database, binds no port, reads no
-conf or runtime/.env, and writes only under --out and --junit, so it runs beside a server in the same
-runtime directory. It first checks that the server answers. Any failed feature exits 1.
+conf or runtime/.env, and writes only under --out and --junit and the last results in
+runtime/tmp/spec-results, so it runs beside a server in the same runtime directory. It first checks
+that the server answers. Any failed feature exits 1.
 
 A spec that opens a browser page gets one Chromium for the spec file, with a temporary profile that is
 removed after it; with no Chromium to start, its features are skipped. A page's problems (uncaught
@@ -988,8 +1118,8 @@ moqui operator <command> [--socket PATH | --files]
     (systemd/moqui-operator.socket, or moqui operator bind in a container), else for a user other than root
     runtime/db/operator.sock, or --socket; no conf names it. The server's own user runs only status; root and
     the socket's group run the rest. With no server answering there, the command works on the files of the
-    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root and
-    export-seal; the others say they need the running server. --files asks for the files, and is refused
+    runtime in the working directory itself (no server needs to run): status, init, rekey, rotate-root,
+    export-seal, secret accept, keyring-reset and end-links; the others say they need the running server. --files asks for the files, and is refused
     while a server answers. A write there is refused to a user other than the owner of runtime/db.
     Passphrases and shares are read with echo off, or a line each from standard input when it is not a
     terminal.
@@ -1007,10 +1137,17 @@ moqui operator <command> [--socket PATH | --files]
                              root key and the recovery shares stay. From the dev seal (a production server waits
                              with one, and moqui load refuses it): a new root key, and the recovery shares made and
                              shown once
-    rotate-root [--force]    A new root key: seal.json's wraps, bootstrap secrets and data key rewrapped and
-                             switched in one rename, with the recovery shares. Refused on a member of a cluster with
-                             other live members (each member's seal.json holds the same root key); --force rotates
-                             this member's alone, whose root then differs from the others'
+    recovery-shares          Make new recovery shares in place of lost ones, once unsealed, and print them once: by the
+                             current passphrase (a passphrase seal), the shares that unseal it (shamir), or as root
+                             (tpm, kms, transit). They are kept once you say that you wrote them down; until then the
+                             ones from before open the seal, and after it only the bundles made before. On a cluster
+                             run it on each member; on a managed instance the manager replaces them
+    rotate-root [--force]    A new root key, with the recovery shares: seal.json's wraps and bootstrap secrets are
+                             written again, with new keys for the keyring's rows and the stored secrets, and
+                             switched in one rename; the server then moves the rows to the new keys. Refused on a
+                             member of a cluster with other live members (each member's seal.json holds the same
+                             root key); --force rotates this member's alone, and the rows stay under the keys before
+                             until every live member is restored from this one's new recovery bundle
     export-seal FILE         Write the recovery bundle (seal.json, the database identity), mode 0600: it goes
                              with the offline backups; a restore needs it and the recovery shares
     init --from FILE         Restore a recovery bundle on a clean runtime; then unseal --recovery, and rekey
@@ -1022,8 +1159,15 @@ moqui operator <command> [--socket PATH | --files]
                              A bootstrap secret goes to seal.json, any other to the SecretValue table. The value
                              is read with echo off, from standard input, or from PATH, and is never printed.
                              A new entity-facade@crypt-pass needs --force; the old one becomes crypt-pass-old
-    secret list              The kept secrets' names, kinds (bootstrap or value) and generations
+    secret list              The kept secrets' names, kinds (bootstrap or value) and generations, and which of them
+                             the server does not use, as the database holds an earlier one than seal.json names, or
+                             none at all
     secret rm NAME           Remove a kept secret (not a crypt pass or a datasource password)
+    secret accept NAME|all [--yes]
+                             After you restored the database from a backup: use the secret it holds, or every one,
+                             though seal.json names a later generation. It lists them first, with their dates, and
+                             asks; --yes does not ask. On a cluster run it on one member. With the server stopped it
+                             works on the database itself, as end-links does
     rotate PURPOSE|all [--emergency] [--force]
                              A new version of a keyring purpose (field, vault-machine, session, pass-handle,
                              email-view, server-grant, bounce-tag, mcp-state; all: each the database holds), active at
@@ -1032,18 +1176,35 @@ moqui operator <command> [--socket PATH | --files]
                              moves its values) or only verifies for the purpose's lifetime (a signing key);
                              --emergency makes a previous signing key verify nothing from now on, on every member at
                              once; --force makes a pending rotation active without the members that have not loaded it
+    retire KEY_ID            Destroy a keyring key a rotation replaced (field.1; System > Security > Keys lists them):
+                             its row is deleted. Refused while a value of the database is under it, while a signing
+                             key still verifies, and within a day of the rotation. Older backups still hold it
     ssh-host-key status|next|switch
                              Roll the SSH host key: next makes the coming key and shows its fingerprint for the
                              clients' known_hosts, switch makes it the host key at the SSH listener's next bind,
                              status shows both
-    keyring-reset PURPOSE --accept
+    keyring-reset PURPOSE|all --accept
                              Accept the loss of the keyring's PURPOSE keys (field, ...) that the database no longer
                              holds: a new active key is made and recorded in seal.json, and values written under
-                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup instead
-                             where there is one
+                             the lost keys stay unreadable. Restore the SecretKeyring rows from a backup, or the
+                             seal the rows are of from its recovery bundle, instead where there is one. It is the
+                             way for a database copied from another server, to be used under this one's seal. No
+                             row that does not open is replaced. all: each purpose whose keys the database holds and
+                             none opens. With the server stopped it works on the database itself, as end-links does:
+                             the way on where the server does not start under this seal. Refused where the rows are
+                             under a newer root key than this seal's: restore the seal from its recovery bundle
     listeners                Each listener of the serving server: its state, address, since when and why, its
                              connections, what waits for a restart and its last error, and the services carried
                              on it, each on or off
+    factor-recovery          The recoveries of lost second factors that wait for a second administrator, with how the
+                             person was verified, and who could approve each (docs/security/Factor-Recovery.md)
+    factor-recovery approve ID
+                             Approve one in place of a second administrator, only where there is none who could;
+                             ask the administrator who started it how they verified the person first
+    factor-recovery start USERNAME --verified in-person|video-call|phone-call --note TEXT
+                             Recover the second factor of an account that no administrator could recover, such as the
+                             only administrator's, after verifying the person yourself; prints the code to hand over,
+                             once. The note is kept on the account's audit log
     surface                  The role report (plans/archive/Sealed-Secrets.md 3.9): the build's package, features and
                              what it leaves out, the listeners, the integrations, the key files on disk, the
                              secrets runtime/.env still sets (names only) and the accounts in privileged groups
@@ -1059,6 +1220,21 @@ moqui operator <command> [--socket PATH | --files]
                              ci-runner; SSH's tui, sftp, git, shell: the names listeners prints), its switch
                              alone, with no --port, --host, --access or --now; --service-value picks what turns
                              it on (true, or dev for agentws)
+    end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT
+                             End what was given out, for every account at once: after a restore, on a copy of a
+                             database, or in an incident (docs/security/Credentials.md, Ending access). Sessions,
+                             share, call and chat links, links to one record, codes, invitations, open
+                             replacements of a lost second factor, published calendars, request forms and the
+                             tokens of outside agents. --keys adds login and
+                             device keys, SSH keys, ingest keys and CI tokens; --apps app passwords and fast
+                             tokens; --phones phones, mesh radios and shared devices; --agents pauses agents,
+                             --jobs every job. It prints what it leaves, with the option for each kind not
+                             asked for. --dry-run counts and changes no record. The run is on the audit log with
+                             its counts and reason, and on the security log with its counts; a kind that fails
+                             is named, the others go on, and the exit status is 1.
+                             With the server stopped it works on the database itself, with no listener, no job
+                             and nothing sent out, and is refused while anything else uses that database; on the
+                             embedded one a server that is started meanwhile refuses to start
     bind PATH [--group G] -- COMMAND ...
                              As root: make the operator socket at PATH (root's, mode 0660 with group G or
                              0600) and run COMMAND with it open, for a server that then drops to its own user
@@ -1070,6 +1246,7 @@ moqui operator <command> [--socket PATH | --files]
   moqui operator listener HTTPS on
   moqui operator listener SSH off --reason \"incident 12\" --now
   moqui operator listener HTTPS off --service dav --reason \"incident 12\"
+  moqui operator end-links --dry-run --reason \"restored last night's backup\"
 ";
 
 const VAULT: &str = "\
@@ -1117,6 +1294,7 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "serve" => Some(SERVE),
         "tui" => Some(TUI),
         "term" => Some(TERM),
+        "watch" => Some(WATCH),
         "save-db" => Some(SAVE_DB),
         "load-save" => Some(LOAD_SAVE),
         "lint" => Some(LINT),
@@ -1126,6 +1304,8 @@ pub fn command_help(name: &str) -> Option<&'static str> {
         "check-js-module" => Some("moqui check-js-module <file>\nInitialize a component library and read its exports with a bounded QuickJS runtime."),
         "refs" => Some(REFS),
         "autodoc" => Some(AUTODOC),
+        "surface" => Some(SURFACE),
+        "journey" => Some(JOURNEY),
         "lsp" => Some(LSP),
         "dev-cert" => Some("moqui dev-cert [--shared] [--replace] [--rotate]\nPrepare the localhost development certificate without starting a server.\n  --shared   sign it with the per-user dev CA in ~/.mr-moqui, made from this checkout's when there is none (./moq trust-dev-cert)\n  --replace  move an older self-signed runtime/cert/localhost or default pair aside (into cert/replaced-<time>) first\n  --rotate   make a new development root and issuer, then new certificates; trust the new root again"),
         "install" => Some("moqui install [--from DIR] [--with-data] [--force]\nInstall the binary and runtime under ~/.mr-moqui. Use moqui --installed to run it."),
@@ -1200,6 +1380,8 @@ fn is_known_command(name: &str) -> bool {
             | "check-js-module"
             | "refs"
             | "autodoc"
+            | "surface"
+            | "journey"
             | "lsp"
             | "trust-dev-cert"
             | "dev-cert"
@@ -1213,6 +1395,7 @@ fn is_known_command(name: &str) -> bool {
             | "serve"
             | "tui"
             | "term"
+            | "watch"
             // the browser terminal's helper (`crate::terminal_helper`), hidden from the help
             | "term-exec"
             | "term-hold"
@@ -1257,9 +1440,12 @@ impl ServerOptions {
 pub const HTTP_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_port";
 pub const HTTP_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_listen_enabled";
 pub const HTTP_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__http_port";
-/// The webroot webapp's HTTPS listener's port and switch by their environment names, which `--https-port` sets.
+/// The webroot webapp's HTTPS listener's port and switch by their environment names, and `https-port` (the port of the
+/// URLs it writes and of its redirect to https) as a default of the start, which `--https-port` sets: over the conf files
+/// (the dev conf's 8443) and under any other name of it, so a public port kept in `runtime/.env` holds.
 pub const HTTPS_LISTEN_PORT: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port";
 pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled";
+pub const HTTPS_PORT_DEFAULT: &str = "moqui_conf_default__webapp_list__webapp__WEBROOT__https_port";
 
 /// Parse server options. This does not start the server or set properties.
 ///
@@ -1270,6 +1456,7 @@ pub const HTTPS_LISTEN_ENABLED: &str = "moqui_conf__webapp_list__webapp__WEBROOT
 pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Error> {
     let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
     let mut opts = ServerOptions::default();
+    let mut https_port = None;
     let mut index = 0;
     while index < args.len() {
         let arg = args[index];
@@ -1280,10 +1467,10 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             set_http_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "https-port") {
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
         } else if arg == "--https-port" {
             let value = next_value(&args, index, arg, "a port number or off")?;
-            set_https_port(&mut opts, value)?;
+            https_port = set_https_port(&mut opts, value)?;
             index += 1;
         } else if let Some(value) = equals_value(arg, "conf") {
             require_conf(value)?;
@@ -1309,6 +1496,10 @@ pub fn parse_server_args(args: &[impl AsRef<str>]) -> Result<ServerOptions, Erro
             )));
         }
         index += 1;
+    }
+    // the redirect to https and the URLs go to the listener, unless the deployment names another port (a proxy's)
+    if let Some(port) = https_port {
+        opts.push(HTTPS_PORT_DEFAULT, port.to_string());
     }
     Ok(opts)
 }
@@ -1353,16 +1544,17 @@ fn set_http_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// `--https-port N`: the HTTPS listener on, at N; `--https-port off`: off, its port kept.
-fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<(), Error> {
-    match parse_https_port(raw)? {
+/// `--https-port N`: the HTTPS listener on, at N, which is answered; `--https-port off`: off, its port kept.
+fn set_https_port(opts: &mut ServerOptions, raw: &str) -> Result<Option<u16>, Error> {
+    let port = parse_https_port(raw)?;
+    match port {
         Some(port) => {
             opts.push(HTTPS_LISTEN_PORT, port.to_string());
             opts.push(HTTPS_LISTEN_ENABLED, "true");
         }
         None => opts.push(HTTPS_LISTEN_ENABLED, "false"),
     }
-    Ok(())
+    Ok(port)
 }
 
 fn parse_port(raw: &str) -> Result<u16, Error> {
@@ -1424,10 +1616,11 @@ pub fn command_usage(command: &str) -> Error {
         "import-snapshot" => IMPORT_SNAPSHOT.split("\n\n").next().unwrap_or_default(),
         "save-db" => "moqui save-db <cluster-dir> <dump-file>",
         "load-save" => "moqui load-save <cluster-dir> <dump-file>",
-        "lint" => "moqui lint [file | --screens | --entities | --groovy <dir> ...]",
+        "lint" => "moqui lint [file | --screens | --report-defaults | --entities | --groovy <dir> ...]",
         "convert" => "moqui convert --groovy [--write] <dir> ...",
         "types" => "moqui types [--out dir]",
         "autodoc" => "moqui autodoc [--out DIR] [--kinds k,...] [--components c,...] [--packages p,...] [--include-source] [--templates DIR] [--clean]",
+        "surface" => "moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]",
         "serve" => "moqui serve [options]",
         "test" => "moqui test [component ...] [options]",
         "test-client" => "moqui test-client [component | path ...] [options]",
@@ -1435,6 +1628,7 @@ pub fn command_usage(command: &str) -> Error {
             "moqui browser-worker --listen ADDR (--token-file FILE | --token-env NAME) [--max-sessions N] [--chromium PATH] [--temp DIR] [--with-parent]"
         }
         "test-load" => "moqui test-load [component | path] [--script Name] [options]",
+        "journey" => "moqui journey run | record | gate | upgrade [options]",
         "ci-run" => "moqui ci-run [register | poll] [options]",
         "tui" => {
             "moqui tui [--path PATH] [--user NAME] [--serve] [--ascii] [--no-color] [--keys SCHEME] [--snapshot PATH [--size WxH]] [--agent] [--server URL [--forget]]"
@@ -1445,10 +1639,11 @@ pub fn command_usage(command: &str) -> Error {
         "models" => "moqui models list | fetch <id> | verify [--remove] [<id>] | remove <id> | hardware [--json]",
         "operator" => {
             "moqui operator status | init [--method M | --take-shares | --from FILE] | unseal [--recovery] | seal \
-             | rekey --method M [--recovery] | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
-             | secret rm NAME | rotate PURPOSE|all [--emergency] [--force] | keyring-reset PURPOSE --accept | ssh-host-key status|next|switch | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
+             | rekey --method M [--recovery] | recovery-shares | rotate-root [--force] | export-seal FILE | secret put NAME [--file PATH] [--force] | secret list \
+             | secret rm NAME | secret accept NAME|all [--yes] | rotate PURPOSE|all [--emergency] [--force] | retire KEY_ID | keyring-reset PURPOSE|all --accept | ssh-host-key status|next|switch | factor-recovery [approve ID | start USERNAME --verified HOW --note TEXT] | listeners | listener NAME on|off [--reason TEXT] [--now] [--port N] [--host H] \
              [--access M] [--service S [--service-value V]] [--confirm-public-http] [--confirm-dependents] \
-             [--no-persist] [--socket PATH | --files]"
+             [--no-persist] | end-links [--keys] [--apps] [--phones] [--agents] [--jobs] [--dry-run] --reason TEXT \
+             [--socket PATH | --files]"
         }
         "vault" => "moqui vault --server URL --user USERNAME key init | key show | key check <username> | list | open <vaultId>",
         "embedded" => {

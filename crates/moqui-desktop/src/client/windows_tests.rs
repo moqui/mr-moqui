@@ -75,9 +75,12 @@ fn an_app_window_has_the_outbox_but_none_of_the_shells_commands() {
         assert!(APP_PERMISSIONS.contains(&permission), "{permission}");
         assert!(SHELL_PERMISSIONS.contains(&permission), "{permission}");
     }
-    assert!(APP_PERMISSIONS
-        .iter()
-        .all(|permission| !permission.starts_with("allow-client-")));
+    // but the ask for its account's sign-in, which the shell shows and the person answers
+    let of_the_shell: Vec<&str> = APP_PERMISSIONS
+        .into_iter()
+        .filter(|permission| permission.starts_with("allow-client-"))
+        .collect();
+    assert_eq!(of_the_shell, ["allow-client-require-sign-in"]);
     // what a shared sign-out would delete is the shell's to ask
     assert!(!APP_PERMISSIONS.contains(&"allow-outbox-unsent"));
 }
@@ -123,6 +126,11 @@ fn the_speech_commands_are_the_shells_only() {
     }
 }
 
+/// An account with one comms app.
+fn of(comms_root: &str) -> [String; 1] {
+    [comms_root.to_string()]
+}
+
 #[test]
 fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_window() {
     for path in [
@@ -143,15 +151,15 @@ fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_wi
         // My devices: the shell's, which holds the account's crypto device
         "/qapps/BasicComms/Settings/Devices",
     ] {
-        assert!(shown_in_shell(path, "/qapps/BasicComms"), "{path}");
+        assert!(shown_in_shell(path, &of("/qapps/BasicComms")), "{path}");
     }
     // an app that mounts them under its own root (BOSS's Comms): there, not under BasicComms
-    assert!(shown_in_shell("/qapps/Comms/Inbox/Compose?to=x", "/qapps/Comms"));
-    assert!(shown_in_shell("/qapps/Comms/Chat", "/qapps/Comms/"));
-    assert!(!shown_in_shell("/qapps/BasicComms/Chat", "/qapps/Comms"));
+    assert!(shown_in_shell("/qapps/Comms/Inbox/Compose?to=x", &of("/qapps/Comms")));
+    assert!(shown_in_shell("/qapps/Comms/Chat", &of("/qapps/Comms/")));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &of("/qapps/Comms")));
     assert!(shown_in_shell(
         "/qapps/Comms/Calls/Call?callSessionId=C1",
-        "/qapps/Comms"
+        &of("/qapps/Comms")
     ));
     for path in [
         "/qapps/BasicComms",
@@ -173,9 +181,14 @@ fn the_comms_screens_the_shell_bundles_are_shown_there_and_the_rest_in_an_app_wi
         "/BasicComms/Chat",
         "",
     ] {
-        assert!(!shown_in_shell(path, "/qapps/BasicComms"), "{path}");
+        assert!(!shown_in_shell(path, &of("/qapps/BasicComms")), "{path}");
     }
-    assert!(!shown_in_shell("/qapps/BasicComms/Chat", ""));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &of("")));
+    // a person with several comms apps: a link under any of them, and under no other
+    let several = ["/qapps/Comms".to_string(), "/qapps/HomeComms".to_string()];
+    assert!(shown_in_shell("/qapps/HomeComms/Chat?chatRoomId=R1", &several));
+    assert!(shown_in_shell("/qapps/Comms/Inbox/Mail", &several));
+    assert!(!shown_in_shell("/qapps/BasicComms/Chat", &several));
 }
 
 #[test]
@@ -183,61 +196,68 @@ fn a_comms_screen_is_kept_for_the_shell_also_signed_out_and_the_rest_opens_in_an
     let compose = "/qapps/BasicComms/Inbox/Compose?to=a%40example.com";
     // signed in: kept and the shell poked to take it now
     assert_eq!(
-        page_goes(compose, "/qapps/BasicComms", true),
+        page_goes(compose, &of("/qapps/BasicComms"), true),
         PageGoes::Shell { poke: true }
     );
     // signed out (or no account): kept for the shell that mounts after the sign-in, not lost
     assert_eq!(
-        page_goes(compose, "/qapps/BasicComms", false),
+        page_goes(compose, &of("/qapps/BasicComms"), false),
         PageGoes::Shell { poke: false }
     );
     // a tel: link's Dialer and a ringing call's notification: the shell's too
     assert_eq!(
-        page_goes("/qapps/BasicComms/Calls/Dialer?number=1", "/qapps/BasicComms", true),
+        page_goes(
+            "/qapps/BasicComms/Calls/Dialer?number=1",
+            &of("/qapps/BasicComms"),
+            true
+        ),
         PageGoes::Shell { poke: true }
     );
     assert_eq!(
         page_goes(
             "/qapps/BasicComms/Calls/Call?callSessionId=C1",
-            "/qapps/BasicComms",
+            &of("/qapps/BasicComms"),
             false
         ),
         PageGoes::Shell { poke: false }
     );
     assert_eq!(
-        page_goes("/qapps/BasicComms/Calls/History", "/qapps/BasicComms", true),
+        page_goes("/qapps/BasicComms/Calls/History", &of("/qapps/BasicComms"), true),
         PageGoes::AppWindow
     );
-    assert_eq!(page_goes(compose, "/qapps/Comms", true), PageGoes::AppWindow);
+    assert_eq!(page_goes(compose, &of("/qapps/Comms"), true), PageGoes::AppWindow);
     assert_eq!(SHELL_POKE, "window.moquiShell && window.moquiShell.poke()");
 }
 
 #[test]
 fn an_app_window_may_have_the_shell_show_a_comms_screen_of_its_own_current_account_only() {
     let room = "/qapps/Comms/Chat?chatRoomId=R1";
-    assert_eq!(shell_path_for(room, "/qapps/Comms", Some("a1"), Some("a1")), Ok(()));
+    assert_eq!(
+        shell_path_for(room, &of("/qapps/Comms"), Some("a1"), Some("a1")),
+        Ok(())
+    );
     // the shell (no app window of an account), another account's window, or no account current: refused
-    assert!(shell_path_for(room, "/qapps/Comms", None, Some("a1")).is_err());
-    let other = shell_path_for(room, "/qapps/Comms", Some("a2"), Some("a1")).unwrap_err();
+    assert!(shell_path_for(room, &of("/qapps/Comms"), None, Some("a1")).is_err());
+    let other = shell_path_for(room, &of("/qapps/Comms"), Some("a2"), Some("a1")).unwrap_err();
     assert!(other.contains("switch to it"), "{other}");
-    assert!(shell_path_for(room, "/qapps/Comms", Some("a1"), None).is_err());
+    assert!(shell_path_for(room, &of("/qapps/Comms"), Some("a1"), None).is_err());
     // an encrypted call of the window's (m-call's Open in the app's Calls)
     assert_eq!(
         shell_path_for(
             "/qapps/Comms/Calls/Call?callSessionId=C1",
-            "/qapps/Comms",
+            &of("/qapps/Comms"),
             Some("a1"),
             Some("a1")
         ),
         Ok(())
     );
     // not a screen the shell shows, or under another comms app than the window's account's
-    assert!(shell_path_for("/qapps/Comms/Settings", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
-    assert!(shell_path_for("/qapps/system/Users", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
-    assert!(shell_path_for("/qapps/BasicComms/Chat", "/qapps/Comms", Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/Comms/Settings", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/system/Users", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
+    assert!(shell_path_for("/qapps/BasicComms/Chat", &of("/qapps/Comms"), Some("a1"), Some("a1")).is_err());
     assert!(shell_path_for(
         "https://elsewhere.example.com/qapps/Comms/Chat",
-        "/qapps/Comms",
+        &of("/qapps/Comms"),
         Some("a1"),
         Some("a1")
     )
@@ -246,6 +266,8 @@ fn an_app_window_may_have_the_shell_show_a_comms_screen_of_its_own_current_accou
 
 #[test]
 fn only_app_windows_open_a_screen_in_the_shell_and_leave_it_the_crypto_device() {
+    assert!(APP_PERMISSIONS.contains(&"allow-desktop-print"));
+    assert!(!SHELL_PERMISSIONS.contains(&"allow-desktop-print"));
     assert!(APP_PERMISSIONS.contains(&"allow-open-in-shell"));
     assert!(!SHELL_PERMISSIONS.contains(&"allow-open-in-shell"));
     let script = app_window_script("a1", &["gone".to_string()]).unwrap();
@@ -334,9 +356,47 @@ fn the_shells_commands_carry_the_nonce_of_its_current_load() {
     let bridge = include_str!("../bridge.js");
     let unchecked: Vec<&str> = bridge
         .match_indices("\"client_")
-        .filter(|(at, _)| !bridge[..*at].ends_with("shellAsk("))
+        // the ask for a sign-in is the app windows' too, and is made for each by the way it sends (below)
+        .filter(|(at, _)| {
+            !bridge[..*at].ends_with("shellAsk(") && !bridge[*at..].starts_with("\"client_require_sign_in\"")
+        })
         .map(|(at, _)| &bridge[at..at + bridge[at..].find(',').unwrap_or(20).min(40)])
         .collect();
     assert!(unchecked.is_empty(), "shell commands sent with no nonce: {unchecked:?}");
     assert!(bridge.matches("shellAsk(\"client_").count() >= 12);
+    let (windows, shell) = bridge
+        .rsplit_once("window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands")
+        .unwrap();
+    assert!(shell.contains("requireSignIn: signInAsk(shellAsk)"));
+    assert!(windows.contains("requireSignIn: signInAsk(ask)") && !windows.contains("signInClosed"));
+}
+
+/// The main window has the web tabs' webviews beside the shell's, and Tauri's `get_webview_window` finds no window with
+/// more than one: what the client does for the shell's page finds its webview, or its window, by itself.
+#[test]
+fn the_shells_page_is_found_with_web_tabs_beside_it() {
+    let (windows, client) = (include_str!("windows.rs"), include_str!("mod.rs"));
+    for (source, start, finds) in [
+        (windows, "fn may_show_sign_in(", ".get_window(page)"),
+        (windows, "fn clear_http_cache(", ".get_webview(super::SHELL_WINDOW)"),
+        (windows, "pub(crate) fn notify_pages(", ".get_webview(&label)"),
+        (client, "fn socket_event(", ".get_webview(page)"),
+    ] {
+        let body = &source[source.find(start).expect(start)..];
+        let end = if start.starts_with("pub") { "\n}\n" } else { "\n    }\n" };
+        let body = &body[..body.find(end).expect(start)];
+        assert!(body.contains(finds) && !body.contains("get_webview_window("), "{start}");
+    }
+}
+
+/// The runtime marks a window's own document under the name the client's scheme reads, and takes off a copy a page
+/// sent.
+#[test]
+fn the_runtime_marks_a_windows_own_document_under_the_name_the_scheme_reads() {
+    let runtime = include_str!("../../patches/tauri-runtime-cef/src/cef_impl/request_handler.rs");
+    let name = moqui_client_tauri::scheme::MAIN_FRAME_HEADER;
+    assert!(runtime.contains(&format!("const MAIN_FRAME_HEADER: &str = \"{name}\";")));
+    let taken_off = runtime.find("headers.remove(MAIN_FRAME_HEADER);");
+    let set = runtime.find("headers.insert(MAIN_FRAME_HEADER, HeaderValue::from_static(\"1\"));");
+    assert!(taken_off.is_some() && taken_off < set);
 }

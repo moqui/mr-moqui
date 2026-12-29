@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User, Administrator and Operator find done what is due" kind="time-flow"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The time flow of the scheduled jobs: what people count on being done by a certain time. The jobs
+        that only tidy are named with the night's review.</description>
+    <period name="every minute">
+        <activity id="amxi0" actors="User">
+            <action>sees scheduled mail sent and snoozed mail back in the inbox</action>
+        </activity>
+        <activity id="aaday" actors="User">
+            <action>receives reminders, and sees scheduled messages sent</action>
+        </activity>
+        <activity id="aakl2" actors="User">
+            <action>sees an unanswered or abandoned call ended</action>
+        </activity>
+        <activity id="ax0c6" actors="ReportRecipient">
+            <condition>If a figure crossed its limit</condition>
+            <action>receives the alert</action>
+        </activity>
+        <activity id="alcva" actors="Operator">
+            <condition>If a server or a check does not answer</condition>
+            <action>sees it</action>
+        </activity>
+        <activity id="al4jm" actors="Developer">
+            <action>sees pipelines started, mirrors pushed and webhooks delivered again</action>
+        </activity>
+    </period>
+    <period name="every few minutes">
+        <activity id="aw4hm" actors="User">
+            <action>receives new mail, where the server does not tell of it at once</action>
+        </activity>
+        <activity id="afw1q" actors="User">
+            <action>finds new and changed records by their meaning</action>
+        </activity>
+        <activity id="a4lt3" actors="Operator">
+            <condition>If a version is slower or fails more than the one before</condition>
+            <action>sees the regression</action>
+        </activity>
+        <activity id="a6tmm" actors="Operator">
+            <action>sees the state of each managed instance</action>
+        </activity>
+        <activity id="a1v04" actors="Administrator">
+            <action>sees what agents and models used today</action>
+        </activity>
+    </period>
+    <period name="hourly">
+        <activity id="asdy5" actors="User">
+            <action>has recordings, shared locations and prepared maps deleted when their time is over</action>
+        </activity>
+    </period>
+    <period name="daily">
+        <activity id="ak52q" actors="Operator">
+            <condition>If the instance keeps its own database</condition>
+            <action>finds a new backup</action>
+        </activity>
+        <activity id="azafy" actors="Administrator">
+            <action>finds certificates renewed before they end</action>
+        </activity>
+        <activity id="a6cjv" actors="Operator">
+            <condition>If a credential's time is over</condition>
+            <action>finds it changed, or is asked to change it</action>
+        </activity>
+        <activity id="ad0gj" actors="User">
+            <condition>If they still share their location</condition>
+            <action>is reminded of it</action>
+        </activity>
+        <activity id="anikw" actors="User">
+            <condition>If they asked for a digest</condition>
+            <action>receives the notifications they have not seen, in one mail</action>
+        </activity>
+        <activity id="aa4t0" actors="Administrator">
+            <action>reviews what the night's jobs deleted of old visits, logs, trash, changes and temporary
+                files</action>
+        </activity>
+    </period>
+</process-story>

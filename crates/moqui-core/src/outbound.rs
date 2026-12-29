@@ -23,6 +23,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use moqui_lib::error::Error;
+#[cfg(feature = "http")]
+use moqui_lib::outbound_limits::Limits;
 use moqui_lib::sync::InstallSlot;
 
 /// The methods `remote-rest` sends, those of Java's `RestClient.Method`.
@@ -109,6 +111,27 @@ pub fn deny_private_network(allow_private_network: &str) -> bool {
     }
 }
 
+/// Refuse a stored row's `url` whose host is not on the deployer's list (`resource-facade@outbound-hosts`), whatever
+/// its `allowPrivateNetwork`: with `Y` its request goes on the client of the conf's own addresses, which has no list.
+///
+/// # Errors
+///
+/// A URL that does not parse, or a host that is not on the list.
+pub fn check_listed(url: &str) -> Result<(), Error> {
+    if !moqui_lib::net::outbound_limited() {
+        return Ok(());
+    }
+    let refusal = match moqui_lib::net::url_parts(url) {
+        Some(parts) => moqui_lib::net::outbound_refusal(
+            parts.host.as_deref().unwrap_or_default(),
+            parts.port.unwrap_or_default(),
+            Some(url),
+        ),
+        None => Some("the URL does not parse".to_string()),
+    };
+    refusal.map_or(Ok(()), |refusal| Err(Error::new(refusal)))
+}
+
 /// Sends a request on the host's transport. A transport failure is an error; an HTTP error status is
 /// a [`Response`].
 pub trait HttpSender: Send + Sync {
@@ -116,6 +139,40 @@ pub trait HttpSender: Send + Sync {
 }
 
 static SENDER: InstallSlot<dyn HttpSender> = InstallSlot::new();
+
+/// Have the guard against internal addresses hold what it covers to `resource-facade@outbound-hosts`, and every request
+/// this process sends to the limits beside it, each read as it is at each request.
+pub(crate) fn install_conf() {
+    moqui_lib::net::install_outbound_hosts(|| crate::context::conf_env::setting("resource-facade@outbound-hosts"));
+    #[cfg(feature = "http")]
+    moqui_lib::outbound_limits::install(|| limits_of(&crate::context::conf_env::setting));
+}
+
+/// The limits the conf gives (`setting` reads one of its settings). One that is not a number is the shipped one, with a
+/// warning the first time it is seen, never no limit.
+#[cfg(feature = "http")]
+fn limits_of(setting: &dyn Fn(&str) -> String) -> Limits {
+    use std::{collections::BTreeSet, sync::Mutex};
+    static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    let limit = |name: &str, shipped: usize| {
+        let name = format!("resource-facade@outbound-{name}");
+        let text = setting(&name);
+        text.trim().parse().unwrap_or_else(|_| {
+            let warning = format!("{name} \"{text}\" is not a number: the limit is {shipped}");
+            let mut warned = moqui_lib::sync::lock(&WARNED);
+            // a few, however often the setting is changed
+            if warned.len() < 16 && warned.insert(warning.clone()) {
+                tracing::warn!("{warning}");
+            }
+            shipped
+        })
+    };
+    Limits {
+        max_uri_length: limit("max-uri-length", Limits::SHIPPED.max_uri_length),
+        max_header_bytes: limit("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+        max_connections: limit("max-connections", Limits::SHIPPED.max_connections),
+    }
+}
 
 /// Use `sender` for every outbound call in this process.
 pub fn install_http_sender(sender: Arc<dyn HttpSender>) {
@@ -368,6 +425,9 @@ pub struct OpenRequest {
     /// Refuse a host that is or resolves to an internal address (loopback, private, link-local), redirects included, as
     /// [`Request::deny_internal`]. Without it a link-local or metadata address is still refused.
     pub deny_internal: bool,
+    /// How long the connection may take to open, within `timeout`; `None` is the client's (10 seconds). A model
+    /// endpoint's `connect-timeout-seconds`.
+    pub connect_timeout: Option<std::time::Duration>,
 }
 
 /// The status and headers of an [`open`] response, and its body still to be read.
@@ -536,11 +596,19 @@ fn open_default(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) ->
         Method::Head => moqui_lib::http::Method::Head,
         Method::Options => moqui_lib::http::Method::Options,
     };
-    let client = match (request.follow_redirects, request.deny_internal) {
+    let shared = match (request.follow_redirects, request.deny_internal) {
         (true, false) => crate::service::shared_http_client(),
         (true, true) => denying_internal(),
         (false, false) => not_following(),
         (false, true) => not_following_denying_internal(),
+    };
+    let own;
+    let client = match request.connect_timeout {
+        Some(connect) => {
+            own = with_connect_timeout(request.follow_redirects, request.deny_internal, connect);
+            own.as_ref()
+        }
+        None => shared,
     };
     let request = moqui_lib::http::OpenRequest {
         method,
@@ -559,6 +627,41 @@ fn open_default(request: OpenRequest, abort: Option<&moqui_lib::sync::Abort>) ->
         length: opened.length,
         reader: opened.reader,
     })
+}
+
+/// A client as [`open_default`]'s shared one for `follow_redirects` and `deny_internal`, whose connections have `connect`
+/// to open: one for each timeout in use, as reqwest sets the connect timeout on the client, not the request.
+#[cfg(feature = "http")]
+fn with_connect_timeout(
+    follow_redirects: bool,
+    deny_internal: bool,
+    connect: std::time::Duration,
+) -> Arc<moqui_lib::http::RestClient> {
+    type Clients = std::collections::HashMap<(bool, bool, std::time::Duration), Arc<moqui_lib::http::RestClient>>;
+    static CLIENTS: std::sync::OnceLock<std::sync::Mutex<Clients>> = std::sync::OnceLock::new();
+    let mut clients = CLIENTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // a timeout changed on an endpoint row leaves its old client unused: past a few, start over
+    if clients.len() >= 32 {
+        clients.clear();
+    }
+    clients
+        .entry((follow_redirects, deny_internal, connect))
+        .or_insert_with(|| {
+            let mut client = moqui_lib::http::RestClient::new();
+            client = if deny_internal {
+                client.deny_internal_addresses(true)
+            } else {
+                client.deny_link_local_addresses(true)
+            };
+            if !follow_redirects {
+                client = client.redirects(0, false);
+            }
+            Arc::new(client.connect_timeout(connect))
+        })
+        .clone()
 }
 
 #[cfg(not(feature = "http"))]
@@ -686,6 +789,69 @@ mod http_tests {
         assert!(refused.message().contains("link-local address"), "{refused}");
     }
 
+    /// ASVS 4.2.5, 13.2.6: a limit of the conf that is not a number is the shipped one, never none; 0 is none, as the conf
+    /// says. The shipped ones are the conf's.
+    #[test]
+    fn an_outbound_limit_that_is_not_a_number_is_the_shipped_one() {
+        use moqui_lib::outbound_limits::Limits;
+        for bad in ["", "16k", "-1", "1e3"] {
+            assert_eq!(super::limits_of(&|_| bad.to_string()), Limits::SHIPPED, "{bad}");
+        }
+        assert_eq!(super::limits_of(&|_| " 0 ".to_string()), Limits::default());
+        let conf = std::fs::read_to_string(crate::context::framework_dir().join("conf/MoquiDefaultConf.xml")).unwrap();
+        for (name, shipped) in [
+            ("max-uri-length", Limits::SHIPPED.max_uri_length),
+            ("max-header-bytes", Limits::SHIPPED.max_header_bytes),
+            ("max-connections", Limits::SHIPPED.max_connections),
+        ] {
+            assert!(conf.contains(&format!("outbound-{name}=\"{shipped}\"")), "{name}");
+        }
+    }
+
+    /// ASVS 1.3.6: with `resource-facade@outbound-hosts` set, a request whose address a user or a row gave
+    /// (`deny_internal`) goes to a listed host alone, and to a listed one only when it is not internal; one to an address
+    /// of the conf's is not held to it. With no list any public address is taken.
+    #[test]
+    fn a_request_under_the_guard_goes_only_to_a_listed_host() {
+        super::install_conf();
+        let refusal = |hosts: &str, url: &str, deny_internal| {
+            let context = crate::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                crate::service::ServicePools::idle(),
+                crate::context::framework_dir(),
+            );
+            let _entered = context.enter();
+            let request = Request {
+                method: Method::Get,
+                url: url.to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(std::time::Duration::from_secs(2)),
+                deny_internal,
+            };
+            send_default(request).map(|_| ()).unwrap_err().message().to_string()
+        };
+        let unlisted = "is not one of the hosts";
+        // refused before any lookup: the name does not exist
+        let denied = refusal("api.example.com", "https://other.invalid/x", true);
+        assert!(
+            denied.contains(unlisted) && denied.contains("other.invalid"),
+            "{denied}"
+        );
+        // the controls: no list, a listed host (its lookup fails, or it is an internal address), and a request the guard
+        // does not cover
+        for (hosts, url, deny) in [
+            ("", "https://other.invalid/x", true),
+            ("*.invalid", "https://other.invalid/x", true),
+            ("127.0.0.1:1", "http://127.0.0.1:1/x", true),
+            ("api.example.com", "http://127.0.0.1:1/x", false),
+        ] {
+            let tried = refusal(hosts, url, deny);
+            assert!(!tried.contains(unlisted), "{hosts} {url}: {tried}");
+        }
+        assert!(refusal("127.0.0.1:1", "http://127.0.0.1:1/x", true).contains("internal address"));
+    }
+
     /// [`super::open`]'s transport with `deny_internal` refuses an internal address before any socket, whether it
     /// follows redirects or not; without it neither client goes to a link-local or metadata address (SEC-SCR-07: the
     /// client that follows no redirect had no guard).
@@ -699,6 +865,7 @@ mod http_tests {
             timeout: Some(std::time::Duration::from_secs(2)),
             follow_redirects,
             deny_internal,
+            connect_timeout: None,
         };
         let refusal = |request| match super::open_default(request, None) {
             Ok(_) => String::from("answered"),
@@ -713,6 +880,34 @@ mod http_tests {
             let metadata = refusal(request("http://169.254.169.254/latest/meta-data", follow, false));
             assert!(metadata.contains("link-local address"), "follow {follow}: {metadata}");
         }
+    }
+
+    /// A request's `connect_timeout` bounds the connection's opening, within the whole exchange's `timeout`: a model
+    /// endpoint's `connect-timeout-seconds`. The address is one that drops what is sent to it, so the connect hangs;
+    /// a network that refuses it at once ends sooner still.
+    #[test]
+    fn a_connection_that_does_not_open_ends_at_the_connect_timeout() {
+        if !super::without_proxy() {
+            return;
+        }
+        let started = std::time::Instant::now();
+        let error = super::open_default(
+            super::OpenRequest {
+                method: Method::Get,
+                url: "http://10.255.255.1:81/".to_string(),
+                headers: Vec::new(),
+                body: None,
+                timeout: Some(std::time::Duration::from_secs(30)),
+                follow_redirects: false,
+                deny_internal: false,
+                connect_timeout: Some(std::time::Duration::from_millis(500)),
+            },
+            None,
+        )
+        .err()
+        .expect("nothing answers there");
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "took {took:?}: {error}");
     }
 
     /// A row's `allowPrivateNetwork`: N denies, Y allows, and anything else denies on production only (SEC-OUT-02).
@@ -732,6 +927,35 @@ mod http_tests {
         assert!(rule(true, "y"));
         assert!(!rule(false, ""));
     }
+}
+
+/// For a test that a proxy would answer in the place of the address it calls: whether the test goes on in this process.
+/// With a proxy named in the environment, which our clients use, it runs again in a process with none, and this is false.
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn without_proxy() -> bool {
+    const PROXIES: [&str; 4] = ["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
+    if PROXIES.iter().all(|name| std::env::var_os(name).is_none()) {
+        return true;
+    }
+    let thread = std::thread::current();
+    let test = thread.name().expect("libtest names a test's thread for the test");
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args([test, "--exact", "--nocapture"]);
+    for name in PROXIES {
+        child.env_remove(name);
+    }
+    let output = child.output().expect("run the test in a process with no proxy");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success() && text.contains("1 passed"),
+        "{test} with no proxy: {text}"
+    );
+    false
 }
 
 /// A stub server that keeps what each request sent, and a traced request to run calls in, for the tests of callers that

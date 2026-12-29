@@ -122,16 +122,42 @@ fn a_step_answers_in_the_contract_shape() {
     assert_eq!(json["rows"][0]["action"], "create");
 }
 
-/// A read's out-parameters keep no host object other than entity values and lists, which become plain values.
+/// A read's out-parameters keep no host object other than entity values and lists, which become plain values, an
+/// encrypted field as whether it is set and the custom fields only those the user sees.
 #[test]
 fn a_read_result_keeps_plain_values_only() {
+    use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+    let context = ExecutionContextFactory::test_context_with_conf("<moqui-conf/>");
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let secret = "(() => { const made = ec.entity.makeValue('moqui.test.TestSecret'); made.secretText = 'kept'; return made })()";
+    let secret = moqui_core::script::eval_value(secret).unwrap();
     let object = Value::Object(moqui_lib::object::HostObject::new(1_u8));
-    let shown = plain(Value::List(vec![
+    let read = Value::List(vec![
         map(&[("find", object.clone()), ("n", Value::I64(1))]),
         object,
-    ]));
+        secret,
+    ]);
+    let shown = plain(read, &mut AnswerReader::with_custom_fields());
     assert_eq!(
         shown,
-        Value::List(vec![map(&[("find", Value::Null), ("n", Value::I64(1))]), Value::Null])
+        Value::List(vec![
+            map(&[("find", Value::Null), ("n", Value::I64(1))]),
+            Value::Null,
+            map(&[("secretTextIsSet", Value::Bool(true))]),
+        ])
     );
+
+    limited_record(&facade);
+    for (user, sees, _) in VIEWERS {
+        moqui_core::user::session::set_user(user, user);
+        let record = moqui_core::script::eval_value("ec.entity.find('moqui.test.TestCustom').list()").unwrap();
+        let shown = moqui_lib::json::to_json(&plain(record, &mut AnswerReader::with_custom_fields()));
+        moqui_core::user::session::reset_session();
+        let fields = &shown[0]["customFields"];
+        assert_eq!(fields["open"], OPEN_VALUE, "{user} {shown}");
+        assert_eq!(fields["shut"] == SHUT_VALUE, sees, "{user} {shown}");
+        assert_eq!(shown.to_string().contains(SHUT_VALUE), sees, "{user} {shown}");
+    }
 }

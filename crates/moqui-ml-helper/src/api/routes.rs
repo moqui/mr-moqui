@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's routes (plans/Candle-Vulkan.md §6, RH2), on the runtime's thread: who may ask (before anything
+//! The serve mode's routes (plans/archive/Candle-Vulkan.md §6, RH2), on the runtime's thread: who may ask (before anything
 //! else), the path and method, the body's type, and the body read within its limit and its time. The request is read
 //! by moqui-ml-api and run on the call's own thread ([`super::calls`]), whose first piece is the answer's start.
 //!
@@ -31,6 +31,8 @@
 //! | `POST /v1/embeddings` | embed |
 //! | `POST /v1/audio/transcriptions` (multipart) | stt |
 //! | `POST /v1/audio/speech` | tts |
+//! | `POST /v1/images/generations` | image |
+//! | `POST /v1/images/edits` (multipart) | image |
 //! | `POST /v1/rerank` | classify |
 
 use std::net::IpAddr;
@@ -46,6 +48,7 @@ use moqui_ml_api::ApiError;
 use serde_json::Value as Json;
 use tokio::sync::mpsc;
 
+use super::admin::Principal;
 use super::calls::{self, Reply};
 use super::server::{Body, Cut, Out, Watch};
 use super::{State, FORM_OVERHEAD};
@@ -150,22 +153,27 @@ fn local_only(headers: &HeaderMap) -> Result<(), ApiError> {
 /// The caller of a request: its key's number (`key-1`, in the keys file's order), or `local` when the helper serves
 /// without keys (and the request passed [`local_only`]). The engine shares its sessions fairly by it, and a chat's
 /// cache is kept in its namespace.
-fn caller(state: &State, headers: &HeaderMap) -> Result<String, Box<Response<Body>>> {
-    let Some(keys) = &state.keys else {
+fn caller(state: &State, headers: &HeaderMap, managing: bool) -> Result<Principal, Box<Response<Body>>> {
+    if state.keys.is_none() && state.admin.is_none() {
         return match local_only(headers) {
-            Ok(()) => Ok("local".to_string()),
+            Ok(()) => Ok(Principal::Inference(0)),
             Err(error) => Err(Box::new(closing(refusal(&error)))),
         };
     };
-    let presented = headers
-        .get(hyper::header::AUTHORIZATION)
+    let mut auth = headers.get_all(hyper::header::AUTHORIZATION).iter();
+    let presented = auth
+        .next()
+        .filter(|_| auth.next().is_none())
         .and_then(|value| value.to_str().ok())
         .and_then(|value| {
             let (scheme, key) = value.trim().split_once(' ')?;
             scheme.eq_ignore_ascii_case("bearer").then(|| key.trim())
         });
-    match presented.and_then(|key| keys.find(key)) {
-        Some(number) => Ok(format!("key-{number}")),
+    match presented.and_then(|key| match &state.admin {
+        Some(admin) => admin.authenticate(key, managing),
+        None => state.keys.as_ref()?.find(key).map(Principal::Inference),
+    }) {
+        Some(principal) => Ok(principal),
         None => {
             let mut response = refusal(&ApiError::new(
                 401,
@@ -192,6 +200,8 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
         "/v1/embeddings" => (Route::Call(Some(Kind::Embeddings)), Method::POST),
         "/v1/audio/transcriptions" => (Route::Call(Some(Kind::Transcriptions)), Method::POST),
         "/v1/audio/speech" => (Route::Call(Some(Kind::Speech)), Method::POST),
+        "/v1/images/generations" => (Route::Call(Some(Kind::Images)), Method::POST),
+        "/v1/images/edits" => (Route::Call(Some(Kind::ImageEdits)), Method::POST),
         "/v1/rerank" => (Route::Call(None), Method::POST),
         _ => match path.strip_prefix("/v1/models/").filter(|id| !id.is_empty()) {
             Some(id) => (Route::Model(id.to_string()), Method::GET),
@@ -204,7 +214,8 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
                     None,
                     &format!(
                         "the helper has no {shown:?}; it serves /v1/models, /v1/chat/completions, /v1/responses, \
-                         /v1/embeddings, /v1/audio/transcriptions, /v1/audio/speech and /v1/rerank"
+                         /v1/embeddings, /v1/audio/transcriptions, /v1/audio/speech, /v1/images/generations, \
+                         /v1/images/edits and /v1/rerank"
                     ),
                 ))));
             }
@@ -228,30 +239,39 @@ fn route(method: &Method, path: &str) -> Result<Route, Box<Response<Body>>> {
 }
 
 /// The models offered, each with a chat model's context once its script said it.
-fn model_entry(state: &State, at: usize) -> Json {
-    let model = &state.models[at];
+fn model_entry(model: &super::Offered) -> Json {
     let context = super::lock(&model.info).as_ref().and_then(|info| info.context);
     moqui_ml_api::models::entry(&model.spec.id, "moqui", context)
 }
 
 /// Serves one request.
 pub(super) async fn handle(state: Arc<State>, request: Request<Incoming>, watch: Arc<Watch>) -> Response<Body> {
-    let caller = match caller(&state, request.headers()) {
+    let managing = state.admin.is_some() && request.uri().path().starts_with("/moqui/");
+    let caller = match caller(&state, request.headers(), managing) {
         Ok(caller) => caller,
         Err(response) => return *response,
     };
     watch.slot.admit();
+    let caller = match caller {
+        Principal::Bootstrap => return super::admin::handle(state, request, true).await,
+        Principal::Manager => return super::admin::handle(state, request, false).await,
+        Principal::Inference(0) => "local".to_owned(),
+        Principal::Inference(number) => format!("key-{number}"),
+    };
     let route = match route(request.method(), request.uri().path()) {
         Ok(route) => route,
         Err(response) => return *response,
     };
     match route {
         Route::Models => {
-            let data = (0..state.models.len()).map(|at| model_entry(&state, at)).collect();
+            let data = super::lock(&state.models)
+                .iter()
+                .map(|model| model_entry(model))
+                .collect();
             json(200, &moqui_ml_api::models::list(data))
         }
         Route::Model(id) => match state.model(&id) {
-            Some(at) => json(200, &model_entry(&state, at)),
+            Some(model) => json(200, &model_entry(&model)),
             None => refusal(&calls::not_found(&id)),
         },
         Route::Call(kind) => call(state, kind, request, caller).await,
@@ -259,7 +279,7 @@ pub(super) async fn handle(state: Arc<State>, request: Request<Incoming>, watch:
 }
 
 /// The body of `request`, at most `limit` bytes, within the body's time.
-async fn read_body(state: &State, request: Request<Incoming>, limit: usize) -> Result<Bytes, ApiError> {
+pub(super) async fn read_body(state: &State, request: Request<Incoming>, limit: usize) -> Result<Bytes, ApiError> {
     let too_large = || {
         ApiError::new(
             413,
@@ -307,7 +327,7 @@ async fn read_body(state: &State, request: Request<Incoming>, limit: usize) -> R
 }
 
 /// Whether `content_type` is JSON's (`application/json`, with parameters or not).
-fn is_json(content_type: Option<&str>) -> bool {
+pub(super) fn is_json(content_type: Option<&str>) -> bool {
     content_type.is_some_and(|content_type| {
         content_type
             .split(';')
@@ -328,6 +348,7 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
         Some(Kind::Transcriptions) => usize::try_from(state.limits.audio_bytes)
             .unwrap_or(usize::MAX)
             .saturating_add(FORM_OVERHEAD),
+        Some(Kind::ImageEdits) => moqui_ml_api::making::MAX_IMAGES_BYTES + FORM_OVERHEAD,
         _ if !is_json(content_type.as_deref()) => {
             return refusal(&ApiError::new(
                 415,
@@ -337,7 +358,7 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
                 "the body is application/json",
             ));
         }
-        Some(Kind::Chat | Kind::Responses) if state.models.iter().any(|model| model.sees) => {
+        Some(Kind::Chat | Kind::Responses) if super::lock(&state.models).iter().any(|model| model.sees) => {
             state.limits.image_body.max(state.limits.json_body)
         }
         _ => state.limits.json_body,
@@ -373,7 +394,12 @@ async fn call(state: Arc<State>, kind: Option<Kind>, request: Request<Incoming>,
             status,
             content_type,
             body,
-        }) => answer(status, content_type, body),
+        }) => {
+            // Whole is terminal. The call thread still owns the model and session until it drops
+            // the only sender. Finish that handoff before a client can immediately unload the model.
+            while pieces.recv().await.is_some() {}
+            answer(status, content_type, body)
+        }
         Some(Out::Start(content_type)) => {
             let mut response = Response::new(Body::Stream {
                 pieces,

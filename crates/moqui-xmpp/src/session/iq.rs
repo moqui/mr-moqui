@@ -489,26 +489,24 @@ impl Session {
     }
 
     pub(crate) async fn is_blocked(&mut self, bare: &str) -> bool {
-        if moqui_lib::sync::lock(&self.blocked).is_none() {
+        if !self.blocked.is_read() {
             let found = self.call(services::BLOCKS, json!({})).await.unwrap_or(Json::Null);
             let set = backend::list(&found, "jidList")
                 .iter()
                 .filter_map(Json::as_str)
                 .map(str::to_string)
                 .collect();
-            *moqui_lib::sync::lock(&self.blocked) = Some(set);
+            self.blocked.set(set);
         }
-        moqui_lib::sync::lock(&self.blocked)
-            .as_ref()
-            .is_some_and(|blocked| blocked.contains(bare))
+        self.blocked.holds(bare)
     }
 
     /// The block list changed: every session of the user reads it again, not this one alone, so a sender newly
     /// blocked is dropped before any of them queues it (SEC-COM-19).
     fn forget_blocks(&mut self) {
-        *moqui_lib::sync::lock(&self.blocked) = None;
+        self.blocked.forget();
         for entry in self.server.registry.sessions_of(&self.user_id()) {
-            *moqui_lib::sync::lock(&entry.blocked) = None;
+            entry.blocked.forget();
         }
     }
 
@@ -522,8 +520,7 @@ impl Session {
             ("get", "blocklist") => {
                 self.is_blocked("").await;
                 let mut list = E::new("blocklist", ns::BLOCKING);
-                let blocked = moqui_lib::sync::lock(&self.blocked).clone().unwrap_or_default();
-                for jid in blocked {
+                for jid in self.blocked.jids() {
                     list = list.c(E::new("item", ns::BLOCKING).a("jid", jid));
                 }
                 self.send(iq_result(iq).c(list).build());
@@ -706,10 +703,8 @@ impl Session {
                 }
             })
             .collect();
-        let mut notify = moqui_lib::sync::lock(&self.notify);
-        let newly = wanted.contains(ns::GEOLOC) && !notify.contains(ns::GEOLOC);
-        *notify = wanted;
-        newly
+        let geoloc = wanted.contains(ns::GEOLOC);
+        !self.notify.replace(wanted).contains(ns::GEOLOC) && geoloc
     }
 }
 

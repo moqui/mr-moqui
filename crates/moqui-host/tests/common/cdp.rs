@@ -114,8 +114,24 @@ impl Browser {
     }
 
     /// A mouse click at the middle of the element `element` (an expression), after it is scrolled into view, as a user's click:
-    /// Quasar opens menus and popups on pointer events that `element.click()` does not send.
+    /// Quasar opens menus and popups on pointer events that `element.click()` does not send. An element in a dialog or a menu that
+    /// is opening still moves, and a click where it was is lost: this waits (3 s at most) until it is at rest.
     pub fn click(&mut self, what: &str, element: &str) {
+        let resting = format!(
+            "(() => {{ const el = ({element}); if (!el) return false; \
+             const box = el.closest ? el.closest('.q-dialog, .q-menu') : null; \
+             if (box && box.getAnimations({{subtree: true}}).some((one) => one.playState === 'running' \
+                && one.effect.getComputedTiming().endTime !== Infinity)) return false; \
+             el.scrollIntoView({{block: 'center'}}); const at = el.getBoundingClientRect(); \
+             const was = window.__clickAt; window.__clickAt = [at.left, at.top, at.width].join(); \
+             return was === window.__clickAt; }})()"
+        );
+        for _ in 0..60 {
+            if self.try_eval(&resting) == Ok(Value::Bool(true)) {
+                break;
+            }
+            self.pump(Duration::from_millis(50));
+        }
         ok(self.0.click(what, element));
     }
 

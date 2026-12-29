@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     and entities behind them. A root resource with more than a hundred methods is listed by its child resources.
     `filter` narrows both lists to the names and descriptions that hold it; `api` (service or entity) shows one list
     alone. -->
+<!-- hemp: tools:outline/ServicesAndApis -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="REST API" default-menu-index="10" menu-image="sym_o_api" menu-image-type="icon">
 
@@ -67,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="//apps/dev" text="Explore services and entities in Dev AIDE" link-type="anchor" icon="sym_o_code"/>
             </container>
         </widgets></section>
+        <!-- hemp: tools:outline/ServicesAndApis#e6akt -->
         <form-single name="RestApiFilter" transition=".">
             <field name="api"><default-field><hidden/></default-field></field>
             <field name="filter"><default-field title="Filter" tooltip="A part of a resource's or an entity's name or description">
@@ -85,6 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="ServiceApi" condition="showService"><widgets>
                     <container-box id="ServiceApiBox"><box-header title="Service REST API"/><box-body-nopad>
                         <label text="No resource matches the filter." type="div" style="m-muted q-pa-sm" condition="!resourceRows.length"/>
+                        <!-- hemp: tools:outline/ServicesAndApis#e6akt -->
                         <form-list name="RestResourceList" list="resourceRows" skip-form="true" paginate="false">
                             <field name="resourceText"><default-field title="Resource">
                                 <link url="${documentUrl}" text="${resourceText}" url-type="plain" link-type="anchor" target-window="_blank"/>
@@ -103,6 +106,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <section name="EntityApi" condition="showEntity"><widgets>
                     <container-box id="EntityApiBox"><box-header title="Entity master API"/><box-body-nopad>
                         <label text="No entity with a master definition matches the filter." type="div" style="m-muted q-pa-sm" condition="!entityRows.length"/>
+                        <!-- hemp: tools:outline/ServicesAndApis#e6akt -->
                         <form-list name="MasterEntityList" list="entityRows" skip-form="true" paginate="false">
                             <field name="masterEntityName"><default-field title="Entity">
                                 <link url="${documentUrl}" text="${masterEntityName}" url-type="plain" link-type="anchor" target-window="_blank"/>

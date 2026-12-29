@@ -926,6 +926,8 @@ function applyJobRecovery(p) {
     if (!lockRow || !["scheduled", "failing"].includes(target.state)) return {taken: false}
     const last = lastSchedule(target.cron, nowMs)
     if (last == null) return {taken: false}
+    // the schedule's run asks nobody: who asks for one of an import of a snapshot confirms who they are, as at a start
+    UserSecurityChecks.assertJobChange(jobName)
     lockRow.set("lastRunTime", last - 1)
     lockRow.update()
     return {taken: true}

@@ -19,6 +19,8 @@
 //! they are read only here. Guide: `docs/interfaces/Git-Hosting.md`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 use gix::ObjectId;
 use moqui_lib::error::Error as LibError;
@@ -28,11 +30,11 @@ use super::{
     add_caught, add_error, add_message, add_refusal, change_value, count, flag, hidden_guard, number, out,
     path_segments, provider_and_id, text, viewable,
 };
-use moqui_core::context::ExecutionContext;
+use moqui_core::context::{Error, ErrorKind, ExecutionContext};
 use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 use moqui_core::rust_service;
 
-use crate::hosting::{MergeOutcome, MergeSource, RefRules, RefWrite};
+use crate::hosting::{CheckResult, Compare, MergeOutcome, MergeSource, RefRules, RefWrite};
 use crate::merge::{Mergeability, Method};
 use crate::rules::{self, BranchRule};
 use crate::server::path::GIT_PATH_REDIRECT;
@@ -137,6 +139,11 @@ pub(super) fn may(repository_id: &str, action: &str) -> bool {
     crate::server::permitted(repository_id, action)
 }
 
+/// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
+pub(super) fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+    crate::server::permitted_unrecorded(repository_id, action)
+}
+
 /// The provider and repository id when the user may do `action`; otherwise the error recorded.
 pub(super) fn allowed(parameters: &Parameters, action: &str) -> Option<(GitProvider, String)> {
     let (provider, id) = provider_and_id(parameters, true)?;
@@ -195,7 +202,8 @@ fn page(parameters: &Parameters) -> (usize, usize) {
 /// `canUpdate`, `canDelete`, `archived`.
 ///
 /// `userId`, another user, is asked for only with authorization disabled (else an error): the rights are decided as
-/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found may do nothing.
+/// that user with authorization on ([`moqui_core::user::as_user`]); a user who is not found, or whose account is
+/// closed, may do nothing.
 fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = provider_and_id(parameters, true) else {
         return none();
@@ -214,7 +222,7 @@ fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out 
         .ok()
         .flatten()
         .is_some_and(|row| field(&row, "archivedDate").is_some());
-    let rights = || ["view", "create", "update", "delete"].map(|action| may(&id, action));
+    let rights = || ["view", "create", "update", "delete"].map(|action| may_unrecorded(&id, action));
     let [view, create, update, delete] = match &other {
         Some(other) => moqui_core::user::as_user(other, rights).unwrap_or([false; 4]),
         None => rights(),
@@ -228,7 +236,8 @@ fn get_repository_access(parameters: &Parameters, facade: &EntityFacade) -> Out 
     ]))
 }
 
-/// `find#GitRepositories`: the repositories the user may view, by id, paged; archived ones only when asked. Out:
+/// `find#GitRepositories`: the repositories the user may view, by id, paged; archived ones and those a mirror set made
+/// only when asked. Out:
 /// `repositoryList`, `repositoryListCount`.
 fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let wanted: Vec<String> = list_param(parameters, "repositoryIdList");
@@ -236,6 +245,9 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let kind = text(parameters, "repositoryKind");
     let archived_only = flag(parameters, "archivedOnly");
     let include_archived = archived_only || flag(parameters, "includeArchived");
+    // the mirrors of the mirror sets, hundreds of them, are given to who asks for them or names one
+    let mirror_set = text(parameters, "mirrorSetId");
+    let include_sets = mirror_set.is_some() || !wanted.is_empty() || flag(parameters, "includeMirrorSets");
     let rows = {
         let _rows = rows_guard();
         let mut find = facade.find(GIT_REPOSITORY)?.order_by("repositoryId", false);
@@ -247,6 +259,11 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
         }
         if let Some(kind) = &kind {
             find = find.eq("repositoryKind", Value::string(kind));
+        }
+        if let Some(mirror_set) = &mirror_set {
+            find = find.eq("mirrorSetId", Value::string(mirror_set));
+        } else if !include_sets {
+            find = find.condition(Condition::is_null("mirrorSetId"));
         }
         find.list()?
     };
@@ -268,7 +285,7 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 continue;
             }
         }
-        if may(&id, "view") {
+        if may_unrecorded(&id, "view") {
             visible.push(row.clone());
         }
     }
@@ -328,6 +345,7 @@ fn find_repositories(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 ("archivedDate", field_value(row, "archivedDate")),
                 ("defaultMergeMethodEnumId", field_value(row, "defaultMergeMethodEnumId")),
                 ("remoteUrl", shown_remote_url(row, &id)),
+                ("mirrorSetId", field_value(row, "mirrorSetId")),
                 ("openMergeRequestCount", Value::I64(open.get(&id).copied().unwrap_or(0))),
             ])
         })
@@ -395,7 +413,7 @@ fn find_updates(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // the whole log is for who may push: a reader is told no address, and no object id that no ref reaches now (the
     // old tip of a forced or deleted branch, the head of a hidden or replaced push for review), which would be a
     // name to ask the store by
-    let whole = may(&id, "update");
+    let whole = may_unrecorded(&id, "update");
     let (index, size) = page(parameters);
     let _rows = rows_guard();
     let mut find = facade
@@ -561,7 +579,8 @@ fn get_tree(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     };
     let _hidden = hidden_guard(parameters);
     let revision = text(parameters, "revision").unwrap_or_default();
-    match provider.tree(&id, &revision, &path_segments(parameters, "path")) {
+    let with_last = text(parameters, "withLastCommit").is_none() || flag(parameters, "withLastCommit");
+    match provider.tree(&id, &revision, &path_segments(parameters, "path"), with_last) {
         Ok(Some(listing)) => Ok(out([
             ("commitId", Value::string(listing.commit.to_string())),
             ("branch", opt(listing.branch)),
@@ -743,10 +762,62 @@ fn mergeability_entries(checked: &Mergeability) -> Vec<(&'static str, Value)> {
     ]
 }
 
-/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and
-/// behind, the files changed from the merge base with their stats, and with `withDiffs` each file's diff as the
-/// `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head into base. Out:
-/// nothing when either names no commit.
+/// How long a visitor's comparison waits for one of the others to end.
+const VISITOR_WAIT: Duration = Duration::from_secs(2);
+
+/// The comparisons running for visitors who are not signed in (`get#GitCompare` with `forVisitor`), at most
+/// `git-server` `anonymous-max-concurrent` at once, apart from the clones and downloads that setting counts: a
+/// comparison may walk a long history, and signed-in users keep the server's threads for theirs.
+struct VisitorComparisons {
+    running: Mutex<usize>,
+    ended: Condvar,
+    max: usize,
+}
+
+/// One running comparison of [`VisitorComparisons`], until it is dropped.
+struct VisitorSlot(Arc<VisitorComparisons>);
+
+impl VisitorComparisons {
+    fn new(max: usize) -> Self {
+        Self {
+            running: Mutex::new(0),
+            ended: Condvar::new(),
+            max,
+        }
+    }
+
+    /// The current factory's.
+    fn current() -> Option<Arc<Self>> {
+        let factory = ExecutionContext::with_current(|ec| Arc::clone(ec.factory()))?;
+        Some(factory.extension(|factory| Self::new(crate::server::anonymous_share(factory))))
+    }
+
+    /// A slot, waited for up to `wait`; `None` when none is free by then.
+    fn take(self: &Arc<Self>, wait: Duration) -> Option<VisitorSlot> {
+        let running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut running, _) = self
+            .ended
+            .wait_timeout_while(running, wait, |running| *running >= self.max)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *running >= self.max {
+            return None;
+        }
+        *running += 1;
+        Some(VisitorSlot(Arc::clone(self)))
+    }
+}
+
+impl Drop for VisitorSlot {
+    fn drop(&mut self) {
+        *self.0.running.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.ended.notify_one();
+    }
+}
+
+/// `get#GitCompare`: what `head` has that `base` lacks: the merge base, the commits (oldest first), ahead and behind,
+/// the files changed from the merge base with their stats (not with `withFiles` false), and with `withDiffs` each
+/// file's diff as the `moqui-diff` html and as hunks of numbered lines. With `checkMergeable` a trial merge of head
+/// into base. Out: nothing when either names no commit.
 fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
     let Some((provider, id)) = viewable(parameters) else {
         return none();
@@ -757,6 +828,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         return none();
     };
     let with_diffs = flag(parameters, "withDiffs");
+    let with_files = with_diffs || text(parameters, "withFiles").is_none() || flag(parameters, "withFiles");
     let _hidden = hidden_guard(parameters);
     // the head in another repository of the fork network, which the user may view too
     let head_repository = text(parameters, "headRepositoryId").filter(|other| *other != id);
@@ -773,14 +845,27 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
             return none();
         }
     }
+    let _slot = if flag(parameters, "forVisitor") {
+        let slot = VisitorComparisons::current().and_then(|comparisons| comparisons.take(VISITOR_WAIT));
+        if slot.is_none() {
+            add_error("GitBusy: other comparisons are being made for visitors now; try again in a moment, or sign in");
+            return none();
+        }
+        slot
+    } else {
+        None
+    };
     match provider.compare(
         &id,
         &base,
         &head,
         head_repository.as_deref(),
-        with_diffs,
-        text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
-        flag(parameters, "checkMergeable"),
+        Compare {
+            files: with_files,
+            diffs: with_diffs,
+            only: text(parameters, "path").filter(|path| !path.is_empty()).as_deref(),
+            mergeable: flag(parameters, "checkMergeable"),
+        },
     ) {
         Ok(Some(compared)) => {
             let (mut insertions, mut deletions) = (0, 0);
@@ -844,6 +929,7 @@ fn get_compare(parameters: &Parameters, _facade: &EntityFacade) -> Out {
                 ),
                 ("commitsTruncated", Value::Bool(compared.ahead > compared.commits.len())),
                 ("fileList", Value::List(files)),
+                ("filesTruncated", Value::Bool(compared.files_cut)),
                 ("insertions", count(insertions)),
                 ("deletions", count(deletions)),
             ];
@@ -888,6 +974,7 @@ fn merge_refs(parameters: &Parameters, _facade: &EntityFacade) -> Out {
         message.as_deref(),
         None,
         check_only,
+        None,
         None,
         None,
     ) {
@@ -988,8 +1075,9 @@ fn unarchive_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     none()
 }
 
-/// `update#GitRepository`: the description, the default branch (an existing branch) and the default merge method
-/// (GmmMerge or GmmSquash). Needs delete.
+/// `update#GitRepository`: the description, the default branch (an existing branch), the default merge method
+/// (GmmMerge or GmmSquash) and whether pipelines run (`pipelinesEnabled`; an operator's to turn on for the storage of a
+/// drive or a wiki space). Needs delete.
 fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((provider, id)) = allowed(parameters, "delete") else {
         return none();
@@ -1004,6 +1092,24 @@ fn update_repository(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
         fields.push(("defaultMergeMethodEnumId", Value::string(method)));
+    }
+    if parameters.contains_key("pipelinesEnabled") {
+        let enabled = text(parameters, "pipelinesEnabled");
+        match enabled.as_deref() {
+            None | Some("N") => {}
+            Some("Y") => {
+                if crate::ci::queue::is_storage(facade, &id)?
+                    && !crate::ci::service::pools::operator("turning pipelines on for a drive or a wiki space")
+                {
+                    return none();
+                }
+            }
+            Some(_) => {
+                add_error("pipelinesEnabled is Y, N or empty");
+                return none();
+            }
+        }
+        fields.push(("pipelinesEnabled", opt(enabled)));
     }
     let branch = text(parameters, "branch").map(|branch| branch.trim_start_matches("refs/heads/").to_string());
     if let Some(branch) = &branch {
@@ -1119,7 +1225,17 @@ fn set_repository_path(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- branch rules ----
 
-fn rule_value(rule: &BranchRule) -> Value {
+/// Whether the caller is told which user groups the branch rules and the environments of repository `id` name: who
+/// maintains it (the delete right on it, which changes both), and a call with authorization disabled. Anyone else who views
+/// it is told that a group is set. Every answer that has a group asks this (docs/interfaces/Git-Hosting.md, "Branch
+/// rules"; docs/interfaces/Pipelines.md, "Deployments").
+pub(crate) fn tells_groups(id: &str) -> bool {
+    ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) || may_unrecorded(id, "delete")
+}
+
+/// A rule as `get#GitBranchRules` answers it; `told`: with the ids of its groups ([`tells_groups`]).
+fn rule_value(rule: &BranchRule, told: bool) -> Value {
+    let group = |group: &Option<String>| opt(group.clone().filter(|_| told));
     map([
         ("branchRuleId", Value::string(&rule.id)),
         ("refPattern", Value::string(&rule.pattern)),
@@ -1128,6 +1244,7 @@ fn rule_value(rule: &BranchRule) -> Value {
         ("requireMergeRequest", Value::Bool(rule.require_merge_request)),
         ("requiredApprovals", Value::I64(i64::from(rule.required_approvals))),
         ("dismissStaleApprovals", Value::Bool(rule.dismiss_stale_approvals)),
+        ("excludePusherApprovals", Value::Bool(rule.exclude_pusher_approvals)),
         (
             "requiredStatusContexts",
             Value::List(rule.required_contexts.iter().map(Value::string).collect()),
@@ -1136,13 +1253,21 @@ fn rule_value(rule: &BranchRule) -> Value {
             "allowedMergeMethods",
             Value::List(rule.allowed_methods.iter().map(Value::string).collect()),
         ),
-        ("pushUserGroupId", opt(rule.push_group.clone())),
+        ("pushUserGroupId", group(&rule.push_group)),
+        ("pushGroupSet", Value::Bool(rule.push_group.is_some())),
+        (
+            "protectedPaths",
+            Value::List(rule.protected_paths.iter().map(Value::string).collect()),
+        ),
+        ("pathApproverGroupId", group(&rule.path_group)),
+        ("pathApproverGroupSet", Value::Bool(rule.path_group.is_some())),
     ])
 }
 
 /// `get#GitBranchRules`: the branch rules of a repository that name a ref (all of them without one), and what they
 /// ask together. Out: `ruleList`, `protected`, `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals`,
-/// `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`.
+/// `excludePusherApprovals`, `requiredStatusContexts`, `allowedMergeMethods` (empty: any), `mayPushDirectly`, `mayMerge`.
+/// A rule's groups are named to who maintains the repository ([`tells_groups`]).
 fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((_, id)) = viewable(parameters) else {
         return none();
@@ -1188,12 +1313,22 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             });
         }
     }
-    let direct = text(parameters, "refName").is_none_or(|name| {
-        let full = full_ref(&name, text(parameters, "refType").as_deref());
-        rules::check_direct(&found, &full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
+    let full = text(parameters, "refName").map(|name| full_ref(&name, text(parameters, "refType").as_deref()));
+    let direct = full.as_ref().is_none_or(|full| {
+        rules::check_direct(&found, full, rules::RefChangeKind::Update, &rules::current_user_in).is_ok()
     });
+    let merger = full
+        .as_ref()
+        .is_none_or(|full| rules::check_merger(&found, full, &rules::current_user_in).is_ok());
+    let told = found
+        .iter()
+        .any(|rule| rule.push_group.is_some() || rule.path_group.is_some())
+        && tells_groups(&id);
     Ok(out([
-        ("ruleList", Value::List(found.iter().map(rule_value).collect())),
+        (
+            "ruleList",
+            Value::List(found.iter().map(|rule| rule_value(rule, told)).collect()),
+        ),
         ("protected", Value::Bool(!found.is_empty())),
         (
             "requireMergeRequest",
@@ -1210,6 +1345,10 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Value::Bool(found.iter().any(|rule| rule.dismiss_stale_approvals)),
         ),
         (
+            "excludePusherApprovals",
+            Value::Bool(found.iter().any(|rule| rule.exclude_pusher_approvals)),
+        ),
+        (
             "requiredStatusContexts",
             Value::List(contexts.iter().map(Value::string).collect()),
         ),
@@ -1217,7 +1356,18 @@ fn get_branch_rules(parameters: &Parameters, facade: &EntityFacade) -> Out {
             "allowedMergeMethods",
             Value::List(methods.unwrap_or_default().iter().map(Value::string).collect()),
         ),
+        (
+            "protectedPaths",
+            Value::List(
+                found
+                    .iter()
+                    .flat_map(|rule| rule.protected_paths.iter())
+                    .map(Value::string)
+                    .collect(),
+            ),
+        ),
         ("mayPushDirectly", Value::Bool(direct)),
+        ("mayMerge", Value::Bool(merger)),
     ]))
 }
 
@@ -1234,7 +1384,7 @@ fn status_value(row: &EntityValue, facade: &EntityFacade) -> Value {
             "context",
             Value::string(field(row, "context").unwrap_or_else(|| "default".into())),
         ),
-        ("state", field_value(row, "state")),
+        ("state", field_value(row, "stateCode")),
         ("targetUrl", field_value(row, "targetUrl")),
         ("target_url", field_value(row, "targetUrl")),
         ("description", field_value(row, "description")),
@@ -1317,7 +1467,7 @@ fn create_commit_status(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "context",
         Value::string(text(parameters, "context").unwrap_or_else(|| "default".into())),
     );
-    row.set("state", Value::string(&state));
+    row.set("stateCode", Value::string(&state));
     row.set("targetUrl", opt(target_url));
     row.set("description", opt(text(parameters, "description")));
     row.set("createdByUserId", opt(current_user()));
@@ -1377,7 +1527,7 @@ fn combined(statuses: &[EntityValue]) -> Option<&'static str> {
     if statuses.is_empty() {
         return None;
     }
-    let states: Vec<String> = statuses.iter().filter_map(|row| field(row, "state")).collect();
+    let states: Vec<String> = statuses.iter().filter_map(|row| field(row, "stateCode")).collect();
     Some(if states.iter().any(|state| state == "failure" || state == "error") {
         "failure"
     } else if states.iter().any(|state| state == "pending") {
@@ -1591,7 +1741,7 @@ fn queue_webhook_push(parameters: &Parameters, facade: &EntityFacade) -> Out {
         let mut commits = Vec::new();
         let mut total = 0;
         if let Some(new) = new.as_deref().filter(|_| event == "push") {
-            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, false, None, false);
+            let range = provider.compare(&id, old.as_deref().unwrap_or(""), new, None, Compare::default());
             if let (Some(_), Ok(Some(compared))) = (&old, &range) {
                 total = compared.ahead;
                 commits = compared.commits.iter().rev().take(20).rev().cloned().collect();
@@ -1760,9 +1910,11 @@ pub(crate) fn signature(secret: &str, body: &[u8]) -> String {
 
 /// Whether a webhook may go to `url`, as a mirror's URL is checked: https, or http only with `git-server`
 /// `webhook-private-network`, and no user or password in it (SEC-GIT-16): a delivery carries commit messages, author
-/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`.
+/// addresses and its signature, and a URL's credential would be kept in clear and answered by `find#GitWebhooks`. A
+/// query is allowed, as some receivers take their key in it: it is kept as the rest of the address is, in clear and read
+/// by the repository's maintainers, and left out of logs and messages.
 fn webhook_url_allowed(url: &str) -> Result<(), String> {
-    crate::server::smart_http::check_url(url, crate::setting("webhook-private-network") == "true")
+    crate::server::smart_http::check_webhook_url(url, crate::setting("webhook-private-network") == "true")
 }
 
 /// The most webhooks a repository has, when `git-server` `max-webhooks` does not say.
@@ -1800,7 +1952,7 @@ fn check_webhook_url(parameters: &Parameters, _facade: &EntityFacade) -> Out {
 /// it), and a URL's user, password and query left out.
 fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
     match field(row, "remoteUrl") {
-        Some(url) if may(id, "delete") => Value::string(if url.contains("://") {
+        Some(url) if may_unrecorded(id, "delete") => Value::string(if url.contains("://") {
             moqui_lib::http::redacted(&url)
         } else {
             url
@@ -1810,13 +1962,13 @@ fn shown_remote_url(row: &EntityValue, id: &str) -> Value {
 }
 
 /// POST a webhook's body. The status, or why it was not sent.
-fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
+pub(crate) fn deliver(url: &str, event: &str, delivery: &str, secret: Option<&str>, body: &str) -> Result<u16, String> {
     webhook_url_allowed(url).map_err(|why| format!("{}: {why}", moqui_lib::http::redacted(url)))?;
     let private = crate::setting("webhook-private-network") == "true";
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(WEBHOOK_TIMEOUT)
         .max_response_bytes(64 * 1024)
         .truncate_body(true)
@@ -1901,7 +2053,11 @@ fn send_webhook_delivery(parameters: &Parameters, facade: &EntityFacade) -> Out 
     let body = field(&message, "messageText").unwrap_or_else(|| "{}".into());
     let url = field(&webhook, "url").unwrap_or_default();
     drop(_rows);
-    match deliver(&url, &event, &message_id, field(&webhook, "secret").as_deref(), &body) {
+    let sent = match webhook.secret_text("secret") {
+        Ok(secret) => deliver(&url, &event, &message_id, secret.as_deref(), &body),
+        Err(err) => Err(err.to_string()),
+    };
+    match sent {
         Ok(status) => {
             record_attempt(facade, &webhook_id, &status.to_string());
             if (200..300).contains(&status) {
@@ -2031,19 +2187,39 @@ fn test_webhook(parameters: &Parameters, facade: &EntityFacade) -> Out {
 
 // ---- merging a merge request ----
 
-/// The users whose approval of merge request `mr_id` counts toward the branch rules' required approvals: approved
-/// (of `head` when the rules dismiss stale approvals) by a user who may push to repository `id` (update), decided as
-/// that user now. A viewer's review is a comment, not an approval, and an approval stops counting when its reviewer
-/// loses the push right. Its author's and its importer's (`importedByUserId`, who counts as an author) never count.
+/// The approvals of a merge request, by the branch rules of its target.
+struct Approvals {
+    /// The users whose approval counts toward `requiredApprovals`.
+    counted: Vec<String>,
+    /// Those left out as they pushed commits that no other approval covers (`excludePusherApprovals`).
+    pushers: Vec<String>,
+    /// Each counted approver with the commit their approval was given on (before `dismissStaleApprovals`, excluding
+    /// uncovered pushers), for protected path checks ([`rules::check_paths`]).
+    by_commit: Vec<(String, String)>,
+    /// Those of `by_commit` who maintain the repository (delete), decided as that user now. Asked only where a rule
+    /// leaves its protected paths to them ([`rules::maintainers_approve`]).
+    maintainers: Vec<String>,
+}
+
+/// The approvals of merge request `request`, with its source at `head`, that count toward the required approvals of its
+/// target's `rules`: approved (of `head` when the rules dismiss stale approvals) by a user who may push to repository
+/// `id` (update), decided as that user now. A viewer's review is a comment, not an approval, and an approval stops
+/// counting when its reviewer loses the push right. Its author's and its importer's (`importedByUserId`, who counts as
+/// an author) never count, and where the rules ask it ([`BranchRule::exclude_pusher_approvals`]) neither does that of who
+/// pushed commits no other approval covers.
 fn counted_approvals(
+    provider: &GitProvider,
     facade: &EntityFacade,
     id: &str,
     request: &EntityValue,
-    head: Option<&str>,
-) -> Result<Vec<String>, LibError> {
+    head: &str,
+    rules: &[BranchRule],
+) -> Result<Approvals, LibError> {
     let mr_id = field(request, "mergeRequestId").unwrap_or_default();
     let authors = [field(request, "authorUserId"), field(request, "importedByUserId")];
-    let approved: Vec<String> = {
+    let dismiss = rules.iter().any(|rule| rule.dismiss_stale_approvals);
+    // each with the commit its reviewer read
+    let approved: Vec<(String, String)> = {
         let _rows = rows_guard();
         facade
             .find(GIT_MERGE_REQUEST_REVIEWER)?
@@ -2052,20 +2228,227 @@ fn counted_approvals(
             .order_by("userId", false)
             .list()?
             .iter()
-            .filter(|reviewer| head.is_none() || field(reviewer, "reviewedCommitId").as_deref() == head)
-            .filter_map(|reviewer| field(reviewer, "userId"))
-            .filter(|user| !authors.iter().flatten().any(|author| author == user))
+            .filter_map(|reviewer| {
+                let read = field(reviewer, "reviewedCommitId").unwrap_or_default();
+                field(reviewer, "userId").map(|user| (user, read))
+            })
+            .filter(|(user, _)| !authors.iter().flatten().any(|author| author == user))
             .collect()
     };
-    Ok(approved
+    let approved: Vec<(String, String)> = approved
         .into_iter()
-        .filter(|user| moqui_core::user::as_user(user, || may(id, "update")).unwrap_or(false))
-        .collect())
+        .filter(|(user, _)| moqui_core::user::as_user(user, || may_unrecorded(id, "update")).unwrap_or(false))
+        .collect();
+    let eligible: Vec<(String, String)> = approved
+        .iter()
+        .filter(|(_, read)| !dismiss || read == head)
+        .cloned()
+        .collect();
+    let pushers = if rules.iter().any(|rule| rule.exclude_pusher_approvals) {
+        uncovered_pushers(provider, facade, id, request, head, &eligible)?
+    } else {
+        Vec::new()
+    };
+    let counted = eligible
+        .into_iter()
+        .map(|(user, _)| user)
+        .filter(|user| !pushers.contains(user))
+        .collect();
+    let by_commit: Vec<(String, String)> = approved
+        .into_iter()
+        .filter(|(user, _)| !pushers.contains(user))
+        .collect();
+    let maintainers = if rules::maintainers_approve(rules) {
+        by_commit
+            .iter()
+            .map(|(user, _)| user)
+            .filter(|user| moqui_core::user::as_user(user, || may_unrecorded(id, "delete")).unwrap_or(false))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Approvals {
+        counted,
+        pushers,
+        by_commit,
+        maintainers,
+    })
+}
+
+/// Of the users who `approved` (each with the commit they read), those who pushed a commit the merge would bring into the
+/// target that no other counted approval covers: that is in the history of no commit another of them read. One left out
+/// covers nothing either, so it goes on until the rest cover each other.
+fn uncovered_pushers(
+    provider: &GitProvider,
+    facade: &EntityFacade,
+    id: &str,
+    request: &EntityValue,
+    head: &str,
+    approved: &[(String, String)],
+) -> Result<Vec<String>, LibError> {
+    let Ok(head) = ObjectId::from_hex(head.as_bytes()) else {
+        return Ok(Vec::new());
+    };
+    if approved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let repo = provider.repo(id)?;
+    let store = repo.store.as_ref();
+    let target = format!("refs/heads/{}", field(request, "targetRef").unwrap_or_default());
+    let tip = store.read_ref(&target)?;
+    let brought: Vec<String> = crate::revwalk::new_commits(store, &[head], tip.as_slice())?
+        .iter()
+        .map(|commit| commit.id.to_string())
+        .collect();
+    let mut repositories = vec![id.to_string()];
+    repositories.extend(field(request, "sourceRepositoryId").filter(|source| source != id));
+    let users: Vec<&str> = approved.iter().map(|(user, _)| user.as_str()).collect();
+    let pushed = pushers_of(provider, facade, &repositories, &brought, &users)?;
+    let mut uncovered: Vec<String> = Vec::new();
+    loop {
+        let before = uncovered.len();
+        for (user, _) in approved {
+            if uncovered.contains(user) || !pushed.values().any(|users| users.contains(user)) {
+                continue;
+            }
+            let mut covered: Vec<ObjectId> = tip.into_iter().collect();
+            for (other, read) in approved {
+                if other != user && !uncovered.contains(other) {
+                    // one the store no longer has (a head pushed over since) covers nothing
+                    covered.extend(
+                        ObjectId::from_hex(read.as_bytes())
+                            .ok()
+                            .and_then(|read| crate::revwalk::peel_to_commit(store, &read).ok().flatten()),
+                    );
+                }
+            }
+            let theirs = crate::revwalk::new_commits(store, &[head], &covered)?
+                .iter()
+                .any(|commit| {
+                    pushed
+                        .get(&commit.id.to_string())
+                        .is_some_and(|users| users.contains(user))
+                });
+            if theirs {
+                uncovered.push(user.clone());
+            }
+        }
+        if uncovered.len() == before {
+            return Ok(uncovered);
+        }
+    }
+}
+
+/// Who pushed each of `commits` to one of `repositories` (`GitCommitPush`). One with nobody noted is of a mirror or an
+/// import, or of a change whose note is not whole ([`crate::events::pushers_not_noted`]). Of such changes by one of
+/// `users` what each brought is read from its refs.
+fn pushers_of(
+    provider: &GitProvider,
+    facade: &EntityFacade,
+    repositories: &[String],
+    commits: &[String],
+    users: &[&str],
+) -> Result<HashMap<String, HashSet<String>>, LibError> {
+    let in_repositories = || Condition::is_in("repositoryId", repositories.iter().map(Value::string).collect());
+    let mut pushed: HashMap<String, HashSet<String>> = HashMap::new();
+    let changes = {
+        let _rows = rows_guard();
+        for chunk in commits.chunks(500) {
+            for row in facade
+                .find("moqui.resource.GitCommitPush")?
+                .condition(in_repositories())
+                .condition(Condition::is_in("commitId", chunk.iter().map(Value::string).collect()))
+                .list()?
+                .iter()
+            {
+                if let Some((commit, user)) = field(row, "commitId").zip(field(row, "userId")) {
+                    pushed.entry(commit).or_default().insert(user);
+                }
+            }
+        }
+        if commits.iter().all(|commit| pushed.contains_key(commit)) {
+            return Ok(pushed);
+        }
+        facade
+            .find("moqui.resource.GitUpdate")?
+            .condition(in_repositories())
+            .condition(Condition::is_in(
+                "userId",
+                users.iter().copied().map(Value::string).collect(),
+            ))
+            .condition(crate::events::pushers_not_noted())
+            .list()?
+    };
+    let unknown: HashSet<&String> = commits.iter().filter(|commit| !pushed.contains_key(*commit)).collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for change in changes.iter() {
+        let Some(user) = field(change, "userId") else {
+            continue;
+        };
+        match crate::events::commits_brought(provider, facade, change) {
+            Ok(brought) => found.extend(
+                brought
+                    .into_iter()
+                    .filter(|commit| unknown.contains(commit))
+                    .map(|commit| (commit, user.clone())),
+            ),
+            // what it brought cannot be told (its commits are gone since): it may be any of them
+            Err(err) => {
+                tracing::warn!(
+                    "the commits git change {} brought were not read: {}",
+                    field(change, "updateId").unwrap_or_default(),
+                    err.message()
+                );
+                found.extend(unknown.iter().map(|commit| ((*commit).clone(), user.clone())));
+            }
+        }
+    }
+    for (commit, user) in found {
+        pushed.entry(commit).or_default().insert(user);
+    }
+    Ok(pushed)
+}
+
+/// The files a merge request changes from its merge base with `target` to `head`, read only when one of `rules`
+/// protects a path (none otherwise; docs/interfaces/Git-Hosting.md, "Branch rules"). An error when they cannot be read:
+/// the lock is then not decided, so it does not merge.
+fn changed_for_lock(
+    provider: &GitProvider,
+    id: &str,
+    target: &str,
+    head: &str,
+    rules: &[BranchRule],
+) -> Result<Vec<String>, Error> {
+    if !locks_paths(rules) {
+        return Ok(Vec::new());
+    }
+    match provider.changed_since(id, &format!("refs/heads/{target}"), head, None)? {
+        Some(changed) => rules::every_path(changed.paths, changed.cut, target)
+            .map_err(|reason| Error::of_kind(ErrorKind::BadRequest, reason)),
+        None => Err(Error::of_kind(
+            ErrorKind::BadRequest,
+            format!("GitNoSuchRef: the target {target} or the head {head} is gone"),
+        )),
+    }
+}
+
+/// Whether one of `rules` protects a path.
+fn locks_paths(rules: &[BranchRule]) -> bool {
+    rules.iter().any(|rule| !rule.protected_paths.is_empty())
+}
+
+/// Whether `user` is in `group`, decided as that user; a failure to read reads as no.
+fn user_in_group(user: &str, group: &str) -> bool {
+    moqui_core::user::as_user(user, || rules::current_user_in(group)).unwrap_or(false)
 }
 
 /// `get#MergeRequestApprovals`: for a viewer of the merge request's repository, the approvals that count toward the
 /// target's branch rules ([`counted_approvals`]; of the current head when the rules dismiss stale approvals). Out:
-/// `approvalCount`, `approverUserIdList`.
+/// `approvalCount`, `approverUserIdList`, `pusherUserIdList` (who approved and pushed what no other approval covers),
+/// `protectedPathRefusal`, with the files that wait for an approval as `protectedPathList`, whether the rule names a group
+/// that gives it as `protectedPathGroupSet` (else a maintainer of the repository does), and that group as
+/// `protectedPathGroupId` for who is told of it ([`tells_groups`]).
 fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(mr_id) = text(parameters, "mergeRequestId") else {
         add_error("mergeRequestId is required");
@@ -2087,7 +2470,7 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         "repositoryId".into(),
         Value::string(field(&row, "repositoryId").unwrap_or_default()),
     );
-    let Some((_, id)) = allowed(&scoped, "view") else {
+    let Some((provider, id)) = allowed(&scoped, "view") else {
         return none();
     };
     // a hidden one is its author's and the application's
@@ -2097,23 +2480,63 @@ fn get_merge_request_approvals(parameters: &Parameters, facade: &EntityFacade) -
         return none();
     }
     let target = field(&row, "targetRef").unwrap_or_default();
-    let dismiss = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?
-        .iter()
-        .any(|rule| rule.dismiss_stale_approvals);
+    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
     let head = field(&row, "headCommitId").unwrap_or_default();
-    let users = counted_approvals(facade, &id, &row, dismiss.then_some(head.as_str()))?;
+    let approvals = counted_approvals(&provider, facade, &id, &row, &head, &found)?;
+    // an open one's protected paths, as merge#MergeRequest decides them; a closed or merged one has none to approve
+    let open = matches!(field(&row, "statusId").as_deref(), Some("GmrOpen" | "GmrDraft"));
+    let changed = if open && !head.is_empty() {
+        changed_for_lock(&provider, &id, &target, &head, &found)
+    } else {
+        Ok(Vec::new())
+    };
+    let review = rules::PathReview {
+        changed_paths: changed.as_deref().unwrap_or_default(),
+        head: &head,
+        approvals: &approvals.by_commit,
+        in_group: &user_in_group,
+        maintainers: &approvals.maintainers,
+    };
+    // what cannot be compared (its target is gone) does not merge, and the approvals are told all the same
+    let path_refusal = match &changed {
+        Ok(_) => rules::check_paths(&found, &review).err(),
+        Err(err) => Some(err.message().to_string()),
+    };
+    let locked = rules::locked_paths(&found, &review);
+    let group = locked.as_ref().and_then(|locked| locked.group);
     Ok(out([
-        ("approvalCount", Value::I64(users.len() as i64)),
+        ("approvalCount", Value::I64(approvals.counted.len() as i64)),
         (
             "approverUserIdList",
-            Value::List(users.iter().map(Value::string).collect()),
+            Value::List(approvals.counted.iter().map(Value::string).collect()),
         ),
+        (
+            "pusherUserIdList",
+            Value::List(approvals.pushers.iter().map(Value::string).collect()),
+        ),
+        ("protectedPathRefusal", opt(path_refusal)),
+        (
+            "protectedPathList",
+            Value::List(
+                locked
+                    .iter()
+                    .flat_map(|locked| &locked.paths)
+                    .map(|path| Value::string(*path))
+                    .collect(),
+            ),
+        ),
+        (
+            "protectedPathGroupId",
+            opt(group.filter(|_| tells_groups(&id)).map(str::to_string)),
+        ),
+        ("protectedPathGroupSet", Value::Bool(group.is_some())),
     ]))
 }
 
 /// `GitReviewServices.merge#MergeRequest`: merge an open merge request by its method (the one given, else its own,
 /// else the repository's default) once the target's branch rules are met: the approvals (of the head, when stale
-/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on the head, a method they allow. Needs update on the
+/// approvals are dismissed; only those of users who may push, [`counted_approvals`]), the required checks successful on
+/// the head, a method they allow, and where they ask for no approval a caller of their push group. Needs update on the
 /// repository. The merge request becomes merged with the target's new head; the source branch is deleted when asked
 /// (a refusal there is a message, the merge stands); webhooks get a merge_request event.
 fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -2208,27 +2631,65 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
             return none();
         }
     }
-    let found = rules::rules_for(facade, &id, &format!("refs/heads/{target}"))?;
-    let dismiss = found.iter().any(|rule| rule.dismiss_stale_approvals);
-    let approvals = counted_approvals(facade, &id, &row, dismiss.then(|| head.to_string()).as_deref())?.len();
+    let target_ref = format!("refs/heads/{target}");
+    let found = rules::rules_for(facade, &id, &target_ref)?;
+    let head_text = head.to_string();
+    let approvals = counted_approvals(&provider, facade, &id, &row, &head_text, &found)?;
+    let changed = match changed_for_lock(&provider, &id, &target, &head_text, &found) {
+        Ok(changed) => changed,
+        Err(err) => {
+            add_caught(err.message(), &err);
+            return none();
+        }
+    };
+    let refuse = |reason: String| {
+        // a refusal with a code starts with it (docs/interfaces/Git-Hosting.md, "Errors")
+        let (code, reason) = match reason.strip_prefix("GitProtectedPath: ") {
+            Some(rest) => ("GitProtectedPath: ", rest.to_string()),
+            None => ("", reason),
+        };
+        add_error(format!(
+            "{code}merge request !{} cannot merge yet: {reason}",
+            field(&row, "mergeRequestNum").unwrap_or_default()
+        ));
+    };
     let successful: Vec<String> = latest_statuses(facade, &id, &[head.to_string()])?
         .values()
         .flatten()
-        .filter(|status| field(status, "state").as_deref() == Some("success"))
+        .filter(|status| field(status, "stateCode").as_deref() == Some("success"))
         .filter_map(|status| field(status, "context"))
         .collect();
     if let Err(reason) = rules::check_merge(
         &found,
         method.enum_id(),
-        u32::try_from(approvals).unwrap_or(u32::MAX),
+        u32::try_from(approvals.counted.len()).unwrap_or(u32::MAX),
         &successful,
-    ) {
-        add_error(format!(
-            "merge request !{} cannot merge yet: {reason}",
-            field(&row, "mergeRequestNum").unwrap_or_default()
-        ));
+        &rules::PathReview {
+            changed_paths: &changed,
+            head: &head_text,
+            approvals: &approvals.by_commit,
+            in_group: &user_in_group,
+            maintainers: &approvals.maintainers,
+        },
+    )
+    .and_then(|()| rules::check_merger(&found, &target_ref, &rules::current_user_in))
+    {
+        refuse(reason);
         return none();
     }
+    // the paths once more, of what the merge would write: the target as it is now, and the method's own result
+    let locked = |paths: Vec<String>, cut: bool| {
+        rules::check_paths(
+            &found,
+            &rules::PathReview {
+                changed_paths: &rules::every_path(paths, cut, &target)?,
+                head: &head_text,
+                approvals: &approvals.by_commit,
+                in_group: &user_in_group,
+                maintainers: &approvals.maintainers,
+            },
+        )
+    };
     let author = field(&row, "authorUserId").map(|user| provider.author_for_user(&user));
     let message = text(parameters, "message");
     // exactly the commit the approvals and checks were counted for, by its id and not by a name read again: a
@@ -2243,6 +2704,7 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
         false,
         Some(&mr_id),
         Some(&source_label),
+        locks_paths(&found).then_some(&locked as &CheckResult),
     ) {
         Ok(outcome) => outcome,
         Err(err) => {
@@ -2252,6 +2714,10 @@ fn merge_merge_request(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let merged = match outcome {
         MergeOutcome::Merged(merged) => merged,
+        MergeOutcome::Refused { reason, .. } if reason.starts_with("GitProtectedPath: ") => {
+            refuse(reason);
+            return none();
+        }
         other => return Ok(merge_out(other)),
     };
     let user = current_user();
@@ -2387,6 +2853,33 @@ mod tests {
         assert!(refused.contains("not an https URL"), "{refused}");
     }
 
+    /// Many receivers take their token in the address's query: no message shows it (this one stops at the internal
+    /// address).
+    #[test]
+    fn a_refused_webhook_does_not_show_its_query() {
+        let refused = deliver("https://127.0.0.1:9/hook?token=t0ken", "push", "1", None, "{}").unwrap_err();
+        assert!(
+            refused.contains("internal address") && !refused.contains("t0ken"),
+            "{refused}"
+        );
+    }
+
+    /// As many comparisons for visitors as the share run at once; one more waits for a slot and takes it when one ends.
+    #[test]
+    fn a_visitors_comparison_takes_a_slot_that_another_gives_back() {
+        let comparisons = Arc::new(VisitorComparisons::new(2));
+        let first = comparisons.take(Duration::ZERO).expect("a free slot");
+        let _second = comparisons.take(Duration::ZERO).expect("a free slot");
+        assert!(comparisons.take(Duration::ZERO).is_none());
+        let waiting = {
+            let comparisons = Arc::clone(&comparisons);
+            std::thread::spawn(move || comparisons.take(Duration::from_secs(10)).is_some())
+        };
+        drop(first);
+        assert!(waiting.join().unwrap());
+        assert!(comparisons.take(Duration::ZERO).is_some());
+    }
+
     /// Two statuses of one context made in the same millisecond: the later by its sequenced id is the latest, though
     /// "99999" sorts after "100000" as text.
     #[test]
@@ -2399,7 +2892,7 @@ mod tests {
             row.set("repositoryId", Value::string("R1"));
             row.set("commitId", Value::string("c0ffee"));
             row.set("context", Value::string("ci/build"));
-            row.set("state", Value::string(state));
+            row.set("stateCode", Value::string(state));
             row.set("createdDate", at.clone());
             row.create(&facade).unwrap();
         }
@@ -2407,6 +2900,6 @@ mod tests {
         let rows = &latest["c0ffee"];
         assert_eq!(rows.len(), 1);
         assert_eq!(field(&rows[0], "commitStatusId").as_deref(), Some("100000"));
-        assert_eq!(field(&rows[0], "state").as_deref(), Some("success"));
+        assert_eq!(field(&rows[0], "stateCode").as_deref(), Some("success"));
     }
 }

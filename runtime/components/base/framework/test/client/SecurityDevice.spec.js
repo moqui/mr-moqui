@@ -5,12 +5,15 @@
 // hashes). The rules of registering are the server spec DeviceCredential's. No Java counterpart.
 
 const CODE = "secd-evic-ecod-e234-5678"
+// the device's cookie: __Host- over https
+const DEVICE_COOKIE = server.secure ? "__Host-moqui.device" : "moqui.device"
 const REVOKED_SECRET = "sec-device-fixed-secret-of-43-characters-00"
 const refused = (res) => res.status == 403
 let device
 
-// the session cookie's name, over https __Host-moqui.session (SEC-WEB-05)
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 
 feature("a registration code makes one browser the device, once, with an HttpOnly SameSite=Strict cookie", {
     when() {
@@ -22,33 +25,39 @@ feature("a registration code makes one browser the device, once, with an HttpOnl
         return { redeemed, again: other.post("/Device/redeem", { form: { code: CODE } }) }
     },
     then({ redeemed, again }) {
-        const cookie = redeemed.cookie("moqui.device")
+        const cookie = redeemed.cookie(DEVICE_COOKIE)
         cookie != null && cookie.httpOnly && cookie.sameSite == "Strict" && cookie.path == "/"
         cookie.secure == server.secure
         cookie.value.startsWith("SEC_DEV_1.") && !cookie.value.includes("secd")
         redeemed.status == 302 && String(redeemed.location).endsWith("/apps/AppList")
-        again.cookie("moqui.device") == null
+        again.cookie(DEVICE_COOKIE) == null
+        // what the browser's users left in it goes (chat keys, drafts); a code that made no device removes nothing
+        redeemed.header("Clear-Site-Data") == '"storage"' && again.header("Clear-Site-Data") == null
     },
 })
 
 feature("the device opens only its route group, signs in as no one, and its session holds no user", {
     when() {
-        const sessionCookie = device.cookies().find((cookie) => cookie.name == SESSION_COOKIE)
+        const held = sessionCookie(device.cookies())
+        const signedIn = session()
+        signedIn.login(params.user ?? "john.doe", params.password ?? "moqui")
         return {
             home: device.get("/apps/AppList"),
             page: device.get("/Device"),
-            other: device.get("/apps/ScreenTree"),
+            other: device.get("/apps/Terminal"),
+            terminal: signedIn.get("/apps/Terminal"),
             preferences: device.get("/apps/getPreferences"),
             rest: device.get("/rest/s1/moqui/basic/geos/USA", { loginKey: "sec-test-login-key-fixed-40-chars-value", accept: "json" }),
             login: device.post("/rest/login", { form: { username: params.user ?? "john.doe", password: params.password ?? "moqui" }, accept: "json", csrf: false }),
-            after: device.get("/apps/ScreenTree"),
+            after: device.get("/apps/Terminal"),
             // the browser's session cookie alone, without the device cookie: nobody is signed in on it
-            sessionOnly: session().get("/apps/AppList", { headers: { Cookie: SESSION_COOKIE + "=" + (sessionCookie ? sessionCookie.value : "") } }),
+            sessionOnly: session().get("/apps/AppList", { headers: { Cookie: held ? held.name + "=" + held.value : "" } }),
             socket: ws.connect("/notws", { session: device, timeout: 5 }),
         }
     },
-    then({ home, page, other, preferences, rest, login, after, sessionOnly, socket }) {
+    then({ home, page, other, terminal, preferences, rest, login, after, sessionOnly, socket }) {
         home.status == 200
+        terminal.status == 200 && terminal.text.includes("/qapps/Terminal")
         page.status == 200 && page.text.includes("registered as Security test wall")
         refused(other) && refused(preferences) && refused(rest) && refused(login) && refused(after)
         other.text.includes("This device opens only SEC_DEV_WALLS")
@@ -63,21 +72,21 @@ feature("a forged or revoked device cookie is refused and removed (#name)", {
         { name: "revoked", cookie: "SEC_DEV_REVOKED." + REVOKED_SECRET, text: "registration was revoked" },
     ],
     when({ cookie }) {
-        return { res: session().get("/apps/AppList", { headers: { Cookie: "moqui.device=" + cookie } }) }
+        return { res: session().get("/apps/AppList", { headers: { Cookie: DEVICE_COOKIE + "=" + cookie } }) }
     },
     then({ res, text }) {
         res.status == 403
         res.text.includes(text)
-        res.cookie("moqui.device") != null && res.cookie("moqui.device").maxAge == 0
-        res.cookie(SESSION_COOKIE) == null
+        res.cookie(DEVICE_COOKIE) != null && res.cookie(DEVICE_COOKIE).maxAge == 0
+        sessionCookie(res) == null
     },
 })
 
 feature("a device's daily new secret reaches its browser on any answer it may keep, a refusal too", {
     when() {
-        const res = session().get("/apps/ScreenTree", { headers: { Cookie: "moqui.device=SEC_DEV_ROTATE." + REVOKED_SECRET } })
-        const renewed = res.cookie("moqui.device")
-        return { res, renewed, next: renewed && session().get("/apps/AppList", { headers: { Cookie: "moqui.device=" + renewed.value } }) }
+        const res = session().get("/apps/Terminal", { headers: { Cookie: DEVICE_COOKIE + "=SEC_DEV_ROTATE." + REVOKED_SECRET } })
+        const renewed = res.cookie(DEVICE_COOKIE)
+        return { res, renewed, next: renewed && session().get("/apps/AppList", { headers: { Cookie: DEVICE_COOKIE + "=" + renewed.value } }) }
     },
     then({ res, renewed, next }) {
         res.status == 403
@@ -91,13 +100,13 @@ feature("a device's daily new secret reaches its browser on any answer it may ke
 feature("a refused display's page and a page outside its route group are a plain page with nothing of the instance", {
     when() {
         return {
-            revoked: session().get("/apps/AppList", { accept: "html", headers: { Cookie: "moqui.device=SEC_DEV_REVOKED." + REVOKED_SECRET } }),
-            outside: device.get("/apps/ScreenTree", { accept: "html" }),
+            revoked: session().get("/apps/AppList", { accept: "html", headers: { Cookie: DEVICE_COOKIE + "=SEC_DEV_REVOKED." + REVOKED_SECRET } }),
+            outside: device.get("/apps/Terminal", { accept: "html" }),
         }
     },
     then({ revoked, outside }) {
         revoked.status == 403 && revoked.text.includes("registration was revoked.")
-        revoked.cookie("moqui.device") != null && revoked.cookie("moqui.device").maxAge == 0
+        revoked.cookie(DEVICE_COOKIE) != null && revoked.cookie(DEVICE_COOKIE).maxAge == 0
         outside.status == 403 && outside.text.includes("This page is not part of this display.")
         const plain = (page) => String(page.header("Content-Type")).startsWith("text/html") && String(page.header("Cache-Control")).includes("no-store")
             && !page.text.includes("SEC_DEV") && !page.text.includes("<script") && !page.text.includes("<link") && page.text.includes('href="/Device"')

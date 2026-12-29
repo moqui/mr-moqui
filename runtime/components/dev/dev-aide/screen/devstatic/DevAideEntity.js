@@ -59,13 +59,16 @@
     ops.entityElements = (outline) => children(outline, ["entity", "view-entity", "extend-entity"]).map((node) => ({
         node, kind: node.name, entityName: attrOf(node, "entity-name") || "", package: attrOf(node, "package") || ""
     }));
-    // The element of `fullName` in an entities file: its definition, or an extend-entity of it.
-    ops.findEntityElement = (outline, fullName, kinds) => {
+    // The elements of `fullName` in an entities file: its definition and the extend-entity elements of it.
+    ops.elementsOf = (outline, fullName) => {
         const short = ops.shortName(fullName);
         const pkg = String(fullName || "").indexOf(".") > 0 ? String(fullName).slice(0, String(fullName).lastIndexOf(".")) : "";
-        return ops.entityElements(outline).find((entry) => (!kinds || kinds.indexOf(entry.kind) >= 0) &&
-            (entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)))) || null;
+        return ops.entityElements(outline).filter((entry) =>
+            entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)));
     };
+    // The first of them, or the first of one of `kinds`.
+    ops.findEntityElement = (outline, fullName, kinds) =>
+        ops.elementsOf(outline, fullName).find((entry) => !kinds || kinds.indexOf(entry.kind) >= 0) || null;
     ops.childNamed = (node, name, key, value) => children(node, [name]).find((child) => attrOf(child, key || "name") === value) || null;
     const last = (list) => list.length ? list[list.length - 1] : null;
 
@@ -100,6 +103,15 @@
         const first = children(element)[0];
         if (first) return [{ op: "insert", at: first.path, position: "before", xml }];
         return [{ op: "insert", at: element.path, position: "last", xml }];
+    };
+    // Whether `entity` (the server's, with its merged fields) has a field `name`, which Add field does not write twice:
+    // in `file` ({rootId, path, outline}, where the edits go, as it is now) or in another, its own or an extension's
+    // (`origins`: each field with the file it is written in). One taken out of `file` and not saved yet may be made again.
+    ops.hasField = (name, entity, origins, file) => {
+        if (file && ops.elementsOf(file.outline, entity.fullEntityName).some((entry) => ops.childNamed(entry.node, "field", "name", name))) return true;
+        if (!(entity.fields || []).some((field) => field.name === name)) return false;
+        const origin = (origins || []).find((field) => field.name === name);
+        return !(file && origin && origin.rootId === file.rootId && origin.path === file.path);
     };
     ops.addField = (element, field, afterName) => insertAmong(element, ["field"], ops.fieldXml(field), afterName);
     // An attribute of a field: set on the field element when the element has it, else an override field of that name
@@ -171,7 +183,8 @@
         return { field, relationship, seed };
     };
     // A Status field (8.1): statusId and its relationship to StatusItem, and the seed records: the StatusType, a
-    // StatusItem per status, the StatusFlow of the type and a transition from each status to the next.
+    // StatusItem per status, the StatusFlow of the type and a transition from each status to the next. The flow names the
+    // component whose file the records go to (spec.component, managedBy), or Tools would take it for the instance's own.
     ops.status = (spec) => {
         const typeId = spec.statusTypeId;
         const fieldName = spec.fieldName || "statusId";
@@ -183,7 +196,8 @@
         items.forEach((item, index) => seed.push(ops.xml("moqui.basic.StatusItem", [["statusId", item.id], ["statusTypeId", typeId],
             ["sequenceNum", String((index + 1) * 10)], ["description", item.description || item.id]])));
         if (spec.flow !== false && items.length > 1) {
-            seed.push(ops.xml("moqui.basic.StatusFlow", [["statusFlowId", typeId], ["statusTypeId", typeId], ["description", (spec.typeDescription || typeId) + " flow"]]));
+            seed.push(ops.xml("moqui.basic.StatusFlow", [["statusFlowId", typeId], ["statusTypeId", typeId], ["description", (spec.typeDescription || typeId) + " flow"],
+                ["managedBy", spec.component]]));
             for (let index = 0; index + 1 < items.length; index++) {
                 seed.push(ops.xml("moqui.basic.StatusFlowTransition", [["statusFlowId", typeId], ["statusId", items[index].id],
                     ["toStatusId", items[index + 1].id], ["transitionName", items[index + 1].description || items[index + 1].id]]));
@@ -528,6 +542,11 @@
             addField() {
                 const add = this.adding;
                 if (!add.name) { this.ctx.note(moqui.l10n.localize("A field needs a name"), "warning"); return; }
+                const buffer = this.buffer;
+                if (ops.hasField(add.name, this.entity, this.view.fields, buffer && { rootId: this.target.inTab ? this.ctx.rootId : buffer.rootId, path: buffer.path, outline: buffer.outline })) {
+                    this.ctx.note(moqui.l10n.localize("The entity has a field ${name} already: change it in its row").replace("${name}", () => add.name), "warning");
+                    return;
+                }
                 // a primary key only where the site defines the entity: on an upstream entity's extension it would change its table's key
                 const field = { name: add.name, type: add.type, isPk: add.isPk && this.inPlace, notNull: add.notNull, description: add.description };
                 const label = add.locale && add.localized ? ops.localizedXml(add.title || ops.titleOf(add.name), add.locale, add.localized) : "";
@@ -544,6 +563,7 @@
                             description: add.description, values: this.values(add.values, add.enumTypeId.replace(/Type$/, "")) })
                         : ops.status({ fieldName: add.name, statusTypeId: add.statusTypeId, description: add.description,
                             typeDescription: ops.typeDescriptionOf(add.words, add.statusTypeId, this.entityName),
+                            component: this.view.seedFile && this.view.seedFile.component,
                             items: this.values(add.items, add.statusTypeId) });
                     // one Save writes the three: the field and its relationship (one undo step), and the seed records
                     return this.seedBuffer().then((seed) => this.edit((element) => ops.addField(element, field, add.after)
@@ -1032,6 +1052,7 @@
         <div class="text-subtitle2 q-mt-md">Data <span class="m-muted text-caption" v-if="view.data.count !== undefined">{{view.data.count}} rows</span>
           <a class="text-caption q-ml-sm" :href="dataEditUrl" id="DevDataEdit">{{ t('Open in Data Grid') }}</a></div>
         <div v-if="view.data.error" class="text-caption text-negative">{{view.data.error}}</div>
+        <div v-if="view.data.withheld" class="text-caption m-muted" id="DevDataWithheld">{{view.data.withheld}}</div>
         <div class="m-dev-grid-wrap" v-if="(view.data.rows || []).length"><table class="m-dev-grid"><thead><tr><th v-for="name in Object.keys(view.data.rows[0])" :key="name">{{name}}</th></tr></thead>
           <tbody><tr v-for="(row, i) in view.data.rows" :key="i"><td v-for="name in Object.keys(view.data.rows[0])" :key="name" class="ellipsis" style="max-width: 14rem">{{row[name]}}</td></tr></tbody></table></div>
       </div>

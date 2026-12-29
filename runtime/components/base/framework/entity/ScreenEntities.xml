@@ -30,7 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
             <index-field name="aliasPath"/><index-field name="fromDate"/>
         </index>
     </entity>
-    <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration">
+    <entity entity-name="ScreenScheduled" package="moqui.screen" use="configuration" generic-access="read">
         <description>For scheduled screen renders to send by email and/or write to a resource location. Primarily intended for use
             on report screens with a form-list and saved-finds enabled, referencing the formListFindId for saved columns, parameters, etc.</description>
         <field name="screenScheduledId" type="id" is-pk="true"/>
@@ -39,6 +39,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="paused" type="text-indicator"><description>Y: the runner skips it (render#ScheduledScreens), a
             screen schedule or a report schedule alike</description></field>
         <field name="screenPath" type="text-medium"/>
+        <field name="pageParameters" type="text-medium"><description>What the page of the app was opened for when the find was
+            scheduled (docs/ui/Qvt-Client.md, "Page parameters"), a query string: the render is for the same, and nothing is
+            sent once the user may no longer have it</description></field>
         <field name="formListFindId" type="id"/>
         <field name="renderMode" type="text-short"><description>Defaults to 'csv', can also use 'html-print' (or its older name 'xsl-fo'), with PDF rendering through the PDF renderer, or 'xlsx'</description></field>
         <field name="noResultsAbort" type="text-indicator">
@@ -49,8 +52,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="saveToLocation" type="text-long"><description>Expandable String for resource location to save to, only save to location if specified</description></field>
         <field name="emailTemplateId" type="id"><description>EmailTemplate to use to send by email, generally of type EMT_SCREEN_RENDER,
             for default use the Default Screen Render template (set to 'SCREEN_RENDER'); only sends email if specified</description></field>
-        <field name="emailSubject" type="text-long"/>
-        <field name="userId" type="id"><description>Send email to UserAccount.emailAddress for the user</description></field>
+        <field name="emailSubject" type="text-long"><description>With a userId plain text, in which only the date expression
+            formSaveFind adds is replaced; else an expandable String</description></field>
+        <field name="userId" type="id"><description>Send email to UserAccount.emailAddress for the user; the screen renders as
+            this user, who must be able to log in and view it</description></field>
         <field name="userGroupId" type="id"><description>Send email to UserAccount.emailAddress for each user in the group</description></field>
         <!-- FUTURE: consider adding 'topic' field for sending a Notification when a screen render is done, along with info about
             email or location; would be useful for more secure reports so user gets a notification (internal or email) and then can
@@ -188,7 +193,6 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Header Navbar Item" enumId="STRT_HEADER_NAVBAR_ITEM" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Header Navbar Component" enumId="STRT_HEADER_NAVBAR_COMP" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Header Account Component" enumId="STRT_HEADER_ACCOUNT_COMP" enumTypeId="ScreenThemeResourceType"/>
-            <moqui.basic.Enumeration description="Footer Item" enumId="STRT_FOOTER_ITEM" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Quasar Config (JSON: brand, notify, loadingBar)" enumId="STRT_QUASAR_CONFIG" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="HTML Body CSS Class" enumId="STRT_BODY_CLASS" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Theme Preview Screenshot" enumId="STRT_SCREENSHOT" enumTypeId="ScreenThemeResourceType"/>
@@ -201,8 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Shell Tray Notifications Screen (path under the apps root)" enumId="STRT_TRAY_NOTIFICATIONS" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Shell Tray Dialer Screen (path under the apps root)" enumId="STRT_TRAY_DIALER" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Shell Quick Create Screen (path under the apps root, gets kind)" enumId="STRT_QUICK_CREATE" enumTypeId="ScreenThemeResourceType"/>
-            <moqui.basic.Enumeration description="Shell Mail Screen (path under the apps root the Mail count links to)" enumId="STRT_MAIL_SCREEN" enumTypeId="ScreenThemeResourceType"/>
-            <moqui.basic.Enumeration description="Shell Messages Screen (path under the apps root the Messages count links to)" enumId="STRT_MESSAGES_SCREEN" enumTypeId="ScreenThemeResourceType"/>
+            <moqui.basic.Enumeration description="Shell Mail Screen (path under the apps root the mail and messages button links to)" enumId="STRT_MAIL_SCREEN" enumTypeId="ScreenThemeResourceType"/>
+            <moqui.basic.Enumeration description="Shell Messages Screen (path under the apps root the mail and messages button links to without a Mail screen)" enumId="STRT_MESSAGES_SCREEN" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Shell Calls Screen (path under the apps root the missed calls count links to)" enumId="STRT_CALLS_SCREEN" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Shell Chatter Screen (subscreen name under the current app root)" enumId="STRT_CHATTER_SCREEN" enumTypeId="ScreenThemeResourceType"/>
             <moqui.basic.Enumeration description="Shell Record Files Screen (subscreen name under the current app root)" enumId="STRT_RECORD_FILES_SCREEN" enumTypeId="ScreenThemeResourceType"/>
@@ -442,6 +446,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Database Defined Forms ========== -->
 
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="DbForm" package="moqui.screen.form" use="configuration">
         <field name="formId" type="id" is-pk="true"/>
         <field name="purposeEnumId" type="id"/>
@@ -470,6 +475,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration description="Survey" enumId="DbfpSurvey" enumTypeId="DbFormPurpose"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="DbFormField" package="moqui.screen.form" use="configuration">
         <field name="formId" type="id" is-pk="true"/>
         <field name="fieldName" type="text-medium" is-pk="true"/>
@@ -480,6 +486,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="tooltip" type="text-medium"/>
         <field name="fieldTypeEnumId" type="id" enable-audit-log="true"><description>Field type for presentation, validation;
             always stored as plain text FormResponseAnswer</description></field>
+        <field name="isRestricted" type="text-indicator" enable-audit-log="true"><description>Y: what is answered is kept
+            encrypted (FormResponseAnswer.restrictedText), as a taxpayer's number is. For answers given from then on.</description></field>
         <field name="layoutSequenceNum" type="number-integer"/>
         <field name="isRequired" type="text-indicator" enable-audit-log="true"/>
         <field name="fromDate" type="date-time" enable-audit-log="true"><description>When the field starts. On a dated
@@ -629,6 +637,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias name="formId" entity-alias="DBFUG"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/FormsAndPrint#dd588 -->
     <entity entity-name="FormResponse" package="moqui.screen.form" use="nontransactional" cache="never">
         <field name="formResponseId" type="id" is-pk="true"/>
         <field name="formLocation" type="text-medium"/>
@@ -645,6 +654,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="fieldName" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="valueText" type="text-long"/>
+        <field name="restrictedText" type="text-long" encrypt="true"><description>The answer to a field that is
+            restricted (DbFormField.isRestricted), in place of valueText; ScreenServices get#FormResponse answers either</description></field>
         <relationship type="one" related="moqui.screen.form.FormResponse"/>
         <relationship type="one" related="moqui.screen.form.DbForm" short-alias="dbForm"/>
         <!-- this is nofk because for forms other than DbForms fieldName may be populated but formId null -->

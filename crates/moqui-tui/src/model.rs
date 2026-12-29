@@ -22,6 +22,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::watch::Watched;
+
 /// Model version this crate reads.
 pub const MODEL_VERSION: u32 = 1;
 
@@ -54,6 +56,13 @@ pub struct ScreenModel {
     pub focus: String,
     #[serde(default)]
     pub c: Vec<Node>,
+    /// What the link says of the answer it came in, of a part the session watches ([`crate::ScreenLink::call_at`]).
+    #[serde(skip)]
+    pub watched: Option<Box<Watched>>,
+    /// What the link says: what the shell offers follows what a screen is opened for, and this one is opened for something else than
+    /// the shell data was asked for.
+    #[serde(skip)]
+    pub shell_again: bool,
 }
 
 impl ScreenModel {
@@ -227,6 +236,9 @@ pub struct ScreenMeta {
     /// The screen's `render-modes`; `all` when it names none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub render_modes: Vec<String>,
+    /// The screen's `update-in-place`: a save answered with this screen again keeps what is typed elsewhere in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub update_in_place: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -478,6 +490,9 @@ pub enum Node {
         hidden: Vec<HiddenValue>,
         #[serde(default, rename = "submitMessage")]
         submit_message: String,
+        /// `background-submit`: the screen stays as it is when the submit answers with it again or with nothing.
+        #[serde(default, rename = "backgroundSubmit", skip_serializing_if = "std::ops::Not::not")]
+        background_submit: bool,
         #[serde(default, rename = "backgroundReloadId")]
         background_reload_id: String,
         #[serde(default, rename = "backgroundHideId")]
@@ -495,6 +510,9 @@ pub enum Node {
         /// The name of its `focus-field`: the field the cursor goes back to when its submit answers with this screen.
         #[serde(default, rename = "focusField", skip_serializing_if = "String::is_empty")]
         focus_field: String,
+        /// What the form is known by to those who may fill it in together: a key, the entity and the id of its record.
+        #[serde(default, rename = "coEdit", skip_serializing_if = "String::is_empty")]
+        co_edit: String,
         #[serde(default)]
         c: Vec<Node>,
     },
@@ -668,6 +686,10 @@ pub enum Node {
         id: String,
         #[serde(default)]
         text: String,
+        /// Others may be writing it (`live`): the body it is in takes what they changed by itself, where another says so and
+        /// waits for F5 (`session/watch.rs`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        live: bool,
     },
     /// A client component of a `tui` text (section 2.9): its registered name, its props, and the screen path its
     /// transitions are under.
@@ -691,6 +713,9 @@ pub struct FormList {
     pub columns: Vec<Column>,
     #[serde(default)]
     pub rows: Vec<ListRow>,
+    /// The key fields of the entity whose records the rows are, when they are of one: a row is known by them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub key_fields: Vec<String>,
     #[serde(default)]
     pub paging: Paging,
     /// Find fields drawn above the rows, not as a second form.
@@ -725,7 +750,7 @@ pub struct FormList {
     /// The list as a file or as text: csv, xlsx, text, pdf.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exports: Vec<Export>,
-    /// The other ways to show the rows: a board, a calendar, a tree (`views`, style-guide §8.2).
+    /// The other ways to show the rows: a board, a calendar, a tree, lanes (`views`, style-guide §8.2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views: Option<Box<ListViews>>,
     /// `skip-header`: the rows are drawn without the column titles.
@@ -735,9 +760,9 @@ pub struct FormList {
     pub c: Vec<Node>,
 }
 
-/// A list's views: the kinds in the form's order (`list`, `board`, `calendar`, `tree`), the one to show, the user's
-/// preference it is kept in (`LIST_VIEW_…`, as qvt keeps it), and the props of the `board`, `calendar` and `tree` components
-/// that draw the page's rows.
+/// A list's views: the kinds in the form's order (`list`, `board`, `calendar`, `tree`, `lanes`), the one to show, the user's
+/// preference it is kept in (`LIST_VIEW_…`, as qvt keeps it), and the props of the `board`, `calendar`, `tree` and `lanes`
+/// components that draw the page's rows.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListViews {
@@ -753,6 +778,8 @@ pub struct ListViews {
     pub calendar: serde_json::Value,
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub tree: serde_json::Value,
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub lanes: serde_json::Value,
 }
 
 /// The user's saved finds of a list (`formSaveFind`): each applies by its url; a new one, an update, a default or a
@@ -898,6 +925,21 @@ impl Cell {
             },
             Self::Stack(parts) => parts.first().map_or("", Self::text),
         }
+    }
+
+    /// The cell's text whole, as a row is copied: every part of a stack that is not a row action, a space apart.
+    pub fn plain(&self) -> String {
+        let texts: Vec<&str> = self
+            .parts()
+            .into_iter()
+            .filter(|part| !part.is_action())
+            .map(|part| part.text().trim())
+            .filter(|text| !text.is_empty())
+            .collect();
+        if texts.is_empty() {
+            return self.text().trim().to_string();
+        }
+        texts.join(" ")
     }
 
     /// The parts drawn one under the other: a stack's, else the cell itself.
@@ -1121,11 +1163,26 @@ pub enum Widget {
         value: String,
         #[serde(default, skip_serializing_if = "is_zero")]
         rows: u32,
+        /// It grows with its text (`autogrow`): with one row, in a list, a text line that shows all of its words.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        autogrow: bool,
         /// `md` is Markdown source; `html`, `rich` and `rich-light` come with `read_only` (D12).
         #[serde(default, skip_serializing_if = "String::is_empty")]
         editor_type: String,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         read_only: bool,
+        /// Its transition merges what others changed of the text (`merge`): the text the user's is made of goes with it
+        /// (`name_base`), and stays that while it is an edit.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        merge: bool,
+        /// `default-transition`: the text asked for when a `depends_on` field changes, which an area takes that is empty or
+        /// still has the text it was given before.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        default_url: String,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        default_parameters: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        depends_on: BTreeMap<String, String>,
     },
     /// A text find posts `name`, `name_op`, `name_not` and `name_ic`.
     #[serde(rename_all = "camelCase")]
@@ -1583,6 +1640,21 @@ pub fn prefix_ids(nodes: &mut [Node], prefix: &str) {
             if !list.is_empty() {
                 *list = format!("{prefix}{list}");
             }
+        }
+    });
+}
+
+/// Nodes whose ids begin with the dialog's, `from`, are of the dialog `to` now.
+pub fn rename_ids(nodes: &mut [Node], from: &str, to: &str) {
+    let rename = |id: &mut String| {
+        if let Some(rest) = id.strip_prefix(from).filter(|rest| rest.starts_with('/')) {
+            *id = format!("{to}{rest}");
+        }
+    };
+    walk_mut(nodes, &mut |node| {
+        rename(node.id_mut());
+        if let Node::Dialog { list, .. } | Node::Form { list, .. } = node {
+            rename(list);
         }
     });
 }

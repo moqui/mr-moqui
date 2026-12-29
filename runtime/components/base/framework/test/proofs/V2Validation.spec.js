@@ -2,7 +2,7 @@
 // name starts with (docs/security/proofs/V2-Validation-and-Business-Logic.md).
 
 const PW_USER = "sec.pw.proof"
-const PW = "SecPwProof1!!"
+const PW = "Violet-ridge-72!"
 const loggedIn = (res) => res.status == 200 && res.text.replace(/\s/g, "").toLowerCase().includes('"loggedin":true')
 const restLogin = (username, password) => session().post("/rest/login", { json: { username, password }, accept: "json", csrf: false })
 // A burst from this machine: 20 clients at once, each a session of its own sending GET `path` until it is answered 429 or
@@ -55,7 +55,7 @@ feature("v5.0.0-2.2.2: the server refuses a password change the form would not s
 // a limit across clients.
 feature("v5.0.0-2.4.1: a burst of requests from one client is answered 429 past its limit", {
     given() {
-        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof")
+        if (profile == "fixtures") skip("the project's test server takes its clients as loopback, which the per-client limits exempt: a deployment's proof (./moq test-limits)")
         if (params.flood != "yes") skip("opt-in, as it gets this client's requests refused for a few seconds: --param flood=yes")
     },
     when() { return burst() },

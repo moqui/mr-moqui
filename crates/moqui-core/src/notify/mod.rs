@@ -15,6 +15,7 @@
 //! In-process notifications. The host WebSocket subscribes; cluster fan-out is [`crate::cluster::publish`].
 
 pub mod capture;
+mod links;
 mod message;
 #[cfg(feature = "web-push")]
 pub(crate) mod push_crypto;
@@ -23,13 +24,15 @@ pub(crate) mod push_crypto;
 pub(crate) mod push_crypto;
 mod topic;
 
+pub(crate) use links::{for_recipients, opens_link};
 pub(crate) use message::service_job_error;
 pub use message::{mark_sent, mark_viewed, NotificationMessage, ROUTE_USER_IDS};
 pub use topic::{
     has_listeners, install, origin_id, publish, subscribe, Listener, Subscription, TopicMessage, CALC_PRESENCE,
     CALC_UPDATE, CALL_ASSIST, COLLAB_RECHECK, COLLAB_UPDATE, COMPONENT_DEPLOY, EDGE_REPLICA_NOTE, EDGE_STATE,
-    ENTITY_CACHE_INVALIDATE, GIT_REACH, KEYRING_RELOAD, LISTENER_CHANGE, NOTIFICATION_MESSAGE, PRESENTER, RTC_SIGNAL,
-    RUNTIME_SETTINGS, SESSION_END, TOPICS, VAULT_LEASE, WEB_BAN,
+    ENTITY_CACHE_INVALIDATE, ENTITY_WATCH, FORM_DRAFT, GIT_REACH, INSTANCE_LINK, KEYRING_RELOAD, LISTENER_CHANGE,
+    NOTIFICATION_MESSAGE, PRESENTER, ROOM_PRESENCE, RTC_SIGNAL, RUNTIME_SETTINGS, SESSION_END, TOPICS, VAULT_LEASE,
+    WEB_BAN,
 };
 
 #[cfg(test)]

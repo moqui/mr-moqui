@@ -12,13 +12,14 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/Shell -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false">
     <widgets>
         <render-mode><text type="html"><![CDATA[
             <main class="error-page">
-                <h1><i class="fa fa-ban text-danger"></i> Access Forbidden (${errorCode})</h1>
+                <h1><i class="fa fa-ban text-danger"></i> Access Forbidden (${html(errorCode)})</h1>
                 <#assign aeii = errorThrowable ? errorThrowable.getArtifactInfo() : null>
                 <#if aeii>
                     <p class="text-danger">User <code>${html(ec.user.username ?? ec.l10n.localize("N/A"))}</code> is not authorized for ${html(aeii.getActionDescription())} on ${html(aeii.getTypeDescription())} <code>${html(aeii.getName())}</code></p>

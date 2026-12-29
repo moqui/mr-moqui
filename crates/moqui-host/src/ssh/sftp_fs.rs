@@ -21,16 +21,19 @@
 //!
 //! A file opened for reading is opened as a windowed source (`ResourceFacade::open`, through the drive adapter for the
 //! drives) and read a window at a time as the client asks (plans/archive/High-Level-Review.md HL-010); one opened for writing
-//! is kept in memory and written on close, because a `dbresource` file is a row. `ssh-server` `sftp-max-file` bytes
+//! is kept in memory and, once the malware scan has let it through when one is on, written on close, because a
+//! `dbresource` file is a row. `ssh-server` `sftp-max-file` bytes
 //! (default 256 MiB) bound either file, and the bytes all the open files of one user hold together, over all of that
 //! user's channels and connections (a reader holds its window; [`Held`], SEC-FIL-61). A channel has at most
 //! [`MAX_HANDLES`] handles open.
 
+// hemp: framework:interface/DeviceSync
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 
 use moqui_core::context::{Error as CoreError, ExecutionContextFactory, Opened, ResourceStat};
+use moqui_core::resource::malware;
 use moqui_core::resource::source::{ByteSource, READ_WINDOW};
 use moqui_dav::dav::files::tree;
 use russh_sftp::protocol::{
@@ -132,8 +135,13 @@ enum Open {
 pub(super) enum Backend {
     /// A resource location, for a user with `SSH_SFTP`.
     Root(String),
-    /// The drives of this user.
-    Drives { username: String },
+    /// The drives of this account.
+    Drives {
+        username: String,
+        user_id: String,
+        /// The scope of the credential the channel's connection signed in by, when it is a narrow one (an app password).
+        scope: Option<&'static str>,
+    },
 }
 
 /// The storage calls of a channel, on a request worker.
@@ -258,6 +266,8 @@ pub(super) struct SftpFs {
     /// The file bytes the open handles hold; with the user's other channels, at most `max_file`.
     held: Held,
     next: u64,
+    /// The client's address, for the record of a file refused.
+    peer: String,
     /// The channel's place in its connection's count, given back when the subsystem ends.
     _channel: Option<OpenChannel>,
 }
@@ -276,8 +286,15 @@ impl SftpFs {
             handles: HashMap::new(),
             held,
             next: 0,
+            peer: String::new(),
             _channel: None,
         }
+    }
+
+    /// The client at `address`.
+    pub(super) fn with_peer(mut self, address: String) -> Self {
+        self.peer = address;
+        self
     }
 
     /// Count the subsystem in its connection's session channels while it runs.
@@ -329,12 +346,22 @@ impl SftpFs {
             Backend::Root(_) => {
                 on_pool_without_authz(&self.factory, move |factory| job(&Store { factory, drives: false })).await
             }
-            Backend::Drives { username } => {
+            Backend::Drives {
+                username,
+                user_id,
+                scope,
+            } => {
                 on_pool(&self.factory, move |factory| {
                     // the channel's login borrowed for one operation: its end writes nothing to the account, where
                     // a logout would sign the person out everywhere (hasLoggedOut)
-                    moqui_core::user::internal_login_user(&username)?;
-                    let result = job(&Store { factory, drives: true });
+                    moqui_core::user::internal_login_scoped(&username, scope)?;
+                    // the account the channel logged in as, whoever has its username now
+                    let same = moqui_core::user::current_user_id()?.as_deref() == Some(user_id.as_str());
+                    let result = if same {
+                        job(&Store { factory, drives: true })
+                    } else {
+                        Err(CoreError::new("this account has another username now; sign in again"))
+                    };
                     let _ = moqui_core::user::logout_local();
                     result
                 })
@@ -430,6 +457,31 @@ pub(super) fn normalize(path: &str) -> Option<String> {
         }
     }
     Some(format!("/{}", parts.join("/")))
+}
+
+/// Log and record the refusal of the file at `location`, as the channel's user, `username`: a worker on the root has none.
+fn refused(factory: &ExecutionContextFactory, username: &str, location: &str, refusal: &malware::Refusal) -> CoreError {
+    let place = format!("SFTP {location}");
+    let user_id = factory
+        .entity()
+        .and_then(|facade| {
+            moqui_core::user::canonical::find_account(&facade, username, true)
+                .ok()
+                .flatten()
+        })
+        .and_then(|account| account.get("userId").map(moqui_lib::object::to_plain_string));
+    malware::refuse(
+        &malware::Incoming {
+            name: file_name(location),
+            place: &place,
+            giver: user_id.as_deref().map_or(malware::Giver::Caller, malware::Giver::User),
+        },
+        refusal,
+    )
+}
+
+fn file_name(location: &str) -> &str {
+    location.rsplit('/').next().unwrap_or(location)
 }
 
 fn failure(err: moqui_core::context::Error) -> StatusReply {
@@ -677,9 +729,18 @@ impl russh_sftp::server::Handler for SftpFs {
         }
         match open {
             Some(Open::Write { location, bytes }) => {
-                self.run(move |store| store.write(&location, bytes))
+                let (bytes, refusal) = crate::scan::file(&self.held.user, file_name(&location), bytes)
                     .await
-                    .map_err(failure)?;
+                    .map_err(|err| StatusCode::Failure.with_message(err.to_string()))?;
+                let (user, peer) = (self.held.user.clone(), self.peer.clone());
+                self.run(move |store| match refusal {
+                    Some(refusal) => Err(moqui_core::user::with_client_ip(&peer, || {
+                        refused(store.factory, &user, &location, &refusal)
+                    })),
+                    None => store.write(&location, bytes),
+                })
+                .await
+                .map_err(failure)?;
                 Ok(ok(id))
             }
             Some(_) => Ok(ok(id)),

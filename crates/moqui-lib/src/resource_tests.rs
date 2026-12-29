@@ -85,6 +85,33 @@ fn memory_tree_finds_children_under_a_matching_directory() {
     assert!(super::is_binary_content_type("video/x-matroska"));
 }
 
+/// What may be edited as text is told apart from a file's content type, which stays as it was: where a file is kept, served
+/// and indexed goes by that.
+#[test]
+fn an_editable_text_name_is_more_than_a_text_content_type() {
+    for name in [
+        "a.csv",
+        "logo.svg",
+        "days.ics",
+        "a.tsv",
+        "q.sql",
+        "Tool.PY",
+        "Files.qvue",
+        "page.ftl",
+        "notes.txt",
+    ] {
+        assert!(super::is_editable_text_name(name), "{name}");
+    }
+    for name in [
+        "a.docx", "a.xls", "note.eml", "all.mbox", "a.png", "a.pdf", "a.rtf", "README", "sql", "",
+    ] {
+        assert!(!super::is_editable_text_name(name), "{name}");
+    }
+    for name in ["days.ics", "q.sql", "a.tsv", "clip.ts"] {
+        assert_eq!(content_type_for_name(name), None, "{name}");
+    }
+}
+
 /// Off Windows `\` is a character of a file name: the location keeps it, and it does not split the name.
 #[cfg(not(windows))]
 #[test]
@@ -164,4 +191,15 @@ fn file_write_replaces_whole_and_delete_reports_failures() {
         .delete()
         .unwrap());
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_size_walk_counts_as_many_as_it_may_and_then_says_it_stopped() {
+    let mut walk = SizeWalk::new(2, None);
+    assert!(walk.count().is_ok() && walk.count().is_ok());
+    assert!(!walk.stopped());
+    assert!(walk.count().is_err());
+    assert!(walk.stopped());
+    let mut late = SizeWalk::new(2, Some(Instant::now()));
+    assert!(late.count().is_err() && late.stopped());
 }

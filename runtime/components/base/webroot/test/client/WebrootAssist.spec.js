@@ -12,15 +12,15 @@ browser.runInPage({
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
-        "/js/WebrootAssistPage.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+        "/js/WebrootAssistPage.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/files/component/webroot/test/client/pages/settled.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssist.float.page.js",
 })
 
-// The modes and the plan's card (js/WebrootAssistModes.js), in the drawer mounted with Vue and Quasar.
+// The modes, the plan's card and private conversations (js/WebrootAssistModes.js, js/WebrootAssistPrivate.js), in the drawer mounted with Vue and Quasar.
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/MoquiL10n.js", "/js/WebrootFloats.js", "/js/WebrootAssist.js",
-        "/js/WebrootAssistModes.js", "/js/WebrootAssistAuto.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+        "/js/WebrootAssistModes.js", "/js/WebrootAssistAuto.js", "/js/WebrootAssistPrivate.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/files/component/webroot/test/client/pages/settled.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssistModes.page.js",
 })
 
@@ -28,7 +28,7 @@ browser.runInPage({
 browser.runInPage({
     styles: ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"],
     scripts: ["/libs/vue/vue.global.prod.js", "/libs/quasar/quasar.umd.prod.js", "/js/MoquiLib.js", "/js/WebrootAssist.js", "/js/WebrootAssistWorkers.js",
-        "/js/WebrootAssistImages.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js"],
+        "/js/WebrootAssistImages.js", "/js/WebrootVue.qvt.js", "/libs/marked/marked.umd.min.js", "/files/component/webroot/test/client/pages/settled.js"],
     test: "/files/component/webroot/test/client/pages/WebrootAssistWorkers.page.js",
 })
 

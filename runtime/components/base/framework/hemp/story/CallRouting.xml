@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User, Correspondent, Host and Guest talk to each other"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Calls in the browser, on phones and to phone numbers (docs/interfaces/WebRTC.md, SIP.md,
+        Voicemail.md, Call-Recording.md). Screens: basic-comms.</description>
+    <activity id="a7845" actors="User">
+        <action>calls another user, a room or a phone number</action>
+    </activity>
+    <activity id="az3t7" actors="User">
+        <action>answers a call or declines it</action>
+    </activity>
+    <activity id="a50oj" actors="Guest">
+        <condition>If they have the call's link</condition>
+        <action>asks to join by it</action>
+    </activity>
+    <activity id="aie63" actors="User Host">
+        <condition>If a guest is waiting</condition>
+        <action>let them in</action>
+    </activity>
+    <activity id="a344o" actors="User">
+        <action>shows the others their screen, an application's screen or a board</action>
+    </activity>
+    <activity id="avs34" actors="User Host">
+        <action>leave the call, or end it for all</action>
+    </activity>
+    <break/>
+    <activity id="a2eee" actors="Correspondent">
+        <action>calls a number of the organization and reaches the person, group, menu or queue it is for</action>
+    </activity>
+    <activity id="ahlml" actors="Correspondent">
+        <condition>If the number has a menu</condition>
+        <action>chooses whom to reach</action>
+    </activity>
+    <activity id="ayhv0" actors="Correspondent">
+        <condition>If all are busy</condition>
+        <action>waits their turn, and hears their place</action>
+    </activity>
+    <activity id="a8fgx" actors="User">
+        <action>records who may reach them when, and where other calls go</action>
+    </activity>
+    <activity id="aqmgd" actors="User">
+        <action>hands the call on to someone else, after speaking to them or at once</action>
+    </activity>
+    <activity id="azzt0" actors="Correspondent">
+        <condition>If nobody answers</condition>
+        <action>leaves a message</action>
+    </activity>
+    <activity id="athil" actors="User">
+        <action>reads or hears the message, here or by phone, and deletes it</action>
+    </activity>
+    <break/>
+    <activity id="a1ev7" actors="Host">
+        <condition>If the call is to be kept</condition>
+        <action>records it</action>
+    </activity>
+    <activity id="aujrw" actors="User Guest Correspondent">
+        <action>agree to it, or take their consent back</action>
+    </activity>
+    <activity id="aeasi" actors="User">
+        <action>reads what was said, during the call or after</action>
+    </activity>
+    <activity id="ayywu" actors="User">
+        <action>makes a film or sound file of a recording</action>
+    </activity>
+    <activity id="au6gx" actors="User">
+        <condition>If they call an emergency number</condition>
+        <action>is put through with the place they are at</action>
+    </activity>
+    <activity id="amkuz" actors="Administrator">
+        <action>records the trunks, numbers, menus, queues and desk phones</action>
+    </activity>
+</process-story>

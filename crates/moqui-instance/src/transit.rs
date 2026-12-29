@@ -71,6 +71,14 @@ pub const TRUST_FIRST_USE: &str = "first-use";
 pub const TRUST_PENDING: &str = "pending";
 /// How long an approval of an unseal stands.
 const APPROVAL_MILLIS: i64 = 15 * 60_000;
+/// How often the administrators are told of an instance's unseals with another root key than its own, and one asked again is
+/// recorded: a sealed instance asks at every status it sends.
+const REFUSED_EVERY_MILLIS: i64 = 60 * 60_000;
+/// The most unseals of one instance, of those that end one way, recorded in that time: far more than an instance that
+/// starts again and again makes, and a bound on one that asks without end.
+const ACTIONS_KEPT: usize = 30;
+/// How the report of such an unseal begins.
+const OTHER_ROOT_KEY: &str = "refused: an unseal on link generation";
 
 /// The unseal method an instance's environment names: `transit` (the manager's, the default), `tpm`, `passphrase` or
 /// `shamir`.
@@ -196,9 +204,12 @@ pub enum Answer {
     Waiting(String),
 }
 
+/// Whether the link key `link_fingerprint` is the one pinned for `row`'s instance, and the instance is not removed.
 fn link_pinned(row: &EntityValue, link_fingerprint: &str) -> bool {
     let pinned = field(row, "linkKeyHash");
-    !pinned.is_empty() && bool::from(pinned.as_bytes().ct_eq(link_fingerprint.as_bytes()))
+    !crate::link::is_removed(row)
+        && !pinned.is_empty()
+        && bool::from(pinned.as_bytes().ct_eq(link_fingerprint.as_bytes()))
 }
 
 /// The proof key of a root key.
@@ -215,6 +226,10 @@ fn in_first_start(row: &EntityValue) -> bool {
         .is_some_and(|paired| moqui_core::user::now_millis() - paired <= crate::kinds::PAIRING_TOKEN_MINUTES * 60_000)
 }
 
+/// What an unseal over a link whose key is not pinned is told.
+const NOT_PINNED: &str =
+    "this instance's link key is not pinned on the manager, or was revoked, or the instance was removed: transit refuses it";
+
 /// An unseal by transit (see the module doc). Refused: an instance whose link key is not the one pinned (never paired,
 /// or revoked), an environment whose method is not the manager's transit, a wrap that does not open with its transit
 /// key, a root key whose proof key is not the one pinned, and an ephemeral key that is not one.
@@ -223,13 +238,11 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     let mut row = instance(facade, ask.instance_id)?;
     if !link_pinned(&row, ask.link_fingerprint) {
         tracing::warn!(
-            "Instances: an unseal of AppInstance {} by a link key that is not pinned (revoked, or never paired) was \
+            "Instances: an unseal of AppInstance {} by a link key that is not pinned (revoked, removed or never paired) was \
              refused",
             ask.instance_id
         );
-        return Err(fail(
-            "this instance's link key is not pinned on the manager, or was revoked: transit refuses it",
-        ));
+        return Err(fail(NOT_PINNED));
     }
     if environment_method(facade, &row)? != "transit" {
         return Err(fail(
@@ -239,9 +252,10 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     let environment = one(facade, ENVIRONMENT, "environmentId", &field(&row, "environmentId"))?
         .ok_or_else(|| fail(format!("AppInstance {} names no InstanceEnvironment", ask.instance_id)))?;
     let pinned = field(&row, "unsealProofKey");
-    // a first pin outside the instance's first start, or the approval policy: a member approves this ask
+    // a first pin outside the instance's first start, or any policy but the automatic one: a member approves this ask
     let first_late = pinned.is_empty() && !in_first_start(&row);
-    let approved = if first_late || field(&environment, "unsealPolicyEnumId") == "IupApproval" {
+    let policy = field(&environment, "unsealPolicyEnumId");
+    let approved = if first_late || !crate::environments::unseals_alone(&policy) {
         match approved_action(facade, ask)? {
             Some(action) => Some(action),
             None => return Ok(Answer::Waiting(ask_approval(facade, &environment, ask, first_late)?)),
@@ -259,19 +273,27 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
         // a root key of someone else's making (wrapped to the public transit key by a holder of the link key), or a
         // rotate-root never told: refused and held for an operator, never pinned in place of the instance's
         let report = format!(
-            "refused: an unseal on link generation {} from {} sent a root key that is not the instance's (its proof key \
+            "{OTHER_ROOT_KEY} {} from {} sent a root key that is not the instance's (its proof key \
              is not the one pinned); an operator looks (a stolen link key, or a rotate-root: forget#InstanceUnsealProofKey)",
             ask.generation, ask.remote
         );
-        record(facade, ask, REFUSED, &report)?;
-        tell(
-            ask.instance_id,
-            "ADMIN",
-            REFUSED_TOPIC,
-            "an unseal with a root key that is not the instance's was refused",
-            ask.remote,
-        );
-        tracing::error!("Alert: Instances: AppInstance {} {report}", ask.instance_id);
+        let mut lately = lately(facade, ask.instance_id, REFUSED)?;
+        lately.retain(|action| field(action, "report").starts_with(OTHER_ROOT_KEY));
+        if lately.len() < ACTIONS_KEPT && !lately.iter().any(|action| same_ask(action, ask)) {
+            record(facade, ask, REFUSED, &report)?;
+            tracing::error!("Alert: Instances: AppInstance {} {report}", ask.instance_id);
+        } else {
+            tracing::debug!("Instances: AppInstance {} {report}", ask.instance_id);
+        }
+        if lately.is_empty() {
+            tell(
+                ask.instance_id,
+                "ADMIN",
+                REFUSED_TOPIC,
+                "an unseal with a root key that is not the instance's was refused",
+                ask.remote,
+            );
+        }
         return Err(fail(
             "the root key sent is not this instance's: refused, and held for an operator",
         ));
@@ -287,7 +309,9 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
         !known.is_empty() && !ask.remote.is_empty() && !known.split(',').any(|seen| seen.trim() == ask.remote);
     crate::common::store_detail(facade, &row)?;
     // the Monitor event of an unseal, and its new-address alert (§4.8)
-    crate::link::note_state(facade, ask.instance_id, "linked", Some("unsealed"), ask.remote);
+    if !crate::link::note_linked(facade, ask.instance_id, ask.link_fingerprint, "unsealed", ask.remote) {
+        return Err(fail(NOT_PINNED));
+    }
     let mut report = format!(
         "unsealed by transit on link generation {} from {}",
         ask.generation, ask.remote
@@ -304,8 +328,17 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
             report.push_str(&format!(", approved by {approver}"));
             crate::actions::finish(facade, &field(&action, "instanceActionId"), DONE, &report)?;
         }
-        None => {
+        // one from a new address always has its row
+        None if new_address || lately(facade, ask.instance_id, DONE)?.len() < ACTIONS_KEPT => {
             record(facade, ask, DONE, &report)?;
+        }
+        // its earlier ones say enough of an instance that unseals again and again
+        None => {
+            tracing::debug!("Instances: AppInstance {} {report}", ask.instance_id);
+            return Ok(Answer::Sealed {
+                sealed_root,
+                new_address,
+            });
         }
     }
     tracing::info!("Instances: AppInstance {} {report}", ask.instance_id);
@@ -315,19 +348,20 @@ pub fn unseal(facade: &EntityFacade, ask: &Ask<'_>) -> Result<Answer, LibError> 
     })
 }
 
+fn generation_value(ask: &Ask<'_>) -> Value {
+    Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX))
+}
+
 /// An unseal action row for `ask`, with the link generation and address that asked; its id.
 fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> Result<String, LibError> {
     let mut row = facade.make_value(ACTION)?;
     row.set_sequenced_id_primary(facade)?;
     row.set("appInstanceId", Value::string(ask.instance_id));
     row.set("actionEnumId", Value::string(UNSEAL_ACTION));
-    row.set("statusEnumId", Value::string(status));
+    row.set("statusId", Value::string(status));
     row.set("machineAccess", Value::string("N"));
     row.set("report", Value::string(report));
-    row.set(
-        "linkGeneration",
-        Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX)),
-    );
+    row.set("linkGeneration", generation_value(ask));
     row.set("remoteAddress", Value::string(ask.remote));
     row.set("startDate", now());
     if status != WAITING && status != RUNNING {
@@ -338,12 +372,32 @@ fn record(facade: &EntityFacade, ask: &Ask<'_>, status: &str, report: &str) -> R
     Ok(id)
 }
 
-/// The unseal actions of `instance_id` in `status`, oldest first.
+/// The unseal actions of `instance_id` in `status` of the last [`REFUSED_EVERY_MILLIS`], at most [`ACTIONS_KEPT`] of them.
+fn lately(facade: &EntityFacade, instance_id: &str, status: &str) -> Result<Vec<EntityValue>, LibError> {
+    let since = moqui_core::user::now_millis() - REFUSED_EVERY_MILLIS;
+    let mut newest = find(facade, ACTION)?
+        .eq("appInstanceId", Value::string(instance_id))
+        .eq("actionEnumId", Value::string(UNSEAL_ACTION))
+        .eq("statusId", Value::string(status))
+        .order_by("startDate", true)
+        .limit(ACTIONS_KEPT as i64)
+        .list()?
+        .into_values();
+    newest.retain(|action| {
+        action
+            .get("startDate")
+            .and_then(moqui_core::user::value_millis)
+            .is_some_and(|at| at > since)
+    });
+    Ok(newest)
+}
+
+/// The unseal actions of `instance_id` in `status`, newest first.
 fn unseal_actions(facade: &EntityFacade, instance_id: &str, status: &str) -> Result<Vec<EntityValue>, LibError> {
     Ok(find(facade, ACTION)?
         .eq("appInstanceId", Value::string(instance_id))
         .eq("actionEnumId", Value::string(UNSEAL_ACTION))
-        .eq("statusEnumId", Value::string(status))
+        .eq("statusId", Value::string(status))
         .order_by("startDate", true)
         .list()?
         .into_values())
@@ -393,36 +447,26 @@ fn ask_approval(
     } else {
         "the environment's approval policy"
     };
+    let asked = format!(
+        "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
+        ask.generation, ask.remote
+    );
     let action_id = match unseal_actions(facade, ask.instance_id, WAITING)?.into_iter().next() {
-        Some(mut action) => {
+        Some(action) => {
+            let action_id = field(&action, "instanceActionId");
             if !same_ask(&action, ask) {
-                // what a member approves is the ask that waits now
-                action.set(
-                    "linkGeneration",
-                    Value::I64(i64::try_from(ask.generation).unwrap_or(i64::MAX)),
-                );
-                action.set("remoteAddress", Value::string(ask.remote));
-                action.set(
-                    "report",
-                    Value::string(format!(
-                        "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
-                        ask.generation, ask.remote
-                    )),
-                );
-                action.update(facade)?;
+                // what a member approves is the ask that waits now; one approved meanwhile stays as it was approved
+                crate::actions::take_waiting(facade, &action_id, |action| {
+                    action.set("linkGeneration", generation_value(ask));
+                    action.set("remoteAddress", Value::string(ask.remote));
+                    action.set("report", Value::string(&asked));
+                    Ok(())
+                })?;
             }
-            field(&action, "instanceActionId")
+            action_id
         }
         None => {
-            let id = record(
-                facade,
-                ask,
-                WAITING,
-                &format!(
-                    "waiting for a member's approval ({why}): an unseal asked on link generation {} from {}",
-                    ask.generation, ask.remote
-                ),
-            )?;
+            let id = record(facade, ask, WAITING, &asked)?;
             tell(
                 ask.instance_id,
                 if group.is_empty() { "ADMIN" } else { &group },
@@ -466,35 +510,44 @@ fn tell(instance_id: &str, group: &str, topic: &str, what: &str, remote: &str) {
 
 /// A member approves a waiting unseal (`approve#InstanceUnseal`): the caller is checked under its own authorization
 /// first (INSTANCE_ADMIN and the environment's approver group), then the action runs, and the instance's next unseal on
-/// the link generation and from the address that asked takes it, within 15 minutes.
-pub fn approve(facade: &EntityFacade, action_id: &str) -> Result<String, LibError> {
+/// the link generation and from the address that asked takes it, within 15 minutes. The `generation` and `remote` address
+/// are those the member was shown: refused when another ask took their place since.
+pub fn approve(facade: &EntityFacade, action_id: &str, generation: &str, remote: &str) -> Result<String, LibError> {
     let action = one(facade, ACTION, "instanceActionId", action_id)?
         .filter(|action| field(action, "actionEnumId") == UNSEAL_ACTION)
         .ok_or_else(|| fail(format!("No unseal InstanceAction {action_id}")))?;
     let instance_id = field(&action, "appInstanceId");
     crate::link::check_caller(facade, &instance(facade, &instance_id)?)?;
-    if field(&action, "statusEnumId") != WAITING {
-        return Err(fail(format!(
-            "InstanceAction {action_id} is not waiting for an approval"
-        )));
-    }
     let user = moqui_core::user::current_user_id()
         .ok()
         .flatten()
         .ok_or_else(|| fail("an approval is a signed-in member's"))?;
     let _authz = authz_off();
-    let mut action = action;
-    action.set("statusEnumId", Value::string(RUNNING));
-    action.set("userId", Value::string(&user));
-    action.set(
-        "approvedUntil",
-        moqui_core::user::stamp_value(moqui_core::user::now_millis() + APPROVAL_MILLIS),
-    );
-    action.set(
-        "report",
-        Value::string(format!("{}; approved by {user}", field(&action, "report"))),
-    );
-    action.update(facade)?;
+    let taken = crate::actions::take_waiting(facade, action_id, |action| {
+        let (asked_on, asked_from) = (field(action, "linkGeneration"), field(action, "remoteAddress"));
+        if asked_on != generation || asked_from != remote {
+            return Err(fail(format!(
+                "InstanceAction {action_id} now waits for an unseal asked on link generation {asked_on} from \
+                 {asked_from}, not the one approved: look at it again (reasonCode askChanged)"
+            )));
+        }
+        action.set("statusId", Value::string(RUNNING));
+        action.set("userId", Value::string(&user));
+        action.set(
+            "approvedUntil",
+            moqui_core::user::stamp_value(moqui_core::user::now_millis() + APPROVAL_MILLIS),
+        );
+        action.set(
+            "report",
+            Value::string(format!("{}; approved by {user}", field(action, "report"))),
+        );
+        Ok(())
+    })?;
+    if !taken {
+        return Err(fail(format!(
+            "InstanceAction {action_id} is not waiting for an approval"
+        )));
+    }
     tracing::warn!("Instances: {user} approved an unseal of AppInstance {instance_id} (InstanceAction {action_id})");
     Ok(instance_id)
 }

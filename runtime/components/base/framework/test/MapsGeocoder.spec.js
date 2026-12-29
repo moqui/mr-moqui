@@ -12,6 +12,9 @@ const http = ec.factory.getTool("HttpFixtures")
 const USER = "MAPS_GEO_USER"
 const MANAGER = "MAPS_GEO_MANAGER"
 const MANAGERS = "MAPS_GEO_MANAGERS"
+// a Maps user with no MAPS_OUTSIDE_SEARCH, and the group whose people have it
+const PLAIN = "MAPS_GEO_PLAIN"
+const SEARCHERS = "MAPS_GEO_SEARCHERS"
 const PROVIDER = "MAPS_GEO_CENSUS"
 const ENDPOINT = "https://geocoder.spec.example/geocoder"
 const SEARCH = ENDPOINT + "/locations/onelineaddress*"
@@ -66,9 +69,17 @@ spec({
         ec.user.internalLoginUser("john.doe")
         ec.artifactExecution.disableAuthz()
         const now = ec.user.nowTimestamp
-        for (const userId of [USER, MANAGER])
+        for (const userId of [USER, MANAGER, PLAIN])
             make("moqui.security.UserAccount", {userId, username: usernameOf(userId), userFullName: "Maps geocoder " + userId})
-        make("moqui.security.UserGroupMember", {userGroupId: "MAPS_USERS", userId: USER, fromDate: now})
+        for (const userId of [USER, PLAIN])
+            make("moqui.security.UserGroupMember", {userGroupId: "MAPS_USERS", userId, fromDate: now})
+        make("moqui.security.UserGroup", {userGroupId: SEARCHERS, description: "Maps geocoder searchers"})
+        make("moqui.security.UserGroupPermission", {
+            userGroupId: SEARCHERS,
+            userPermissionId: "MAPS_OUTSIDE_SEARCH",
+            fromDate: now
+        })
+        make("moqui.security.UserGroupMember", {userGroupId: SEARCHERS, userId: USER, fromDate: now})
         make("moqui.security.UserGroup", {userGroupId: MANAGERS, description: "Maps geocoder managers"})
         for (const userPermissionId of ["ADMIN_CONNECTION_VIEW", "ADMIN_CONNECTION_MANAGE"])
             make("moqui.security.UserGroupPermission", {userGroupId: MANAGERS, userPermissionId, fromDate: now})
@@ -95,10 +106,10 @@ spec({
         del("moqui.server.ConnectionCheck", "connectionKey", [PROVIDER])
         ec.entity.find("moqui.server.BucketCounter").condition({counterScope: "MapProvider", counterKey: PROVIDER}).deleteAll()
         del("moqui.maps.MapProvider", "providerId", [PROVIDER])
-        del("moqui.security.UserGroupMember", "userId", [USER, MANAGER])
-        del("moqui.security.UserGroupPermission", "userGroupId", [MANAGERS])
-        del("moqui.security.UserGroup", "userGroupId", [MANAGERS])
-        del("moqui.security.UserAccount", "userId", [USER, MANAGER])
+        del("moqui.security.UserGroupMember", "userId", [USER, MANAGER, PLAIN])
+        del("moqui.security.UserGroupPermission", "userGroupId", [MANAGERS, SEARCHERS])
+        del("moqui.security.UserGroup", "userGroupId", [MANAGERS, SEARCHERS])
+        del("moqui.security.UserAccount", "userId", [USER, MANAGER, PLAIN])
     }
 })
 
@@ -210,6 +221,34 @@ feature("the Census answer is street-range interpolation, several matches ambigu
         out.daily[1] == "DAILY_LIMIT"
         out.dailyErrors == ""
         out.afterDaily - out.afterPolicy == 1
+    }
+})
+
+feature("a search goes to a service outside this server only for who has MAPS_OUTSIDE_SEARCH", {
+    when() {
+        http.clear()
+        http.add({method: "GET", url: SEARCH, status: 200, contentType: "application/json", body: SPRINGFIELDS})
+        // the provider's rate is not what is asked here
+        ec.cache.getCache("maps.geocoder.last").clear()
+        const available = () =>
+            ec.resource.script("component://framework/service/org/moqui/maps/MapGeocoders.js").availability().available
+        const plain = as(PLAIN, () => ({
+            available: available(),
+            found: invoke(S + "find#Places", {query: "100 Main St, Springfield"}),
+            named: invoke(S + "find#Places", {query: "100 Main St, Springfield", providerId: PROVIDER})
+        }))
+        const sentForPlain = http.count()
+        return {plain, sentForPlain, holder: {available: as(USER, available), found: search()}, sent: http.count()}
+    },
+    then({plain, sentForPlain, holder, sent}) {
+        plain.available == false
+        plain.found.reasonCode == "SEARCH_NOT_PERMITTED"
+        plain.found.candidates.length == 0
+        plain.named.reasonCode == "SEARCH_NOT_PERMITTED"
+        sentForPlain == 0
+        holder.available == true
+        holder.found.candidates.length == 2
+        sent == 1
     }
 })
 

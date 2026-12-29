@@ -23,7 +23,8 @@
  *     empty cells after it, runWidth and runNode), and sheets added,
  *     renamed and deleted. Each edit is sent to the server, which answers the
  *     room's new state (emitted as changed, for the holder of room to take); the cells are then asked again. A data
- *     sheet is not edited. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
+ *     sheet is not edited. On a data sheet, which is read only, an edit tried says so and offers a sheet to type in, and
+ *     with recordsLabel a button that emits records, to change the records themselves. It also emits selection (sheet, row, column, lastRow, lastColumn and the range's name).
  *     A saved document's room (room.shared) is edited together, and one not saved yet by its person's agent too: the sheet joins it on the notification socket
  *     ($root.notificationClient, frames with calc: join, select, leave; docs/ui/Qvt-Client.md, CalcGrid rooms), shows
  *     the others' places (a coloured outline and their names; its own user's other tabs as "You, in another tab"), sends
@@ -42,7 +43,9 @@
     "use strict";
 
     const moqui = root.moqui || (root.moqui = {});
-    const L = (text) => moqui.t(text);
+    const L = (text, values) => moqui.t(text, values);
+    // a list of choices with each label in the viewer's language; what follows ## tells a word's sense here from its others
+    const named = (list) => list.map((one) => Object.assign({}, one, { label: L(one.label) }));
     const calc = moqui.calc = moqui.calc || {};
 
     /** How many rows beyond the ones in view are asked for, each way. */
@@ -298,20 +301,24 @@
         return null;
     };
     /** What the sheet says when an undo passed by what another changed or deleted since (a conditional format, a sheet). */
-    calc.passedText = (count) => count + " " + (count === 1 ? "change was" : "changes were") + " changed by others since and not undone";
+    calc.passedText = (count) => L(count === 1 ? "{count} change was changed by others since and not undone" : "{count} changes were changed by others since and not undone", { count });
     /** What an edit of a rule of the layout names it by, beside its place: its range and rule as the layout gave them. */
     calc.ruleExpect = (one) => ({ range: one.range, rule: one.rule });
+    /** What the dialog says of a rule on a cell's text, by the engine's operator. */
+    calc.TEXT_RULES = { Contains: "Text contains \u201C{value}\u201D", DoesNotContain: "Text does not contain \u201C{value}\u201D",
+        BeginsWith: "Text begins with \u201C{value}\u201D", EndsWith: "Text ends with \u201C{value}\u201D", Equals: "Text equals \u201C{value}\u201D" };
     /** A rule as the dialog lists it. */
     calc.ruleLabel = (rule) => {
         const operator = calc.RULE_OPERATORS.find((one) => one.value === rule.operator);
         switch (rule.type) {
-            case "CellIs": return "Value " + (operator ? operator.sign : rule.operator) + " " + rule.formula + (rule.formula2 ? " and " + rule.formula2 : "");
-            case "Text": return "Text " + String(rule.operator || "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase() + " \u201C" + rule.value + "\u201D";
-            case "Top10": case "Bottom10": return (rule.type === "Top10" ? "Top " : "Bottom ") + rule.rank + (rule.percent ? "%" : "");
-            case "ColorScale": return "Colour scale";
-            case "DataBar": return "Data bar";
-            case "IconSet": case "IconRating": return "Icons";
-            default: return String(rule.type || "Rule").replace(/([a-z])([A-Z])/g, "$1 $2");
+            case "CellIs": return L(rule.operator === "Between" ? "Value between {value} and {value2}" : rule.operator === "NotBetween" ? "Value not between {value} and {value2}"
+                : "Value {sign} {value}", { sign: operator ? operator.sign : rule.operator, value: rule.formula, value2: rule.formula2 });
+            case "Text": return L(calc.TEXT_RULES[rule.operator] || rule.operator, { value: rule.value });
+            case "Top10": case "Bottom10": return L(rule.type === "Top10" ? "Top {count}" : "Bottom {count}", { count: rule.rank + (rule.percent ? "%" : "") });
+            case "ColorScale": return L("Colour scale");
+            case "DataBar": return L("Data bar");
+            case "IconSet": case "IconRating": return L("Icons");
+            default: return L(String(rule.type || "Rule").replace(/([a-z])([A-Z])/g, "$1 $2"));
         }
     };
 
@@ -345,6 +352,9 @@
         return rows;
     };
 
+    /** Whether an answer says that the server no longer has the room, so that the document is opened again. */
+    calc.roomGone = (answer) => (answer.reasonCodes || []).includes("ROOM_GONE");
+
     /**
      * The rows to ask for so that first to last and a margin each way are loaded: null when have (a Set or Map of the
      * loaded row numbers) holds them all, else {row, height}, from the first row missing to the last, at most
@@ -367,7 +377,7 @@
         const series = chart.series || [];
         return { type, data: { labels: chart.labels || [], datasets: series.map((one, index) => {
             const shade = CHART_COLORS[index % CHART_COLORS.length];
-            return { label: one.name || "Series " + (index + 1), data: one.data || [], borderColor: type === "pie" ? "#fff" : shade,
+            return { label: one.name || L("Series {number}", { number: index + 1 }), data: one.data || [], borderColor: type === "pie" ? "#fff" : shade,
                 backgroundColor: type === "pie" ? (one.data || []).map((unused, at) => CHART_COLORS[at % CHART_COLORS.length]) : shade,
                 fill: chart.type === "area", tension: 0, pointRadius: type === "line" ? 2 : 0 };
         }) }, options: { maintainAspectRatio: false, animation: false, indexAxis: chart.type === "bar" ? "y" : "x",
@@ -381,15 +391,15 @@
         "MINUTE", "MOD", "MONTH", "NETWORKDAYS", "NOT", "NOW", "OR", "POWER", "PRODUCT", "PROPER", "RAND", "RANDBETWEEN", "RANK", "REPLACE", "RIGHT", "ROUND",
         "ROUNDDOWN", "ROUNDUP", "ROWS", "SEARCH", "SECOND", "SMALL", "SORT", "SQRT", "STDEV", "SUBSTITUTE", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT",
         "SWITCH", "TEXT", "TEXTJOIN", "TIME", "TODAY", "TRIM", "UNIQUE", "UPPER", "VALUE", "VLOOKUP", "WEEKDAY", "WEEKNUM", "XLOOKUP", "YEAR"];
-    calc.NUMBER_FORMATS = [{ label: "General", value: "general" }, { label: "1234", value: "0" }, { label: "1234.50", value: "0.00" }, { label: "1,234.50", value: "#,##0.00" },
+    calc.NUMBER_FORMATS = [{ label: "General##NumberFormat", value: "general" }, { label: "1234", value: "0" }, { label: "1234.50", value: "0.00" }, { label: "1,234.50", value: "#,##0.00" },
         { label: "12.5%", value: "0.0%" }, { label: "2026-11-13", value: "yyyy-mm-dd" }, { label: "2026-11-13 14:30", value: "yyyy-mm-dd hh:mm" }];
     /** The borders of the toolbar's menu: where (the `border` edit's kind), its icon and its name. */
     calc.BORDER_KINDS = [{ kind: "all", icon: "border_all", label: "All borders" }, { kind: "outer", icon: "border_outer", label: "Outside borders" },
         { kind: "inner", icon: "border_inner", label: "Inside borders" }, { kind: "top", icon: "border_top", label: "Top border" },
         { kind: "bottom", icon: "border_bottom", label: "Bottom border" }, { kind: "left", icon: "border_left", label: "Left border" },
         { kind: "right", icon: "border_right", label: "Right border" }, { kind: "none", icon: "border_clear", label: "No borders" }];
-    calc.BORDER_STYLES = [{ label: "Thin", value: "thin" }, { label: "Medium", value: "medium" }, { label: "Thick", value: "thick" },
-        { label: "Dashed", value: "mediumdashed" }, { label: "Dotted", value: "dotted" }, { label: "Double", value: "double" }];
+    calc.BORDER_STYLES = [{ label: "Thin", value: "thin" }, { label: "Medium##Border", value: "medium" }, { label: "Thick", value: "thick" },
+        { label: "Dashed", value: "mediumdashed" }, { label: "Dotted", value: "dotted" }, { label: "Double##Border", value: "double" }];
     calc.COLORS = ["#000000", "#C62828", "#EF6C00", "#F9A825", "#2E7D32", "#1565C0", "#6A1B9A", "#757575", "#FFFFFF", "#FFCDD2", "#FFE0B2", "#FFF9C4", "#C8E6C9", "#BBDEFB", "#E1BEE7", "#EEEEEE"];
 
     /**
@@ -514,15 +524,15 @@
     /** Whether a peer (or a `changed` frame) is of the view's own user (`userId`, of the joined frame): another tab of theirs. */
     calc.isOwn = (peer, userId) => !!(userId && peer && peer.userId != null && String(peer.userId) === String(userId));
     /** A peer's chip: their name, or the view's own user's other client as theirs. */
-    calc.peerLabel = (peer, userId) => (calc.isOwn(peer, userId) ? "You, in another tab" : String((peer && peer.name) || "Someone"));
+    calc.peerLabel = (peer, userId) => (calc.isOwn(peer, userId) ? L("You, in another tab") : String((peer && peer.name) || L("Someone")));
     /** A peer's chip's tooltip, `place` where they are (calc.rangeName) or empty. */
-    calc.peerTitle = (peer, userId, place) => (calc.isOwn(peer, userId) ? (place ? "You, in another tab, at " + place : "You have the document open in another tab")
-        : calc.peerLabel(peer, userId) + (place ? " is at " + place : " has the document open"));
+    calc.peerTitle = (peer, userId, place) => L(calc.isOwn(peer, userId) ? (place ? "You, in another tab, at {place}" : "You have the document open in another tab")
+        : place ? "{name} is at {place}" : "{name} has the document open", { name: calc.peerLabel(peer, userId), place });
     /** What the sheet says of a `changed` frame (another's edit, save or refresh), the view's own user's as theirs. */
     calc.changedText = (frame, userId) => {
-        const own = calc.isOwn(frame, userId), who = own ? "You" : frame.name;
-        const what = frame.kind === "save" ? " saved the document" : frame.kind === "refresh" ? " read the data again" : " edited";
-        return who + what + (own ? " in another tab" : "");
+        if (calc.isOwn(frame, userId)) return L(frame.kind === "save" ? "You saved the document in another tab"
+            : frame.kind === "refresh" ? "You read the data again in another tab" : "You edited in another tab");
+        return L(frame.kind === "save" ? "{name} saved the document" : frame.kind === "refresh" ? "{name} read the data again" : "{name} edited", { name: calc.peerLabel(frame) });
     };
     /** The rows that hold changed cells, dropped from the cache of loaded rows (sheet to row to cells), so that the next
      * load asks for them again and keeps the rest. `changed` is the areas an edit and its evaluation changed (sheet,
@@ -539,6 +549,8 @@
         return true;
     };
     calc.MAX_FORGET_ROWS = 5000;
+    /** The seconds until a read of others' changes that did not come is made again, the last for each after. */
+    calc.READ_AGAIN = [5, 15, 30, 60];
     /** The height a row was given (by a drag of its edge, or calc.setRowHeight), as the engine keeps it: the cells', not
      * the row's outer height with its border. */
     calc.rowHeight = (row) => Math.round((row && row._row && row._row.height) || (row && row.getElement().offsetHeight) || 0);
@@ -627,8 +639,9 @@
         return cells;
     };
 
-    /** The sheet shown as Assist's tools name it: its room and its saved document, the cells selected, the edits not saved. */
-    calc.shownState = (room, range, sheet) => (!room || !room.roomId ? {} : { roomId: room.roomId, documentId: room.definitionId || "", sheetTitle: room.title || "",
+    /** The sheet shown as Assist's tools name it: its room and its saved document, the cells selected, the edits not saved. Nothing
+     * of one that is kept from agents (of a file that Assist may not open), as its title and its sheets are the file's names. */
+    calc.shownState = (room, range, sheet) => (!room || !room.roomId || room.keptFromAgents ? {} : { roomId: room.roomId, documentId: room.definitionId || "", sheetTitle: room.title || "",
         selectedRange: calc.rangeName(range, sheet ? sheet.name : ""), unsavedEdits: room.definitionId ? Number(room.unsaved) || 0 : "never saved" });
 
     calc.sheet = {
@@ -639,126 +652,132 @@
             // the transitions that edit the workbook and answer a cell's content; with editUrl the sheet is edited
             editUrl: { type: String, default: "" }, contentUrl: { type: String, default: "" },
             // the transitions that answer the room's state (read again on another's edit) and discard the unsaved edits
-            stateUrl: { type: String, default: "" }, revertUrl: { type: String, default: "" } },
-        emits: ["gone", "sheet", "changed", "selection"],
+            stateUrl: { type: String, default: "" }, revertUrl: { type: String, default: "" },
+            // the label of a button that leaves for where a data sheet's records are changed (emits records); none without it
+            recordsLabel: { type: String, default: "" } },
+        emits: ["gone", "sheet", "changed", "selection", "records"],
         template: '<div class="m-calc-sheet"><m-screen-context :state="shownState"></m-screen-context>'
             + '<div v-if="editable" class="row items-center q-gutter-xs q-mb-xs m-calc-toolbar">'
-            + '<q-btn flat dense round size="sm" icon="undo" aria-label="Undo" :disable="!room.canUndo" @click="edit([{op: \'undo\'}])"><q-tooltip>Undo</q-tooltip></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="redo" aria-label="Redo" :disable="!room.canRedo" @click="edit([{op: \'redo\'}])"><q-tooltip>Redo</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="undo" :aria-label="t(\'Undo\')" :disable="!room.canUndo" @click="edit([{op: \'undo\'}])"><q-tooltip>{{t("Undo")}}</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="redo" :aria-label="t(\'Redo\')" :disable="!room.canRedo" @click="edit([{op: \'redo\'}])"><q-tooltip>{{t("Redo")}}</q-tooltip></q-btn>'
             + '<q-separator vertical></q-separator>'
-            + '<q-btn flat dense round size="sm" icon="format_bold" aria-label="Bold" @click="toggleStyle(\'font.b\', \'font-weight\')"><q-tooltip>Bold</q-tooltip></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_italic" aria-label="Italic" @click="toggleStyle(\'font.i\', \'font-style\')"><q-tooltip>Italic</q-tooltip></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_underlined" aria-label="Underline" @click="toggleStyle(\'font.u\', \'text-decoration\')"><q-tooltip>Underline</q-tooltip></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_color_text" aria-label="Text colour"><q-tooltip>Text colour</q-tooltip><q-menu><div class="row q-pa-xs" style="width:176px">'
+            + '<q-btn flat dense round size="sm" icon="format_bold" :aria-label="t(\'Bold\')" @click="toggleStyle(\'font.b\', \'font-weight\')"><q-tooltip>{{t("Bold")}}</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="format_italic" :aria-label="t(\'Italic\')" @click="toggleStyle(\'font.i\', \'font-style\')"><q-tooltip>{{t("Italic")}}</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="format_underlined" :aria-label="t(\'Underline\')" @click="toggleStyle(\'font.u\', \'text-decoration\')"><q-tooltip>{{t("Underline")}}</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="format_color_text" :aria-label="t(\'Text colour\')"><q-tooltip>{{t("Text colour")}}</q-tooltip><q-menu><div class="row q-pa-xs" style="width:176px">'
             + '<div v-for="shade in colors" :key="shade" v-close-popup class="m-calc-swatch" :style="{backgroundColor: shade}" @click="style(\'font.color\', shade)"></div></div></q-menu></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_color_fill" aria-label="Fill colour"><q-tooltip>Fill colour</q-tooltip><q-menu><div class="row q-pa-xs" style="width:176px">'
+            + '<q-btn flat dense round size="sm" icon="format_color_fill" :aria-label="t(\'Fill colour\')"><q-tooltip>{{t("Fill colour")}}</q-tooltip><q-menu><div class="row q-pa-xs" style="width:176px">'
             + '<div v-for="shade in colors" :key="shade" v-close-popup class="m-calc-swatch" :style="{backgroundColor: shade}" @click="style(\'fill.color\', shade)"></div></div></q-menu></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="border_all" aria-label="Borders"><q-tooltip>Borders</q-tooltip><q-menu><div class="q-pa-xs" style="width:200px">'
+            + '<q-btn flat dense round size="sm" icon="border_all" :aria-label="t(\'Borders\')"><q-tooltip>{{t("Borders")}}</q-tooltip><q-menu><div class="q-pa-xs" style="width:200px">'
             + '<div class="row"><q-btn v-for="one in borderKinds" :key="one.kind" flat dense round size="sm" :icon="one.icon" :aria-label="one.label" v-close-popup @click="border(one.kind)">'
             + '<q-tooltip>{{one.label}}</q-tooltip></q-btn></div>'
-            + '<q-select dense outlined options-dense emit-value map-options class="q-mt-xs" v-model="borderStyle" :options="borderStyles" label="Line"></q-select>'
+            + '<q-select dense outlined options-dense emit-value map-options class="q-mt-xs" v-model="borderStyle" :options="borderStyles" :label="t(\'Line##Border\')"></q-select>'
             + '<div class="row q-mt-xs"><div v-for="shade in colors" :key="shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === borderColor}" :style="{backgroundColor: shade}"'
-            + ' :aria-label="\'Line colour \' + shade" @click="borderColor = shade"></div></div></div></q-menu></q-btn>'
+            + ' :aria-label="t(\'Line colour {color}\', {color: shade})" @click="borderColor = shade"></div></div></div></q-menu></q-btn>'
             + '<q-separator vertical></q-separator>'
-            + '<q-btn flat dense round size="sm" icon="format_align_left" aria-label="Align left" @click="style(\'alignment.horizontal\', \'left\')"></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_align_center" aria-label="Align center" @click="style(\'alignment.horizontal\', \'center\')"></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="format_align_right" aria-label="Align right" @click="style(\'alignment.horizontal\', \'right\')"></q-btn>'
-            + '<q-btn-dropdown flat dense no-caps size="sm" label="Format"><q-list dense>'
+            + '<q-btn flat dense round size="sm" icon="format_align_left" :aria-label="t(\'Align left\')" @click="style(\'alignment.horizontal\', \'left\')"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="format_align_center" :aria-label="t(\'Align center\')" @click="style(\'alignment.horizontal\', \'center\')"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="format_align_right" :aria-label="t(\'Align right\')" @click="style(\'alignment.horizontal\', \'right\')"></q-btn>'
+            + '<q-btn-dropdown flat dense no-caps size="sm" :label="t(\'Format\')"><q-list dense>'
             + '<q-item v-for="format in numberFormats" :key="format.value" clickable v-close-popup @click="style(\'num_fmt\', format.value)"><q-item-section>{{format.label}}</q-item-section></q-item>'
             + '</q-list></q-btn-dropdown>'
-            + '<q-btn-dropdown flat dense no-caps size="sm" label="Rows and columns"><q-list dense>'
-            + '<q-item clickable v-close-popup @click="structure(\'insertRows\')"><q-item-section>Insert a row above</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="structure(\'deleteRows\')"><q-item-section>Delete the rows selected</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="structure(\'insertColumns\')"><q-item-section>Insert a column to the left</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="structure(\'deleteColumns\')"><q-item-section>Delete the columns selected</q-item-section></q-item>'
+            + '<q-btn-dropdown flat dense no-caps size="sm" :label="t(\'Rows and columns\')"><q-list dense>'
+            + '<q-item clickable v-close-popup @click="structure(\'insertRows\')"><q-item-section>{{t("Insert a row above")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="structure(\'deleteRows\')"><q-item-section>{{t("Delete the rows selected")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="structure(\'insertColumns\')"><q-item-section>{{t("Insert a column to the left")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="structure(\'deleteColumns\')"><q-item-section>{{t("Delete the columns selected")}}</q-item-section></q-item>'
             + '<q-separator></q-separator>'
-            + '<q-item clickable v-close-popup @click="freeze(true)"><q-item-section>Freeze down to this row and column</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="freeze(false)"><q-item-section>Unfreeze</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="fillDown"><q-item-section>Fill the first row selected down</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="freeze(true)"><q-item-section>{{t("Freeze down to this row and column")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="freeze(false)"><q-item-section>{{t("Unfreeze")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="fillDown"><q-item-section>{{t("Fill the first row selected down")}}</q-item-section></q-item>'
             + '<q-separator></q-separator>'
-            + '<q-item clickable v-close-popup @click="merge(true)"><q-item-section>Merge the cells selected</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="merge(false)"><q-item-section>Unmerge the cells selected</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="merge(true)"><q-item-section>{{t("Merge the cells selected")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="merge(false)"><q-item-section>{{t("Unmerge the cells selected")}}</q-item-section></q-item>'
             + '</q-list></q-btn-dropdown>'
-            + '<q-btn flat dense round size="sm" icon="rule" aria-label="Conditional formats" @click="openRules"><q-tooltip>Conditional formats</q-tooltip></q-btn>'
-            + '<q-btn flat dense no-caps size="sm" icon="insert_chart" label="Chart" @click="openChart"><q-tooltip>A chart of the cells selected</q-tooltip></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="rule" :aria-label="t(\'Conditional formats\')" @click="openRules"><q-tooltip>{{t("Conditional formats")}}</q-tooltip></q-btn>'
+            + '<q-btn flat dense no-caps size="sm" icon="insert_chart" :label="t(\'Chart\')" @click="openChart"><q-tooltip>{{t("A chart of the cells selected")}}</q-tooltip></q-btn>'
             + '</div>'
             + '<div v-if="editable || contentUrl" class="row items-center no-wrap q-mb-xs m-calc-bar">'
             + '<div class="m-calc-name text-caption q-px-sm">{{activeName}}</div>'
             + '<div class="col" style="position:relative">'
-            + '<input ref="bar" class="m-calc-formula" :readonly="!editable || (activeIsData && !pointingOn)" :value="barText" aria-label="Cell content" spellcheck="false" autocomplete="off"'
+            + '<input ref="bar" class="m-calc-formula" :readonly="!editable || (activeIsData && !pointingOn)" :value="barText" :aria-label="t(\'Cell content\')" spellcheck="false" autocomplete="off"'
             + ' @input="barInput" @keydown="barKey" @blur="suggestions = null">'
             + '<div v-if="suggestions" class="m-calc-suggest shadow-2"><div v-for="(name, index) in suggestions.names" :key="name" class="m-calc-suggest-item"'
             + ' :class="{\'m-calc-suggest-on\': index === suggestionIndex}" @mousedown.prevent="takeSuggestion(name)">{{name}}</div></div>'
             + '</div></div>'
+            + '<div v-if="editable && activeIsData" class="row items-center q-mb-xs q-px-sm rounded-borders m-calc-data-note" style="column-gap:8px" :class="$q.dark.isActive ? \'bg-blue-grey-9\' : \'bg-blue-1\'">'
+            + '<q-icon name="table_rows" size="18px"></q-icon><span class="text-caption">{{dataNote}}</span>'
+            + '<q-btn flat dense no-caps color="primary" :label="ownSheetLabel" @click="showOwnSheet"></q-btn>'
+            + '<q-btn v-if="recordsLabel" flat dense no-caps color="primary" :label="recordsLabel" @click="$emit(\'records\')"></q-btn></div>'
             // no class binding: Vue would set the element's className, taking away Tabulator's own (tabulator,
             // tabulator-ranges) that the table's CSS and its selection's outline hang on; pointingOn is set by hand
-            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
+            + '<div ref="grid" class="m-data-grid m-calc-grid" tabindex="0" @keydown="gridKey" @keydown.capture="frozenKey" @copy.capture="frozenCopy" @dblclick="gridDouble" @paste="gridPaste" @mousedown.capture="pointDown"></div>'
             + '<div class="row items-center no-wrap q-mt-xs">'
             + '<q-tabs dense no-caps inline-label align="left" class="col" :model-value="sheetIndex" @update:model-value="showSheet" @mousedown.capture="tabDown">'
             + '<q-tab v-for="sheet in visibleSheets" :key="sheet.index" :name="sheet.index" :label="sheet.name" :icon="sheet.data ? \'table_rows\' : undefined">'
-            + '<q-tooltip v-if="sheet.data">A data sheet: {{Number(sheet.dataRows).toLocaleString()}} rows from the database, read only</q-tooltip>'
+            + '<q-tooltip v-if="sheet.data">{{t("A data sheet: {count} rows from the database, read only", {count: Number(sheet.dataRows).toLocaleString()})}}</q-tooltip>'
             + '<q-menu v-if="editable && !sheet.data" context-menu><q-list dense>'
-            + '<q-item clickable v-close-popup @click="renameSheet(sheet)"><q-item-section>Rename</q-item-section></q-item>'
-            + '<q-item clickable v-close-popup @click="deleteSheet(sheet)"><q-item-section>Delete</q-item-section></q-item></q-list></q-menu></q-tab>'
+            + '<q-item clickable v-close-popup @click="renameSheet(sheet)"><q-item-section>{{t("Rename")}}</q-item-section></q-item>'
+            + '<q-item clickable v-close-popup @click="deleteSheet(sheet)"><q-item-section>{{t("Delete")}}</q-item-section></q-item></q-list></q-menu></q-tab>'
             + '</q-tabs>'
-            + '<q-btn v-if="editable" flat dense round size="sm" icon="add" aria-label="Add a sheet" @click="addSheet"><q-tooltip>Add a sheet. Right-click a sheet to rename or delete it</q-tooltip></q-btn>'
+            + '<q-btn v-if="editable" flat dense round size="sm" icon="add" :aria-label="t(\'Add a sheet\')" @click="addSheet"><q-tooltip>{{t("Add a sheet. Right-click a sheet to rename or delete it")}}</q-tooltip></q-btn>'
             + '<q-chip v-for="(peer, index) in peers" :key="peer.client" dense square size="sm" text-color="white" :style="{backgroundColor: peerColor(index)}">{{peerLabel(peer)}}'
             + '<q-tooltip>{{peerTitle(peer)}}</q-tooltip></q-chip>'
-            + '<div v-if="room.unsaved" class="col-auto text-caption q-px-xs" :class="mutedClass">{{room.unsaved}} unsaved {{room.unsaved === 1 ? "edit" : "edits"}}</div>'
-            + '<q-btn v-if="editable && revertUrl && room.unsaved" flat dense no-caps size="sm" label="Discard" @click="discard"><q-tooltip>Discard every unsaved edit, everyone\'s, back to the saved document</q-tooltip></q-btn>'
+            + '<div v-if="room.unsaved" class="col-auto text-caption q-px-xs" :class="mutedClass">{{t(room.unsaved === 1 ? "{count} unsaved edit" : "{count} unsaved edits", {count: room.unsaved})}}</div>'
+            + '<q-btn v-if="editable && revertUrl && room.unsaved" flat dense no-caps size="sm" :label="t(\'Discard\')" @click="discard"><q-tooltip>{{t("Discard every unsaved edit, everyone\'s, back to the saved document")}}</q-tooltip></q-btn>'
             + '<div class="col-auto text-caption q-px-sm" :class="mutedClass">{{notice || status}}</div>'
             + '</div>'
             + '<div v-if="charts.length" class="row q-col-gutter-sm q-mt-xs">'
             + '<div v-for="(chart, index) in charts" :key="index" class="col-12 col-md-6">'
-            + '<div class="row items-center"><div class="text-subtitle2 col">{{chart.title || "Chart " + (index + 1)}}</div>'
-            + '<q-btn v-if="editable" flat dense round size="sm" icon="close" :aria-label="\'Remove chart \' + (index + 1)" @click="removeChart(index)"></q-btn></div>'
+            + '<div class="row items-center"><div class="text-subtitle2 col">{{chart.title || t("Chart {number}", {number: index + 1})}}</div>'
+            + '<q-btn v-if="editable" flat dense round size="sm" icon="close" :aria-label="t(\'Remove chart {number}\', {number: index + 1})" @click="removeChart(index)"></q-btn></div>'
             + '<div v-if="chart.error" class="text-caption text-negative">{{chart.error}}</div>'
             + '<m-chart v-else height="260px" :config="chartConfig(chart)"></m-chart>'
             + '</div></div>'
             + '<q-dialog v-model="rulesOpen"><q-card class="m-calc-rules" style="min-width:420px;max-width:92vw">'
-            + '<q-card-section><div class="text-h6">Conditional formats</div><div class="text-caption" :class="mutedClass">{{(activeSheet || {}).name}}: the rule listed first wins where rules meet</div></q-card-section>'
-            + '<q-card-section v-if="activeIsData" class="q-pt-none">A data sheet\'s rows are each reader\'s own: conditional formats go on a sheet beside it, over formulas that read it.</q-card-section>'
+            + '<q-card-section><div class="text-h6">{{t("Conditional formats")}}</div><div class="text-caption" :class="mutedClass">{{t("{sheet}: the rule listed first wins where rules meet", {sheet: (activeSheet || {}).name})}}</div></q-card-section>'
+            + '<q-card-section v-if="activeIsData" class="q-pt-none">{{t("A data sheet\'s rows are each reader\'s own: conditional formats go on a sheet beside it, over formulas that read it.")}}</q-card-section>'
             + '<template v-else>'
             + '<q-list dense separator class="q-mx-md">'
             + '<q-item v-for="(one, at) in sheetRules" :key="one.index"><q-item-section><q-item-label>{{ruleLabel(one.rule)}}</q-item-label><q-item-label caption>{{one.range}}</q-item-label></q-item-section>'
             + '<q-item-section side><div class="row no-wrap">'
-            + '<q-btn flat dense round size="sm" icon="arrow_upward" :disable="at === 0" :aria-label="\'Move up rule \' + (at + 1)" @click="ruleEdit({op: \'moveRule\', index: one.index, up: true}, one)"></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="arrow_downward" :disable="at === sheetRules.length - 1" :aria-label="\'Move down rule \' + (at + 1)" @click="ruleEdit({op: \'moveRule\', index: one.index, up: false}, one)"></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="edit" :disable="!formOf(one)" :aria-label="\'Change rule \' + (at + 1)" @click="changeRule(one)"></q-btn>'
-            + '<q-btn flat dense round size="sm" icon="delete" :aria-label="\'Delete rule \' + (at + 1)" @click="ruleEdit({op: \'deleteRule\', index: one.index}, one)"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="arrow_upward" :disable="at === 0" :aria-label="t(\'Move up rule {number}\', {number: at + 1})" @click="ruleEdit({op: \'moveRule\', index: one.index, up: true}, one)"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="arrow_downward" :disable="at === sheetRules.length - 1" :aria-label="t(\'Move down rule {number}\', {number: at + 1})" @click="ruleEdit({op: \'moveRule\', index: one.index, up: false}, one)"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="edit" :disable="!formOf(one)" :aria-label="t(\'Change rule {number}\', {number: at + 1})" @click="changeRule(one)"></q-btn>'
+            + '<q-btn flat dense round size="sm" icon="delete" :aria-label="t(\'Delete rule {number}\', {number: at + 1})" @click="ruleEdit({op: \'deleteRule\', index: one.index}, one)"></q-btn>'
             + '</div></q-item-section></q-item>'
-            + '<q-item v-if="!sheetRules.length"><q-item-section :class="mutedClass">No conditional formats on this sheet</q-item-section></q-item>'
+            + '<q-item v-if="!sheetRules.length"><q-item-section :class="mutedClass">{{t("No conditional formats on this sheet")}}</q-item-section></q-item>'
             + '</q-list>'
             + '<q-card-section class="q-gutter-sm">'
-            + '<div class="text-subtitle2">{{ruleIndex == null ? "A rule for the cells" : "Change the rule"}}</div>'
-            + '<q-input dense outlined v-model="rule.range" label="Cells" hint="B2:B20, or several with spaces between"></q-input>'
-            + '<q-select dense outlined options-dense emit-value map-options v-model="rule.kind" :options="ruleKinds" label="When"></q-select>'
-            + '<div v-if="rule.kind === \'cellIs\'" class="row q-col-gutter-sm"><q-select class="col-5" dense outlined options-dense emit-value map-options v-model="rule.operator" :options="ruleOperators" label="It is"></q-select>'
-            + '<q-input class="col" dense outlined v-model="rule.value" label="Number"></q-input>'
-            + '<q-input v-if="rule.operator === \'Between\' || rule.operator === \'NotBetween\'" class="col" dense outlined v-model="rule.value2" label="and"></q-input></div>'
-            + '<q-input v-if="rule.kind === \'text\'" dense outlined v-model="rule.value" label="Text"></q-input>'
-            + '<div v-if="rule.kind === \'top\' || rule.kind === \'bottom\'" class="row items-center q-col-gutter-sm"><q-input class="col-4" dense outlined type="number" min="1" v-model.number="rule.rank" label="How many"></q-input>'
-            + '<q-toggle v-model="rule.percent" label="percent"></q-toggle></div>'
-            + '<template v-if="rule.kind === \'scale\'"><div class="text-caption">Lowest</div><div class="row"><div v-for="shade in colors" :key="\'l\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.low}" :style="{backgroundColor: shade}" @click="rule.low = shade"></div></div>'
-            + '<div class="text-caption">Highest</div><div class="row"><div v-for="shade in colors" :key="\'h\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.high}" :style="{backgroundColor: shade}" @click="rule.high = shade"></div></div></template>'
-            + '<template v-if="rule.kind === \'bar\'"><div class="text-caption">Bar</div><div class="row"><div v-for="shade in colors" :key="\'b\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.bar}" :style="{backgroundColor: shade}" @click="rule.bar = shade"></div></div></template>'
-            + '<template v-if="ruleFormats"><div class="text-caption">Fill</div><div class="row"><div v-for="shade in colors" :key="\'f\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.fill}" :style="{backgroundColor: shade}" @click="rule.fill = rule.fill === shade ? \'\' : shade"></div></div>'
-            + '<div class="text-caption">Text</div><div class="row items-center"><div v-for="shade in colors" :key="\'t\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.font}" :style="{backgroundColor: shade}" @click="rule.font = rule.font === shade ? \'\' : shade"></div>'
-            + '<q-toggle v-model="rule.bold" label="Bold"></q-toggle></div></template>'
+            + '<div class="text-subtitle2">{{ruleIndex == null ? t("A rule for the cells") : t("Change the rule")}}</div>'
+            + '<q-input dense outlined v-model="rule.range" :label="t(\'Cells\')" :hint="t(\'B2:B20, or several with spaces between\')"></q-input>'
+            + '<q-select dense outlined options-dense emit-value map-options v-model="rule.kind" :options="ruleKinds" :label="t(\'When##Calc\')"></q-select>'
+            + '<div v-if="rule.kind === \'cellIs\'" class="row q-col-gutter-sm"><q-select class="col-5" dense outlined options-dense emit-value map-options v-model="rule.operator" :options="ruleOperators" :label="t(\'It is##Calc\')"></q-select>'
+            + '<q-input class="col" dense outlined v-model="rule.value" :label="t(\'Number##Calc\')"></q-input>'
+            + '<q-input v-if="rule.operator === \'Between\' || rule.operator === \'NotBetween\'" class="col" dense outlined v-model="rule.value2" :label="t(\'and\')"></q-input></div>'
+            + '<q-input v-if="rule.kind === \'text\'" dense outlined v-model="rule.value" :label="t(\'Text\')"></q-input>'
+            + '<div v-if="rule.kind === \'top\' || rule.kind === \'bottom\'" class="row items-center q-col-gutter-sm"><q-input class="col-4" dense outlined type="number" min="1" v-model.number="rule.rank" :label="t(\'How many\')"></q-input>'
+            + '<q-toggle v-model="rule.percent" :label="t(\'percent\')"></q-toggle></div>'
+            + '<template v-if="rule.kind === \'scale\'"><div class="text-caption">{{t("Lowest")}}</div><div class="row"><div v-for="shade in colors" :key="\'l\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.low}" :style="{backgroundColor: shade}" @click="rule.low = shade"></div></div>'
+            + '<div class="text-caption">{{t("Highest")}}</div><div class="row"><div v-for="shade in colors" :key="\'h\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.high}" :style="{backgroundColor: shade}" @click="rule.high = shade"></div></div></template>'
+            + '<template v-if="rule.kind === \'bar\'"><div class="text-caption">{{t("Bar##Calc")}}</div><div class="row"><div v-for="shade in colors" :key="\'b\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.bar}" :style="{backgroundColor: shade}" @click="rule.bar = shade"></div></div></template>'
+            + '<template v-if="ruleFormats"><div class="text-caption">{{t("Fill")}}</div><div class="row"><div v-for="shade in colors" :key="\'f\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.fill}" :style="{backgroundColor: shade}" @click="rule.fill = rule.fill === shade ? \'\' : shade"></div></div>'
+            + '<div class="text-caption">{{t("Text")}}</div><div class="row items-center"><div v-for="shade in colors" :key="\'t\' + shade" class="m-calc-swatch" :class="{\'m-calc-swatch-on\': shade === rule.font}" :style="{backgroundColor: shade}" @click="rule.font = rule.font === shade ? \'\' : shade"></div>'
+            + '<q-toggle v-model="rule.bold" :label="t(\'Bold\')"></q-toggle></div></template>'
             + '</q-card-section></template>'
-            + '<q-card-actions align="right"><q-btn v-if="ruleIndex != null" flat no-caps label="New rule" @click="newRule"></q-btn><q-btn flat no-caps label="Close" v-close-popup></q-btn>'
-            + '<q-btn v-if="!activeIsData" unelevated no-caps color="primary" :label="ruleIndex == null ? \'Add\' : \'Save\'" :disable="!ruleReady" @click="saveRule"></q-btn></q-card-actions>'
+            + '<q-card-actions align="right"><q-btn v-if="ruleIndex != null" flat no-caps :label="t(\'New rule\')" @click="newRule"></q-btn><q-btn flat no-caps :label="t(\'Close\')" v-close-popup></q-btn>'
+            + '<q-btn v-if="!activeIsData" unelevated no-caps color="primary" :label="ruleIndex == null ? t(\'Add##Calc\') : t(\'Save\')" :disable="!ruleReady" @click="saveRule"></q-btn></q-card-actions>'
             + '</q-card></q-dialog>'
             + '<q-dialog v-model="chartOpen"><q-card style="min-width:400px;max-width:90vw">'
-            + '<q-card-section><div class="text-h6">Chart</div></q-card-section>'
+            + '<q-card-section><div class="text-h6">{{t("Chart")}}</div></q-card-section>'
             + '<q-card-section class="q-pt-none q-gutter-sm">'
-            + '<q-input dense outlined v-model="chart.title" label="Title"></q-input>'
-            + '<q-option-group v-model="chart.type" inline dense :options="[{label: \'Columns\', value: \'column\'}, {label: \'Bars\', value: \'bar\'}, {label: \'Line\', value: \'line\'}, {label: \'Area\', value: \'area\'}, {label: \'Pie\', value: \'pie\'}]"></q-option-group>'
-            + '<q-input dense outlined v-model="chart.categories" label="Labels" hint="A range: Summary!A2:A8"></q-input>'
-            + '<q-input dense outlined v-model="chart.values" label="Values" hint="A range for each series, with commas between: Summary!B2:B8, Summary!C2:C8"></q-input>'
+            + '<q-input dense outlined v-model="chart.title" :label="t(\'Title\')"></q-input>'
+            + '<q-option-group v-model="chart.type" inline dense :options="[{label: t(\'Columns##Chart\'), value: \'column\'}, {label: t(\'Bars\'), value: \'bar\'}, {label: t(\'Line##Chart\'), value: \'line\'}, {label: t(\'Area##Chart\'), value: \'area\'}, {label: t(\'Pie\'), value: \'pie\'}]"></q-option-group>'
+            + '<q-input dense outlined v-model="chart.categories" :label="t(\'Labels\')" :hint="t(\'A range: Summary!A2:A8\')"></q-input>'
+            + '<q-input dense outlined v-model="chart.values" :label="t(\'Values\')" :hint="t(\'A range for each series, with commas between: Summary!B2:B8, Summary!C2:C8\')"></q-input>'
             + '</q-card-section>'
-            + '<q-card-actions align="right"><q-btn flat no-caps label="Cancel" v-close-popup></q-btn>'
-            + '<q-btn unelevated no-caps color="primary" label="Add" :disable="!chart.values" @click="addChart"></q-btn></q-card-actions>'
+            + '<q-card-actions align="right"><q-btn flat no-caps :label="t(\'Cancel\')" v-close-popup></q-btn>'
+            + '<q-btn unelevated no-caps color="primary" :label="t(\'Add##Calc\')" :disable="!chart.values" @click="addChart"></q-btn></q-card-actions>'
             + '</q-card></q-dialog>'
             + '</div>',
         data() {
@@ -774,25 +793,29 @@
             editable() { return !!this.editUrl; },
             activeSheet() { return this.sheets.find((sheet) => sheet.index === this.sheetIndex) || null; },
             activeIsData() { return !!(this.activeSheet && this.activeSheet.data); },
+            // the first sheet to type in, where there is one
+            ownSheet() { return this.visibleSheets.find((sheet) => !sheet.data) || null; },
+            dataNote() { return L("{sheet} shows the rows of the database, which are read here and not typed in.").replace("{sheet}", () => (this.activeSheet || {}).name || ""); },
+            ownSheetLabel() { return this.ownSheet ? L("Type in {sheet}").replace("{sheet}", () => this.ownSheet.name) : L("Add a sheet to type in"); },
             activeName() { return calc.rangeName(this.active); },
             // what Assist is told of the sheet shown (m-screen-context): the names its tools take (tools/template/CalcTools.js)
             shownState() { return calc.shownState(this.room, this.active, this.activeSheet); },
             colors() { return calc.COLORS; },
-            numberFormats() { return calc.NUMBER_FORMATS; },
-            borderKinds() { return calc.BORDER_KINDS; },
-            ruleKinds() { return calc.RULE_KINDS; },
-            ruleOperators() { return calc.RULE_OPERATORS; },
+            numberFormats() { return named(calc.NUMBER_FORMATS); },
+            borderKinds() { return named(calc.BORDER_KINDS); },
+            ruleKinds() { return named(calc.RULE_KINDS); },
+            ruleOperators() { return named(calc.RULE_OPERATORS); },
             // the rules of the sheet shown, the one applied last (which wins) first, as the layout gives them
             sheetRules() { return (this.activeSheet && this.activeSheet.rules) || []; },
             ruleFormats() { return ["cellIs", "text", "top", "bottom"].includes(this.rule.kind); },
             ruleReady() { return !!(String(this.rule.range || "").trim() && calc.ruleOf(this.rule)); },
-            borderStyles() { return calc.BORDER_STYLES; },
+            borderStyles() { return named(calc.BORDER_STYLES); },
             tableNames() { return this.sheets.filter((sheet) => sheet.data).map((sheet) => calc.tableName(sheet.name, sheet.table)); }
         },
         watch: {
             // another room (a document opened, or opened again after a refresh): every sheet is drawn anew
             room() {
-                this.cache = new Map(); this.seq = Number(this.room.seq || 0);
+                this.forget(); this.seq = Number(this.room.seq || 0);
                 if (!this.sheets.some((sheet) => sheet.index === this.sheetIndex && !sheet.hidden)) this.sheetIndex = this.firstSheet();
                 this.build(); this.connect();
             },
@@ -802,8 +825,8 @@
             pointingOn(on) { if (this.$refs.grid) this.$refs.grid.classList.toggle("m-calc-pointing", !!on); }
         },
         created() {
-            this.cache = new Map(); this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
-            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.rereadWaiting = false; this.editsOut = 0;
+            this.cache = new Map(); this.forgets = 0; this.behind = 0; this.table = null; this.busy = false; this.again = false; this.sheetIndex = this.firstSheet(); this.contentTimer = null;
+            this.seq = Number((this.room && this.room.seq) || 0); this.socket = null; this.peerMap = new Map(); this.editingCell = false; this.editingRow = null; this.drawWaiting = false; this.rereadWaiting = false; this.editsOut = 0;
             // a reference being pointed at into the formula bar: the cell typed into (sheet, row, column), and where in the
             // bar's text the reference goes (from, to); armed once the grid of the sheet shown is pressed
             this.pointing = null; this.reselect = null; this.frozenPick = null; this.ruleShown = null; this.boxes = []; this.boxKeys = new Set(); this.widthsBuilt = []; this.rowDrawn = 0;
@@ -815,8 +838,9 @@
             moqui.loadScript("/libs/tabulator/tabulator.min.js", null, () => !!root.Tabulator).then(() => this.build());
             this.connect();
         },
-        beforeUnmount() { clearTimeout(this.contentTimer); clearTimeout(this.selectTimer); clearTimeout(this.noticeTimer); this.disconnect(); this.destroy(); },
+        beforeUnmount() { clearTimeout(this.contentTimer); clearTimeout(this.selectTimer); clearTimeout(this.noticeTimer); clearTimeout(this.behindTimer); this.disconnect(); this.destroy(); },
         methods: {
+            t(text, values) { return moqui.t(text, values); },
             chartConfig(chart) { return calc.chartConfig(chart); },
             peerColor(index) { return calc.peerColor(index); },
             peerLabel(peer) { return calc.peerLabel(peer, this.userId); },
@@ -845,6 +869,7 @@
                 const socket = this.socket;
                 if (!socket) return;
                 this.socket = null; this.peers = []; this.peerMap = new Map();
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + socket.roomId, false);
                 socket.client.send({ calc: "leave", room: socket.roomId, client: this.clientId });
                 socket.off(); socket.offState();
             },
@@ -854,29 +879,44 @@
                 if (taken.userId) this.userId = taken.userId;
                 if (taken.peers !== this.peers) { this.peers = taken.peers; this.markPeers(); }
                 if (taken.reopen) { this.$emit("gone"); return; }
+                // edited since the room was read, before this view was among those told
+                if (frame.type === "joined" && frame.client === this.clientId && this.stateUrl) { this.reread(null, null, true); return; }
                 if (taken.reread) {
                     // the user's own edit told before this view's edit answered is this view's, not another tab's
                     const ownHere = calc.isOwn(frame, this.userId) && this.editsOut > 0;
-                    if (frame.name && frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
+                    if (frame.userId && !ownHere) this.tell(calc.changedText(frame, this.userId));
                     // the cells it changed, when this view held the room's state just before it
-                    this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null);
+                    this.reread(frame.changed && Number(frame.from) === this.seq ? frame.changed : null, Number(frame.seq));
                 }
             },
             tell(text) { clearTimeout(this.noticeTimer); this.notice = text; this.noticeTimer = setTimeout(() => { this.notice = ""; }, 4000); },
-            // the room's state and cells again, after another's edit; waits for a cell being typed in
-            reread(changed) {
+            // the room's state and cells again, after another's edit (`seq`, of which `changed` are the cells); waits for a cell
+            // being typed in. With `newer` only when the state is a later one than the view's.
+            reread(changed, seq, newer) {
                 if (this.editingCell) { this.rereadWaiting = true; return Promise.resolve(); }
-                if (!this.stateUrl) { if (!calc.forgetRows(this.cache, changed)) this.cache = new Map(); return this.load(); }
+                if (!this.stateUrl) { this.forget(changed); return this.load(); }
                 return moqui.request(this.stateUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId }) }).then((result) => {
                     const json = result.json || {};
-                    if (json.errors) { if (String(json.errors).includes("ROOM_GONE")) this.$emit("gone"); return; }
-                    if (json.roomId) this.applied(json, changed);
-                }, () => null);
+                    if (json.errors) { if (calc.roomGone(json)) this.$emit("gone"); return; }
+                    this.behind = 0;
+                    if (newer && !(Number(json.seq) > this.seq)) return;
+                    // a state read after a later edit has that one's cells changed too, and its frame is then not followed
+                    if (json.roomId) this.applied(json, Number(json.seq) === seq ? changed : null);
+                }, () => this.readLater());
+            },
+            // a read that did not come (no network, a busy server, too many in a minute): the sheet shown may be behind, so
+            // that is said, and it is read again
+            readLater() {
+                if (!this.stateUrl || !this.room) return;
+                this.behind = Math.min(this.behind + 1, calc.READ_AGAIN.length);
+                this.tell(L("The latest changes could not be read; they are asked for again in a moment"));
+                clearTimeout(this.behindTimer);
+                this.behindTimer = setTimeout(() => this.reread(), calc.READ_AGAIN[this.behind - 1] * 1000);
             },
             markPeers() {
                 this.peerMap = calc.peerCells(this.peers, this.sheetIndex);
                 if (!this.table) return;
-                try { for (const row of this.table.getRows("visible")) row.reformat(); } catch (_) { /* rebuilt meanwhile */ }
+                try { for (const row of this.table.getRows("visible")) this.drawRow(row); } catch (_) { /* rebuilt meanwhile */ }
             },
             // the place of this view, for the others, a moment after the selection settles
             sendSelection() {
@@ -1015,12 +1055,17 @@
                 });
             },
             // the rows in view drawn again, and the frozen rows in the table's header
+            // a row drawn again, but not under an open editor, which that would take away with what is typed: once it closes
+            drawRow(row) {
+                if (this.editingRow != null && row.getData().id === this.editingRow) { this.drawWaiting = true; return; }
+                row.reformat();
+            },
             redrawRows() {
                 const table = this.table;
                 if (!table) return;
                 try {
-                    for (const row of table.getRows("visible")) row.reformat();
-                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                    for (const row of table.getRows("visible")) this.drawRow(row);
+                    for (let r = 1; r <= Number((this.sheet() || {}).frozenRows || 0); r++) { const frozen = table.getRow(r); if (frozen) this.drawRow(frozen); }
                 } catch (_) { /* rebuilt meanwhile */ }
                 // a frozen pick's outline, over cells that may have moved (a column's resize)
                 if (this.frozenPick) this.outlineFrozen();
@@ -1032,6 +1077,8 @@
                 try { rows = this.table ? this.table.getRows("visible") : []; } catch (_) { rows = []; }
                 return rows.length ? [rows[0].getData().id, rows[rows.length - 1].getData().id] : null;
             },
+            // the rows `changed` names are to be asked for again, or every row without it
+            forget(changed) { this.forgets++; if (!calc.forgetRows(this.cache, changed)) this.cache = new Map(); },
             // one request at a time; a scroll while it runs asks again when it answers
             load() {
                 if (this.busy) { this.again = true; return Promise.resolve(); }
@@ -1045,29 +1092,35 @@
                 const rows = this.rows();
                 const need = calc.neededRange(rows, view[0], view[1], this.rowCount, calc.MARGIN);
                 if (!need) return Promise.resolve();
+                const forgets = this.forgets;
                 return moqui.request(this.cellsUrl, { params: Object.assign({}, this.params, { roomId: this.room.roomId, sheet: sheetIndex, row: need.row, column: 1, width: this.columnCount, height: need.height }) }).then((result) => {
                     const block = result.json || {};
                     if (block.errors) {
-                        if (String(block.errors).includes("ROOM_GONE")) this.$emit("gone"); else moqui.notifyMessages(null, block.errors);
+                        if (calc.roomGone(block)) this.$emit("gone"); else moqui.notifyMessages(null, block.errors);
                         return;
                     }
                     // the cache may have been emptied by an edit while the request ran: its rows go into the cache of now
                     const target = this.cache.get(sheetIndex) || rows;
                     if (!this.cache.has(sheetIndex)) this.cache.set(sheetIndex, target);
-                    for (const [row, cells] of calc.blockRows(block)) target.set(row, cells);
+                    const read = calc.blockRows(block);
+                    for (const [row, cells] of read) target.set(row, cells);
+                    // an edit was told of while the request ran, which may have read the cells before it: what it read is
+                    // drawn, and asked for again
+                    const outdated = () => { if (forgets === this.forgets) return; for (const [row] of read) target.delete(row); this.again = true; };
                     if (this.table === table) for (const box of block.merges || []) {
                         const key = box.row + ":" + box.column;
                         if (!this.boxKeys.has(key)) { this.boxKeys.add(key); this.boxes.push(box); }
                     }
                     // the sheet may have changed while the request ran: its rows are kept, and nothing of this table is drawn
-                    if (this.table !== table || this.sheetIndex !== sheetIndex) return;
-                    for (const row of table.getRows("visible")) row.reformat();
+                    if (this.table !== table || this.sheetIndex !== sheetIndex) { outdated(); return; }
+                    for (const row of table.getRows("visible")) this.drawRow(row);
                     // the frozen rows are in the table's header, not among the rows in view
                     const sheetNow = this.sheet();
-                    for (let r = 1; r <= Number((sheetNow && sheetNow.frozenRows) || 0); r++) { const frozen = table.getRow(r); if (frozen) frozen.reformat(); }
+                    for (let r = 1; r <= Number((sheetNow && sheetNow.frozenRows) || 0); r++) { const frozen = table.getRow(r); if (frozen) this.drawRow(frozen); }
                     const sheet = this.sheet();
-                    this.status = sheet ? Number(sheet.rows).toLocaleString() + " rows × " + Number(sheet.columns).toLocaleString() + " columns" : "";
-                }, (err) => { moqui.handleAjaxError(err); });
+                    this.status = sheet ? L("{rows} rows × {columns} columns", { rows: Number(sheet.rows).toLocaleString(), columns: Number(sheet.columns).toLocaleString() }) : "";
+                    outdated();
+                }, (err) => { moqui.handleAjaxError(err); this.readLater(); });
             },
 
             // ---- the selection and the formula bar ----
@@ -1375,13 +1428,14 @@
             edit(ops) {
                 if (!this.editUrl) return Promise.resolve(null);
                 const before = this.seq;
+                if (moqui.watch && moqui.watch.wrote) moqui.watch.wrote("calc:" + this.room.roomId);
                 this.editsOut = (this.editsOut || 0) + 1;
                 const answered = () => { this.editsOut = Math.max(0, this.editsOut - 1); };
                 return moqui.request(this.editUrl, { method: "POST", params: Object.assign({}, this.params, { roomId: this.room.roomId, opsJson: JSON.stringify(ops) }) }).then((result) => {
                     answered();
                     const json = result.json || {};
                     if (json.errors) {
-                        if (String(json.errors).includes("ROOM_GONE")) { this.$emit("gone"); return null; }
+                        if (calc.roomGone(json)) { this.$emit("gone"); return null; }
                         moqui.notifyMessages(null, json.errors);
                     }
                     // what changed is this edit's alone when the room did not follow another's edit first
@@ -1398,7 +1452,7 @@
                 const top = (this.visible() || [1])[0];
                 if (state.seq != null) this.seq = Math.max(this.seq, Number(state.seq));
                 this.$emit("changed", state);
-                if (!calc.forgetRows(this.cache, changed)) this.cache = new Map();
+                this.forget(changed);
                 this.$nextTick(() => {
                     const sheet = this.sheet();
                     if (!sheet) { this.sheetIndex = this.firstSheet(); this.build(); return; }
@@ -1473,17 +1527,20 @@
                 const input = document.createElement("input");
                 input.className = "m-calc-cell-editor"; input.spellcheck = false; input.autocomplete = "off";
                 const shown = (vm.rows().get(at.row) || [])[at.column - 1];
-                let original = shown ? shown.text : "", typed = false, done = false;
-                vm.editingCell = true;
-                input.value = original;
+                // opened by a character typed on the cell: it replaces what is there
+                const over = vm.typedOver;
+                let original = shown ? shown.text : "", typed = over != null, done = false;
+                vm.editingCell = true; vm.editingRow = cell.getRow().getData().id;
+                input.value = typed ? over : original;
                 vm.content(at).then((text) => { original = text; if (!typed && !done) { input.value = text; input.select(); } });
-                onRendered(() => { input.focus(); input.select(); });
+                onRendered(() => { input.focus(); if (over == null) input.select(); else input.setSelectionRange(over.length, over.length); });
                 const finish = (commit) => {
                     if (done) return;
                     done = true;
-                    vm.editingCell = false;
+                    vm.editingCell = false; vm.editingRow = null;
                     const value = input.value;
                     cancel();
+                    if (vm.drawWaiting) { vm.drawWaiting = false; vm.redrawRows(); }
                     const edited = commit && value !== original ? vm.edit([{ op: "input", sheet: at.sheet, row: at.row, column: at.column, value }]) : Promise.resolve();
                     // another's edit that came while typing is read once this one is in
                     if (vm.rereadWaiting) { vm.rereadWaiting = false; edited.then(() => vm.reread()); }
@@ -1504,20 +1561,43 @@
                 return input;
             },
             // keys on the grid, not in an editor: Delete clears the selection, F2 goes to the bar, Ctrl+Z and Ctrl+Y undo and redo
+            // and a character typed replaces the cell's content, as in any spreadsheet
             gridKey(event) {
                 if (!this.editable || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
                 const command = event.ctrlKey || event.metaKey;
+                const typed = !command && !event.altKey && !event.isComposing && event.key.length === 1;
+                if (this.activeIsData && !this.pointing && (typed || ["Delete", "Backspace", "F2"].includes(event.key))) { event.preventDefault(); this.tellData(); return; }
+                if (typed && !this.pointing) { event.preventDefault(); this.typeOver(event.key); return; }
                 if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); this.clearSelection(); }
                 else if (event.key === "F2") { event.preventDefault(); if (this.$refs.bar) this.$refs.bar.focus(); }
                 else if (command && (event.key === "z" || event.key === "Z")) { event.preventDefault(); this.edit([{ op: event.shiftKey ? "redo" : "undo" }]); }
                 else if (command && (event.key === "y" || event.key === "Y")) { event.preventDefault(); this.edit([{ op: "redo" }]); }
             },
+            // the active cell opened with the character typed on it in place of its content
+            typeOver(text) {
+                const at = this.frozenCursor || this.active;
+                try {
+                    const row = this.table.getRow(at.row), cell = row && row.getCell("c" + at.column);
+                    if (!cell) return;
+                    this.typedOver = text;
+                    cell.edit(true);
+                } catch (_) { /* not a cell */ } finally { this.typedOver = null; }
+            },
+            gridDouble(event) { if (this.editable && this.activeIsData && !this.pointing && event.target && event.target.closest(".tabulator-cell")) this.tellData(); },
+            // an edit tried on a data sheet: why nothing happened, and the way to a sheet to type in
+            tellData() {
+                const actions = [{ label: this.ownSheetLabel, color: "white", handler: () => this.showOwnSheet() }];
+                if (this.recordsLabel) actions.push({ label: this.recordsLabel, color: "white", handler: () => this.$emit("records") });
+                this.$q.notify({ message: this.dataNote, color: "primary", timeout: 6000, group: "calc-data-sheet", actions });
+            },
+            showOwnSheet() { if (this.ownSheet) { this.showSheet(this.ownSheet.index); return Promise.resolve(); } return this.addSheet(); },
             // text pasted on the grid: rows of tab-separated cells, set from the active cell
             gridPaste(event) {
                 if (!this.editable || (event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName))) return;
                 const text = event.clipboardData ? event.clipboardData.getData("text/plain") : "";
                 if (!text) return;
                 event.preventDefault();
+                if (this.activeIsData) { this.tellData(); return; }
                 this.edit([{ op: "paste", sheet: this.sheetIndex, row: this.active.row, column: this.active.column, rows: calc.pasteRows(text) }]);
             },
 
@@ -1528,7 +1608,7 @@
                     .onOk((typed) => { const name = String(typed || "").trim(); if (name && name !== sheet.name) this.edit([{ op: "renameSheet", sheet: sheet.index, name }]); });
             },
             deleteSheet(sheet) {
-                this.$q.dialog({ title: "Delete the sheet", message: "Delete " + sheet.name + " and everything on it?", cancel: true, persistent: true })
+                this.$q.dialog({ title: L("Delete the sheet"), message: L("Delete {name} and everything on it?", { name: sheet.name }), cancel: true, persistent: true })
                     .onOk(() => this.edit([{ op: "deleteSheet", sheet: sheet.index }]).then(() => { if (!this.sheet()) { this.sheetIndex = this.firstSheet(); this.build(); } }));
             },
             // ---- conditional formats (plans/archive/IronCalc-DB2.md CG2.5) ----
@@ -1563,7 +1643,7 @@
             // each with the id the server gave it, which it keeps, so a dashboard panel of the chart still finds it
             chartDefinitions() { return this.charts.map((chart) => Object.assign(chart.id ? { id: chart.id } : {}, { title: chart.title, type: chart.type, categories: chart.categories, series: (chart.series || []).map((one) => ({ name: one.name, values: one.values })) })); },
             addChart() {
-                const series = this.chart.values.split(",").map((text) => text.trim()).filter(Boolean).map((values, index) => ({ name: "Series " + (index + 1), values }));
+                const series = this.chart.values.split(",").map((text) => text.trim()).filter(Boolean).map((values, index) => ({ name: L("Series {number}", { number: index + 1 }), values }));
                 const charts = this.chartDefinitions().concat([{ title: this.chart.title, type: this.chart.type, categories: this.chart.categories.trim(), series }]);
                 this.chartOpen = false;
                 return this.edit([{ op: "charts", charts }]);

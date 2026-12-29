@@ -34,6 +34,7 @@ along with this software (see the LICENSE.md file). If not, see
     thruDate and revokedDate, the audience's fields), never a position. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="create" noun="Share">
         <description>Start sharing the current user's location, the owner, until thruDate (after now, at most
             location@max-share-hours from now), exact or approximate (precisionEnumId LspExact, the default, or
@@ -52,7 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
             reach, counted each), contacts and links a share; a group with more than four times location@max-audience
             current membership rows is refused before its members are written. Refused with a reasonCode: BAD_UNTIL,
             TOO_LONG, BAD_PRECISION, BAD_TRAIL_DAYS, AUDIENCE_EMPTY, BAD_AUDIENCE, USER_NOT_FOUND, GROUP_NOT_ALLOWED,
-            XMPP_OFF, XMPP_NOT_CONTACT, ONE_LINK, AUDIENCE_TOO_LARGE, TOO_MANY_SHARES, GROUP_CHECK_FAILED,
+            XMPP_OFF, XMPP_NOT_CONTACT, ONE_LINK, LINK_NOT_ALLOWED (a guest link of a guarded account that may give none,
+            docs/ai/Guarded-Accounts.md), AUDIENCE_TOO_LARGE, TOO_MANY_SHARES, GROUP_CHECK_FAILED,
             SHARE_LOCK_FAILED (the owner's lock row could not be made or locked). The share is sent from the device whose
             key signed this request in (userLoginKeyId, ec.user.loginKeyId: the Android app's), or from no device (a
             browser page, which sends while it is open); a share with a device takes that device's reports only, and one
@@ -132,6 +134,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('update', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="stop" noun="Share">
         <description>Stop a share of the current user's own at once: its latest position is deleted, its audience and
             the owner's other devices are told on locationShare:shareId, and a device still sending gets 410. A kept
@@ -156,6 +159,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('revoke', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="report" noun="Position" no-remember-parameters="true">
         <description>A position of an active share, from its owner only: latitude and longitude (degrees, in range),
             accuracy (metres, optional), heading (degrees from north) and speed (metres a second), observedDate (when
@@ -188,6 +192,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="heading"/>
             <parameter name="speed"/>
             <parameter name="observedDate" type="Timestamp"/>
+            <parameter name="batteryLevel"><description>The device's battery, a whole percent from 0 to 100 (optional;
+                BAD_BATTERY out of range), kept with the position and shown to the audience</description></parameter>
             <parameter name="audienceVersion"><description>The audience version the device's person confirmed: required for
                 a share sent from a device, which refuses another or none with 409 AUDIENCE_CHANGED before anything is
                 written or pushed</description></parameter>
@@ -199,6 +205,40 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="thruDate" type="Long"><description>A taken report: the share's end, epoch milliseconds</description></parameter>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('report', context))</script></actions>
+    </service>
+
+    <service verb="report" noun="Positions" no-remember-parameters="true">
+        <description>The positions a device kept for an active share while it had no network, sent in one batch when the
+            network comes back: report#Position's checks of the share, the device and the audience version, and its
+            statusCode for them (404, 409 OTHER_DEVICE or AUDIENCE_CHANGED, 410). The batch counts as one report for
+            location@min-interval-seconds (429 RATE_LIMITED). positions is a JSON list of 1 to 500 objects {latitude,
+            longitude, accuracy, heading, speed, batteryLevel, observedDate (epoch milliseconds, required)}, else 400
+            BAD_BATCH. Each is checked as report#Position checks one and taken in the order of its time; one not later than
+            the newest the share took is a duplicate (the same batch sent again after a lost answer is taken once), one
+            out of range, before the share, ahead of the clock or with no time is dropped; neither stops the rest. Each
+            taken goes on the trail of a share that keeps one, but one nearer to the point before it than half of
+            location@min-interval-seconds; the newest becomes its LocationLatest and is pushed once, to those the share had
+            reached when it was taken.
+            An approximate share's are rounded to its cells, each against the one before. A taken batch answers 200 with
+            taken, duplicates, dropped, throughDate (the newest time it held: the device lets go of every position up to
+            it) and thruDate, which an ongoing share's report moves forward as report#Position does.</description>
+        <in-parameters>
+            <parameter name="shareId" required="true"/>
+            <!-- plain text, read and checked by LocationShares.js, so that no conversion error repeats a position -->
+            <parameter name="positions"/>
+            <parameter name="audienceVersion"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="statusCode" type="Integer"/>
+            <parameter name="reasonCode"/>
+            <parameter name="retryAfterSeconds" type="Integer"/>
+            <parameter name="taken" type="Integer"/>
+            <parameter name="duplicates" type="Integer"/>
+            <parameter name="dropped" type="Integer"/>
+            <parameter name="throughDate" type="Long"/>
+            <parameter name="thruDate" type="Long"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('reportBatch', context))</script></actions>
     </service>
 
     <service verb="report" noun="XmppPosition" no-remember-parameters="true" allow-remote="false">
@@ -237,8 +277,8 @@ along with this software (see the LICENSE.md file). If not, see
             session/geoloc.rs), so a client that connects after a share's last report shows it
             (plans/archive/Location-Sharing.md §3.6): each active share of another owner with the user as an XMPP contact,
             its last stored position as its push had it. That is its LocationLatest, or an approximate share's cell from
-            the owner's XMPP app (LocationXmppLatest), the newer received, and only one received since the user's XMPP
-            entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
+            the owner's XMPP app (LocationXmppLatest), the newer received, and only one taken and received since the
+            user's XMPP entry was added. An exact position from the owner's XMPP app is never stored, so none of it is
             sent.</description>
         <out-parameters>
             <parameter name="positionList" type="List"><description>Each a push's fields: shareId, ownerUserId, event
@@ -272,6 +312,21 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="retryAfterSeconds" type="Integer"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('meshReport', context))</script></actions>
+    </service>
+
+    <service verb="find" noun="ShareGroups" allow-remote="false">
+        <description>The user groups the current user may share their location with now, by name: those they are in, never ALL_USERS
+            or a group of external users (create#Share and update#Share refuse any other with GROUP_NOT_ALLOWED). With
+            userGroupIdList, the names of those groups instead, for a list of whom a share is with. An application whose user
+            groups people know by another name, or whose groups are no circle of people, changes groupList after this service (a
+            service ECA with when="post-service"): what it leaves out of the first list is neither offered nor
+            taken.</description>
+        <in-parameters><parameter name="userGroupIdList" type="List"/></in-parameters>
+        <out-parameters>
+            <parameter name="groupList" type="List"><parameter name="group" type="Map">
+                <parameter name="userGroupId"/><parameter name="groupName"/></parameter></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('shareGroups', context))</script></actions>
     </service>
 
     <service verb="get" noun="AppShare">
@@ -314,7 +369,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="find" noun="MyShares">
         <description>The current user's own shares: the active ones, and with includeEnded those ended too (for their
             kept trails), the newest first, at most 200. Each with its audience (every entry, revoked ones marked: a
-            person's or group's name, a JID, and for the link only that there is one and when it was last viewed, never
+            person's or group's name (find#ShareGroups), of a group how many people it reaches now and as of when, peopleText,
+            a JID, and for the link only that there is one and when it was last viewed, never
             its token or digest), its end, its latest position while it is active, its trail's size, and where it is sent
             from (sentFromDevice, the device's deviceName, and fromThisDevice when this request's device key is
             it; never the key's id).</description>
@@ -373,6 +429,24 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('status', context))</script></actions>
     </service>
 
+    <service verb="get" noun="LiveShareCounts" allow-remote="false">
+        <description>For System › Monitor › Live location (plans/archive/Location-Sharing.md §1, "Monitor shows counts only"):
+            how many shares are on now (liveCount: not stopped, not ended, their end to come), how many of them have a
+            guest link that was not taken out (guestLinkCount), how many a chat link, a live location message's
+            ChatLiveShare (chatLinkCount), and how many end within the hour (endingSoonCount; an ongoing share is not one
+            while location@allow-ongoing is true, since its end is moved forward). A share with both kinds of link is in
+            both counts. Numbers only: no share's id, owner, label, audience, link or position is answered or logged.
+            It is not one of LocationShareServices, so no signed-in user's grant reaches it: it runs under the System
+            app's screens (SYSTEM_APP, inherited) and is refused elsewhere.</description>
+        <out-parameters>
+            <parameter name="liveCount" type="Integer"/>
+            <parameter name="guestLinkCount" type="Integer"/>
+            <parameter name="chatLinkCount" type="Integer"/>
+            <parameter name="endingSoonCount" type="Integer"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('liveCounts', context))</script></actions>
+    </service>
+
     <service verb="revoke" noun="ChatAudience" allow-remote="false" transaction="force-new">
         <description>Internal, for Chat's live location (plans/archive/Location-Sharing.md §3.5): userId's own entry (LsaUser) taken
             out of each active share of shareList [{shareId, ownerUserId}] (the share of that owner only), as revoke#Audience
@@ -415,13 +489,16 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('indicator', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="clean" noun="LocationShares" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>The hourly job (clean_LocationShares_hourly): ends the shares past their thruDate, oldest first
             (endedDate set, the latest position deleted, the audience told), deletes the trail points of each ended
             share whose trailPurgeDate has come (its end and trailKeepDays, at most location@trail-max-days), and
             removes the shares ended more than location@trail-max-days ago with no trail left, with their audience (the
             audit log keeps who shared with whom and when). Each share is on its own, in its own transaction: one that
-            fails is logged by its id and the rest go on. Each stage takes batches until one comes back short, for at
+            fails is logged by its id and the rest go on; one whose chat links (moqui.chat.ChatLiveShare) could not be
+            deleted is kept for the next run with its audience and links, and counted as failed. Each stage takes
+            batches until one comes back short, for at
             most two minutes a run. First, while location@allow-ongoing is true, it moves forward the end of each ongoing
             share with less than half of location@max-share-hours left (one whose device did not report), to now + that
             window; turned off, none moves, so each ends at its current end. Out: movedCount, endedCount,
@@ -436,6 +513,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('clean', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ShareLocation -->
     <service verb="remind" noun="OngoingShares" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
         <description>The daily job (remind_OngoingLocationShares_daily): each owner with an ongoing share not reminded for
             location@ongoing-reminder-days (from its start or its last reminder) gets one LocationOngoingReminder notice
@@ -463,6 +541,35 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('roomLeft', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="GroupShares" authenticate="anonymous-all" allow-remote="false" transaction="force-new">
+        <description>Internal, for a user group audience (LsaUserGroup): userId is no longer in userGroupId, and an application whose
+            group it is ends what they shared with it: their own shares' entries for that group are revoked, and a share of
+            theirs left with no audience is ended, each on its own, as end#RoomShares does for a room. What others share with the
+            group they stop reading with their membership. Out: endedCount.</description>
+        <in-parameters>
+            <parameter name="userGroupId" required="true"/>
+            <parameter name="userId" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('groupLeft', context))</script></actions>
+    </service>
+
+    <service verb="end" noun="SharesWithUser" authenticate="anonymous-all" allow-remote="false" transaction="force-new">
+        <description>Internal, for an application in which a person's place ends that let others share with them (a guest of a
+            household): userId sees no more of what the people of ownerUserIdList, and the members userGroupId has now, share with
+            them in person. The entry of userId in each of those active shares, a user's or an XMPP contact's, is revoked and
+            userId's clients are told, and a share left with no audience is ended, each share on its own, as end#RoomShares does for a
+            room. What userId sees by a group or a room is not touched: that ends with their membership of it. With neither owners nor a
+            group nothing is ended. Out: endedCount, the shares that ended whole.</description>
+        <in-parameters>
+            <parameter name="userId" required="true"/>
+            <parameter name="ownerUserIdList" type="List"/>
+            <parameter name="userGroupId"/>
+        </in-parameters>
+        <out-parameters><parameter name="endedCount" type="Integer"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/LocationShares.js').execute('endWithUser', context))</script></actions>
     </service>
 
     <service verb="notify" noun="RoomJoined" authenticate="anonymous-all" allow-remote="false">

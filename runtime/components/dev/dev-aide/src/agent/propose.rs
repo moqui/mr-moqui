@@ -22,6 +22,7 @@
 //! resolves it with what the user did. A change set that stays in the session's own worktree is not live, so Auto-approve lets it
 //! through unjudged ([`act_place`]).
 
+// hemp: dev-aide:outline/Sessions
 use std::collections::BTreeMap;
 
 use moqui_core::context::ExecutionContext;
@@ -40,9 +41,12 @@ use moqui_llm::tools::{caps, title, AgentTool, Classification, Pause, ToolInput,
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
+use super::card_parts::{self, Change, Part};
 use super::check::{problems_of, upstream_problem};
 use super::{act_place, plan_files};
-use super::{file, session_context, NamedFile};
+use super::{file, owned, session_context, NamedFile};
+use crate::hemp::changes::FileChange as HempChange;
+use crate::hemp::pins::{self, LinkPin, Roots};
 use crate::tier::Tier;
 use crate::workspace::{remove_path, save_text, sha256, Context};
 
@@ -90,6 +94,10 @@ pub struct FileChange {
     /// What that does, in words, for the card: the server's, whatever the call gives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawn: Option<String>,
+    /// The pins of the links to activities that it adds to a HEMP file (`crate::hemp::pins`), made before the approval is
+    /// asked for, so that what is approved is what is written: the server's, whatever the call gives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pins: Vec<LinkPin>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -149,8 +157,37 @@ impl FileChange {
                 }
             }
         }
+        if !self.pins.is_empty() {
+            text = pins::with_pins(&text, &self.pins).map_err(|err| format!("{}: {err}", self.file))?;
+        }
         Ok(text)
     }
+}
+
+/// Give each file of `set` the pins of the links to activities that it adds; `prepared` is the set as read, which says
+/// whether it must be read again for them.
+fn pin_links(context: &Context, set: &mut ChangeSet, prepared: &[Prepared<'_>]) -> Result<bool, ToolError> {
+    let changes: Vec<HempChange> = prepared
+        .iter()
+        .map(|file| {
+            let (root, relative) = (&file.named.root.id, &file.named.relative);
+            match &file.current {
+                _ if file.deleted => HempChange::remove(root, relative, &file.deleted_hash, None),
+                Some(current) => HempChange::update(root, relative, &sha256(current.as_bytes()), file.new_text.clone()),
+                None => HempChange::create(root, relative, file.new_text.clone()),
+            }
+        })
+        .collect();
+    let found = pins::added(&Roots::new(context), &changes);
+    for (at, pins) in &found {
+        // `prepared` is in the order of the writes: a file of the set is found by its path
+        for change in &mut set.files {
+            if file(context, &change.file)?.path == prepared[*at].named.path {
+                change.pins.clone_from(pins);
+            }
+        }
+    }
+    Ok(!found.is_empty())
 }
 
 fn first_line(text: &str) -> &str {
@@ -476,7 +513,16 @@ pub(super) fn offer(
     if set.files.is_empty() {
         return Err(ToolError::new("no_files", "A change set names at least one file."));
     }
-    let prepared = prepare(context, &set)?;
+    for change in &mut set.files {
+        change.pins.clear();
+    }
+    let mut prepared = prepare(context, &set)?;
+    for file in &prepared {
+        owned(context, file.named.root)?;
+    }
+    if pin_links(context, &mut set, &prepared)? {
+        prepared = prepare(context, &set)?;
+    }
     let plan_allows = mode::planning(ctx)
         .then(|| plan_files::allowed(ctx, context, &prepared))
         .transpose()?;
@@ -540,6 +586,12 @@ pub(super) fn offer(
         0 => summary,
         count => format!("{summary} (deletes {})", title::counted(count, "file")),
     };
+    // a byte order mark that a file has already is nothing to ask for
+    let marked: Vec<&str> = prepared
+        .iter()
+        .filter(|file| file.current.as_deref().is_some_and(|text| text.starts_with('\u{feff}')))
+        .map(|file| file.named.shown.as_str())
+        .collect();
     let place = act_place::of_files(
         context,
         prepared
@@ -559,10 +611,12 @@ pub(super) fn offer(
         summary: summary.clone(),
         changes: rows,
         snapshot: json!({"rows": card["rows"], "files": card["files"], "values": card["values"],
-            "preview": card["preview"], "components": sites, "summary": summary, "deletes": deletes}),
+            "preview": card["preview"], "components": sites, "summary": summary, "deletes": deletes,
+            "byteOrderMarks": marked}),
         record_refs: Json::Null,
         preview: PreviewMode::None,
         always_asks: deletes > 0,
+        outside_read: false,
         // the editor's Review merges texts, and has no way to delete a file
         handoff: (deletes == 0).then(|| HandoffTarget {
             path: "/apps/dev/Workspace".into(),
@@ -584,6 +638,7 @@ pub(super) fn offer(
             auto::file_asks(&real, &texts)
                 .or_else(|| auto::file_asks(&file.named.relative, &texts))
                 .or_else(|| auto::file_asks(&file.named.shown, &texts))
+                .or_else(|| auto::rows_added(&file.named.shown, before, &file.new_text).1)
         }),
         facts: if mode::judging(ctx) && place != ActPlace::Worktree {
             json!({"files": prepared.iter().map(|file| fact_of(context, file)).collect::<Vec<_>>(),
@@ -593,6 +648,12 @@ pub(super) fn offer(
         },
         document: None,
         kept,
+        // conf is the person's to approve after a recent sign-in, as their own write of it is
+        sign_in: if writes_conf(context, &prepared) {
+            approval::SignIn::Recent
+        } else {
+            approval::SignIn::None
+        },
     };
     Ok(match approval::request(ctx, &request) {
         Requested::Pause(pause) => Came::Pause(pause),
@@ -606,6 +667,15 @@ pub(super) fn offer(
         }
         Requested::Refused(why) => Came::Refused(why),
         Requested::Denied(why) => Came::Denied(why),
+    })
+}
+
+/// Whether a file of the change set is conf that this server runs with ([`Context::is_conf`]), written or deleted.
+fn writes_conf(context: &Context, prepared: &[Prepared<'_>]) -> bool {
+    prepared.iter().any(|file| {
+        context
+            .resolve(file.named.root, &file.named.relative)
+            .is_ok_and(|resolved| context.is_conf(file.named.root, &resolved))
     })
 }
 
@@ -638,6 +708,10 @@ fn fact_of(context: &Context, file: &Prepared<'_>) -> Json {
         .and_then(|before| auto::shown::replaced(before, &file.new_text, file.by_edits))
     {
         fact["replaces"] = told;
+    }
+    let before = file.current.as_deref().unwrap_or_default();
+    if let Some(data) = auto::rows_added(&file.named.shown, before, &file.new_text).0 {
+        fact["data"] = data;
     }
     fact
 }
@@ -687,6 +761,9 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
             };
         }
     };
+    if let Some(error) = prepared.iter().find_map(|file| owned(&context, file.named.root).err()) {
+        return Came::Refused(error.to_text());
+    }
     let stale: Vec<&str> = prepared.iter().filter_map(|file| file.stale.as_deref()).collect();
     if !stale.is_empty() {
         let reasons: Vec<Json> = stale.iter().map(|reason| json!({ "reason": reason })).collect();
@@ -695,6 +772,14 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
             said: MOVED_ON.to_string(),
             named: stale.join("; "),
         };
+    }
+    // the user's edits of the arguments may name a file that the card did not
+    let asked = approval::sign_in_of(approval_id) == approval::SignIn::Recent;
+    if by == By::User && !asked && writes_conf(&context, &prepared) {
+        const WHY: &str =
+            "It writes the server's conf, which its card did not say. Nothing was written: propose it again.";
+        approval::not_run(ctx, approval_id, WHY);
+        return Came::Refused(WHY.to_string());
     }
     if let Err(why) = approval::begin(ctx, approval_id, args) {
         return Came::Told {
@@ -809,6 +894,15 @@ pub(super) fn write(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json, b
         said.push_str(" It stopped part way.");
         named = format!("Stopped: {why}. {named}");
     }
+    // an AGENTS.md of a folder of the files written that the conversation was not told of
+    let kept = prepared.iter().filter(|file| !file.deleted);
+    let files = kept.map(|file| (file.named.root, file.named.relative.as_str()));
+    if let Some(nested) = ctx
+        .run
+        .and_then(|run| super::agents_file::nested_of(&context, &run.conversation_id, files))
+    {
+        named = format!("{named}\n{nested}");
+    }
     Came::Told { said, named }
 }
 
@@ -853,7 +947,18 @@ pub(crate) fn change_card(prepared: &[Prepared<'_>]) -> Json {
             || describe(file),
             |words| vec![json!({"file": file.named.shown, "artifact": short_file(&file.named.shown), "change": words})],
         );
-        if described.is_empty() {
+        // the parts of an XML file name all that changes in it; of another file only some of it may have a name
+        let whole = matches!(
+            file.kind,
+            moqui_devkit::ArtifactKind::Entity
+                | moqui_devkit::ArtifactKind::Service
+                | moqui_devkit::ArtifactKind::Seca
+                | moqui_devkit::ArtifactKind::Eeca
+                | moqui_devkit::ArtifactKind::Rest
+                | moqui_devkit::ArtifactKind::Screen
+                | moqui_devkit::ArtifactKind::ScreenExtend
+        );
+        if described.is_empty() || !(whole || file.drawn.is_some()) {
             rows.push(
                 json!({"file": file.named.shown, "artifact": short_file(&file.named.shown),
                 "change": format!("+{} −{}", diff.stats.insertions, diff.stats.deletions)}),
@@ -879,7 +984,8 @@ fn short_file(shown: &str) -> String {
 }
 
 /// The rows of one file: what it adds, removes or extends, as artifacts ("Entity `Example`: + field `dueDate`
-/// (date)"); a screen-extend's fields by the form they join.
+/// (date)"), a screen-extend's fields by the form they join, then every other part of it that is not as it was
+/// ([`card_parts`]).
 fn describe(file: &Prepared<'_>) -> Vec<Json> {
     let read = |text: &str| -> Option<extract::FileIndex> {
         let path = file.named.path.display().to_string();
@@ -901,10 +1007,12 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
     };
     let shown = file.named.shown.as_str();
     let mut rows = Vec::new();
+    let parts = card_parts::changed(file.current.as_deref(), &file.new_text).unwrap_or_default();
     if file.kind == moqui_devkit::ArtifactKind::ScreenExtend {
         let base = extract::extended_location(&file.location);
         let screen = short_file(&base).trim_end_matches(".xml").to_string();
         let before = form_fields(file.current.as_deref().unwrap_or(""));
+        let mut named: Vec<(String, String)> = Vec::new();
         for FormField {
             form,
             name,
@@ -915,7 +1023,7 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
             if before.iter().any(|old| old.form == form && old.name == name) {
                 continue;
             }
-            let label = if title.is_empty() { name } else { title };
+            let label = if title.is_empty() { &name } else { &title };
             let place = if after.is_empty() {
                 String::new()
             } else {
@@ -923,6 +1031,14 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
             };
             rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"),
                 "change": format!("+ field {label} in {form}{place}")}));
+            named.push((form, name));
+        }
+        for part in &parts {
+            let form = part.parent.as_ref().map_or("", |(_, form)| form.as_str());
+            let there = named.iter().any(|(of, name)| of == form && *name == part.name);
+            if !(there && part.kind == "field" && part.change == Change::Added) {
+                rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"), "change": part.said()}));
+            }
         }
         if rows.is_empty() {
             rows.push(json!({"file": shown, "artifact": format!("Screen {screen}"), "change": "extended"}));
@@ -937,15 +1053,14 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
         before.artifacts.iter().map(|artifact| artifact.id.as_str()).collect();
     let new_ids: std::collections::BTreeSet<&str> =
         after.artifacts.iter().map(|artifact| artifact.id.as_str()).collect();
+    let screen = format!("Screen {}", short_file(&file.location).trim_end_matches(".xml"));
     let owner = |artifact: &extract::ArtifactRow| -> String {
         match artifact.kind.as_str() {
             "field" => {
                 let entity = artifact.parent.as_deref().unwrap_or("").trim_start_matches("entity:");
                 format!("Entity {}", entity.rsplit('.').next().unwrap_or(entity))
             }
-            "transition" | "form" | "anchor" => {
-                format!("Screen {}", short_file(&file.location).trim_end_matches(".xml"))
-            }
+            "transition" | "form" | "anchor" => screen.clone(),
             _ => short_file(shown),
         }
     };
@@ -972,6 +1087,35 @@ fn describe(file: &Prepared<'_>) -> Vec<Json> {
         rows.push(json!({"file": shown, "artifact": owner(artifact),
             "change": format!("− {} {}", artifact.kind, artifact.short_name)}));
     }
+    // the index names what came and went by its id
+    let known = |part: &Part| {
+        let (rows, other) = match part.change {
+            Change::Added => (&after.artifacts, &old_ids),
+            Change::Removed => (&before.artifacts, &new_ids),
+            Change::Changed { .. } => return false,
+        };
+        let in_form = part.parent.as_ref().is_some_and(|(kind, _)| *kind == "form");
+        let kind = if part.kind == "field" && in_form {
+            "form-field"
+        } else {
+            part.kind
+        };
+        rows.iter().any(|row| {
+            row.kind == kind
+                && row.kind != "extend-entity"
+                && !other.contains(row.id.as_str())
+                && (row.short_name == part.name || (kind.ends_with("eca") && row.name.contains(&part.name)))
+        })
+    };
+    let named = parts.iter().filter(|part| !known(part));
+    rows.extend(named.map(|part| {
+        let artifact = match part.entity() {
+            Some(entity) => format!("Entity {entity}"),
+            None if file.kind == moqui_devkit::ArtifactKind::Screen => screen.clone(),
+            None => short_file(shown),
+        };
+        json!({"file": shown, "artifact": artifact, "change": part.said()})
+    }));
     rows
 }
 

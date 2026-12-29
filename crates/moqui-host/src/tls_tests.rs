@@ -23,7 +23,8 @@ pub(crate) fn temp_dir(label: &str) -> PathBuf {
 
 /// A pair for `name`, written as `<name>.crt/.key` in nginx-proxy style.
 fn write_pair(dir: &Path, name: &str) {
-    let key = rcgen::KeyPair::generate().unwrap();
+    // Match the ECDSA signature scheme offered by tls12_client_hello.
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec![name.to_string()])
         .unwrap()
         .self_signed(&key)

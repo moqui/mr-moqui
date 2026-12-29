@@ -24,6 +24,9 @@
 //! request's; the decision's arguments then carry the new session's id. The tool checks that session is the user's,
 //! of the profile asked, and the run drives it with no second approval.
 //!
+//! Approving an `open` or a session's use asks the person for the recent sign-in that typing there themselves asks for
+//! (docs/security/Recent-Auth.md, "An agent's action"); ending one does not.
+//!
 //! In Plan (`moqui_llm::approval::mode`) a session is only read: `run`, `send`, `open` and `end` are refused, also in a
 //! session approved earlier in the run, since they ask for no approval then. A first read still asks, and its approval
 //! covers reading alone, so typing there once Plan has ended asks again.
@@ -359,6 +362,7 @@ fn open_card(ctx: &TurnContext<'_>, args: &Json) -> Result<ApprovalRequest, Tool
             row("profile", "Profile", profile),
             row("cwd", "Directory", shown),
         ],
+        sign_in: approval::SignIn::Shell,
         ..ApprovalRequest::default()
     })
 }
@@ -534,6 +538,11 @@ fn card(args: &Json, session_id: &str, end: bool) -> Result<ApprovalRequest, Too
         changes,
         // not its title, which a program writes
         facts: json!({"session": {"kind": field("kind"), "profile": field("profile"), "directory": field("cwd")}}),
+        sign_in: if end {
+            approval::SignIn::None
+        } else {
+            approval::SignIn::Shell
+        },
         ..ApprovalRequest::default()
     })
 }
@@ -857,6 +866,12 @@ fn outcome(result: Result<ToolOutcome, ToolError>) -> ToolOutcome {
 }
 
 fn approved(ctx: &mut TurnContext<'_>, approval_id: &str, args: &Json) -> ToolOutcome {
+    // the user's edits of the arguments may make an end another act, which its card asked no sign-in for
+    if approval::sign_in_of(approval_id) != approval::SignIn::Shell && arg(args, "action") != Some("end") {
+        const WHY: &str = "Only ending the session was approved, so nothing was done. Ask for it again.";
+        approval::not_run(ctx, approval_id, WHY);
+        return ToolOutcome::Failed(WHY.to_string());
+    }
     if let Err(why) = approval::begin(ctx, approval_id, args) {
         return ToolOutcome::text(why);
     }

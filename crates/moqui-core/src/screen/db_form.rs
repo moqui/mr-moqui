@@ -18,6 +18,12 @@
 //! default, and a row with no `fromDate` is a draft, left out unless drafts are asked for. A `DbFormFieldDependency` in
 //! effect becomes `visible-when` (effect show) or `require-when` (effect require) on its target field. The rows are read
 //! through the entity cache by form and filtered here, so the cache holds one list for every date.
+//!
+//! What is stored is data, and a form's nodes are screen source, whose attributes the renders expand or evaluate. So a
+//! text that is shown (a title, a tooltip, an option's key and text, the attributes of [`SHOWN_ATTRIBUTES`]) is written
+//! as template source that expands to itself, whoever stored it. What a form evaluates (a condition, an `entryName`,
+//! an entity option's text, any other attribute) is written as stored: the entity rules (`Security.eecas.xml`) let only
+//! a user who may store expressions store it.
 
 use std::collections::{HashMap, HashSet};
 
@@ -229,6 +235,64 @@ const DB_SUB_FIELD_ATTRIBUTES: &[&str] = &[
     "validate-field",
 ];
 
+/// The attributes whose value is shown: plain text in every render mode, localized and never expanded. The `text` of a
+/// display-entity is not one: it is the template of the record's text, as an entity option's is.
+const SHOWN_ATTRIBUTES: &[&str] = &[
+    "title",
+    "tooltip",
+    "text",
+    "alt",
+    "prefix",
+    "badge",
+    "confirmation",
+    "current-description",
+    "default-text",
+    "default-value",
+    "disable-message",
+    "background-message",
+];
+/// The attributes that are a number, a flag (true or false) or a kind of date, and are data when their value is one.
+const NUMBER_ATTRIBUTES: &[&str] = &["size", "maxlength", "max-length", "cols", "rows", "minute-stepping"];
+const FLAG_ATTRIBUTES: &[&str] = &[
+    "allow-empty",
+    "allow-multiple",
+    "auto-year",
+    "autogrow",
+    "combo-box",
+    "disabled",
+    "ignore-case",
+    "multiple",
+    "read-only",
+    "required-manual-select",
+];
+const DATE_TYPES: &[&str] = &["date", "time", "timestamp", "date-time"];
+
+/// Whether a `DbFormFieldAttribute` is data in every render mode: a text that is shown, or a number, flag, date type or
+/// format whose value is one. Any other is a part of the screen's source (an expression, a URL, a style, unencoded
+/// text), which `UserSecurityChecks.assertFormAttribute` lets only a user who may store expressions store. A `text`
+/// with `${}` is not data, since the field may be or become a display-entity.
+pub(crate) fn attribute_is_data(name: &str, value: &str) -> bool {
+    let value = value.trim();
+    if value.is_empty() {
+        return true;
+    }
+    match name {
+        "text" => !value.contains("${"),
+        "type" => DATE_TYPES.contains(&value),
+        "format" => value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || " #,.:/_%-".contains(ch)),
+        _ if NUMBER_ATTRIBUTES.contains(&name) => value.chars().all(|ch| ch.is_ascii_digit()),
+        _ if FLAG_ATTRIBUTES.contains(&name) => matches!(value, "true" | "false"),
+        _ => SHOWN_ATTRIBUTES.contains(&name),
+    }
+}
+
+/// Set an attribute that is shown to the text it is: the renders expand it to `text` again.
+fn set_shown(node: &MNode, name: &str, text: &str) {
+    node.set_attribute(name, super::saved_finds::template_literal(text));
+}
+
 /// The XML of the form a `DbForm` makes as of a date, for `ec.screen.getFormNode("DbForm#id", asOf, drafts)`.
 ///
 /// # Errors
@@ -304,7 +368,7 @@ pub(super) fn db_form_node(form_id: &str, as_of: AsOf) -> Result<MNode, Error> {
         for attribute in ["title", "tooltip"] {
             let value = db_text(db_field, attribute);
             if !value.is_empty() {
-                sub.set_attribute(attribute, value);
+                set_shown(&sub, attribute, &value);
             }
         }
         if db_text(db_field, "isRequired") == "Y" {
@@ -321,7 +385,10 @@ pub(super) fn db_form_node(form_id: &str, as_of: AsOf) -> Result<MNode, Error> {
         };
         for attribute in of_field("moqui.screen.form.DbFormFieldAttribute")?.iter() {
             let name = db_text(attribute, "attributeName");
-            let value = db_text(attribute, "value");
+            let mut value = db_text(attribute, "value");
+            if SHOWN_ATTRIBUTES.contains(&name.as_str()) && !(name == "text" && widget_name == "display-entity") {
+                value = super::saved_finds::template_literal(&value);
+            }
             if DB_FIELD_ATTRIBUTES.contains(&name.as_str()) {
                 field.set_attribute(name, value);
             } else if DB_SUB_FIELD_ATTRIBUTES.contains(&name.as_str()) {
@@ -353,8 +420,8 @@ pub(super) fn db_form_node(form_id: &str, as_of: AsOf) -> Result<MNode, Error> {
         for (sequence_num, from_entity, option) in combined {
             if !from_entity {
                 let node = widget.append("option");
-                node.set_attribute("key", db_text(option, "keyValue"));
-                node.set_attribute("text", db_text(option, "text"));
+                set_shown(&node, "key", &db_text(option, "keyValue"));
+                set_shown(&node, "text", &db_text(option, "text"));
                 continue;
             }
             let options_node = widget.append("entity-options");

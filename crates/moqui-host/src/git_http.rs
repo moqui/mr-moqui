@@ -23,6 +23,7 @@
 //! Credentials are taken only over HTTPS (the listener, or `X-Forwarded-Proto` behind the proxy that
 //! `webapp-list/webapp[webroot]@client-ip-header` names), from loopback, or with `git-server` `allow-http="true"`.
 
+// hemp: framework:interface/GitAccess
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;

@@ -32,6 +32,7 @@ use serde_json::{json, Value as Json};
 mod database;
 mod deploy;
 mod docker_real;
+mod environments;
 mod kinds;
 mod link;
 mod monitor;
@@ -82,6 +83,19 @@ pub(super) fn load(facade: &EntityFacade, file: &str) {
         )
         .unwrap()
     });
+}
+
+/// How many notifications of `topic` are stored.
+pub(super) fn notices_of(facade: &EntityFacade, topic: &str) -> usize {
+    sys(|| {
+        facade
+            .find("moqui.security.user.NotificationMessage")
+            .unwrap()
+            .eq("topic", Value::string(topic))
+            .list()
+            .unwrap()
+            .len()
+    })
 }
 
 pub(super) fn sys<T>(work: impl FnOnce() -> T) -> T {
@@ -365,7 +379,7 @@ impl Vault {
         let sealed = self
             .maker
             .op(
-                json!({ "op": "item_seal", "vault_id": self.vault_id, "item_id": item_id, "key_version": 1,
+                json!({ "op": "item_seal", "revision": 1, "vault_id": self.vault_id, "item_id": item_id, "key_version": 1,
                         "label": label, "body": body.to_string() }),
             )
             .unwrap();

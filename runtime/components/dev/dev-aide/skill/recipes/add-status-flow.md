@@ -5,7 +5,7 @@ description: Use when the user wants records to move through statuses: a status 
 kind: procedure
 screens: [/apps, /apps/dev]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [status, workflow, state machine]
 risk: confirm
@@ -17,5 +17,6 @@ with its tag before the field (moqui-dev, Designs and their code).
 ## Steps
 1. Ask the statuses and which moves are allowed.
 2. `propose_edit`: a `statusId` field with a `one` relationship to `moqui.basic.StatusItem` (an `extend-entity` for an
-   upstream entity), and in the site's seed data the `StatusType`, a `StatusItem` per status and a
+   upstream entity), and in the site's seed data the `StatusType`, a `StatusItem` per status, the `StatusFlow` with the
+   component's name in `managedBy` (a flow without it is taken for the instance's own, which Tools changes) and a
    `StatusFlowTransition` per move.

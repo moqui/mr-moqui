@@ -30,11 +30,13 @@ use str0m::media::{
     Direction, KeyframeRequest, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid, Rid, Rids, Simulcast,
     SimulcastLayer,
 };
-use str0m::{Event, IceConnectionState, Input, Output, Rtc};
+use str0m::{Event, IceConnectionState, Input, Output, Rtc, RtcError};
 
-use super::relay::{Relay, RelayMessage, RelayTrack};
+use super::relay::{tagged, Relay, RelayMessage, RelayTrack};
 use super::{Layer, LegKey, PeerId, Proto, SfuConfig, SfuError, SfuEvent, SfuOutput, Source, Transmit};
+use crate::allowance::Allowance;
 use crate::tap::Kind;
+use crate::voices::ice_name;
 
 /// A keyframe is asked of a publisher's layer at most this often.
 const KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
@@ -48,6 +50,12 @@ const ESTIMATE_REPORT_SHARE: f64 = 0.1;
 const LOUDNESS_WEIGHT: f32 = 0.3;
 /// A leg not heard for this long is silent.
 const LOUDNESS_STALE: Duration = Duration::from_secs(1);
+/// The publishers a leg's layer choices are kept for, and the mids its declared sources are: past it those of no track
+/// it has go. A call has far fewer.
+const MAX_CHOICES: usize = 512;
+/// The remote candidates taken of a leg, in its SDP and trickled: a browser names a few dozen, more as its network
+/// changes. Past it one is left out, which costs nothing: the SFU answers a browser's checks from any address.
+const MAX_REMOTE_CANDIDATES: usize = 256;
 
 /// A track a leg publishes. The publishing peer owns it; subscribers hold a [`Weak`], so it ends with its peer.
 #[derive(Debug)]
@@ -238,6 +246,8 @@ pub(super) struct Peer {
     pub(super) screen_of: Option<Arc<str>>,
     sources: HashMap<Mid, Source>,
     wanted: HashMap<Arc<str>, Option<Layer>>,
+    /// The remote candidates it was given ([`MAX_REMOTE_CANDIDATES`]).
+    remote_candidates: usize,
     estimate_kbps: Option<u64>,
     reported_kbps: Option<u64>,
     last_layers: Instant,
@@ -247,10 +257,15 @@ pub(super) struct Peer {
     loudness: HashMap<Arc<str>, (f32, Instant)>,
     /// A relay link to another media node, not a leg (W7).
     pub relay: Option<Relay>,
+    /// What is left of the datagrams it may send ([`SfuConfig::leg_packets_per_second`]).
+    pub allowance: Allowance,
+    /// The name of its ICE session at this end, which its checks carry.
+    pub ice_name: String,
 }
 
 impl Peer {
-    pub fn new(id: PeerId, key: LegKey, generation: u64, rtc: Rtc, now: Instant) -> Self {
+    pub fn new(id: PeerId, key: LegKey, generation: u64, mut rtc: Rtc, now: Instant) -> Self {
+        let ice_name = ice_name(&mut rtc);
         Peer {
             id,
             key,
@@ -267,12 +282,15 @@ impl Peer {
             screen_of: None,
             sources: HashMap::new(),
             wanted: HashMap::new(),
+            remote_candidates: 0,
             estimate_kbps: None,
             reported_kbps: None,
             last_layers: now,
             events: Vec::new(),
             loudness: HashMap::new(),
             relay: None,
+            allowance: Allowance::default(),
+            ice_name,
         }
     }
 
@@ -424,13 +442,26 @@ impl Peer {
             return;
         }
         if let Err(e) = self.rtc.handle_input(input) {
-            tracing::warn!(
-                "call {} leg {}: media input failed, leg disconnected: {e}",
-                self.key.room,
-                self.key.leg
-            );
-            self.rtc.disconnect();
+            self.failed(&e);
         }
+    }
+
+    /// Ends the leg: it is removed as the SFU next polls it.
+    pub fn end(&mut self, why: &str) {
+        tracing::warn!("call {} leg {}: disconnected: {why}", self.key.room, self.key.leg);
+        self.rtc.disconnect();
+    }
+
+    /// An error of the peer's media ends its leg, but for a payload that is not what its codec says: str0m has taken it
+    /// off its queue, so that packet alone is lost and the leg goes on.
+    fn failed(&mut self, e: &RtcError) {
+        let (room, leg) = (&self.key.room, &self.key.leg);
+        if matches!(e, RtcError::Packet(..)) {
+            tracing::debug!("call {room} leg {leg}: a malformed media payload was dropped: {e}");
+            return;
+        }
+        tracing::warn!("call {room} leg {leg}: media failed, leg disconnected: {e}");
+        self.rtc.disconnect();
     }
 
     /// Polls the peer until its next timeout, sending what is for the caller to `out` and what is for the other peers
@@ -457,18 +488,14 @@ impl Peer {
                     proto: Proto::from_protocol(t.proto),
                     source: t.source,
                     destination: t.destination,
-                    contents: t.contents.into(),
+                    contents: match &self.relay {
+                        Some(relay) => tagged(relay.link, &t.contents),
+                        None => t.contents.into(),
+                    },
                 })),
                 Ok(Output::Event(e)) => self.handle_event(e, config, now, out, propagated),
-                Err(e) => {
-                    tracing::warn!(
-                        "call {} leg {}: media failed, leg disconnected: {e}",
-                        self.key.room,
-                        self.key.leg
-                    );
-                    self.rtc.disconnect();
-                    return now;
-                }
+                // an ended leg is seen as the loop starts again
+                Err(e) => self.failed(&e),
             }
         }
     }
@@ -581,7 +608,23 @@ impl Peer {
     }
 
     pub fn set_wanted(&mut self, publisher: &str, layer: Option<Layer>) {
+        if self.wanted.len() >= MAX_CHOICES && !self.wanted.contains_key(publisher) {
+            let publishers: std::collections::HashSet<Arc<str>> = self
+                .tracks_out
+                .iter()
+                .filter_map(|o| o.track_in.upgrade())
+                .map(|track| Arc::clone(&track.leg))
+                .collect();
+            self.wanted.retain(|leg, _| publishers.contains(leg));
+        }
         self.wanted.insert(publisher.into(), layer);
+    }
+
+    /// Counts `count` more remote candidates of the leg: how many of them it may add.
+    pub fn take_candidates(&mut self, count: usize) -> usize {
+        let room = MAX_REMOTE_CANDIDATES.saturating_sub(self.remote_candidates).min(count);
+        self.remote_candidates += room;
+        room
     }
 
     pub fn wanted_layer(&self, publisher: &str) -> Option<Layer> {
@@ -601,6 +644,11 @@ impl Peer {
 
     pub fn set_source(&mut self, mid: &str, source: Source) {
         let mid = Mid::from(mid);
+        if self.sources.len() >= MAX_CHOICES && !self.sources.contains_key(&mid) {
+            let tracks_in = &self.tracks_in;
+            self.sources
+                .retain(|mid, _| tracks_in.iter().any(|t| t.track.mid == *mid));
+        }
         self.sources.insert(mid, source);
         if let Some(t) = self.tracks_in.iter().find(|t| t.track.mid == mid) {
             if t.track.source() != source {
@@ -1103,6 +1151,7 @@ impl Peer {
                     .sdp_api()
                     .accept_answer(pending, answer)
                     .map_err(|e| SfuError::BadSdp(e.to_string()))?;
+                self.ice_name = ice_name(&mut self.rtc);
                 for o in &mut self.tracks_out {
                     if let OutState::Negotiating(m) = o.state {
                         o.state = OutState::Open(m);
@@ -1129,6 +1178,7 @@ impl Peer {
             .sdp_api()
             .accept_offer(offer)
             .map_err(|e| SfuError::BadSdp(e.to_string()))?;
+        self.ice_name = ice_name(&mut self.rtc);
         for o in &mut self.tracks_out {
             match o.state {
                 OutState::Negotiating(_) => o.state = OutState::ToOpen,

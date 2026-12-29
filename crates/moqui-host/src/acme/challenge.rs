@@ -71,7 +71,7 @@ pub(crate) fn certificate(
     name: &str,
     digest: &[u8; 32],
 ) -> Result<(rustls::pki_types::CertificateDer<'static>, PrivateKeyDer<'static>), String> {
-    let key = rcgen::KeyPair::generate().map_err(|err| format!("a key: {err}"))?;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(|err| format!("a key: {err}"))?;
     let mut params = rcgen::CertificateParams::new(vec![name.to_string()]).map_err(|err| format!("the name: {err}"))?;
     params.custom_extensions = vec![rcgen::CustomExtension::new_acme_identifier(digest)];
     let cert = params.self_signed(&key).map_err(|err| format!("signing: {err}"))?;

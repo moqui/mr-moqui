@@ -481,7 +481,7 @@ fn mail_crosses_the_edge_node_both_ways_and_waits_while_the_link_is_down() {
         rows(
             &edge,
             "moqui.edge.EdgeQueueItem",
-            &[("kind", "mail"), ("statusEnumId", "EqsPending")],
+            &[("kind", "mail"), ("statusId", "EqsPending")],
         )
     };
     wait_until(Duration::from_secs(5), "the item delivered", || pending().is_empty());
@@ -600,7 +600,7 @@ fn mail_crosses_the_edge_node_both_ways_and_waits_while_the_link_is_down() {
     let mut between = 0;
     while started.elapsed() < Duration::from_millis(500) {
         let waiting = out_item("EDGE_OUT_1");
-        assert_eq!(waiting.get("statusEnumId").map(String::as_str), Some("EqsPending"));
+        assert_eq!(waiting.get("statusId").map(String::as_str), Some("EqsPending"));
         if waiting.get("leaseOwner").is_none_or(String::is_empty) {
             between += 1;
             assert_eq!(
@@ -900,7 +900,7 @@ fn the_moqui_mta_takes_port_25_and_delivers_to_the_mx() {
     assert!(verdict.summary.contains("dkim=pass"), "{verdict:?}");
     wait_until(Duration::from_secs(10), "the delivery done", || {
         rows(&edge, "moqui.edge.EdgeMailDelivery", &[("queueItemId", &item)])[0]
-            .get("statusEnumId")
+            .get("statusId")
             .map(String::as_str)
             == Some("EmdSent")
     });

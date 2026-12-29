@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations on an outline's text (plans/Dev-HEMP.md §7.2).
+//! The operations on an outline's text (plans/archive/Dev-HEMP.md §7.2).
 
 use super::super::test_support::{input, pack};
 use super::*;
@@ -111,6 +111,23 @@ fn an_outline_takes_sections_elements_and_fields_in_the_schemas_order() {
     let text = set_outline_text(&text, Some("Pack shipment"), Some("Where a packer packs")).unwrap();
     assert!(text.contains(r#"title="Pack shipment""#), "{text}");
     assert!(set_outline_text(&text, Some(""), None).is_err());
+}
+
+#[test]
+fn what_an_element_says_already_stays_as_it_is_written() {
+    let wrapped = r#"<screen-outline title="Pack">
+    <section id="s1"><element id="e1" kind="form" label="Pack"><shows>the lines of
+            the order</shows><response><![CDATA[a <b> row]]></response></element></section>
+</screen-outline>
+"#;
+    let input = ElementInput {
+        label: Some("Packed".into()),
+        shows: Some("the lines of the order".into()),
+        response: Some("a <b> row".into()),
+        ..ElementInput::default()
+    };
+    let saved = update_element_text(wrapped, "e1", &input).unwrap();
+    assert_eq!(saved, wrapped.replace("label=\"Pack\"", "label=\"Packed\""));
 }
 
 #[test]

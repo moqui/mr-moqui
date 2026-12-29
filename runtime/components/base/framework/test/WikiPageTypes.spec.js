@@ -69,30 +69,37 @@ spec({
         make("moqui.security.UserAccount", {userId: writerId, username: "spec.wt.user", userFullName: "Spec Wiki Writer"})
         make("moqui.security.UserAccount", {userId: dbaId, username: "spec.wt.dba", userFullName: "Spec Wiki DBA"})
         make("moqui.security.UserGroup", {userGroupId: "SPEC_WT_DBA_GROUP", description: "Spec wiki DBA"})
-        make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_WT_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp})
-        make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp})
-        // an ADMIN without DATABASE_ADMIN, and the DBA an ADMIN too, for the space settings written as from System
-        make("moqui.security.UserAccount", {userId: adminId, username: "spec.wt.admin", userFullName: "Spec Wiki Admin"})
-        make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp})
-        make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_WT_DBA_GROUP", userPermissionId: "DATABASE_ADMIN", fromDate: ec.user.nowTimestamp})
+            make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_DBA_GROUP", userId: dbaId, fromDate: ec.user.nowTimestamp})
+            // an ADMIN without DATABASE_ADMIN, and the DBA an ADMIN too, for the space settings written as from System
+            make("moqui.security.UserAccount", {userId: adminId, username: "spec.wt.admin", userFullName: "Spec Wiki Admin"})
+            make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: adminId, fromDate: ec.user.nowTimestamp})
+            make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: dbaId, fromDate: ec.user.nowTimestamp})
+        })
         // any HTML in a space is WIKI_ANY_HTML's (granted to ADMIN by seed): a holder outside ADMIN
         make("moqui.security.UserAccount", {userId: htmlId, username: "spec.wt.html", userFullName: "Spec Wiki HTML"})
         make("moqui.security.UserGroup", {userGroupId: "SPEC_WT_HTML_GROUP", description: "Spec wiki any HTML"})
-        make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_WT_HTML_GROUP", userPermissionId: "WIKI_ANY_HTML", fromDate: ec.user.nowTimestamp})
-        make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_HTML_GROUP", userId: htmlId, fromDate: ec.user.nowTimestamp})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.UserGroupPermission", {userGroupId: "SPEC_WT_HTML_GROUP", userPermissionId: "WIKI_ANY_HTML", fromDate: ec.user.nowTimestamp})
+            make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_HTML_GROUP", userId: htmlId, fromDate: ec.user.nowTimestamp})
+        })
         // the holder and the writer write a space's row with authorization on (spaceWrite), as an app's screen grants it
         make("moqui.security.UserGroup", {userGroupId: "SPEC_WT_SPACES", description: "Spec wiki space writers"})
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_SPACES", userId: htmlId, fromDate: ec.user.nowTimestamp})
         make("moqui.security.UserGroupMember", {userGroupId: "SPEC_WT_SPACES", userId: writerId, fromDate: ec.user.nowTimestamp})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_WT_SPACES", description: "Spec wiki space rows"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: "SPEC_WT_SPACES", artifactName: "moqui.resource.wiki.WikiSpace",
-            artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SPEC_WT_SPACES", userGroupId: "SPEC_WT_SPACES", artifactGroupId: "SPEC_WT_SPACES",
-            authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_WT_SPACES", description: "Spec wiki space rows"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: "SPEC_WT_SPACES", artifactName: "moqui.resource.wiki.WikiSpace",
+                artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: "SPEC_WT_SPACES", userGroupId: "SPEC_WT_SPACES", artifactGroupId: "SPEC_WT_SPACES",
+                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+        })
         ec.artifactExecution.enableAuthz()
         const members = [{userId: dbaId, allowUpdate: "Y"}]
         invokeAs("spec.wt.user", "create#WikiSpace", {wikiSpaceId: "SPWTYP", description: "Spec page types", memberList: members})
-        invokeAs("spec.wt.user", "create#WikiSpace", {wikiSpaceId: "SPWTANY", description: "Spec any HTML", allowAnyHtml: "Y"})
+        invokeAs("spec.wt.html", "create#WikiSpace", {wikiSpaceId: "SPWTANY", description: "Spec any HTML",
+            allowAnyHtml: "Y", memberList: [{userId: writerId, allowUpdate: "Y"}]})
         invokeAs("spec.wt.dba", "create#WikiSpace", {wikiSpaceId: "SPWTSCR", description: "Spec script pages", allowScriptPages: "Y"})
         invokeAs("spec.wt.dba", "create#WikiSpace", {wikiSpaceId: "SPWTHID", description: "Spec hidden", restrictView: "Y"})
         // script pages allowed, none written yet: a copy by a user without DATABASE_ADMIN is a plain space

@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     get#LinkShare's: at most location@link-max-views-per-minute a minute, a wrong secret counted on the link and the
     link refused after location@link-max-failed-tries of them or once its share has ended. No terminal twin is needed
     (no terminal guest): the tui text says to open it in a browser. -->
+<!-- hemp: tools:outline/LocationShares -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-include="false" default-menu-title="Shared location" render-modes="qvue,tui" server-static="qvue">
 

@@ -38,7 +38,7 @@ use moqui_lib::age::{Encryptor, Recipient};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
-use super::embedded::ToolTarget;
+use super::embedded::{ToolTarget, DUMP_ARGS};
 use super::entity_db::EntityDb;
 use super::postgres::{PostgresConn, PostgresDriver};
 
@@ -179,7 +179,14 @@ fn backup_one(
         archive_name(&target.prefix, stamp, Tier::Daily, false)
     };
     let kind = if dump {
-        dump_one(dir, target, &name, request.timeout, recipient)?;
+        dump_one(
+            dir,
+            target,
+            &name,
+            request.timeout,
+            recipient,
+            &request.exclude_table_data,
+        )?;
         "dump".to_string()
     } else {
         let from = next_incremental(dir, target, request.full_every, request.chain_incrementals)?;
@@ -219,11 +226,13 @@ fn dump_one(
     name: &str,
     timeout: Duration,
     recipient: Option<&Recipient>,
+    exclude_table_data: &[String],
 ) -> Result<(), Error> {
     let partial = dir.join(format!("{name}.partial"));
     let bin = tool_bin(&target.bin_dir, "pg_dump");
     let mut args = connect_args(target);
-    args.push("--format=custom".to_string());
+    args.extend(DUMP_ARGS.map(str::to_string));
+    args.extend(exclude_data_args(exclude_table_data));
     // sealed, the archive comes on pg_dump's stdout and only its sealed bytes are written (SEC-CLI-114)
     if recipient.is_none() {
         args.push("--file".to_string());
@@ -248,6 +257,15 @@ fn dump_one(
         return Err(Error::new(format!("publish {name}")).with_source(err));
     }
     Ok(())
+}
+
+/// The `pg_dump` arguments that keep the definitions of the tables `patterns` name and none of their rows. A pattern
+/// that names no table of the database dumped is no error.
+fn exclude_data_args(patterns: &[String]) -> Vec<String> {
+    patterns
+        .iter()
+        .map(|pattern| format!("--exclude-table-data={pattern}"))
+        .collect()
 }
 
 /// An empty file at `path` that only this user may read (`0600`), an older partial one emptied.
@@ -286,7 +304,7 @@ fn take_physical(
     if let Some(source) = &from {
         args.push(format!("--incremental={}", source.manifest.display()));
     }
-    if let Err(err) = run_bounded(&bin, &args, &target.password, timeout) {
+    if let Err(err) = run_bounded(&bin, &args, &target.replication_password, timeout) {
         remove_partial(&partial);
         if from.is_some() && fallback_full(&err) {
             tracing::error!("incremental backup of {} failed, taking a full: {err}", target.prefix);
@@ -297,7 +315,7 @@ fn take_physical(
     let kind = if from.is_some() { "incremental" } else { "full" };
     if from.is_none() {
         let verify = tool_bin(&target.bin_dir, "pg_verifybackup");
-        if let Err(err) = run_bounded(&verify, &[partial.display().to_string()], &target.password, timeout) {
+        if let Err(err) = run_bounded(&verify, &[partial.display().to_string()], "", timeout) {
             remove_partial(&partial);
             return Err(err);
         }
@@ -375,7 +393,7 @@ fn incremental_parent<'a>(
 }
 
 fn show_summarize_wal(target: &ToolTarget) -> Result<String, Error> {
-    let mut conn = connect_superuser(target)?;
+    let mut conn = connect(target)?;
     let rows = conn.query_once("SHOW summarize_wal", &[])?;
     let Some((_, value)) = rows.first().and_then(|row| row.columns.first()) else {
         return Err(Error::new(format!(
@@ -389,7 +407,7 @@ fn show_summarize_wal(target: &ToolTarget) -> Result<String, Error> {
     }
 }
 
-fn connect_superuser(target: &ToolTarget) -> Result<PostgresConn, Error> {
+fn connect(target: &ToolTarget) -> Result<PostgresConn, Error> {
     #[cfg(unix)]
     {
         PostgresDriver::unix_socket(&target.username, &target.database, &target.host)
@@ -647,7 +665,7 @@ fn require_incremental_tools(targets: &[ToolTarget]) -> Result<(), Error> {
 fn basebackup_args(target: &ToolTarget) -> Vec<String> {
     vec![
         "--username".to_string(),
-        target.username.clone(),
+        target.replication_username.clone(),
         "--port".to_string(),
         target.port.to_string(),
         "--no-password".to_string(),
@@ -814,8 +832,11 @@ fn tool_error(name: &str, status: &std::process::ExitStatus, stderr: &[u8]) -> E
 
 #[cfg(unix)]
 fn kill_group(child: &mut std::process::Child) {
-    let pid = child.id();
-    let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).status();
+    // by kill(2), not the `kill` program: procps-ng 4.0.4's before Debian's 4.0.4-8 (Ubuntu 24.04's) misreads a
+    // negative pid as an option and may signal every process of the user (procps-ng commit bfbaf43a)
+    if let Some(pid) = i32::try_from(child.id()).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
     let _ = child.kill();
     let _ = child.wait();
 }

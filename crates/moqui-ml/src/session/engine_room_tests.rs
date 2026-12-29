@@ -485,3 +485,25 @@ fn speech_holds_a_prompt_back_and_no_reply() {
     assert_eq!(ran(prompt.wait()), 3);
     assert!(started.elapsed() < Duration::from_secs(2), "it ran as the speech ended");
 }
+
+/// An image's next step waits while speech runs on its GPU.
+#[test]
+fn an_image_gives_way_to_speech_between_its_steps() {
+    let scratch = Scratch::new("image-waits");
+    let (engine, _) = pretending(&[("cuda:0", 14 * GIB)], EngineConfig::default());
+    let script = "({load() { return {} }, generate_image(m, p, o, onStep) { onStep({step: 0}); \
+                  return {width: 1, height: 1, pixels: new Uint8Array(3)} }})";
+    let session = open(&engine, &scripted(&scratch, "painter", Mode::Image, script));
+    let speaking = engine.inner.speech.begin(Mode::Tts, Some("cuda:0"));
+    let started = Instant::now();
+    let image = session.send(Request::GenerateImage {
+        prompt: String::new(),
+        options: serde_json::json!({}),
+        images: Vec::new(),
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    drop(speaking);
+    assert!(matches!(image.wait(), Ok(Response::Image { .. })));
+    let took = started.elapsed();
+    assert!((100..4000).contains(&took.as_millis()), "{took:?}");
+}

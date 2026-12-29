@@ -1,0 +1,8 @@
+{
+    "version": 1,
+    "id": "folding-rule",
+    "agentId": "example-folding-rule",
+    "at": {"space": "exampleyard", "character": "folding-rule"},
+    "app": "exampleYard",
+    "fallback": "exampleYard/Work"
+}

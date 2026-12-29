@@ -77,6 +77,7 @@ fn database() -> ContainerSpec {
         entrypoint: Vec::new(),
         secrets: vec![secret("postgres-password", PASSWORD)],
         pull: false,
+        gpu: None,
         allow_host_access: false,
     }
 }
@@ -241,7 +242,7 @@ fn on_docker_the_secret_files_are_put_into_the_created_container_before_it_start
     assert_eq!(info.image_id, format!("sha256:{}", "ab".repeat(32)));
     assert_eq!(
         info.repo_digests,
-        [format!("example.com/app@sha256:{}", "ab".repeat(32))]
+        Some(vec![format!("example.com/app@sha256:{}", "ab".repeat(32))])
     );
     assert_eq!(info.labels["moqui.instance"], "pg-main");
     assert_eq!(host.logs(&id, 50).unwrap(), "pg-main started\nready\n");
@@ -567,6 +568,12 @@ fn an_images_volumes_are_read() {
     assert_eq!(host.image_volumes("missing/app:1").unwrap(), None);
     host.pull("missing/app:1").unwrap();
     assert_eq!(host.image_volumes("missing/app:1").unwrap(), Some(Vec::new()));
+    // by its digest, as a rollback names it
+    host.pull("missing/other@sha256:0a1b").unwrap();
+    assert_eq!(
+        host.image_volumes("missing/other@sha256:0a1b").unwrap(),
+        Some(Vec::new())
+    );
     assert!(
         engine
             .calls()
@@ -594,7 +601,13 @@ fn volumes_and_networks_are_made_inspected_and_removed() {
     host.remove_volume("pg-main-data").unwrap();
     assert!(host.create_volume("../x", &[]).is_err());
 
-    host.create_network("moqui-prod", &json!({}), false).unwrap();
+    assert_eq!(host.network_labels("moqui-prod").unwrap(), None);
+    host.create_network("moqui-prod", &json!({ "moqui.environment": "prod" }), false)
+        .unwrap();
+    assert_eq!(
+        host.network_labels("moqui-prod").unwrap(),
+        Some([("moqui.environment".to_string(), "prod".to_string())].into())
+    );
     assert!(
         host.create_network("moqui-prod", &json!({}), false).is_err(),
         "there already"

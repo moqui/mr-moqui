@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== ScheduledScreen Services ========== -->
 
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreens" authenticate="anonymous-all">
         <actions>
             <entity-find entity-name="moqui.screen.ScreenScheduled" list="screenScheduledList" cache="true">
@@ -39,12 +40,15 @@ along with this software (see the LICENSE.md file). If not, see
             </iterate>
         </actions>
     </service>
+    <!-- hemp: framework:process/SendSavedList -->
     <service verb="render" noun="ScheduledScreen" authenticate="anonymous-all">
         <in-parameters>
             <parameter name="screenScheduledId" required="true"/>
         </in-parameters>
         <actions>
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="screenScheduled" cache="true"/>
+            <!-- deleted since the job queued this run, as with its saved find -->
+            <if condition="screenScheduled == null"><return/></if>
             <!-- a report schedule's facts are its moqui.report.ReportSchedule: the report engine sends it -->
             <entity-find-one entity-name="moqui.report.ReportSchedule" value-field="reportSchedule"/>
             <if condition="reportSchedule?.reportDefinitionId">
@@ -76,6 +80,7 @@ along with this software (see the LICENSE.md file). If not, see
                 Locking the parent first also keeps two runs from deadlocking on MySQL at REPEATABLE READ, where a
                 for-update find of a missing row takes a gap lock that the other run's insert waits for. -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduled" value-field="lockedScheduled" for-update="true" cache="false"/>
+            <if condition="lockedScheduled == null"><return/></if>
             <!-- get the lock record with for-update to make sure we're the only one running, if no record create one to lock -->
             <entity-find-one entity-name="moqui.screen.ScreenScheduledLock" value-field="screenScheduledLock" for-update="true"/>
             <if condition="screenScheduledLock == null">
@@ -97,58 +102,98 @@ along with this software (see the LICENSE.md file). If not, see
                 const lastPath = screenPath.substring(screenPath.lastIndexOf("/") + 1)
                 const filename = lastPath + "-" + ec.l10n.format(ec.user.nowTimestamp, "yyyy-MM-dd-HH-mm") + "." + extension
 
-                emailSubject = ec.resource.expand(screenScheduled.emailSubject || "", null)
+                // The subject of a user's schedule is the user's text (a saved find's description, My Account's edit of it), so
+                // it is not expanded: only the date expression formSaveFind puts after the description is replaced
+                emailSubject = screenScheduled.userId
+                    ? String(screenScheduled.emailSubject || "").replaceAll('${ec.l10n.format(ec.user.nowTimestamp, null)}',
+                        () => ec.l10n.format(ec.user.nowTimestamp, null))
+                    : ec.resource.expand(screenScheduled.emailSubject || "", null)
                 if (!emailSubject) emailSubject = `Scheduled Report ${lastPath} ${ec.l10n.format(ec.user.nowTimestamp, null)}`
 
                 bodyParameters = {pageNoLimit: 'true', emailSubject: emailSubject, title: emailSubject, screenPath: screenPath, webHostName: webHostName}
                 for (const [key, value] of Object.entries(bodyParameters)) context[key] = value
 
-                // login user before rendering screen, render as user
-                if (userAccount != null) ec.user.internalLoginUser(userAccount.username)
+                // What the page the find was scheduled in was opened for, such as one organization of several, and the email's
+                // link has it (ScreenRenderEmail.xml)
+                const pageText = String(screenScheduled.pageParameters || "")
+                const pageParameters = Object.fromEntries(pageText.split("&").filter(Boolean)
+                    .map(pair => pair.split("=").map(part => decodeURIComponent(part.replaceAll("+", " ")))))
+                if (pageText) bodyParameters.pageParameters = pageText
 
-                // A saved form-list find goes to the render as formListFindId, which applies its parameters, order and
-                // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
-                const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
-                        .screenPath(screenPath).renderMode(renderMode)
-                if (formListFindId) screenRender.parameters({formListFindId: formListFindId})
-                // TODO: consider config or something for protocol and port
-                if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)
-                if (renderMode == "xsl-fo") {
-                    // TODO: consider making this configurable on ScreenScheduled or something
-                    layoutMaster = "letter-landscape"
-                } else {
-                    // xsl-fo needs the full render path for header/footer, others better just the last screen
-                    screenRender.lastStandalone("true")
-                }
+                // The render, and what is read of it after: the attachment, and the form-list counters, which are on the shared
+                // map of the execution context that renders
+                const render = () => {
+                    let attachment = null
+                    // A saved form-list find goes to the render as formListFindId, which applies its parameters, order and
+                    // columns as for a request that names it; Java also adds those parameters to the email bodyParameters
+                    const screenRender = ec.screen.makeRender().webappName(webappName).rootScreenFromHost(webHostName || 'localhost')
+                            .screenPath(screenPath).renderMode(renderMode)
+                    screenRender.parameters(formListFindId ? {...pageParameters, formListFindId: formListFindId} : pageParameters)
+                    ec.context.sharedMap._pageParameters = null
+                    // TODO: consider config or something for protocol and port
+                    if (webHostName) screenRender.baseLinkUrl(`https://${webHostName}`)
+                    if (renderMode == "xsl-fo") {
+                        // TODO: consider making this configurable on ScreenScheduled or something
+                        layoutMaster = "letter-landscape"
+                    } else {
+                        // xsl-fo needs the full render path for header/footer, others better just the last screen
+                        screenRender.lastStandalone("true")
+                    }
 
-                if (ec.screen.isRenderModeText(renderMode)) {
-                    const screenText = screenRender.render()
-                    if (screenText != null && screenText.trim().length > 0) {
-                        if (renderMode == "xsl-fo") {
-                            // ResourceFacade.xslFoTransform() turns the html-print document into PDF bytes
-                            try {
-                                const pdfBytes = ec.resource.xslFoTransform(screenText, null, null, "application/pdf")
-                                attachmentInfo = {fileName: filename, contentType: "application/pdf", contentBytes: pdfBytes}
-                            } catch (e) {
-                                ec.logger.warn(`Error generating PDF from XSL-FO: ${e}`)
+                    if (ec.screen.isRenderModeText(renderMode)) {
+                        const screenText = screenRender.render()
+                        if (screenText != null && screenText.trim().length > 0) {
+                            if (renderMode == "xsl-fo") {
+                                // ResourceFacade.xslFoTransform() turns the html-print document into PDF bytes
+                                try {
+                                    const pdfBytes = ec.resource.xslFoTransform(screenText, null, null, "application/pdf")
+                                    attachment = {fileName: filename, contentType: "application/pdf", contentBytes: pdfBytes}
+                                } catch (e) {
+                                    ec.logger.warn(`Error generating PDF from XSL-FO: ${e}`)
+                                }
+                            } else {
+                                const mimeType = ec.screen.getMimeTypeByMode(renderMode)
+                                attachment = {fileName: filename, contentType: mimeType, contentText: screenText}
                             }
-                        } else {
-                            const mimeType = ec.screen.getMimeTypeByMode(renderMode)
-                            attachmentInfo = {fileName: filename, contentType: mimeType, contentText: screenText}
+                        }
+                    } else {
+                        // a binary render mode (xlsx): the bytes are the document, as Java's render to an output stream
+                        const screenBytes = screenRender.renderBytes()
+                        if (screenBytes != null && screenBytes.length > 0) {
+                            attachment = {fileName: filename, contentType: ec.screen.getMimeTypeByMode(renderMode), contentBytes: screenBytes}
                         }
                     }
+                    // the root settled on something else than what was scheduled, which the user no longer has: that is not sent
+                    const settled = ec.context.sharedMap._pageParameters
+                    if (Object.entries(pageParameters).some(([name, value]) => String(settled?.[name] ?? "") !== value)) {
+                        ec.logger.warn(`Not sending or saving ScreenScheduled ${screenScheduledId}, ${screenPath} is no longer available to user ${screenScheduled.userId} for ${pageText}`)
+                        attachment = null
+                    }
+                    return {attachment: attachment, formListRendered: ec.context.sharedMap._formListRendered,
+                        formListResultCount: ec.context.sharedMap._formListResultCount}
+                }
+
+                rendered = null
+                if (!screenScheduled.userId) {
+                    // set up by an administrator for no user: under this service's own grant
+                    rendered = render()
                 } else {
-                    // a binary render mode (xlsx): the bytes are the document, as Java's render to an output stream
-                    const screenBytes = screenRender.renderBytes()
-                    if (screenBytes != null && screenBytes.length > 0) {
-                        attachmentInfo = {fileName: filename, contentType: ec.screen.getMimeTypeByMode(renderMode), contentBytes: screenBytes}
+                    // Render as the user, with only what the user may view: this service is anonymous-all and a job runs it with
+                    // authorization off, and neither is the user's. One who cannot log in (disabled, a password change owed) or
+                    // may not view the screen is sent nothing; any other failure is the run's, as before.
+                    try {
+                        if (userAccount == null) ec.logger.warn(`User ${screenScheduled.userId} not found, not rendering ScreenScheduled ${screenScheduledId}`)
+                        else rendered = ec.artifactExecution.runAsLogin(userAccount.username, render)
+                    } catch (e) {
+                        if (!["AuthenticationRequired", "Unauthorized"].includes(e.moquiErrorKind)) throw e
+                        ec.logger.warn(`Not sending or saving ScreenScheduled ${screenScheduledId}, user ${screenScheduled.userId} cannot log in or view ${screenPath}: ${e.message}`)
                     }
                 }
+                attachmentInfo = rendered?.attachment || null
             ]]></script>
 
-            <!-- if noResultsAbort == 'Y' don't write file or send email. The counters are on the shared map;
-                a bare name does not see it, and the map's get is property access, not a method. -->
-            <if condition="attachmentInfo != null &amp;&amp; (screenScheduled.noResultsAbort != 'Y' || !ec.context.sharedMap._formListRendered || ec.context.sharedMap._formListResultCount)"><then>
+            <!-- if noResultsAbort == 'Y' don't write file or send email -->
+            <if condition="attachmentInfo != null &amp;&amp; (screenScheduled.noResultsAbort != 'Y' || !rendered.formListRendered || rendered.formListResultCount)"><then>
                 <!-- send email -->
                 <if condition="emailTemplate != null">
                     <set field="toAddressSet" from="new Set()"/>
@@ -245,7 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </script>
                 </if>
             </then><else>
-                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: no attachment, or noResultsAbort ${screenScheduled.noResultsAbort} _formListRendered ${ec.context.sharedMap._formListRendered} _formListResultCount ${ec.context.sharedMap._formListResultCount}"/>
+                <log level="warn" message="Not saving or sending email for ScheduledScreen ${screenScheduledId}: no attachment, or noResultsAbort ${screenScheduled.noResultsAbort} formListRendered ${rendered?.formListRendered} formListResultCount ${rendered?.formListResultCount}"/>
             </else></if>
 
             <!-- save lastRunTime -->
@@ -293,7 +338,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <econdition field-name="formResponseId"/></entity-find>
             <set field="responseMap" from="{}"/>
             <iterate list="answerList" entry="answer">
-                <script>responseMap[answer.fieldName] = answer.valueText</script>
+                <script>responseMap[answer.fieldName] = answer.valueText ?? answer.restrictedText</script>
             </iterate>
         </actions>
     </service>
@@ -316,7 +361,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="Object.prototype.hasOwnProperty.call(responseMap, fieldName)">
                         <service-call name="create#moqui.screen.form.FormResponseAnswer"
                                 in-map="{formResponseId: formResponseId, formId: formId, fieldName: fieldName,
-                                    valueText: responseMap[fieldName] == null ? null : String(responseMap[fieldName])}"/>
+                                    ...ec.resource.script('component://framework/service/org/moqui/impl/DbForms.js')
+                                        .answerText(formId || formLocation, fieldName, responseMap[fieldName])}"/>
                     </if>
                 </iterate>
             </if>
@@ -342,11 +388,13 @@ along with this software (see the LICENSE.md file). If not, see
                     <if condition="answer">
                         <service-call name="update#moqui.screen.form.FormResponseAnswer"
                                 in-map="{formResponseAnswerId: answer.formResponseAnswerId,
-                                    valueText: responseMap[fieldName] == null ? null : String(responseMap[fieldName])}"/>
+                                    ...ec.resource.script('component://framework/service/org/moqui/impl/DbForms.js')
+                                        .answerText(formResponse.formId || formResponse.formLocation, fieldName, responseMap[fieldName])}"/>
                         <else>
                             <service-call name="create#moqui.screen.form.FormResponseAnswer"
                                     in-map="{formResponseId: formResponseId, fieldName: fieldName,
-                                        valueText: responseMap[fieldName] == null ? null : String(responseMap[fieldName])}"/>
+                                        ...ec.resource.script('component://framework/service/org/moqui/impl/DbForms.js')
+                                        .answerText(formResponse.formId || formResponse.formLocation, fieldName, responseMap[fieldName])}"/>
                         </else>
                     </if>
                 </if>
@@ -416,6 +464,8 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="!renamedTo"><return error="true" message="FIELD_NAME_EMPTY: Give the field a title"/></if>
             <if condition="renamedTo != fieldName &amp;&amp; ec.entity.find('moqui.screen.form.DbFormField').condition({formId, fieldName:renamedTo}).count() &gt; 0">
                 <return error="true" message="FIELD_NAME_TAKEN: The form already has a field named ${renamedTo}"/></if>
+            <!-- a restricted field stays one unless it is told not to be -->
+            <set field="isRestricted" from="isRestricted ?? ec.entity.find('moqui.screen.form.DbFormField').condition({formId, fieldName}).one()?.isRestricted"/>
             <service-call name="delete#moqui.screen.form.DbFormField" in-map="context"/>
             <set field="fieldName" from="renamedTo"/>
             <service-call name="create#moqui.screen.form.DbFormField" in-map="context"/>
@@ -623,7 +673,7 @@ along with this software (see the LICENSE.md file). If not, see
                     ended last; a draft of a dated form (no fromDate) and an option not started yet have no answers. -->
                 <script><![CDATA[{
                     const nowMillis = ec.user.timestampMillis(ec.user.nowTimestamp)
-                    const millis = (value) => value == null || value === '' ? null : ec.user.timestampMillis(value)
+                    const {toMillis: millis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
                     const best = new Map()
                     dbFormFieldOptionList.forEach((option, index) => {
                         const from = millis(option.fromDate), thru = millis(option.thruDate)

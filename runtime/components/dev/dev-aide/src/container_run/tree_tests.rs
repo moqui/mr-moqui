@@ -403,7 +403,9 @@ fn a_folders_size_counts_what_is_in_it() {
 /// Folders nested past what a path may say and what a function that calls itself has stack for are deleted.
 #[test]
 fn deeply_nested_folders_are_deleted() {
-    nested_folders_are_deleted(5_000);
+    // Without Linux's openat2, each visit reopens every ancestor. Cross the same path limit
+    // with longer names and fewer levels so the walk completes before its deadline.
+    nested_folders_are_deleted(if cfg!(target_os = "linux") { 5_000 } else { 256 });
 }
 
 /// As deep as a run makes them in a moment: a second on Linux, and far longer on some systems.
@@ -424,10 +426,11 @@ fn nested_folders_are_deleted(levels: usize) {
     scratch.write("kept.txt", "kept");
     let folder = OFlags::RDONLY | OFlags::DIRECTORY;
     let mut at = open(&copy.dir, folder, Mode::empty()).unwrap();
+    let name = "d".repeat((super::folder::PATH_BYTES + 1).div_ceil(levels));
     for level in 0..levels {
-        mkdirat(&at, "d", Mode::RWXU).unwrap();
-        let below = openat(&at, "d", folder, Mode::empty()).unwrap();
-        if level % 1000 == 999 {
+        mkdirat(&at, name.as_str(), Mode::RWXU).unwrap();
+        let below = openat(&at, name.as_str(), folder, Mode::empty()).unwrap();
+        if (level + 1).is_multiple_of(1000) || level + 1 == levels {
             rustix::fs::symlinkat(&scratch.0, &below, "link").unwrap();
             fchmod(&at, Mode::empty()).unwrap();
         }
@@ -586,4 +589,85 @@ fn a_file_that_another_thread_holds_is_found() {
     child.wait().unwrap();
     assert!(ended, "its first thread did not end, so nothing is proven");
     assert!(held, "{open:?}");
+}
+
+/// The tree a run of a component's specs is told by leaves out the spec files of the other components, which it never runs: a
+/// run counts after another component's spec changed, and not after a change of its own specs, of another component's library
+/// or fixture, which a spec may load, or of anything else.
+#[test]
+fn a_spec_runs_tree_leaves_out_the_other_components_specs() {
+    let hash = |files: &[(&str, &str)]| {
+        let mut tree = TreeCopy::unwritten(1 << 20, "agent-run-disk-mb");
+        for (path, text) in files {
+            tree.put(path, text.as_bytes()).unwrap();
+        }
+        tree.spec_hash("runtime/components/dev/example")
+    };
+    let own = "runtime/components/dev/example/test/Mine.spec.js";
+    let other = "runtime/components/base/tools/test/Theirs.spec.js";
+    let client = "runtime/components/base/tools/test/client/Theirs.spec.js";
+    let library = "runtime/components/base/tools/test/SomeLib.js";
+    let code = "runtime/components/base/tools/screen/List.xml";
+    let mark = "runtime/components/dev/example/hemp/review/Site.xml";
+    let story = "runtime/components/dev/example/hemp/story/Site.xml";
+    let all = |changed: &str| {
+        let files: Vec<(&str, &str)> = [own, other, client, library, code, mark, story]
+            .iter()
+            .map(|path| (*path, if *path == changed { "b" } else { "a" }))
+            .collect();
+        hash(&files)
+    };
+    let first = all("");
+    assert_eq!(all(other), first);
+    assert_eq!(all(client), first);
+    // a mark of a review, made or changed since, is no other tree
+    assert_eq!(all(mark), first);
+    assert_eq!(hash(&[(own, "a"), (library, "a"), (code, "a"), (story, "a")]), first);
+    for changed in [own, library, code, story] {
+        assert_ne!(all(changed), first, "{changed}");
+    }
+    let example = "runtime/components/dev/example";
+    assert!(super::others_spec(other, example) && super::others_spec(client, example));
+    assert!(!super::others_spec(own, example));
+    assert!(!super::others_spec(library, example), "a library a spec may load");
+    assert!(
+        !super::others_spec("runtime/components/dev/example-two/x.spec.js", example),
+        "not in its test folder"
+    );
+    assert!(super::others_spec(
+        "runtime/components/dev/example-two/test/x.spec.js",
+        example
+    ));
+    assert!(!super::others_spec("runtime/components/x.spec.js", example));
+    assert!(!super::review_file("hemp/review/Site.xml"), "in no component");
+    assert!(!super::others_spec(other, ""), "not known: all of it counts");
+}
+
+/// A page's look at the tree has the hash that a run's look has, also when it reads no file again, and another one after a
+/// change that keeps a file's size and its time.
+#[test]
+fn a_tree_that_is_shown_has_the_hash_of_one_that_is_read() {
+    let scratch = Scratch::new("tree-shown");
+    let checkout = checkout(&scratch);
+    let look = |copy: TreeCopy| {
+        let mut copy = copy;
+        fill(&mut copy, &git(), &checkout, Some("shop"), &[]).unwrap();
+        copy.hash()
+    };
+    let read = || look(TreeCopy::unwritten(1 << 20, "limit"));
+    let shown = || look(TreeCopy::unwritten(1 << 20, "limit").recalling());
+    let first = read();
+    assert_eq!((shown(), shown()), (first.clone(), first.clone()));
+    let service = scratch.0.join(format!("app/{ADDON}/shop/service/shop.xml"));
+    let then = std::fs::metadata(&service).unwrap().modified().unwrap();
+    std::fs::write(&service, "MAIN").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&service)
+        .unwrap()
+        .set_modified(then)
+        .unwrap();
+    let changed = shown();
+    assert_ne!(changed, first);
+    assert_eq!(changed, read());
 }

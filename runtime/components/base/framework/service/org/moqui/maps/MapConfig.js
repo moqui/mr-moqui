@@ -98,8 +98,7 @@ const OVERRIDES = ["basemap", "layers", "extent", "units"]
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const yes = value => value === true || value === "true" || value === "Y"
+const {text, yes, refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const find = (entity, conditions) =>
     ec.entity
         .find(entity)
@@ -107,7 +106,7 @@ const find = (entity, conditions) =>
         .useCache(true)
         .disableAuthz()
 const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
+const rows = (entity, conditions) => Array.from(find(entity, conditions).orderByKey().list())
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 // Per call (a service loads this module once a call): whether the caller may open Configuration, and each provider's test
 // state, read once. The caller's own grants (isPermittedOwn): an app root's inheritable grant over the screen a map is shown
@@ -189,13 +188,16 @@ function geometryOf(value) {
 const isLocal = url => /^\/(?!\/)/.test(text(url))
 const isWeb = url => /^https?:\/\/[^\/?#@\s]+/i.test(text(url))
 // scheme://host[:port], lower case, without the scheme's default port; null for a URL with credentials (user@host): its
-// host is the part after the @, which a check of the part before it would miss
+// host is the part after the @, which a check of the part before it would miss. The parts are those the parser of an
+// outbound call reads (WebUtilities.urlParts), so an address written as a number is the address here too.
 function originOf(url) {
-    const parts = /^(https?):\/\/([^\/?#@\s\\]+)(?=[\/?#]|$)/i.exec(text(url))
-    if (!parts) return null
-    const scheme = parts[1].toLowerCase()
-    const host = parts[2].toLowerCase().replace(scheme === "https" ? /:443$/ : /:80$/, "")
-    return scheme + "://" + host
+    const value = text(url)
+    if (!/^https?:\/\/[^\/?#@\s\\]+(?=[\/?#]|$)/i.test(value)) return null
+    const parts = WebUtilities.urlParts(value)
+    // nor a host with what ends a source of a page's policy, which names these origins
+    if (!parts || !parts.host || /['";,]/.test(parts.host)) return null
+    const host = parts.host.includes(":") ? "[" + parts.host + "]" : parts.host
+    return parts.scheme + "://" + host + (parts.port === (parts.scheme === "https" ? 443 : 80) ? "" : ":" + parts.port)
 }
 // The concrete URLs of a URL or a tile template: {s} as a, b and c, {a-c} as each letter of the range, any other
 // placeholder of the path ({z}, {fontstack}) as 0.
@@ -582,7 +584,8 @@ const overridesOf = profile =>
         .map(value => value.trim())
         .filter(value => OVERRIDES.includes(value))
 // Whether a profile may be drawn for this user: {ok, basemap (resolved)} or a refusal.
-function resolveProfile(profile, profileId) {
+function resolveProfile(stored, profileId) {
+    const profile = overDefault(stored)
     if (!profile) return refusal("PROFILE_MISSING", say("the map profile ${profileId} is not registered", {profileId}))
     if (profile.disabled === "Y") return refusal("PROFILE_DISABLED", L("the map profile is disabled"))
     if (text(profile.viewPermission) && !ec.user.hasPermission(profile.viewPermission))
@@ -605,6 +608,24 @@ function resolveProfile(profile, profileId) {
         return refusal("BASEMAP_UNAVAILABLE", say("its basemap is not available: ${reason}", {reason: refused.reason}))
     }
     return {ok: true, basemap}
+}
+// A profile with no basemap of its own, as an application's that has layers of its own, is drawn over the installation's default
+// profile: its basemap, its projection and, where the profile names no view, its view, so that who changes the default changes both. Over
+// the outline while the default cannot be drawn.
+function overDefault(profile) {
+    if (!profile || text(profile.basemapLayerId)) return profile
+    const drawn = id => {
+        const base = id ? one(PROFILE, {mapProfileId: id}) : null
+        return base && text(base.basemapLayerId) && resolveProfile(base, id).ok ? base : null
+    }
+    const base = drawn(installationProfileId()) || drawn(OUTLINE_ID)
+    if (!base) return profile
+    const VIEW = ["centerLongitude", "centerLatitude", "zoom", "minLongitude", "minLatitude", "maxLongitude", "maxLatitude"]
+    const taken = ["basemapLayerId", "externalAccess"].concat(
+        text(profile.viewProjection) ? [] : ["viewProjection"],
+        VIEW.some(field => profile[field] != null) ? [] : VIEW
+    )
+    return Object.assign({}, profile.getMap(), Object.fromEntries(taken.map(field => [field, base[field] ?? null])))
 }
 const profileName = (profile, profileId) => (profile && text(profile.profileName) ? L(profile.profileName) : profileId)
 
@@ -746,7 +767,7 @@ function effectiveConfig(p) {
     let chosen = null
     const passed = []
     for (const candidate of candidates) {
-        const profile = one(PROFILE, {mapProfileId: candidate.profileId})
+        const profile = overDefault(one(PROFILE, {mapProfileId: candidate.profileId}))
         const resolved = resolveProfile(profile, candidate.profileId)
         if (resolved.ok) {
             chosen = Object.assign({profile, resolved}, candidate)
@@ -754,7 +775,7 @@ function effectiveConfig(p) {
         }
         passed.push(Object.assign({profile, refused: resolved}, candidate))
     }
-    const chosenName = chosen ? profileName(chosen.profile, chosen.profileId) : L("Outline")
+    const chosenName = chosen ? profileName(chosen.profile, chosen.profileId) : L("Outline##Map")
     for (const row of passed) {
         // one the caller may not see is named by the ID asked for, as one that is not there
         const name = row.refused.reasonCode === "PROFILE_MISSING" ? row.profileId : profileName(row.profile, row.profileId)
@@ -1215,7 +1236,8 @@ function livePosition(row) {
         heading: row.heading == null ? null : Number(row.heading),
         speed: row.speed == null ? null : Number(row.speed),
         observedDate: row.observedDate == null ? null : Number(row.observedDate),
-        ageSeconds: row.ageSeconds == null ? null : Number(row.ageSeconds)
+        ageSeconds: row.ageSeconds == null ? null : Number(row.ageSeconds),
+        batteryLevel: row.batteryLevel == null ? null : Number(row.batteryLevel)
     }
 }
 // a share's kept trail as [longitude, latitude] pairs, its latest LIVE_TRAIL_POINTS in time order (get#Share's pages)
@@ -1243,7 +1265,7 @@ function liveTrail(shareId, knownCount) {
         .filter(point => point)
         .map(point => [point.longitude, point.latitude])
 }
-// who an own share is with, as names: its entries that are not revoked
+// who an own share is with, as names, and of a group how many: its entries that are not revoked
 function audienceNames(list) {
     return Array.from(list || [])
         .filter(row => row && !row.revoked)
@@ -1255,7 +1277,9 @@ function audienceNames(list) {
             name:
                 row.audienceTypeEnumId === "LsaLink"
                     ? L("A guest link")
-                    : text(row.userName || row.groupName || row.roomName || row.jid || row.userId || row.userGroupId)
+                    : text(row.userName || row.groupName || row.roomName || row.jid || row.userId || row.userGroupId),
+            // of a group, how many people it reaches and as of when
+            peopleText: row.peopleText || null
         }))
 }
 function liveShares() {
@@ -1325,7 +1349,7 @@ function profileOptions() {
             profileId: profile.mapProfileId,
             profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
-            externalAccess: profile.externalAccess === "Y",
+            externalAccess: overDefault(profile).externalAccess === "Y",
             allowedOverrides: overridesOf(profile)
         }))
 }
@@ -1355,7 +1379,6 @@ function getPreferences() {
         basemapOptions: basemapOptions()
     }
 }
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
 const given = value => value !== undefined && value !== null
 function storePreferences(p) {
     if (!ec.user.userId) throw new Error(L("Sign in to change map preferences"))
@@ -1645,15 +1668,9 @@ function findSavedViews(p) {
         return Array.from(found.orderBy("description").limit(cap).list())
     }
     const cf = ec.entity.conditionFactory
-    const views = listOf({ownerUserId: userId}, MAX_VIEWS).concat(
-        listOf(
-            cf.makeCondition(
-                [cf.makeCondition("isShared", "equals", "Y"), cf.makeCondition("ownerUserId", "not-equals", userId)],
-                "and"
-            ),
-            MAX_SHARED_VIEWS
-        )
-    )
+    const leftOut = [userId, ...Array.from(p.exceptOwnerUserIdList || [])]
+    const shared = [cf.makeCondition("isShared", "equals", "Y"), cf.makeCondition("ownerUserId", "not-in", leftOut)]
+    const views = listOf({ownerUserId: userId}, MAX_VIEWS).concat(listOf(cf.makeCondition(shared, "and"), MAX_SHARED_VIEWS))
     const owners = new Map()
     const ownerName = ownerUserId => {
         if (!owners.has(ownerUserId)) {
@@ -1730,12 +1747,13 @@ function findConfiguration() {
     })
     const profileList = Array.from(find(PROFILE, {}).orderBy("profileName").limit(200).list()).map(profile => {
         const resolved = resolveProfile(profile, profile.mapProfileId)
+        const drawn = overDefault(profile)
         return {
             profileId: profile.mapProfileId,
             profileName: profileName(profile, profile.mapProfileId),
             description: text(profile.description) ? L(profile.description) : "",
-            basemapName: layerNames.get(text(profile.basemapLayerId)) || text(profile.basemapLayerId),
-            externalAccess: profile.externalAccess === "Y",
+            basemapName: layerNames.get(text(drawn.basemapLayerId)) || text(drawn.basemapLayerId),
+            externalAccess: drawn.externalAccess === "Y",
             enabled: profile.disabled !== "Y",
             installationDefault: profile.mapProfileId === installed,
             viewProjection: viewProjectionOf(profile),
@@ -1796,11 +1814,8 @@ function storeProfileSettings(p) {
         const code = text(p.viewProjection).toUpperCase() || WEB_MERCATOR
         if (!projectionOf(code))
             return refused("PROJECTION_UNKNOWN", say("${code} is not a projection a map draws: register it first", {code}))
-        const basemap = resolveLayer(
-            one(LAYER, {layerId: profile.basemapLayerId}),
-            text(profile.basemapLayerId) || "(none)",
-            true
-        )
+        const {basemapLayerId} = overDefault(profile)
+        const basemap = resolveLayer(one(LAYER, {layerId: basemapLayerId}), text(basemapLayerId) || "(none)", true)
         if (basemap.ok && !drawableIn(basemap.entry, code))
             return refused("PROJECTION_INCOMPATIBLE", projectionRefusal(basemap.entry, code).reason)
         const stored = code === WEB_MERCATOR ? null : code

@@ -174,6 +174,50 @@ fn the_list_cursor_round_trips_and_refuses_what_it_did_not_make() {
     assert_eq!(types::rfc3339(1_792_663_200_000), "2026-10-22T10:00:00Z");
 }
 
+/// A model a caller names that is not there, or is turned off, is INVALID_PARAMS with its reason (400 in HTTP+JSON), as
+/// a service refuses it, not an internal error the caller tries again; a model left incomplete in the configuration,
+/// and any other failure, stays "Internal error" with its cause in the log alone.
+#[test]
+fn a_model_the_caller_named_that_cannot_be_used_is_invalid_params_and_a_fault_stays_internal() {
+    use super::Failure;
+    let conf = r#"<moqui-conf><llm-facade><endpoint id="far" protocol="fake"/>
+            <model id="far-off" endpoint="far" name="o" disabled="true"/>
+            <model id="astray" endpoint="nowhere" name="a"/>
+        </llm-facade></moqui-conf>"#;
+    let registry = crate::registry::Registry::from_conf(&LlmConf::from_conf_text(conf).unwrap());
+    let said = |error: &moqui_lib::error::Error| match Failure::of(error, "a test") {
+        Failure::A2a(error) => error,
+        Failure::Reply(reply) => panic!("a reply, not an A2A error: {}", reply.body),
+    };
+    let named = |model: &str| {
+        said(
+            &registry
+                .resolve_model(model, crate::conf::ReasoningLevel::None)
+                .unwrap_err(),
+        )
+    };
+    let unknown = named("nope");
+    assert_eq!(unknown, A2aError::invalid_params("model nope is not configured"));
+    assert_eq!(unknown.http_status(), (400, "INVALID_ARGUMENT"));
+    assert_eq!(named("far-off"), A2aError::invalid_params("model far-off is disabled"));
+    assert_eq!(named("astray"), A2aError::internal());
+    assert_eq!(
+        said(&moqui_lib::error::Error::new("the database did not answer")),
+        A2aError::internal()
+    );
+    // the caller reads a refusal's message alone, not a script's stack or the other indented diagnostic lines
+    let staged: moqui_lib::error::Error = moqui_core::context::Error::of_kind(
+        moqui_core::context::ErrorKind::NotFound,
+        "no agent a9\n    at find (Agents.js:7:3)\n    Rust: a2a.rs:12",
+    )
+    .into();
+    assert_eq!(said(&staged), A2aError::invalid_params("no agent a9"));
+    // a tarpit is still said in the plain shape
+    let tarpit: moqui_lib::error::Error =
+        moqui_core::context::Error::of_kind(moqui_core::context::ErrorKind::Tarpit, "too many").into();
+    assert!(matches!(Failure::of(&tarpit, "a test"), Failure::Reply(reply) if reply.status == 429));
+}
+
 #[test]
 fn errors_have_the_shape_of_each_binding_and_never_the_cause() {
     let error = A2aError::task_not_found("t9");
@@ -287,6 +331,24 @@ fn push_urls_name_a_host_and_no_user() {
         "https://x y/",
     ] {
         assert_eq!(scheme_host(bad), None, "{bad}");
+    }
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let refused = |url: &str| {
+        super::push::check_url(context.factory(), url)
+            .err()
+            .map(|err| err.message)
+    };
+    assert_eq!(refused("https://hooks.example.com:8443/a"), None);
+    assert_eq!(refused("https://hooks.example.com./a"), None);
+    for (url, why) in [
+        ("https://hooks.example.com:99999/a", "a number from 1 to 65535"),
+        ("https://hooks.example.com:0/a", "a number from 1 to 65535"),
+        ("https://hooks.example.com:x/a", "a number from 1 to 65535"),
+        ("https://localhost./a", "a public address"),
+        ("https://hooks.localhost./a", "a public address"),
+        ("https://127.0.0.1./a", "a public address"),
+    ] {
+        assert!(refused(url).is_some_and(|text| text.contains(why)), "{url}");
     }
 }
 
@@ -450,6 +512,7 @@ fn a_push_config_is_found_only_through_its_own_task_and_user() {
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = Ctx::new(context.factory(), &ann).unwrap();
     let ask = |task: &str, config: &str| json!({"taskId": task, "id": config});
@@ -546,6 +609,7 @@ fn an_agent_withdrawn_from_a2a_takes_no_message_through_an_old_context_or_task()
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(context.factory(), &ann).unwrap();
     let to_context = refused(
@@ -570,6 +634,7 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
         user_id: "ann".to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: Some(vec!["other".to_string()]),
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(context.factory(), &limited).unwrap();
     for message in [
@@ -600,6 +665,7 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
     assert!(listed(&ctx).is_empty(), "{:?}", listed(&ctx));
     let open_only = Caller {
         agents: Some(vec!["open".to_string()]),
+        credential: None,
         ..limited.clone()
     };
     let open_ctx = super::ops::Ctx::new(context.factory(), &open_only).unwrap();
@@ -616,8 +682,29 @@ fn a_clients_allowed_agents_bound_contexts_tasks_and_the_card() {
     assert_eq!(skills(&limited), vec!["moqui".to_string()], "only the generic skill");
     let any = Caller {
         agents: None,
+        credential: None,
         ..limited.clone()
     };
+    assert_eq!(skills(&any), vec!["open".to_string()]);
+
+    // an agent offered by a permission (usePermissionId) is for those who hold it
+    let mut agent = facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", moqui_lib::object::Value::string("open"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", moqui_lib::object::Value::string("TestOffer"));
+    agent.update(&facade).unwrap();
+    assert_eq!(skills(&any), vec!["moqui".to_string()]);
+    let any_ctx = super::ops::Ctx::new(context.factory(), &any).unwrap();
+    let why = refused(
+        &any_ctx,
+        json!({"messageId": "m4", "role": "ROLE_USER", "parts": [{"text": "hi"}], "metadata": {"agentId": "open"}}),
+    );
+    assert!(why.contains("no agent open"), "{why}");
+    crate::run::test_support::grant(&facade, "ann", "TestOffer");
     assert_eq!(skills(&any), vec!["open".to_string()]);
 }
 
@@ -699,14 +786,79 @@ fn authenticate_takes_the_a2a_client_of_the_key() {
             ("userId", "ann"),
             ("loginKey", &hash),
             ("scopes", "gateway"),
-            ("allowedAgents", "assist"),
+            ("limitAgents", "Y"),
         ],
+    );
+    row(
+        "moqui.llm.LlmApiClientAgent",
+        &[("llmApiClientId", "A2A_CLIENT"), ("agentId", "assist")],
     );
     assert_eq!(agents_of(), Ok(None), "a gateway client bounds the gateway only");
     set("gateway,a2a", "N");
     assert_eq!(agents_of(), Ok(Some(vec!["assist".to_string()])));
     set("gateway,a2a", "Y");
     assert_eq!(agents_of(), Err(403), "a disabled client");
+
+    // what goes on after the request stands as long as the request would be let in
+    set("gateway,a2a", "N");
+    let access = super::authenticate(context.factory(), &request).unwrap().access();
+    moqui_core::user::logout().unwrap();
+    let kept = super::access::Access::of_json("ann", access.credential_json().as_ref());
+    let stands = || {
+        let now = access.stands(context.factory()).unwrap();
+        assert_eq!(
+            kept.stands(context.factory()).unwrap(),
+            now,
+            "as a push config keeps it"
+        );
+        now
+    };
+    assert!(stands());
+    set("gateway,a2a", "Y");
+    assert!(!stands(), "a disabled client");
+    set("gateway,a2a", "N");
+    assert!(stands());
+    // a push config goes with the key it was made with, and its waiting notification with it
+    let settings = json!({"access": access.credential_json()}).to_string();
+    row(
+        "moqui.agent.AgentPushConfig",
+        &[
+            ("pushConfigId", "PUSH_KEPT"),
+            ("agentRunId", "NO_RUN"),
+            ("userId", "ann"),
+            ("url", "https://hooks.example.com/a"),
+            ("authenticationJson", &settings),
+        ],
+    );
+    row(
+        "moqui.agent.AgentPushDelivery",
+        &[
+            ("agentPushDeliveryId", "PUSH_WAITING"),
+            ("pushConfigId", "PUSH_KEPT"),
+            ("payloadJson", "{}"),
+            ("nextAttemptDate", "1265184000000"),
+        ],
+    );
+    let key_row = facade
+        .find("moqui.security.UserLoginKey")
+        .unwrap()
+        .eq("loginKey", moqui_lib::object::Value::string(&hash))
+        .disable_authz();
+    let mut key_row = key_row.one().unwrap().unwrap();
+    key_row.set(
+        "thruDate",
+        moqui_core::user::stamp_value(crate::run::now_millis() - 1000),
+    );
+    key_row.update(&facade).unwrap();
+    assert!(!stands(), "a key that ended");
+    assert_eq!(super::push::tick(context.factory()).unwrap(), 0);
+    for entity in ["moqui.agent.AgentPushConfig", "moqui.agent.AgentPushDelivery"] {
+        assert_eq!(
+            facade.find(entity).unwrap().disable_authz().count().unwrap(),
+            0,
+            "{entity}"
+        );
+    }
 }
 
 #[test]
@@ -764,6 +916,7 @@ fn a_workers_run_is_no_task_and_what_it_waits_for_is_on_its_managers() {
         user_id: USER.to_string(),
         base_url: "https://moqui.example.com".to_string(),
         agents: None,
+        credential: None,
     };
     let ctx = super::ops::Ctx::new(&bed.factory, &caller).unwrap();
     let message = |more: serde_json::Value| {

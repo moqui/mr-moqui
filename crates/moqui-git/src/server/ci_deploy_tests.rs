@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::ci::{attest, deploy};
+use crate::server::hosting_tests::refusals;
 use moqui_vault_server::testing::OperationalVault;
 
 const TOKEN: &str = "the-target-issued-this-0123456789";
@@ -43,6 +44,11 @@ struct Received {
 
 /// A target over loopback: it verifies each attestation with `secret`, answers 200 with what a deploy answers when it
 /// does, else 400 with the refusal, and keeps what it was sent.
+/// The word of a run's, job's, deployment's, step's or runner's status.
+fn word(row: &moqui_core::entity::EntityValue) -> String {
+    crate::ci::word_of(row).unwrap_or_default()
+}
+
 fn fake_target(secret: &'static str) -> (String, Arc<Mutex<Vec<Received>>>) {
     fake_target_fetching(secret, None)
 }
@@ -161,7 +167,18 @@ fn protect_main(fixture: &Fixture, repository: &str) {
 /// A fixture whose deploy calls may reach loopback, and the repository `site`: a component with the release pipeline,
 /// pushed to main (protected) by the writer. The work tree and main's commit.
 fn site(name: &str) -> (Fixture, String, Work, String) {
-    let fixture = ci_fixture(name, "success", r#"deploy-private-network="true""#);
+    site_kept_by(name, None)
+}
+
+/// [`site`], its repository kept by the application whose services are given: `test.DeployApp.check#Write` is its
+/// `rest-write-check-service`.
+fn site_kept_by(name: &str, application: Option<&str>) -> (Fixture, String, Work, String) {
+    let keeper = r#"/><git-server rest-write-check-service="test.DeployApp.check#Write""#;
+    let conf = format!(r#"deploy-private-network="true"{}"#, application.map_or("", |_| keeper));
+    let fixture = ci_fixture(name, "success", &conf);
+    if let Some(services) = application {
+        install_application(&fixture, "DeployApp", services);
+    }
     let base = http_server(fixture.context.factory());
     define(&fixture, "site", "db");
     let work = Work::new(&fixture, &base, WRITER, "site");
@@ -258,7 +275,7 @@ fn requested_and_run(fixture: &Fixture, status: &'static str) -> String {
         &format!("{DEPLOYMENTS}.request#GitDeployment"),
         &[("repositoryId", s("site")), ("environment", s("prod"))],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::WAITING_PIPELINE, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::WAITING_PIPELINE, "{out:?}");
     let id = to_plain_string(&out["deploymentId"]);
     let run_id = to_plain_string(&out["pipelineRunId"]);
     let run = rows(fixture, "moqui.resource.GitPipelineRun", &[("pipelineRunId", &run_id)]).remove(0);
@@ -268,7 +285,7 @@ fn requested_and_run(fixture: &Fixture, status: &'static str) -> String {
     );
     start(fixture);
     let job = job_named(fixture, &run_id, "build");
-    assert_eq!(text(&job, "statusId"), "running", "{}", text(&job, "statusMessage"));
+    assert_eq!(word(&job), "running", "{}", text(&job, "statusMessage"));
     let _entered = fixture.context.enter();
     let outcome = engine::Outcome {
         status,
@@ -353,7 +370,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
 
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYING, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYING, "{}", text(&row, "errorText"));
     assert_eq!(
         text(&row, "approvalRequired"),
         "N",
@@ -362,7 +379,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     assert!(received.lock().unwrap().is_empty(), "nothing is sent before the step");
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     assert_eq!(text(&row, "componentName"), "site");
     assert!(
         text(&row, "deployResult").contains("\"deployed\""),
@@ -462,6 +479,18 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
         &[("repositoryId", s("site"))],
     );
     assert_eq!(found["deploymentCount"], Value::I64(1));
+    // whether it went through, and of what; what the target reports of itself is a maintainer's to read
+    let Value::List(list) = &found["deploymentList"] else {
+        panic!("{found:?}")
+    };
+    let Value::Map(read) = &list[0] else { panic!("{list:?}") };
+    let result: serde_json::Value =
+        serde_json::from_str(&moqui_lib::object::to_plain_string(&read["deployResult"])).unwrap();
+    assert_eq!(
+        result,
+        serde_json::json!({"status": "deployed", "component": "site", "commitId": commit})
+    );
+    assert!(text(&row, "deployResult").contains("problems"));
     let (_, errors) = call(
         &fixture,
         "git.nobody",
@@ -483,7 +512,7 @@ fn a_deployment_runs_its_pipeline_then_posts_a_signed_attestation_its_target_ver
     let forged = requested_and_run(&fixture, "success");
     step(&fixture, &forged);
     let row = deployment(&fixture, &forged);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("signature does not verify"),
         "{}",
@@ -581,10 +610,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
         };
         assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
-    assert_eq!(
-        text(&deployment(&fixture, &unprotected), "statusId"),
-        deploy::WAITING_APPROVAL
-    );
+    assert_eq!(word(&deployment(&fixture, &unprotected)), deploy::WAITING_APPROVAL);
 
     // an environment that requires approval, whose pipeline's job is in it: the run waits for its own approval
     ok(
@@ -622,7 +648,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
     );
     start(&fixture);
     let job = job_named(&fixture, &run_id, "build");
-    assert_eq!(text(&job, "statusId"), "running", "{}", text(&job, "statusMessage"));
+    assert_eq!(word(&job), "running", "{}", text(&job, "statusMessage"));
     {
         let _entered = fixture.context.enter();
         let outcome = engine::Outcome {
@@ -634,7 +660,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
     }
     let row = deployment(&fixture, &id);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::WAITING_APPROVAL.into(), String::new()),
         "the run's approval is not the deployment's"
     );
@@ -644,7 +670,7 @@ fn an_approved_run_still_waits_for_decide_and_an_unprotected_branch_waits_for_an
         &format!("{DEPLOYMENTS}.decide#GitDeployment"),
         &[("deploymentId", s(&id)), ("decision", s("approve"))],
     );
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::DEPLOYING);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::DEPLOYING);
     assert!(received.lock().unwrap().is_empty());
 }
 
@@ -676,7 +702,7 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         step.join().unwrap();
     }
     assert_eq!(received.lock().unwrap().len(), 1, "one call of the target");
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::DEPLOYED);
 
     // a step nobody took (the server stopped before its thread ran): resume starts it
     let waiting = requested_and_run(&fixture, "success");
@@ -686,11 +712,10 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         assert_eq!(deploy::resume(&fixture.entity, now + 120_000).unwrap(), (1, 0));
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while text(&deployment(&fixture, &waiting), "statusId") == deploy::DEPLOYING && std::time::Instant::now() < deadline
-    {
+    while word(&deployment(&fixture, &waiting)) == deploy::DEPLOYING && std::time::Instant::now() < deadline {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert_eq!(text(&deployment(&fixture, &waiting), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::DEPLOYED);
     assert_eq!(received.lock().unwrap().len(), 2);
 
     // a step that began and never ended (the server stopped while it ran): failed past its time, said generically
@@ -704,7 +729,7 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
         assert_eq!(deploy::resume(&fixture.entity, now + 16 * 60_000).unwrap(), (0, 1));
     }
     let row = deployment(&fixture, &stuck);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("never ended"),
         "{}",
@@ -715,7 +740,8 @@ fn the_deploy_step_is_claimed_once_and_resume_starts_or_ends_a_step() {
 }
 
 /// An environment refuses a clone URL with credentials in it, an approver group that does not exist and a token
-/// shorter than 32 characters.
+/// shorter than 32 characters. Its approver group is named to who maintains the repository; a reader is told that one is
+/// set, and that read is no refused use. A change that names no group is taken whatever the stored one is.
 #[test]
 fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_short_token() {
     if !git_available() {
@@ -757,15 +783,39 @@ fn an_environment_refuses_a_clone_url_with_credentials_an_unknown_group_and_a_sh
     assert!(stored(&[
         ("cloneUrl", s("ssh://git@source.example.com/site.git")),
         ("dataTypes", s("seed, seed-initial")),
+        ("approverGroupId", s("GIT_WRITERS")),
     ])
     .is_empty());
-    let found = ok(
+    let shown = |user: &str| {
+        let found = ok(
+            &fixture,
+            user,
+            &format!("{DEPLOYMENTS}.find#CiEnvironments"),
+            &[("repositoryId", s("site"))],
+        );
+        let Value::List(environments) = &found["environmentList"] else {
+            panic!("a list: {found:?}");
+        };
+        let Value::Map(environment) = &environments[0] else {
+            panic!("a map: {found:?}");
+        };
+        ["dataTypes", "approverGroupSet", "approverGroupId"].map(|name| to_plain_string(&environment[name]))
+    };
+    assert_eq!(shown(WRITER), ["seed, seed-initial", "true", "GIT_WRITERS"]);
+    assert_eq!(shown(READER), ["seed, seed-initial", "true", ""]);
+    assert_eq!(refusals(&fixture, "site", READER), 0);
+    // the stored group is gone since: another field is changed, and the group stays as it is
+    let environment = &rows(&fixture, crate::ci::CI_ENVIRONMENT, &[("name", "prod")])[0];
+    let id = text(environment, "gitCiEnvironmentId");
+    set(
         &fixture,
-        WRITER,
-        &format!("{DEPLOYMENTS}.find#CiEnvironments"),
-        &[("repositoryId", s("site"))],
+        crate::ci::CI_ENVIRONMENT,
+        "gitCiEnvironmentId",
+        &id,
+        &[("approverUserGroupId", s("GONE_GROUP"))],
     );
-    assert!(format!("{found:?}").contains("seed, seed-initial"), "{found:?}");
+    assert_eq!(stored(&[("environmentId", s(&id)), ("dataTypes", s("seed"))]), "");
+    assert_eq!(shown(WRITER), ["seed", "true", "GONE_GROUP"]);
 }
 
 /// An environment names the vault of its target's token only for a current member of that operational vault (any
@@ -842,13 +892,13 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     }
     let (fixture, _base, _work, commit) = site("ci-deploy-approve");
     let (target, received) = fake_target(TOKEN);
-    environment(&fixture, &target, TOKEN, true);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
     let decide = format!("{DEPLOYMENTS}.decide#GitDeployment");
 
     // a run that fails fails the deployment, and nothing is sent
     let failed = requested_and_run(&fixture, "failure");
     let row = deployment(&fixture, &failed);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("ended failure"),
         "{}",
@@ -858,10 +908,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
 
     // a run that passes waits for an approver: not the requester, not a reader
     let waiting = requested_and_run(&fixture, "success");
-    assert_eq!(
-        text(&deployment(&fixture, &waiting), "statusId"),
-        deploy::WAITING_APPROVAL
-    );
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::WAITING_APPROVAL);
     assert_eq!(statuses(&fixture, "site", &commit)["deploy/prod"].0, "pending");
     let (_, errors) = call(
         &fixture,
@@ -870,13 +917,46 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         &[("deploymentId", s(&waiting)), ("decision", s("approve"))],
     );
     assert!(errors.contains("another than who asked"), "{errors}");
-    let (_, errors) = call(
-        &fixture,
-        READER,
-        &decide,
-        &[("deploymentId", s(&waiting)), ("decision", s("approve"))],
-    );
+    // reading it, its list and its run is no refused use of a reader's
+    for (service, name, value) in [
+        ("get#GitDeployment", "deploymentId", waiting.clone()),
+        ("find#GitDeployments", "repositoryId", "site".to_string()),
+        (
+            "get#PipelineRun",
+            "pipelineRunId",
+            text(&deployment(&fixture, &waiting), "pipelineRunId"),
+        ),
+    ] {
+        ok(
+            &fixture,
+            READER,
+            &format!("{DEPLOYMENTS}.{service}"),
+            &[(name, s(&value))],
+        );
+        assert_eq!(refusals(&fixture, "site", READER), 0, "{service}");
+    }
+    let refused_reader = || {
+        let parameters = [("deploymentId", s(&waiting)), ("decision", s("approve"))];
+        call(&fixture, READER, &decide, &parameters).1
+    };
+    let errors = refused_reader();
     assert!(errors.contains("delete right"), "{errors}");
+    // with an approver group its members decide, and a refusal says that the environment names one, not which
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("approverGroupId", s("GIT_WRITERS")),
+        ],
+    );
+    let errors = refused_reader();
+    assert!(
+        errors.contains("a deployment is decided only by members of the approver group its environment names"),
+        "{errors}"
+    );
     let got = ok(
         &fixture,
         "git.second",
@@ -892,11 +972,11 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
     );
     let row = deployment(&fixture, &waiting);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "approvedByUserId")),
+        (word(&row), text(&row, "decidedByUserId")),
         (deploy::DEPLOYING.into(), "git.second".into())
     );
     step(&fixture, &waiting);
-    assert_eq!(text(&deployment(&fixture, &waiting), "statusId"), deploy::DEPLOYED);
+    assert_eq!(word(&deployment(&fixture, &waiting)), deploy::DEPLOYED);
     assert_eq!(received.lock().unwrap().len(), 1);
 
     // refused, with its reason; and one cancelled by its requester while its run waits, with the run
@@ -912,7 +992,7 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         ],
     );
     let row = deployment(&fixture, &refused);
-    assert_eq!(text(&row, "statusId"), deploy::REFUSED);
+    assert_eq!(word(&row), deploy::REFUSED);
     assert!(text(&row, "errorText").contains("not on a Friday"));
     let out = ok(
         &fixture,
@@ -927,14 +1007,14 @@ fn a_failed_pipeline_refuses_and_an_approval_is_another_approvers() {
         &format!("{DEPLOYMENTS}.cancel#GitDeployment"),
         &[("deploymentId", s(&cancelled))],
     );
-    assert_eq!(text(&deployment(&fixture, &cancelled), "statusId"), deploy::CANCELLED);
+    assert_eq!(word(&deployment(&fixture, &cancelled)), deploy::CANCELLED);
     let run = rows(
         &fixture,
         "moqui.resource.GitPipelineRun",
         &[("pipelineRunId", &to_plain_string(&out["pipelineRunId"]))],
     )
     .remove(0);
-    assert_eq!(text(&run, "statusId"), "cancelled");
+    assert_eq!(word(&run), "cancelled");
     assert_eq!(received.lock().unwrap().len(), 1, "only the approved one was sent");
 }
 
@@ -955,7 +1035,7 @@ fn a_repository_that_is_not_a_component_is_not_deployable_here() {
     let id = requested_and_run(&fixture, "success");
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("not deployable here"),
         "{}",
@@ -1007,12 +1087,12 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
         &format!("{DEPLOYMENTS}.request#GitDeployment"),
         &[("repositoryId", s("site")), ("environment", s("prod"))],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::WAITING_PIPELINE, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::WAITING_PIPELINE, "{out:?}");
     let id = to_plain_string(&out["deploymentId"]);
     let run_id = to_plain_string(&out["pipelineRunId"]);
     let row = deployment(&fixture, &id);
     assert_eq!(
-        (text(&row, "statusId"), text(&row, "pipelineRunId")),
+        (word(&row), text(&row, "pipelineRunId")),
         (deploy::WAITING_PIPELINE.into(), run_id.clone())
     );
     // its run passes: it waits for approval; refused in a cached transaction, it ends refused, and so does its notice
@@ -1027,7 +1107,7 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
         };
         assert!(engine::finish_job(&fixture.entity, &text(&job, "gitJobRunId"), &outcome).unwrap());
     }
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::WAITING_APPROVAL);
     let out = call_cached(
         &fixture,
         "git.second",
@@ -1038,8 +1118,8 @@ fn a_deployment_moves_on_inside_a_cached_transaction() {
             ("reason", s("not today")),
         ],
     );
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::REFUSED);
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::REFUSED);
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::REFUSED);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::REFUSED);
     let notices = rows(
         &fixture,
         "moqui.security.user.NotificationMessage",
@@ -1173,12 +1253,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
     let mut vault = token_vault_leased(&fixture, &environment_id);
     let id = requested_and_run(&fixture, "success");
     let row = deployment(&fixture, &id);
-    assert_eq!(
-        text(&row, "statusId"),
-        deploy::WAITING_APPROVAL,
-        "{}",
-        text(&row, "errorText")
-    );
+    assert_eq!(word(&row), deploy::WAITING_APPROVAL, "{}", text(&row, "errorText"));
     let lease_id = text(&row, "leaseId");
     assert!(!lease_id.is_empty());
     // the lease names the deployment, whose attestation it signs
@@ -1196,7 +1271,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         &[("deploymentId", s(&id)), ("decision", s("approve"))],
     );
     assert!(errors.contains("approved by opening its lease"), "{errors}");
-    assert_eq!(text(&deployment(&fixture, &id), "statusId"), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &id)), deploy::WAITING_APPROVAL);
     // the vault's approver, who also decides the repository's deployments, approves both in one decision
     {
         let _entered = fixture.context.enter();
@@ -1216,18 +1291,18 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         moqui_core::user::logout().unwrap();
     }
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYING, "{}", text(&row, "errorText"));
-    assert_eq!(text(&row, "approvedByUserId"), vault.approver.user);
+    assert_eq!(word(&row), deploy::DEPLOYING, "{}", text(&row, "errorText"));
+    assert_eq!(text(&row, "decidedByUserId"), vault.approver.user);
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     assert!(
         received.lock().unwrap()[0].attestation.is_some(),
         "the target verified it"
     );
     // the lease was used for the token once, and ended with the step
     let lease = rows(&fixture, "moqui.security.vault.VaultLease", &[("leaseId", &lease_id)]).remove(0);
-    assert_eq!(text(&lease, "statusId"), "VlsEnded");
+    assert_eq!(word(&lease), "VlsEnded");
     let used = rows(
         &fixture,
         "moqui.security.vault.VaultEvent",
@@ -1260,7 +1335,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("leaseId", lease_id.as_str()),
         ] {
             row.set(name, s(value));
@@ -1270,7 +1345,7 @@ fn a_deployment_whose_token_is_leased_is_approved_by_opening_its_lease() {
         stale
     };
     let row = deployment(&fixture, &stale);
-    assert_eq!(text(&row, "statusId"), deploy::FAILED);
+    assert_eq!(word(&row), deploy::FAILED);
     assert!(
         text(&row, "errorText").contains("its lease"),
         "{}",
@@ -1305,7 +1380,7 @@ fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("leaseId", lease_id.as_str()),
         ] {
@@ -1320,8 +1395,8 @@ fn a_waiting_deployment_with_a_live_lease_survives_the_sweep() {
         let _entered = fixture.context.enter();
         assert_eq!(deploy::resume(&fixture.entity, now).unwrap(), (0, 1));
     }
-    assert_eq!(text(&deployment(&fixture, &live), "statusId"), deploy::WAITING_APPROVAL);
-    assert_eq!(text(&deployment(&fixture, &past), "statusId"), deploy::FAILED);
+    assert_eq!(word(&deployment(&fixture, &live)), deploy::WAITING_APPROVAL);
+    assert_eq!(word(&deployment(&fixture, &past)), deploy::FAILED);
 }
 
 /// A lease opened in the lease dialog is the approval of whoever opened it, when a decision comes after it as well as
@@ -1353,7 +1428,7 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
             ("repositoryId", "site"),
             ("gitCiEnvironmentId", environment_id.as_str()),
             ("environmentName", "prod"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("leaseId", lease_id.as_str()),
         ] {
@@ -1371,10 +1446,10 @@ fn a_lease_opened_by_the_requester_refuses_the_deployment_another_decides() {
         &[("deploymentId", s(&by_requester)), ("decision", s("approve"))],
     );
     assert!(errors.is_empty(), "{errors}");
-    assert_eq!(to_plain_string(&out["statusId"]), deploy::REFUSED, "{out:?}");
+    assert_eq!(to_plain_string(&out["statusCode"]), deploy::REFUSED, "{out:?}");
     let row = deployment(&fixture, &by_requester);
-    assert_eq!(text(&row, "statusId"), deploy::REFUSED);
-    assert!(text(&row, "approvedByUserId").is_empty());
+    assert_eq!(word(&row), deploy::REFUSED);
+    assert!(text(&row, "decidedByUserId").is_empty());
     assert!(
         text(&row, "errorText").contains(&format!("approved by {WRITER}")),
         "{}",
@@ -1469,7 +1544,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
             ("environmentName", "prod"),
             ("commitId", commit.as_str()),
             ("refName", "refs/heads/main"),
-            ("statusId", deploy::WAITING_APPROVAL),
+            ("statusId", "GdpWaitingApproval"),
             ("requestedByUserId", WRITER),
             ("approvalRequired", "Y"),
         ] {
@@ -1485,11 +1560,11 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &decide,
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
-    assert!(errors.contains("approver group PROD_APPROVERS"), "{errors}");
-    assert_eq!(
-        text(&deployment(&fixture, &deployment_id), "statusId"),
-        deploy::WAITING_APPROVAL
+    assert!(
+        errors.contains("decided only by members of the approver group their environment names"),
+        "{errors}"
     );
+    assert_eq!(word(&deployment(&fixture, &deployment_id)), deploy::WAITING_APPROVAL);
     {
         let _entered = fixture.context.enter();
         let _authz = fixture.context.disable_authz();
@@ -1508,7 +1583,7 @@ fn a_deployment_to_managed_instances_is_decided_by_their_environments_approver_g
         &decide,
         &[("deploymentId", s(&deployment_id)), ("decision", s("refuse"))],
     );
-    assert_eq!(text(&deployment(&fixture, &deployment_id), "statusId"), deploy::REFUSED);
+    assert_eq!(word(&deployment(&fixture, &deployment_id)), deploy::REFUSED);
 }
 
 /// DG13: a tag deploys along its branch at the tag's commit, older than the branch's head. The deploy step sends a
@@ -1585,7 +1660,7 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
     );
     step(&fixture, &id);
     let row = deployment(&fixture, &id);
-    assert_eq!(text(&row, "statusId"), deploy::DEPLOYED, "{}", text(&row, "errorText"));
+    assert_eq!(word(&row), deploy::DEPLOYED, "{}", text(&row, "errorText"));
     let sent = received.lock().unwrap().clone();
     assert_eq!(sent.len(), 1);
     let attestation = sent[0]
@@ -1671,6 +1746,145 @@ fn a_tag_deploys_its_commit_through_the_steps_fetch_token() {
     assert!(errors.contains("deploys a branch's"), "{errors}");
 }
 
+/// Call `name` as the application does: with no user, and authorization disabled. Its result and its errors.
+fn as_application(fixture: &Fixture, name: &str, parameters: &[(&str, Value)]) -> (BTreeMap<String, Value>, String) {
+    let _entered = fixture.context.enter();
+    let _authz = fixture.context.disable_authz();
+    let parameters: BTreeMap<String, Value> = parameters
+        .iter()
+        .map(|(key, value)| ((*key).to_string(), value.clone()))
+        .collect();
+    let out = moqui_core::service::sync(name, &parameters).unwrap();
+    let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
+        let text = ec.message().errors_text().join("\n");
+        ec.message().clear();
+        text
+    })
+    .unwrap_or_default();
+    (out, errors)
+}
+
+/// An application that keeps its repositories and takes no decision from the account `git.third`.
+const DECISIONS_SERVICE: &str = r#"<services>
+    <service verb="check" noun="Write">
+        <implements service="org.moqui.git.GitServices.check#GitRestWrite"/>
+        <actions><script><![CDATA[
+            allowed = !(operation === 'deployment.approver' && userId === 'git.third')
+            if (!allowed) message = 'Confirm your email address'
+        ]]></script></actions>
+    </service>
+</services>"#;
+
+/// `find#GitDeploymentDeciders` tells the application who decides a deployment, and who is told that one waits are the
+/// same accounts: with no approver group the maintainers but the requester, with one its members who view the repository
+/// and did not ask, and no maintainer outside it; and in either case none from whom the application that keeps the
+/// repository takes no decision, who is told why. A caller with authorization on is not told.
+#[test]
+fn who_decides_a_deployment_is_told_to_the_application_and_is_told_that_it_waits() {
+    if !git_available() {
+        eprintln!("skipped: git is not on the PATH");
+        return;
+    }
+    let (fixture, _base, _work, _commit) = site_kept_by("ci-deploy-deciders", Some(DECISIONS_SERVICE));
+    let (target, _received) = fake_target(TOKEN);
+    let environment_id = environment(&fixture, &target, TOKEN, true);
+    // the group: a reader, the requester, an account that does not view the repository, one that was a member before and
+    // one from whom the application takes no decision, a maintainer too
+    {
+        let _entered = fixture.context.enter();
+        let _authz = fixture.context.disable_authz();
+        crate::server::tests::user(&fixture.entity, "git.third");
+        create(
+            &fixture.entity,
+            "moqui.security.UserGroup",
+            &[("userGroupId", "SITE_APPROVERS")],
+        );
+        let at = |millis: i64| moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value;
+        for (user, group, thru) in [
+            (READER, "SITE_APPROVERS", None),
+            (WRITER, "SITE_APPROVERS", None),
+            ("git.nobody", "SITE_APPROVERS", None),
+            ("git.second", "SITE_APPROVERS", Some(2_000)),
+            ("git.third", "SITE_APPROVERS", None),
+            ("git.third", "GIT_WRITERS", None),
+        ] {
+            let mut member = EntityValue::make(&fixture.entity, "moqui.security.UserGroupMember").unwrap();
+            member.set("userId", s(user));
+            member.set("userGroupId", s(group));
+            member.set("fromDate", at(1_000));
+            member.set("thruDate", thru.map_or(Value::Null, at));
+            member.create(&fixture.entity).unwrap();
+        }
+    }
+    let name = format!("{DEPLOYMENTS}.find#GitDeploymentDeciders");
+    let everybody = || {
+        Value::List(
+            [WRITER, READER, "git.second", "git.third", "git.nobody", "git.gone"]
+                .map(s)
+                .to_vec(),
+        )
+    };
+    let deciders = |deployment_id: &str| {
+        let asked = [("deploymentId", s(deployment_id)), ("userIds", everybody())];
+        let (out, errors) = as_application(&fixture, &name, &asked);
+        assert!(errors.is_empty(), "{errors}");
+        let Value::List(users) = &out["userIds"] else {
+            panic!("a list: {out:?}");
+        };
+        users.iter().map(to_plain_string).collect::<Vec<String>>()
+    };
+    let no_group = requested_and_run(&fixture, "success");
+    assert_eq!(deciders(&no_group), ["git.second"]);
+    let asked = [("deploymentId", s(&no_group)), ("userIds", everybody())];
+    let (out, errors) = call(&fixture, "git.second", &name, &asked);
+    assert!(errors.contains("the application only"), "{errors}");
+    assert!(!out.contains_key("userIds"), "{out:?}");
+
+    ok(
+        &fixture,
+        WRITER,
+        &format!("{DEPLOYMENTS}.store#CiEnvironment"),
+        &[
+            ("repositoryId", s("site")),
+            ("environmentId", s(&environment_id)),
+            ("approverGroupId", s("SITE_APPROVERS")),
+        ],
+    );
+    let waiting = requested_and_run(&fixture, "success");
+    assert_eq!(deciders(&waiting), [READER]);
+    let decision = [("deploymentId", s(&waiting)), ("decision", s("refuse"))];
+    let (_, errors) = call(
+        &fixture,
+        "git.third",
+        &format!("{DEPLOYMENTS}.decide#GitDeployment"),
+        &decision,
+    );
+    assert!(errors.contains("Confirm your email address"), "{errors}");
+    let mut told: Vec<String> = rows(
+        &fixture,
+        "moqui.security.user.NotificationMessage",
+        &[("topic", deploy::TOPIC)],
+    )
+    .iter()
+    .filter(|notice| text(notice, "messageJson").contains(&waiting))
+    .flat_map(|notice| {
+        let id = text(notice, "notificationMessageId");
+        rows(
+            &fixture,
+            "moqui.security.user.NotificationMessageUser",
+            &[("notificationMessageId", &id)],
+        )
+    })
+    .map(|user| text(&user, "userId"))
+    .collect();
+    told.sort();
+    let mut expected = vec![READER.to_string(), WRITER.to_string()];
+    expected.sort();
+    assert_eq!(told, expected, "who decides it, and its requester");
+    // asking left no refused use behind
+    assert_eq!(refusals(&fixture, "site", "git.second"), 0);
+}
+
 /// DG13: an owner's environment (a group's, which the application keeps) is used by a repository with none of that
 /// name, when the application asks with the owner (authorization disabled); a caller with authorization on names no
 /// owner, so finds none.
@@ -1683,22 +1897,7 @@ fn a_repository_deploys_to_its_owners_environment_when_the_application_asks() {
     let (fixture, _base, _work, commit) = site("ci-deploy-owner");
     let (target, _received) = fake_target(TOKEN);
     const OWNER: &str = "group:SITE_GROUP";
-    let as_application = |name: &str, parameters: &[(&str, Value)]| {
-        let _entered = fixture.context.enter();
-        let _authz = fixture.context.disable_authz();
-        let parameters: BTreeMap<String, Value> = parameters
-            .iter()
-            .map(|(key, value)| ((*key).to_string(), value.clone()))
-            .collect();
-        let out = moqui_core::service::sync(name, &parameters).unwrap();
-        let errors = moqui_core::context::ExecutionContext::with_current(|ec| {
-            let text = ec.message().errors_text().join("\n");
-            ec.message().clear();
-            text
-        })
-        .unwrap_or_default();
-        (out, errors)
-    };
+    let as_application = |name: &str, parameters: &[(&str, Value)]| as_application(&fixture, name, parameters);
     let (stored, errors) = as_application(
         &format!("{DEPLOYMENTS}.store#CiEnvironment"),
         &[

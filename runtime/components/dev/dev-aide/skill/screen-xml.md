@@ -4,7 +4,7 @@ title: XML screens and the screen-xml canvas
 description: Use when you write an XML screen or screen-extend, or show one on the canvas with write_ui kind screen-xml.
 kind: reference
 unlocks: [write_ui]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [screen, form-single, form-list, transition, widgets, agent-tool, agent-skill, screen-xml canvas, archetype]
 sections:

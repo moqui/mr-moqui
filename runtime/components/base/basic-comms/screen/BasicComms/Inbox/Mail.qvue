@@ -25,7 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
     elsewhere, the user's version kept as a copy that Open the copy opens in Compose (copyRef); a copy whose send was
     discarded stays listed (Open, Delete). None of it on the web. Brand color names and Quasar classes only (style-guide §4.8, §5);
     the m-* inputs for what is typed. -->
-<template><div class="m-inbox-root"><div class="m-inbox column no-wrap" :style="{height: height + 'px'}">
+<template><div class="m-inbox-root m-page-fill"><div class="m-inbox column no-wrap" :style="{height: height + 'px'}">
+    <m-screen-context :state="inboxState"></m-screen-context>
     <!-- the search line and the view's tools -->
     <div class="row items-center no-wrap q-px-sm q-py-xs q-gutter-x-xs">
         <q-btn v-if="isPhone" flat round dense icon="sym_o_menu" :aria-label="t('Folders')" @click="railDialog = true"><q-tooltip>{{t('Folders')}}</q-tooltip></q-btn>
@@ -179,13 +180,15 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-separator></q-separator>
 
                     <div ref="list" class="col scroll" style="min-height:0" @scroll="onListScroll">
-                        <!-- no mail account: the setup card, the Internal account still here -->
+                        <!-- no mail account: the setup card; the Internal account is still here where an app keeps one -->
                         <q-card v-if="loaded && !mailAccounts.length && showSetupCard" flat bordered class="q-ma-sm">
-                            <q-card-section class="row items-center no-wrap q-gutter-x-md">
-                                <q-icon name="sym_o_mail" size="md" color="primary"></q-icon>
-                                <div class="col">
-                                    <div class="text-subtitle2">{{t('Read your email here')}}</div>
-                                    <div class="text-caption m-muted">{{t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.')}}</div>
+                            <q-card-section class="m-inbox-setup row items-center justify-end" style="gap:12px">
+                                <div class="row items-center no-wrap" style="flex:1 1 260px;min-width:0">
+                                    <q-icon name="sym_o_mail" size="md" color="primary" class="q-mr-sm"></q-icon>
+                                    <div class="col">
+                                        <div class="text-subtitle2">{{t('Read your email here')}}</div>
+                                        <div class="text-caption m-muted">{{hasInternal ? t('Add a mail account (Gmail, Outlook, your own domain) to read and send email next to your internal messages.') : t('Add a mail account (Gmail, Outlook, your own domain) to read and send email.')}}</div>
+                                    </div>
                                 </div>
                                 <q-btn unelevated no-caps color="primary" :label="t('Add an account')" @click="go(appLink() + 'Settings/MailAccounts/Add?fresh=Y')"></q-btn>
                             </q-card-section>
@@ -201,7 +204,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Change')" @click="go(appLink() + 'Settings/OutOfOffice?emailAccountId=' + encodeURIComponent(data.outOfOfficeList[0].emailAccountId))"></q-btn></template>
                         </q-banner>
                         <q-banner v-if="failedStores.length" dense class="q-ma-sm m-tonal text-warning" rounded>
-                            {{failedStores.includes('email') ? t('Your mail could not be read just now; internal messages are shown.') : t('Internal messages could not be read just now; mail is shown.')}}
+                            {{failedStores.includes('email') ? (hasInternal ? t('Your mail could not be read just now; internal messages are shown.') : t('Your mail could not be read just now.')) : t('Internal messages could not be read just now; mail is shown.')}}
                         </q-banner>
                         <div v-if="listError" class="q-pa-md text-negative">{{listError}}</div>
                         <!-- the desktop client: offline, and what waits in its outbox (never on the web) -->
@@ -389,7 +392,7 @@ along with this software (see the LICENSE.md file). If not, see
                                             <q-item-section>{{thread.isFlagged ? t('Remove flag') : t('Flag')}}</q-item-section><q-item-section side>s</q-item-section></q-item>
                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="openLink(lastMessage)"><q-item-section avatar><q-icon name="sym_o_add_link"></q-icon></q-item-section><q-item-section>{{t('Link to a record…')}}</q-item-section></q-item>
                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(lastMessage, 'task')"><q-item-section avatar><q-icon name="sym_o_task_alt"></q-icon></q-item-section><q-item-section>{{t('Create a task')}}</q-item-section></q-item>
-                                        <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(lastMessage, 'request')"><q-item-section avatar><q-icon name="sym_o_support"></q-icon></q-item-section><q-item-section>{{t('Create a request')}}</q-item-section></q-item>
+                                        <q-item v-if="data.recordsAvailable && !hide.mailRequests" clickable v-close-popup @click="createFrom(lastMessage, 'request')"><q-item-section avatar><q-icon name="sym_o_support"></q-icon></q-item-section><q-item-section>{{t('Create a request')}}</q-item-section></q-item>
                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(lastMessage, 'event')"><q-item-section avatar><q-icon name="sym_o_event"></q-icon></q-item-section><q-item-section>{{t('Create an event')}}</q-item-section></q-item>
                                         <!-- what an app adds to a message (ext-action slot message-actions; the item: store, emailMessageId, communicationEventId) -->
                                         <m-ext-actions v-if="lastMessage" slot="message-actions" :item="{ store: lastMessage.store, emailMessageId: lastMessage.emailMessageId || null, communicationEventId: lastMessage.communicationEventId || null }" @done="reloadThread"></m-ext-actions>
@@ -462,7 +465,7 @@ along with this software (see the LICENSE.md file). If not, see
                                                             <q-item-section>{{t('Mark unread from here')}}</q-item-section></q-item>
                                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="openLink(item.message)"><q-item-section avatar><q-icon name="sym_o_add_link"></q-icon></q-item-section><q-item-section>{{t('Link to a record…')}}</q-item-section></q-item>
                                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(item.message, 'task')"><q-item-section avatar><q-icon name="sym_o_task_alt"></q-icon></q-item-section><q-item-section>{{t('Create a task')}}</q-item-section></q-item>
-                                                        <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(item.message, 'request')"><q-item-section avatar><q-icon name="sym_o_support"></q-icon></q-item-section><q-item-section>{{t('Create a request')}}</q-item-section></q-item>
+                                                        <q-item v-if="data.recordsAvailable && !hide.mailRequests" clickable v-close-popup @click="createFrom(item.message, 'request')"><q-item-section avatar><q-icon name="sym_o_support"></q-icon></q-item-section><q-item-section>{{t('Create a request')}}</q-item-section></q-item>
                                                         <q-item v-if="data.recordsAvailable" clickable v-close-popup @click="createFrom(item.message, 'event')"><q-item-section avatar><q-icon name="sym_o_event"></q-icon></q-item-section><q-item-section>{{t('Create an event')}}</q-item-section></q-item>
                                                         <m-ext-actions slot="message-actions" :item="{ store: item.message.store, emailMessageId: item.message.emailMessageId || null, communicationEventId: item.message.communicationEventId || null }" @done="reloadThread"></m-ext-actions>
                                                         <q-item clickable v-close-popup @click="openDetail(item.message)"><q-item-section avatar><q-icon name="sym_o_code"></q-icon></q-item-section><q-item-section>{{t('Print or view source')}}</q-item-section></q-item>
@@ -499,7 +502,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <q-banner v-if="item.message.sendError" dense rounded class="m-tonal text-negative q-mb-sm">{{t('Not sent')}}: {{item.message.sendError}}
                                         <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Edit and retry')" @click="compose({emailMessageId: item.message.emailMessageId})"></q-btn></template></q-banner>
                                     <q-banner v-if="item.message.statusId === 'ES_SCHEDULED' && item.message.scheduledSendDate" dense rounded class="m-tonal text-info q-mb-sm">
-                                        {{t('Sends')}} {{longDate(item.message.scheduledSendDate)}}
+                                        {{t('Sends##Verb')}} {{longDate(item.message.scheduledSendDate)}}
                                         <template v-slot:action><q-btn flat dense no-caps color="primary" :label="t('Cancel send')" @click="cancelScheduled(item.message)"></q-btn></template></q-banner>
                                     <m-html-view :html="item.message.html || undefined" :text="item.message.html ? undefined : (item.message.text || '')" :allow-remote="remoteImages && isTrusted(item.message)"
                                             :images-bar="remoteImages" :cid-map="cidMap(item.message)" :title="item.message.subject || t('Message')" @show-images="onShowImages(item.message)" @compose="composeMailto"></m-html-view>
@@ -535,8 +538,11 @@ along with this software (see the LICENSE.md file). If not, see
                                             <q-chip dense square clickable :icon="fileIcon(file)" class="m-tonal q-ml-none"
                                                     @click="openAttachment(item.message, file)">{{file.name}}<span v-if="file.size" class="m-muted q-ml-xs">{{sizeText(file.size)}}</span>
                                                 <q-tooltip>{{t('Download')}} {{file.name}}</q-tooltip></q-chip>
+                                            <q-btn v-if="canAskAssist" flat round dense size="sm" icon="sym_o_auto_awesome" :aria-label="t('Ask Assist')"
+                                                    @click="askAttachment(item.message, file)"><q-tooltip>{{t('Ask Assist')}} · {{file.name}}</q-tooltip></q-btn>
                                             <q-btn v-if="hasDrive" flat round dense size="sm" icon="sym_o_drive_folder_upload" :aria-label="t('Save to Files')"
                                                     @click="openSaveFiles(item.message, file)"><q-tooltip>{{t('Save to Files')}}</q-tooltip></q-btn>
+                                            <m-file-openers :source="{ kind: 'mail', store: item.message.store, attachmentId: String(file.id) }" :name="file.name" round size="sm"></m-file-openers>
                                         </span>
                                     </div>
                                     <!-- the records it is filed on, each removable -->
@@ -766,7 +772,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="col-12 col-sm-6"><m-drop-down v-model="formProps.fields.postingEnumId" name="postingEnumId" :options="postingOptions" :label="t('Who may post')"></m-drop-down></div>
                     <div class="col-12 col-sm-6"><m-drop-down v-model="formProps.fields.defaultDeliveryEnumId" name="defaultDeliveryEnumId" :options="deliveryOptions" :label="t('Posts go to')"></m-drop-down></div>
                 </div>
-                <m-drop-down v-model="formProps.fields.memberPartyIds" name="memberPartyIds" multiple server-search :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
+                <m-drop-down v-model="formProps.fields.memberPartyIds" name="memberPartyIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Members')" class="q-mt-xs"></m-drop-down>
                 <div class="row q-mt-md"><q-btn type="submit" unelevated no-caps color="primary" :label="t('Create mailbox')"></q-btn></div>
             </m-form>
         </inbox-done>
@@ -811,7 +817,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </q-item>
                 </q-list>
                 <div v-if="mailbox.canModerate && !mailbox.isArchived" class="row items-end q-gutter-sm q-mt-sm">
-                    <div class="col"><m-drop-down v-model="mailboxDialog.addPartyId" name="addMember" server-search :options-url="url('searchUsers')" :label="t('Add a member')"></m-drop-down></div>
+                    <div class="col"><m-drop-down v-model="mailboxDialog.addPartyId" name="addMember" server-search :server-min-length="1" :options-url="url('searchUsers')" :label="t('Add a member')"></m-drop-down></div>
                     <q-btn dense unelevated no-caps class="m-btn-tonal" :label="t('Add')" :disable="!mailboxDialog.addPartyId" @click="mailboxAddMember"></q-btn>
                 </div>
             </div>
@@ -892,6 +898,8 @@ const railTemplate = '' +
                         '</q-item>' +
                     '</template>' +
                 '</template>' +
+                // the messages an app keeps beside the mail (its inbox-source); on a server or in an app with none nothing says a word of them
+                '<template v-if="inbox.hasInternal">' +
                 '<q-separator spaced></q-separator>' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Internal messages\')}}</q-item-label>' +
                 '<q-item v-for="item in inbox.internalItems" :key="item.key" clickable dense :active="inbox.isActiveView(item.params)" active-class="text-primary text-weight-medium" ' +
@@ -906,6 +914,7 @@ const railTemplate = '' +
                     '<q-item-section avatar style="min-width:30px"><q-icon name="sym_o_label" size="18px" :color="label.color || undefined"></q-icon></q-item-section>' +
                     '<q-item-section class="ellipsis">{{label.labelName}}</q-item-section>' +
                 '</q-item>' +
+                '</template>' +
                 // mailboxes are an app's (IronStone's): shown when the app answers the Inbox
                 '<template v-if="inbox.data.mailboxesAvailable">' +
                 '<q-item-label header class="q-py-xs text-caption text-weight-medium">{{t(\'Mailboxes\')}}</q-item-label>' +
@@ -992,6 +1001,14 @@ module.exports = {
         };
     },
     computed: {
+        // what the app that mounts the Inbox leaves out of it
+        hide() { return this.data.hide || {}; },
+        canAskAssist() { return !!(moqui.assist?.addDocument && moqui.assist.featureOn('documents')); },
+        inboxState() {
+            // Clear the previous thread while loading. A truncated key could name a different thread.
+            const key = this.thread && this.openKey;
+            return { mailThread: key && key.length < 200 ? key : '' };
+        },
         self() { return this; },
         // the desktop client's server out of reach (moqui.connection; never on the web): what needs it says so
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -1034,7 +1051,10 @@ module.exports = {
             items.push({ key: 'all', label: t('All mail'), icon: 'sym_o_all_inbox', params: { view: 'all' } });
             return items;
         },
+        // an app answers the Inbox with messages of its own (inboxData)
+        hasInternal() { return !!this.data.recordsAvailable; },
         internalItems() {
+            if (!this.hasInternal) return [];
             return [{ key: 'internal', label: t('Received'), icon: 'sym_o_move_to_inbox', params: { view: 'internal' }, count: this.totals.internalUnreadCount || 0 },
                 { key: 'internalSent', label: t('Sent'), icon: 'sym_o_send', params: { view: 'internalSent' } },
                 { key: 'comments', label: t('Comments on my records'), icon: 'sym_o_comment', params: { view: 'comments' } },
@@ -1256,6 +1276,9 @@ module.exports = {
         pane() { this.$nextTick(() => this.measure()); }
     },
     methods: {
+        askAttachment(message, file) {
+            moqui.assist.addDocument({ kind: 'mail', store: message.store, attachmentId: String(file.id) }, file.name);
+        },
         t,
         fill,
         // ---- paths ----
@@ -2033,7 +2056,7 @@ module.exports = {
         },
         cidMap(message) {
             const map = {};
-            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = this.url(message.cidMap[cid]) + '&inline=true'; });
+            Object.keys(message.cidMap || {}).forEach((cid) => { map[cid] = moqui.withPageParameters(this.url(message.cidMap[cid]) + '&inline=true'); });
             return map;
         },
         canReplyTo(message) {
@@ -2087,7 +2110,7 @@ module.exports = {
             }, () => { this.saveTo.saving = false; });
         },
         openAttachment(message, file) {
-            const href = (inline) => this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' });
+            const href = (inline) => moqui.withPageParameters(this.url('attachment') + '?' + moqui.objToSearch({ store: message.store, id: file.id, inline: inline ? 'true' : 'false' }));
             const name = String(file.name || '').toLowerCase();
             if (/\.(png|jpe?g|gif|webp|pdf)$/.test(name) || /^image\/|pdf/.test(String(file.contentType || ''))) { window.open(href(true), '_blank', 'noopener'); return; }
             const link = document.createElement('a');
@@ -2154,11 +2177,19 @@ module.exports = {
             }, moqui.handleAjaxError);
         },
         unsubscribe(message) {
-            this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => {
-                this.post('unsubscribe', { emailMessageId: message.emailMessageId }).then((json) => {
-                    if (json.method === 'url' && json.url) window.open(json.url, '_blank', 'noopener');
-                }, () => {});
-            });
+            const leave = (sendMail) => this.post('unsubscribe', { emailMessageId: message.emailMessageId, sendMail }).then((json) => {
+                if (json.method === 'url' && json.url) moqui.askOutside(json.url, () => window.open(json.url, '_blank', 'noopener'));
+                if (json.method === 'mailto' && json.mail && !json.unsubscribed && !sendMail) this.confirmUnsubscribeMail(json.mail).then(() => leave(true));
+            }, () => {});
+            // a list that asks for a message has one question, with that message in it
+            if (message.unsubscribeMethod === 'mailto') leave(false);
+            else this.confirm(t('Unsubscribe'), t('Stop getting mail from this list?'), t('Unsubscribe')).then(() => leave(false));
+        },
+        confirmUnsubscribeMail(mail) {
+            const lines = [t('Stop getting mail from this list? It asks for this message from your address:'), '', t('To') + ': ' + mail.to,
+                t('Subject') + ': ' + mail.subject, t('Text') + ': ' + mail.body];
+            if (mail.isOwnDomain) lines.push('', t('This address is in your own mail domain.'));
+            return this.confirm(t('Unsubscribe'), lines.join('\n'), t('Send'));
         },
         blockSender(message) {
             const who = message.from ? this.personFull(message.from) : '';
@@ -2434,14 +2465,7 @@ module.exports = {
         measure() {
             const box = this.$el && this.$el.querySelector ? this.$el.querySelector('.m-inbox') : null;
             if (!box || !box.getBoundingClientRect) return;
-            const top = box.getBoundingClientRect().top + (window.scrollY || 0);
-            const footer = document.querySelector('.q-footer');
-            this.height = Math.max(this.isPhone ? 420 : 480, window.innerHeight - top - (footer ? footer.offsetHeight : 0) - 6);
-            // what still overflows the window (the page's own padding) comes off once it is laid out
-            this.$nextTick(() => {
-                const over = document.documentElement.scrollHeight - window.innerHeight;
-                if (over > 0 && over < 80 && this.height - over >= (this.isPhone ? 420 : 480)) this.height -= over;
-            });
+            this.height = moqui.contentHeight(box, this.isPhone ? 420 : 480);
         },
         syncNow() {
             this.syncBusy = true;
@@ -2703,7 +2727,7 @@ module.exports = {
                 key('g t', t('Go to Sent'), () => { this.openView({ view: 'sent' }); return true; }),
                 key('g d', t('Go to Drafts'), () => { this.openView({ view: 'drafts' }); return true; }),
                 key('g a', t('Go to All mail'), () => { this.openView({ view: 'all' }); return true; }),
-                key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }),
+                { ...key('g m', t('Go to internal messages'), () => { this.openView({ view: 'internal' }); return true; }), when: () => this.hasInternal },
                 key('g l', t('Go to a folder, label or mailbox'), () => { this.goto = { open: true, filter: '' }; return true; }),
                 key('Ctrl+Left', t('Focus the folders'), () => { if (this.inField()) return false; const el = this.$el.querySelector('.q-item'); if (el) el.focus(); return true; }),
                 key('Ctrl+Right', t('Focus the reading pane'), () => { if (this.inField() || !this.$refs.pane) return false; this.$refs.pane.setAttribute('tabindex', '-1'); this.$refs.pane.focus(); return true; })
@@ -2713,7 +2737,7 @@ module.exports = {
         // a confirmation (Quasar's Dialog plugin): resolves on OK; Cancel, Esc or a click outside resolves nothing
         confirm(title, message, okLabel, danger) {
             return new Promise((resolve) => {
-                this.$q.dialog({ title, message, ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
+                this.$q.dialog({ title, message, style: 'white-space:pre-line;overflow-wrap:anywhere', ok: { label: okLabel || t('OK'), color: danger ? 'negative' : 'primary', unelevated: true, noCaps: true },
                     cancel: { label: t('Cancel'), flat: true, noCaps: true } }).onOk(() => resolve());
             });
         },
@@ -2746,6 +2770,7 @@ module.exports = {
         this.restoreDocks();
         this.measure();
         this.onResize = () => this.measure();
+        this.layoutObserver = moqui.observeContent(this.$el, this.onResize);
         window.addEventListener('resize', this.onResize);
         document.addEventListener('keydown', this.onShift, true);
         document.addEventListener('keyup', this.onShift, true);
@@ -2768,6 +2793,7 @@ module.exports = {
     beforeUnmount() {
         if (this.outboxOff) this.outboxOff();
         window.removeEventListener('resize', this.onResize);
+        if (this.layoutObserver) this.layoutObserver.disconnect();
         document.removeEventListener('keydown', this.onShift, true);
         document.removeEventListener('keyup', this.onShift, true);
         if (this.unregisterKeys) this.unregisterKeys();

@@ -136,7 +136,7 @@ fn two_worktrees_land_with_the_trees_that_were_shown() {
     );
     for one in &found {
         let name = &one.pair.into.label;
-        let made = one.make(&git(), &[], "Land it\n\nAll of it").unwrap();
+        let made = one.make(&git(), &[], "Land it\n\nAll of it", true).unwrap();
         assert_eq!(
             land.run(name, &["log", "-1", "--format=%H %P %T %s"]),
             format!("{made} {} {} {} Land it", one.head, one.branch_head, one.tree)
@@ -228,7 +228,7 @@ fn the_users_files_are_never_in_the_way_unseen() {
     assert_eq!(shown.files.len(), 6);
     // the same file made once the landing was worked out, which git finds in its way then
     let late = |path: &str, text: &str| {
-        let not = shown.make(&git(), &[], "Land").unwrap_err();
+        let not = shown.make(&git(), &[], "Land", true).unwrap_err();
         assert!(not.why.contains(path), "{not:?}");
         assert_eq!(land.read(&format!("shop/{path}")), text);
         assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), shown.head);
@@ -263,7 +263,7 @@ fn the_users_files_are_never_in_the_way_unseen() {
     land.write("shop/component.xml", "mine\n");
     let found = land.look(&["shop"]).remove(0);
     assert_eq!(found.others, ["component.xml", "docs/b.md", "docs/new.md"]);
-    found.make(&git(), &[], "Land").unwrap();
+    found.make(&git(), &[], "Land", true).unwrap();
     assert_eq!(
         land.run("shop", &["status", "--porcelain"]),
         "M component.xml\nM  docs/b.md\nA  docs/new.md"
@@ -308,7 +308,7 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
         signed: true,
         ..found.clone()
     };
-    let not = signed.make(&git(), &[], "Land").unwrap_err();
+    let not = signed.make(&git(), &[], "Land", true).unwrap_err();
     assert!(not.why.contains("sign") && not.left == Some(Vec::new()), "{not:?}");
     assert_eq!(land.read("shop/seen.txt"), "one\ntwo\nthree\n");
     assert_eq!(head(), start);
@@ -326,7 +326,7 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
         &["-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "Theirs"],
     );
     let theirs = head();
-    assert!(found.make(&git(), &[], "Land").is_err());
+    assert!(found.make(&git(), &[], "Land", true).is_err());
     assert_eq!(
         (head(), land.read("shop/docs/a.md")),
         (theirs, "one\ntwo\nthree\n".to_string())
@@ -334,15 +334,65 @@ fn a_merge_is_the_one_that_was_shown_or_none() {
     let found = land.look(&["shop"]).remove(0);
     // a commit that the person takes back meanwhile does not come again with the landing
     land.run("shop", &["reset", "-q", "--hard", &start]);
-    let not = found.make(&git(), &[], "Land").unwrap_err();
+    let not = found.make(&git(), &[], "Land", true).unwrap_err();
     assert!(
         not.why.contains("at the commit that was shown") && head() == start,
         "{not:?}"
     );
     let found = land.look(&["shop"]).remove(0);
-    let made = found.make(&git(), &[], "Land").unwrap();
+    let made = found.make(&git(), &[], "Land", true).unwrap();
     assert_eq!((head(), land.read("shop/docs/a.md")), (made, "new\n".to_string()));
     assert!(land.0 .0.join("shop/ran.txt").is_file());
+}
+
+/// Where git knows no name and email the landing says so, and that the work is on its branch: where it lands nothing changed.
+#[test]
+fn a_landing_of_nobody_is_told_and_changes_nothing() {
+    let land = Land::new("nobody", &["shop"]);
+    land.write("wt-shop/docs/a.md", "new\n");
+    land.commit("wt-shop", "New");
+    let found = land.look(&["shop"]).remove(0);
+    for args in [
+        ["config", "--unset", "user.name"],
+        ["config", "--unset", "user.email"],
+        ["config", "user.useConfigOnly", "true"],
+    ] {
+        land.run("shop", &args);
+    }
+    let env = crate::identity::tests::nobody(&land.0 .0);
+    let not = found.make(&git(), &env, "Land", true).unwrap_err();
+    assert!(
+        not.why.starts_with("git on this server has no name and email set")
+            && not.why.contains("The work is still committed on agent/x.")
+            && not.left == Some(Vec::new()),
+        "{not:?}"
+    );
+    assert_eq!(land.run("shop", &["rev-parse", "HEAD"]), found.head);
+    assert_eq!(land.run("shop", &["rev-parse", "agent/x"]), found.branch_head);
+    assert_eq!(land.run("shop", &["status", "--porcelain"]), "");
+    land.run("shop", &["config", "user.name", "Test"]);
+    land.run("shop", &["config", "user.email", "test@example.com"]);
+    assert!(found.make(&git(), &env, "Land", true).is_ok());
+}
+
+/// What is hidden is counted in all that lands: a part of a change that the card has no room for, and the message too.
+#[test]
+fn the_card_counts_what_is_hidden_where_it_shows_nothing_too() {
+    let land = Land::new("hidden", &["shop"]);
+    land.write(
+        "wt-shop/docs/long.md",
+        &format!("{}end\u{202e}\n", "a line\n".repeat(5000)),
+    );
+    land.commit("wt-shop", "Long");
+    let found = land.look(&["shop"]);
+    let card = |message: &str| whole(&[(&found[0], message)], &Specs::default());
+    let shown = card("Land\u{200b} it");
+    let file = &shown["files"][0];
+    assert!(!file["diff"].as_str().unwrap().contains("U+202E") && file["cut"].is_string());
+    assert_eq!(shown["hidden"]["count"], 2, "{}", shown["hidden"]);
+    let named = shown["hidden"]["names"].as_str().unwrap();
+    assert!(named.contains("U+202E") && named.contains("U+200B"), "{named}");
+    assert_eq!(card("Land it")["hidden"]["count"], 1);
 }
 
 /// The files that decide security come first and then those that run here, each with why, whatever its repository; what cannot
@@ -502,7 +552,7 @@ fn a_long_change_says_what_is_cut() {
     assert!(of("q\t\"\u{fc} b.md").diff.contains("+odd"));
     assert!(of("service").diff.contains("+a file now") && of("service/Things.xml").after.is_none());
     assert!(
-        found.make(&git(), &[], "Land").is_ok(),
+        found.make(&git(), &[], "Land", true).is_ok(),
         "a folder that a file takes the place of"
     );
 }
@@ -519,7 +569,7 @@ fn files_that_git_has_left_are_named() {
     let mode = |mode| std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
     mode(0o555);
     let written = std::fs::write(folder.join("as-root"), "").is_ok();
-    let made = found.make(&git(), &[], "Land");
+    let made = found.make(&git(), &[], "Land", true);
     mode(0o755);
     if written {
         return; // a user whom no permission holds
@@ -652,10 +702,9 @@ fn a_mark_is_of_what_a_file_does() {
     assert_eq!(mark(".cargo/config.toml"), Some("decides"));
 }
 
-/// A submodule's new commit is a change whatever the repository says to ignore, and so is a file whose name no argument can have.
+/// A submodule's new commit is a change whatever the repository says to ignore.
 #[test]
-fn no_change_is_passed_over() {
-    use std::os::unix::ffi::OsStrExt;
+fn a_submodule_change_is_not_passed_over() {
     let land = Land::new("unseen", &["shop"]);
     let (one, two) = (land.run("shop", &["rev-parse", "HEAD"]), "1".repeat(40));
     let link = |folder: &str, id: &str| {
@@ -680,27 +729,48 @@ fn no_change_is_passed_over() {
     land.run("shop", &["config", "diff.ignoreSubmodules", "all"]);
     land.run("wt-shop", &["merge", "-q", "--no-edit", "master"]);
     link("wt-shop", &two);
-    let odd = land
-        .0
-         .0
-        .join("wt-shop")
-        .join(std::ffi::OsStr::from_bytes(b"odd\xff.txt"));
-    std::fs::write(odd, "text\n").unwrap();
-    land.run("wt-shop", &["add", "--", "."]);
-    land.run("wt-shop", &["commit", "-q", "-m", "Odd"]);
-    let pair = land.pair("shop");
-    let files = super::files::changed(&git(), &pair.into.dir, "master", "agent/x").unwrap();
-    assert_eq!(files.len(), 2, "{files:?}");
     let found = land.look(&["shop"]).remove(0);
-    let odd = &found.files[0];
-    assert!(
-        odd.path.starts_with("odd") && odd.mark.as_ref().unwrap().rank() == "decides",
-        "{:?}",
-        found.files
-    );
-    assert_eq!(odd.cut.as_deref(), Some("could not be read"));
     let library = found.files.iter().find(|file| file.path == "vendor/lib").unwrap();
     assert!(library.diff.contains(&two) && library.mark.is_some(), "{library:?}");
+}
+
+/// Git can store a non-UTF-8 path even on a filesystem that cannot check one out.
+/// Compare the trees in Git's store so the name reaches the landing's review without a checkout.
+#[test]
+fn an_unreadable_name_still_requires_review() {
+    use crate::git::Mode;
+
+    let land = Land::new("odd-name", &["shop"]);
+    let pair = land.pair("shop");
+    let blob = land.run("wt-shop", &["rev-parse", "HEAD:docs/a.md"]);
+    let entry = format!("100644 {blob}\t\"odd\\377.txt\"\n");
+    let staged = git()
+        .run(
+            &pair.from.dir,
+            Mode::QuietWrite,
+            &["update-index", "--index-info"],
+            &[],
+            Some(&entry),
+        )
+        .unwrap();
+    assert!(staged.success(), "{}", staged.stderr);
+    let tree = land.run("wt-shop", &["write-tree"]);
+    let between = super::Between {
+        git: &git(),
+        dir: &pair.into.dir,
+        from: "master",
+        to: &tree,
+    };
+    let mut files = super::files::changed(between.git, between.dir, between.from, between.to).unwrap();
+    super::mark(&pair.into.components, None, &between, &mut files).unwrap();
+    between.show(&mut files, super::files::ALL_CHARS).unwrap();
+    assert_eq!(files.len(), 1, "{files:?}");
+    let odd = &files[0];
+    assert!(
+        odd.path.starts_with("odd") && odd.mark.as_ref().unwrap().rank() == "decides",
+        "{odd:?}"
+    );
+    assert_eq!(odd.cut.as_deref(), Some("could not be read"));
 }
 
 /// A run of specs counts for what its tree had of the landing, and what it had not is named.
@@ -754,6 +824,10 @@ fn a_pass_on_the_agents_moqui_is_not_counted() {
         "{told:?}"
     );
     assert!(told.iter().any(|row| row.proposed.contains(claim)), "{told:?}");
+    let mut reviewed = of(&[(false, true)]);
+    reviewed.runs[0].worker = "dev-review".into();
+    let line = whole(&[], &reviewed)["specs"]["runs"][0]["line"].to_string();
+    assert_eq!(line, "\"shop Cart: 3 passed, run by the worker dev-review\"");
     let card = whole(&[], &of(&[(true, false), (false, true), (true, true)]));
     assert_eq!(card["specs"]["counts"], "2 runs, 1 FAILED");
     assert_eq!(card["specs"]["runs"].as_array().unwrap().len(), 2);
@@ -769,4 +843,89 @@ fn a_pass_on_the_agents_moqui_is_not_counted() {
         );
     }
     assert_eq!(of(&[(true, true)]).old_moqui(Unbuilt::default()), None);
+}
+
+/// A run on a clean build, which the server built itself from the tree, counts as one on the server's `moqui` does and says so;
+/// it is of the Rust that lands too, so the note on Rust code is of the other runs alone, and none when all are clean.
+#[test]
+fn a_run_on_a_clean_build_counts_with_the_rust() {
+    let run = |agents_moqui, clean, passed| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: if passed { "3 passed" } else { "1 failed" }.into(),
+        passed,
+        agents_moqui,
+        clean,
+        ..SpecRun::default()
+    };
+    let of = |runs: Vec<SpecRun>| Specs {
+        runs,
+        notes: Vec::new(),
+    };
+    let card = whole(&[], &of(vec![run(false, true, true), run(true, false, true)]));
+    assert_eq!(card["specs"]["counts"], "1 run, none failed");
+    assert_eq!(
+        card["specs"]["runs"],
+        serde_json::json!([{"line": "shop Cart: 3 passed, on a clean build of the server's own", "passed": true, "ran": "",
+            "clean": true}])
+    );
+    assert_eq!(card["cleanBuild"], "/qapps/dev/Workspace");
+    let rust = Unbuilt { changed: 2, later: 0 };
+    assert_eq!(of(vec![run(false, true, true)]).old_moqui(rust), None);
+    assert_eq!(of(vec![run(false, true, false)]).old_moqui(rust), None);
+    let note = of(vec![run(false, true, true), run(false, false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains("the specs that are not on a clean build ran on the server's moqui"),
+        "{note}"
+    );
+    let note = of(vec![run(false, true, true), run(true, false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains("the specs that are not on a clean build ran on a moqui the agent built"),
+        "{note}"
+    );
+}
+
+/// A clean build of files that `moqui` is built from that are not as they are now (a run's tree covers only the components its
+/// specs need) counts as a run and says so, and the note on Rust code names it among the runs that say nothing of it.
+#[test]
+fn a_clean_build_of_other_rust_counts_only_as_a_run() {
+    let run = |earlier_clean, agents_moqui| SpecRun {
+        component: "shop".into(),
+        specs: "Cart".into(),
+        result: "3 passed".into(),
+        passed: true,
+        agents_moqui,
+        earlier_clean,
+        ..SpecRun::default()
+    };
+    let of = |runs: Vec<SpecRun>| Specs {
+        runs,
+        notes: Vec::new(),
+    };
+    let card = whole(&[], &of(vec![run(true, false)]));
+    assert_eq!(card["specs"]["counts"], "1 run, none failed");
+    assert_eq!(
+        card["specs"]["runs"][0]["line"],
+        "shop Cart: 3 passed, on a clean build of an earlier state of the Rust code"
+    );
+    assert_eq!(card["specs"]["runs"][0]["clean"], false);
+    let rust = Unbuilt { changed: 2, later: 0 };
+    let note = of(vec![run(true, false)]).old_moqui(rust).unwrap();
+    assert!(
+        note.contains("ran on a clean build of an earlier state of it: the result proves nothing"),
+        "{note}"
+    );
+    let note = of(vec![run(true, false), run(false, false), run(false, true)])
+        .old_moqui(rust)
+        .unwrap();
+    assert!(
+        note.contains(
+            "ran on the server's moqui, built before that, or on a clean build of an earlier state of it, or on a moqui the agent built"
+        ),
+        "{note}"
+    );
 }

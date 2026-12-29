@@ -5,7 +5,7 @@ description: Use when the user wants another column in a list (form-list) of an 
 kind: procedure
 screens: [/apps]
 requires: [site-customizing, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [add column, list column, show in list]
 risk: confirm

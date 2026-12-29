@@ -23,7 +23,8 @@ Each installed client is a device with its own login key. The host keeps the key
   `clientApi` and `server.features`), and the key's renewal: its life from the device list
   (`key_period`), renewed when less than a third is left (`renew_due`, `/qapps/renewClientDevice`).
 - `location`: a live location share sent from this device (plans/archive/Location-Sharing.md §3.4, the Android app's
-  foreground service): a `Reporter` a share keeps only the newest point not yet sent and sends it to
+  foreground service). Batches go to `/qapps/reportClientLocations` in order and the server acknowledges through a
+  timestamp. For servers without batch support, a `Reporter` sends a single pending point to
   `/qapps/reportClientLocation` with the device key, waiting out a 429, passing over a stale point, sending with the
   server's time when the device's clock is off, and stopping at a 410, 404, another device's takeover or a sign-out;
   `post_form` posts a report or a stop within 15 seconds (`POST_TIMEOUT`), not the proxy's ten minutes.
@@ -83,7 +84,10 @@ The client's core, what the desktop app's client mode and the mobile app run
   account's server (`open_remote`), and a client's `/notws` frames kept in the store, the heads marked stale on a drop,
   the mirror started and the outbox woken when the shell's opens.
 - `stores`: each account's store, opened when first used and only while the account is kept; `offline`: the comms
-  transitions' answers and rows kept, and answered when the server cannot be reached.
+  transitions' answers and rows kept, and answered when the server cannot be reached. The named layout
+  list is also kept per account. On servers advertising `features.windowLayouts`, `sync::layout` applies
+  each acknowledged `window-layout` change to the list as it leaves the outbox. Unsent changes remain
+  visible through the outbox across restarts.
 - `sync`: `push` (the chat pushes folded into the store, a gap in their numbers noted), `outbox` (the operations and
   drafts, their checks and limits), `flush` (the outbox sent from a thread of its own, with WebrootChat's retry rules,
   conflicts and chunked uploads), `mirror` (the current account's chat and mail read ahead) and `feeds` (the server's

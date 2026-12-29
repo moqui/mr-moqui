@@ -15,6 +15,11 @@
     <!-- for load test don't store login history -->
     <user-facade><login history-store="false"/></user-facade>
 
+    <!-- on this machine only, as in the dev conf: the demo data's users have known passwords. For a load from another
+        machine or a container, set moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0 (every address, or one
+        address of this machine), on a network you trust (docs/tools/Load-Runner.md, Notes on measuring) -->
+    <webapp-list><webapp name="webroot" http-bind="127.0.0.1"/></webapp-list>
+
     <!-- for SSH load scripts (docs/tools/Load-Runner.md): the SSH server (on by default at 2222) kept on localhost as in
         the dev conf, since the demo data's users have known passwords, and room for many virtual users of one account
         at once; the defaults are 8 connections and 4 terminal sessions a user -->

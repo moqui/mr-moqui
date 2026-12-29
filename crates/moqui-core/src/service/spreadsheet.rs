@@ -28,6 +28,9 @@
 //! Files previews read through [`preview_rows`] (the first rows of one sheet) and [`sheet_text`] (the text of every
 //! sheet, for search). Both stop reading an xlsx or xlsb sheet as soon as they have enough.
 
+#[path = "spreadsheet_apart.rs"]
+mod away;
+pub(crate) use away::{model as model_apart, work_apart, APART};
 #[path = "spreadsheet_calc.rs"]
 mod calc;
 #[path = "spreadsheet_formula.rs"]
@@ -126,6 +129,13 @@ pub struct SheetData {
 ///
 /// Returns an error when the bytes are not a spreadsheet, it has no such sheet, or the sheet is too large.
 pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> Result<SheetData, LibError> {
+    if crate::apart::on() {
+        return away::read_sheet_bytes(bytes, sheet_name, sheet_index);
+    }
+    read_sheet_here(bytes, sheet_name, sheet_index)
+}
+
+fn read_sheet_here(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> Result<SheetData, LibError> {
     let (mut book, _slot) = open_book(bytes, MAX_SHEET_CELLS)?;
     let names = book.sheet_names();
     let chosen = if sheet_name.is_empty() {
@@ -146,7 +156,11 @@ pub fn read_sheet_bytes(bytes: &[u8], sheet_name: &str, sheet_index: usize) -> R
     book_sheet(&mut book, names, chosen, MAX_SHEET_CELLS)
 }
 
-/// Every sheet of a spreadsheet's bytes, in order, from one read of the file ([`BookSheets`]).
+/// The longest a workbook takes in a process of its own ([`crate::apart`]).
+pub const APART_TIME: std::time::Duration = away::TIME;
+
+/// Every sheet of a spreadsheet's bytes, in order, from one read of the file ([`BookSheets`]). It is read in this
+/// process: a caller with a stranger's file does its work in one of its own ([`crate::apart::register`]).
 ///
 /// # Errors
 ///
@@ -160,6 +174,7 @@ pub fn read_book_bytes(bytes: &[u8]) -> Result<BookSheets, LibError> {
 pub struct CheckedBook<'a> {
     bytes: &'a [u8],
     slot: BookSlot,
+    lost: Vec<&'static str>,
 }
 
 impl CheckedBook<'_> {
@@ -167,6 +182,14 @@ impl CheckedBook<'_> {
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         self.bytes
+    }
+
+    /// What the book has that a workbook opened from it does not, by its parts' names, checked for the engine: its
+    /// macros, pivot tables, comments, tables, links to other workbooks and form controls, in English. Never the whole
+    /// of it: what else a reader leaves out (print settings, data validation, protection) has no part of its own.
+    #[must_use]
+    pub fn lost(&self) -> &[&'static str] {
+        &self.lost
     }
 }
 
@@ -178,12 +201,13 @@ impl CheckedBook<'_> {
 /// When no slot frees or the check refuses the bytes.
 pub fn checked_book(bytes: &[u8], cells: u64, engine: bool) -> Result<CheckedBook<'_>, LibError> {
     let slot = book_slot()?;
-    if engine {
-        check_book_for_engine(bytes, cells)?;
+    let lost = if engine {
+        check_book_for_engine(bytes, cells)?
     } else {
         check_book(bytes, cells)?;
-    }
-    Ok(CheckedBook { bytes, slot })
+        Vec::new()
+    };
+    Ok(CheckedBook { bytes, slot, lost })
 }
 
 /// Every sheet of a checked book, as [`read_book_bytes`] answers them, in the book's slot.
@@ -311,11 +335,32 @@ fn file_bytes(parameters: &BTreeMap<String, Value>) -> Result<Vec<u8>, LibError>
 
 fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
     let bytes = file_bytes(parameters)?;
-    let (mut book, _slot) = open_book(&bytes, REQUEST_CELLS)?;
+    let read = if crate::apart::on() {
+        away::read_table
+    } else {
+        read_table_here
+    };
+    read(
+        &bytes,
+        &param_text(parameters, "sheetName"),
+        number(parameters, "sheetIndex").unwrap_or(0),
+        flag(parameters, "headerRow", true),
+        number(parameters, "maxRows"),
+    )
+}
+
+/// The rows of a sheet in this process, the first as its headers with `header_row`, at most `max_rows` of the others.
+fn read_table_here(
+    bytes: &[u8],
+    sheet_name: &str,
+    index: usize,
+    header_row: bool,
+    max_rows: Option<usize>,
+) -> Result<Sheet, LibError> {
+    let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
     let names = book.sheet_names();
-    let sheet_name = param_text(parameters, "sheetName");
+    let sheet_name = sheet_name.to_string();
     let chosen = if sheet_name.is_empty() {
-        let index = number(parameters, "sheetIndex").unwrap_or(0);
         names
             .get(index)
             .cloned()
@@ -329,8 +374,7 @@ fn read_sheet(parameters: &BTreeMap<String, Value>) -> Result<Sheet, LibError> {
         )));
     };
     let range = sheet_range(&mut book, &chosen, REQUEST_CELLS)?;
-    let max_rows = number(parameters, "maxRows");
-    let (headers, rows) = sheet_rows(&range, flag(parameters, "headerRow", true), max_rows);
+    let (headers, rows) = sheet_rows(&range, header_row, max_rows);
     Ok(Sheet { names, headers, rows })
 }
 
@@ -472,26 +516,45 @@ fn cell_value(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
             if stamp.is_duration() {
                 Value::F64(stamp.as_f64())
             } else {
-                excel_timestamp(stamp.as_f64(), zone).unwrap_or(Value::F64(stamp.as_f64()))
+                excel_timestamp(stamp, zone).unwrap_or(Value::F64(stamp.as_f64()))
             }
         }
         Data::DateTimeIso(text) | Data::DurationIso(text) => Value::string(text),
     }
 }
 
-/// An Excel serial date (days since 1899-12-30) as a time stamp of that wall time in `zone`.
-#[allow(clippy::cast_possible_truncation)]
-fn excel_timestamp(serial: f64, zone: &jiff::tz::TimeZone) -> Option<Value> {
-    let millis = (serial * 86_400_000.0).round() as i64;
-    let zero = jiff::civil::date(1899, 12, 30).at(0, 0, 0, 0);
-    let civil = zero.checked_add(jiff::Span::new().milliseconds(millis)).ok()?;
-    let stamp = civil.to_zoned_datetime(zone.clone()).ok()?.timestamp();
+/// An Excel date as a time stamp of that wall time in `zone`: its date and time as the text reader reads them
+/// ([`excel_civil`]), in the workbook's date system.
+fn excel_timestamp(stamp: &calamine::ExcelDateTime, zone: &jiff::tz::TimeZone) -> Option<Value> {
+    let stamp = excel_civil(stamp)?.to_zoned_datetime(zone.clone()).ok()?.timestamp();
     Some(Value::Timestamp(stamp))
+}
+
+/// An Excel date's wall time, in the workbook's date system (days from 1900, or from 1904 as a Mac workbook may
+/// count them) with Excel's 1900 leap day. A time alone (a serial under one day) is on 1899-12-30, the serial's zero.
+#[allow(clippy::cast_possible_truncation)]
+fn excel_civil(stamp: &calamine::ExcelDateTime) -> Option<jiff::civil::DateTime> {
+    if (0.0..1.0).contains(&stamp.as_f64()) {
+        let millis = (stamp.as_f64() * 86_400_000.0).round() as i64;
+        let zero = jiff::civil::date(1899, 12, 30).at(0, 0, 0, 0);
+        return zero.checked_add(jiff::Span::new().milliseconds(millis)).ok();
+    }
+    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    jiff::civil::DateTime::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+        i8::try_from(hour).ok()?,
+        i8::try_from(minute).ok()?,
+        i8::try_from(second).ok()?,
+        i32::from(milli) * 1_000_000,
+    )
+    .ok()
 }
 
 /// Visit the non-empty cells of sheet `name` in row order until `visit` returns false. An xlsx or xlsb sheet is read
 /// cell by cell, so a visit that stops early reads no more of it; an ods sheet was read whole when the book opened.
-fn visit_cells(
+pub(crate) fn visit_cells(
     book: &mut Sheets<Cursor<Vec<u8>>>,
     name: &str,
     mut visit: impl FnMut(u32, u32, Data) -> bool,
@@ -571,14 +634,18 @@ fn preview_cell(cell: &Data, zone: &jiff::tz::TimeZone) -> Value {
 /// gigabytes (SEC-TLS-114). The readers build each part's XML as a tree, several times its size, so the limit is 64 MiB
 /// of parts: a sheet of hundreds of thousands of cells.
 pub const MAX_EXPANDED_BYTES: u64 = 64 * 1024 * 1024;
+/// The most parts a zipped workbook may have (ASVS 5.2.3): a sheet, a drawing, a picture and a relationship file each
+/// are one.
+const MAX_PARTS: usize = 10_000;
 
-/// Refuse a zipped workbook whose parts expand past `limit` bytes together, by inflating each (the sizes a zip
-/// declares may be false), before a reader parses it. Whatever the zip reader opens is checked, and one with bytes in
-/// front of it (which the readers open too) is refused; a file it does not open passes, for its reader to judge.
+/// Refuse a zipped workbook with more than [`MAX_PARTS`] parts, or whose parts expand past `limit` bytes together, by
+/// inflating each (the sizes a zip declares may be false), before a reader parses it. Whatever the zip reader opens is
+/// checked, and one with bytes in front of it (which the readers open too) is refused; a file it does not open passes,
+/// for its reader to judge.
 ///
 /// # Errors
 ///
-/// When the parts expand past `limit`, the zip has bytes in front of it, or a part does not read.
+/// When there are too many parts, they expand past `limit`, the zip has bytes in front of it, or a part does not read.
 pub fn check_expanded_size(bytes: &[u8], limit: u64) -> Result<(), LibError> {
     use std::io::Read as _;
     let Ok(mut archive) = zip::ZipArchive::new(Cursor::new(bytes)) else {
@@ -588,6 +655,12 @@ pub fn check_expanded_size(bytes: &[u8], limit: u64) -> Result<(), LibError> {
         return Err(LibError::new(
             "Could not read spreadsheet: the zip has bytes in front of it",
         ));
+    }
+    if archive.len() > MAX_PARTS {
+        return Err(LibError::new(format!(
+            "The spreadsheet has {} parts, more than the {MAX_PARTS} one may have",
+            archive.len()
+        )));
     }
     let mut total: u64 = 0;
     for index in 0..archive.len() {
@@ -627,7 +700,7 @@ fn expanded_limit() -> u64 {
 }
 
 /// An open book and the slot it is read in.
-type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
+pub(crate) type OpenBook = (Sheets<Cursor<Vec<u8>>>, BookSlot);
 
 /// The book of `bytes` after [`check_book`] held it to `cells`, read in one of the server's [`BOOK_SLOTS`] (the slot
 /// with it); none when calamine does not read it as a spreadsheet.
@@ -635,7 +708,7 @@ fn open_checked(bytes: &[u8], cells: u64) -> Result<Option<OpenBook>, LibError> 
     Ok(open_guarded(bytes, cells, SlotUse::Request)?.ok())
 }
 
-fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
+pub(crate) fn open_book(bytes: &[u8], cells: u64) -> Result<OpenBook, LibError> {
     open_book_for(bytes, cells, SlotUse::Request)
 }
 
@@ -650,7 +723,23 @@ fn open_guarded(bytes: &[u8], cells: u64, kind: SlotUse) -> Result<Result<OpenBo
     Ok(calamine::open_workbook_auto_from_rs(Cursor::new(bytes.to_vec())).map(|book| (book, slot)))
 }
 
-/// The first rows of one sheet, for a preview.
+/// Files and document reads must select from the same visible sheets. Reject ambiguous
+/// names before filtering because the workbook engine resolves a sheet by name.
+pub(crate) fn visible_sheet_names(book: &Sheets<Cursor<Vec<u8>>>) -> Result<Vec<String>, LibError> {
+    let mut names = std::collections::HashSet::new();
+    let mut visible = Vec::new();
+    for sheet in book.sheets_metadata() {
+        if !names.insert(sheet.name.to_lowercase()) {
+            return Err(LibError::new("The workbook has duplicate sheet names"));
+        }
+        if sheet.visible == calamine::SheetVisible::Visible {
+            visible.push(sheet.name.clone());
+        }
+    }
+    Ok(visible)
+}
+
+/// The first rows of one visible sheet, for a preview.
 #[derive(Debug, Default, PartialEq)]
 pub struct SheetPreview {
     pub sheet_names: Vec<String>,
@@ -673,8 +762,20 @@ pub fn preview_rows(
     max_rows: usize,
     max_cols: usize,
 ) -> Result<SheetPreview, LibError> {
+    if crate::apart::on() {
+        return away::preview_rows(bytes, sheet_name, max_rows, max_cols);
+    }
+    preview_rows_here(bytes, sheet_name, max_rows, max_cols)
+}
+
+fn preview_rows_here(
+    bytes: &[u8],
+    sheet_name: &str,
+    max_rows: usize,
+    max_cols: usize,
+) -> Result<SheetPreview, LibError> {
     let (mut book, _slot) = open_book(bytes, REQUEST_CELLS)?;
-    let names = book.sheet_names();
+    let names = visible_sheet_names(&book)?;
     let chosen = if sheet_name.is_empty() {
         match names.first() {
             Some(first) => first.clone(),
@@ -739,7 +840,7 @@ pub fn preview_rows(
     })
 }
 
-/// The text of every sheet, for search: each sheet's name on a line, then its rows, the cells of a row separated by a
+/// The text of every visible sheet, for search: each sheet's name on a line, then its rows, the cells of a row separated by a
 /// tab. At most `max_chars` characters; reading stops there.
 ///
 /// # Errors
@@ -747,12 +848,19 @@ pub fn preview_rows(
 /// Returns an error when the bytes are not a spreadsheet calamine reads. A sheet that cannot be read is logged and
 /// left out.
 pub(crate) fn sheet_text(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
+    if crate::apart::on() {
+        return away::sheet_text(bytes, max_chars);
+    }
+    sheet_text_here(bytes, max_chars)
+}
+
+fn sheet_text_here(bytes: &[u8], max_chars: usize) -> Result<String, LibError> {
     // only the Drive's background extraction reads a book's text (extract#DriveFileText): one slot at most
     let (mut book, _slot) = open_book_for(bytes, REQUEST_CELLS, SlotUse::Background)?;
     let zone = crate::l10n::time_zone();
     let mut text = String::new();
     let mut chars = 0;
-    for name in book.sheet_names() {
+    for name in visible_sheet_names(&book)? {
         if chars >= max_chars {
             break;
         }
@@ -823,6 +931,18 @@ pub struct SheetText {
 ///
 /// When [`check_book`] refuses the file, the book has no such sheet, a sheet does not read, or it passes `limits`.
 pub fn sheet_text_rows(
+    bytes: &[u8],
+    sheet_name: &str,
+    sheet_index: usize,
+    limits: TextLimits,
+) -> Result<Option<SheetText>, LibError> {
+    if crate::apart::on() {
+        return away::sheet_text_rows(bytes, sheet_name, sheet_index, limits);
+    }
+    sheet_text_rows_here(bytes, sheet_name, sheet_index, limits)
+}
+
+fn sheet_text_rows_here(
     bytes: &[u8],
     sheet_name: &str,
     sheet_index: usize,
@@ -943,7 +1063,7 @@ fn cell_name(row: u32, column: u32) -> String {
 }
 
 /// A cell as the text [`sheet_text_rows`] gives it.
-fn cell_text(cell: &Data) -> String {
+pub(crate) fn cell_text(cell: &Data) -> String {
     match cell {
         Data::Empty => String::new(),
         Data::String(text) | Data::DateTimeIso(text) | Data::DurationIso(text) => text.clone(),
@@ -985,7 +1105,12 @@ fn excel_date_text(stamp: &calamine::ExcelDateTime) -> String {
             fraction(milli)
         );
     }
-    let (year, month, day, hour, minute, second, milli) = stamp.to_ymd_hms_milli();
+    let Some(civil) = excel_civil(stamp) else {
+        return stamp.as_f64().to_string();
+    };
+    let (year, month, day) = (civil.year(), civil.month(), civil.day());
+    let (hour, minute, second) = (civil.hour(), civil.minute(), civil.second());
+    let milli = u16::try_from(civil.subsec_nanosecond() / 1_000_000).unwrap_or(0);
     let time = format!("{hour:02}:{minute:02}:{second:02}{}", fraction(milli));
     if (0.0..1.0).contains(&stamp.as_f64()) {
         time
@@ -1137,8 +1262,22 @@ mod tests {
         assert_eq!(cell_value(&Data::Float(3.0), &zone), Value::I64(3));
         assert_eq!(cell_value(&Data::Float(2.5), &zone), Value::F64(2.5));
         assert_eq!(cell_value(&Data::Empty, &zone), Value::Null);
-        let stamp = excel_timestamp(45352.5, &zone).unwrap();
-        assert_eq!(stamp, Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap()));
+        let serial = |value, is_1904| {
+            let stamp = calamine::ExcelDateTime::new(value, calamine::ExcelDateTimeType::DateTime, is_1904);
+            excel_timestamp(&stamp, &zone).unwrap()
+        };
+        assert_eq!(
+            serial(45352.5, false),
+            Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            serial(43890.5, true),
+            Value::Timestamp("2024-03-01T12:00:00Z".parse().unwrap())
+        );
+        assert_eq!(
+            serial(0.25, false),
+            Value::Timestamp("1899-12-30T06:00:00Z".parse().unwrap())
+        );
     }
 
     #[test]
@@ -1218,6 +1357,30 @@ mod tests {
         assert!(!notes.truncated);
         assert!(preview_rows(&bytes, "Missing", 5, 5).is_err());
         assert!(preview_rows(b"not a spreadsheet", "", 5, 5).is_err());
+    }
+
+    #[test]
+    fn hidden_sheet_is_neither_previewed_by_name_nor_indexed() {
+        let mut book = rust_xlsxwriter::Workbook::new();
+        book.add_worksheet()
+            .set_name("Visible")
+            .unwrap()
+            .write_string(0, 0, "ok")
+            .unwrap();
+        book.add_worksheet()
+            .set_name("Private")
+            .unwrap()
+            .set_hidden(true)
+            .write_string(0, 0, "hidden content")
+            .unwrap();
+        let data = book.save_to_buffer().unwrap();
+        let preview = preview_rows(&data, "", 10, 10).unwrap();
+        assert_eq!(preview.sheet_names, ["Visible"]);
+        assert_eq!(preview.sheet_name, "Visible");
+        assert!(preview_rows(&data, "Private", 10, 10).is_err());
+        let indexed = sheet_text(&data, 1000).unwrap();
+        assert!(indexed.contains("ok"));
+        assert!(!indexed.contains("Private") && !indexed.contains("hidden content"));
     }
 
     #[test]
@@ -1397,6 +1560,69 @@ mod tests {
         // not a spreadsheet: none, for the caller to say so
         assert_eq!(sheet_text_rows(b"a,b\n1,2\n", "", 0, WIDE).unwrap(), None);
         assert_eq!(sheet_text_rows(b"PK\x03\x04 not a zip", "", 0, WIDE).unwrap(), None);
+    }
+
+    /// A workbook that counts its dates from 1904 (`workbookPr date1904`, as an old Mac Excel wrote): the typed reader
+    /// of `read#Spreadsheet` reads its dates in that system, as the text reader does, not four years and a day later.
+    #[test]
+    fn a_1904_workbook_reads_its_dates_in_its_own_system() {
+        use rust_xlsxwriter::{Format, Workbook};
+        use std::io::{Read as _, Write as _};
+        let mut book = Workbook::new();
+        let sheet = book.add_worksheet().set_name("Rows").unwrap();
+        sheet.write_string(0, 0, "day").unwrap();
+        sheet.write_string(0, 1, "at").unwrap();
+        // 2024-03-01 and its 12:30, counted from 1904-01-01
+        let day = Format::new().set_num_format("yyyy-mm-dd");
+        let stamp = Format::new().set_num_format("yyyy-mm-dd hh:mm");
+        sheet.write_number_with_format(1, 0, 43890.0, &day).unwrap();
+        sheet
+            .write_number_with_format(1, 1, 43890.0 + 12.5 / 24.0, &stamp)
+            .unwrap();
+        let written = book.save_to_buffer().unwrap();
+        // the 1904 switch, which the writer does not set, put into the workbook part
+        let mut archive = zip::ZipArchive::new(Cursor::new(written)).unwrap();
+        let mut out = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut out);
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index).unwrap();
+                let name = entry.name().unwrap().to_string();
+                let mut bytes = Vec::new();
+                entry.read_to_end(&mut bytes).unwrap();
+                if name == "xl/workbook.xml" {
+                    let text = String::from_utf8(bytes).unwrap();
+                    assert!(text.contains("<workbookPr"), "{text}");
+                    bytes = text
+                        .replacen("<workbookPr", "<workbookPr date1904=\"1\"", 1)
+                        .into_bytes();
+                }
+                writer
+                    .start_file(name.as_str(), zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(&bytes).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let bytes = out.into_inner();
+
+        let mut parameters = BTreeMap::new();
+        parameters.insert("contentBytes".to_string(), Value::Bytes(bytes.clone()));
+        let read = read_sheet(&parameters).unwrap();
+        let zone = crate::l10n::time_zone();
+        let civil = |value: &Value| match value {
+            Value::Timestamp(stamp) => stamp
+                .to_zoned_datetime(zone.clone())
+                .strftime("%Y-%m-%dT%H:%M:%S")
+                .to_string(),
+            other => panic!("not a time stamp: {other:?}"),
+        };
+        let row = row_map(&read.headers, &read.rows[0]);
+        assert_eq!(civil(row.get("day").unwrap()), "2024-03-01T00:00:00");
+        assert_eq!(civil(row.get("at").unwrap()), "2024-03-01T12:30:00");
+        // the text reader agrees
+        let text = sheet_text_rows(&bytes, "Rows", 0, WIDE).unwrap().unwrap();
+        assert_eq!(text.rows[1], vec!["2024-03-01", "2024-03-01T12:30:00"]);
     }
 
     #[test]
@@ -1594,6 +1820,15 @@ mod tests {
             writer.finish().unwrap();
         }
         every_entry_point_refuses(&bomb.into_inner(), "expands to more than 1 MiB");
+        let mut parts = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        for part in 0..=MAX_PARTS {
+            parts.start_file(format!("xl/{part}"), stored).unwrap();
+        }
+        every_entry_point_refuses(
+            &parts.finish().unwrap().into_inner(),
+            "10001 parts, more than the 10000",
+        );
 
         // one shared string of 4,000 characters in 500 cells: 2 MB of text from a file of a few KB
         let mut book = rust_xlsxwriter::Workbook::new();
@@ -1919,5 +2154,38 @@ mod tests {
         let settings: Vec<u8> = (0..4096_u32).map(|byte| (byte % 251) as u8).collect();
         let bytes = xlsx_with_part("xl/printerSettings/printerSettings1.bin", &settings);
         crate::workbook::open_xlsx(&bytes, "settings").unwrap();
+    }
+
+    /// Read by a process of its own, a workbook gives what it gives here.
+    #[cfg(unix)]
+    #[test]
+    fn a_workbook_read_apart_is_the_one_read_here() {
+        // a refusal by its message: where it was raised is another line
+        fn same<T: std::fmt::Debug>(read: impl Fn() -> Result<T, LibError>) {
+            let shown = |read: Result<T, LibError>| format!("{:?}", read.map_err(|err| err.message().to_string()));
+            assert_eq!(shown(crate::apart::tests::apart_again(&read)), shown(read()));
+        }
+        let limits = TextLimits {
+            max_rows: 100,
+            max_columns: 50,
+            max_cell_chars: 1_000,
+            max_chars: 10_000,
+        };
+        let few = TextLimits { max_rows: 1, ..limits };
+        for book in [preview_book(), import_book(), b"no workbook".to_vec()] {
+            same(|| read_sheet_bytes(&book, "", 0));
+            same(|| read_sheet_bytes(&book, "No such", 0));
+            same(|| preview_rows(&book, "", 2, 3));
+            same(|| sheet_text(&book, 500));
+            same(|| sheet_text_rows(&book, "", 0, limits));
+            same(|| sheet_text_rows(&book, "", 0, few));
+            let parameters = BTreeMap::from([("contentBytes".to_string(), Value::Bytes(book.clone()))]);
+            same(|| read_sheet(&parameters).map(|sheet| (sheet.names, sheet.headers, sheet.rows)));
+            same(|| {
+                crate::workbook::open_xlsx(&book, "book")
+                    .map(|model| model.to_bytes())
+                    .map_err(|err| LibError::new(err.message().to_string()))
+            });
+        }
     }
 }

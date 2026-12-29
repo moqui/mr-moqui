@@ -18,10 +18,10 @@
      Editor              | |                                             HTML is read-only in the                                                  form.                          |
      Message             | |                                             terminal. Use the browser                                                                                |
      Views               | |                                             form.                                                                                                    |
-     Handheld            | | drop-down entity-options  . . . . . . . . : [Screen Theme Type [Scree. v] drop-down allow-multiple  . . . . . . . . : [UserGroup, UserAccount    v]  |
-     Nav cards           | | drop-down dynamic-options server-search . : [                          v] date-time type=date . . . . . . . . . . . : [2026-10-18________]           |
- < Home                  | | date-time type=time . . . . . . . . . . . : [09:30_____________]          date-time type=date-time  . . . . . . . . : [2026-10-18 09:30__]           |
-                         | | date-period . . . . . . . . . . . . . . . : [Range          v]            date-find type=date . . . . . . . . . . . : [___________] - [___________]  |
+     Lanes               | | drop-down entity-options  . . . . . . . . : [Screen Theme Type [Scree. v] drop-down allow-multiple  . . . . . . . . : [UserGroup, UserAccount    v]  |
+     Handheld            | | drop-down dynamic-options server-search . : [                          v] date-time type=date . . . . . . . . . . . : [2026-10-18________]           |
+     Nav cards           | | date-time type=time . . . . . . . . . . . : [09:30_____________]          date-time type=date-time  . . . . . . . . : [2026-10-18 09:30__]           |
+ < Home                  | | date-period . . . . . . . . . . . . . . . : [Range          v]            date-find type=date . . . . . . . . . . . : [___________] - [___________]  |
                          | |                                             [___________] - [___________]                                                                            |
                          | | range-find  . . . . . . . . . . . . . . . : [________] - [________]       text-find . . . . . . . . . . . . . . . . : [_________________]            |
                          | | check (single)  . . . . . . . . . . . . . : [x] Active                    check with options  . . . . . . . . . . . : [x] Email  [ ] SMS  [ ] Push   |

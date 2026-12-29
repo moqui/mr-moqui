@@ -85,7 +85,7 @@ along with this software (see the LICENSE.md file). If not, see
         </div>
         <!-- Calc's own buttons, after the grid's: a walk finds the grid's Save first -->
         <div v-show="mode === 'calc'" class="col-auto row items-center q-gutter-xs">
-            <div v-if="calc.room" class="text-caption" :class="mutedClass">{{calc.room.title}}<span v-if="Number(calc.room.slowMs) > 0 && Number(calc.room.evaluateMs) > Number(calc.room.slowMs)" class="text-warning m-calc-slow"> · <q-icon name="warning" size="xs"></q-icon> calculated in {{Math.round(calc.room.evaluateMs)}} ms<q-tooltip>The last calculation took longer than {{calc.room.slowMs}} ms (calc@slow-ms). Formulas over whole columns, or many lookups, make every edit slower</q-tooltip></span><span v-if="calc.room.memoryBytes >= 1048576"> · {{(calc.room.memoryBytes / 1048576).toFixed(1)}} MB in memory</span></div>
+            <div v-if="calc.room" class="text-caption" :class="mutedClass">{{calc.room.title}}<span v-if="Number(calc.room.slowMs) > 0 && Number(calc.room.evaluateMs) > Number(calc.room.slowMs)" class="text-warning m-calc-slow"> · <q-icon name="warning" size="xs"></q-icon> calculated in {{Math.round(calc.room.evaluateMs)}} ms<q-tooltip>The last calculation took longer than {{calc.room.slowMs}} ms (calc@slow-ms). Formulas over whole columns, or many lookups, make every edit slower</q-tooltip></span><span v-if="Number(calc.room.lateCount) > 0" class="text-negative m-calc-late"> · <q-icon name="schedule" size="xs"></q-icon> {{calc.room.lateCount}} not calculated in time<q-tooltip>The calculation took longer than {{calc.room.maxMs}} ms (calc@max-ms), so these show #CALC!: {{(calc.room.lateCells || []).join(', ')}}. Each is calculated again when it or what it reads changes</q-tooltip></span><span v-if="calc.room.memoryBytes >= 1048576"> · {{(calc.room.memoryBytes / 1048576).toFixed(1)}} MB in memory</span></div>
             <q-btn flat dense no-caps icon="refresh" label="Refresh" :disable="!calc.room || calc.busy" :loading="calc.busy" @click="calcRefresh"><q-tooltip>Read the data sheets again</q-tooltip></q-btn>
             <q-btn flat dense no-caps icon="download" label="XLSX" :disable="!calc.room" @click="calcExport"></q-btn>
             <q-btn-dropdown flat dense no-caps icon="folder_open" label="Documents" @show="calcLoadDocuments">
@@ -101,6 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         </div>
     </div>
     <div v-if="readOnlyReason && source && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">Read only: {{readOnlyReason}}</div>
+    <div v-else-if="editable && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">Type on a cell or double click it to change it, then Save.</div>
     <div v-if="countText && mode === 'records'" class="text-caption q-mb-xs" :class="mutedClass">{{countText}}</div>
     <div v-if="!source && mode === 'records'" class="text-body2 q-pa-md" :class="mutedClass">Choose an entity to see its rows, or open a saved view.</div>
     <div v-show="mode === 'records'" ref="grid" class="m-data-grid" :class="{'m-grid-filters-hidden': !filtersShown}"></div>
@@ -109,7 +110,8 @@ along with this software (see the LICENSE.md file). If not, see
         <div v-if="calc.room && calc.room.truncated && calc.room.truncated.length" class="text-caption q-mb-xs text-warning">
             {{calc.room.truncated.join(', ')}}: only the first {{Number(calc.room.maxDataRows).toLocaleString()}} rows are in the sheet. Filter the source to see the rest.</div>
         <component v-if="calc.room && calcSheet" :is="calcSheet" :room="calc.room" :cells-url="url('calcCells')" :edit-url="url('calcEdit')" :content-url="url('calcContent')"
-                :state-url="url('calcState')" :revert-url="url('calcRevert')" @gone="calcReopen" @changed="calcChanged"></component>
+                :state-url="url('calcState')" :revert-url="url('calcRevert')" :records-label="editable ? 'Change the records' : ''" @records="setMode('records')"
+                @gone="calcReopen" @changed="calcChanged"></component>
         <div v-else-if="calc.busy" class="text-body2 q-pa-md" :class="mutedClass">Opening…</div>
         <div v-else-if="calc.unavailable" class="text-body2 q-pa-md text-warning m-calc-unavailable">{{calc.unavailable}}</div>
         <div v-else class="text-body2 q-pa-md" :class="mutedClass">Choose an entity, open a file, or open a saved document from Documents.</div>
@@ -158,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="col"><q-input dense outlined v-model="file.location" label="Location" @change="readFile"
                             hint="Your uploads, dbresource://moqui/etl/… or runtime://import/…"></q-input></div>
                     <div class="col-auto"><q-btn flat dense no-caps icon="upload" label="Upload" :loading="uploading" @click="$refs.fileUpload.click()"></q-btn>
-                        <input ref="fileUpload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods" @change="uploadFile"></div>
+                        <input ref="fileUpload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.ods" @change="uploadFile"></div>
                 </div>
                 <div class="row q-col-gutter-xs">
                     <div class="col-5"><q-select dense outlined v-model="file.sheet" :options="file.sheetNames" label="Sheet" :disable="!file.sheetNames.length" @update:model-value="readFile"></q-select></div>
@@ -240,7 +242,7 @@ module.exports = {
         gridState() {
             return { entity: this.saveEntity || (this.source && this.source.entityName) || '', unsavedChanges: this.changeCount || '', unsavedRows: this.unsavedRows };
         },
-        isWorkbookFile() { return /\.(xlsx|xlsm|xlsb|xls|ods)$/i.test(String(this.file.location || '')); },
+        isWorkbookFile() { return /\.(xlsx|xlsm|xlsb|ods|csv|tsv)$/i.test(String(this.file.location || '')); },
         keyFields() { return this.columnMeta.filter((column) => column.pk).map((column) => column.name); },
         // a column's name in the grid (a SQL result's label, enum_id) to the entity field it saves to (enumId)
         saveFields() { const map = {}; for (const column of this.columnMeta) map[column.name] = column.field || column.name; return map; }
@@ -258,7 +260,7 @@ module.exports = {
         call(name, params, method) {
             const sql = this.source && this.source.type === 'sql';
             const verb = method || (sql ? 'POST' : 'GET');
-            return moqui.request(this.url(name), { method: verb, params }).then((result) => {
+            return moqui.request(this.url(name), { method: verb, params, reauth: true }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 return json;
@@ -330,7 +332,7 @@ module.exports = {
             return filters.length ? { filters } : null;
         },
         async columnsForLayout(source, layout) {
-            const current = await this.call('gridColumns', this.sourceParams());
+            const current = await this.call('gridColumns', this.sourceParams(), 'POST');
             if (!current || source.type !== 'entity' || !layout) return current;
             // A saved layout can still name a retired column, even if only as a filter or sort.
             const saved = new Set([...layout.columns || [], ...layout.filters || [], ...layout.sort || []]
@@ -346,7 +348,7 @@ module.exports = {
             // Fetch the same fields on initial load and conflict reload, including saved columns.
             const entity = this.source.type === 'entity';
             const names = entity ? this.columnMeta.map((column) => column.name) : [];
-            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), entity ? 'POST' : undefined);
+            return this.call('gridRows', this.sourceParams({ ...params, columnsJson: JSON.stringify(names) }), 'POST');
         },
         open(source, layout) {
             // a workbook of another source is closed; in Calc the new source opens as one once its columns are known
@@ -435,7 +437,10 @@ module.exports = {
             const link = document.createElement('a');
             link.href = this.url('calcExport') + '?roomId=' + encodeURIComponent(this.calc.room.roomId);
             link.download = (this.calc.room.title || 'Workbook') + '.xlsx';
-            document.body.appendChild(link); link.click(); link.remove();
+            // a download shows no refusal: the recent sign-in it needs is asked for first
+            const send = () => { document.body.appendChild(link); link.click(); link.remove(); };
+            if (moqui.reauth) moqui.reauth.ensure().then(send, (err) => { if (err && err.errors) moqui.notifyMessages(null, err.errors); });
+            else send();
         },
         calcSave() {
             if (!this.calc.room) return;
@@ -446,7 +451,7 @@ module.exports = {
                 this.calc.saveOpen = false;
                 // a new document's room is its room now, under the id the save answers
                 this.calc.room = Object.assign({}, this.calc.room, { definitionId: out.definitionId, version: out.version, title: out.title,
-                    roomId: out.roomId || this.calc.room.roomId, shared: true, unsaved: 0 });
+                    roomId: out.roomId || this.calc.room.roomId, shared: true, seq: out.seq, unsaved: 0 });
                 this.calc.opened = { definitionId: out.definitionId };
                 moqui.notifyMessages('Document saved');
             });
@@ -482,18 +487,22 @@ module.exports = {
             loaded.then(() => this.calcOpenWith({ workbookLocation: location }));
         },
         // ---- the grid ----
+        // Tabulator takes a string from a formatter as HTML: a value, a title and a list's label go to it as a text node
+        // (for the list, an element)
         tabulatorColumn(column) {
             const vm = this;
             const def = { title: column.title || column.name, field: column.name, headerSort: !column.encrypted, headerFilter: column.encrypted || column.type === 'binary' ? false : 'input',
                 headerMenu: () => vm.headerMenu(column), resizable: true };
             if (def.headerFilter) def.headerFilterParams = { elementAttributes: { 'aria-label': (moqui.l10n?.localize('Filter by {field}') || 'Filter by {field}').replace('{field}', () => def.title) } };
             if (column.type === 'number') { def.hozAlign = 'right'; def.cssClass = 'm-grid-numeric'; }
-            def.formatter = (cell) => vm.formatCell(cell, column);
+            def.titleFormatter = () => document.createTextNode(String(def.title));
+            def.formatter = (cell) => document.createTextNode(vm.formatCell(cell, column));
             if (this.saveEntity && column.editable && !column.encrypted && column.editor) {
                 // a date-time comes as epoch milliseconds: its own editor over datetime-local, which commits nothing unchanged
                 def.editor = column.editor === 'datetime' ? vm.dateTimeEditor : column.editor;
                 if (column.editor === 'list') {
                     def.editorParams = { autocomplete: true, filterRemote: true, allowEmpty: !column.notNull, listOnEmpty: true,
+                        itemFormatter: (label) => { const item = document.createElement('span'); item.textContent = label == null ? '' : String(label); return item; },
                         valuesLookup: (cell, term) => moqui.request(vm.url('gridLookup'), { params: { entityName: vm.saveEntity, field: column.field || column.name,
                             term: term || '' } }).then((result) => ((result.json && result.json.options) || []).map((option) => ({ label: option.label, value: option.value })),
                             () => []) };
@@ -510,6 +519,32 @@ module.exports = {
                 if (validators.length) def.validator = validators;
             }
             return def;
+        },
+        // a character typed on the selected cell opens its editor and replaces its value, as in a spreadsheet; F2 opens it as it is
+        gridKey(event) {
+            if (!this.ready || !this.grid || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
+            const typed = !event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing && event.key.length === 1;
+            if (!typed && event.key !== 'F2') return;
+            // the first column heads the rows: a press on it selects its row, and what is typed is for that column
+            const ranges = this.grid.modules.selectRange, range = ranges && ranges.activeRange;
+            const found = range && ranges.getCell(range.start.row, ranges.selecting === 'row' ? 0 : range.start.col);
+            const cell = found && found.getComponent ? found.getComponent() : null;
+            if (!cell) return;
+            event.preventDefault();
+            const def = cell.getColumn().getDefinition();
+            if (!def.editor || (typeof def.editable === 'function' && !def.editable(cell))) { this.tellReadOnly(cell); return; }
+            cell.edit();
+            const input = typed ? cell.getElement().querySelector('input:not([type=checkbox]), textarea') : null;
+            if (!input || (input.type === 'number' && !/[0-9.+-]/.test(event.key)) || input.type === 'datetime-local' || input.type === 'date') return;
+            input.value = event.key;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        },
+        // why the cell typed on is not changed
+        tellReadOnly(cell) {
+            const column = this.columnMeta.find((found) => found.name === cell.getField());
+            if (!column) return;
+            const reason = !this.saveEntity ? this.readOnlyReason : column.pk || column.createOnly ? 'a key is set on a new row only: use Add row' : 'this field is not changed here';
+            this.$q.notify({ message: 'Read only: ' + reason, color: 'primary', timeout: 4000, group: 'grid-read-only' });
         },
         // Tabulator's editor of a date-time column: the value as epoch milliseconds in, a datetime-local input in the
         // browser's time, the milliseconds back out; Escape, or leaving it as it was, cancels
@@ -637,6 +672,7 @@ module.exports = {
                 }
             });
             this.grid.on('tableBuilt', () => { vm.ready = true; vm.pendingLayout = null; });
+            element.onkeydown = (event) => vm.gridKey(event);
             // every way a value changes (an editor, a paste, undo and redo, the API) comes here: the cell is followed until saved
             this.edits = new Map();
             this.grid.on('cellEdited', (cell) => {
@@ -885,7 +921,7 @@ module.exports = {
         currentSort() { return this.grid ? this.grid.getSorters().map((item) => ({ field: item.field, dir: item.dir })) : []; },
         countRows() {
             this.counting = true;
-            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) })).then((out) => {
+            this.call('gridCount', this.sourceParams({ filterJson: JSON.stringify(this.currentFilters()) }), 'POST').then((out) => {
                 if (out) this.countText = this.rowsText(out.count);
             }).finally(() => { this.counting = false; });
         },
@@ -938,7 +974,7 @@ module.exports = {
         etlUrl(name) { return this.$root.basePath + '/' + this.$root.currentPathList.slice(0, -2).concat(['Etl', name]).join('/'); },
         etlScreen(name, search) { this.$root.setUrl(this.$root.linkBasePath + '/' + this.$root.currentPathList.slice(0, -2).concat(['Etl', name]).join('/') + '?' + search); },
         etlCall(name, params, method) {
-            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params || {} }).then((result) => {
+            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params || {}, reauth: true }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 if (!result.ok) { moqui.handleAjaxError(result); return null; }

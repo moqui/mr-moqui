@@ -22,17 +22,14 @@
 //! A board nobody has open is loaded for it, and stays open a while ([`HOLD`]), so that a group of calls is saved as one
 //! version; its state is in its row within seconds, as any edit's.
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde_json::Value as Json;
 
 use super::{
-    access, agent_tools, board, change, check_live, editor_name, events, fence, kept, load, lock, room_of, user_name,
-    wiki_page_id, Access, Codec, Event, Meeting, Refusal,
+    access, board, change, check_live, editor_name, editor_of, events, fence, kept, load, lock, page::HOLD, room_of,
+    user_name, wiki_page_id, Access, Codec, Event, Meeting, Refusal,
 };
-
-/// How long after its last such change a board with no one in it waits for another before it is saved and closed.
-const HOLD: Duration = Duration::from_secs(60);
 
 /// What [`edit_board`] did.
 #[derive(Debug, PartialEq)]
@@ -75,7 +72,7 @@ pub fn read_board(key: &str, user_id: &str, meeting: Option<&Meeting>) -> Result
         }
     };
     if matches!(codec, Codec::Board) {
-        Ok((scene, access.can_edit))
+        Ok((scene.map_err(|why| Refusal::new(413, why))?, access.can_edit))
     } else {
         Err(none())
     }
@@ -126,8 +123,12 @@ pub fn edit_board(
     if written.is_empty() {
         return Ok(BoardEdit::Written(written));
     }
-    change(&mut room, &update)?;
-    let editor = agent_tools::editor_key(user_id);
+    let changed = match change(key, &mut room, &update) {
+        Err((refusal, false)) => return Err(refusal),
+        // the part that went in is the editor's, and in the next version
+        changed => changed.map_err(|(refusal, _)| refusal),
+    };
+    let editor = editor_of(user_id);
     if meeting.is_some() {
         // a guest of the wiki: the version is the host's, and its note names who drew
         let name = if editor == user_id { name } else { editor_name(&editor) };
@@ -141,6 +142,8 @@ pub fn edit_board(
     room.held_until = Some(Instant::now() + HOLD);
     drop(room);
     fence::note_live_change();
+    changed?;
+    super::tell_watches(key, user_id);
     lock(events()).push(Event::Update {
         document_key: key.to_string(),
         update,

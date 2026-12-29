@@ -298,18 +298,30 @@ impl std::fmt::Display for LinkError {
 /// The manager's address as `host` and `port`: `https://host[:port]`, 443 by default.
 pub(crate) fn parse_url(url: &str) -> Result<(String, u16), String> {
     let text = url.trim();
-    let uri: http::Uri = text
-        .parse()
-        .map_err(|_| format!("the manager URL {text} is not a URL"))?;
-    if uri.scheme_str() != Some("https") {
+    let parts = moqui_lib::net::url_parts(text).ok_or_else(|| format!("the manager URL {text} is not a URL"))?;
+    if parts.scheme != "https" {
         return Err(format!("the manager URL {text} is not https"));
     }
-    let host = uri
-        .host()
-        .map(|host| host.trim_start_matches('[').trim_end_matches(']').to_string())
-        .filter(|host| !host.is_empty())
+    let host = parts
+        .host
         .ok_or_else(|| format!("the manager URL {text} has no host"))?;
-    Ok((host, uri.port_u16().unwrap_or(443)))
+    Ok((host, parts.port.unwrap_or(443)))
+}
+
+/// The manager the runtime in `runtime_dir` is paired with; none when it is not, also with a `manage@url` it has yet to
+/// pair with.
+#[cfg(unix)] // for the operator, which only Unix has
+pub(crate) fn manager_of(runtime_dir: &std::path::Path) -> Option<String> {
+    let kept = state::LinkState::load(&runtime_dir.join("db").join(STATE_FILE))?;
+    (!kept.app_instance_id.is_empty()).then_some(kept.url)
+}
+
+/// The manager whose holders have the recovery shares of the runtime in `runtime_dir`: a set went to them.
+#[cfg(unix)] // for the operator, which only Unix has
+pub(crate) fn holders_of(runtime_dir: &std::path::Path) -> Option<String> {
+    let kept = state::LinkState::load(&runtime_dir.join("db").join(STATE_FILE))?;
+    let sent = kept.pending_shares.is_empty() && kept.share_set.is_some_and(|set| !set.refused);
+    sent.then_some(kept.url)
 }
 
 /// What [`start`] gives the HTTPS listener: the manager's hand-off of `moqui-manage/1`, on a manager.

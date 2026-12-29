@@ -14,7 +14,8 @@
 
 use super::{concurrent_index_name, is_light, lock_timed_out, seq_id, session_settings, takes_strong_lock};
 use crate::group_db::Server;
-use crate::schema::{online_create_index, Plan};
+use crate::schema::Plan;
+use moqui_db::sql::online_create_index;
 
 /// Only the known light forms, by their leading form, go without the job's lock timeout; every other statement takes
 /// it, and a word inside a quoted name or a comment changes nothing.
@@ -62,7 +63,7 @@ fn only_the_known_light_forms_go_without_a_lock_timeout() {
 fn the_index_a_concurrent_build_makes_is_read_from_its_statement() {
     let online = online_create_index(
         "CREATE INDEX \"ENUM_CODE_IDX\" ON \"enumeration\" (\"enum_code\")",
-        Server::Postgres,
+        true,
     );
     assert_eq!(
         online,
@@ -75,7 +76,7 @@ fn the_index_a_concurrent_build_makes_is_read_from_its_statement() {
     );
     assert_eq!(concurrent_index_name("CREATE INDEX i ON t (a)"), None);
     assert_eq!(
-        online_create_index("CREATE UNIQUE INDEX `u` ON `t` (`a`)", Server::Mysql),
+        online_create_index("CREATE UNIQUE INDEX `u` ON `t` (`a`)", false),
         "CREATE UNIQUE INDEX `u` ON `t` (`a`) ALGORITHM=INPLACE LOCK=NONE"
     );
 }

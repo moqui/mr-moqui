@@ -585,6 +585,8 @@ fn scope_reading(ec: &ExecutionContext, definition_id: &str, leave_acting: bool)
 pub(crate) fn scope_as(ec: &ExecutionContext, username: &str, definition_id: &str) -> Result<Scope, Error> {
     let context = ec.factory().new_context();
     let _entered = context.enter();
+    // the scope of a workbook over SQL names its columns, in a sign-in with nobody to ask
+    let _sql = moqui_core::service::SavedSql::enter();
     moqui_core::user::internal_login_user(username)?;
     Ok(scope(&context, definition_id))
 }
@@ -594,6 +596,7 @@ pub(crate) fn scope_as(ec: &ExecutionContext, username: &str, definition_id: &st
 fn transfer_scope_as(ec: &ExecutionContext, username: &str, definition_id: &str) -> Result<Scope, Error> {
     let context = ec.factory().new_context();
     let _entered = context.enter();
+    let _sql = moqui_core::service::SavedSql::enter();
     moqui_core::user::internal_login_user(username)?;
     Ok(scope_reading(&context, definition_id, true))
 }
@@ -1872,6 +1875,8 @@ fn get_recipient_report(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Paramete
         text(p, "renderMode")
     };
     // nothing sent is stored: the recipient's own render, as themselves, now
+    definitions::ask_for_sql(ec, definition_id)?;
+    let _sql = moqui_core::service::SavedSql::enter();
     let rendered = schedule::render_as(ec, &username, None, definition_id, mode, false)?;
     crate::audit_export("recipient", rendered.extension, definition_id, rendered.rows, &[]);
     let (bytes, mime, filename) = schedule::download(&rendered)?;
@@ -1905,6 +1910,8 @@ fn retry_recipients(ec: &ExecutionContext, _: &ServiceInfo<'_>, p: &Parameters) 
             "DEFINITION_CHANGED: the schedule or its report changed since this occurrence; send a new one",
         ));
     }
+    // before the first delivery, whose refusal would only be logged
+    definitions::ask_for_sql(ec, field(&occurrence, "definitionId"))?;
     let wanted = ids(p, "deliveryIds");
     let mut users = BTreeSet::new();
     let mut results = Vec::new();

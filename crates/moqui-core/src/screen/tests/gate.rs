@@ -220,6 +220,29 @@ fn a_held_write_runs_nothing_and_an_approved_one_runs_only_when_its_hash_matches
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `ec.screen.isAgentRender()`, which a service or library script asks: an agent's screen session, `agent-apps`, and a
+/// render of any kind inside one of them; not a person's, nor work with no render.
+#[test]
+fn a_script_is_told_that_an_agent_has_the_screen_open() {
+    use crate::screen::gate::with_request_frame;
+    let _world = World::open("");
+    let told = || crate::script::eval_value("ec.screen.isAgentRender()").unwrap();
+    let within = |origin: RenderOrigin| with_request_frame(origin, false, false, told);
+    let agent = RenderOrigin::Agent {
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    assert_eq!(told(), Value::Bool(false));
+    for person in [RenderOrigin::Internal, RenderOrigin::Browser, RenderOrigin::Terminal] {
+        assert_eq!(within(person.clone()), Value::Bool(false), "{person:?}");
+    }
+    for program in [agent, RenderOrigin::AgentApps] {
+        assert_eq!(within(program.clone()), Value::Bool(true), "{program:?}");
+        let nested = with_request_frame(program.clone(), false, false, || within(RenderOrigin::Internal));
+        assert_eq!(nested, Value::Bool(true), "inside {program:?}");
+    }
+}
+
 #[test]
 fn a_fenced_render_reads_refuses_a_write_and_lets_an_approved_one_through() {
     let world = World::open("");
@@ -446,4 +469,20 @@ fn the_observer_sees_held_and_run_transitions_and_an_http_request_is_a_browser_w
     assert!(seen[1].origin.is_interactive() && !seen[0].origin.is_interactive());
     assert_eq!(seen[1].location.as_deref(), Some("/Done"), "{:?}", seen[1]);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What is approved covers every parameter but those the transport adds; a request for a list's rows is no write.
+#[test]
+fn only_the_parameters_of_the_transport_are_left_out_of_an_approval() {
+    let parameters = [
+        "moquiSessionToken",
+        "lastStandalone",
+        "renderMode",
+        "moquiFormName",
+        "moquiListRows",
+        "mark",
+    ]
+    .map(|name| (name.to_string(), Value::string("x")));
+    let shown = crate::screen::gate::gate_parameters(&BTreeMap::from(parameters));
+    assert_eq!(shown.keys().collect::<Vec<_>>(), ["mark", "moquiListRows"]);
 }

@@ -176,7 +176,9 @@ fn saved_text(outcome: &Json, approval: &ApprovalView) -> String {
     if let Some(review) = outcome.get("review").and_then(Json::as_str) {
         return format!("The user reviewed your change set in the editor and saved it: {review}.");
     }
-    let changes = approval.changes();
+    // the changes the agent proposed, not what the form posts beside them
+    let mut changes = approval.changes();
+    changes.retain(|change| change.origin.is_empty());
     let mut values: Vec<String> = Vec::new();
     let mut edited = false;
     if let Some(saved) = outcome.get("values").and_then(Json::as_object) {
@@ -312,7 +314,7 @@ pub(super) fn start(
     };
     let handoff_id = in_tx(facade, || {
         let decided = vec![
-            ("decisionUserId", Value::string(decider.user_id())),
+            ("decidedByUserId", Value::string(decider.user_id())),
             ("decisionDate", run::stamp(now)),
             ("decisionChannel", Value::string(decider.channel().as_str())),
         ];
@@ -351,16 +353,12 @@ pub(super) fn start(
                 "status": ApprovalStatus::HandedOff.as_str(), "channel": decider.channel().as_str(),
                 "handoffId": handoff_id}),
         );
-        let values: Vec<Json> = changes
-            .iter()
-            .map(|change| json!({"field": change.field, "label": change.label, "value": change.proposed}))
-            .collect();
         sink.emit(
             "handoff.started",
             stamped(
                 json!({"handoffId": handoff_id, "approvalId": view.approval_id, "path": target.path,
                 "parameters": target.parameters, "form": target.form, "transition": target.transition,
-                "values": values, "expiresAt": expires}),
+                "values": view.handoff_values(), "hidden": view.hidden_json(), "expiresAt": expires}),
             ),
         );
         sink.emit(

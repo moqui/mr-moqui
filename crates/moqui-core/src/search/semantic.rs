@@ -15,18 +15,21 @@
 //! Semantic retrieval: embeddings of document text, stored beside each document, and searched by
 //! nearest neighbor.
 //!
-//! The model is behind [`Embedder`]. No model is built in; nothing calls a model server unless it is
+//! The model is behind [`Embedder`]. The built-in engine or a model endpoint runs only when
 //! configured: `embedder="llm"` (or `llm:<modelId>`) is the LLM embedder
 //! (`moqui_llm::embed::LlmEmbedder`, in a host with the `llm` feature), which calls the `/v1/embeddings` of
 //! the model the `llm-facade` binds to the `embed` feature (or names), a local embedding model in
 //! LM Studio, Ollama or llama.cpp being the expected use. [`HashEmbedder`] (`embedder="hash"`) is a
 //! deterministic bag-of-words hash for tests and development: it exercises storage, the worker,
 //! and the search path, and it has no semantic quality. The
-//! Postgres backend stores vectors with the `pgvector` extension, which embedded Postgres does not
-//! bundle; without it, or without an embedder, the backend does not list
-//! [`super::Capability::Semantic`].
-
-use std::sync::Arc;
+//! Postgres backend stores vectors with the `pgvector` extension, which the embedded Postgres has built in
+//! (docs/data/Vector-Search.md) and an external Postgres needs installed; without it, or without an embedder, the
+//! facade does not list [`super::Capability::Semantic`], and a hybrid search goes by words alone.
+//!
+//! Beside each vector the backend stores a stamp of what made it ([`SemanticSettings::stamp`]): the embedder's
+//! signature and, when they are not the defaults, the document prefix and the character limit. A document whose
+//! stamp is not the current one is embedded again by [`super::SearchFacade::embed_pending`], and is not compared
+//! with a query meanwhile.
 
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
@@ -35,97 +38,14 @@ use moqui_lib::object::{to_plain_string, Value};
 use super::mapping::DocumentMapping;
 use crate::entity::document::Document;
 
-/// Text in, one vector per text out, all of [`Self::dimensions`].
-pub trait Embedder: Send + Sync {
-    /// The model's name, stored with each vector so vectors of another model are not compared.
-    fn model(&self) -> &str;
-    fn dimensions(&self) -> usize;
-    /// The vectors of texts of the caller's: the words of a search, texts to rank. For an agent's run that keeps to
-    /// local models they go to no other.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the model cannot run.
-    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error>;
-
-    /// [`Self::embed`] for the site's own index alone ([`super::SearchFacade::embed_pending`]): it goes where the site
-    /// keeps its index, whoever saved the record, with no caller's rule asked. Never for a text of the caller's.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the model cannot run.
-    fn embed_for_site_index(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        self.embed(texts)
-    }
-
-    /// [`Self::embed`] for texts a person waits on (a query): with a short limit where the model is remote.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the model cannot run.
-    fn embed_quick(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        self.embed(texts)
-    }
-
-    /// Whether a batch that failed with `error` is worth sending again a text at a time, to find the texts the model
-    /// fails on: not when the model's server is not answering.
-    fn retries_each(&self, _error: &Error) -> bool {
-        true
-    }
-}
-
-/// Feature hashing of lower-cased words into `dimensions` buckets, normalized. Documents that share
-/// words are near each other. For tests and development only.
-pub struct HashEmbedder {
-    dimensions: usize,
-}
-
-impl HashEmbedder {
-    pub fn new(dimensions: usize) -> Self {
-        Self {
-            dimensions: dimensions.max(1),
-        }
-    }
-}
-
-impl Embedder for HashEmbedder {
-    fn model(&self) -> &str {
-        "moqui-hash"
-    }
-
-    fn dimensions(&self) -> usize {
-        self.dimensions
-    }
-
-    fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        Ok(texts
-            .iter()
-            .map(|text| {
-                let mut vector = vec![0.0_f32; self.dimensions];
-                for word in text
-                    .split(|ch: char| !ch.is_alphanumeric())
-                    .filter(|word| !word.is_empty())
-                {
-                    let hash = moqui_lib::codec::fnv1a(word.to_lowercase().as_bytes());
-                    let slot = usize::try_from(hash % self.dimensions as u64).unwrap_or(0);
-                    vector[slot] += 1.0;
-                }
-                let norm = vector.iter().map(|value| value * value).sum::<f32>().sqrt();
-                if norm > 0.0 {
-                    for value in &mut vector {
-                        *value /= norm;
-                    }
-                }
-                vector
-            })
-            .collect())
-    }
-}
+// The model port is the entity crate's, which embeds the vector fields of entities too; its names stay at this path.
+pub use crate::entity::vector::{Embedder, HashEmbedder, SharedEmbedder, Shortened};
 
 /// The `semantic` element of `search-facade`: off unless `enabled="true"`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SemanticConf {
     pub enabled: bool,
+    pub allow_remote: bool,
     pub dimensions: usize,
     /// `halfvec` (16-bit, half the storage) or `vector`.
     pub representation: String,
@@ -139,20 +59,25 @@ pub struct SemanticConf {
     /// (`task: search result | query: ` for EmbeddingGemma). Empty for a model with none.
     pub query_prefix: String,
     /// Text put before a document or a ranked text before it is embedded (`title: none | text: `
-    /// for EmbeddingGemma). A change embeds stored documents again only when they are indexed again.
+    /// for EmbeddingGemma). A change is a change of the stamp, so stored documents are embedded again.
     pub document_prefix: String,
+    /// Whether a longer vector of the model is cut to [`Self::dimensions`] and made unit length again
+    /// ([`Shortened`]): for a model trained to keep shorter vectors useful (Qwen3-Embedding, EmbeddingGemma).
+    pub shorten: bool,
 }
 
 impl Default for SemanticConf {
     fn default() -> Self {
         Self {
             enabled: false,
+            allow_remote: false,
             dimensions: 1024,
             representation: "halfvec".to_string(),
             max_chars: 2000,
             embedder: None,
             query_prefix: String::new(),
             document_prefix: String::new(),
+            shorten: false,
         }
     }
 }
@@ -173,6 +98,7 @@ impl SemanticConf {
                 .filter(|value| !value.is_empty())
         };
         let mut conf = Self {
+            allow_remote: text("allow-remote").as_deref() == Some("true"),
             enabled: text("enabled").is_some_and(|value| value == "true"),
             ..Self::default()
         };
@@ -190,6 +116,7 @@ impl SemanticConf {
             conf.representation = value;
         }
         conf.embedder = text("embedder");
+        conf.shorten = text("shorten").is_some_and(|value| value == "true");
         // Kept as written: a prefix ends with the space its model expects.
         let raw = |name: &str| node.attribute(name).unwrap_or_default();
         conf.query_prefix = raw("query-prefix");
@@ -199,7 +126,51 @@ impl SemanticConf {
                 .parse()
                 .map_err(|_| Error::new(format!("semantic max-chars {value} is not a whole number")))?;
         }
+        if conf.max_chars == 0 {
+            return Err(Error::new("semantic max-chars is 0"));
+        }
         Ok(conf)
+    }
+
+    /// What of the conf the facade embeds by.
+    pub fn settings(&self) -> SemanticSettings {
+        SemanticSettings {
+            allow_remote: self.allow_remote,
+            query_prefix: self.query_prefix.clone(),
+            document_prefix: self.document_prefix.clone(),
+            max_chars: self.max_chars,
+        }
+    }
+}
+
+/// How the facade makes the text it embeds: [`SemanticConf`]'s prefixes and character limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticSettings {
+    pub allow_remote: bool,
+    /// Text put before a query. Empty leaves the query to the embedder ([`Embedder::embed_query`]).
+    pub query_prefix: String,
+    /// Text put before a document or a ranked text.
+    pub document_prefix: String,
+    /// Characters of document text an embedding is made from.
+    pub max_chars: usize,
+}
+
+impl Default for SemanticSettings {
+    fn default() -> Self {
+        Self {
+            query_prefix: String::new(),
+            document_prefix: String::new(),
+            allow_remote: false,
+            max_chars: crate::entity::vector::DEFAULT_MAX_CHARS,
+        }
+    }
+}
+
+impl SemanticSettings {
+    /// The stamp stored beside a document's vector made by `embedder` with these settings, and the stamp a query
+    /// is compared under ([`crate::entity::vector::stamp`]).
+    pub fn stamp(&self, embedder: &dyn Embedder) -> String {
+        crate::entity::vector::stamp(&embedder.signature(), &self.document_prefix, self.max_chars)
     }
 }
 
@@ -257,24 +228,9 @@ fn strings(value: &Value, out: &mut Vec<String>) {
     }
 }
 
-/// An installed embedder, shared.
-pub type SharedEmbedder = Arc<dyn Embedder>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn hash_embedder_is_deterministic_and_normalized() {
-        let embedder = HashEmbedder::new(64);
-        let out = embedder
-            .embed(&["Water Pump".to_string(), "water pump".to_string(), String::new()])
-            .unwrap();
-        assert_eq!(out[0], out[1]);
-        let norm: f32 = out[0].iter().map(|value| value * value).sum::<f32>().sqrt();
-        assert!((norm - 1.0).abs() < 1e-5);
-        assert!(out[2].iter().all(|value| *value == 0.0));
-    }
 
     #[test]
     fn conf_is_off_without_the_element() {
@@ -298,5 +254,39 @@ mod tests {
         let conf = SemanticConf::from_conf(&root).unwrap();
         assert_eq!(conf.query_prefix, "task: search result | query: ");
         assert_eq!(conf.document_prefix, "title: none | text: ");
+        assert!(!conf.shorten);
+    }
+
+    #[test]
+    fn the_stamp_follows_the_settings_that_change_a_document_vector() {
+        let hash = HashEmbedder::new(8);
+        // the defaults are the bare model name, what was stored before stamps
+        assert_eq!(SemanticSettings::default().stamp(&hash), "moqui-hash");
+        let root = MNode::parse_text(
+            "search-facade",
+            r#"<search-facade><semantic enabled="true" shorten="true" max-chars="4000" query-prefix="q: "/></search-facade>"#,
+        )
+        .unwrap();
+        let conf = SemanticConf::from_conf(&root).unwrap();
+        assert!(conf.shorten);
+        let settings = conf.settings();
+        assert_eq!(settings.max_chars, 4000);
+        let stamp = settings.stamp(&hash);
+        assert!(stamp.starts_with("moqui-hash#"), "{stamp}");
+        // the query prefix changes no stored vector, so it is not in the stamp
+        let mut other = settings.clone();
+        other.query_prefix = "another: ".to_string();
+        assert_eq!(other.stamp(&hash), stamp);
+        other.document_prefix = "passage: ".to_string();
+        assert_ne!(other.stamp(&hash), stamp);
+        // a shortened embedder has its own stamp
+        let short = Shortened::new(std::sync::Arc::new(HashEmbedder::new(8)), 4);
+        assert_eq!(SemanticSettings::default().stamp(&short), "moqui-hash@4");
+        let root = MNode::parse_text(
+            "search-facade",
+            r#"<search-facade><semantic max-chars="0"/></search-facade>"#,
+        )
+        .unwrap();
+        assert!(SemanticConf::from_conf(&root).is_err());
     }
 }

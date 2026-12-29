@@ -114,7 +114,7 @@ pub trait Managed: Send + Sync + 'static {
 
 /// The link's state on the instance: what it pinned, where that is kept.
 pub(crate) struct LinkContext {
-    pub state: Mutex<LinkState>,
+    state: Mutex<LinkState>,
     pub file: Option<PathBuf>,
     /// This instance's link key fingerprint, which an approver set is signed over with its id.
     pub link_key: String,
@@ -477,7 +477,8 @@ impl Managed for ServerManaged {
     fn put_secret(&self, name: &str, value: &str, force: bool) -> Result<(), String> {
         let keeper = self.keeper_or_err()?;
         let facade = self.factory().and_then(|factory| factory.entity());
-        moqui_core::seal::secrets::operator_put(&keeper, facade.as_ref(), name, value, force)
+        // a warning is in the log
+        let _warning = moqui_core::seal::secrets::operator_put(&keeper, facade.as_ref(), name, value, force)
             .map_err(|err| err.to_string())?;
         tracing::info!(
             "Manager link: the secret {} was put",
@@ -494,7 +495,8 @@ impl Managed for ServerManaged {
                 .factory()
                 .ok_or_else(|| "the server is not running yet".to_string())?;
             return self.in_context(|_| {
-                let done = moqui_devkit::deploy::git::deploy_managed(&factory, &deploy.attestation)?;
+                let done = moqui_devkit::deploy::git::deploy_managed(&factory, &deploy.attestation)
+                    .map_err(|err| err.to_string())?;
                 Ok(serde_json::json!({
                     "deployStatus": done.status,
                     "componentName": done.component,

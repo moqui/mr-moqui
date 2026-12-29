@@ -13,7 +13,7 @@
  */
 
 //! A user's overlay too large to draw whole cut into vector tiles (plans/archive/Maps.md §7 "Geometry/import jobs"; docs/tools/
-//! Maps.md "Large overlays"): its features (sanitized GeoJSON from [`super::overlay`]) projected to Web Mercator, and for
+//! Maps.md "Large overlays"): its features (as [`super::overlay`] keeps them) projected to Web Mercator, and for
 //! each zoom from 0 simplified to half a pixel of a 256-pixel tile ([`super::simplify`]), clipped to each tile they
 //! touch with a small buffer, points thinned to one a pixel, and written as one MVT layer `overlay` with each feature's
 //! `label` and `description` ([`super::mvt`]). It stops at the zoom past which nothing more is kept (at
@@ -28,9 +28,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use serde_json::Value;
-
 use super::mvt::{encode_tile, MvtFeature, MvtGeometry, TileXy, EXTENT};
+use super::overlay::{Feature, Geometry};
 use super::simplify::{clip_line, clip_ring, douglas_peucker, simplify_ring, Rect, Xy};
 use crate::error::Error;
 use crate::pmtiles::tile_id;
@@ -87,20 +86,6 @@ pub fn project(lon: f64, lat: f64) -> Xy {
     [x.clamp(0.0, 1.0), y.clamp(0.0, 1.0)]
 }
 
-fn position(value: &Value) -> Option<Xy> {
-    let pair = value.as_array()?;
-    let (lon, lat) = (pair.first()?.as_f64()?, pair.get(1)?.as_f64()?);
-    (lon.is_finite() && lat.is_finite()).then(|| project(lon, lat))
-}
-
-fn positions(value: &Value) -> Option<Vec<Xy>> {
-    value.as_array()?.iter().map(position).collect()
-}
-
-fn rings(value: &Value) -> Option<Vec<Vec<Xy>>> {
-    value.as_array()?.iter().map(positions).collect()
-}
-
 impl TileFeature {
     /// Feature `id` of `shape` (already in the unit square, [`project`]); `None` for a shape with no position.
     #[must_use]
@@ -128,53 +113,22 @@ impl TileFeature {
         })
     }
 
-    /// A GeoJSON Feature (WGS84, as an overlay's reading gives it) as feature `id`; `None` for one with no geometry of a
-    /// kind tiled (Point, LineString, Polygon and their Multi kinds).
+    /// An overlay's feature as feature `id`; `None` for one with no position.
     #[must_use]
-    pub fn from_geojson(feature: &Value, id: u64) -> Option<Self> {
-        let geometry = feature.get("geometry")?;
-        let coordinates = geometry.get("coordinates")?;
-        let shape = match geometry.get("type")?.as_str()? {
-            "Point" => Shape::Points(vec![position(coordinates)?]),
-            "MultiPoint" => Shape::Points(positions(coordinates)?),
-            "LineString" => Shape::Lines(vec![positions(coordinates)?]),
-            "MultiLineString" => Shape::Lines(rings(coordinates)?),
-            "Polygon" => Shape::Polygons(vec![rings(coordinates)?]),
-            "MultiPolygon" => Shape::Polygons(coordinates.as_array()?.iter().map(rings).collect::<Option<_>>()?),
-            _ => return None,
+    pub fn of_overlay(feature: Feature, id: u64) -> Option<Self> {
+        let points = |positions: Vec<[f64; 2]>| -> Vec<Xy> {
+            positions.into_iter().map(|[lon, lat]| project(lon, lat)).collect()
         };
-        let mut bbox = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
-        let mut grow = |point: &Xy| {
-            bbox = [
-                bbox[0].min(point[0]),
-                bbox[1].min(point[1]),
-                bbox[2].max(point[0]),
-                bbox[3].max(point[1]),
-            ];
+        let lines = |lines: Vec<Vec<[f64; 2]>>| -> Vec<Vec<Xy>> { lines.into_iter().map(points).collect() };
+        let shape = match feature.geometry {
+            Geometry::Point([lon, lat]) => Shape::Points(vec![project(lon, lat)]),
+            Geometry::MultiPoint(positions) => Shape::Points(points(positions)),
+            Geometry::LineString(line) => Shape::Lines(vec![points(line)]),
+            Geometry::MultiLineString(parts) => Shape::Lines(lines(parts)),
+            Geometry::Polygon(rings) => Shape::Polygons(vec![lines(rings)]),
+            Geometry::MultiPolygon(polygons) => Shape::Polygons(polygons.into_iter().map(lines).collect()),
         };
-        match &shape {
-            Shape::Points(points) => points.iter().for_each(&mut grow),
-            Shape::Lines(lines) => lines.iter().flatten().for_each(&mut grow),
-            Shape::Polygons(polygons) => polygons.iter().flatten().flatten().for_each(&mut grow),
-        }
-        if !bbox[0].is_finite() {
-            return None;
-        }
-        let property = |name: &str| {
-            feature
-                .get("properties")
-                .and_then(|properties| properties.get(name))
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        Some(Self {
-            id,
-            shape,
-            label: property("label"),
-            description: property("description"),
-            bbox,
-        })
+        Self::new(id, shape, feature.label, feature.description)
     }
 }
 
@@ -217,7 +171,8 @@ pub struct TileSet {
     pub stopped: Option<String>,
 }
 
-/// Where a run is, for its progress: the zoom being made, the highest it may make, and the tiles of the zoom made so far.
+/// Where a run is, for its progress: the zoom being made, the highest it may make, and the tiles of the zoom made so
+/// far (none of none while its shapes are simplified, before its tiles are known).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
     pub zoom: u8,
@@ -228,6 +183,8 @@ pub struct Progress {
 
 /// How often, in tiles, a zoom being made reports its progress.
 const PROGRESS_TILES: usize = 64;
+/// How often, in positions simplified, a zoom reports before its tiles are made.
+const PROGRESS_POSITIONS: usize = 100_000;
 
 /// The tiles of zoom `z` that `bbox` touches with the buffer: x and y ranges.
 fn tile_range(bbox: Rect, z: u8) -> (u32, u32, u32, u32) {
@@ -420,8 +377,9 @@ fn zoom_cost(
     Ok(work)
 }
 
-/// The tiles of `features` (see the module), each compressed by `compress`. `progress` is told where the run is every
-/// few tiles and after each zoom, and answers whether to go on: false stops, and the answer is `Ok(None)`.
+/// The tiles of `features` (see the module), each compressed by `compress`. `progress` is told where the run is as a
+/// zoom's shapes are simplified, every few tiles and after each zoom, and answers whether to go on: false stops, and
+/// the answer is `Ok(None)`.
 ///
 /// # Errors
 ///
@@ -438,7 +396,23 @@ pub fn build_tiles(
     let mut work_done = 0u64;
     let refuse = |z: u8, why: String| Error::new(format!("the overlay cannot be tiled at zoom {z}: {why}"));
     for z in 0..=top {
-        let shapes: Vec<Shape> = features.iter().map(|feature| simplified(&feature.shape, z)).collect();
+        let mut shapes: Vec<Shape> = Vec::with_capacity(features.len());
+        let mut unreported = 0;
+        for feature in features {
+            shapes.push(simplified(&feature.shape, z));
+            unreported += feature.shape.positions();
+            if unreported >= PROGRESS_POSITIONS {
+                unreported = 0;
+                if !progress(Progress {
+                    zoom: z,
+                    top,
+                    tiles_done: 0,
+                    tiles: 0,
+                }) {
+                    return Ok(None);
+                }
+            }
+        }
         let covers: Vec<Cover> = features
             .iter()
             .zip(&shapes)

@@ -26,9 +26,10 @@ pub(crate) const HISTORY_MAX: usize = 1000;
 const TEXT_MAX: usize = 2048;
 
 /// The browser's settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settings {
-    /// Links from the app's pages to the web open in a tab (else in the system browser).
+    /// Links from the app's pages to the web open in a tab (else in the system browser, the default: the tabs' Chromium
+    /// can fall behind its security releases, so the public internet goes to the user's own browser unless they choose).
     pub(crate) links_in_tabs: bool,
     /// The user turned web tabs off (Release-Checks D3: an app behind a security release warns, and this is the
     /// user's choice, off by default).
@@ -73,16 +74,6 @@ impl Keys {
             quick_access: key("quickAccess", default.quick_access),
             call: key("call", default.call),
             fill: key("fill", default.fill),
-        }
-    }
-}
-
-impl Default for Settings {
-    fn default() -> Self {
-        Settings {
-            links_in_tabs: true,
-            tabs_off: false,
-            keys: Keys::default(),
         }
     }
 }
@@ -152,9 +143,47 @@ pub(crate) fn visited(entries: &mut Vec<Value>, url: &str, title: &str, at: u64)
     entries.truncate(HISTORY_MAX);
 }
 
-pub(crate) fn record_visit(root: &Path, profile: &str, url: &str, title: &str, at: u64) {
-    let mut entries = list(root, profile, "history.json");
-    visited(&mut entries, url, title, at);
+/// A page a tab showed, on its way to its profile's history.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Visit {
+    /// The tab's label.
+    pub(crate) tab: String,
+    pub(crate) profile: String,
+    pub(crate) url: String,
+    pub(crate) title: String,
+    pub(crate) at: u64,
+}
+
+/// Note `visit` among those waiting for the file: the tab's last one again, at the same address, takes its title. At
+/// most [`HISTORY_MAX`] wait, as many as a profile keeps.
+pub(crate) fn note_visit(waiting: &mut Vec<Visit>, visit: Visit) {
+    if let Some(last) = waiting.iter_mut().rev().find(|last| last.tab == visit.tab) {
+        if last.url == visit.url {
+            *last = visit;
+            return;
+        }
+    }
+    if waiting.len() >= HISTORY_MAX {
+        waiting.remove(0);
+    }
+    waiting.push(visit);
+}
+
+/// Write `visits` to their profiles' histories, each file once.
+pub(crate) fn record_visits(root: &Path, mut visits: Vec<Visit>) {
+    while let Some(profile) = visits.first().map(|visit| visit.profile.clone()) {
+        let (of_profile, others): (Vec<Visit>, Vec<Visit>) =
+            visits.into_iter().partition(|visit| visit.profile == profile);
+        visits = others;
+        let mut entries = list(root, &profile, "history.json");
+        for visit in &of_profile {
+            visited(&mut entries, &visit.url, &visit.title, visit.at);
+        }
+        write_history(root, &profile, entries);
+    }
+}
+
+fn write_history(root: &Path, profile: &str, entries: Vec<Value>) {
     write(&root.join(profile).join("history.json"), &Value::Array(entries));
 }
 

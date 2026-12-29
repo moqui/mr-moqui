@@ -31,7 +31,7 @@ $formList("Rows", () => ({low: rowListPageRangeLow, high: rowListPageRangeHigh, 
     }],
     [{
         "name": "amt",
-        "align": "",
+        "align": "right",
         "printWidth": "",
         "printWidthType": "",
         "hide": () => (hideAmt),

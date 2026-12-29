@@ -23,6 +23,7 @@ pub mod parse;
 pub(crate) mod preview;
 pub(crate) mod run;
 mod runtime;
+pub(crate) mod shown_words;
 pub mod standalone;
 pub mod template;
 pub(crate) mod text;
@@ -30,6 +31,11 @@ pub mod theme;
 pub(crate) mod trace;
 pub mod untrusted;
 pub(crate) mod walker;
+
+/// The most steps one match of a script's `RegExp` may take, about a second of them; past it the match throws an error the
+/// script may catch (OWASP ASVS v5.0.0-1.3.12). A pattern that backtracks without end took its thread until the script's
+/// deadline, if there was one. A scan takes a few steps for each character, so a match goes through many megabytes.
+pub(crate) const REGEXP_STEPS: u64 = 200_000_000;
 
 pub use run::{declare_thread_stack, spawn_script_thread, ReleaseScope};
 
@@ -55,13 +61,15 @@ pub(crate) use runtime::{
     with_real_ec, with_screen_runner, WidgetWrap,
 };
 pub use runtime::{
-    engine_stats, eval_condition, expand_localized, ContextFrame, DeadlineGuard, EngineMemory, EngineStats,
-    IsolatedContext,
+    engine_stats, eval_condition, expand_localized, expand_localized_url, ContextFrame, DeadlineGuard, EngineMemory,
+    EngineStats, IsolatedContext,
 };
 pub use runtime::{forget_scripts, oxide_heap_line};
 pub use trace::traced;
 // for the test harnesses outside this crate: moqui-devkit's spec engine, moqui-llm's agent specs
-pub use runtime::{eval_named_value, install_spec_global, js_error, value_items, value_map};
+pub use runtime::{eval_named_value, install_spec_global, js_error, value_items, value_map, AnswerReader};
+// what the request sent, apart from what the actions set
+pub(crate) use runtime::{drop_request_values, RequestFrames};
 // a thread whose scripts the host does not trust with the server's functions (a load run's users)
 pub(crate) use runtime::host_call_allowed;
 pub use runtime::{

@@ -160,6 +160,12 @@ const SERVICES: &str = r#"<services>
             offer = kind == 'offered' && ec.user.username == 'plain' && ec.artifactExecution.getStackNameString().includes('Apps/Open.xml')
         ]]></script></actions>
     </service>
+    <service verb="offer" noun="Opener" authenticate="false">
+        <description>a file-opener's condition, asked with its name as kind</description>
+        <in-parameters><parameter name="kind"/></in-parameters>
+        <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
+        <actions><script>offer = kind == 'note' &amp;&amp; ec.user.username == 'plain'</script></actions>
+    </service>
     <service verb="offer" noun="Down" authenticate="false">
         <in-parameters><parameter name="kind"/></in-parameters>
         <out-parameters><parameter name="offer" type="Boolean"/></out-parameters>
@@ -194,8 +200,31 @@ const SERVICES: &str = r#"<services>
             ec.message.clearErrors()
         ]]></script></actions>
     </service>
+    <service verb="get" noun="Rows">
+        <description>a world-source provider that checks nothing: whose rows its find returns</description>
+        <out-parameters><parameter name="owners" type="List"/></out-parameters>
+        <actions><script><![CDATA[
+            owners = Array.from(ec.entity.find('test.shell.Load').orderBy('loadId').list()).map((load) => load.ownerPartyId)
+        ]]></script></actions>
+    </service>
     <service verb="create" noun="Thing">
         <actions><script>made = true</script></actions>
+    </service>
+    <service verb="take" noun="Thing">
+        <description>an act: a change of its app, by its verb</description>
+        <in-parameters><parameter name="text"/></in-parameters>
+        <out-parameters><parameter name="taken"/><parameter name="stack"/></out-parameters>
+        <actions><script>taken = text; stack = ec.artifactExecution.getStackNameString()</script></actions>
+    </service>
+    <service verb="take" noun="Peek" authz-action="view">
+        <description>an act that says it only views, so a viewer's grant would do for it</description>
+        <out-parameters><parameter name="taken"/></out-parameters>
+        <actions><script>taken = 'peeked'</script></actions>
+    </service>
+    <service verb="take" noun="Open" authenticate="false">
+        <description>an act that asks for no authorization</description>
+        <out-parameters><parameter name="taken"/></out-parameters>
+        <actions><script>taken = 'opened'</script></actions>
     </service>
     <service verb="search" noun="Secret" authenticate="false">
         <in-parameters><parameter name="text"/></in-parameters>
@@ -205,7 +234,7 @@ const SERVICES: &str = r#"<services>
 </services>"#;
 
 /// [`ROOT`] and an apps root with: `open`, which everyone may view, with a menu three deep and every kind of provider;
-/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which takes a parameter;
+/// `secret`, for the ADMIN group, with a palette source; `broken`, which does not parse; `needs`, which needs a parameter;
 /// and `hidden`, out of the menu. `open` mounts a `Chatter` panel (a `.qvue` one, as BOSS's apps mount `Shared/Chatter`)
 /// and no `RecordFiles`. The services are under `service/test`.
 fn tree(name: &str) -> PathBuf {
@@ -267,6 +296,12 @@ fn tree(name: &str) -> PathBuf {
                     <key keys="g s" label="Secret" screen="secret"/>
                 </keymap>
                 <account-menu-item label="Preferences" icon="sym_o_tune" screen="open/List"/>
+                <file-opener name="note" label="Make a note" icon="sym_o_note" screen="open/QuickNote" extensions="MD, .txt,"
+                        dialog="true" condition-service="test.Shell.offer#Opener" sequence="20"/>
+                <file-opener name="list" label="Open in the list" screen="open/List?view=all" extensions="csv" sequence="10"/>
+                <file-opener name="secret" label="Secret" screen="secret" extensions="csv"/>
+                <file-opener name="failing" label="Failing" screen="open/List" extensions="csv" condition-service="test.Shell.offer#Down"/>
+                <file-opener name="nothing" label="For no file" screen="open/List" extensions=" "/>
                 <inbox-source name="open.one" service="test.Shell.get#InboxOne" sequence="20"/>
                 <inbox-source name="open.down" service="test.Shell.get#InboxDown" sequence="10"/>
                 <inbox-source name="open.nameless" service=""/>
@@ -331,7 +366,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/Needs.xml",
-        r#"<screen require-authentication="false"><parameter name="needId"/><widgets/></screen>"#,
+        r#"<screen require-authentication="false"><parameter name="needId" required="true"/><widgets/></screen>"#,
     );
     write("Apps/Hidden.xml", &plain("Hidden"));
     write("service/test/Shell.xml", SERVICES);
@@ -384,7 +419,11 @@ fn service_authz_world(dir: &std::path::Path) -> World {
 }
 
 fn world_with(dir: &std::path::Path, conf: &str) -> World {
-    let world = World::open(conf);
+    filled(World::open(conf), dir)
+}
+
+/// `world` with the users, grants, themes and services of [`world`].
+fn filled(world: World, dir: &std::path::Path) -> World {
     world.user("plain", None);
     world.user("admin", Some("ADMIN"));
     world.user("other", None);
@@ -540,7 +579,7 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         get(&world, &root, Some("plain"), "/shellData", &[])
     });
     assert_eq!(status, 200, "{data}");
-    // the app list's set and order: secret needs ADMIN, broken does not parse, needs takes a parameter, hidden is not in the menu
+    // the app list's set and order: secret needs ADMIN, broken does not parse, needs needs a parameter, hidden is not in the menu
     assert_eq!(names(&data["apps"], "name"), ["open"], "{data}");
     let open = &data["apps"][0];
     assert_eq!(open["title"], "Open App");
@@ -624,6 +663,17 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         providers["accountMenuItems"],
         json!([{"label": "Preferences", "icon": "sym_o_tune", "url": "/qapps/open/List", "sequence": null}])
     );
+    // the file openers: one whose screen the user may not open, one whose condition fails and one for no file are left out
+    assert_eq!(
+        providers["fileOpeners"],
+        json!([
+            {"name": "list", "label": "Open in the list", "icon": null, "url": "/qapps/open/List?view=all", "extensions": ["csv"],
+                "dialog": false, "sequence": 10},
+            {"name": "note", "label": "Make a note", "icon": "sym_o_note", "url": "/qapps/open/QuickNote", "extensions": ["md", "txt"],
+                "dialog": true, "sequence": 20}
+        ]),
+        "{data}"
+    );
     // the theme values of DEFAULT_QUASAR: a screen the user may not open is null, a subscreen name is as written
     assert_eq!(
         data["shell"],
@@ -636,7 +686,8 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         data["tui"],
         json!({"breakpoints": {"md": 110}, "colors": {"primary": "#1976d2", "negative": "#c10015"},
             "keys": {"back": "f3 | alt+left", "refresh": "f5"}, "drawerOpen": null, "mouse": null,
-            "keyScheme": "classic"})
+            "keyScheme": "classic", "entityWatch": true, "locale": "en_US",
+            "timeZone": crate::l10n::server_time_zone_name()})
     );
     let text = logged(&lines);
     assert!(
@@ -654,6 +705,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
         "{text}"
     );
     assert!(text.contains("shell-providers has no element frobnicate"), "{text}");
+    assert!(
+        text.contains("a file-opener needs a name, a label, a screen and extensions; skipped")
+            && text.contains("the condition service test.Shell.offer#Down of file-opener failing failed"),
+        "{text}"
+    );
 
     // ADMIN may open the secret app, and the providers and theme values that open it
     let (_, admin) = get(&world, &root, Some("admin"), "/shellData", &[]);
@@ -661,6 +717,11 @@ fn shell_data_lists_the_apps_the_user_may_open_with_their_menus_providers_theme_
     assert_eq!(
         names(&admin["apps"][0]["providers"]["quickCreate"], "kind"),
         ["secret", "task", "note", "activity"]
+    );
+    // a condition that answers false leaves its opener out
+    assert_eq!(
+        names(&admin["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["secret", "list"]
     );
     assert_eq!(
         admin["apps"][0]["providers"]["keymaps"][0]["keys"][2]["url"],
@@ -794,7 +855,8 @@ fn kept_shell_providers_follow_their_screens_and_the_session() {
 }
 
 /// A token route's token is its credential: the Visit a request starts records `/<name>/:token` for a request path or a
-/// Referer under the route (token_route.rs), and keeps a path under no route; a `token-path`'s token is left out too.
+/// Referer under the route (token_route.rs), and keeps a path under no route; a `token-path`'s token is left out too,
+/// and so are the query and the fragment of a private path's address, each of the two addresses judged by itself.
 #[test]
 fn a_visit_leaves_out_a_token_routes_token() {
     let dir = tree("visit-token");
@@ -803,6 +865,7 @@ fn a_visit_leaves_out_a_token_routes_token() {
         "<moqui-conf><webapp-list><webapp name=\"webroot\"><token-route name=\"tk\" \
          screen-location=\"component://none/Shared.xml\" token-service=\"none.check#Token\"/>\
          <token-path pattern=\"/**/held-mail/{token}\"/></webapp></webapp-list>\
+         <telemetry><private-path path=\"/savePreference\"/><private-path path=\"/apps/venue\"/></telemetry>\
          <artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
          </artifact-execution-facade></moqui-conf>",
     );
@@ -820,6 +883,12 @@ fn a_visit_leaves_out_a_token_routes_token() {
         "https://example.com/apps/tk/Something12345/held-mail/HeldMailToken01?x=1",
     );
     serve_at(&world.factory, get, &root);
+    // both of private pages, whose queries name a room and a meeting
+    let mut private = request("POST", "/savePreference");
+    private.query.push(("room".to_string(), "seal".to_string()));
+    private.set_header("authorization", basic("grouped"));
+    private.set_header("referer", "https://example.com/qapps/venue?chatRoomId=100123#agenda");
+    serve_at(&world.factory, private, &root);
     let ctx = world.factory.new_context();
     let _entered = ctx.enter();
     let _authz = ctx.disable_authz();
@@ -838,8 +907,15 @@ fn a_visit_leaves_out_a_token_routes_token() {
     };
     assert_eq!(
         visit("plain", "initialReferrer"),
-        "https://example.com/tk/:token/files?x=1"
+        "https://example.com/tk/:token/files?x=1",
+        "a referrer keeps its query though the page it led to is a private one"
     );
+    assert!(
+        visit("grouped", "initialRequest").ends_with("/savePreference"),
+        "{}",
+        visit("grouped", "initialRequest")
+    );
+    assert_eq!(visit("grouped", "initialReferrer"), "https://example.com/qapps/venue");
     assert!(
         visit("other", "initialRequest").ends_with("/tk/:token"),
         "{}",
@@ -1060,7 +1136,7 @@ fn shell_counts_come_from_the_service_of_the_users_qapps_theme_and_a_failing_one
     let world = world(&dir);
     let ctx = world.factory.new_context();
     let _entered = ctx.enter();
-    let counts = |user: &str| crate::service::shell::shell_counts(user).map(Value::Map);
+    let counts = |user: &str| crate::service::shell::shell_counts(user).theme.map(Value::Map);
     // DEFAULT_QUASAR without a theme of the user's; a user's own; none without the theme value
     assert_eq!(
         counts("plain").map(|value| moqui_lib::json::to_json(&value)),
@@ -1160,9 +1236,12 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     assert_eq!(status, 401);
     let (status, answer) = get(&world, &root, Some("plain"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": {"today": 3, "chat": 1, "user": "plain"}}));
+    assert_eq!(
+        answer,
+        json!({"counts": {"today": 3, "chat": 1, "user": "plain"}, "suites": {}})
+    );
     let (_, answer) = get(&world, &root, Some("other"), "/shellCounts", &[]);
-    assert_eq!(answer, json!({"counts": {"other": true}}));
+    assert_eq!(answer, json!({"counts": {"other": true}, "suites": {}}));
     {
         let ctx = world.factory.new_context();
         let _entered = ctx.enter();
@@ -1179,7 +1258,11 @@ fn the_shell_counts_transition_answers_the_counts_of_the_current_user() {
     }
     let (status, answer) = get(&world, &root, Some("admin"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": null}), "no counts service in the theme");
+    assert_eq!(
+        answer,
+        json!({"counts": null, "suites": {}}),
+        "no counts service in the theme"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1228,9 +1311,10 @@ fn the_board_and_status_bar_transitions_answer_only_a_user() {
 }
 
 /// An ext item with a `permission` is listed only for a user who holds it, beside one with none, which every user of the
-/// screen gets (DC-UI-044: a Chat action the user would be refused is not offered).
+/// screen gets (DC-UI-044: a Chat action the user would be refused is not offered), and one with an `app-root` list only under
+/// the app roots it names.
 #[test]
-fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
+fn an_ext_item_is_listed_for_a_user_who_holds_its_permission_and_under_its_app_roots() {
     let dir = tree("ext-permission");
     let webroot = std::fs::read_to_string(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../runtime/components/base/webroot/screen/webroot.xml"),
@@ -1252,6 +1336,8 @@ fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
             <transition name="make"><default-response url="."/></transition>
             <ext-action name="test.everyone" slot="row-actions" sequence="1" label="Everyone" transition="make"/>
             <ext-action name="test.gated" slot="row-actions" sequence="2" label="Gated" transition="make" permission="TEST_EXT_GATED"/>
+            <ext-action name="test.here" slot="row-actions" sequence="3" label="Here" transition="make" app-root="other,open"/>
+            <ext-action name="test.elsewhere" slot="row-actions" sequence="4" label="Elsewhere" transition="make" app-root="other"/>
             <widgets/></screen>"#,
     )
     .unwrap();
@@ -1278,10 +1364,13 @@ fn an_ext_item_with_a_permission_is_listed_only_for_a_user_who_holds_it() {
     let root = root_of(&dir);
     let (status, plain) = get(&world, &root, Some("plain"), "/extItems/apps/open/Detail", &[]);
     assert_eq!(status, 200, "{plain}");
-    assert_eq!(names(&plain["actions"], "name"), ["test.everyone"]);
+    assert_eq!(names(&plain["actions"], "name"), ["test.everyone", "test.here"]);
     let (status, grouped) = get(&world, &root, Some("grouped"), "/extItems/apps/open/Detail", &[]);
     assert_eq!(status, 200, "{grouped}");
-    assert_eq!(names(&grouped["actions"], "name"), ["test.everyone", "test.gated"]);
+    assert_eq!(
+        names(&grouped["actions"], "name"),
+        ["test.everyone", "test.gated", "test.here"]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1332,7 +1421,7 @@ fn the_counts_service_runs_for_the_current_user_without_service_authorization_in
     let expected = json!({"zone": "America/Chicago", "locale": "de", "user": "zoned"});
     let (status, answer) = get(&world, &root, Some("zoned"), "/shellCounts", &[]);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer, json!({"counts": expected}));
+    assert_eq!(answer, json!({"counts": expected, "suites": {}}));
     let (status, data) = get(&world, &root, Some("zoned"), "/shellData", &[]);
     assert_eq!(status, 200, "{data}");
     assert_eq!(data["counts"], expected, "{data}");
@@ -2152,6 +2241,236 @@ fn a_provider_runs_with_its_apps_own_grant_not_one_its_caller_inherits() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A guarded hook (`world-source`): its providers are asked for from outside the app, so each names the screen that guards
+/// it. One with no screen, or whose path is no screen of its app, is logged and left out; one whose screen the user may not
+/// view is left out without a word; and one that runs does so as that screen, so a section's own grant decides what it may
+/// do, and the app's where the section has none, whatever the caller may.
+#[test]
+fn a_guarded_provider_runs_as_the_screen_that_guards_it_and_only_where_that_screen_opens() {
+    let dir = tree("guarded");
+    let open = dir.join("Apps/Open.xml");
+    let screen = std::fs::read_to_string(&open).unwrap();
+    let sources = r#"<world-source name="open.reading" service="test.Shell.get#Reach" screen="open/List" sequence="1"/>
+        <world-source name="open.section" service="test.Shell.get#Reach" screen="open/Sub/Deep1" sequence="2"/>
+        <world-source name="open.root" service="test.Shell.get#Reach" screen="open" sequence="3"/>
+        <world-source name="open.bare" service="test.Shell.get#Reach"/>
+        <world-source name="open.other" service="test.Shell.get#Reach" screen="secret"/>
+        <world-source name="open.lost" service="test.Shell.get#Reach" screen="open/NoSuchScreen"/>"#;
+    std::fs::write(&open, screen.replace("<frobnicate/>", sources)).unwrap();
+    let world = service_authz_world(&dir);
+    let root = root_of(&dir);
+    // the app's view record as an allow, which a section's own record may refuse below it
+    let mut view = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    view.set("artifactAuthzId", Value::string("OPEN_VIEW"));
+    view.set("authzTypeEnumId", Value::string("AUTHZT_ALLOW"));
+    view.update(&world.facade).unwrap();
+    // the section's records: every action for everyone, and a refusal for the group of grouped
+    let section = dir.join("Apps/Open/Sub/Deep1.xml").to_string_lossy().into_owned();
+    world.grant_screen("SECTION_NONE", "COUNTERS", &section, "AUTHZT_DENY");
+    world.grant_screen("SECTION_ALL", "ALL_USERS", &section, "AUTHZT_ALLOW");
+    let mut every = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    every.set("artifactAuthzId", Value::string("SECTION_ALL"));
+    every.set("authzActionEnumId", Value::string("AUTHZA_ALL"));
+    every.update(&world.facade).unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let ask = |user: &str| {
+        let (status, out) = get(&world, &root, Some(user), "/providers", &[("hook", "world-source")]);
+        assert_eq!(status, 200, "{out}");
+        assert_eq!(out["errors"], "", "{out}");
+        assert_eq!(out["failedParts"], json!([]), "{out}");
+        let wrote: Vec<(String, bool)> = out["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["sourceId"].as_str().unwrap().to_string(),
+                    row["wrote"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        wrote
+    };
+    let got = |name: &str, wrote: bool| (name.to_string(), wrote);
+    let plain = tracing::subscriber::with_default(crate::testing::LogSubscriber(Arc::clone(&lines)), || ask("plain"));
+    assert_eq!(
+        plain,
+        [
+            got("open.reading", false),
+            got("open.section", true),
+            got("open.root", false)
+        ],
+        "the app grants view, the section every action"
+    );
+    let text = logged(&lines);
+    assert!(text.contains("open.bare names no screen that guards it"), "{text}");
+    assert!(
+        text.contains("open.other") && text.contains("not a screen of the app"),
+        "{text}"
+    );
+    assert!(text.contains("open.lost"), "{text}");
+
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let grouped =
+        tracing::subscriber::with_default(crate::testing::LogSubscriber(Arc::clone(&lines)), || ask("grouped"));
+    assert_eq!(grouped, [got("open.reading", false), got("open.root", false)]);
+    assert!(
+        !logged(&lines).contains("open.section"),
+        "a refusal is not an error: {}",
+        logged(&lines)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An act (`world-act`) is guarded as a reading is, runs only as a mutation and by its name, and never for a user whose
+/// grant of its screen is to view, whatever its service says of itself; and a reading never runs as a mutation.
+#[test]
+fn an_act_runs_alone_as_a_change_of_the_screen_that_guards_it() {
+    let dir = tree("acts");
+    let open = dir.join("Apps/Open.xml");
+    let screen = std::fs::read_to_string(&open).unwrap();
+    let acts = r#"<world-source name="open.reading" service="test.Shell.take#Thing" screen="open/Sub/Deep1"/>
+        <world-act name="open.take" service="test.Shell.take#Thing" screen="open/Sub/Deep1" sequence="1"/>
+        <world-act name="open.viewed" service="test.Shell.take#Thing" screen="open/List" sequence="2"/>
+        <world-act name="open.peek" service="test.Shell.take#Peek" screen="open/Sub/Deep1" sequence="3"/>
+        <world-act name="open.free" service="test.Shell.take#Open" screen="open/Sub/Deep1" sequence="4"/>
+        <world-act name="open.bare" service="test.Shell.take#Thing"/>"#;
+    std::fs::write(&open, screen.replace("<frobnicate/>", acts)).unwrap();
+    let world = service_authz_world(&dir);
+    let root = root_of(&dir);
+    // the app lets everyone view, and its section has every action, but nothing for the group of grouped
+    let mut view = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    view.set("artifactAuthzId", Value::string("OPEN_VIEW"));
+    view.set("authzTypeEnumId", Value::string("AUTHZT_ALLOW"));
+    view.update(&world.facade).unwrap();
+    let section = dir.join("Apps/Open/Sub/Deep1.xml").to_string_lossy().into_owned();
+    world.grant_screen("SECTION_NONE", "COUNTERS", &section, "AUTHZT_DENY");
+    world.grant_screen("SECTION_ALL", "ALL_USERS", &section, "AUTHZT_ALLOW");
+    let mut every = world.facade.make_value("moqui.security.ArtifactAuthz").unwrap();
+    every.set("artifactAuthzId", Value::string("SECTION_ALL"));
+    every.set("authzActionEnumId", Value::string("AUTHZA_ALL"));
+    every.update(&world.facade).unwrap();
+    let call = |user: &str, query: &[(&str, &str)]| {
+        let (status, out) = get(&world, &root, Some(user), "/providers", query);
+        assert_eq!(status, 200, "{out}");
+        out
+    };
+    let act = |user: &str, name: &str| call(user, &[("hook", "world-act"), ("mutation", "true"), ("sourceId", name)]);
+    let refused = |out: &serde_json::Value, words: &str| {
+        assert!(out["errors"].as_str().unwrap_or("").contains(words), "{words}: {out}");
+        assert_eq!(out["results"], json!([]), "{out}");
+    };
+
+    let done = act("plain", "open.take");
+    assert_eq!(done["errors"], "", "{done}");
+    assert_eq!(names(&done["results"], "sourceId"), ["open.take"], "{done}");
+    assert_eq!(done["results"][0]["taken"], "hello");
+    assert!(
+        done["results"][0]["stack"].as_str().unwrap_or("").contains("Deep1.xml"),
+        "an act runs as its screen: {done}"
+    );
+
+    // only as a mutation, and one by its name
+    refused(&call("plain", &[("hook", "world-act")]), "called with mutation");
+    refused(
+        &call("plain", &[("hook", "world-act"), ("sourceId", "open.take")]),
+        "called with mutation",
+    );
+    refused(
+        &call("plain", &[("hook", "world-act"), ("mutation", "true")]),
+        "the sourceId of one act",
+    );
+    // and a reading never as one
+    refused(
+        &call(
+            "plain",
+            &[
+                ("hook", "world-source"),
+                ("mutation", "true"),
+                ("sourceId", "open.reading"),
+            ],
+        ),
+        "only reads",
+    );
+
+    // a user who may only view the screen is refused by its own grant; an act that would run for one all the same never runs
+    refused(&act("plain", "open.viewed"), "not authorized");
+    refused(&act("plain", "open.peek"), "not authorized as a change");
+    refused(&act("plain", "open.free"), "not authorized as a change");
+    // one that names no screen, or whose screen the user may not view, is not there
+    for (user, name) in [("plain", "open.bare"), ("grouped", "open.take")] {
+        let out = act(user, name);
+        assert_eq!(out["unavailable"], true, "{out}");
+        assert_eq!(out["results"], json!([]), "{out}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The rows of a guarded provider are those its app shows the user: the filter sets of the app's own record hold for what the
+/// provider finds, though its service checks nothing and it was asked for from a screen that has none.
+#[test]
+fn a_guarded_provider_finds_only_the_rows_its_apps_filters_leave() {
+    let dir = tree("guarded-rows");
+    let open = dir.join("Apps/Open.xml");
+    let screen = std::fs::read_to_string(&open).unwrap();
+    let source = r#"<world-source name="open.rows" service="test.Shell.get#Rows" screen="open/List"/>"#;
+    std::fs::write(&open, screen.replace("<frobnicate/>", source)).unwrap();
+    let text = Value::string;
+    let owners = |filtered: bool| {
+        // entities too, as the default configuration has it: a filter holds only where their authorization is checked
+        let context = crate::context::ExecutionContextFactory::test_context_with_conf(
+            "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_XML_SCREEN\" authz-enabled=\"true\"/>\
+             <artifact-execution type=\"AT_SERVICE\" authz-enabled=\"true\"/>\
+             <artifact-execution type=\"AT_ENTITY\" authz-enabled=\"true\"/></artifact-execution-facade></moqui-conf>",
+        );
+        let (facade, _entities) = crate::user::facade_with(
+            r#"<entities><entity entity-name="Load" package="test.shell"><field name="loadId" type="id" is-pk="true"/>
+                <field name="ownerPartyId" type="id"/></entity></entities>"#,
+        );
+        let world = filled(World::open_on(context, facade), &dir);
+        for (id, owner) in [("1", "OURS"), ("2", "THEIRS")] {
+            row(
+                &world,
+                "test.shell.Load",
+                &[("loadId", text(id)), ("ownerPartyId", text(owner))],
+            );
+        }
+        if filtered {
+            row(
+                &world,
+                "moqui.security.EntityFilterSet",
+                &[("entityFilterSetId", text("OPEN_ROWS"))],
+            );
+            row(
+                &world,
+                "moqui.security.EntityFilter",
+                &[
+                    ("entityFilterId", text("OPEN_ROWS_OWNER")),
+                    ("entityFilterSetId", text("OPEN_ROWS")),
+                    ("entityName", text("test.shell.Load")),
+                    ("filterMap", text("({ ownerPartyId: 'OURS' })")),
+                ],
+            );
+            row(
+                &world,
+                "moqui.security.ArtifactAuthzFilter",
+                &[
+                    ("artifactAuthzId", text("OPEN_VIEW")),
+                    ("entityFilterSetId", text("OPEN_ROWS")),
+                ],
+            );
+        }
+        let root = root_of(&dir);
+        let (status, out) = get(&world, &root, Some("plain"), "/providers", &[("hook", "world-source")]);
+        assert_eq!(status, 200, "{out}");
+        assert_eq!(out["errors"], "", "{out}");
+        out["results"][0]["owners"].clone()
+    };
+    assert_eq!(owners(false), json!(["OURS", "THEIRS"]), "with no filter");
+    assert_eq!(owners(true), json!(["OURS"]));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A provider a component's conf registers (Mantle's `sms-consent` answer) is asked beside the apps' even when an app's
 /// provider has its name: no app stands in for its answer, so its no is there to refuse (Sms.js `consented`).
 #[test]
@@ -2174,6 +2493,72 @@ fn a_conf_provider_is_asked_beside_an_apps_provider_of_the_same_name() {
     );
     assert_eq!(out["results"][0]["consent"], true, "{out}");
     assert_eq!(out["results"][1]["consent"], false, "the conf's own answer: {out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The one hook a conf answers that runs as the user with authorization on (`socket-room`): its service needs the user's own
+/// grant, sees that authorization is on whatever its caller has, and what it toggles ends with it. No app root declares one
+/// and `call#Providers` calls none.
+#[test]
+fn a_rooms_provider_runs_as_the_user_with_authorization_on() {
+    let dir = tree("room-hook");
+    std::fs::write(
+        dir.join("service/test/Room.xml"),
+        r#"<services><service verb="admit" noun="Person">
+            <in-parameters><parameter name="place"/></in-parameters>
+            <out-parameters><parameter name="admitted" type="Boolean"/><parameter name="seen"/></out-parameters>
+            <actions><script><![CDATA[
+                admitted = true
+                seen = [ec.user.userId, place, ec.artifactExecution.authzDisabled()].join()
+                ec.artifactExecution.disableAuthz()
+            ]]></script></actions></service></services>"#,
+    )
+    .unwrap();
+    let world = world_with(
+        &dir,
+        "<moqui-conf><artifact-execution-facade><artifact-execution type=\"AT_SERVICE\" authz-enabled=\"true\"/>\
+         </artifact-execution-facade><screen-facade><shell-providers>\
+         <socket-room name=\"test\" service=\"test.Room.admit#Person\"/>\
+         </shell-providers></screen-facade></moqui-conf>",
+    );
+    load_services(&world, &[dir.join("service/test/Room.xml"), shell_services_xml()]);
+    row(
+        &world,
+        "moqui.security.ArtifactGroupMember",
+        &[
+            ("artifactGroupId", Value::string("ROOM")),
+            ("artifactName", Value::string("test.Room.admit#Person")),
+            ("artifactTypeEnumId", Value::string("AT_SERVICE")),
+            ("nameIsPattern", Value::string("N")),
+            ("inheritAuthz", Value::string("Y")),
+        ],
+    );
+    row(
+        &world,
+        "moqui.security.ArtifactAuthz",
+        &[
+            ("artifactAuthzId", Value::string("ROOM")),
+            ("userGroupId", Value::string("COUNTERS")),
+            ("artifactGroupId", Value::string("ROOM")),
+            ("authzTypeEnumId", Value::string("AUTHZT_ALLOW")),
+            ("authzActionEnumId", Value::string("AUTHZA_ALL")),
+        ],
+    );
+    let ctx = world.factory.new_context();
+    let _entered = ctx.enter();
+    let parameters = BTreeMap::from([("place".to_string(), Value::string("test/hall"))]);
+    let ask = |name: &str, user: &str| crate::screen::shell::ask_room(name, user, &parameters);
+    // as a caller of the system has it: with no user, and authorization off
+    let _authz = ctx.disable_authz();
+    let answer = ask("test", "grouped").unwrap().unwrap();
+    assert_eq!(answer.get("seen"), Some(&Value::string("grouped,test/hall,false")));
+    assert!(ask("test", "plain").unwrap().is_none(), "no grant, so refused");
+    assert!(ask("other", "grouped").unwrap().is_none(), "no conf has it");
+    assert!(ask("test", "nobody").unwrap().is_none(), "no such account");
+    let hook = BTreeMap::from([("hook".to_string(), Value::string("socket-room"))]);
+    let called = crate::service::sync("org.moqui.ui.ShellServices.call#Providers", &hook);
+    let said = called.map_or_else(|err| err.to_string(), |_| ctx.message().errors().join(";"));
+    assert!(said.contains("not a provider hook"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -2211,6 +2596,18 @@ fn a_quick_create_with_a_condition_is_offered_only_where_its_service_says_so_and
     assert!(
         text.contains("the condition service test.Shell.offer#NoSuchCondition of quick-create missing failed"),
         "{text}"
+    );
+    let (_, openers) = get(
+        &world,
+        &root,
+        Some("plain"),
+        "/shellProviders",
+        &[("kind", "fileOpeners")],
+    );
+    assert_eq!(
+        names(&openers["first"]["apps"][0]["providers"]["fileOpeners"], "name"),
+        ["list", "note"],
+        "{openers}"
     );
     // the shell providers read for the tray answer the same
     let (_, providers) = get(
@@ -2411,8 +2808,13 @@ fn a_providers_authorization_toggles_end_with_its_call() {
 
     // a provider that panics: its app's frame is popped and the caller's authorization is back
     let stack = ctx.artifact_stack_names();
+    let open = crate::screen::shell::ProviderApp {
+        location,
+        requires_authentication: true,
+        ..Default::default()
+    };
     let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        crate::screen::shell::run_in_app(&location, true, || -> Result<(), crate::context::Error> {
+        crate::screen::shell::run_in_app(&open, &Default::default(), || -> Result<(), crate::context::Error> {
             ctx.script_disable_authz();
             panic!("a provider that panics");
         })

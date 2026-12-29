@@ -23,6 +23,31 @@ use serde_json::{json, Value};
 use super::{file, Keeper, MethodKind, SealFile};
 use crate::context::Error;
 
+/// What a restored bundle says of itself: when it was made and the database its seal's keys are of, as text, and
+/// whether that is another than this runtime's conf names.
+#[derive(Clone, Debug)]
+pub struct Restored {
+    pub created: String,
+    pub database: String,
+    pub other_database: bool,
+}
+
+/// The database a bundle or a conf names (`super::database_identity`), as text; empty for one that names none.
+fn database_text(identity: &Value) -> String {
+    let named = |name: &str| identity[name].as_str().map(str::trim).filter(|text| !text.is_empty());
+    let mut text = named("database").unwrap_or_default().to_string();
+    if let Some(schema) = named("schema_name") {
+        text.push_str(&format!(" schema {schema}"));
+    }
+    if let Some(host) = named("host") {
+        text.push_str(&format!(" on {host}"));
+    }
+    if let Some(kind) = named("database_conf_name") {
+        text.push_str(&format!(" ({kind})"));
+    }
+    text.trim().to_string()
+}
+
 /// The `format` of a bundle.
 pub const BUNDLE_FORMAT: &str = "moqui-seal-bundle";
 
@@ -73,12 +98,13 @@ impl Keeper {
     }
 
     /// Put a bundle's seal in place on a runtime that has none. The server stays sealed: the recovery shares (or the
-    /// bundle's method, where it still works) unseal it.
+    /// bundle's method, where it still works) unseal it. A bundle of another database than the conf's is taken, with a
+    /// warning: a restore on a new host may name its database otherwise.
     ///
     /// # Errors
     ///
     /// Text that is not a bundle, or a runtime with a seal already.
-    pub fn restore(&self, bundle: &str) -> Result<(), Error> {
+    pub fn restore(&self, bundle: &str) -> Result<Restored, Error> {
         let bundle: Value =
             serde_json::from_str(bundle).map_err(|err| Error::new(format!("not a recovery bundle: {err}")))?;
         if bundle["format"] != BUNDLE_FORMAT {
@@ -126,12 +152,31 @@ impl Keeper {
         if !file::stage_as_is(&self.path, &seal)?.commit_new(&held)? {
             return Err(Error::new("another process made this runtime's seal at the same time"));
         }
+        let here = self.conf().database_identity;
+        // not the instance's id, which each member of a cluster has its own of
+        let (here, database) = (database_text(&here), database_text(&bundle["database"]));
+        let restored = Restored {
+            created: bundle["created"].as_str().unwrap_or_default().to_string(),
+            other_database: !here.is_empty() && !database.is_empty() && here != database,
+            database,
+        };
         tracing::warn!(
-            "Restored the seal of a recovery bundle (method {}, generation {}): unseal it with the recovery shares",
+            "Restored the seal of a recovery bundle (method {}, generation {}, made {:?} for the database {:?}): unseal \
+             it with the recovery shares",
             seal.method_kind(),
-            seal.generation
+            seal.generation,
+            restored.created,
+            restored.database
         );
+        if restored.other_database {
+            tracing::warn!(
+                "The bundle is of the database {:?}, and this runtime's conf names {:?}: where its rows are not that \
+                 database's, the seal opens none of their keys",
+                restored.database,
+                here
+            );
+        }
         inner.file = Some(seal);
-        Ok(())
+        Ok(restored)
     }
 }

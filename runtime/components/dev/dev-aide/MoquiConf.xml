@@ -13,10 +13,15 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- Mounts the Dev AIDE app under the apps root (/apps/dev, /qapps/dev), and the dev-aide settings: the site components
-    (whose files the extend tier writes; the others are upstream and read only), shared mode for a team dev server of one
+    (whose files the extend tier writes), developed-default, whether every repository that Settings says nothing of is
+    developed here, its files written in place by the full tier (empty: yes, but not on a shared dev server; false: the
+    components but the site's are upstream and read only, and a change to one is an extension in the site component),
+    shared mode for a team dev server of one
     instance (with coedit-max-rooms, the most files one user co-edits at once, and coedit-max-total-bytes, the most bytes
     of every co-edited file's room on the server together, F15), the git command and its timeouts
-    (plans/archive/design-dev-aide.md 16), and the limits of Run locally in a job's image (21.5): local-run-memory-mb and
+    (plans/archive/design-dev-aide.md 16), max-edit-bytes, the largest text the editor writes, and generated-max-bytes, the
+    largest file git marks generated (linguist-generated) that a container's command brings back and a change set writes,
+    and the limits of Run locally in a job's image (21.5): local-run-memory-mb and
     local-run-pids of each container, local-run-timeout-minutes before a run is stopped, local-run-limit, the runs a user
     may have going at once, and local-run-copy-mb, the most the copy of a working tree a run works on may hold; and
     agent-container (true, false, or empty: on, but off on a shared dev server), agent-image (made by
@@ -24,7 +29,9 @@ along with this software (see the LICENSE.md file). If not, see
     minutes, the MB its tree and what it writes there may take, and how many go at once on the server, the others waiting; and
     the agent-build-* limits of one that builds Rust: the same, agent-build-slots for how many go at once, which is as many
     volumes as are kept for their target, and agent-build-target-mb for what one of those may take; and
-    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit. -->
+    hosted-max-deleted, the most files a delete of a hosted root's folder removes in its one commit; and for the roots'
+    AGENTS.md in the agents' conversations, agents-file-max-chars, the most of the followed ones' text together, shared out
+    alike, and agents-file-min-window, the model's context window in tokens below which a followed one is only named. -->
 <moqui-conf xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-moqui-conf.xsd">
     <screen-facade>
         <screen location="component://webroot/screen/webroot/apps.xml">
@@ -35,15 +42,16 @@ along with this software (see the LICENSE.md file). If not, see
             <subscreens-item name="devstatic" location="component://dev-aide/screen/devstatic.xml" menu-include="false"/>
         </screen>
     </screen-facade>
-    <dev-aide site-component="" shared="false"
-            allow-upstream-edits="false" git-command="git" git-read-timeout="15" git-network-timeout-seconds="300" git-write-timeout="120"
-            max-edit-bytes="2097152" local-run-memory-mb="4096" local-run-pids="1024" local-run-timeout-minutes="60"
+    <dev-aide site-component="" shared="false" developed-default=""
+            allow-upstream-edits="false" git-command="git" git-read-timeout-seconds="15" git-network-timeout-seconds="300" git-write-timeout-seconds="120"
+            max-edit-bytes="2097152" generated-max-bytes="16777216" local-run-memory-mb="4096" local-run-pids="1024" local-run-timeout-minutes="60"
             local-run-limit="2" local-run-copy-mb="1024"
             agent-container="" agent-image="localhost/moqui-agent:latest" agent-run-memory-mb="4096" agent-run-cpus="4"
             agent-run-pids="1024" agent-run-timeout-minutes="10" agent-run-disk-mb="4096" agent-run-limit="4"
             agent-build-memory-mb="16384" agent-build-cpus="8" agent-build-pids="4096" agent-build-timeout-minutes="60"
-            agent-build-slots="2" agent-build-target-mb="40960"
-            coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000">
+            agent-build-slots="2" agent-build-target-mb="81920"
+            coedit-max-rooms="20" coedit-max-total-bytes="67108864" hosted-max-deleted="2000"
+            agents-file-max-chars="16000" agents-file-min-window="100000">
         <!-- the apps a task opens in (plans/archive/design-dev-aide.md 14); Settings adds more as DevAideTaskApp rows -->
         <task-app name="projects" title="IronStone Projects"
                 project-path="/qapps/Projects/Projects/ProjectDetail?workEffortId={projectId}"

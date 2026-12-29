@@ -18,7 +18,7 @@ use yrs::{
     Doc, Map as _, MapPrelim, ReadTxn as _, StateVector, Text as _, Transact as _, Update, WriteTxn as _, XmlOut,
 };
 
-use super::{Nested, Nesting, Shape, MAX_TYPE_DEPTH};
+use super::{Nested, Nesting, Shape, MAX_MARKS, MAX_TYPE_DEPTH};
 
 const PAGE: Shape = Shape {
     roots: &[crate::markdown::FRAGMENT],
@@ -51,9 +51,7 @@ fn apply(doc: &Doc, update: &[u8]) {
 /// Check `update`, and when it passes apply it and keep its depths, as a room does.
 fn take(nesting: &mut Nesting, doc: &Doc, update: &[u8]) -> Result<(), (u16, String)> {
     let checked = nesting.check(doc, PAGE, update)?;
-    apply(doc, update);
-    nesting.keep(checked);
-    Ok(())
+    nesting.apply(doc, checked)
 }
 
 /// How deep the chain of first elements under the page's fragment is.
@@ -322,4 +320,76 @@ fn a_type_beside_text_is_placed() {
         text.insert_embed(txn, 10, XmlElementPrelim::empty("mention"));
     });
     take(&mut nesting, &server, &embed).unwrap();
+}
+
+#[test]
+fn a_page_uses_a_bounded_number_of_formatting_names() {
+    let page = Doc::new();
+    let server = Doc::new();
+    let mut nesting = Nesting::default();
+    let text = page
+        .get_or_insert_xml_fragment("default")
+        .push_back(&mut page.transact_mut(), XmlTextPrelim::new("words"));
+    take(&mut nesting, &server, &whole(&page)).unwrap();
+    let mark = |name: String| {
+        change(&page, |txn| {
+            let on = yrs::types::Attrs::from([(name.into(), yrs::Any::Bool(true))]);
+            text.format(txn, 0, 5, on);
+        })
+    };
+    // the same names again are no more names
+    for name in 0..MAX_MARKS {
+        let update = mark(format!("mark{}", name % 6));
+        take(&mut nesting, &server, &update).unwrap();
+    }
+    for name in 6..MAX_MARKS {
+        let update = mark(format!("mark{name}"));
+        take(&mut nesting, &server, &update).unwrap();
+    }
+    let update = mark("onemore".to_string());
+    assert_eq!(take(&mut nesting, &server, &update).unwrap_err().0, 422);
+    // a stored page that has more opens with them, is edited with those it has, and takes no further one
+    let (stored, mut nesting) = (Doc::new(), Nesting::default());
+    let state = whole(&page);
+    let checked = nesting.check_server(&stored, PAGE, &state).unwrap();
+    nesting.apply(&stored, checked).unwrap();
+    take(&mut nesting, &stored, &mark("mark0".to_string())).unwrap();
+    let update = mark("another".to_string());
+    assert_eq!(take(&mut nesting, &stored, &update).unwrap_err().0, 422);
+}
+
+/// What a document takes of an update is what the other editors are given: a block it holds in part gives the rest, and
+/// one it holds gives nothing. A page that has only these ends as the document.
+#[test]
+fn what_a_document_takes_of_an_update_brings_another_to_the_same() {
+    let (author, server, reader) = (Doc::new(), Doc::new(), Doc::new());
+    let mut nesting = Nesting::default();
+    let mut send = |update: &[u8]| {
+        let mut taken = Vec::new();
+        let checked = nesting.check(&server, PAGE, update).unwrap();
+        nesting.apply_taken(&server, checked, &mut taken).unwrap();
+        if !taken.is_empty() {
+            apply(&reader, &taken);
+        }
+        taken
+    };
+    let fragment = author.get_or_insert_xml_fragment(crate::markdown::FRAGMENT);
+    let text = {
+        let mut txn = author.transact_mut();
+        fragment.push_back(&mut txn, XmlTextPrelim::new("one"))
+    };
+    let first = whole(&author);
+    assert!(!send(&first).is_empty());
+    assert!(send(&first).is_empty(), "nothing new");
+    let more = change(&author, |txn| text.insert(txn, 3, " two"));
+    // the whole of it, of which the document has the first part
+    let all = whole(&author);
+    let taken = send(&all);
+    assert!(taken.len() < all.len(), "{} of {}", taken.len(), all.len());
+    assert!(send(&more).is_empty());
+    let cut = change(&author, |txn| text.remove_range(txn, 0, 4));
+    assert!(!send(&cut).is_empty(), "a delete is told too");
+    for doc in [&server, &reader] {
+        assert_eq!(whole(doc), whole(&author));
+    }
 }

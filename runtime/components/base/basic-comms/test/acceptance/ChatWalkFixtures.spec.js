@@ -7,7 +7,7 @@
 // specs); for another server:
 //     moqui test basic-comms --acceptance --spec ChatWalkFixtures --db existing
 // Each row is made only when it is missing. Not demo data, so no production load reaches it.
-const PASSWORD = "ChatWalk1!!x"
+const PASSWORD = "Harbor-quartz-42!"
 const BRIDGE = "CHAT_WALK_SMS"
 const OURS = "+15550007000"
 const SPAM = "+15552227001"

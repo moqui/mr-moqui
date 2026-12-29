@@ -8,7 +8,7 @@ LLM embedder). The design is [plans/archive/LLM-A2A-Assist.md](../../plans/archi
 
 The code: `crates/moqui-llm/src/gateway/mod.rs` (routes, auth, aliases, admission, the pass-through),
 `crates/moqui-ml-api` (OpenAI's API as the built-in engine's models speak it, which the helper's serve mode shares
-([Candle-Vulkan](../../plans/Candle-Vulkan.md) §6): the allowlists and the reading of requests, the writing of answers
+([Candle-Vulkan](../../plans/archive/Candle-Vulkan.md) §6): the allowlists and the reading of requests, the writing of answers
 and streams, the reading of tool calls from a model's text), `crates/moqui-llm/src/embed.rs` (embeddings and
 `LlmEmbedder`), the host adapter
 `crates/moqui-host/src/llm/gateway.rs`, and the embedder choice in `crates/moqui-host/src/search.rs`. Tests: the unit
@@ -32,7 +32,8 @@ The gateway is off by default; while it is off everything under `/llm/v1` answer
 - **Aliases** are the model names callers use: `model` names a model of the registry (System › LLM › Models), `feature`
   a feature whose binding (with its fallback and its reasoning level) the alias follows. `LlmModelAlias` rows (`alias`,
   `modelId` or `featureId`) replace a conf alias of the same name, and `disabled="Y"` turns one off. A conf that lists
-  aliases replaces the earlier conf's. A request whose `model` is not an alias the caller may use is 404
+  aliases replaces the earlier conf's. A script's `ec.llm` calls take them too, also with the gateway off
+  ([From a service's script](#from-a-services-script)). A request whose `model` is not an alias the caller may use is 404
   `model_not_found`; nothing is sent.
 - A caller needs the `LlmGatewayUse` permission and, for its credential, an `LlmApiClient` row (System › LLM › Gateway,
   `store#LlmApiClient`) that names it (`loginKey`, kept as the hash a `UserLoginKey` is stored under, or
@@ -51,6 +52,28 @@ quota still apply (an admin could not make a row for it anyway, without the key)
 (`loginKey`) still applies its aliases and limits; revoking the key (`revoke#UserDeviceKey`) or the permission ends it.
 `require-client` stays for the account's own key, which opens everything.
 
+### Serving one model from several helpers
+
+Pair the machines in [Helpers](../interfaces/Ml-Helper.md#pairing-with-a-managing-server) and configure
+the same catalog model on each. Point the gateway alias or feature at the discovered model (`mh-` and
+the catalog ID for short names). Keep that binding when adding or disabling machines. The manager
+authenticates to a member with its inference key. Clients keep their usual gateway credentials.
+
+Use the same context length on all copies where possible. Discovery sets the registered model's
+context window when it first creates the model. After adding or resizing a copy, check that
+the registered window fits the smallest enabled copy. A retry can reach any eligible member.
+
+Lower numerical priorities run first among members with room. A stable `prompt_cache_key` keeps
+a conversation on a preferred machine, weighted by the pool settings and scoped to the caller.
+A busy machine can yield to one with capacity. A transient failure before the response starts can
+move to another eligible member within the call deadline. A started stream is never replayed on
+another machine. **Calls** records each attempt's helper, response, timing and token counts.
+
+Every registered or provisioned helper starts remote. Mark a helper local only after deciding that
+it may receive Local Only data. That filter applies before affinity and retries. A pool without an
+eligible local member cannot serve a Local Only request. Existing manual endpoints retain their
+own locality flag.
+
 ## Calling it
 
 Any OpenAI client works with `base_url` `https://<host>/llm/v1` and the key as its API key:
@@ -67,6 +90,8 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
 | `POST /responses` | Whole or streamed (the event names kept), to a `responses` endpoint, with `store: false`, or by a chat model on the built-in engine |
 | `POST /embeddings` | To the `/v1/embeddings` of a `chat-completions` or `responses` endpoint, or answered in the server's own process by a model on the built-in engine's `local` endpoint ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.2), with the same list, usage row and quotas; text input only, `dimensions` only as the model's own size, `encoding_format` `float` or `base64`. At most 2,048 inputs (OpenAI's own limit) on either; on the built-in engine each input at most 32 Ki characters (or tokens) and 1 Mi in all, an endpoint's model held to its own server's limits (400 `invalid_value`) |
 | `POST /audio/transcriptions` | Speech to text, OpenAI's `multipart/form-data` form ([Audio](#audio)), to the `/v1/audio/transcriptions` of a `chat-completions` or `responses` endpoint or to a model on the built-in engine |
+| `POST /images/generations` | An image from a prompt, OpenAI's JSON ([Images](#images)), by such an endpoint's `/v1/images/generations` or a model on the built-in engine |
+| `POST /images/edits` | A change to images, OpenAI's form ([Images](#images)), by such an endpoint's `/v1/images/edits` or a model on the built-in engine that takes images |
 | `POST /audio/speech` | Text to speech, OpenAI's JSON, audio back ([Audio](#audio)), to the `/v1/audio/speech` of such an endpoint or to a model on the built-in engine |
 
 - **Auth**: `Authorization: Bearer <login key>` or `Bearer <app password>` (what OpenAI clients send), or HTTP Basic
@@ -84,9 +109,10 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   cannot change the base URL, reach another API, or use stored responses (`previous_response_id`). `n` must be 1 (more
   choices are more calls), and `max_tokens`, `max_completion_tokens` and `max_output_tokens` are clamped to the model's
   `max-output`. The caller's headers are not sent on.
-- **Images**: a content part is inline (a `data:` URL) on every endpoint: an `http` address or a provider's `file_id` is
-  400 `unsupported_content`, since nothing is fetched for a caller. An image is refused with the same
-  code for a model whose `vision` verdict is no ([Models](Assist.md#models)), and for one on the built-in engine that does
+- **Images** and other media: a content part is inline (a `data:` URL or base64) on every endpoint: an address, under
+  whatever name the part has it, or a provider's `file_id` is 400 `unsupported_content`, since nothing is fetched for a
+  caller; an address in the conversation's text, a tool's arguments or its result is text. An image is refused with the
+  same code for a model whose `vision` verdict is no ([Models](Assist.md#models)), and for one on the built-in engine that does
   not see now, saying why; with no verdict it goes to any other, and the model's server answers for it. The links and files an earlier answer cites (`annotations`) go back as they were. The quota's reserve counts an image by its width and height as the model's rule does, not by its base64, and
   the content log keeps its type, size and hash.
 - **The upstream body** is those fields with the model's `api-config` merged over them and, for a reasoning level the
@@ -101,7 +127,9 @@ client.chat.completions.create(model='fast', messages=[{'role': 'user', 'content
   on as it comes, each write taken within the endpoint's `idle-timeout` and the call's deadline: a caller that goes
   away or stops reading is gone, the upstream request is dropped (and with it the endpoint slot it held), and the call
   is logged as canceled. A stream the model server cuts, or that fails or times out, ends with an error frame
-  (`data: {"error": ...}`), not `[DONE]`.
+  (`data: {"error": ...}`), not `[DONE]`. An error the server tells in its stream ends it the same way: the caller gets
+  the gateway's own words for its kind, as for an error with a status, and the server's own are in the log and the
+  `LlmCall`.
 - **Whole calls** a caller leaves are canceled too: the gateway stops waiting, logs the call as canceled and drops the
   upstream request. Every upstream request (a stream, a whole call, an embedding) is sent abortably
   (`RestClient::open_abortable`): within moments of a cancel its connection is closed, before the response headers or
@@ -160,14 +188,15 @@ or was told. A `prompt_cache_key` or `user` keeps a proxy's end users in namespa
 without one they share the namespace, never a conversation's cache.
 
 **Bounds**: at most 2,048 messages and 1 MiB of prompt text, 128 tools, a tool or a schema at most 64 KiB of JSON and
-16 deep (as are a call's arguments sent back) and with no object of more than 64 required properties (the most the
-grammar holds), 4 stop strings of at most 256 characters; each is a 400 `invalid_request_error` naming the parameter. A
+16 deep (as are a call's arguments sent back, whose JSON counts in the prompt text), with no object of more than 64
+required properties (the most the grammar holds) and at most 500,000 parts in its grammar, 4 stop strings of at most
+256 characters; each is a 400 `invalid_request_error` naming the parameter. A
 prompt over the model's context is 400 `context_length_exceeded`.
 
 **Special tokens.** The chat script makes an added token's text (`<|im_end|>`, Qwen's `<tool_call>`, `<think>`) in
 the messages ordinary text, so it is never read as the token: in system, user and tool messages, in the tools' names,
-descriptions and schemas and in call arguments, as for every caller, and for the gateway in the assistant's messages
-too (`neutral_assistant`), since its caller writes them.
+descriptions and schemas and in call arguments, as for every caller, and for the gateway in all of the assistant's
+messages too (`neutral_assistant`), since its caller writes them.
 
 **The answer** is the facade's events in the API's shape: Chat Completions' `chat.completion` (`message.content`,
 `tool_calls` with JSON-text `arguments`, `finish_reason`, `usage`) or its `chat.completion.chunk` stream (the role
@@ -279,6 +308,77 @@ its text in and, out, a token a kilobyte of its 24 kHz 16-bit samples on the bui
 sent) or about 3 tokens a character of its text (divided by `speed`) on an endpoint, which is also its reserve. The content log keeps
 a transcription's fields and the file's type and size, never the audio.
 
+## Images
+
+**`POST /images/generations`** takes JSON: `model` (an alias), `prompt` (at most 4,000 characters), and optionally `size`
+(`WIDTHxHEIGHT`, each side 256 to 2048 in steps of 16, or `auto`), `seed` (an extension: 0 to 4294967295), `n` (1 only),
+`response_format` (`b64_json` only) and `output_format` (`png` only). Any other field is 400 `unsupported_parameter`.
+Besides `LlmGatewayUse` the user needs the `ImageGenerate` permission (403 `permission_denied`).
+
+The answer is `{"created", "data": [{"b64_json", "seed"}], "size", "output_format", "usage"}`. The PNG says that a model
+made it, with the model's name and the seed, and never the prompt
+([Making images](Built-In-Models.md#making-images)). An endpoint's image is read and written again, so that it says the
+same and carries nothing else of the endpoint's. There is no content filter.
+
+- **On an endpoint** the body is the provider's model name, `prompt`, `n` and `size`. Two keys of the model's `api-config`
+  add to it: `send_response_format` true for a model that answers a URL unless asked for the image (a URL is refused), and
+  `send_seed` true for a server that takes one.
+- **Use** is a token for each 16 by 16 pixels out (4,096 for 1024x1024), or what the endpoint reports, and the prompt in.
+
+```sh
+curl https://erp.example.com/llm/v1/images/generations -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"model": "image", "prompt": "A red fox in fresh snow, morning light", "size": "1024x1024"}' \
+  | jq -r '.data[0].b64_json' | base64 -d > fox.png
+```
+
+**`POST /images/edits`** takes `multipart/form-data`: the same fields as text parts, and one to four files named `image` or
+`image[]`: PNG, JPEG, GIF or WebP, 20 MB each and 23 MB together. The first is changed as `prompt` says, the others show
+what to put in it. A `mask` is refused: say in the prompt what to change. With no `size` the image has the first one's
+shape on the built-in engine. A model that takes no images, or fewer, answers 400 naming `image`. The answer, the
+permission and the use are as above, with each image given counted in the input, at most 4,096 tokens each. The files go to
+the model or the endpoint as they were sent, with whatever they say of the place or the camera.
+
+```sh
+curl https://erp.example.com/llm/v1/images/edits -H "Authorization: Bearer $KEY" \
+  -F model=image -F image=@fox.png --form-string prompt='Make it night, with a lit street lamp' \
+  | jq -r '.data[0].b64_json' | base64 -d > fox-night.png
+```
+
+## From a service's script
+
+A script of this server that wants one answer of an alias calls `org.moqui.llm.ModelGatewayServices.call#Model` with `alias`
+and `messages`, outside a transaction. It takes the gateway's aliases and OpenAI's shape of a message, and nothing else of the gateway:
+[`ec.llm`](../dev/JS-Core-API.md#ecllm) makes the call in this process, with no request to `/llm/v1`, no key and no `LlmApiClient`, and the
+gateway need not be on. So it is a call of the user the script runs as: their quota (scope `api`), their row in the log of calls
+(source `api`), and for a user no model works for a refusal ([Guarded accounts](Guarded-Accounts.md)). To ask another server's
+gateway, make its endpoint and model here and an alias for it.
+
+- `messages` are `{role, content}` of `system`, `developer`, `user` and `assistant`, each a text or a list of text parts. The
+  first two go to the model as its instructions, wherever they stand. A picture, a tool's result or another role is refused.
+- `responseSchema` is a JSON schema. The model is asked once more for an answer that does not follow it, and `parsed` is the
+  answer's JSON. The bounds in it (`minimum`, `maxLength`, `maxItems` and their opposites) are checked on the answer alone.
+  Without a schema `parsed` is empty.
+- `maxTokens` limits the answer and the reasoning before it. `finish` is `length` when it was cut. `timeoutMs` is for the whole
+  call, 60 seconds by default.
+- `reasoning` is `none`, `low`, `medium`, `high` or `max`, each as the model's `<reasoning>` for it says. Without it an alias of a
+  feature has the level of its binding, and an alias of a model has `low`, which is `ec.llm`'s default. `/llm/v1` differs: there a
+  request that names no level to an alias of a model leaves it to the model's own default. Give `none` for a short
+  classification that needs no reasoning.
+- A temperature is the model's own setting, `temperature`. An Anthropic endpoint and most models of the built-in engine take it from
+  the model's `api-config` instead, and a model on a Responses endpoint is sent none while it reasons.
+- `idempotencyKey` keeps the answer for a day in this server's memory and gives it again, with `cached`, to the same user for the
+  same alias, key and request. The key with another request is refused, and two calls at the same time may both run.
+- The answer has `model` (its id), `content`, `usage` (`inputTokens`, `cachedInputTokens`, `outputTokens`, `cost`) and `callIds`, the
+  `LlmCall` rows.
+
+An error starts with its code: `MODEL_ALIAS_UNBOUND` (no such alias, or its model can take no call), `MODEL_UNAVAILABLE` (model
+calls are off, the quota is used up, or the call ended without an answer: the text says which), `MODEL_SCHEMA_MISMATCH`,
+`MODEL_INVALID_REQUEST` or `MODEL_REFUSED`. `check#ModelReadiness` says which of the `requiredAliases` an app needs have no model,
+and sends nothing.
+
+`ec.llm.complete` takes an `alias` too. Use it where the codes and the kept answer are not needed: it has more options, such
+as `localOnly` and `logContent`.
+
 ## Limits and usage
 
 Before a call: the user's quota for the `gateway` scope (`LlmQuota`, else the conf's daily limits) and the client's
@@ -289,7 +389,8 @@ quota counts the prompt read from the provider's cache as a tenth of its tokens,
 host's room for one more open call (below; 503 or 429 `too_many_open_calls`), and only then the requests per minute of
 the user's `LlmQuota` (the smallest of its rows) and of the client (429 `rate_limit_exceeded` with the seconds until a
 request of the last minute ages out) and the AT_LLM tarpit (`gateway:<alias>`, 120 a minute per user in the seed data),
-so a call the host has no room for counts against neither. Requests per minute are counted per node in memory, so a
+so a call the host has no room for counts against neither. A chat on the built-in engine is read after all of these, so
+one refused for its messages (400) counts as a request. Requests per minute are counted per node in memory, so a
 cluster of n nodes lets up to n times the limit through; the quotas are counted from the database.
 
 A call runs on a thread of the host's own, not a request worker, counted with the A2A server's waits and streams (256 on
@@ -297,8 +398,11 @@ a node, 16 of one user; one more is 503 or 429). The endpoint's `max-concurrent`
 it as they limit an agent's calls. Each upstream request is one `LlmCall` row of source `gateway` with the user, the
 client (`clientId`), the alias's feature, the tokens and the cost, and the content only with `content-log`; the daily
 rollup and the usage screens count it as any call. When the model's usage did not come (a stream cut or left before
-its usage chunk), the tokens are estimated (the prompt from its text, the output from what was passed on) and the row
-says `usageEstimated="Y"`; the quotas count them as any usage.
+its usage chunk, or a call that was sent and whose caller left, or whose time ran out, before an answer began), the
+tokens are estimated (the prompt from its text, the output from what was passed on) and the row says
+`usageEstimated="Y"`; the quotas count them as any usage. A call that was not sent (its caller left while it waited for
+a slot, or no connection was made) and one the server answered with an error count nothing. An agent's own call that is
+stopped or breaks off is counted the same way.
 
 ## Admin screens
 
@@ -318,9 +422,10 @@ the conf).
 `LlmEmbedder` (`moqui_llm::embed`) implements the search facade's `Embedder` over a configured model's
 `/v1/embeddings` (LM Studio, Ollama, llama.cpp, vLLM, OpenAI) or a model on the built-in engine (the `local` protocol,
 one engine call a batch), at most 64 texts a request, each request an `LlmCall` of
-source `embed`. A call made for a user (a page's semantic find, a search query) is refused for an `EXTERNAL_USER`,
-counts against the user's `api` quota and counts one AT_LLM tarpit hit `embed:<modelId>` (120 a minute); the search
-worker's calls have no user. It keeps the vectors of the batches that succeeded by text, so a batch that failed is sent again without
+source `embed`. A call made for a user (a page's semantic find, a search query) is refused for an `EXTERNAL_USER`
+or a [guarded account](Guarded-Accounts.md), counts against the user's `api` quota and counts one AT_LLM tarpit hit `embed:<modelId>` (120 a minute); the search
+worker's calls have no user. While there is a guarded account every call to a model outside this server is refused, the
+gateway's `/embeddings` with it (403 `model_not_allowed`). It keeps the vectors of the batches that succeeded by text, so a batch that failed is sent again without
 them. When the server does not answer (a timeout, a network or server error), its breaker skips it for 60 seconds:
 calls are refused at once, the skill retrieval ranks by words, and the search worker does not try a failed batch again
 a text at a time. A query (`embed_quick`) waits at most 8 seconds. Its name is fixed when it is made: a call whose

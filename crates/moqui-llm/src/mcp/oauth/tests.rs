@@ -27,6 +27,9 @@ use crate::mcp::tests::{bed, meta, ready, request, row, rpc, url_caps, Bed, USER
 use crate::mcp::{Answer, HttpRequest, Origin};
 use moqui_lib::object::to_plain_string;
 
+#[path = "key_tests.rs"]
+mod key_tests;
+
 const ON: &str = r#"oauth-enabled="true""#;
 const VERIFIER: &str = "a-verifier-of-at-least-forty-three-characters-0123456789";
 
@@ -92,6 +95,7 @@ fn params(client_id: &str) -> AuthorizeParams {
         state: "st-1".to_string(),
         resource: String::new(),
         scope: "mcp".to_string(),
+        dpop_jkt: String::new(),
     }
 }
 
@@ -109,8 +113,29 @@ fn form(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// The settings of a server for `registration`, else as shipped.
+fn settings(registration: Registration) -> Settings {
+    Settings {
+        access_minutes: 60,
+        refresh_days: 30,
+        code_seconds: 60,
+        registration,
+        redirect_hosts: vec!["claude.ai".to_string()],
+        require_dpop: false,
+        require_client_key: false,
+    }
+}
+
 fn exchange_form(bed: &Bed, pairs: &[(&str, &str)]) -> Result<Tokens, OAuthError> {
-    exchange(&bed.facade, &base(bed), &Settings::of(&bed.factory), &form(pairs))
+    let nothing = |url: &str| -> Result<Json, String> { panic!("{url} was fetched") };
+    exchange(
+        &bed.facade,
+        &base(bed),
+        &Settings::of(&bed.factory),
+        &form(pairs),
+        &[],
+        &nothing,
+    )
 }
 
 fn code_form<'a>(client_id: &'a str, code: &'a str, verifier: &'a str) -> Vec<(&'a str, &'a str)> {
@@ -141,12 +166,12 @@ fn tools_list(bed: &Bed, key: &str) -> (u16, Json) {
 
 #[test]
 fn the_metadata_names_the_endpoints_and_is_served_only_with_oauth_on() {
-    let resource = protected_resource("https://erp.example.com");
+    let resource = protected_resource("https://erp.example.com", &settings(Registration::Open));
     assert_eq!(resource["resource"], "https://erp.example.com/mcp");
     assert_eq!(resource["authorization_servers"], json!(["https://erp.example.com"]));
     assert_eq!(resource["scopes_supported"], json!(["mcp"]));
     assert_eq!(resource["bearer_methods_supported"], json!(["header"]));
-    let server = authorization_server("https://erp.example.com", Registration::Open);
+    let server = authorization_server("https://erp.example.com", &settings(Registration::Open));
     assert_eq!(server["issuer"], "https://erp.example.com");
     assert_eq!(
         server["authorization_endpoint"],
@@ -158,15 +183,18 @@ fn the_metadata_names_the_endpoints_and_is_served_only_with_oauth_on() {
         "https://erp.example.com/oauth/mcp/register"
     );
     assert_eq!(server["code_challenge_methods_supported"], json!(["S256"]));
-    assert_eq!(server["token_endpoint_auth_methods_supported"], json!(["none"]));
+    assert_eq!(
+        server["token_endpoint_auth_methods_supported"],
+        json!(["none", "private_key_jwt"])
+    );
     assert_eq!(
         server["grant_types_supported"],
         json!(["authorization_code", "refresh_token"])
     );
     assert_eq!(server["client_id_metadata_document_supported"], true);
-    let cimd = authorization_server("https://erp.example.com", Registration::CimdOnly);
+    let cimd = authorization_server("https://erp.example.com", &settings(Registration::CimdOnly));
     assert!(cimd.get("registration_endpoint").is_none() && cimd["client_id_metadata_document_supported"] == true);
-    let off = authorization_server("https://erp.example.com", Registration::Off);
+    let off = authorization_server("https://erp.example.com", &settings(Registration::Off));
     assert!(off.get("registration_endpoint").is_none() && off.get("client_id_metadata_document_supported").is_none());
 
     let bed_off = bed("");
@@ -253,6 +281,13 @@ fn registration_takes_public_clients_with_checked_redirect_uris() {
     assert_eq!(answer["token_endpoint_auth_method"], "none");
     assert_eq!(answer["redirect_uris"], json!([REDIRECT]));
     assert_eq!(answer["client_name"].as_str().map(str::len), Some(100));
+    // a name in letters of any script is kept as it is written
+    let (status, answer) = register_client(
+        &bed,
+        &json!({"client_name": "Café  نص 工具", "redirect_uris": [REDIRECT]}),
+    );
+    assert_eq!(status, 201, "{answer}");
+    assert_eq!(answer["client_name"], "Café نص 工具");
     for (metadata, error) in [
         (
             json!({"redirect_uris": ["http://app.example.com/cb"]}),
@@ -304,7 +339,7 @@ fn registration_is_refused_when_off_or_metadata_documents_only() {
 fn a_metadata_document_client_names_itself_and_is_kept_a_day() {
     let url = "https://app.example.com/oauth/client.json";
     let document = json!({"client_id": url, "client_name": "Example", "redirect_uris": [REDIRECT]});
-    let claude = vec!["claude.ai".to_string()];
+    let claude = settings(Registration::Open);
     let client = cimd_client(url, &document, &claude).unwrap();
     assert!(client.cimd && client.name == "Example" && client.redirect_uris == vec![REDIRECT.to_string()]);
     let mut other = document.clone();
@@ -365,19 +400,20 @@ fn a_metadata_document_is_kept_on_one_row_by_its_hash() {
     let url = "https://tool.example.com/client-metadata.json";
     let document = json!({"client_id": url, "client_name": "Tool", "redirect_uris": ["http://127.0.0.1:9/cb"]});
     let settings = Settings::of(&bed.factory);
-    let fetched = super::clients::client_of_with(&bed.facade, url, &settings, |asked| {
+    let fetched = super::clients::client_of_with(&bed.facade, url, &settings, false, &|asked| {
         assert_eq!(asked, url);
         Ok(document.clone())
     })
     .unwrap();
     assert!(fetched.cimd && fetched.name == "Tool");
     // fresh: from the row, not fetched again
-    let again = super::clients::client_of_with(&bed.facade, url, &settings, |_| panic!("fetched again")).unwrap();
+    let again =
+        super::clients::client_of_with(&bed.facade, url, &settings, false, &|_| panic!("fetched again")).unwrap();
     assert_eq!(again, fetched);
     // a second first fetch (it read no row before the first kept one): the unique hash sends it to the same row
     let mut renamed = document.clone();
     renamed["client_name"] = json!("Tool 2");
-    let client = cimd_client(url, &renamed, &settings.redirect_hosts).unwrap();
+    let client = cimd_client(url, &renamed, &settings).unwrap();
     super::clients::keep_cimd(&bed.facade, None, &client, &renamed).unwrap();
     let rows = bed
         .facade
@@ -516,6 +552,51 @@ fn a_code_is_used_once_with_its_verifier_and_a_reuse_revokes_the_grant() {
             .error,
         "invalid_client"
     );
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-10.4.3 (docs/security/proofs/V10-OAuth-and-OIDC.md), in-process: an
+/// authorization code of the MCP server's OAuth ends with `mcp@oauth-code-seconds`, one minute by default, and a conf that
+/// asks for more than ten minutes gets the default, not what it asks. The code's end is moved into the past to stand for
+/// the wait; the same code with its end ahead is exchanged.
+#[test]
+fn a_code_ends_after_a_minute_and_no_setting_makes_it_live_past_ten() {
+    let millis_of = |bed: &Bed, client: &str| {
+        let row = grant_row(bed, client);
+        row.get("codeExpireDate")
+            .and_then(moqui_core::user::value_millis)
+            .expect("the code's end")
+    };
+    for (seconds, lives) in [("", 60), ("600", 600), ("601", 60), ("86400", 60), ("0", 60)] {
+        let bed = bed(&format!(r#"{ON} oauth-code-seconds="{seconds}""#));
+        let _entered = bed.ctx.enter();
+        let (_, _) = ready(&bed);
+        let client = client_id(&bed);
+        let before = moqui_core::user::now_millis();
+        let code = consent(&bed, &client, ASK);
+        let ends = millis_of(&bed, &client);
+        let after = moqui_core::user::now_millis();
+        assert!(
+            (before + lives * 1000..=after + lives * 1000).contains(&ends),
+            "{seconds:?}: {} s",
+            (ends - before) / 1000
+        );
+        if seconds.is_empty() {
+            let _authz = bed.ctx.disable_authz();
+            bed.facade
+                .find(GRANT)
+                .unwrap()
+                .update_all([(
+                    "codeExpireDate".to_string(),
+                    moqui_core::user::stamp_value(before - 1000),
+                )])
+                .unwrap();
+            let late = exchange_form(&bed, &code_form(&client, &code, VERIFIER)).unwrap_err();
+            assert_eq!(late.error, "invalid_grant");
+            assert_eq!(late.description, "the code expired");
+            let code = consent(&bed, &client, ASK);
+            assert!(exchange_form(&bed, &code_form(&client, &code, VERIFIER)).is_ok());
+        }
+    }
 }
 
 #[test]
@@ -787,8 +868,8 @@ fn any_refresh_token_of_a_grant_but_its_current_one_revokes_the_grant() {
     let presented = moqui_core::user::single_use_hash(&tokens.refresh_token).unwrap();
     let now = moqui_core::user::now_millis();
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    assert!(super::token::rotate(&bed.facade, grant_id, &presented, "next-1", "key-1", now).unwrap());
-    let lost = super::token::rotate(&bed.facade, grant_id, &presented, "next-2", "key-2", now).unwrap();
+    assert!(super::token::rotate(&bed.facade, grant_id, &presented, "next-1", "key-1", Value::Null, now).unwrap());
+    let lost = super::token::rotate(&bed.facade, grant_id, &presented, "next-2", "key-2", Value::Null, now).unwrap();
     assert!(!lost, "the second rotation from the same token finds it gone");
     let refused = super::token::after_rotation(&bed.facade, grant_id, lost, "key-2").unwrap_err();
     assert_eq!(refused.error, "invalid_grant");
@@ -1243,7 +1324,8 @@ fn a_metadata_fetch_counts_against_the_users_tarpit() {
     for n in 0..22 {
         let url = format!("https://tool{n}.example.com/client.json");
         let document = json!({"client_id": url, "redirect_uris": ["http://127.0.0.1:9/cb"]});
-        if let Err(why) = super::clients::client_of_with(&bed.facade, &url, &settings, |_| Ok(document.clone())) {
+        if let Err(why) = super::clients::client_of_with(&bed.facade, &url, &settings, false, &|_| Ok(document.clone()))
+        {
             refused = Some((n, why));
             break;
         }

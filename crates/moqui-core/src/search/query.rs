@@ -16,7 +16,8 @@
 //!
 //! ```text
 //! "match_all"
-//! {text:  {terms: "jo sm", fields: "all" | ["combinedName"], match: "term"|"prefix"|"contains"|"phrase"|"wildcard"}}
+//! {text:  {terms: "jo sm", fields: "all" | ["combinedName"] | {not: ["grandTotal"]},
+//!          match: "term"|"prefix"|"contains"|"phrase"|"wildcard"}}
 //! {field: {name: "itemTypeEnumId", op: "eq"|"in"|"prefix"|"wildcard"|"range"|"exists",
 //!          value, values: [..], gt, gte, lt, lte, negate: false}}
 //! {bool:  {all: [..], any: [..], none: [..], min_any: 1}}
@@ -48,6 +49,43 @@ pub enum TextMatch {
 pub enum TextFields {
     All,
     Only(Vec<String>),
+    /// Every field but these root fields and child lists, which neither match nor score: the words of a user
+    /// who may not see them.
+    AllBut(Vec<String>),
+}
+
+impl TextFields {
+    /// `"all"` (or `"*"`), a name, a list of names, or `{not: [names]}`. `None` for anything else.
+    fn from_value(value: Option<&Value>) -> Option<Self> {
+        let names = |value: &Value| match value {
+            Value::List(items) => Some(items.iter().map(to_plain_string).collect()),
+            Value::String(text) => Some(vec![text.clone()]),
+            _ => None,
+        };
+        match value {
+            None | Some(Value::Null) => Some(Self::All),
+            Some(Value::String(text)) if text == "all" || text == "*" => Some(Self::All),
+            Some(Value::Map(map)) if map.len() == 1 => names(map.get("not")?).map(Self::AllBut),
+            Some(value) => names(value).map(Self::Only),
+        }
+    }
+
+    /// The form [`Self::from_value`] reads.
+    fn to_value(&self) -> Value {
+        let list = |names: &[String]| Value::List(names.iter().map(Value::string).collect());
+        match self {
+            Self::All => Value::string("all"),
+            Self::Only(names) => list(names),
+            Self::AllBut(names) => Value::Map(IndexMap::from_iter([("not".to_string(), list(names))])),
+        }
+    }
+}
+
+/// Whether `name`, a field's dotted name, is one of `names` or in a child list that is one of them.
+pub(crate) fn left_out(names: &[String], name: &str) -> bool {
+    let root = |name: &str| name.split('.').next().unwrap_or_default().to_string();
+    let field = root(name);
+    names.iter().any(|name| root(name) == field)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -368,13 +406,9 @@ impl Query {
                     "text" => {
                         let inner = body_map()?;
                         let terms = string_at(inner, "terms").unwrap_or_default();
-                        let fields = match inner.get("fields") {
-                            None | Some(Value::Null) => TextFields::All,
-                            Some(Value::String(text)) if text == "all" || text == "*" => TextFields::All,
-                            Some(Value::String(text)) => TextFields::Only(vec![text.clone()]),
-                            Some(Value::List(items)) => TextFields::Only(items.iter().map(to_plain_string).collect()),
-                            Some(_) => return Err(Error::new("text fields must be \"all\" or a list of names")),
-                        };
+                        let fields = TextFields::from_value(inner.get("fields")).ok_or_else(|| {
+                            Error::new("text fields must be \"all\", a list of names or {not: a list of names}")
+                        })?;
                         let kind = match string_at(inner, "match").as_deref() {
                             None | Some("term") => TextMatch::Term,
                             Some("prefix") => TextMatch::Prefix,
@@ -435,13 +469,9 @@ impl Query {
                             Some(value) => to_plain_string(value),
                             None => String::new(),
                         };
-                        let fields = match inner.get("fields") {
-                            None | Some(Value::Null) => TextFields::All,
-                            Some(Value::String(text)) if text == "all" || text == "*" => TextFields::All,
-                            Some(Value::String(text)) => TextFields::Only(vec![text.clone()]),
-                            Some(Value::List(items)) => TextFields::Only(items.iter().map(to_plain_string).collect()),
-                            Some(_) => return Err(Error::new("near fields must be \"all\" or a list of names")),
-                        };
+                        let fields = TextFields::from_value(inner.get("fields")).ok_or_else(|| {
+                            Error::new("near fields must be \"all\", a list of names or {not: a list of names}")
+                        })?;
                         let distance = match inner.get("distance") {
                             None | Some(Value::Null) => 0,
                             Some(value) => to_plain_string(value)
@@ -459,10 +489,8 @@ impl Query {
                         let terms = string_at(inner, "terms").unwrap_or_default();
                         let fields = match inner.get("fields") {
                             None | Some(Value::Null) => return Ok(Self::Fuzzy { terms }),
-                            Some(Value::String(text)) if text == "all" => TextFields::All,
-                            Some(Value::String(text)) => TextFields::Only(vec![text.clone()]),
-                            Some(Value::List(items)) => TextFields::Only(items.iter().map(to_plain_string).collect()),
-                            _ => return Err(Error::new("fuzzy fields must be all or names")),
+                            value => TextFields::from_value(value)
+                                .ok_or_else(|| Error::new("fuzzy fields must be all, names or {not: names}"))?,
                         };
                         if matches!(&fields, TextFields::Only(names) if names.iter().any(|name| name.starts_with("attributes.")))
                         {
@@ -520,13 +548,7 @@ impl Query {
             } => {
                 let mut inner = IndexMap::default();
                 inner.insert("terms".into(), Value::string(terms));
-                inner.insert(
-                    "fields".into(),
-                    match fields {
-                        TextFields::All => Value::string("all"),
-                        TextFields::Only(names) => Value::List(names.iter().map(Value::string).collect()),
-                    },
-                );
+                inner.insert("fields".into(), fields.to_value());
                 inner.insert("distance".into(), Value::I64(i64::from(*distance)));
                 wrap("near", inner)
             }
@@ -538,13 +560,7 @@ impl Query {
             Self::FuzzyIn { terms, fields } => {
                 let mut inner = IndexMap::default();
                 inner.insert("terms".into(), Value::string(terms));
-                inner.insert(
-                    "fields".into(),
-                    match fields {
-                        TextFields::All => Value::string("all"),
-                        TextFields::Only(names) => Value::List(names.iter().map(Value::string).collect()),
-                    },
-                );
+                inner.insert("fields".into(), fields.to_value());
                 wrap("fuzzy", inner)
             }
             Self::Boost { query, weight } => wrap(
@@ -562,13 +578,7 @@ impl Query {
             Self::Text { terms, fields, kind } => {
                 let mut inner = IndexMap::default();
                 inner.insert("terms".into(), Value::string(terms));
-                inner.insert(
-                    "fields".into(),
-                    match fields {
-                        TextFields::All => Value::string("all"),
-                        TextFields::Only(names) => Value::List(names.iter().map(Value::string).collect()),
-                    },
-                );
+                inner.insert("fields".into(), fields.to_value());
                 let kind = match kind {
                     TextMatch::Term => "term",
                     TextMatch::Prefix => "prefix",
@@ -677,6 +687,7 @@ pub(crate) fn fuzzy_field_names(mapping: &super::DocumentMapping, fields: &TextF
                 && match fields {
                     TextFields::All => true,
                     TextFields::Only(names) => names.contains(name),
+                    TextFields::AllBut(names) => !left_out(names, name),
                 }
         })
         .collect()
@@ -724,6 +735,28 @@ mod tests {
         assert_eq!(effective_min_any(&should, &should, None), 0);
         assert_eq!(effective_min_any(&[], &[], None), 0);
         assert_eq!(effective_min_any(&should, &should, Some(1)), 1);
+    }
+
+    #[test]
+    fn text_fields_read_all_names_and_all_but_names() {
+        let json = |text: &str| moqui_lib::json::from_json(&serde_json::from_str(text).unwrap());
+        let but = Query::from_value(&json(
+            r#"{"text": {"terms": "12", "fields": {"not": ["grandTotal", "prices"]}}}"#,
+        ))
+        .unwrap();
+        assert_eq!(
+            but,
+            Query::Text {
+                terms: "12".into(),
+                fields: TextFields::AllBut(vec!["grandTotal".into(), "prices".into()]),
+                kind: TextMatch::Term
+            }
+        );
+        assert_eq!(Query::from_value(&but.to_value()).unwrap(), but);
+        assert!(Query::from_value(&json(r#"{"text": {"terms": "12", "fields": {"but": ["x"]}}}"#)).is_err());
+        let names = ["prices".to_string()];
+        assert!(left_out(&names, "prices") && left_out(&names, "prices.price"));
+        assert!(!left_out(&names, "price"));
     }
 
     #[test]

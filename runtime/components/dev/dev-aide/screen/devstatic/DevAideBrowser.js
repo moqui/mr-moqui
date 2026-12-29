@@ -21,7 +21,7 @@
  * layout is a pure function (columns by generation, cards in their source rows' order, each at its row's height and
  * pushed past the card above it, in one sweep) over the sizes measured after render. The data is the index's
  * (get#ArtifactDetail and get#Refs, the Workspace's transitions); Refs is the same as lists, for the keyboard and the
- * terminal. A HEMP item or file in the center has its sides by the links' flow instead (plans/Dev-HEMP.md H9, §6): what it
+ * terminal. A HEMP item or file in the center has its sides by the links' flow instead (plans/archive/Dev-HEMP.md H9, §6): what it
  * came from toward requirements before it, what it led to toward implementation after it, the boards it is drawn on below
  * it; any other artifact has the design items naming it (Designed by) under its users, and its boards (get#ArtifactFlow,
  * pure.flowCards). Trace opens the whole trace both ways as a list (Artifacts/Trace).
@@ -73,7 +73,7 @@
             section.rows.push({ id, kind, shortName: other.shortName || entry.toName || id, name: other.name || entry.toName || id,
                 component: other.component || "", how: entry.refType || "", calls: entry.calls || 0, observedOnly: !!entry.observedOnly,
                 resolved: !!other.id, url: entry.url || other.url || "", summary: other.summary || "", removed: !!other.removed,
-                state: entry.state || "" });
+                changed: !!other.changed, state: entry.state || "" });
         }
         // rows of one name (orderId of three entities) are told apart by their owner: the full name's last two parts
         for (const section of Object.values(sections)) {
@@ -87,11 +87,12 @@
         return Object.keys(sections).sort().map((kind) => sections[kind]);
     };
 
-    // The side cards of a center from get#ArtifactFlow (plans/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a HEMP item's
-    // by the links' flow, toward requirements before it and toward implementation after it; any other artifact's users and
-    // uses as get#Refs has them (refs null: the card reads them), with the design items naming it under its users; and the
-    // boards it is drawn on below the center (generation 0). Each {key, direction, step, order, label, side, refs,
-    // truncated}: truncated when the group was cut at its limit (the answer's truncated by group).
+    // The side cards of a center from get#ArtifactFlow (plans/archive/Dev-HEMP.md H9, dev-aide src/browser/flow.rs): a
+    // HEMP item's by the links' flow, toward requirements before it and toward implementation after it; any other
+    // artifact's users and uses as get#Refs has them (refs null: the card reads them), with the design items naming it
+    // under its users; and the boards it is drawn on below the center (generation 0). Each {key, direction, step,
+    // order, label, side, refs, truncated}: truncated when the group was cut at its limit (the answer's truncated by
+    // group).
     pure.flowCards = (flow) => {
         const f = flow || {};
         const cut = f.truncated || {};
@@ -365,6 +366,8 @@
             <a class="ellipsis col cursor-pointer" :title="row.name + ' · ' + row.how + (row.summary ? ' · ' + row.summary : '')" @click="row.resolved && go(row.id)">{{row.shortName}}</a>
             <span v-if="row.calls" class="text-caption m-muted q-ml-xs">{{row.calls}}</span>
             <span v-if="row.removed || row.state" class="text-caption text-negative q-ml-xs" :data-mark="row.id">{{row.removed ? 'removed' : row.state}}</span>
+            <span v-if="row.changed" class="text-caption text-weight-medium q-ml-xs no-wrap" :data-changed="row.id"
+                title="The activity was reworded after the link was made or last confirmed"><q-icon name="sym_o_history" size="xs" color="warning"></q-icon> Changed since</span>
             <q-icon v-if="row.observedOnly" name="sym_o_visibility" size="xs" class="q-ml-xs"><q-tooltip>Only observed</q-tooltip></q-icon>
             <q-btn v-if="card.direction === 'out'" dense flat round size="xs" :icon="childOf(card, row) ? 'chevron_left' : 'chevron_right'"
                 :disable="!row.resolved || cycle(card, row)" @click="toggle(card, row, index)" :data-expand="row.id"><q-tooltip>{{cycle(card, row) ? 'A cycle: on the path already' : 'Expand'}}</q-tooltip></q-btn>

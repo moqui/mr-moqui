@@ -52,6 +52,7 @@
 //! so a test runs an edge end and a local end in one process. [`hook`] is what `org.moqui.edge.EdgeServices` calls
 //! through `moqui_core::edge`.
 
+// hemp: framework:interface/EdgeLink
 use std::time::Duration;
 
 use moqui_core::edge::{ClusterMemberInfo, EdgeInfo, MemberState};

@@ -57,16 +57,7 @@ const TRUST_VOTES = 3
 /** The rule kinds that make a caller list a reject list, never a list of known numbers. */
 const REJECT_KINDS = ['ChrSelectiveReject', 'ChrAnonymousReject']
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
-const yes = (value) => value === true || value === 'Y' || value === 'true'
+const {blank, yes, find, one, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isE164 = (number) => /^\+[0-9]{5,15}$/.test(String(number || ''))
 const message = (err) => (err && err.message ? err.message : String(err))
 
@@ -138,7 +129,7 @@ function trustedForAll(votes) {
   return votes.notSpamAdmin || (votes.notSpam >= TRUST_VOTES && votes.notSpam > votes.spam)
 }
 
-/** Run fn as the user (username), back to whoever was signed in after. */
+/** Run fn as the user (username), back to whoever was signed in after; the user's own sessions go on (logoutLocal). */
 function asUser(username, fn) {
   const was = ec.user.username || null
   if (was === username) return fn()
@@ -146,7 +137,7 @@ function asUser(username, fn) {
     ec.user.internalLoginUser(username)
     return fn()
   } finally {
-    ec.user.logoutUser()
+    ec.user.logoutLocal()
     if (was) ec.user.internalLoginUser(was)
   }
 }
@@ -167,7 +158,7 @@ function known(number, users, askApps) {
     .some((entry) => entryHolds(entry.phoneNumber, number))) return true
   if (find(SETTING).condition('mobileNumber', number).count() > 0) return true
   if (!askApps) return false
-  const account = users.map((userId) => one('moqui.security.UserAccount', { userId })).find((row) => row && row.disabled !== 'Y')
+  const account = users.map((userId) => one('moqui.security.UserAccount', { userId })).find((row) => row && ec.user.accountOpen(row.username))
   if (!account) return false
   ec.message.pushErrors()
   try {

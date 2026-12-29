@@ -34,7 +34,7 @@
 
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant};
 
@@ -174,8 +174,8 @@ pub struct SecretLog {
     count_keys: AtomicUsize,
     /// When the oldest held line or count was taken (epoch milliseconds), 0 with none held.
     oldest: AtomicI64,
-    /// A test's stand-in for a log store that is down: every write fails.
-    fail_writes: AtomicBool,
+    /// A test's stand-in for a log store that is down: how many of the next writes fail, all of them with `u32::MAX`.
+    fail_writes: AtomicU32,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -202,7 +202,7 @@ impl SecretLog {
             counts: (0..SHARDS).map(|_| Mutex::new(BTreeMap::new())).collect(),
             count_keys: AtomicUsize::new(0),
             oldest: AtomicI64::new(0),
-            fail_writes: AtomicBool::new(false),
+            fail_writes: AtomicU32::new(0),
         }
     }
 
@@ -330,7 +330,12 @@ impl SecretLog {
 
     /// Write `lines` in a transaction of their own, with authorization off: the framework's own record.
     fn write(&self, lines: &[Line]) -> Result<(), Error> {
-        if self.fail_writes.load(Ordering::SeqCst) {
+        let fails = |left: u32| (left > 0).then(|| if left == u32::MAX { left } else { left - 1 });
+        if self
+            .fail_writes
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, fails)
+            .is_ok()
+        {
             return Err(Error::new("the decrypt log's store is down (a test)"));
         }
         let Some(facade) = self.facade() else {
@@ -605,12 +610,13 @@ pub fn retention_days() -> u64 {
         .unwrap_or(365)
 }
 
-/// Delete the log's rows older than [`retention_days`] (the daily job `purge_SecretAccessLog_daily`), a page at a time
-/// in transactions of their own, so one failure leaves the rest for the next run. Returns the rows deleted.
+/// Delete the log's rows older than [`retention_days`] (the daily job `purge_SecretAccessLog_daily`), each chunk in a
+/// transaction of its own, so one that fails leaves its rows for the next run and the others go. The log is create-only:
+/// nothing else deletes from it. Returns the rows deleted.
 ///
 /// # Errors
 ///
-/// The first page could not be read.
+/// The rows could not be read, or a chunk failed: the rows of the other chunks stay deleted.
 pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
     let days = retention_days();
     if days == 0 {
@@ -621,50 +627,31 @@ pub fn purge(facade: &EntityFacade, now: i64) -> Result<u64, Error> {
             .unwrap_or(i64::MAX / 86_400_000)
             .saturating_mul(86_400_000);
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let mut deleted = 0u64;
-    loop {
-        let page = facade
-            .find(ENTITY)?
-            .condition(moqui_db::sql::Condition::less(
-                "accessDate",
-                crate::user::stamp_value(cutoff),
-            ))
-            .select_field("secretAccessLogId")
-            .limit(500)
-            .use_cache(false)
-            .list()?
-            .into_values();
-        if page.is_empty() {
-            return Ok(deleted);
-        }
-        let count = page.len();
-        let gone = facade.transactions_for(ENTITY)?.run(
-            moqui_entity::transaction::TransactionAttribute::ForceNew,
-            None,
-            || {
-                for row in &page {
-                    row.clone().delete(facade)?;
-                }
-                Ok(())
-            },
-        );
-        match gone {
-            Ok(()) => deleted += count as u64,
-            Err(err) => {
-                tracing::error!(error = %err, "a page of the decrypt log was not purged; the next run tries again");
-                return Ok(deleted);
-            }
-        }
-        if count < 500 {
-            return Ok(deleted);
-        }
+    let purged = facade
+        .find(ENTITY)?
+        .condition(moqui_db::sql::Condition::less(
+            "accessDate",
+            crate::user::stamp_value(cutoff),
+        ))
+        .purge_create_only(None)?;
+    if purged.failed_chunks > 0 {
+        return Err(Error::new(format!(
+            "{} chunks of {ENTITY} were not purged and are left for the next run; {} rows were deleted",
+            purged.failed_chunks, purged.deleted
+        )));
     }
+    Ok(u64::try_from(purged.deleted).unwrap_or(0))
 }
 
 #[cfg(test)]
 impl SecretLog {
     pub(crate) fn fail_writes(&self, fail: bool) {
-        self.fail_writes.store(fail, Ordering::SeqCst);
+        self.fail_writes
+            .store(if fail { u32::MAX } else { 0 }, Ordering::SeqCst);
+    }
+
+    pub(crate) fn fail_one_write(&self) {
+        self.fail_writes.store(1, Ordering::SeqCst);
     }
 }
 

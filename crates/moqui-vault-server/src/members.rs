@@ -23,6 +23,8 @@
 //! - Remove: revision 1 of the next key version, every item key rewrapped under it and every remaining member's wrap
 //!   remade, all in one transaction that names the vault's revision it was made from (a compare-and-swap); the removed
 //!   member's wraps are deleted and a write at the old version is refused from then on.
+//! - Leave: a member deletes their own wraps ([`leave_vault`]); a manager's removal follows, since only a manager signs
+//!   a member list and makes a key.
 //! - The remaining members' wraps of the earlier version are kept until each opens the new one (`ack#VaultKeyVersion`).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -49,6 +51,7 @@ use crate::personal::{active_key, checks_by, my_key, public_of};
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     moqui_core::rust_service!(map, add_vault_member)?;
     moqui_core::rust_service!(map, remove_vault_member)?;
+    moqui_core::rust_service!(map, leave_vault)?;
     moqui_core::rust_service!(map, ack_vault_key_version)?;
     Ok(())
 }
@@ -87,7 +90,7 @@ pub(crate) fn verify_chain(entries: &[KeyVersion]) -> Result<Chain<'_>, LibError
     let maker = first
         .member(&first.signer_user_id, &first.signer_key_id)
         .ok_or_else(|| fail("The first key version is not signed by a member of it"))?;
-    Chain::verify(entries, &[maker.public.verify]).map_err(refused)
+    Chain::verify(entries, &[maker.anchor()]).map_err(refused)
 }
 
 /// Refuses an entry not signed by the caller with their active key.
@@ -118,6 +121,7 @@ pub(crate) fn check_new_member(
             member.role.as_str()
         )));
     }
+    crate::common::require_open_account(&member.user_id)?;
     let key = active_key(facade, &member.user_id)?
         .ok_or_else(|| fail(format!("{} has no personal vault key", member.user_id)))?;
     if field(&key, "personalKeyId") != member.key_id || public_of(&key)? != member.public {
@@ -266,16 +270,31 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         .iter()
         .filter(|l| !entry.members.iter().any(|m| same(l, m)))
         .collect();
+    let left = left_people(facade, &vault, &latest)?;
     let [member] = added.as_slice() else {
-        return Err(fail("Add one member at a time"));
+        return Err(match added.is_empty() && !left.is_empty() {
+            true => fail(format!(
+                "Remove who left this vault first ({}): that gives it a new key, and you can add them again after it",
+                left.iter().cloned().collect::<Vec<_>>().join(", ")
+            )),
+            false => fail("Add one member at a time"),
+        });
     };
     let users: BTreeSet<&str> = entry.members.iter().map(|m| m.user_id.as_str()).collect();
     if users.len() != entry.members.len() {
         return Err(fail("A member list names each user once"));
     }
     crate::recovery::check_one_recovery(&entry)?;
-    // a person keeps the manage role: a recovery key alone never manages a vault
-    if !crate::recovery::people(&entry).any(|m| m.role == Role::Manage) {
+    // a person keeps the manage role: a recovery key alone never manages a vault, nor somebody who left or whose account
+    // is closed
+    let managers = crate::recovery::people(&entry).filter(|m| m.role == Role::Manage);
+    let closed = moqui_core::user::closed_accounts(facade, managers.map(|m| m.user_id.clone()).collect())?;
+    let stays =
+        |m: &&Member| (m.user_id == member.user_id || !left.contains(&m.user_id)) && !closed.contains(&m.user_id);
+    if !crate::recovery::people(&entry)
+        .filter(stays)
+        .any(|m| m.role == Role::Manage)
+    {
         return Err(fail("A vault keeps at least one manager"));
     }
     if dropped.iter().any(|d| d.user_id != member.user_id) {
@@ -360,6 +379,21 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     if recovery {
         vault.set("recoveryOn", Value::string("Y"));
     }
+    // what the vault holds counts for its owner, who can no longer manage it: the manager who demoted them has it, as after
+    // a removal, or another manager when they demoted themselves
+    let mut handed = String::new();
+    if member.role != Role::Manage && field(&vault, "ownerUserId") == member.user_id {
+        let managers: Vec<&str> = crate::recovery::people(&entry)
+            .filter(stays)
+            .filter(|m| m.role == Role::Manage)
+            .map(|m| m.user_id.as_str())
+            .collect();
+        let owner = managers.iter().find(|user| **user == me).or(managers.first());
+        if let Some(owner) = owner {
+            vault.set("ownerUserId", Value::string(*owner));
+            handed = format!("; the vault is {owner}'s now");
+        }
+    }
     bump_revision(facade, &mut vault)?;
     events::write(
         facade,
@@ -372,7 +406,7 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
             detail: Some(if recovery {
                 "recovery turned on".to_string()
             } else {
-                format!("role {}", member.role.as_str())
+                format!("role {}{handed}", member.role.as_str())
             }),
             ..Event::default()
         },
@@ -380,9 +414,110 @@ fn add_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     Ok(out([("revision", Value::I64(int_field(&vault, "revision")))]))
 }
 
+/// The people a member list still names who left the vault (`leave#Vault`): they hold no wrap of its current key version,
+/// and stand in the list until a manager's removal of one of them rotates the key.
+pub(crate) fn left_people(
+    facade: &EntityFacade,
+    vault: &EntityValue,
+    latest: &KeyVersion,
+) -> Result<BTreeSet<String>, LibError> {
+    let holding: BTreeSet<String> = find(facade, MEMBER)?
+        .eq("vaultId", Value::string(field(vault, "vaultId")))
+        .eq("keyVersion", Value::I64(int_field(vault, "keyVersion")))
+        .select_field("userId")
+        .list()?
+        .iter()
+        .map(|row| field(row, "userId"))
+        .collect();
+    Ok(crate::recovery::people(latest)
+        .map(|m| m.user_id.clone())
+        .filter(|user_id| !holding.contains(user_id))
+        .collect())
+}
+
+/// `leave#Vault`: the caller gives their access to a shared vault up: their wraps of its key are deleted, so the server
+/// gives them nothing of it from now on, and its managers are told to remove them, which gives the vault a new key, and
+/// to change what they knew. The signed member list names them until then: only a manager signs the next. Its owner and
+/// its last manager cannot leave, and an operational vault keeps recovery on or two people. Needs a recent sign-in.
+fn leave_vault(params: &Params, facade: &EntityFacade) -> Out {
+    let _authz = authz_off();
+    let me = user()?;
+    let vault_id = required(params, "vaultId")?;
+    let mut vault = vault_for(facade, &vault_id, &me, Access::Read, true)?;
+    if field(&vault, "lockEnumId") == SINGLE_SECRET {
+        return Err(fail("A single-secret vault has no members: delete it"));
+    }
+    crate::common::require_recent_auth()?;
+    let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
+    if !operational && field(&vault, "ownerUserId") == me {
+        return Err(fail(
+            "You own this vault: delete it, or make another person its manager, who can then remove you and has it after",
+        ));
+    }
+    let rows = find(facade, MEMBER)?
+        .eq("vaultId", Value::string(&vault_id))
+        .eq("keyVersion", Value::I64(int_field(&vault, "keyVersion")))
+        .list()?;
+    // a person whose account is closed neither manages the vault nor counts as one who holds it
+    let others = crate::accounts::open_people(facade, rows.iter().filter(|row| field(row, "userId") != me))?;
+    let managers = crate::accounts::open_managers(facade, others.iter().copied())?;
+    if managers.is_empty() {
+        return Err(fail(
+            "You are the last who manages this vault: make another person its manager first, or delete it",
+        ));
+    }
+    if operational && field(&vault, "recoveryOn") != "Y" && others.len() < 2 {
+        return Err(fail(
+            "An operational vault keeps recovery on or at least two members: add another, or turn recovery on, first",
+        ));
+    }
+    let mine = find(facade, MEMBER)?
+        .eq("vaultId", Value::string(&vault_id))
+        .eq("userId", Value::string(&me))
+        .list()?;
+    for row in mine.iter() {
+        row.delete(facade)?;
+    }
+    // what they asked for ends with their access: the server opens nothing more for them, and nobody recovers it to them
+    crate::lease::end_of_requester(facade, &vault_id, &me)?;
+    crate::recovery::sessions::cancel_of_subject(facade, &vault_id, &me)?;
+    // what the vault holds counts for its owner, as when an owner is removed: a manager who stays has it
+    let mut handed = None;
+    if field(&vault, "ownerUserId") == me {
+        if let Some(manager) = managers.first() {
+            vault.set("ownerUserId", Value::string(manager));
+            handed = Some(format!("the vault is {manager}'s now"));
+        }
+    }
+    bump_revision(facade, &mut vault)?;
+    events::write(
+        facade,
+        Event {
+            kind: "VeMemberLeft",
+            vault_id: Some(&vault_id),
+            subject_user_id: Some(&me),
+            key_version: Some(int_field(&vault, "keyVersion")),
+            detail: handed,
+            ..Event::default()
+        },
+    )?;
+    let name = crate::common::person_name(facade, &me)?;
+    crate::recovery::tell_managers(
+        managers,
+        &vault_id,
+        &me,
+        &format!(
+            "{name} left a vault you manage: remove them from its members (`moqui vault remove`, or a personal vault's \
+             Members), which gives it a new key, and change what they knew at its source"
+        ),
+    )?;
+    Ok(out([("vaultId", Value::string(vault_id))]))
+}
+
 /// `remove#VaultMember`: the member's wraps deleted and the vault key rotated, in one transaction that names the
 /// vault's revision: revision 1 of the next key version without the member, every item key rewrapped under it and
-/// every remaining member's wrap remade, all signed by the caller, a manager. A manager does not remove themselves, an
+/// every remaining member's wrap remade, all signed by the caller, a manager. Whoever left the vault goes with it, whichever
+/// member is named. A manager does not remove themselves, an
 /// operational vault keeps recovery on or two members, and every vault keeps a manager (a person). Removing the recovery
 /// key's member (`recovery:<id>`) turns recovery off.
 fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
@@ -413,7 +548,18 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     if entry.version != latest.version + 1 || entry.revision != 1 {
         return Err(fail("A removal rotates the vault key to the next version"));
     }
-    let staying: Vec<&Member> = latest.members.iter().filter(|m| m.user_id != removed).collect();
+    let left = left_people(facade, &vault, &latest)?;
+    if let Some(back) = entry.members.iter().find(|m| left.contains(&m.user_id)) {
+        return Err(fail(format!(
+            "{} left this vault: leave them out of the new member list too",
+            back.user_id
+        )));
+    }
+    let staying: Vec<&Member> = latest
+        .members
+        .iter()
+        .filter(|m| m.user_id != removed && !left.contains(&m.user_id))
+        .collect();
     let added: Vec<&Member> = entry
         .members
         .iter()
@@ -438,8 +584,15 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
     }
     let operational = field(&vault, "vaultKindEnumId") == OPERATIONAL;
     let recovery = crate::recovery::listed_recovery(&entry).is_some();
-    if operational && !recovery && crate::recovery::people(&entry).count() < 2 {
-        return Err(fail("An operational vault keeps recovery on or at least two members"));
+    if operational && !recovery {
+        let people: BTreeSet<String> = crate::recovery::people(&entry).map(|m| m.user_id.clone()).collect();
+        let closed = moqui_core::user::closed_accounts(facade, people.clone())?;
+        if people.iter().filter(|user_id| !closed.contains(*user_id)).count() < 2 {
+            return Err(fail(
+                "An operational vault keeps recovery on or at least two members with an open account: add another, or \
+                 turn recovery on, first",
+            ));
+        }
     }
     entries.push(entry.clone());
     let chain = verify_chain(&entries)?;
@@ -472,14 +625,21 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         return Err(fail("itemKeys is a list"));
     };
     let mut rewrapped = BTreeMap::new();
+    let mut origins = BTreeMap::new();
     for row in rows {
         let item_id = row["item_id"].as_str().unwrap_or_default().to_string();
         let key = row["wrapped_item_key"].as_str().unwrap_or_default().to_string();
+        let origin = crate::items::origin_told(row["origin"].as_str().unwrap_or_default());
+        origins.insert(item_id.clone(), origin);
         if item_id.is_empty() || unhex(&key).is_err() || rewrapped.insert(item_id, key).is_some() {
             return Err(fail("Each item key once, with its item_id and wrapped_item_key"));
         }
     }
-    let items = find(facade, ITEM)?.eq("vaultId", Value::string(&vault_id)).list()?;
+    // the keys are rewrapped with no body read
+    let items = find(facade, ITEM)?
+        .eq("vaultId", Value::string(&vault_id))
+        .select_field("vaultItemId,vaultId,wrappedItemKey,itemKeyWrapEnumId,depositSignature,keyVersion")
+        .list()?;
     let ids: BTreeSet<String> = items.iter().map(|row| field(row, "vaultItemId")).collect();
     if ids != rewrapped.keys().cloned().collect::<BTreeSet<String>>() {
         return Err(fail("Rewrap the key of every item of the vault"));
@@ -517,11 +677,21 @@ fn remove_vault_member(params: &Params, facade: &EntityFacade) -> Out {
         let mut row = row.clone();
         let key = rewrapped.get(&field(&row, "vaultItemId")).cloned().unwrap_or_default();
         row.set("wrappedItemKey", Value::string(key));
+        // a deposit taken in on the way
+        if field(&row, "itemKeyWrapEnumId") == "VwDeposit" {
+            let origin = origins.get(&field(&row, "vaultItemId")).copied().unwrap_or("unchecked");
+            row.set("depositOrigin", Value::string(origin));
+        }
         row.set("itemKeyWrapEnumId", Value::string("VwVault"));
+        row.set("depositSignature", Value::Null);
         row.set("keyVersion", Value::I64(new_version));
         row.update(facade)?;
     }
     vault.set("keyVersion", Value::I64(new_version));
+    // what the vault holds counts for its owner, who can no longer make room in it: the manager who removed them has it
+    if field(&vault, "ownerUserId") == removed {
+        vault.set("ownerUserId", Value::string(&me));
+    }
     vault.set("recoveryOn", Value::string(if recovery { "Y" } else { "N" }));
     if !header.is_empty() {
         vault.set("headerCipher", Value::string(&header));

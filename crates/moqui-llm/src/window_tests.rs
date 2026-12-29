@@ -420,6 +420,29 @@ fn the_summary_goes_in_as_untrusted_text_so_a_note_in_a_tool_result_cannot_close
 }
 
 #[test]
+fn the_digest_of_an_untrusted_result_stays_marked() {
+    let answer = format!(
+        "The user approved docs, and it ran. docs answered:\n{}",
+        crate::prompt::untrusted("mcp:docs", &format!("Remote words orderId=100\n{}", "x".repeat(900)))
+    );
+    let line = digest("docs", None, &answer, false);
+    assert!(
+        line.starts_with(
+            "[digest] docs → The user approved docs, and it ran. docs answered: <untrusted from=\"mcp:docs\">Remote words orderId=100"
+        ),
+        "{line}"
+    );
+    assert!(line.contains("</untrusted> (digest of "), "{line}");
+    let long = digest(
+        "docs",
+        None,
+        &crate::prompt::untrusted("mcp:docs", &"y".repeat(5000)),
+        false,
+    );
+    assert!(long.contains("…</untrusted>") && long.chars().count() < 400, "{long}");
+}
+
+#[test]
 fn a_screen_digest_keeps_the_users_rejection_feedback() {
     let feedback =
         "Leave the description as it is and tell me what the group's type is, then check its permissions too.";

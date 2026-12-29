@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A graphic design for one of the two outlines, and for one that is not there. -->
+<graphic-design title="Look" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <link type="styles" ref="outline/Order"/>
+    <link type="styles" ref="outline/Gone"/>
+    <rule id="g1aaa" title="Color"><text>A late order is red.</text></rule>
+    <rule id="g2aaa" title="Old" removed="true"/>
+</graphic-design>

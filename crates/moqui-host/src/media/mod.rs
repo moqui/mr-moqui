@@ -62,8 +62,8 @@ pub use types::{
 };
 use variant::{variant_base, variant_key, Got, VariantStore, Variants};
 // a call recording composed into one video or its sound (plans/archive/Media.md §2.4), and its playback variants removed
-pub use compose::compose;
 pub use cards::FONT_LICENSE;
+pub use compose::compose;
 pub use types::{PartKind, ProgressHook, RecordingExport, RecordingPart, RecordingPeriod, RecordingPerson};
 
 /// This build has the media jobs.
@@ -77,6 +77,14 @@ pub(crate) const SETTLE: Duration = Duration::from_secs(5);
 /// The thumbnail box when a caller names none, and the largest.
 pub(crate) const THUMBNAIL_SIDE: u32 = 320;
 pub(crate) const THUMBNAIL_MAX_SIDE: u32 = 2048;
+/// The boxes a thumbnail is made in: a size asked for is the next of them up, so a file has a few pictures at most.
+const THUMBNAIL_SIDES: [u32; 7] = [160, 320, 480, 640, 960, 1280, THUMBNAIL_MAX_SIDE];
+
+/// The box a thumbnail of `side` is made in.
+fn thumbnail_side(side: u32) -> u32 {
+    let up = THUMBNAIL_SIDES.into_iter().find(|step| *step >= side);
+    up.unwrap_or(THUMBNAIL_MAX_SIDE)
+}
 /// The part of a video a thumbnail's best frame is picked from when no time is named.
 const BEST_OF_MS: u64 = 10_000;
 
@@ -88,6 +96,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct PoolKey {
     program: String,
+    require_sandbox: bool,
     workers: usize,
     threads: u32,
     queue: usize,
@@ -116,11 +125,24 @@ fn media() -> &'static Media {
 /// The admin's presets of the running conf, read again after a conf reload.
 struct Presets(Vec<AdminPreset>);
 
+/// The most each of them may make, where it says so.
+struct PresetLimits(std::collections::BTreeMap<String, u64>);
+
 fn presets(factory: &ExecutionContextFactory) -> Vec<AdminPreset> {
     factory
         .conf_derived(|factory| Presets(settings::admin_presets(&factory.conf_text())))
         .0
         .clone()
+}
+
+/// The most the output of `preset` may be, where it is an administrator's that says so (`media/preset@max-output-mb`).
+fn preset_most(factory: &ExecutionContextFactory, preset: &Preset) -> Option<u64> {
+    let Preset::Admin(name) = preset else { return None };
+    factory
+        .conf_derived(|factory| PresetLimits(settings::preset_limits(&factory.conf_text())))
+        .0
+        .get(name)
+        .copied()
 }
 
 /// The key of the variants' names: from the server's own secret (`entity-facade@crypt-pass`), so only this server
@@ -177,6 +199,7 @@ fn pool_config(settings: &MediaSettings, presets: Vec<AdminPreset>, root_base: s
         hello_wait: HELLO_WAIT,
         thread: "moqui-media-helper".to_string(),
         root_base: Some(root_base),
+        require_sandbox: settings.require_sandbox,
     }
 }
 
@@ -209,6 +232,7 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
     let presets = presets(factory);
     let key = PoolKey {
         program,
+        require_sandbox: settings.require_sandbox,
         workers: settings.workers,
         threads: settings.threads,
         queue: settings.queue,
@@ -227,6 +251,7 @@ fn current_pool(factory: &ExecutionContextFactory, settings: &MediaSettings) -> 
     );
     let spawn: Arc<dyn Spawn> = Arc::new(CommandSpawn {
         program: key.program.clone(),
+        env: Vec::new(),
     });
     let pool = Arc::new(Pool::start(
         pool_config(settings, presets, job_root(factory)),
@@ -289,6 +314,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
     PoolStatusView {
         state: status.state,
         reason: status.reason,
+        tags: hello.takes_tags(),
         helper: hello.helper,
         helper_version: hello.helper_version,
         ffmpeg: hello.ffmpeg,
@@ -296,6 +322,7 @@ fn view(status: PoolStatus) -> PoolStatusView {
         encoders: hello.encoders,
         hwaccels: hello.hwaccels,
         presets: hello.presets,
+        missing: hello.missing,
         workers: status.workers,
         ready_workers: status.ready_workers,
         running: status.running,
@@ -373,6 +400,9 @@ fn jobs_of<'a>(
         base,
         max_input: settings.max_input_bytes(),
         queue_wait: Duration::from_secs(wait).min(settings.job_timeout),
+        // the callers with no user, a public page's previews among them, share as one user does
+        who: Some(moqui_core::user::current_user_id().ok().flatten().unwrap_or_default()),
+        max_output: None,
         progress: None,
         free: jobs::free_bytes,
     }
@@ -487,7 +517,8 @@ fn no_webp() -> JobError {
     }
 }
 
-/// A frame of `source` (at `at_ms`, else the best of its first seconds) as a picture within `side` by `side`: asked
+/// A frame of `source` (at `at_ms`, else the best of its first seconds) as a picture within `side` by `side`, or the
+/// next larger box of [`THUMBNAIL_SIDES`]: asked
 /// for as `jpeg` (the default), `png` or `webp` (refused by a helper with no WebP encoder, as the shipped ones are),
 /// kept as what the helper made. Made once for the source's version and kept under `media@variant-location`.
 ///
@@ -507,7 +538,7 @@ pub fn thumbnail(
         "webp" => (ImageFormat::Webp, "webp"),
         _ => (ImageFormat::Jpeg, "jpg"),
     };
-    let side = side.clamp(16, THUMBNAIL_MAX_SIDE);
+    let side = thumbnail_side(side);
     let what = thumbnail_what(side, at_ms, asked);
     let version = resources::source_version(factory, source)?;
     let base = variant_base(&settings.variant_location, &variant_key(&name_key(), &version, &what));
@@ -594,7 +625,7 @@ pub(crate) fn kept_locations(root: &str, key: &[u8], version: &variant::SourceVe
                 _ => "jpg",
             };
             at(
-                &thumbnail_what((*side).clamp(16, THUMBNAIL_MAX_SIDE), None, asked),
+                &thumbnail_what(thumbnail_side(*side), None, asked),
                 &picture_extensions(asked),
             )
         }
@@ -698,6 +729,7 @@ fn transcode_params(params: &MediaParams) -> TranscodeParams {
         web_format: None,
         sample_rate: params.sample_rate,
         loudness: params.loudness,
+        tags: params.tags.clone(),
     }
 }
 
@@ -745,8 +777,15 @@ fn web_format(pool: &Pool, wanted: WebFormat) -> WebFormat {
 }
 
 /// The preset checked against the helper: an admin's preset the helper did not accept is not available.
-fn offered(pool: &Pool, preset: &Preset) -> Result<(), JobError> {
+fn offered(pool: &Pool, preset: &Preset, params: &TranscodeParams) -> Result<(), JobError> {
     let hello = pool.hello().unwrap_or_default();
+    // an older helper would leave them out without a word
+    if !params.tags.is_empty() && !hello.takes_tags() {
+        return Err(JobError::NotAvailable(
+            "the media helper is older than this server and puts no tags into a file; build or install it again"
+                .to_string(),
+        ));
+    }
     if matches!(preset, Preset::Admin(_)) && !hello.presets.iter().any(|name| *name == preset.name()) {
         return Err(JobError::NotAvailable(format!(
             "the media helper did not take the preset {}",
@@ -782,10 +821,14 @@ pub fn variant(
             probe_cache::now_ms(),
             || {
                 let pool = plan.pool.clone()?;
-                offered(&pool, preset)?;
+                offered(&pool, preset, params)?;
                 let input = resources::source_input(factory, source, settings.max_input_bytes())?;
                 let job_base = job_base(factory);
-                let (encoded, extension) = jobs_of(&pool, &job_base, &settings, source).transcode(
+                let jobs = jobs::Jobs {
+                    max_output: preset_most(factory, preset),
+                    ..jobs_of(&pool, &job_base, &settings, source)
+                };
+                let (encoded, extension) = jobs.transcode(
                     input,
                     preset.clone(),
                     params.clone(),
@@ -904,9 +947,9 @@ pub fn transcode(
     let preset = preset_named(factory, preset)?;
     resources::source_version(factory, source)?;
     let pool = ready_pool(factory, &settings)?;
-    offered(&pool, &preset)?;
-    let format = web_format(&pool, settings.web_format);
     let mut params = transcode_params(params);
+    offered(&pool, &preset, &params)?;
+    let format = web_format(&pool, settings.web_format);
     if matches!(preset, Preset::WebVideo | Preset::WebAudio) {
         params.web_format = Some(format);
     }
@@ -914,10 +957,13 @@ pub fn transcode(
     let input = resources::source_input(factory, source, settings.max_input_bytes())?;
     let store = ResourceStore { factory };
     let job_base = job_base(factory);
-    let (encoded, extension) =
-        jobs_of(&pool, &job_base, &settings, source).transcode(input, preset, params, expected, |file, _| {
-            store.put_file(output_location, file)
-        })?;
+    let jobs = jobs::Jobs {
+        max_output: preset_most(factory, &preset),
+        ..jobs_of(&pool, &job_base, &settings, source)
+    };
+    let (encoded, extension) = jobs.transcode(input, preset, params, expected, |file, _| {
+        store.put_file(output_location, file)
+    })?;
     Ok(Transcoded {
         content_type: jobs::content_type_of(&extension).to_string(),
         bytes: encoded.bytes,

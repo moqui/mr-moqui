@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator sets up maps and place data"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Maps.md, Configuration, Geo data and Overture places and buildings.</description>
+    <activity id="a3ymr" actors="framework:Administrator">
+        <action>reviews whether maps are ready, and what is missing</action>
+    </activity>
+    <activity id="aoqlj" actors="framework:Administrator">
+        <condition>If maps come from outside</condition>
+        <action>records the provider, and has it tested</action>
+    </activity>
+    <activity id="angxx" actors="framework:Administrator">
+        <condition>If the provider has layers of its own</condition>
+        <action>adds one to the maps</action>
+    </activity>
+    <activity id="au70s" actors="framework:Administrator">
+        <action>chooses the maps users may have, and the one they see at first</action>
+    </activity>
+    <activity id="a8ja3" actors="framework:Administrator">
+        <condition>If no request is to go outside</condition>
+        <action>registers a map file kept on the server</action>
+    </activity>
+    <activity id="a5mrf" actors="framework:Administrator">
+        <condition>If a map is drawn in another projection</condition>
+        <action>records that projection</action>
+    </activity>
+    <activity id="a353c" actors="framework:Administrator">
+        <condition>Before place data is taken in</condition>
+        <action>reviews its license, and confirms it</action>
+    </activity>
+    <activity id="aoj3e" actors="framework:Administrator">
+        <action>takes in postal codes, counties and cities, of one country or of every one</action>
+    </activity>
+    <activity id="ay0x2" actors="framework:Administrator">
+        <condition>If places, buildings or addresses of a region are wanted</condition>
+        <action>takes them in for that region</action>
+    </activity>
+    <activity id="akx6b" actors="framework:Administrator">
+        <action>has the data read again, now or regularly</action>
+    </activity>
+    <activity id="aryyz" actors="framework:Administrator">
+        <action>reviews each import, and why one failed</action>
+    </activity>
+    <activity id="azurs" actors="framework:Administrator">
+        <condition>If a release has sources under other licenses</condition>
+        <action>confirms them and puts it to use, or discards it</action>
+    </activity>
+    <activity id="ahpxj" actors="framework:Administrator">
+        <condition>If the release in use is wrong</condition>
+        <action>goes back to the one before it</action>
+    </activity>
+    <activity id="aqma4" actors="framework:Administrator">
+        <condition>If data is no longer wanted</condition>
+        <action>removes it</action>
+    </activity>
+</process-story>

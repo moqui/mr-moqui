@@ -15,6 +15,7 @@
 //! Ogg Opus (plans/archive/Comms-Framework.md §6.4, plans/archive/Machine-Learning.md §2.1.1): the writer's pages, checksums and
 //! granule positions, a gap as a jump at a page boundary, the reader's packets, and a file encoded and decoded back.
 
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use super::{
@@ -141,6 +142,11 @@ fn a_gap_is_a_jump_in_granule_positions_at_a_page_boundary() {
     );
 }
 
+/// Every packet of `bytes`, or the first error.
+fn all(bytes: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    packets(bytes).map(|packet| packet.map(Cow::into_owned)).collect()
+}
+
 #[test]
 fn the_reader_gives_the_first_streams_packets_whole() {
     let mut writer = OggOpusWriter::new(Cursor::new(Vec::new()), 3, 0).unwrap();
@@ -150,16 +156,16 @@ fn the_reader_gives_the_first_streams_packets_whole() {
     writer.write(960, 960, &[0xF8, 1]).unwrap();
     let (out, _) = writer.finish().unwrap();
     let mut bytes = out.into_inner();
-    let read = packets(&bytes).unwrap();
+    let read = all(&bytes).unwrap();
     assert!(read[0].starts_with(b"OpusHead") && read[1].starts_with(b"OpusTags"));
     assert_eq!(&read[2..], &[long.clone(), vec![0xF8, 1]]);
     // a page of another stream is skipped
     let mut other = OggOpusWriter::new(Cursor::new(Vec::new()), 4, 0).unwrap();
     other.write(0, 960, &[0xF8, 9, 9]).unwrap();
     bytes.extend_from_slice(&other.finish().unwrap().0.into_inner());
-    assert_eq!(packets(&bytes).unwrap().len(), 4);
-    assert!(packets(b"RIFF not an ogg page at all, nor anything").is_err());
-    assert!(packets(&bytes[..30]).is_err(), "a short page");
+    assert_eq!(all(&bytes).unwrap().len(), 4);
+    assert!(all(b"RIFF not an ogg page at all, nor anything").is_err());
+    assert!(all(&bytes[..30]).is_err(), "a short page");
 }
 
 /// Voicemail's file: 48 kHz PCM encoded a frame at a time, decoded back about as long, and cut at the longest asked for.
@@ -172,7 +178,7 @@ fn an_opus_file_decodes_back_to_its_audio() {
     }
     assert_eq!(file.duration_ms(), 1_500);
     let bytes = file.finish().unwrap();
-    let read = packets(&bytes).unwrap();
+    let read = all(&bytes).unwrap();
     assert!(read[0].starts_with(b"OpusHead") && read[1].starts_with(b"OpusTags"));
     let back = decode_opus(&bytes, 60).unwrap();
     assert!(

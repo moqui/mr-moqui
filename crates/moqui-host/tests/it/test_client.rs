@@ -64,6 +64,22 @@ fn slow_server() -> String {
 }
 
 #[test]
+fn offline_pages_choose_when_to_wait_for_idle_after_input() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let component = temp_dir("moqui-client-action-wait");
+    let _component = DirGuard(component.clone());
+    let spec = component.join("test/client/ActionWait.spec.js");
+    std::fs::create_dir_all(component.join("test/client")).unwrap();
+    copy(&fixture_component().join("browser-client/ActionWait.spec.js"), &spec);
+    let out = component.join("out");
+    let (text, result) = run_client(&[spec.to_str().unwrap(), "--offline", "--out", out.to_str().unwrap()]);
+    assert_eq!(result, Ok(()), "{text}");
+    assert!(text.contains("1 passed") || text.contains("no browser:"), "{text}");
+}
+
+#[test]
 fn client_specs_run_against_a_server_and_a_failure_fails_the_run() {
     if !crate::common::own_process() {
         return;

@@ -40,6 +40,45 @@ pub(crate) struct JobDir {
     work: PathBuf,
     /// The most bytes of an input, which the helper is told too.
     max_input: u64,
+    /// The most bytes of what the job writes ([`JobDir::writing_at_most`]).
+    max_output: u64,
+}
+
+/// Where a running job writes, and the most it may: what the pool looks at while the job runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct OutputWatch {
+    pub work: PathBuf,
+    pub most: u64,
+}
+
+impl OutputWatch {
+    /// Why the job is to end: its files are over the most.
+    pub(crate) fn over(&self) -> Option<JobError> {
+        let written: u64 = std::fs::read_dir(&self.work)
+            .ok()?
+            .filter_map(|entry| entry.ok()?.metadata().ok())
+            .map(|meta| meta.len())
+            .sum();
+        (written > self.most).then(|| output_too_large(self.most))
+    }
+}
+
+/// What a caller of the pool made for its job.
+pub(crate) trait JobFiles {
+    fn output_watch(&self) -> Option<OutputWatch> {
+        None
+    }
+}
+
+impl JobFiles for () {}
+
+impl JobFiles for JobDir {
+    fn output_watch(&self) -> Option<OutputWatch> {
+        Some(OutputWatch {
+            work: self.work.clone(),
+            most: self.max_output,
+        })
+    }
 }
 
 impl JobDir {
@@ -63,6 +102,7 @@ impl JobDir {
                 work: root.join("work"),
                 root,
                 max_input,
+                max_output: u64::MAX,
             };
             std::fs::create_dir(&dir.inputs).map_err(failed)?;
             std::fs::create_dir(&dir.work).map_err(failed)?;
@@ -70,12 +110,19 @@ impl JobDir {
         }
     }
 
-    /// The job's directories as the helper is told them, with the most bytes of an input.
+    /// The directory of a job that writes at most `most` bytes.
+    pub(crate) fn writing_at_most(mut self, most: u64) -> JobDir {
+        self.max_output = most;
+        self
+    }
+
+    /// The job's directories as the helper is told them, with the most bytes of an input and of the output.
     pub(crate) fn dirs(&self) -> JobDirs {
         JobDirs {
             inputs: vec![text(&self.inputs)],
             work: text(&self.work),
             max_input_bytes: Some(self.max_input),
+            max_output_bytes: (self.max_output < u64::MAX).then_some(self.max_output),
         }
     }
 
@@ -126,7 +173,7 @@ impl JobDir {
     }
 
     /// The output the helper says it wrote, `answered`, when it is `asked`: inside the work directory, a plain file and
-    /// no link. Its path.
+    /// no link, within the job's most. Its path.
     pub(crate) fn take_output(&self, answered: &str, asked: &str) -> Result<PathBuf, JobError> {
         let refused = |why: &str| JobError::Refused(format!("the media helper's output was refused: {why}"));
         if answered != asked || !self.dirs().holds_output(answered) {
@@ -136,6 +183,9 @@ impl JobDir {
         let meta = std::fs::symlink_metadata(&path).map_err(|_| refused("it is not there"))?;
         if !meta.file_type().is_file() {
             return Err(refused("it is not a plain file"));
+        }
+        if meta.len() > self.max_output {
+            return Err(output_too_large(self.max_output));
         }
         match path.canonicalize() {
             Ok(resolved) if resolved.parent() == Some(self.work.as_path()) => Ok(resolved),
@@ -169,6 +219,17 @@ pub(crate) fn too_large(max_bytes: u64) -> JobError {
         "the source is over the most media processing reads ({} MiB, media@max-input-mb)",
         max_bytes / (1024 * 1024)
     ))
+}
+
+/// What a job would make is over the most: as a preset that cannot be made of the file, so it is not tried again soon.
+fn output_too_large(most: u64) -> JobError {
+    JobError::Helper {
+        code: "unsupported".to_string(),
+        message: format!(
+            "what is made of the file is over {} MiB, the most for a file of its size",
+            most / (1024 * 1024)
+        ),
+    }
 }
 
 /// `name.extension`, the extension cut to letters and digits (at most 8); `name` alone when none is left.

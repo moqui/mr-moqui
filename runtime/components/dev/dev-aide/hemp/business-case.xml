@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <business-case title="Dev AIDE by HEMP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Why Dev AIDE is built around HEMP (plans/Dev-HEMP.md, its introduction and H1, H3, H5, H6, H11, H13, H14,
-        H30, H31): the mission, and the objectives each linked to the activities of the Story of HEMP and its detailed
-        stories that serve it.</description>
+    <description>Why Dev AIDE is built around HEMP and what its other tools are for: the mission, and the objectives each
+        linked to the activities that serve it. The objectives of the Story of HEMP come first; those from A site is
+        adapted on are a draft for the team to correct.</description>
     <narrative title="Mission">Dev AIDE is where a team builds on MR Moqui, from what the organization does to the code that
 supports it. HEMP gives it its structure: the book's names are its names, the book's process is its menu, and each
 requirement and design is a file in the component beside the code, shared, reviewed and versioned with it in git. From
@@ -118,6 +118,68 @@ skills, one for each role, draft a step for that role to review.</narrative>
             <link type="objective" ref="story/DesignUserInterface#akvup"/>
             <link type="objective" ref="story/TechnicalDesign#a2qj9"/>
             <link type="objective" ref="story/ReviewImplementation#aufec"/>
+        </objective>
+    </objective>
+    <objective id="oq7sv" priority="high">
+        <text>A site is adapted without changing what others maintain.</text>
+        <objective id="oq2ms" priority="high">
+            <text>Each change of an upstream application is an extension in the site component, kept when the
+                application is updated.</text>
+            <link type="objective" ref="story/BuildScreens#ap9wp"/>
+            <link type="objective" ref="story/ModelData#abjf9"/>
+            <link type="objective" ref="story/WriteLogic#am5ho"/>
+            <link type="objective" ref="story/SetUpInstance#aqewq"/>
+        </objective>
+        <objective id="oq9dk" priority="medium">
+            <text>An update of an upstream application shows at once which extensions it broke.</text>
+            <link type="objective" ref="story/TakeUpdates#aafp4"/>
+            <link type="objective" ref="story/FindArtifacts#abrp4"/>
+            <link type="objective" ref="story/TakeUpdates#afb6i"/>
+        </objective>
+    </objective>
+    <objective id="ob4wn" priority="high">
+        <text>A change is seen, tried and corrected while it is made.</text>
+        <objective id="ob8rt" priority="high">
+            <text>A saved change takes effect on the running instance and says what it changed.</text>
+            <link type="objective" ref="story/EditFiles#ao39s"/>
+            <link type="objective" ref="story/EditFiles#aefbw"/>
+            <link type="objective" ref="story/TakeUpdates#aq0fw"/>
+        </objective>
+        <objective id="ob1hx" priority="medium">
+            <text>A service, a rule or a screen is tried on real data with nothing kept.</text>
+            <link type="objective" ref="story/WriteLogic#ag4go"/>
+            <link type="objective" ref="story/WriteLogic#a6e3f"/>
+            <link type="objective" ref="story/BuildScreens#af77n"/>
+            <link type="objective" ref="story/BuildScreens#anntt"/>
+        </objective>
+    </objective>
+    <objective id="oj3ye" priority="high">
+        <text>Agents do development work that a person can answer for.</text>
+        <objective id="oj6cf" priority="high">
+            <text>What an agent writes is reviewed by the person it works for, with what was tested on exactly
+                that.</text>
+            <link type="objective" ref="story/DelegateToAgents#aezx1"/>
+            <link type="objective" ref="story/DelegateToAgents#abwem"/>
+            <link type="objective" ref="story/DelegateToAgents#a34if"/>
+            <link type="objective" ref="story/DelegateToAgents#af1q3"/>
+        </objective>
+        <objective id="oj0pb" priority="medium">
+            <text>An agent's work goes on beside the person's and is kept apart until it is accepted.</text>
+            <link type="objective" ref="story/DelegateToAgents#a7lfj"/>
+            <link type="objective" ref="story/DelegateToAgents#a75fw"/>
+            <link type="objective" ref="story/DelegateToAgents#aau9x"/>
+        </objective>
+    </objective>
+    <objective id="ou5zl" priority="medium">
+        <text>A team works from the task to the merge in one place.</text>
+        <objective id="ou2ga" priority="medium">
+            <text>Tasks, commits, merge requests and checks are handled where the code is edited, on the servers the
+                team has.</text>
+            <link type="objective" ref="story/PickUpTask#au15s"/>
+            <link type="objective" ref="story/VersionAndPublish#a9eh6"/>
+            <link type="objective" ref="story/ReviewOnGroupServer#adknr"/>
+            <link type="objective" ref="story/ReviewOnGroupServer#awrfc"/>
+            <link type="objective" ref="story/ReviewOnGroupServer#a360x"/>
         </objective>
     </objective>
 </business-case>

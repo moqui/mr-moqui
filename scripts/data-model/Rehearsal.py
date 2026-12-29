@@ -487,6 +487,9 @@ class Rehearsal:
         env = {k: v for k, v in os.environ.items() if not k.lower().startswith("moqui_")}
         env.update(MOQUI_RUNTIME=str(runtime), MOQUI_SHARED_RUNTIME="off",
                    moqui_conf__user_facade__login__history_store="false")
+        # the import opens Java's encrypted fields, whose formats a server refuses by default
+        if self.settings["crypt"]:
+            env["moqui_conf__entity_facade__crypt_read_java"] = "true"
         start = time.monotonic()
         with log.open("wb") as stream:
             done = subprocess.run([self.binary, *command], env=env, input=stdin, stdout=stream,

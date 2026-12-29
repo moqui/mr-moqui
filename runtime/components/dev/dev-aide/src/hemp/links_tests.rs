@@ -43,6 +43,21 @@ fn a_link_is_written_only_where_the_registry_allows_it() {
         &LinkTarget::Artifact("entity:mantle.order.OrderHeader".into())
     )
     .is_err());
+    // a code link names a file of the component or of a crate's src/
+    for (file, allowed) in [
+        ("src/pack.rs", true),
+        ("service/site/Text.js", true),
+        ("crate://moqui-host/src/smtp.rs", true),
+        ("crate://moqui-host/Cargo.toml", false),
+        ("../other/src/pack.rs", false),
+    ] {
+        let target = LinkTarget::File(file.into());
+        assert_eq!(
+            link_allowed("code", "process-outline", &target).is_ok(),
+            allowed,
+            "{file}"
+        );
+    }
     // the same link twice is said; a reference with this component is written without it
     assert!(add_link_text(
         REQUIREMENTS,
@@ -123,6 +138,49 @@ fn a_tag_or_a_boards_link_to_a_moved_file_is_rewritten() {
         r#"{"elements":[{"link":"hemp:site:outline/Packing#e3m9"},{"link":"artifact:screen:x"}]}"#
     );
     assert_eq!(rewrite_tokens("// hemp: other:outline/Pack\n", &remap), None);
+}
+
+/// The tags of a component's own files are what the index reads: a page's, not a plan's, a README's, a code sample's or a
+/// generated style sheet's. A rename rewrites those alone.
+#[test]
+fn the_tags_of_a_page_are_those_the_index_reads() {
+    let tag = "<!-- hemp: site:story/Fulfil -->";
+    let page = format!("# Packing\r\n{tag}\n\n```\n{tag}\n```\n\n    {tag}\n\nhemp: site:story/Fulfil\n");
+    let base = std::env::temp_dir().join(format!("dev-aide-tags-{}", std::process::id()));
+    for (file, text) in [
+        ("docs/screen/Packing.md", page.as_str()),
+        ("docs/plans/Next.md", tag),
+        ("README.md", tag),
+        ("css/site.css", "/* hemp: site:story/Fulfil */\n"),
+        ("css/site.min.css", "/* hemp: site:story/Fulfil */\n"),
+        ("docs/None.md", "# None\n"),
+    ] {
+        let path = base.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut found: Vec<String> = scan_tags(&base, &base.join("hemp"))
+        .iter()
+        .map(|path| path.strip_prefix(&base).unwrap().to_string_lossy().replace('\\', "/"))
+        .collect();
+    std::fs::remove_dir_all(&base).unwrap();
+    found.sort();
+    assert_eq!(found, ["css/site.css", "docs/screen/Packing.md"]);
+    let tags = crate::hemp::read::file_tags("docs/screen/Packing.md", &page);
+    assert_eq!(tags, [(2, "site:story/Fulfil".to_string())]);
+    let mut remap = Remap::default();
+    remap.add(
+        Reference::parse("site:story/Fulfil").unwrap(),
+        Reference::parse("site:story/Pack").unwrap(),
+    );
+    assert_eq!(
+        rewrite_tags("docs/screen/Packing.md", &page, &remap).unwrap(),
+        page.replacen("site:story/Fulfil", "site:story/Pack", 1)
+    );
+    assert_eq!(
+        rewrite_tags("docs/Tags.md", &format!("```\n{tag}\n```\n"), &remap),
+        None
+    );
 }
 
 #[test]

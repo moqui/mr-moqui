@@ -14,7 +14,8 @@
 
 //! Field encryption. The `known_gap_` tests pin weaknesses the threat model names
 //! (docs/security/Attack-Surface-Data.md, "Threat model: stored secrets"); the gaps S1 closed are control tests now. The
-//! Java formats are read for data written by Moqui Java, and still checked here.
+//! Java formats are read for data written by Moqui Java while a migration asks for it (`tests.rs`,
+//! `the_java_formats_open_only_with_crypt_read_java`), and still checked here.
 
 use base64::engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD};
 use base64::Engine;
@@ -318,19 +319,6 @@ fn key_ids_and_refused_passes() {
     let keys = field_keys();
     let shown = format!("{keys:?}");
     assert!(shown.contains(keys.active_id()) && !shown.contains("Key32"), "{shown}");
-}
-
-/// PBEWithMD5AndDES (56-bit DES, MD5 key derivation) still decrypts through the alternates, so a value written as DES
-/// stays readable and is not refused.
-///
-/// When this is fixed, this test fails: update the threat model in Attack-Surface-Data.md.
-#[test]
-fn known_gap_des_ciphertext_still_decrypts_through_the_alternates() {
-    assert_eq!(
-        decrypt_with_alts(DES_STORED, &aes_config(), &[des_config()]).unwrap(),
-        PLAIN
-    );
-    assert_eq!(encrypt(PLAIN, &des_config()).unwrap(), DES_STORED);
 }
 
 /// Only a whole `v2` envelope counts as sealed: a caller's text that only starts with `v2:` is a value like any other

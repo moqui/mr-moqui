@@ -60,17 +60,7 @@ const MAX_RULES = 50
 const MAX_LISTS = 50
 const MAX_ENTRIES = 500
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const yes = (value) => value === true || value === 'Y' || value === 'true'
-const blank = (value) => value == null || String(value).trim() === ''
+const {yes, blank, calendarDateText, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const property = (name, fallback) => {
   const value = String(name).includes('@') ? ec.factory.getConfValue(name) : System.getProperty(name)
@@ -154,9 +144,9 @@ function inHours(rule, minutes) {
 }
 
 function onDates(rule, date) {
-  const from = String(rule.onDate || '')
-  const thru = String(rule.thruDate || rule.onDate || '')
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return false
+  const from = calendarDateText(rule.onDay)
+  if (!from) return false
+  const thru = calendarDateText(rule.thruDay) || from
   if (yes(rule.repeatYearly)) {
     const [d, f, t] = [date.slice(5), from.slice(5), thru.slice(5)]
     return f <= t ? d >= f && d <= t : d >= f || d <= t
@@ -253,9 +243,10 @@ function busy(userId) {
   return inCall(userId) && settingOf(userId).callWaiting !== 'Y'
 }
 
+/** Whether calls still go to the user: their account is not disabled for good or past its end date. */
 function enabledUser(userId) {
   const account = userId ? one(ACCOUNT, { userId }) : null
-  return !!account && account.disabled !== 'Y'
+  return !!account && !!ec.user.accountOpen(account.username)
 }
 
 /** How long a user's ring step rings: their box's rings (6 seconds each), else calls@ring-seconds, as voicemail does. */
@@ -1148,9 +1139,9 @@ function scheduleView(s) {
     commsScheduleId: s.commsScheduleId, name: s.name || s.commsScheduleId, timeZone: s.timeZone || null, description: s.description || null,
     ownerUserId: s.ownerUserId || null,
     ruleList: Array.from(find(SCHEDULE_RULE).condition('commsScheduleId', s.commsScheduleId).orderBy('ruleTypeEnumId').orderBy('dayOfWeek')
-      .orderBy('onDate').orderBy('fromTime').list()).map((r) => ({
+      .orderBy('onDay').orderBy('fromTime').list()).map((r) => ({
       ruleSeqId: r.ruleSeqId, ruleTypeEnumId: r.ruleTypeEnumId, dayOfWeek: r.dayOfWeek == null ? null : Number(r.dayOfWeek),
-      fromTime: r.fromTime || null, thruTime: r.thruTime || null, onDate: r.onDate || null, thruDate: r.thruDate || null,
+      fromTime: r.fromTime || null, thruTime: r.thruTime || null, onDate: calendarDateText(r.onDay) || null, thruDate: calendarDateText(r.thruDay) || null,
       repeatYearly: r.repeatYearly === 'Y', description: r.description || null,
     })),
   }
@@ -1238,13 +1229,13 @@ function storeScheduleRule(p) {
     const day = Number(p.dayOfWeek)
     if (!(Number.isInteger(day) && day >= 1 && day <= 7)) return refuse('badRule', 'Choose a day of the week')
     if (!fields.fromTime || !fields.thruTime) return refuse('badTime', 'Weekly hours need a start and an end')
-    Object.assign(fields, { dayOfWeek: day, onDate: null, thruDate: null })
+    Object.assign(fields, { dayOfWeek: day, onDay: null, thruDay: null })
   } else {
     const on = dateText(p.onDate)
     if (!on) return refuse('badDate', 'Dates are yyyy-MM-dd')
     const thru = blank(p.thruDate) ? null : dateText(p.thruDate)
     if (!blank(p.thruDate) && !thru) return refuse('badDate', 'Dates are yyyy-MM-dd')
-    Object.assign(fields, { dayOfWeek: null, onDate: on, thruDate: thru })
+    Object.assign(fields, { dayOfWeek: null, onDay: on, thruDay: thru })
     if (type === 'CsrHoliday') Object.assign(fields, { fromTime: null, thruTime: null })
   }
   let rule = blank(p.ruleSeqId) ? null : one(SCHEDULE_RULE, { commsScheduleId: schedule.commsScheduleId, ruleSeqId: p.ruleSeqId })
@@ -1283,7 +1274,8 @@ function checkSchedule(p) {
 
 /**
  * Numbers and people to call for a text: the recipient-source providers' people with numbers (each source its own page),
- * else the framework's users with a number that rings them; and what was typed, when it is a number.
+ * else the framework's users with a number that rings them, but those the user may not call (ChatServices get#RefusedUsers); and what was
+ * typed, when it is a number.
  */
 function searchDialable(p) {
   const me = ec.user.userId
@@ -1310,14 +1302,18 @@ function searchDialable(p) {
     }
     if (unavailable) {
       // no app answers: the framework's users that a number of ours rings
-      const like = '%' + text.toLowerCase() + '%'
       const cf = ec.entity.conditionFactory
-      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'like', like, false, true),
-        cf.makeCondition('userFullName', 'like', like, false, true)], 'or')).condition('disabled', '!=', 'Y').limit(50).list())
+      const accounts = Array.from(find(ACCOUNT).condition(cf.makeCondition([cf.makeCondition('username', 'contains', text, false, true),
+        cf.makeCondition('userFullName', 'contains', text, false, true)], 'or')).limit(50).list())
+      // the dialer calls this with authorization disabled; it is asked for the user all the same
+      const found = accounts.map((account) => account.userId)
+      const refused = new Set(Array.from(ec.service.sync().name('org.moqui.chat.ChatServices.get#RefusedUsers')
+        .parameters({ userIdList: found, hook: 'call-target', answerWithAuthzOff: true }).disableAuthz().call()?.refusedUserIdList || found))
       for (const account of accounts) {
         if (resultList.length >= limit) break
+        if (refused.has(account.userId)) continue
         const numbers = rows(NUMBER, { routeTypeEnumId: 'PnrUser', routeId: account.userId }).map((n) => n.phoneNumber)
-        if (!numbers.length || account.userId === me) continue
+        if (!numbers.length || account.userId === me || !ec.user.accountOpen(account.username)) continue
         resultList.push({ sourceId: 'framework.users', itemId: account.userId, userId: account.userId,
           name: account.userFullName || account.username, kind: 'person', phoneList: numbers.map((n) => ({ number: n, label: null })) })
       }
@@ -1333,7 +1329,7 @@ function dialerData() {
   const ids = voice('myCallerIds', {})
   const recent = []
   const participants = Array.from(find('moqui.call.CallParticipant').condition('userId', me).selectField('callSessionId')
-    .orderBy('-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
+    .orderBy('-lastUpdatedStamp,-callParticipantId').limit(60).list()).map((x) => x.callSessionId)
   if (participants.length) {
     for (const leg of find('moqui.call.CallLeg').condition('callSessionId', 'in', participants).condition('legTypeEnumId', 'CltPstn')
       .orderBy('-offeredDate').limit(60).list()) {

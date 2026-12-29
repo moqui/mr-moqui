@@ -22,12 +22,14 @@ use status_check::check_status;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use moqui_db::json_field::JsonKey;
 use moqui_db::model::{EntityDefinition, KeyMap};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{is_empty, Value};
 use moqui_lib::sync::{lock, read, write};
 
 use super::define::{Authenticate, ServiceDef, ServiceKind};
+use super::queued_authz::{Caller, Proof};
 use super::util::has_error;
 use super::validate;
 use crate::context::{AnonymousAccess, AnonymousLogin, Authz, Error, ExecutionContext, Tarpit};
@@ -58,11 +60,16 @@ pub struct CallOptions {
     /// `rollback` (plans/archive/Monitoring.md, Later: Business operations).
     pub operation_retry: bool,
     /// `generic()`: a call of a service a request or a stored row names, not one the framework's own code makes: Tools ›
-    /// Service Run and a `ServiceJob`'s run. Its entity-auto write, and each record nested in it, refuses an entity no
+    /// Service Run, a `ServiceJob`'s run and an agent's service tool. Its entity-auto write refuses an entity no
     /// generic write takes and an account's password or identity change, as Service REST and the other generic tools do
-    /// (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a defined service, which checks its own
-    /// permissions, runs as any call does, and so do the entity-auto calls it makes.
+    /// and as a record nested in any call does (`run_entity`, [`generic_entity_refusal`], [`account_write_refusal`]); a
+    /// defined service, which checks its own permissions, runs as any call does, and so do the entity-auto calls it makes.
     pub generic: bool,
+    /// The parameters are of another than the code that makes the call, as an agent's of a tool: its entity-auto write, and
+    /// each record nested in it, takes only the custom fields the user may change, as a request's own call does
+    /// ([`custom_field_refusal`]). The entity itself is not refused, as `generic` does it: whoever offered the service
+    /// chose it.
+    pub on_behalf: bool,
 }
 
 impl CallOptions {
@@ -388,14 +395,14 @@ impl Drop for RowsAside {
 /// What [`prepare_async`] decided for an async call.
 pub(super) enum AsyncCall {
     /// Queue the call with these parameters.
-    Run(BTreeMap<String, Value>),
+    Run(super::pool::CheckedCall),
     /// Queue nothing; a future gets this result at once.
     Skip(BTreeMap<String, Value>),
 }
 
 /// Java's `validateCall`, run as the caller before an async call is queued: an unknown or interface service is an error
 /// at once, the parameters are converted and validated, the caller must be authorized for the service, and
-/// `authUsername` is added. The worker then runs the call with authorization disabled, as Java's.
+/// `authUsername` is added. The worker checks the user and the authorizing grant again.
 ///
 /// Nothing is queued when the parameters failed validation: the errors are in the message facade and a future gets an
 /// empty result. Java queues the call anyway, without the authorization check, and its run fails the same validation.
@@ -418,7 +425,19 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
     if def.kind == ServiceKind::Interface {
         return Err(Error::new(format!("Cannot run interface service [{}]", def.name)));
     }
-    let mut cleaned = match validate::clean(&def, std::borrow::Cow::Borrowed(parameters), facade.as_ref()) {
+    reject_queued_credentials(parameters)?;
+    let installing = ExecutionContext::with_current(Caller::trusted_load).unwrap_or(false);
+    let _checked = if !installing && crate::user::current_user_id()?.is_some() {
+        ExecutionContext::with_current(ExecutionContext::require_authz)
+    } else {
+        None
+    };
+    let mut cleaned = match validate::clean(
+        &def,
+        std::borrow::Cow::Borrowed(parameters),
+        facade.as_ref(),
+        validate::called_from_outside(),
+    ) {
         Ok(cleaned) => cleaned,
         Err(err) if err.kind() == crate::context::ErrorKind::Validation => {
             tracing::warn!(service = %def.name, "async call not queued, input failed validation: {}", err.message());
@@ -426,36 +445,89 @@ pub(super) fn prepare_async(name: &str, parameters: &BTreeMap<String, Value>) ->
         }
         Err(err) => return Err(err),
     };
-    // As Java: the service is pushed, which checks its authorization, and popped at once, with no artifact hit.
-    let checked = ExecutionContext::with_current(|ctx| {
-        ctx.push_checked(
-            "AT_SERVICE",
-            &def.name,
-            verb_action(&def.verb),
-            Authz::required_if(def.authenticate == Authenticate::Required),
-            Tarpit::Count,
-            None,
-        )?;
-        ctx.untrack_hit();
-        ctx.pop()
-    });
-    if let Some(Err(err)) = checked {
-        return Err(err);
-    }
-    // queued from a request, an entity-auto call goes without a stamp it was given, as it would run here: the worker has
-    // no request to tell it so
+    // queued from a request, an entity-auto call goes without a stamp it was given, and is refused a custom field the user
+    // may not change, as it would run here: the worker has no request to tell it so
     if def.kind == ServiceKind::EntityAuto && from_request() {
         if let Some(facade) = &facade {
             drop_posted_stamps(facade, &def.verb, &def.noun, &mut cleaned, 0);
+            // and with its numbers read here: the worker's locale may be another
+            if crate::web::sent_by_form() {
+                facade.with_entity(&def.noun, |entity, _, _| {
+                    for (name, value) in &mut cleaned {
+                        if let Value::String(text) = &*value {
+                            if let Some(number) = form_number(entity, name, text) {
+                                *value = number;
+                            }
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+            if !ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false) {
+                if let Some(refusal) = custom_field_refusal(facade, &def.verb, &def.noun, &cleaned) {
+                    return Err(Error::new(refusal));
+                }
+            }
         }
     }
-    let username = crate::user::current_username().ok().flatten();
+    reject_queued_credentials(&cleaned)?;
+    let username = if installing {
+        None
+    } else {
+        crate::user::current_username()?
+    };
     cleaned.insert("authUsername".to_string(), username.map_or(Value::Null, Value::String));
     // The retry flag is not a declared parameter: it goes with the call to the worker's call, which takes it out.
     if let Some(retry) = parameters.get(crate::telemetry::operation::RETRY_PARAMETER) {
         cleaned.insert(crate::telemetry::operation::RETRY_PARAMETER.to_string(), retry.clone());
     }
-    Ok(AsyncCall::Run(cleaned))
+    let caller = check_queued(&def, &cleaned, Tarpit::Count, |ctx| {
+        Caller::capture(ctx, &def.name, &cleaned)
+    })?;
+    Ok(AsyncCall::Run(super::pool::CheckedCall {
+        name,
+        parameters: cleaned,
+        caller,
+        confirmed: false,
+    }))
+}
+
+/// A submitted map cannot carry a second login, even for a service that skips parameter validation. Check
+/// both forms before adding authUsername, which takes precedence over the nested form in a synchronous call.
+fn reject_queued_credentials(parameters: &BTreeMap<String, Value>) -> Result<(), Error> {
+    let password = parameters.get("authPassword");
+    let nested = match parameters.get("authUserAccount") {
+        Some(Value::Map(account)) => account.get("currentPassword"),
+        _ => None,
+    };
+    if [password, nested].into_iter().flatten().any(|value| !is_empty(value)) {
+        return Err(Error::new("Queued calls cannot switch user credentials"));
+    }
+    Ok(())
+}
+
+/// Temporarily push the exact service artifact. Untrack the check itself, even on a failed scope check.
+fn check_queued<T>(
+    def: &ServiceDef,
+    parameters: &BTreeMap<String, Value>,
+    tarpit: Tarpit,
+    check: impl FnOnce(&ExecutionContext) -> Result<T, Error>,
+) -> Result<T, Error> {
+    ExecutionContext::with_current(|ctx| {
+        ctx.push_checked(
+            "AT_SERVICE",
+            &def.name,
+            auth_action(def),
+            Authz::required_if(def.authenticate == Authenticate::Required),
+            tarpit,
+            Some(parameters),
+        )?;
+        ctx.untrack_hit();
+        let result = check(ctx);
+        ctx.pop()?;
+        result
+    })
+    .ok_or_else(|| Error::new("no execution context for queued call"))?
 }
 
 /// A call an edge node delegates to its local node (plans/archive/Edge-Node.md §5.2), after the checks this node can make:
@@ -520,7 +592,12 @@ pub fn sync_with(
     parameters: &BTreeMap<String, Value>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    sync_input(name, std::borrow::Cow::Borrowed(parameters), options)
+    sync_input(
+        name,
+        std::borrow::Cow::Borrowed(parameters),
+        options,
+        Dispatch::Ordinary,
+    )
 }
 
 /// [`sync_with`] of parameters the caller gives up: they are validated in place, not copied first.
@@ -533,13 +610,117 @@ pub fn sync_with_owned(
     parameters: BTreeMap<String, Value>,
     options: &CallOptions,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    sync_input(name, std::borrow::Cow::Owned(parameters), options)
+    sync_input(name, std::borrow::Cow::Owned(parameters), options, Dispatch::Ordinary)
+}
+
+/// [`sync_with_owned`] beside work that goes on whatever it answers (a job's word on how far it is): the errors the
+/// service leaves in the message facade are the `Err`, and none of them stays there to fail the calls after it.
+///
+/// # Errors
+///
+/// Returns the errors of [`sync`], and those the service left as messages.
+pub fn sync_apart(
+    name: &str,
+    parameters: BTreeMap<String, Value>,
+    options: &CallOptions,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let aside = ErrorsAside::push();
+    let answer = sync_with_owned(name, parameters, options);
+    let left = ExecutionContext::with_current(|ctx| {
+        let mut messages = ctx.message();
+        let left = messages.errors_string();
+        messages.clear_errors();
+        left
+    })
+    .unwrap_or_default();
+    drop(aside);
+    match answer {
+        Ok(_) if !left.is_empty() => Err(Error::new(left)),
+        other => other,
+    }
+}
+
+enum Dispatch<'a> {
+    Ordinary,
+    /// A call that was queued, with the authority it carries: its parameters were checked when it was made.
+    Queued(Option<&'a Proof>),
+    Scope,
+}
+
+pub(super) fn queued_call(
+    name: &str,
+    parameters: &BTreeMap<String, Value>,
+    options: &CallOptions,
+    proof: Option<&Proof>,
+) -> Result<BTreeMap<String, Value>, Error> {
+    sync_input(
+        name,
+        std::borrow::Cow::Borrowed(parameters),
+        options,
+        Dispatch::Queued(proof),
+    )
+}
+
+/// An optional application policy binds area and organization to deferred work. The input map is private
+/// to this dispatcher. No ordinary caller can install its own scope by invoking the configured service.
+pub(super) fn queued_scope(
+    ctx: &ExecutionContext,
+    service: &str,
+    parameters: &BTreeMap<String, Value>,
+    grant: Option<&str>,
+    submitted: Option<&serde_json::Value>,
+) -> Result<Option<serde_json::Value>, Error> {
+    let Some(hook) = ctx
+        .factory()
+        .user_facade_attr("authz", "queued-context-service")
+        .filter(|hook| !hook.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let inputs = BTreeMap::from([
+        ("serviceName".into(), Value::string(service)),
+        (
+            "parameters".into(),
+            Value::Map(parameters.clone().into_iter().collect()),
+        ),
+        ("artifactAuthzId".into(), grant.map_or(Value::Null, Value::string)),
+        (
+            "submittedScope".into(),
+            submitted.map_or(Value::Null, moqui_lib::json::from_json),
+        ),
+    ]);
+    let options = CallOptions {
+        disable_authz: true,
+        no_remember_parameters: true,
+        ignore_previous_error: true,
+        throw_on_error: true,
+        ..CallOptions::default()
+    };
+    if hook == service {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service is internal",
+        ));
+    }
+    let before = ctx.message().errors_added();
+    let result = sync_input(&hook, std::borrow::Cow::Owned(inputs), &options, Dispatch::Scope)?;
+    if ctx.message().errors_added() != before {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service refused the scope",
+        ));
+    }
+    match result.get("scope") {
+        Some(scope @ Value::Map(_)) => Ok(Some(moqui_lib::json::to_json(scope))),
+        _ => Err(Error::new(format!("Queued context service {hook} returned no scope"))),
+    }
 }
 
 fn sync_input(
     name: &str,
     parameters: std::borrow::Cow<'_, BTreeMap<String, Value>>,
     options: &CallOptions,
+    dispatch: Dispatch<'_>,
 ) -> Result<BTreeMap<String, Value>, Error> {
     // a thread whose run was ended (a job run that lost its lock or ran past its time, HL-026; a load run stopped) calls
     // no more services: its scripts end at their next step, and the Rust code it runs stops at its next call here
@@ -558,6 +739,20 @@ fn sync_input(
     let _kept = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
     // a service's own code has the whole host, also when a preview's proposed text called it (SEC-AI-102)
     let _preview = crate::script::preview::lift();
+    // A disabled outer frame does not delegate that bypass to nested services. This applies equally to
+    // Rust, JS and XML calls, including transitions and entity rules. A trusted install and a worker
+    // with no acting user still run as the system. A per-call opt-out lasts for that call only.
+    let _checked = if !options.disable_authz
+        && ExecutionContext::with_current(|ctx| {
+            ctx.authz_disabled() && ctx.top_authz_info().is_some() && !Caller::trusted_load(ctx)
+        })
+        .unwrap_or(false)
+        && crate::user::current_user_id()?.is_some()
+    {
+        ExecutionContext::with_current(ExecutionContext::require_authz)
+    } else {
+        None
+    };
     let _authz = if options.disable_authz {
         crate::context::ExecutionContext::with_current(|ctx| ctx.disable_authz())
     } else {
@@ -575,6 +770,23 @@ fn sync_input(
         (Err(err), None) => return Err(err),
     };
     let label = def.as_ref().map_or(name.as_str(), |def| def.name.as_str());
+    if matches!(dispatch, Dispatch::Scope) {
+        if delegated.is_some() {
+            return Err(Error::new("Queued context service must run locally"));
+        }
+    } else if ExecutionContext::with_current(|ctx| {
+        ctx.factory()
+            .user_facade_attr("authz", "queued-context-service")
+            .filter(|hook| !hook.trim().is_empty())
+    })
+    .flatten()
+    .is_some_and(|hook| hook == label)
+    {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            "Queued context service is internal",
+        ));
+    }
     // As Java's `callSingle`: with `ignorePreviousError` the errors so far are set aside until the call returns.
     let _set_aside = options.ignore_previous_error.then(ErrorsAside::push);
     if has_error() {
@@ -605,16 +817,33 @@ fn sync_input(
         return Err(Error::new("a local workflow cannot delegate a service call"));
     }
     if let Some(entry) = delegated {
+        if matches!(dispatch, Dispatch::Queued(Some(_))) {
+            return Err(Error::new(
+                "Queued user authority cannot be transferred to another node",
+            ));
+        }
         return delegate_checked(&name, def.as_deref(), &entry, &parameters);
     }
     let Some(def) = def else {
         return Err(Error::new(format!("Service {name} not found")));
     };
+    if def.internal && !command {
+        return Err(Error::of_kind(
+            crate::context::ErrorKind::Unauthorized,
+            format!("Service {} is internal: only another service calls it", def.name),
+        ));
+    }
     let _profile = crate::telemetry::profile::operation(&def.name);
     super::coverage::record(&def.name);
     // Java's `currentParameters`: what a pre-validate rule sets is what is validated.
     // the credentials of the call as given, before a rule changes them (they log in after validation)
     let credentials = auth_credentials(&parameters);
+    if let Dispatch::Queued(Some(proof)) = dispatch {
+        reject_queued_credentials(&parameters)?;
+        // A service's pre-validate and pre-auth rules can have effects. Check the original parameters before
+        // those rules, then verify the actual frame again with any changes they made.
+        check_queued(&def, &parameters, Tarpit::Skip, |_| proof.verify(&def.name))?;
+    }
     let mut input = parameters;
     let mut operation_retry = options.operation_retry;
     if let Some(retry) = input.get(crate::telemetry::operation::RETRY_PARAMETER) {
@@ -627,7 +856,8 @@ fn sync_input(
     // Input that fails its checks is validation errors in the message facade and no run, as in Java: the caller sees
     // the errors (a screen shows them by their fields) instead of a failed call.
     let mark = crate::context::ExecutionContext::with_current(|ctx| ctx.message().error_mark());
-    let mut cleaned = match validate::clean(&def, input, facade.as_ref()) {
+    let outside = !matches!(dispatch, Dispatch::Queued(_)) && validate::called_from_outside();
+    let mut cleaned = match validate::clean(&def, input, facade.as_ref(), outside) {
         Ok(cleaned) => cleaned,
         Err(err) if err.kind() == crate::context::ErrorKind::Validation && options.soft_validate => {
             if let Some(mark) = mark {
@@ -690,6 +920,9 @@ fn sync_input(
     // The service goes on the artifact stack, so the entity operations it makes inherit its
     // authorization. Only a service that requires authentication needs an allow record.
     let _frame = ServiceFrame::push(&def, &cleaned, options.no_remember_parameters)?;
+    if let Dispatch::Queued(Some(proof)) = dispatch {
+        proof.verify(&def.name)?;
+    }
     let facade = facade.ok_or_else(|| Error::new("no entity facade is installed"))?;
     let guard = crate::service::semaphore::take(&def, &cleaned, &facade)?;
     let entity_name = if def.kind == ServiceKind::EntityAuto && !def.noun.is_empty() {
@@ -744,7 +977,14 @@ fn sync_input(
             note_skipped_call();
             return Ok(());
         }
-        let ran = execute(&def, &cleaned, &facade, options.generic, command);
+        let call = AutoCall {
+            generic: options.generic,
+            on_behalf: options.on_behalf,
+            command,
+            trusted_load: false,
+            from_request: from_request(),
+        };
+        let ran = execute(&def, &cleaned, &facade, call);
         // As Java's `finally` after the runner: tx-rollback rules are registered once the service ran, with its results,
         // empty when it failed. tx-commit is last so a post-service entity write can still register the feed schedule
         // hook.
@@ -1017,14 +1257,7 @@ impl ServiceFrame {
         }
         let authz = Authz::required_if(def.authenticate == Authenticate::Required);
         let outcome = crate::context::ExecutionContext::with_current(|ctx| {
-            ctx.push_checked(
-                "AT_SERVICE",
-                &def.name,
-                auth_action(def),
-                authz,
-                Tarpit::Count,
-                Some(parameters),
-            )?;
+            ctx.push_sync_service(&def.name, auth_action(def), authz, parameters)?;
             let remembered = (!def.no_remember_parameters && !no_remember).then_some(parameters);
             ctx.set_hit_detail(Some(&def.service_type), remembered);
             Ok(())
@@ -1120,9 +1353,8 @@ fn register_tx_commit(
 /// rules run on a service worker, in a context and transaction of their own. A sim session never really commits, so
 /// its rules do not run.
 ///
-/// They run under the authorization the call has here, with its frame on the stack, as its other rules run inline:
-/// by the commit the frames that authorized the call (a screen transition's, say) are gone, and the rules' service
-/// calls would be decided against an empty stack. They can do no more than the call's own rules could.
+/// The worker restores the submitting actor and rechecks the original service frame before running the rules.
+/// Unattended work registered under disabled authorization retains that system context.
 ///
 /// A pattern rule runs here as at any other `when`. Java's `registerTx` compares the rule's service name, the pattern
 /// text, to the called name, so its pattern tx rules never run (an accepted difference, P7a-15).
@@ -1147,24 +1379,38 @@ fn register_tx_rules(
             &format!("the {when} rules of {service}"),
         )?;
     }
+    let caller = ExecutionContext::with_current(|ctx| {
+        // Even a service explicitly run with authorization off cannot enqueue its rules as an ungranted user.
+        // An ordinary checked service already has its authorized frame on the stack.
+        if (ctx.authz_disabled() || ctx.top_authz_info().is_some_and(|frame| frame.spec_fixture))
+            && !Caller::trusted_load(ctx)
+            && crate::user::current_user_id()?.is_some()
+        {
+            let _checked = ctx.require_authz();
+            let def = resolve(service, current_facade().as_ref())?;
+            check_queued(&def, parameters, Tarpit::Skip, |ctx| {
+                Caller::capture(ctx, service, parameters)
+            })
+        } else {
+            Caller::capture(ctx, service, parameters)
+        }
+    })
+    .ok_or_else(|| LibError::from(Error::new("no execution context for transaction rules")))??;
     let rules = super::pool::TxRules {
+        caller,
         service: service.to_string(),
         when: when.to_string(),
         parameters: parameters.clone(),
         results: results.cloned(),
         authz: ExecutionContext::with_current(ExecutionContext::registered_authz).unwrap_or_default(),
+        only: None,
     };
     // Tx-commit rules are kept in the outbox, written in this transaction, so a crash before they run does not lose
     // them; their run deletes the row (HL-025). A sim session writes none.
     let outbox = match current_facade() {
-        Some(facade) if when == "tx-commit" && !sim => super::outbox::write(
-            &facade,
-            tx,
-            &rules,
-            crate::user::current_username().ok().flatten().as_deref(),
-            super::pool::current_origin().as_ref(),
-        )
-        .map_err(LibError::from)?,
+        Some(facade) if when == "tx-commit" && !sim => {
+            super::outbox::write(&facade, tx, &rules).map_err(LibError::from)?
+        }
         _ => None,
     };
     // A scheduled delivery has no immediate owner. Leave its first claim to the scheduler.
@@ -1187,10 +1433,12 @@ fn register_tx_rules(
     }
 }
 
-/// Run the `when` rules of `service` in a transaction of their own, on the current context: the worker side of
-/// [`register_tx_rules`], from the service queue, from the outbox or from a queued job. With `outbox`, the row is
-/// deleted first in that transaction, so the rules' effects and its delete commit together, and a row another run took
-/// already runs nothing (HL-025).
+/// Run the `when` rules of `service` on the current context: the worker side of [`register_tx_rules`], from the service
+/// queue, from the outbox or from a queued job. Each rule runs in a transaction of its own, inside the run's; a rule that
+/// fails is logged and the others still run (`seca::run_tx_phase_rules`). With `outbox`, the row is deleted first in
+/// the run's transaction, and a row another run took already runs nothing (HL-025); when rules failed, a row naming
+/// only them is written in its place in that transaction, counting the attempt, so a later run tries them alone and the
+/// rules that ran are not run again.
 pub(crate) fn run_tx_rules(
     factory: &crate::context::ExecutionContextFactory,
     rules: &mut super::pool::TxRules,
@@ -1200,43 +1448,84 @@ pub(crate) fn run_tx_rules(
         .entity()
         .ok_or_else(|| Error::new("no entity facade is installed"))?;
     let tx = facade.default_transactions()?;
+    let kept = rules.clone();
     let super::pool::TxRules {
         service,
         when,
         parameters,
         results,
         authz,
+        caller,
+        only,
     } = rules;
-    // Under the service's frame with the authorization it had when it registered them, as its other rules run.
-    let action = resolve(service, Some(&facade)).map_or("all", |def| verb_action(&def.verb));
-    let _restored = ExecutionContext::with_current(|ctx| ctx.restore_authz(authz, "AT_SERVICE", service, action));
-    tx.run(TransactionAttribute::UseOrBegin, None, || {
-        if let Some(entry) = outbox {
-            if !super::outbox::take(&facade, entry).map_err(LibError::from)? {
-                tracing::info!(service = %service, when = %when, outbox = %entry.id, "the outbox delivery is no longer current");
-                return Ok(());
+    ExecutionContext::with_current(|ctx| {
+        // The rules may change parameters. Keep the checked inputs for restoring the original scope.
+        let inputs = parameters.clone();
+        caller.with_authority(ctx, service, &inputs, |proof| {
+            let _restored;
+            let _checked;
+            if let Some(proof) = proof {
+                let def = resolve(service, Some(&facade))?;
+                _checked = ServiceFrame::push(&def, parameters, true)?;
+                proof.verify(&def.name)?;
+            } else {
+                let def = resolve(service, Some(&facade)).ok();
+                let action = def.as_deref().map_or("all", auth_action);
+                _restored = ctx.restore_authz(authz, "AT_SERVICE", service, action);
             }
-        }
-        super::seca::run_seca_rules(service, when, parameters, results.as_mut()).map_err(Into::into)
+            tx.run(TransactionAttribute::UseOrBegin, None, || {
+                let mut attempts = None;
+                if let Some(entry) = outbox {
+                    match super::outbox::take(&facade, entry).map_err(LibError::from)? {
+                        Some(counted) => attempts = Some(counted + 1),
+                        None => {
+                            tracing::info!(service = %service, when = %when, outbox = %entry.id, "the outbox delivery is no longer current");
+                            return Ok(());
+                        }
+                    }
+                }
+                let failed = super::seca::run_tx_phase_rules(service, when, parameters, results.as_mut(), only.as_deref(), |body| {
+                    tx.run(TransactionAttribute::ForceNew, None, || body().map_err(Into::into))
+                        .map_err(Into::into)
+                });
+                if let (Some(attempts), false) = (attempts, failed.is_empty()) {
+                    super::outbox::write_failed(&facade, &tx, &kept, &failed, attempts).map_err(LibError::from)?;
+                }
+                Ok(())
+            })
+            .map_err(Into::into)
+        })
     })
-    .map_err(Into::into)
+    .ok_or_else(|| Error::new("no execution context for transaction rules"))?
 }
 
-/// Java's `ServiceCallSpecial.registerOnCommit` and `registerOnRollback`: run `name` asynchronously once the
-/// transaction in place commits (`on_commit`) or rolls back.
+/// When a service registered by [`register_on_end`] runs, and where.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnEnd {
+    /// On a service worker once the transaction commits (Java's `ServiceCallSpecial.registerOnCommit`).
+    Commit,
+    /// On a service worker once the transaction rolls back (`registerOnRollback`).
+    Rollback,
+    /// On this thread as soon as the transaction has committed, before the caller goes on: for work of the change's own
+    /// whose outcome the caller's user is told of with it, and which must not undo the change
+    /// ([`super::pool::run_here`]).
+    CommitHere,
+}
+
+/// Java's `ServiceCallSpecial.registerOnCommit` and `registerOnRollback`: run `name` once the transaction in place
+/// commits or rolls back, as `when` says.
 ///
 /// The call is checked now, as an async call made here is ([`prepare_async`]): its input is validated and the caller
 /// must be authorized for it, against the artifact stack in place, whose screen or service may authorize it by
 /// inheritance. When the transaction ends those frames are gone (a screen transition commits after its screens are
-/// popped), so the call is queued then as the user who registered it without a second check, and runs with
-/// authorization disabled, as every checked async call does. A call refused here is an error and nothing is
-/// registered; in a sim session nothing is registered either, since its transaction never really commits.
+/// popped), so the run rechecks the granting artifact and service as the user who registered the call. A call
+/// refused here is an error and nothing is registered. A sim session registers nothing because it never commits.
 ///
 /// # Errors
 ///
 /// Returns an error for an unknown service, when no transaction is in place, or when the caller may not run the
 /// service.
-pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, on_commit: bool) -> Result<(), Error> {
+pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, when: OnEnd) -> Result<(), Error> {
     let name = canonical(name);
     let facade = current_facade().ok_or_else(|| Error::new("no entity facade is installed"))?;
     resolve(&name, Some(&facade))?;
@@ -1250,24 +1539,68 @@ pub fn register_on_end(name: &str, parameters: &BTreeMap<String, Value>, on_comm
     // a value leased from a vault stays in its operation: never a queued call's parameter (Vault-Instances §3.7)
     crate::vault_hooks::refuse_leased(&format!("call of {name} at the end of the transaction"), parameters)
         .map_err(Error::from)?;
-    let parameters = match prepare_async(&name, parameters)? {
-        AsyncCall::Run(parameters) => parameters,
+    let call = match prepare_async(&name, parameters)? {
+        AsyncCall::Run(call) => call,
         // A sim session, or input that failed validation, whose errors are in the message facade.
         AsyncCall::Skip(_) => return Ok(()),
     };
-    let call = super::pool::CheckedCall::new(name, parameters);
-    let hook = move || {
+    let submit = move || {
         let name = call.name.clone();
-        if let Err(err) = factory.service_pools().submit_checked(&factory, call) {
+        if when == OnEnd::CommitHere {
+            super::pool::run_here(&factory, &call);
+        } else if let Err(err) = factory.service_pools().submit_checked(&factory, call) {
             tracing::error!(error = %err, "Could not run service {name} registered for the end of the transaction");
         }
     };
-    if on_commit {
-        tx.on_commit(hook)?;
-    } else {
-        tx.on_rollback(hook)?;
+    match when {
+        OnEnd::Commit | OnEnd::CommitHere => tx.on_commit(submit)?,
+        OnEnd::Rollback => tx.on_rollback(submit)?,
     }
     Ok(())
+}
+
+/// A call checked as its caller and not given to the service workers yet ([`hold_call`]). It does not keep its server.
+pub struct HeldCall {
+    factory: std::sync::Weak<crate::context::ExecutionContextFactory>,
+    call: super::pool::CheckedCall,
+    /// Of what held it, and not of what submits it.
+    trace_context: Option<crate::telemetry::TraceContext>,
+}
+
+impl HeldCall {
+    /// Run it on a service worker as the user it was held for, without waiting for it, as an async call. `told` hears once
+    /// what became of it, on the thread where that is known: this one when it is not queued.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when its server is gone, or the call can neither be queued nor stored.
+    pub fn submit(self, told: impl FnOnce(super::HeldEnd) + Send + 'static) -> Result<(), Error> {
+        let told = super::pool::HeldBy::new(told);
+        let gone = || Error::new(format!("the server of the call of {} is gone", self.call.name));
+        let factory = self.factory.upgrade().ok_or_else(gone)?;
+        let job = super::pool::CallJob::held(self.call, Arc::clone(&factory), self.trace_context, told);
+        factory.service_pools().submit_job(job)
+    }
+}
+
+/// An async call of `name` checked now, as [`async_call`] does, for its caller to give to the service workers later: work
+/// that waits its turn on no thread. None where an async call would queue nothing (input that failed validation, a sim
+/// session).
+///
+/// # Errors
+///
+/// Returns an error for an unknown service, or when the caller may not run it.
+pub fn hold_call(name: &str, parameters: &BTreeMap<String, Value>) -> Result<Option<HeldCall>, Error> {
+    let factory = super::pool::capture_factory()?;
+    crate::vault_hooks::refuse_leased(&format!("call of {name} that waits"), parameters).map_err(Error::from)?;
+    Ok(match prepare_async(name, parameters)? {
+        AsyncCall::Run(call) => Some(HeldCall {
+            factory: Arc::downgrade(&factory),
+            call,
+            trace_context: crate::telemetry::capture(),
+        }),
+        AsyncCall::Skip(_) => None,
+    })
 }
 
 /// Java's `ServiceCallback`: told the in-parameters and the results of each call of a service, or its error.
@@ -1316,6 +1649,35 @@ pub(crate) fn canonical(name: &str) -> String {
         }
     }
     name.to_string()
+}
+
+/// The name of the service that a call of `name` runs, written the one way a definition has it: `update-Thing` and
+/// `updateThing` of a defined one as `update#Thing`, and an entity by its short name or alias whole (`update#users` is
+/// `update#moqui.security.UserAccount`). One that is not known is as it is named.
+pub fn whole_name(name: &str) -> String {
+    known_name(name).unwrap_or_else(|| dashed(&canonical(name)))
+}
+
+/// [`whole_name`] of `name` where it is a service that is defined or a write of an entity there is; `None` of any other text.
+pub fn known_name(name: &str) -> Option<String> {
+    let name = canonical(name);
+    let defined = super::define::defined_name;
+    if let Some(known) = defined(&name).or_else(|| defined(&dashed(&name))) {
+        return Some(known);
+    }
+    let (verb, noun) = name.split_once('#').filter(|(verb, _)| !verb.contains('.'))?;
+    let entity = crate::entity::info::entity_full_name(&current_facade()?, noun)?;
+    Some(format!("{verb}#{entity}"))
+}
+
+/// `a.b.run-Thing` as `a.b.run#Thing`, as a data file has it.
+fn dashed(name: &str) -> String {
+    match name.rsplit_once('.') {
+        Some((path, last)) if !name.contains('#') && last.contains('-') => {
+            format!("{path}.{}", last.replacen('-', "#", 1))
+        }
+        _ => name.to_string(),
+    }
 }
 
 /// The implicit entity-auto definitions made, by service name, kept with the facade whose entities they name. One
@@ -1388,6 +1750,34 @@ pub(crate) fn context_in_params(name: &str) -> Option<Arc<[super::define::ParamD
         return None;
     }
     validate::declared_in(&def, facade.as_ref()).ok()
+}
+
+/// Which of `names` the service `name` declares as results and not as in-parameters, and did not give (`given`).
+pub(crate) fn left_out(name: &str, names: &[String], given: impl Fn(&str) -> bool) -> Vec<String> {
+    let Ok(def) = resolve(&canonical(name), current_facade().as_ref()) else {
+        return Vec::new();
+    };
+    let declares =
+        |params: &[super::define::ParamDef], name: &str| params.iter().any(|param| param.name.as_str() == name);
+    let (takes, gives) = (
+        super::define::merged_in_params(&def),
+        super::define::merged_out_params(&def),
+    );
+    names
+        .iter()
+        .filter(|name| declares(&gives, name) && !declares(&takes, name) && !given(name))
+        .cloned()
+        .collect()
+}
+
+/// Whether a call of `name` with the whole context leaves out the maps in it: an entity-auto service that a screen calls
+/// (a transition, or an action of one). Its call takes the context as it is, and what a screen's context holds came with
+/// the request; a screen that writes nested records passes them in its in-map.
+pub(crate) fn context_without_maps(name: &str) -> bool {
+    if ExecutionContext::with_current(ExecutionContext::in_service_body).unwrap_or(false) {
+        return false;
+    }
+    resolve(&canonical(name), current_facade().as_ref()).is_ok_and(|def| def.kind == ServiceKind::EntityAuto)
 }
 
 /// What a call reads from its input besides its declared in-parameters ([`context_in_params`]).
@@ -1469,12 +1859,18 @@ impl ToolService {
     ///
     /// # Errors
     ///
-    /// Returns an error when no service has that name, or it is an interface.
+    /// Returns an error when no service has that name, or it is an interface or internal.
     pub fn of(name: &str) -> Result<Self, Error> {
         let def = resolve(&canonical(name), current_facade().as_ref())?;
         if def.kind == ServiceKind::Interface {
             return Err(Error::new(format!(
                 "{} is an interface service, which cannot run",
+                def.name
+            )));
+        }
+        if def.internal {
+            return Err(Error::new(format!(
+                "{} is internal: only another service calls it",
                 def.name
             )));
         }
@@ -1510,7 +1906,8 @@ impl ToolService {
     }
 
     /// The input as a call checks it: converted, defaulted, unknown names dropped when the service validates its
-    /// input. The validation errors the check adds to the message facade are taken out again.
+    /// input. The validation errors the check adds to the message facade are taken out again. For an agent's tools,
+    /// whose arguments come from outside a service even where the run is one.
     ///
     /// # Errors
     ///
@@ -1521,6 +1918,7 @@ impl ToolService {
             &self.def,
             std::borrow::Cow::Borrowed(parameters),
             current_facade().as_ref(),
+            true,
         );
         if let Some(mark) = mark {
             ExecutionContext::with_current(|ctx| ctx.message().take_errors_since(mark));
@@ -1614,18 +2012,20 @@ fn verb_action(verb: &str) -> &'static str {
     }
 }
 
-/// Run the service's body. `generic`: the call is a generic one ([`CallOptions::generic`]), which an entity-auto body
-/// checks.
+/// Run the service's body. `call` is for an entity-auto one.
 fn execute(
     def: &ServiceDef,
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
-    generic: bool,
-    command: bool,
+    call: AutoCall,
 ) -> Result<BTreeMap<String, Value>, LibError> {
     // what it does outside the database is refused whole, before a part of it is done
     if let Some(effect) = def.outside_effect {
         crate::entity::fence::check_effect(effect, &def.name)?;
+    }
+    // a component's own crate's too, which are of another kind
+    if matches!(def.kind, ServiceKind::Rust | ServiceKind::Native) {
+        crate::context::proposed::refuse_service(&def.name, &def.location)?;
     }
     match def.kind {
         ServiceKind::Rust => match def.rust_fn {
@@ -1678,15 +2078,7 @@ fn execute(
                 .map_err(|err| LibError::new(err.message()).with_source(err))
             })
         }
-        ServiceKind::EntityAuto => {
-            let call = AutoCall {
-                generic,
-                command,
-                trusted_load: false,
-                from_request: from_request(),
-            };
-            run_entity(facade, &def.verb, &def.noun, parameters, 0, call)
-        }
+        ServiceKind::EntityAuto => run_entity(facade, &def.verb, &def.noun, parameters, 0, call),
         ServiceKind::Inline => run_inline(def, parameters),
     }
 }
@@ -1780,11 +2172,11 @@ pub fn generic_entity_refusal(
     let full_name = facade
         .with_entity(entity_name, |entity, _, _| Ok(entity.full_name.clone()))
         .unwrap_or_else(|_| entity_name.to_string());
-    let refused = (sensitive::is_generic_write_refused(&full_name) || sensitive::is_generic_write_refused(entity_name))
+    let refused = sensitive::is_write_refused(facade, entity_name)
         && !(sensitive::is_secret_config_entity(&full_name) && crate::user::is_in_group("ADMIN")?);
     if refused || sensitive::account_owned_email_server(facade, &full_name, parameters)? {
         return Ok(Some(format!(
-            "Entity {full_name} is written only by its own services, not by a generic call of its entity-auto services"
+            "Entity {full_name} is written only by its own services, not by a generic call of its entity-auto services nor as a record nested in another"
         )));
     }
     Ok(None)
@@ -1861,12 +2253,79 @@ struct AutoCall {
     trusted_load: bool,
     /// A non-generic call made inside the body of a service.
     command: bool,
-    /// A generic call ([`CallOptions::generic`]): the record and each nested one is refused where a generic write is
-    /// refused. The framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not.
+    /// A generic call ([`CallOptions::generic`]): the record is refused where a generic write is refused. The
+    /// framework's own calls (a service's or screen's `service-call`, [`store_entity`]) are not; a record nested in
+    /// one is, whoever calls ([`run_entity`]).
     generic: bool,
+    /// [`CallOptions::on_behalf`].
+    on_behalf: bool,
     /// An entity-auto call made from a request ([`from_request`]): a `lastUpdatedStamp` it was given is not written
     /// ([`posted_stamp_kept`]).
     from_request: bool,
+}
+
+impl AutoCall {
+    /// Whether what is written is whatever someone outside gave: a generic call, one made for another, or one a request
+    /// makes with no service between them. A service's own body decided what it writes, and a load is trusted.
+    fn direct(self) -> bool {
+        self.generic || self.on_behalf || (self.from_request && !self.command && !self.trusted_load)
+    }
+}
+
+/// Why an entity-auto `verb` of `noun` with `parameters` is refused to the current user for its custom fields, or None: it
+/// sets one they may not change, in the record or one nested in it, or picks the records to delete by one they do not see
+/// (docs/data/Custom-Fields.md). For a call whose parameters are not its caller's own.
+#[must_use]
+pub fn custom_field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<String> {
+    nested_field_refusal(facade, verb, noun, parameters, 0)
+}
+
+fn nested_field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+    depth: u32,
+) -> Option<String> {
+    if depth > 8 {
+        return None;
+    }
+    if let Some(refusal) = field_refusal(facade, verb, noun, parameters) {
+        return Some(refusal);
+    }
+    if verb == "delete" {
+        return None;
+    }
+    parameters
+        .iter()
+        .filter(|(key, value)| !reserved(key) && matches!(value, Value::Map(_) | Value::List(_)))
+        .find_map(|(key, value)| {
+            // the links that a call writes through ([`nest`]), which is never a load
+            let link = link_for(facade, noun, key, false).ok().flatten()?;
+            nested_maps(value)
+                .iter()
+                .find_map(|child| nested_field_refusal(facade, "store", &link.entity, child, depth + 1))
+        })
+}
+
+/// [`custom_field_refusal`] of one record.
+fn field_refusal(
+    facade: &EntityFacade,
+    verb: &str,
+    noun: &str,
+    parameters: &BTreeMap<String, Value>,
+) -> Option<String> {
+    use crate::entity::custom_fields;
+    if verb == "delete" {
+        custom_fields::condition_refusal(facade, noun, parameters.keys().map(String::as_str))
+    } else {
+        custom_fields::write_refusal(facade, noun, parameters)
+    }
 }
 
 /// Whether the current call comes from outside: a web request runs, or a screen render does (a transition or an action
@@ -1919,6 +2378,12 @@ fn row_exists(facade: &EntityFacade, noun: &str, parameters: &BTreeMap<String, V
     found().unwrap_or(false)
 }
 
+/// The number a form's `text` is for the field `name` of `entity`, read by the user's locale: `65.000` is 65000 in German.
+/// None for a field of another type, and for text that is not a number.
+fn form_number(entity: &moqui_db::model::EntityDefinition, name: &str, text: &str) -> Option<Value> {
+    moqui_entity::hooks::typed_number(text, &entity.field(name)?.java_type)
+}
+
 /// Take a `lastUpdatedStamp` out of the parameters of an entity-auto call made from a request, and out of the records
 /// nested in them (each stored, as [`nest`] runs it), unless [`posted_stamp_kept`] keeps it: as the call would if it
 /// ran here. A nested record's key takes what [`fill_link`] gives it from its parent's parameters. As [`run_entity`],
@@ -1941,7 +2406,7 @@ fn drop_posted_stamps(
         if reserved(key) {
             continue;
         }
-        let Ok(Some(link)) = link_for(facade, noun, key) else {
+        let Ok(Some(link)) = link_for(facade, noun, key, false) else {
             continue;
         };
         let children: Vec<&mut Value> = if matches!(value, Value::Map(_)) {
@@ -1974,7 +2439,9 @@ fn drop_posted_stamps(
     }
 }
 
-/// An entity-auto write of `noun` and the records nested in it.
+/// An entity-auto write of `noun` and the records nested in it. A nested record is one of a relationship the entity
+/// declares and that may be written through it ([`link_for`]), and but in a load never of an entity only its own services
+/// write: a service that writes one of those calls it for that entity.
 fn run_entity(
     facade: &EntityFacade,
     verb: &str,
@@ -1986,14 +2453,19 @@ fn run_entity(
     if depth > 8 {
         return Err(LibError::new("nested entity-auto is too deep"));
     }
-    if call.generic {
+    if call.generic || (depth > 0 && !call.trusted_load) {
         let refusal = match generic_entity_refusal(facade, noun, parameters) {
             Ok(None) => account_write_refusal(facade, verb, noun, parameters)?,
             Ok(refusal) => refusal,
             Err(err) => return Err(LibError::new(err.message())),
         };
         if let Some(refusal) = refusal {
-            tracing::warn!(entity = %noun, "{refusal}");
+            tracing::warn!(entity = %noun, nested = depth > 0, "{refusal}");
+            return Err(LibError::new(refusal));
+        }
+    }
+    if call.direct() {
+        if let Some(refusal) = field_refusal(facade, verb, noun, parameters) {
             return Err(LibError::new(refusal));
         }
     }
@@ -2010,10 +2482,10 @@ fn run_entity(
     let drop_stamp = call.from_request && !posted_stamp_kept(facade, verb, noun, parameters);
     let settable = |entity: &moqui_db::model::EntityDefinition, key: &str, value: &Value| {
         !reserved(key)
-            && entity
-                .field(key)
-                .is_some_and(|f| call.trusted_load || !f.is_creation_stamp())
-            && !matches!(value, Value::Map(_) | Value::List(_))
+            && entity.field(key).is_some_and(|f| {
+                (call.trusted_load || !f.is_creation_stamp())
+                    && (f.is_json() || !matches!(value, Value::Map(_) | Value::List(_)))
+            })
             && !(drop_stamp && key == "lastUpdatedStamp")
     };
     let pk_names = crate::entity::cache::pk_field_names(facade, noun)?;
@@ -2031,13 +2503,18 @@ fn run_entity(
         .collect();
     let reasons = (!reasons.is_empty()).then(|| crate::script::ContextFrame::push_entries(reasons));
     // A blank form field posts "": as Java's `setFields` with setIfEmpty (`EntityJavaUtil.setFieldsEv`), an empty text is
-    // null for every field (a drop-down left empty clears a foreign key, which "" would fail).
+    // null for every field (a drop-down left empty clears a foreign key, which "" would fail). A form's number text is
+    // read by the user's locale, as a typed service parameter's is ([`form_number`]).
+    let by_form = !call.trusted_load && crate::web::sent_by_form();
     let fields = facade.with_entity(noun, |entity, _, _| {
         Ok(parameters
             .iter()
             .filter(|(key, value)| settable(entity, key, value))
             .map(|(key, value)| match value {
                 Value::String(text) if text.is_empty() => (key, Value::Null),
+                Value::String(text) if by_form => {
+                    (key, form_number(entity, key, text).unwrap_or_else(|| value.clone()))
+                }
                 _ => (key, value.clone()),
             })
             .collect::<Vec<_>>())
@@ -2100,9 +2577,15 @@ fn run_entity(
         }
     }
     let mut status_out = BTreeMap::new();
+    let posted = call.from_request && !call.trusted_load;
     match verb {
         "update" => {
-            check_status(facade, noun, &record, pk_names, parameters, &mut status_out)?;
+            // A row the user does not find has no status to check the new one against. The finds of the entity and the
+            // update may be authorized by different records, so the update alone need not refuse it; the answer is the
+            // same whether the row is not there or is hidden from the user.
+            if check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)? == Some(false) {
+                return Err(LibError::new(facade.missing_update(noun, record.fields())));
+            }
             record.update(facade)?
         }
         "create" => {
@@ -2118,7 +2601,7 @@ fn run_entity(
             {
                 // Java's store checks status with one uncached read. A missing row is created
                 // directly; other stores choose create/update through EntityValue.refresh.
-                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out)? {
+                if check_status(facade, noun, &record, pk_names, parameters, &mut status_out, posted)? == Some(true) {
                     record.create_or_update(facade)?;
                 } else {
                     record.create(facade)?;
@@ -2142,8 +2625,10 @@ fn run_entity(
 }
 
 /// `EntityAutoServiceRunner.deleteEntity`: every primary key field is needed, and `*` in one or more of them deletes
-/// each record that matches the other fields given. Java deletes only the named records, not nested ones: deleting
-/// children after the parent would break their foreign keys, and before it would delete rows the caller never named.
+/// each record that matches the other fields, and keys of a json field, given; it is refused when names the entity does
+/// not have are all that is given beside the `*`, as a mistyped name would take every record. Java deletes only the named
+/// records, not nested ones: deleting children after the parent would break their foreign keys, and before it would
+/// delete rows the caller never named.
 fn delete_entity(
     facade: &EntityFacade,
     noun: &str,
@@ -2163,16 +2648,33 @@ fn delete_entity(
     let wildcard = |name: &str| parameters.get(name).and_then(Value::as_str) == Some("*");
     if pk_names.iter().any(|name| wildcard(name)) {
         let fields = facade.with_entity(noun, |entity, _, _| {
-            Ok(entity.fields.iter().map(|field| field.name.clone()).collect::<Vec<_>>())
+            let mut fields: Vec<String> = entity.fields.iter().map(|field| field.name.clone()).collect();
+            // `customFields.severity`: one that is no key is an error of the find
+            let key = |name: &&String| JsonKey::split(name).is_some_and(|(field, _)| entity.is_json_field(field));
+            fields.extend(parameters.keys().filter(key).cloned());
+            Ok(fields)
         })?;
         let mut find = facade.find(noun)?;
-        for field in fields {
-            if wildcard(&field) {
+        let mut narrowed = false;
+        for field in &fields {
+            if wildcard(field) {
                 continue;
             }
-            if let Some(value) = parameters.get(&field).filter(|value| !is_empty(value)) {
-                find = find.eq(&field, value.clone());
+            if let Some(value) = parameters.get(field).filter(|value| !is_empty(value)) {
+                find = find.eq(field, value.clone());
+                narrowed = true;
             }
+        }
+        let unknown: Vec<&str> = parameters
+            .iter()
+            .filter(|(name, value)| !is_empty(value) && !reserved(name) && !fields.contains(name))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        if !narrowed && !unknown.is_empty() {
+            return Err(LibError::new(format!(
+                "{noun} does not have {}: nothing given narrows which records to delete",
+                unknown.join(", ")
+            )));
         }
         for row in find.list()?.iter() {
             row.delete(facade)?;
@@ -2247,7 +2749,10 @@ fn nest(
         if children.is_empty() {
             continue;
         }
-        let Some(link) = link_for(facade, noun, key)? else {
+        let Some(link) = link_for(facade, noun, key, call.trusted_load)? else {
+            if facade.with_entity(key, |_, _, _| Ok(())).is_ok() {
+                tracing::warn!(entity = %noun, key = %key, "A nested record is not stored: not a relationship the entity declares and may write");
+            }
             continue;
         };
         for mut child in children {
@@ -2327,7 +2832,11 @@ struct FieldSnap {
     is_pk: bool,
 }
 
-fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Link>, LibError> {
+/// Where the records under `key` of a `parent` record go: the entity of the relationship of that name which the parent
+/// declares, one that may be written through it (`mutable`). A load's records (`by_entity`, [`AutoCall::trusted_load`])
+/// may name one the model made (the reverse of a relationship that points at the parent) and any other entity too. None
+/// for any other key, whose value is not read.
+fn link_for(facade: &EntityFacade, parent: &str, key: &str, by_entity: bool) -> Result<Option<Link>, LibError> {
     facade.with_entity(parent, |entity, _, model| {
         let parent_pks = entity
             .pk_field_names()
@@ -2335,8 +2844,9 @@ fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Lin
             .map(str::to_string)
             .collect::<Vec<_>>();
         if let Some(relationship) = entity.relationship(key) {
-            let key_is_entity = model.entity(key).is_ok();
-            if relationship.mutable || key_is_entity {
+            let key_is_entity = || model.entity(key).is_ok();
+            let writable = relationship.mutable && (by_entity || !relationship.is_auto_reverse);
+            if writable || (by_entity && key_is_entity()) {
                 let target = model.entity(&relationship.related_entity_name)?;
                 let fields = snap_fields(target);
                 let pairs = expand_key_map(&relationship.relationship_type, &relationship.key_map, &fields);
@@ -2353,6 +2863,9 @@ fn link_for(facade: &EntityFacade, parent: &str, key: &str) -> Result<Option<Lin
                     &fields,
                 )));
             }
+        }
+        if !by_entity {
+            return Ok(None);
         }
         if let Ok(target) = model.entity(key) {
             let fields = snap_fields(target);

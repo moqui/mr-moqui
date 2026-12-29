@@ -5,7 +5,7 @@ description: Use when the user wants a spec of a service from what it did when r
 kind: procedure
 screens: [/apps/dev]
 requires: [moqui-specs, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [spec, test, try, checkData]
 risk: reversible

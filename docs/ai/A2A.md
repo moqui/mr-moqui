@@ -37,7 +37,7 @@ The server is off by default; while it is off `/a2a` and `/.well-known/agent-car
   in (System › LLM › Agents). `a2aSkillsJson` (an array of A2A `AgentSkill` objects) describes the agent's skills on the
   extended card; without it the card lists one skill for the agent.
 - A caller needs the `A2aServerUse` and `AgentUse` permissions, which a user with `EXTERNAL_USER` (an app's outside users,
-  such as client contacts) never holds, whatever group grants them. What the agent may do is the caller's authority
+  such as client contacts) or a [guarded account](Guarded-Accounts.md) never holds, whatever group grants them. What the agent may do is the caller's authority
   intersected with the agent's role group and tool policy, as everywhere (plan 4.3).
 - `public-url` is the base URL advertised in the cards (the interfaces are `<base>/a2a`); without it the request's
   scheme and `Host`, and a proxy's `X-Forwarded-Proto` and `X-Forwarded-Host` only with
@@ -52,7 +52,7 @@ only over TLS, a believed proxy's https or from a client on this machine (behind
 not the proxy's loopback address). Without credentials the answer is 401 with
 `WWW-Authenticate: Bearer realm="a2a", Basic realm="a2a"`; a user without the permissions is 403. When an `LlmApiClient` row
 with the `a2a` scope names the credential (System › LLM › Gateway), one such row of the user's must not be disabled (403
-otherwise), and their `allowedAgents`, when set, bound the agents of new tasks, of old contexts and tasks (a task
+otherwise), and their `LlmApiClientAgent` rows, with `limitAgents`, bound the agents of new tasks, of old contexts and tasks (a task
 of an agent they leave out is not found, nor listed), and of the extended card. A credential no row with the `a2a` scope names (none, or rows
 for the gateway or MCP only) is bounded by its user's permissions alone. A refused login counts
 for web protection as a refused screen login does. Each run counts once against the AT_LLM tarpit (`agent:<agentId>`);
@@ -85,14 +85,14 @@ since the SDKs parse strictly; Moqui's own values are in `metadata` (a task's `a
 
 | Code | Reason | HTTP |
 | --- | --- | --- |
-| -32700 / -32600 / -32602 | JSON_PARSE, INVALID_REQUEST (a batch, a malformed envelope), INVALID_PARAMS | 400 |
+| -32700 / -32600 / -32602 | JSON_PARSE, INVALID_REQUEST (a batch, a malformed envelope), INVALID_PARAMS (also a refusal an operation made by its kind, with its reason and without the indented diagnostic lines below it, as a service answers it: a model the caller named that is not configured or is turned off) | 400 |
 | -32601 | METHOD_NOT_FOUND (a 0.3 name such as `message/send`, an unknown path) | 404 |
 | -32001 | TASK_NOT_FOUND: no such task, or another user's (owner-scoped: never named) | 404 |
 | -32002 | TASK_NOT_CANCELABLE: the task has ended | 400 |
 | -32004 | UNSUPPORTED_OPERATION: a message to an ended task or to one waiting for its owner's approval; subscribing to an ended task | 400 |
 | -32005 | CONTENT_TYPE_NOT_SUPPORTED: no accepted output mode is `text/plain` or `application/json` | 400 |
 | -32009 | VERSION_NOT_SUPPORTED | 400 |
-| -32603 | INTERNAL_ERROR: always "Internal error"; the cause is logged, never sent | 500 |
+| -32603 | INTERNAL_ERROR, a fault: always "Internal error"; the cause is logged, never sent | 500 |
 
 ## Tasks
 
@@ -151,7 +151,8 @@ pause or the end. JSON-RPC frames are `data: {jsonrpc, id, result: StreamRespons
 `StreamResponse`; `: ping` comes every 15 seconds. When a model call starts again (a retry after streamed text), the
 text it streamed is void: an `artifactUpdate` replaces the `response` artifact with an empty text. A stream follows the run's events in the database and the node's live
 hub as the drawer's does, so it has no gap when the run moves between nodes. At most 256 streams and blocking waits are
-open on a node, and 16 of one user; one more is 503 (the node) or 429 (the user), with `Retry-After`.
+open on a node, and 16 of one user; one more is 503 (the node) or 429 (the user), with `Retry-After`. About once a minute a
+stream asks whether its credential, account, permissions and client still stand, and closes when they do not.
 
 ## Push notifications
 
@@ -170,7 +171,9 @@ events (each config's last projected event is kept; a round reads the configs ma
 head notification of each config that has one due, and sends with four threads, at most two at once to one host, a
 3 second connect timeout and a 20 second budget per round, so a slow or dead receiver holds up only its own configs. A
 failed post waits 1 min, 5 min, 30 min, then 2 h, up to `max-attempts` in all, and the notifications of a config go in
-order. A task takes at most 10 configs and a caller 50. A config lasts 7 days: once an hour the thread removes the
+order. A task takes at most 10 configs and a caller 50. A config goes on as long as the access that made it: when the
+server is off, the key or app password has ended, or the account, its permissions or its client no longer stand, the
+config is removed with its waiting notifications, so a client that changes its key sets the config again. It lasts 7 days: once an hour the thread removes the
 older configs with their notifications, and delivered or failed notifications of that age.
 
 ## Cards
@@ -213,7 +216,7 @@ The other direction: an agent here delegates to a remote A2A 1.0 agent through a
 `crates/moqui-llm/src/a2a/client.rs` (the client), `crates/moqui-llm/src/tools/delegate.rs` (the tools) and
 `crates/moqui-llm/src/remote.rs` (the addresses, credentials and SSRF limits it shares with the MCP client).
 
-- **Which agents**: a row's `allowedAgents` lists the local agents that may delegate to it (comma separated, `*` for
+- **Which agents**: the local agents that may delegate to it, a row each (`AgentRemoteA2aAgent`; the form and the service take a comma list, `*` for
   all, empty for none). The tools are in the lazy catalog: the model finds them with `find_tools`, reads their one
   parameter (`message`, all the remote needs: it sees nothing else of the conversation) with `describe_tools` and calls
   them through `run_tool`. The agent's tool policy applies to the name (`a2a__*` patterns work), with the class

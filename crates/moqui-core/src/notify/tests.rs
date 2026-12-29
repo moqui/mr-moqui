@@ -439,7 +439,7 @@ fn a_callers_link_is_not_expanded() {
     let mut given = NotificationMessage::new();
     given
         .topic("LinkTopic")
-        .title("Hello ${label}")
+        .title_template("Hello ${label}")
         .link("/apps/x?q=${label}")
         .message_map(message())
         .persist(false)
@@ -455,6 +455,116 @@ fn a_callers_link_is_not_expanded() {
         .send()
         .unwrap();
     assert_eq!(topic.link_text(), Some("go/L1"));
+}
+
+/// A topic's links are its `linkTemplate` and then those added, by their order, each once and without the empty ones; one
+/// that does not expand is left out alone. The links a message gives are its only ones. With one link nobody's groups or
+/// account are read for it.
+#[test]
+fn a_topics_links_are_its_own_and_then_those_added() {
+    use super::links::{given, of_topic};
+    let (ctx, facade, tape) = open_taped();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    topic_row(&facade, "Many", &[("linkTemplate", "/a/${id}")]);
+    topic_row(&facade, "Single", &[("linkTemplate", "/a/${id}")]);
+    for (link_id, sequence, template) in [
+        ("LAST", 30, "/c/${id}"),
+        ("AGAIN", 20, "/a/${id}"),
+        ("OTHER_KIND", 10, "${kind === 'bill' ? '/b/' + id : ''}"),
+        ("BROKEN", 25, "/x/${id.nothing.here}"),
+        ("NOT_FOLLOWED", 26, "file:///x"),
+    ] {
+        let mut row = facade.make_value("moqui.security.user.NotificationTopicLink").unwrap();
+        row.set("topic", Value::string("Many"));
+        row.set("topicLinkId", Value::string(link_id));
+        row.set("sequenceNum", Value::I64(sequence));
+        row.set("linkTemplate", Value::string(template));
+        row.create(&facade).unwrap();
+    }
+    let topic = facade
+        .find(TOPIC)
+        .unwrap()
+        .eq("topic", Value::string("Many"))
+        .one()
+        .unwrap();
+    let of_kind = |kind: &str| {
+        let mut message = IndexMap::default();
+        message.insert("id".to_string(), Value::string("7"));
+        message.insert("kind".to_string(), Value::string(kind));
+        of_topic(&facade, "Many", topic.as_ref(), &message).unwrap()
+    };
+    assert_eq!(of_kind("order"), ["/a/7", "/c/7"]);
+    assert_eq!(of_kind("bill"), ["/a/7", "/b/7", "/c/7"]);
+    assert_eq!(given("Many", &["/mine"]), ["/mine"]);
+    assert_eq!(
+        given("Many", &["/mine", "file:///x", "/yours", "/mine"]),
+        ["/mine", "/yours"]
+    );
+
+    account(&facade, "alice", None, None);
+    let before = lock(&tape).len();
+    let mut note = NotificationMessage::new();
+    let mut message = IndexMap::default();
+    message.insert("id".to_string(), Value::string("7"));
+    note.topic("Single")
+        .user_id("alice")
+        .message_map(message)
+        .persist(false)
+        .send()
+        .unwrap();
+    assert_eq!(note.link_text(), Some("/a/7"));
+    let sqls = lock(&tape)[before..].to_vec();
+    assert_eq!(select_count(&sqls, "user_group_member"), 0, "{sqls:?}");
+    assert_eq!(select_count(&sqls, "user_account"), 1, "{sqls:?}");
+}
+
+/// A notification's link is a path or a web, mail or phone address, by the browser's rule; the message goes without
+/// another.
+#[test]
+fn a_link_is_a_path_or_a_web_mail_or_phone_address() {
+    use super::message::followable_link;
+    for link in [
+        "/apps/x?next=a:b",
+        "apps/x",
+        "?a=1",
+        "#top",
+        "https://example.com/",
+        "HTTP://example.com/",
+        "mailto:a@example.com",
+        "tel:+15550100",
+        "1:2",
+    ] {
+        assert_eq!(followable_link(link).as_deref(), Some(link));
+    }
+    assert_eq!(followable_link(" /apps/x ").as_deref(), Some("/apps/x"));
+    for link in [
+        "",
+        " ",
+        "javascript:x",
+        " java\nscript:x",
+        "\u{1}data:text/html,x",
+        "/apps\t/x",
+        "/apps/x\n",
+        "https://example.com/\u{7f}",
+        "https://example.com/\u{85}",
+        "file:///x",
+        "app+x.y-z:1",
+    ] {
+        assert_eq!(followable_link(link), None, "{link:?}");
+    }
+    let (ctx, facade) = open();
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    topic_row(&facade, "SchemeTopic", &[]);
+    let mut sent = NotificationMessage::new();
+    sent.topic("SchemeTopic")
+        .title_template("Hello")
+        .link("file:///x")
+        .persist(false)
+        .send()
+        .unwrap();
+    assert_eq!((sent.title_text(), sent.link_text()), (Some("Hello"), Some("")));
 }
 
 #[test]
@@ -478,7 +588,7 @@ fn subscriber_receives_one_message() {
     message.insert("label".to_string(), Value::string(&label));
     let mut note = NotificationMessage::new();
     note.topic("HelloTopic")
-        .title("Hello ${label}")
+        .title_template("Hello ${label}")
         .message_map(message)
         .persist(false)
         .send()

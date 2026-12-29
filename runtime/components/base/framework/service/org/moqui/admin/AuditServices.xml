@@ -101,12 +101,12 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findChanges', context))</script></actions>
     </service>
 
-    <service verb="call" noun="ChangeSource" allow-remote="false">
+    <service verb="call" noun="ChangeSource" authz-action="view" allow-remote="false">
         <description>The owner's audit source a registration names, for find#Changes: sourceService must be the
             sourceService of a registered projection and carry the find#OwnedChanges contract; the projections given to
             it are read from the registry here (those of the source the caller may read, narrowed to
             auditProjectionIdList), never from the request. It is called under the caller's own authorization: this
-            service's ALL_USERS ALLOW (AdminAuditSource) is not inheritable, so the owner's service is authorized as a
+            service's conditional grant (AdminAuditSource) is not inheritable, so the owner's service is authorized as a
             direct call is and finds within the caller's scope. result is the owner's answer. Needs
             ADMIN_AUDIT_VIEW.</description>
         <in-parameters>
@@ -143,12 +143,108 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="accessList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findSecretAccess', context))</script></actions>
     </service>
+    <service verb="find" noun="MalwareFindings" allow-remote="false">
+        <description>The files the malware scan refused as it found something in them, newest first (moqui.security.MalwareFinding,
+            which the generic tools do not read, as the names are of people's own files): what was found, the file's name,
+            the way it came, who gave it (userId, or a sender that is no user) and from where. findingCount is how many the row
+            stands for, the last at lastFoundDate. Narrowed by userId, fromDate and thruDate (epoch milliseconds); at most
+            pageSize rows (1 to 500, 100 by default). Needs ADMIN_ACCESS_VIEW.</description>
+        <in-parameters>
+            <parameter name="userId"/>
+            <parameter name="fromDate" type="Long"/>
+            <parameter name="thruDate" type="Long"/>
+            <parameter name="pageSize" type="Integer"/>
+        </in-parameters>
+        <out-parameters><parameter name="findingList" type="List"/></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/Audit.js').execute('findMalwareFindings', context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="EntityAuditLog" type="rust" location="moqui_core::service::secret_access::purge_entity_audit_log"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Delete the audit log rows (moqui.entity.EntityAuditLog) of the entities in entityNames that are more than
+            daysToKeep days old, a chunk at a time, each committed on its own; no chunk begins after maxSeconds. One that
+            fails is left for the next run, the others go on, and the call is an error. With no
+            entityNames or daysToKeep 0, the defaults, every row is kept: applications read the audit log as data (a
+            document's status history, who submitted it, the stock at a date), so name only entities whose history nothing
+            needs. The job purge_EntityAuditLog_daily runs it; a signed-in caller needs ADMIN_OPERATION_MANAGE.</description>
+        <in-parameters>
+            <parameter name="entityNames"><description>Comma separated full entity names</description></parameter>
+            <parameter name="daysToKeep" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemoved" type="Long"/></out-parameters>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="AccessRecords" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Delete the old records of access, a page at a time in transactions of their own, no page begun after
+            maxSeconds: sign-ins (moqui.security.UserLoginHistory) past signInDays, refused uses (ArtifactAuthzFailure,
+            ArtifactTarpitLock) and refused files (MalwareFinding) past refusalDays, changes of authorization rows (AuthzHistory) past authorizationDays and vault events
+            (moqui.security.vault.VaultEvent) past vaultDays. 0, the default of each, keeps every row of its table. A
+            sign-in is kept at least as long as the new-device notice looks back (signin.newDeviceWindowDays), and each
+            account's last one always. The job purge_AccessRecords_daily runs it, paused until a deployer who has a period
+            to keep to turns it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the job's own days, whose
+            changes the audit log records.</description>
+        <in-parameters>
+            <parameter name="signInDays" type="Integer" default="0"/>
+            <parameter name="refusalDays" type="Integer" default="0"/>
+            <parameter name="authorizationDays" type="Integer" default="0"/>
+            <parameter name="vaultDays" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many rows went, by entity name</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purge(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="EventRecords" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Delete the old records of events that no other job deletes, as purge#AccessRecords does its own: calls
+            that ended (moqui.call.CallSession, with who was in one, its legs, notices and each person's line of their
+            history) past callDays, but for one whose recording, transcript or voicemail is still there; resolved incidents
+            with what recovery decided and did (moqui.monitor.MonitorIncident) past incidentDays; runs of entity syncs and
+            of data loads (EntitySyncHistory, EtlRun) past syncDays; the record of who opened another's conversation
+            (moqui.agent.AgentAuditLog) past agentAuditDays; and the components deployed (DeployedComponentHistory) past
+            deployDays. 0, the default of each, keeps every row. The job purge_EventRecords_daily runs it, paused until a
+            deployer who has a period to keep to turns it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the
+            job's own days.</description>
+        <in-parameters>
+            <parameter name="callDays" type="Integer" default="0"/>
+            <parameter name="incidentDays" type="Integer" default="0"/>
+            <parameter name="syncDays" type="Integer" default="0"/>
+            <parameter name="agentAuditDays" type="Integer" default="0"/>
+            <parameter name="deployDays" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="600"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many rows went, by entity name; a
+            call or an incident counts once, without its parts</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purgeEvents(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
+    <service verb="purge" noun="OldContent" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Remove what people sent, received and stored once it is past its days, one at a time in transactions of
+            their own: voicemail that came more than voicemailDays ago, with its audio and transcript; mail of every account,
+            and what the server sent itself, more than mailDays old by the last of its dates, also on the outside server it is
+            synced with, but not a draft or a message still to be sent; and files of people's own and shared drives not
+            changed for driveFileDays, into the drive's trash. What a record of any component names by an id, a location or
+            a path in a drive is kept, and so is a file that is shared, or anything while that cannot be asked (OldContent.js). 0, the default of
+            each, keeps all. The job purge_OldContent_daily runs it, paused until a deployer who has a period to keep to turns
+            it on; a signed-in caller needs ADMIN_OPERATION_MANAGE and gives the job's own days.</description>
+        <in-parameters>
+            <parameter name="voicemailDays" type="Integer" default="0"/>
+            <parameter name="mailDays" type="Integer" default="0"/>
+            <parameter name="driveFileDays" type="Integer" default="0"/>
+            <parameter name="maxSeconds" type="Integer" default="1800"/>
+        </in-parameters>
+        <out-parameters><parameter name="recordsRemovedMap" type="Map"><description>How many went, by entity name; the files
+            of drives by moqui.resource.ResourceDrive</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/admin/AccessRecords.js').purgeContent(context))</script></actions>
+    </service>
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="SecretAccessLog" type="rust" location="moqui_core::service::secret_access::purge_secret_access_log"
             authenticate="false" allow-remote="false" transaction="ignore" transaction-timeout="600">
         <description>Delete the rows of the decrypt log and the use log of secrets (moqui.security.SecretAccessLog) older
-            than seal@secret-access-retention-days (365 by default; 0 keeps them), a page at a time in transactions of
-            their own: a page that fails is logged and left for the next run. The job purge_SecretAccessLog_daily runs
-            it.</description>
+            than seal@secret-access-retention-days (365 by default; 0 keeps them), each chunk in a transaction of its
+            own: one that fails is logged and left for the next run, and
+            the call is an error. The log is create-only, so nothing else deletes from
+            it. The job purge_SecretAccessLog_daily runs it.</description>
         <out-parameters><parameter name="purgedCount" type="Long"/></out-parameters>
     </service>
 </services>

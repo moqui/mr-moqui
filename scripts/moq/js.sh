@@ -198,11 +198,19 @@ js_verify_js() {
     js_configs || status=1
     # The standard component library builder's own tests (targets, license and cooldown policy, review, recovery), with
     # the checks of the builds: verify-js is the check for a change to the JS build inputs, and test-all needs no Node.
+    # The app gate's rules are tested here too, as its runner is a Node script.
     js_node
     if [ -f "$ROOT/scripts/test-component-libs.mjs" ]; then
         info "Component library builder tests" >&2
         node --test "$ROOT/scripts/test-component-libs.mjs" || status=1
     fi
+    if [ -f "$ROOT/scripts/gate/gate.test.mjs" ]; then
+        info "App gate tests" >&2
+        node --test "$ROOT/scripts/gate/gate.test.mjs" || status=1
+    fi
+    # what the pages and the apps' bridge measure and answer, each on stand-ins: they need Node alone
+    info "Browser attempts and bridge sign-in tests" >&2
+    node --test "$ROOT/scripts/tests/browser-attempts.test.cjs" "$ROOT/crates/moqui-mobile/test/bridge-signin.test.mjs" || status=1
     lines=$(js_selected "$@") || return 1
     while IFS= read -r line; do
         [ -n "$line" ] || continue

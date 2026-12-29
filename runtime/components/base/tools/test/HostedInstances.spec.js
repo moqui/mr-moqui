@@ -26,13 +26,15 @@ function as(userId, transition, parameters) {
 spec({
     setupSpec() {
         ec.artifactExecution.disableAuthz()
-        for (const userId of [ADMIN_ONLY, HOLDER]) {
-            make("moqui.security.UserAccount", { userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec " + userId })
-            make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId, fromDate: ec.user.nowTimestamp })
-        }
-        make("moqui.security.UserGroup", { userGroupId: "SPEC_HI_HOLDERS", description: "Spec hosted instance holders" })
-        make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_HI_HOLDERS", userPermissionId: "INSTANCE_ADMIN", fromDate: ec.user.nowTimestamp })
-        make("moqui.security.UserGroupMember", { userGroupId: "SPEC_HI_HOLDERS", userId: HOLDER, fromDate: ec.user.nowTimestamp })
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            for (const userId of [ADMIN_ONLY, HOLDER]) {
+                make("moqui.security.UserAccount", { userId, username: userId.toLowerCase().replace(/_/g, "."), userFullName: "Spec " + userId })
+                make("moqui.security.UserGroupMember", { userGroupId: "ADMIN", userId, fromDate: ec.user.nowTimestamp })
+            }
+            make("moqui.security.UserGroup", { userGroupId: "SPEC_HI_HOLDERS", description: "Spec hosted instance holders" })
+            make("moqui.security.UserGroupPermission", { userGroupId: "SPEC_HI_HOLDERS", userPermissionId: "INSTANCE_ADMIN", fromDate: ec.user.nowTimestamp })
+            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_HI_HOLDERS", userId: HOLDER, fromDate: ec.user.nowTimestamp })
+        })
         ec.artifactExecution.enableAuthz()
     },
 })
@@ -65,7 +67,7 @@ feature("an instance's page shows its secret bindings and its provision preview"
             environmentId: "SPEC_HI_ENV", instanceName: "spec-hi-pg", hostPort: "25499" })
         ec.user.internalLoginUser("spec.hi.holder")
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
-            .render("Instances/InstanceDetail", { appInstanceId: "spec-hi-pg" }, null)
+            .render("Instances/InstanceDetail", {appInstanceId: "spec-hi-pg", lastStandalone: true}, null)
         const out = { created: created.error, errors: res.errorMessages.join(" "), output: String(res.output || "") }
         ec.message.clearErrors()
         ec.user.logoutUser()
@@ -82,9 +84,74 @@ feature("an instance's page shows its secret bindings and its provision preview"
     },
 })
 
+// the Environments page (rendered once, in html) offers the user groups to approve and to hold recovery shares; a group
+// with nobody who could act is refused, and a pause of the environment's rollouts is not a form's to set
+feature("an environment's approver group is picked from the groups, and has a member who can act", {
+    when() {
+        const store = parameters => as(HOLDER, "../Environments/storeEnvironment", { environmentId: "SPEC_HI_PROD", ...parameters }).error
+        const nobody = store({ approverUserGroupId: "SPEC_HI_NOBODY" })
+        const held = store({ approverUserGroupId: "SPEC_HI_HOLDERS", recoveryUserGroupId: "SPEC_HI_HOLDERS", rolloutPausedReason: "a form's" })
+        ec.artifactExecution.disableAuthz()
+        const row = ec.entity.find("moqui.server.instance.InstanceEnvironment").condition("environmentId", "SPEC_HI_PROD").one()
+        ec.artifactExecution.enableAuthz()
+        ec.user.internalLoginUser("spec.hi.holder")
+        const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
+            .render("Instances/Environments", { lastStandalone: true }, null)
+        const out = { nobody, held, row, errors: res.errorMessages.join(" "), output: String(res.output || "") }
+        ec.message.clearErrors()
+        ec.user.logoutUser()
+        return out
+    },
+    then({ nobody, held, row, errors, output }) {
+        nobody.includes("noGroup")
+        held == ""
+        row.approverUserGroupId == "SPEC_HI_HOLDERS" && row.recoveryUserGroupId == "SPEC_HI_HOLDERS"
+        !row.rolloutPausedReason
+        errors == ""
+        output.includes("Approvers_SPEC_HI_PROD")
+        output.includes("Spec hosted instance holders")
+        output.includes("recoveryUserGroupId")
+    },
+})
+
+// Rotation (rendered once, in html): an item whose lease waits for its approver, and a due one the nightly job asks an
+// approval for, say so and why; one with neither is the manager's
+feature("the rotation list says which items wait for an approval, and for what", {
+    when() {
+        const vaultId = "SPEC_HI_VAULT", soon = new Date(Date.now() + 3600000)
+        const kinds = ["asked", "moved", "failed", "plain"]
+        const binding = kind => "AppInstance:spec-hi-pg:" + kind
+        ec.artifactExecution.disableAuthz()
+        make("moqui.security.vault.Vault", { vaultId, vaultKindEnumId: "VkOperational" })
+        for (const kind of kinds) make("moqui.security.vault.VaultItem", { vaultItemId: "SPEC_HI_" + kind.toUpperCase(), vaultId,
+            vaultItemTypeId: "login", bindingKey: binding(kind), itemName: kind, revision: 1, rotationDays: 1, rotatedDate: new Date(Date.now() - 9 * 86400000) })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("asked"), claimToken: "SPEC_HI_LEASE", claimedUntil: soon })
+        make("moqui.server.instance.InstanceAction", { instanceActionId: "SPEC_HI_WAITS", statusId: "IasWaiting", leaseId: "SPEC_HI_LEASE" })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("moved"), waitsFor: "its registry was a.example, now b.example" })
+        make("moqui.server.instance.InstanceRotation", { vaultId, bindingKey: binding("failed"), waitsFor: "SPEC_HI_FAILED", lastActionId: "SPEC_HI_FAILED" })
+        ec.artifactExecution.enableAuthz()
+        ec.user.internalLoginUser("spec.hi.holder")
+        const res = ec.screen.makeTest().rootScreen("component://tools/screen/System.xml").renderMode("html")
+            .render("Instances/Rotation", { environmentId: "SPEC_HI_ENV", lastStandalone: true }, null)
+        const output = String(res.output || "")
+        const errors = res.errorMessages.join(" ")
+        ec.message.clearErrors()
+        ec.user.logoutUser()
+        const rowOf = kind => (output.split("<tr").find(row => row.includes("(" + binding(kind) + ")")) || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ")
+        return { errors, asked: rowOf("asked"), moved: rowOf("moved"), failed: rowOf("failed"), plain: rowOf("plain") }
+    },
+    then({ errors, asked, moved, failed, plain }) {
+        errors == ""
+        asked.includes("Waits for an approval") && !asked.includes("Waits for an approval:")
+        moved.includes("Waits for an approval: its registry was a.example, now b.example")
+        !failed.includes("Waits for") && failed.includes("Yes")
+        !plain.includes("Waits for") && plain.includes("Yes")
+    },
+})
+
 feature("the generic tools do not write an InstanceImage, whose kind and registry decide what runs", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Browse/AutoEdit/AutoEditMaster/update",
             { aen: "moqui.server.instance.InstanceImage", instanceImageId: "SPEC_HI_IMAGE", imageName: "spec/hi:1", registryLogin: "Y" }, "post")
         ec.message.clearErrors()
@@ -190,7 +257,7 @@ feature("a service job's entity-auto run of a refused entity is refused, no gene
         make("moqui.service.job.ServiceJobParameter", { jobName: "SPEC_HI_JOB", parameterName: "hostTypeId", parameterValue: "SPEC_HI_JOB_HOST" })
         ec.artifactExecution.enableAuthz()
         // an administrator's run now, as System › Operations' runJobNow starts it (whose screen reads the job)
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         ec.artifactExecution.disableAuthz()
         const refusedRun = ec.service.job("SPEC_HI_JOB").run()
         const seedRun = ec.service.job("clean_ChatChanges_daily").run()
@@ -198,7 +265,7 @@ feature("a service job's entity-auto run of a refused entity is refused, no gene
         const runOf = (jobRunId) => ec.entity.find("moqui.service.job.ServiceJobRun").condition("jobRunId", jobRunId).useCache(false).one()
         const ended = (jobRunId) => runOf(jobRunId)?.endTime != null
         const until = Date.now() + 20000
-        while (Date.now() < until && !(ended(refusedRun) && ended(seedRun))) ec.factory.waitWorkerPoolEmpty(1)
+        while (Date.now() < until && !(ended(refusedRun) && ended(seedRun))) sleep(20)
         ec.artifactExecution.enableAuthz()
         const res = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").render("Data/Browse/AutoEdit/AutoEditMaster/update",
             { aen: "moqui.service.job.ServiceJob", jobName: "SPEC_HI_JOB", serviceName: "create#moqui.basic.EnumerationType" }, "post")
@@ -235,7 +302,7 @@ feature("the fleet shows an instance's last deploy as a date in the viewer's zon
         ec.artifactExecution.disableAuthz()
         make("moqui.server.instance.AppInstance", { appInstanceId: "SPEC_HI_FLEET", instanceName: "spec-hi-fleet", desiredStateEnumId: "IdsStopped" })
         make("moqui.server.instance.InstanceAction", { instanceActionId: "SPEC_HI_FLEET_DEPLOY", appInstanceId: "SPEC_HI_FLEET",
-            actionEnumId: "IatDeploy", statusEnumId: "IasDone", startDate: String(started) })
+            actionEnumId: "IatDeploy", statusId: "IasDone", startDate: String(started) })
         ec.artifactExecution.enableAuthz()
         try {
             ec.user.internalLoginUser("spec.hi.holder")

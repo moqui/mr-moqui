@@ -12,10 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The commits that name each activity (plans/Dev-HEMP.md H21, §3.5): the `Activity:` lines of every root's history,
-//! read from the whole lines of each message's body ([`crate::git::activity_lines`]). The log is read once per root,
-//! at most [`MAX_COMMITS`] commits from HEAD, and kept until HEAD moves; only the commits that name an activity are
-//! kept. A list on a story row: the trace never walks it and no state depends on it.
+//! The commits that name each activity (plans/archive/Dev-HEMP.md H21, §3.5): the `Activity:` lines of every root's
+//! history, read from the whole lines of each message's body ([`crate::git::activity_lines`]). The log is read once per
+//! root, at most [`MAX_COMMITS`] commits from HEAD, and kept until HEAD moves; only the commits that name an activity
+//! are kept. A list on a story row: the trace never walks it and no state depends on it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};

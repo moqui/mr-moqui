@@ -61,6 +61,10 @@ impl Host for MoquiHost {
                 .with(std::cell::Cell::get)
                 .is_some_and(|deadline| Instant::now() >= deadline)
     }
+
+    fn regexp_step_limit(&mut self) -> Option<u64> {
+        Some(crate::script::REGEXP_STEPS)
+    }
 }
 
 pub(super) fn local_offset_minutes(utc_ms: f64) -> i32 {

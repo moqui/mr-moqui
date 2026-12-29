@@ -41,6 +41,8 @@ along with this software (see the LICENSE.md file). If not, see
     (org.moqui.chat.ChatPushServices), not send#WebPush. A device acknowledges a push it showed (ack#Push,
     /qapps/ackClientPush), and System, Push Health shows each device's counts (find#PushHealth). -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <!-- With two suites of apps on the server (docs/ui/Qvt-Client.md, "Suites") a page of one neither lists, counts nor marks the
+        notifications of topics that only apps of the other's shell register (ShellServices.get#OtherSuiteTopics). -->
     <service verb="get" noun="UserNotifications">
         <description>The current user's notifications, newest first, with their topic, inbox, reason, record, actor and app,
             and the counts the screens show beside them. Filters: inboxEnumId (NinNotifications by default; 'all' for both),
@@ -65,7 +67,8 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="notificationList" type="List"><parameter name="notification" type="Map">
-                <parameter name="notificationMessageId"/><parameter name="topic"/><parameter name="topicDescription"/>
+                <parameter name="notificationMessageId"/><parameter name="topic"/>
+                <parameter name="topicDescription"><description>In the user's language</description></parameter>
                 <parameter name="subTopic"/><parameter name="inboxEnumId"/><parameter name="titleText"/>
                 <parameter name="linkText"/><parameter name="typeString"/>
                 <parameter name="showAlert" type="Boolean"><description>The message's own showAlert as it was stored (Y
@@ -77,6 +80,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="message" type="Map"><description>The messageJson, parsed</description></parameter>
                 <parameter name="canApprove" type="Boolean"/><parameter name="canRefuse" type="Boolean"/>
                 <parameter name="refuseReasonRequired" type="Boolean"/>
+                <parameter name="approveRecentAuth" type="Boolean"><description>Whether approving it asks for a recent
+                    sign-in</description></parameter>
+                <parameter name="approveAtLink" type="Boolean"><description>Whether it is approved only on the page its
+                    linkText opens: a list has that link in place of Approve</description></parameter>
             </parameter></parameter>
             <parameter name="notificationListCount" type="Integer"/>
             <parameter name="notificationListPageIndex" type="Integer"/>
@@ -117,7 +124,15 @@ along with this software (see the LICENSE.md file). If not, see
                 return updateTopics.length ? cf.makeCondition([cf.makeCondition('topic', 'not-in', updateTopics),
                         cf.makeCondition('topic', 'equals', null)], 'or') : null
             }
-            const mine = () => ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId).disableAuthz()
+            // what the user finds in the shell of another suite, unless asked for by its topic
+            const elsewhere = topic || topicList?.length ? [] :
+                Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#OtherSuiteTopics').call().topicList)
+            const here = elsewhere.length ? cf.makeCondition([cf.makeCondition('topic', 'not-in', elsewhere),
+                    cf.makeCondition('topic', 'equals', null)], 'or') : null
+            const mine = () => {
+                const find = ec.entity.find('moqui.security.user.NotificationMessageByUser').condition('userId', userId).disableAuthz()
+                return here ? find.condition(here) : find
+            }
             const unread = () => mine().condition('viewedDate', null)
 
             unreadCounts.NinNotifications = unread().condition(inboxCondition('NinNotifications')).count()
@@ -146,7 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
             else if (viewed === 'Y') find = find.condition('viewedDate', 'not-equals', null)
             if (fromDate) find = find.condition('sentDate', '>=', fromDate)
             if (thruDate) find = find.condition('sentDate', '<', thruDate)
-            if (text) find = find.condition(cf.makeCondition('titleText', 'like', '%' + text + '%', false, true))
+            if (text) find = find.condition(cf.makeCondition('titleText', 'contains', text, false, true))
             // an agent's search is not answered by the words of a chat message, which may be kept from it
             if (text && ec.user.agentId) find = find.condition(cf.makeCondition([cf.makeCondition('topic', 'not-equals', 'ChatMention'),
                     cf.makeCondition('topic', 'equals', null)], 'or'))
@@ -176,7 +191,7 @@ along with this software (see the LICENSE.md file). If not, see
                     }
                 }
                 notificationList.push({notificationMessageId: row.notificationMessageId, topic: row.topic,
-                    topicDescription: topicRow?.description || null, subTopic: row.subTopic, inboxEnumId: inboxOf(row.topic),
+                    topicDescription: topicRow?.description ? ec.l10n.localize(topicRow.description) : null, subTopic: row.subTopic, inboxEnumId: inboxOf(row.topic),
                     titleText: row.titleText, linkText: row.linkText, typeString: row.typeString,
                     showAlert: row.showAlert === 'Y', sentDate: row.sentDate,
                     userSentDate: row.userSentDate, viewedDate: row.viewedDate, reasonEnumId: row.reasonEnumId,
@@ -184,7 +199,8 @@ along with this software (see the LICENSE.md file). If not, see
                     actorName: actorName(row.actorUserId), appName: row.appName,
                     message: message && typeof message === 'object' && !Array.isArray(message) ? message : null,
                     canApprove: !!topicRow?.approveServiceName, canRefuse: !!topicRow?.refuseServiceName,
-                    refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y'})
+                    refuseReasonRequired: topicRow?.refuseReasonRequired === 'Y',
+                    approveRecentAuth: topicRow?.approveRecentAuth === 'Y', approveAtLink: topicRow?.approveAtLink === 'Y'})
             }
             ec.resource.script('component://framework/service/org/moqui/chat/ChatExpiry.js').execute('agentNotices', {noticeList: notificationList})
         ]]></script></actions>
@@ -211,6 +227,7 @@ along with this software (see the LICENSE.md file). If not, see
             if (ids.length) {
                 find = find.condition('notificationMessageId', 'in', ids)
             } else {
+                const elsewhere = Array.from(ec.service.sync().name('org.moqui.ui.ShellServices.get#OtherSuiteTopics').call().topicList)
                 const topics = Array.from(ec.entity.find('moqui.security.user.NotificationTopic').useCache(true).disableAuthz().list())
                 const updateTopics = topics.filter((row) => !row.approveServiceName && row.inboxEnumId === 'NinUpdates').map((row) => row.topic)
                 // an approval waiting is decided, not read: all of an inbox leaves it
@@ -218,8 +235,9 @@ along with this software (see the LICENSE.md file). If not, see
                 if (inboxEnumId === 'NinUpdates') {
                     if (!updateTopics.length) return
                     find = find.condition('topic', 'in', updateTopics)
+                    if (elsewhere.length) find = find.condition('topic', 'not-in', elsewhere)
                 } else {
-                    const left = inboxEnumId ? updateTopics.concat(approvalTopics) : approvalTopics
+                    const left = (inboxEnumId ? updateTopics.concat(approvalTopics) : approvalTopics).concat(elsewhere)
                     if (left.length) {
                         const cf = ec.entity.conditionFactory
                         find = find.condition(cf.makeCondition([cf.makeCondition('topic', 'not-in', left),
@@ -250,7 +268,8 @@ along with this software (see the LICENSE.md file). If not, see
             and notificationMessageId; its results are returned. The user must be a recipient (NotificationMessageUser). On
             success the decision is final for the message: every recipient's row is marked viewed, so it leaves the
             approvals waiting of all of them (an approval each of several users decides is a message per user); the
-            service's errors are the caller's messages and nothing is marked.</description>
+            service's errors are the caller's messages and nothing is marked. An approval that is given only beside what it is
+            for (NotificationTopic.approveAtLink) is refused here: its page gives it.</description>
         <in-parameters><parameter name="notificationMessageId" required="true"/></in-parameters>
         <out-parameters><parameter name="results" type="Map"/></out-parameters>
         <actions>
@@ -272,6 +291,7 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{notificationMessageId: notificationMessageId, decision: 'refuse', reason: reason}" out-map="context"/>
         </actions>
     </service>
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="decide" noun="NotificationMessage" allow-remote="false">
         <description>The body of approve#NotificationMessage and refuse#NotificationMessage.</description>
         <in-parameters>
@@ -299,6 +319,10 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (refuse && topic.refuseReasonRequired === 'Y' && !(reason && String(reason).trim())) {
                 ec.message.addError(ec.l10n.localize('A reason is required to refuse this'))
+                return
+            }
+            if (!refuse && topic.approveAtLink === 'Y') {
+                ec.message.addError(ec.l10n.localize('Open the page to approve it: its change is shown there'))
                 return
             }
             let parsed = {}
@@ -335,6 +359,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
     </service>
 
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="send" noun="NotificationDigests" authenticate="anonymous-all" transaction-timeout="1800">
         <description>The daily digest (a ServiceJob): for each user who has the digest on for a topic
             (NotificationTopicUser.digest=Y, or NotificationTopic.digestDefault=Y and no user row that says N), one email
@@ -343,7 +368,9 @@ along with this software (see the LICENSE.md file). If not, see
             (NotificationMessageUser.digestDate). The job is hourly; a user is sent only in the hour of their
             NOTIFICATION_DIGEST_HOUR preference (0–23, missing means 6) in their time zone. A user who cannot be signed
             in (disabled, terminated) or has no email address is passed over; a failing user is logged and the others
-            still get theirs.</description>
+            still get theirs. A digest refused before any connection to a mail server (the template has no From address,
+            say, or no server) is no failure of the job, which would only be refused again when tried again: each reason
+            is one error in the log, no message of it is kept, and the digests wait for the next run.</description>
         <in-parameters>
             <parameter name="hours" type="Integer" default="24"/>
             <parameter name="emailTemplateId" default-value="NOTIFICATION_DIGEST"/>
@@ -386,6 +413,7 @@ along with this software (see the LICENSE.md file). If not, see
                 byUser.get(row.userId).push(row.notificationMessageId)
             }
 
+            const refused = new Map()
             for (const [userId, ids] of byUser) {
                 ec.message.pushErrors()
                 try {
@@ -393,7 +421,14 @@ along with this software (see the LICENSE.md file). If not, see
                             .parameters({userId: userId, notificationMessageIdList: ids, emailTemplateId: emailTemplateId,
                                 ignoreHour: !!ignoreHour})
                             .requireNewTransaction(true).call()
-                    if (ec.message.hasError()) {
+                    if (out?.notSentReason) {
+                        refused.set(out.notSentReason, (refused.get(out.notSentReason) || 0) + 1)
+                        ec.message.clearErrors()
+                        // the next run makes the digest again, so the message this one stored is not kept; it was stored
+                        // in a transaction of its own, which this one may not see
+                        if (out.emailMessageId) ec.service.sync().name('delete#moqui.basic.email.EmailMessage')
+                                .parameters({emailMessageId: out.emailMessageId}).requireNewTransaction(true).disableAuthz().call()
+                    } else if (ec.message.hasError()) {
                         ec.logger.error(`The notification digest of user ${userId} was not sent: ${ec.message.getErrorsString()}`)
                     } else if (out?.sentCount) {
                         userCount++
@@ -405,13 +440,15 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.popErrors()
                 }
             }
+            for (const [reason, count] of refused)
+                ec.logger.error(`The notification digest of ${count} ${count === 1 ? 'user' : 'users'} was not sent and waits for the next run: ${reason}`)
             // the zone and locale the user digests set are for this job's session only
             if (byUser.size && !ec.user.userId) { ec.user.setTimeZone(null); ec.user.setLocale(null) }
         ]]></script></actions>
     </service>
     <service verb="send" noun="UserNotificationDigest" authenticate="anonymous-all" allow-remote="false">
         <description>One user's digest, for send#NotificationDigests: with nobody signed in (the job) the session takes
-            the user's time zone and locale, so the dates are the user's (the system's default, instance@default-time-zone, when the account has none);
+            the user's time zone and locale, so the dates and the topics are the user's (the system's default, instance@default-time-zone, when the account has none);
             sends the template with notificationList, notificationCount, userId and userFullName as its body parameters;
             and sets digestDate (and emailMessageId, when the email is saved) on each NotificationMessageUser row it
             carried. Unless ignoreHour, it sends only when the local hour is the user's NOTIFICATION_DIGEST_HOUR
@@ -426,6 +463,8 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="sentCount" type="Integer"/>
             <parameter name="emailMessageId"/>
+            <parameter name="notSentReason"><description>Why the email was refused before any connection to a mail server,
+                with an error, emailMessageId then being the message stored for it; empty for any other error</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             sentCount = 0
@@ -435,9 +474,9 @@ along with this software (see the LICENSE.md file). If not, see
             if (account.terminateDate && Number(ec.user.nowTimestamp) > Number(account.terminateDate)) return
             // not ec.user.internalLoginUser: that refuses an account whose password must be changed
             if (!ec.user.userId) {
-                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies
-                ec.user.setTimeZone(account.timeZone || null)
-                ec.user.setLocale(account.locale || null)
+                // none clears what an earlier recipient set: the system's default (instance@default-time-zone) applies, as it
+                // does for one this server does not know
+                ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js').readAs(account)
             }
             // the job is not signed in as this user, so the hour is the preference row, not ec.user.getPreference
             if (!ignoreHour) {
@@ -460,7 +499,7 @@ along with this software (see the LICENSE.md file). If not, see
                     if (!topics.has(row.topic)) topics.set(row.topic, ec.entity.find('moqui.security.user.NotificationTopic')
                             .condition('topic', row.topic).useCache(true).one())
                     return {notificationMessageId: row.notificationMessageId, topic: row.topic,
-                        topicDescription: topics.get(row.topic)?.description || row.topic, title: row.titleText || '',
+                        topicDescription: ec.l10n.localize(topics.get(row.topic)?.description || row.topic), title: row.titleText || '',
                         link: row.linkText || '', type: row.typeString || 'info', sentDate: row.sentDate,
                         sentText: ec.l10n.format(row.sentDate, 'yyyy-MM-dd HH:mm'), reasonEnumId: row.reasonEnumId,
                         appName: row.appName}
@@ -469,7 +508,13 @@ along with this software (see the LICENSE.md file). If not, see
                     emailTemplateId: emailTemplateId, toAddresses: account.emailAddress, toUserId: userId,
                     bodyParameters: {notificationList: notificationList, notificationCount: notificationList.length,
                         userId: userId, userFullName: account.userFullName || account.username}}).call()
-                if (ec.message.hasError()) return
+                if (ec.message.hasError()) {
+                    if (out?.deliveryOutcome === 'not-sent') {
+                        notSentReason = out.notSentReason
+                        emailMessageId = out.emailMessageId || null
+                    }
+                    return
+                }
                 emailMessageId = out?.emailMessageId || null
                 const now = ec.user.nowTimestamp
                 for (const row of rows) {
@@ -492,7 +537,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="get" noun="WebPushStatus" type="rust" location="moqui_core::service::web_push::get_status">
         <description>Whether this host can send Web Push (supported: built with the web-push feature), has its VAPID key
             (configured, with the publicKey a browser subscribes with, or unavailableReason), how many browsers the current
-            user has subscribed (subscriptionCount), and whether the browser with endpoint is one of them (subscribed).
+            user has subscribed (subscriptionCount), and whether the browser with endpoint is one of them, stored in the
+            session it has now (subscribed; not one it stored before it signed in again: it stores it again then).
             Adds no error: a host without push answers supported false.</description>
         <in-parameters><parameter name="endpoint"/></in-parameters>
         <out-parameters>
@@ -504,6 +550,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="subscriptionCount" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/NotifyUsers -->
     <service verb="store" noun="WebPushSubscription" type="rust" location="moqui_core::service::web_push::store_subscription">
         <description>Store the current user's browser subscription (the PushSubscription's endpoint and its p256dh and
             auth keys, base64url). The endpoint must be https and the keys a P-256 point and 16 bytes. An endpoint stored
@@ -532,6 +579,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="userId" required="true"/></in-parameters>
         <out-parameters><parameter name="deletedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:interface/PushServices framework:process/NotifyUsers -->
     <service verb="send" noun="WebPush" type="rust" location="moqui_core::service::web_push::send_web_push"
             authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal: run on a service worker when a persisted notification is sent, and for a call's ring
@@ -551,6 +599,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="userIdList" type="List" required="true"/>
             <parameter name="title"/>
             <parameter name="link"/>
+            <parameter name="linkList" type="List"><description>Several links in place of link, for a page that more than one app has:
+                each user gets the first they may open, as link([...]) of a notification does (ShellServices
+                get#CommsLinks)</description></parameter>
             <parameter name="topic"/>
             <parameter name="tag"/>
             <parameter name="ttlSeconds" type="Integer"><description>How long a push service keeps the push for a device
@@ -587,6 +638,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Native push (FCM; plans/archive/Mobile-Desktop.md §5) ========== -->
 
+    <!-- hemp: framework:interface/PushServices framework:process/NotifyUsers -->
     <service verb="register" noun="PushDevice" type="rust" location="moqui_core::service::web_push::register_device">
         <description>Keep the push registration of the native app this request comes from, for the current user: an FCM
             registration token (provider fcm, pushProviderEnumId PushFcm) or a UnifiedPush distributor's endpoint where the
@@ -625,6 +677,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="registered" type="Boolean"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:interface/PushServices -->
     <service verb="ack" noun="Push" type="rust" location="moqui_core::service::chat_push::ack_push">
         <description>The current user's device showed a push (plans/archive/Comms-Messaging.md §7.3, Acknowledgement): ackId is a
             chat push's ackId (its PushOutbox id, in the encrypted payload), or the pushId a push of send#WebPush carries
@@ -686,9 +739,9 @@ along with this software (see the LICENSE.md file). If not, see
             for (const row of ec.entity.find('moqui.basic.Enumeration').condition('enumTypeId', 'PushProvider').disableAuthz().list()) providers[row.enumId] = row.description
             if (ids.length) {
                 for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids)
-                        .condition('statusEnumId', 'in', ['PosPending', 'PosHeld']).selectField('webPushSubscriptionId').disableAuthz().list())
+                        .condition('statusId', 'in', ['PosPending', 'PosHeld']).selectField('webPushSubscriptionId').disableAuthz().list())
                     waiting[row.webPushSubscriptionId] = (waiting[row.webPushSubscriptionId] || 0) + 1
-                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids).condition('statusEnumId', 'PosSent')
+                for (const row of ec.entity.find('moqui.chat.PushOutbox').condition('webPushSubscriptionId', 'in', ids).condition('statusId', 'PosSent')
                         .condition('kindEnumId', 'PokMessage').condition('ackedDate', null).condition('sentDate', 'greater-equals', new Date(now - 86400000))
                         .condition('sentDate', 'less', new Date(now - 600000))
                         .selectField('webPushSubscriptionId').disableAuthz().list())
@@ -708,7 +761,7 @@ along with this software (see the LICENSE.md file). If not, see
                     acknowledges: Number(row.ackedCount || 0) > 0, missedAcks: Number(row.ackedCount || 0) > 0 && (unacked[id] || 0) > 0})
             }
             deviceList.sort((left, right) => Number(right.missedAcks) - Number(left.missedAcks))
-            const failedDay = ec.entity.find('moqui.chat.PushOutbox').condition('statusEnumId', 'PosFailed')
+            const failedDay = ec.entity.find('moqui.chat.PushOutbox').condition('statusId', 'PosFailed')
                     .condition('createdDate', 'greater-equals', new Date(now - 86400000)).disableAuthz().count()
             totals = {deviceCount: deviceList.length, waitingCount: Object.values(waiting).reduce((sum, count) => sum + count, 0),
                 failedDayCount: Number(failedDay), missedCount: deviceList.filter((device) => device.missedAcks).length}

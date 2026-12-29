@@ -7,7 +7,7 @@ their per-sender call keys over the same device layer. The design is [plans/arch
 §4.5, milestone C7.
 
 - **Browser:** `webroot/screen/webroot/js/WebrootCrypto.js` (`moqui.crypto`), over matrix-sdk-crypto's `OlmMachine`
-  (the vendored `@matrix-org/matrix-sdk-crypto-wasm` 19.0.1, `/libs/matrix-sdk-crypto/`).
+  (the vendored `@matrix-org/matrix-sdk-crypto-wasm` 19.3.0, `/libs/matrix-sdk-crypto/`).
 - **Services:** `org.moqui.chat.ChatKeyServices` and `ChatKeys.js` (framework), with `ChatDevice`, `ChatDeviceKey` and
   `ChatToDevice` in `framework/entity/ChatKeyEntities.xml`, with the cross-signing and backup entities; the `/ChatKeys`
   transitions (webroot `ChatKeys.xml`).
@@ -404,6 +404,7 @@ In `moqui.crypto` (the store's tab runs each call; another tab's call is relayed
 | --- | --- |
 | `ensureDevice()` | Loads the module and the store, makes the device on first use, uploads its keys. Resolves to `{userId, deviceId, matrixUserId}` |
 | `sendToDevices(targets, eventType, content)` | Olm-encrypts `content` as an event of `eventType` for each device of `targets` and sends it. `targets` is a list of userIds (every device of each) or `{userId, deviceIds}`. It never goes to this device. Resolves to `{sent, devices, skipped}`: `sent` is how many the server queued; `devices` and `skipped` are lists of `{userId, deviceId}` |
+| `tellTabs(eventType, content)` | Gives an event to the user's other tabs in this browser, which share its device: over the tabs' `BroadcastChannel`, nothing to the server. It comes to their `onToDevice` listeners as from this device |
 | `onToDevice(fn)` | `fn({type, content, senderUserId, senderMatrixId, senderDeviceId, senderCurve25519Key, verified})` for each to-device event that decrypted. Returns the unsubscribe |
 | `devicesOf(userId)` | The devices of a user as this store knows them: `[{deviceId, displayName, ed25519Key, verified}]` |
 | `sync()`, `close()`, `forget()` | A sync now; close the store; revoke this device and delete its store (a refused revoke deletes nothing) |

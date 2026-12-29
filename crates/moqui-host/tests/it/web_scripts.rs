@@ -111,10 +111,11 @@ fn the_proxy_servlet_passes_requests_on_and_streams_a_large_answer() {
         address,
         &http_request(
             "POST",
-            "/upstream/echo/path?a=1&b=two",
+            "/upstream/echo/path?a=1&moquiSessionToken=session&b=two",
             &[
                 ("Content-Type", "text/plain"),
                 ("Cookie", "moqui.session=secret"),
+                ("X-CSRF-Token", "session"),
                 ("X-Pass", "on"),
             ],
             "the body",
@@ -130,8 +131,8 @@ fn the_proxy_servlet_passes_requests_on_and_streams_a_large_answer() {
     assert_eq!(sent, "the body");
     assert!(passed.split(',').any(|name| name == "x-pass"), "{passed}");
     assert!(
-        !passed.split(',').any(|name| name == "cookie"),
-        "the client's cookie stays here: {passed}"
+        !passed.split(',').any(|name| matches!(name, "cookie" | "x-csrf-token")),
+        "the client's cookie and session token stay here: {passed}"
     );
 
     let (status, headers, large) = exchange_bytes(address, &http_request("GET", "/upstream/large", &[], ""));

@@ -21,7 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
         service only the form's own fields: the whole context let a request choose the template, Cc and Bcc, and a
         fileName that was expanded as script (plans/archive/Security-Review.md SEC-MAIL-61). The report's own parameters go
         as bodyParameters, the data the screen renders with. -->
-    <transition name="emailScreenAsync">
+    <transition name="emailScreenAsync" method="post">
         <service-call name="org.moqui.mail.EmailServices.send#ScreenRenderEmail" async="true"
                 in-map="{screenLocation: sri.getActiveScreenDef().location, screenRenderMode: screenRenderMode, toAddresses: toAddresses,
                     title: title, fileName: fileName, bodyParameters: ec.web.requestParameters}"/>
@@ -31,7 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
         <default-response url="." parameter-map="ec.web.requestParameters"/>
     </transition>
-    <transition name="emailScreenUserAsync">
+    <transition name="emailScreenUserAsync" method="post">
         <service-call name="org.moqui.mail.EmailServices.send#ScreenRenderEmail" async="true"
                 in-map="{screenLocation: sri.getActiveScreenDef().location, screenRenderMode: screenRenderMode,
                     toAddresses: ec.user.userAccount?.emailAddress, title: title, fileName: fileName, bodyParameters: ec.web.requestParameters}"/>
@@ -42,7 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="." parameter-map="ec.web.requestParameters"/>
     </transition>
 
-    <transition name="getEnumRelatedByTypeList" read-only="true">
+    <transition name="getEnumRelatedByTypeList" method="get" read-only="true">
         <parameter name="enumId"/>
         <actions>
             <entity-find-one entity-name="moqui.basic.Enumeration" value-field="baseEnum"/>

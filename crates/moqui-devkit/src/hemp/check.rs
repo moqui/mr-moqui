@@ -12,33 +12,36 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The HEMP check (plans/Dev-HEMP.md §3.5 "The check", §8): `moqui check --hemp`, the Problems of a save in Dev AIDE,
-//! and the HEMP links a change broke (H32). Three parts:
+//! The HEMP check (plans/archive/Dev-HEMP.md §3.5 "The check", §8): `moqui check --hemp`, the Problems of a save in Dev
+//! AIDE, and the HEMP links a change broke (H32). Three parts:
 //!
 //! - [`file_problems`], what one file's text says alone: a duplicate id, a link of a type not allowed there or with its
 //!   target in the wrong attribute, an idea marked incorporated with no `incorporates` link, and the story sentence
-//!   checks (an activity with no actor, "System" as an actor, an action starting with a verb the book replaces).
+//!   checks (an activity with no actor, "System" as an actor, an action starting with a verb the book replaces), and what
+//!   looks like a secret in a deployment plan.
 //! - [`link_problems`] and [`loop_problems`], over an index ([`DocIndex`]: the memory index of `moqui check`, the rows
 //!   of a server): a link or tag to nothing or to something removed, into a component not loaded, through an alias, to
-//!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a loop of detailed
-//!   stories.
-//! - [`check_components`], the command line's run of both over the components asked for, with the framework's own
-//!   Rust tags ([`crate_tag_problems`]) in its checkout.
+//!   a target of a kind its type does not allow, a built-for link with no tag, a tag with no link, a link whose activity
+//!   changed since its pin, a loop of detailed stories.
+//! - [`check_components`], the command line's run of both over the components asked for, in the framework's
+//!   checkout with the tags in its crates' Rust.
 //!
 //! Every rule is a warning but the duplicate id and the loop, which are errors ([`RULES`]).
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::node::MNode;
 
+use super::pin::is_changed;
 use super::registry::{self, Tag, Target};
+use super::secret::looks_secret;
 use super::{owner, Reference, REF_TYPE_PREFIX};
 use crate::autodoc::source::{DocIndex, MemorySource};
 use crate::index::extract::{short_of, ArtifactRow, FileInfo};
-use crate::index::hemp::{self as indexed, BrokenLink, Dropped, FILE_KIND, TAG_REF_TYPE};
+use crate::index::hemp::{self as indexed, BrokenLink, Dropped, CRATE_SCHEME, FILE_KIND, TAG_REF_TYPE};
 use crate::index::{Direction, MemoryIndex, RefEntry};
 use crate::{ArtifactKind, Problem, Severity};
 
@@ -58,8 +61,12 @@ pub const ALIAS: &str = "hemp.alias";
 pub const UNVERIFIABLE: &str = "hemp.unverifiable";
 /// A link whose target is of a kind its type does not point to.
 pub const KIND: &str = "hemp.kind";
-/// A link of a type not allowed from its item, or with its target in the wrong attribute.
+/// A link of a type not allowed from its item, with its target in the wrong attribute, or with a pin its type does not
+/// take.
 pub const TYPE: &str = "hemp.type";
+/// A link whose activity says something else than when the link was made or last confirmed: its pin does not match
+/// ([`super::pin`]).
+pub const CHANGED: &str = "hemp.changed";
 /// An idea marked incorporated that names no activity.
 pub const IDEA: &str = "hemp.idea";
 /// An activity with no actor.
@@ -68,6 +75,8 @@ pub const NO_ACTOR: &str = "hemp.story.no-actor";
 pub const SYSTEM_ACTOR: &str = "hemp.story.system-actor";
 /// An action that starts with a verb the book replaces.
 pub const VERB: &str = "hemp.story.verb";
+/// What looks like a secret in a deployment plan ([`super::secret`]).
+pub const SECRET: &str = "hemp.secret";
 /// A board that does not read as JSON.
 pub const BOARD: &str = "hemp.board";
 
@@ -108,12 +117,23 @@ pub const RULES: &[(&str, Severity, &str)] = &[
     (
         TYPE,
         Severity::Warning,
-        "a link of a type not allowed from its item, or with its target in the wrong attribute",
+        "a link of a type not allowed from its item, with its target in the wrong attribute, or with a pin its type does \
+         not take",
+    ),
+    (
+        CHANGED,
+        Severity::Warning,
+        "a link's activity says something else than when the link was made or last confirmed",
     ),
     (IDEA, Severity::Warning, "an idea marked incorporated names no activity"),
     (NO_ACTOR, Severity::Warning, "an activity has no actor"),
     (SYSTEM_ACTOR, Severity::Warning, "System is not an actor"),
     (VERB, Severity::Warning, "an action starts with a system-specific verb"),
+    (
+        SECRET,
+        Severity::Warning,
+        "a deployment plan has what looks like a password, a key or a token",
+    ),
     (BOARD, Severity::Warning, "a board does not read"),
 ];
 
@@ -176,15 +196,20 @@ pub fn file_problems(path: &str, location: &str, component: &str, text: &str) ->
     }
     for dropped in &checked.dropped {
         let rule = match dropped.dropped {
-            Dropped::Type | Dropped::Attribute => TYPE,
+            Dropped::Type | Dropped::Attribute | Dropped::Pin => TYPE,
             Dropped::Target => BROKEN,
+        };
+        let left_out = if dropped.dropped == Dropped::Pin {
+            "remove the pin"
+        } else {
+            "the link is left out"
         };
         problems.push(problem(
             path,
             dropped.line,
             dropped.column,
             rule,
-            format!("{}: the link is left out", dropped.message),
+            format!("{}: {left_out}", dropped.message),
         ));
     }
     if let Ok(root) = MNode::parse_text(path, text) {
@@ -209,9 +234,13 @@ fn board_problems(path: &str, text: &str) -> Vec<Problem> {
 }
 
 /// The checks of §8 that read one item: an idea marked incorporated with no `incorporates` link; an activity with no
-/// actor, with System as one, or whose action starts with a verb the book replaces. A removed item is not checked, nor
-/// anything in it.
+/// actor, with System as one, or whose action starts with a verb the book replaces; what looks like a secret in a
+/// deployment plan. A removed item is not checked, nor anything in it.
 fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
+    let plan = root.has_name("deployment-plan");
+    if plan {
+        secret_problem(path, root, problems);
+    }
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
         for child in node.child_iter() {
@@ -219,6 +248,9 @@ fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
                 continue;
             }
             stack.push(child.clone());
+            if plan {
+                secret_problem(path, &child, problems);
+            }
             let id = child.attribute("id").unwrap_or_default();
             let at = (child.line(), child.column());
             match (root.name().as_str(), child.name().as_str()) {
@@ -244,6 +276,28 @@ fn sentence_problems(path: &str, root: &MNode, problems: &mut Vec<Problem>) {
                 _ => {}
             }
         }
+    }
+}
+
+/// The problem of an element of a deployment plan whose own text or title looks like it has a secret in it: what it
+/// looks like, never the text itself.
+fn secret_problem(path: &str, node: &MNode, problems: &mut Vec<Problem>) {
+    let looks = [node.text(), node.attribute("title")]
+        .into_iter()
+        .flatten()
+        .find_map(|text| looks_secret(&text));
+    if let Some(looks) = looks {
+        problems.push(problem(
+            path,
+            node.line(),
+            node.column(),
+            SECRET,
+            format!(
+                "the {} has what looks like {}: a deployment plan names no password, key or token, only where it is kept",
+                node.name(),
+                looks.text()
+            ),
+        ));
     }
 }
 
@@ -328,6 +382,10 @@ fn kinds_and_short(to_kind: &str, to_name: &str) -> Option<(Vec<&'static str>, S
         });
     }
     let (kind, name) = to_name.split_once(':')?;
+    if kind == FILE_KIND {
+        let name = name.rsplit('/').next().unwrap_or(name);
+        return Some((vec![FILE_KIND], name.to_string()));
+    }
     let kind = registry::LINKS.iter().find_map(|link| match link.to {
         Target::Artifact(kinds) => kinds.iter().find(|known| **known == kind).copied(),
         _ => None,
@@ -461,7 +519,9 @@ impl Links<'_> {
         if let Some(row) = registry::rows_of_ref_type(&entry.ref_type).find(|row| row.from.contains(&from_kind)) {
             let allowed: &[&str] = match row.to {
                 Target::Hemp(kinds) | Target::Artifact(kinds) => kinds,
-                Target::File => &[FILE_KIND],
+                // a script is a file the index reads as an artifact of its own
+                Target::File => &[FILE_KIND, "script"],
+                Target::Page => &[FILE_KIND],
                 Target::Any => &[],
             };
             if !allowed.is_empty() && !allowed.contains(&target.kind.as_str()) {
@@ -494,6 +554,7 @@ impl Links<'_> {
         }
         let component = match target {
             Some(target) => target.component.clone(),
+            None if entry.to_name.contains(CRATE_SCHEME) => crate::index::CRATES_COMPONENT.to_string(),
             None => match owner::owner_of(&entry.to_kind, &entry.to_name) {
                 owner::Owner::Component(component) => component,
                 _ => return None,
@@ -513,16 +574,38 @@ impl Links<'_> {
             return None;
         }
         let shown = target.map_or(entry.to_name.as_str(), |target| target.id.as_str());
+        let place = if row.to == Target::Page {
+            "a comment on a line of its own"
+        } else {
+            "a comment before it"
+        };
         Some(problem(
             &entry.path,
             entry.line,
             entry.column,
             UNTAGGED,
             format!(
-                "{} {} {shown}, which has no tag naming it: add `hemp: {}` in a comment before it",
+                "{} {} {shown}, which has no tag naming it: add `hemp: {}` in {place}",
                 item.name, row.name, item.name
             ),
         ))
+    }
+
+    /// The link `entry` from `item` to the activity `target`, when that says something else than the link's pin.
+    fn changed(&self, entry: &RefEntry, item: &ArtifactRow, target: &ArtifactRow) -> Option<Problem> {
+        is_changed(entry.pin.as_deref(), indexed::pin_of(target)).then(|| {
+            problem(
+                &entry.path,
+                entry.line,
+                entry.column,
+                CHANGED,
+                format!(
+                    "{} was changed since {} was linked to it or last confirmed: read what it says now, and when the \
+                     link still fits, confirm it (Still fits in Dev AIDE, or moqui check --hemp --repin {})",
+                    target.name, item.name, item.name
+                ),
+            )
+        })
     }
 
     /// The tag `entry` on `tagged`, when the item it names has no link to `tagged`. An item is linked by its file's link
@@ -620,9 +703,10 @@ fn article(word: &str) -> &'static str {
 
 /// The problems of the HEMP links and tags from `from` (HEMP items and files, and artifacts carrying tags) in `source`:
 /// broken, not verifiable (one warning per owner and file, [`collapse`]), through an alias, of a kind the type does not
-/// point to, a built-for link with no tag in a writable component ([`Scope::writable`]), and a tag with no link (on an
-/// artifact of a file the index reads, not a `file:` one read only for its tags). An index that cannot be read gives
-/// what was found before.
+/// point to, changed since its pin, a built-for link with no tag in a writable component ([`Scope::writable`]), and a
+/// tag with no link (on an artifact of a file the index reads, a crate's file or a documentation page, not a component's
+/// other `file:` ones read only for their tags, whose functions' tags name what links to their services). An index that cannot be read gives what was
+/// found before.
 #[must_use]
 pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<'_>) -> Vec<Problem> {
     let by_id: HashMap<&str, &ArtifactRow> = from.iter().map(|artifact| (artifact.id.as_str(), artifact)).collect();
@@ -675,11 +759,12 @@ pub fn link_problems(source: &dyn DocIndex, from: &[ArtifactRow], scope: &Scope<
             if removed {
                 continue;
             }
+            found.extend(links.changed(entry, item, target).map(|problem| (problem, None)));
         }
         let problem = if entry.ref_type == TAG_REF_TYPE {
             target
                 .as_ref()
-                .filter(|_| item.kind != FILE_KIND)
+                .filter(|_| item.kind != FILE_KIND || is_crate_file(item) || is_page(item))
                 .and_then(|target| links.unlinked(entry, item, target))
         } else {
             links.untagged(entry, item, target.as_ref())
@@ -926,7 +1011,7 @@ pub fn save_problems(
 
 /// The components `moqui check --hemp` treats as written by the user (§3.4: a built-for link's target carries its tag
 /// only in one), by Dev AIDE's rule as the conf has it: the site components (`dev-aide@site-component`), every loaded
-/// one when `dev-aide@allow-upstream-edits` is true. When no site component is set, every loaded component but those
+/// one when nothing is upstream ([`upstream_locked`]). When no site component is set, every loaded component but those
 /// of the framework's own `base` set (`runtime/components/base/...`), which an application does not edit. (Dev AIDE
 /// itself also reads the site components stored in its settings and each user's upstream lock.)
 #[must_use]
@@ -940,7 +1025,7 @@ pub fn writable_components(factory: &ExecutionContextFactory) -> HashSet<String>
         .map(str::to_string)
         .collect();
     if !sites.is_empty() {
-        if factory.conf_setting("dev-aide", "allow-upstream-edits") == "true" {
+        if !upstream_locked(factory) {
             return loaded.iter().map(|component| component.name.clone()).collect();
         }
         return sites;
@@ -958,10 +1043,47 @@ pub fn writable_components(factory: &ExecutionContextFactory) -> HashSet<String>
         .collect()
 }
 
-/// The problems of `index`'s HEMP links and tags in `components`, and of the detail loops through their stories: the
-/// index part of [`check_components`].
+/// Whether the conf locks the components that are not the site's, so that a change to one is an extension in the site
+/// component: `dev-aide@developed-default` is false (or empty on a shared dev server), and `dev-aide@allow-upstream-edits`
+/// does not lift it. Dev AIDE's own rule (`Settings::developed_default`), but for what its Settings store of a root.
 #[must_use]
-pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<'_>) -> Vec<Problem> {
+pub fn upstream_locked(factory: &ExecutionContextFactory) -> bool {
+    let setting = |name: &str| factory.conf_setting("dev-aide", name);
+    let developed = match setting("developed-default").as_str() {
+        "" => setting("shared") != "true",
+        value => value == "true",
+    };
+    !developed && setting("allow-upstream-edits") != "true"
+}
+
+/// The components whose HEMP files the command line may write (`moqui check --hemp --pin`): every loaded one while the
+/// conf does not lock the upstream ones ([`upstream_locked`]), else those of [`writable_components`].
+#[must_use]
+pub fn unlocked_components(factory: &ExecutionContextFactory) -> HashSet<String> {
+    if upstream_locked(factory) {
+        return writable_components(factory);
+    }
+    factory
+        .components()
+        .iter()
+        .map(|component| component.name.clone())
+        .collect()
+}
+
+/// Whether `artifact` is a tagged Rust file of the framework's crates.
+fn is_crate_file(artifact: &ArtifactRow) -> bool {
+    artifact.kind == FILE_KIND && artifact.name.starts_with(CRATE_SCHEME)
+}
+
+/// Whether `artifact` is a tagged documentation page.
+fn is_page(artifact: &ArtifactRow) -> bool {
+    artifact.kind == FILE_KIND && indexed::page_location("", &artifact.name).is_some_and(|page| page == artifact.name)
+}
+
+/// The problems of `index`'s HEMP links and tags in `components`, with `crates` of the tags in the framework's crates
+/// too, and of the detail loops through the components' stories: the index part of [`check_components`].
+#[must_use]
+pub fn index_problems(index: &MemoryIndex, components: &[String], crates: bool, scope: &Scope<'_>) -> Vec<Problem> {
     let source = MemorySource::new(index);
     let linking: HashSet<&str> = index
         .refs
@@ -972,7 +1094,14 @@ pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<
     let from: Vec<ArtifactRow> = index
         .artifacts
         .iter()
-        .filter(|artifact| components.contains(&artifact.component) && linking.contains(artifact.id.as_str()))
+        .filter(|artifact| {
+            if is_crate_file(artifact) {
+                crates
+            } else {
+                components.contains(&artifact.component)
+            }
+        })
+        .filter(|artifact| linking.contains(artifact.id.as_str()))
         .cloned()
         .collect();
     let stories: Vec<ArtifactRow> = index
@@ -986,102 +1115,13 @@ pub fn index_problems(index: &MemoryIndex, components: &[String], scope: &Scope<
     problems
 }
 
-/// The tags in the Rust files under `crates_dir` (the framework's `crates/`, §3.4), resolved in `index`: a tag to
-/// nothing or to a removed item is broken, one into a component not loaded not verifiable, one through an alias
-/// named. They have no HEMP side, so they are never unlinked. A file that does not read is logged and passed over.
-#[must_use]
-pub fn crate_tag_problems(index: &MemoryIndex, crates_dir: &Path) -> Vec<Problem> {
-    let source = MemorySource::new(index);
-    let scope = Scope { writable: &|_| false };
-    let links = Links {
-        source: &source,
-        scope: &scope,
-    };
-    let mut files = Vec::new();
-    rust_files(crates_dir, &mut files);
-    let mut found: Vec<Found> = Vec::new();
-    for file in files {
-        let text = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(err) => {
-                tracing::error!("HEMP check: {} not read: {err}", file.display());
-                continue;
-            }
-        };
-        let path = file.display().to_string();
-        for (line, refs) in indexed::tag_lines(&text) {
-            for reference in refs {
-                let name = reference.to_string();
-                match index.resolver.hemp_target(&name).and_then(|id| index.describe(&id)) {
-                    None => found.push(links.unresolved((&path, line, 1), TAG_REF_TYPE, "hemp", &name)),
-                    Some(target) => {
-                        let entry = RefEntry {
-                            path: path.clone(),
-                            line,
-                            column: 1,
-                            ref_type: TAG_REF_TYPE.to_string(),
-                            from: format!("{FILE_KIND}:{path}"),
-                            to_kind: "hemp".to_string(),
-                            to_name: name,
-                            to_id: Some(target.id.clone()),
-                            resolved: true,
-                            other: None,
-                            calls: 0,
-                            observed_only: false,
-                            operation: String::new(),
-                            origin: String::new(),
-                            origin_hash: String::new(),
-                        };
-                        found.extend(
-                            links
-                                .resolved(&entry, FILE_KIND, &target)
-                                .into_iter()
-                                .map(|problem| (problem, None)),
-                        );
-                    }
-                }
-            }
-        }
-    }
-    collapse(found)
-}
-
-/// The `.rs` files under `dir`, but in a `target`, `tests`, `testdata` or hidden directory, and the tests beside the
-/// code (`*_tests.rs`, `tests.rs`), whose tags are fixtures' text. A directory that does not read is logged and passed
-/// over.
-fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            tracing::error!("HEMP check: {} not read: {err}", dir.display());
-            return;
-        }
-    };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
-        if path.is_dir() {
-            if !name.starts_with('.') && !matches!(name, "target" | "tests" | "testdata") {
-                rust_files(&path, into);
-            }
-        } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") && name != "tests.rs" {
-            into.push(path);
-        }
-    }
-}
-
 /// `moqui check --hemp` over `components` (names of loaded components): the text of each of their HEMP files and
 /// boards ([`file_problems`]), their links and tags and the detail loops through their stories over the memory index
-/// of every loaded component ([`index_problems`], writable by [`writable_components`]), and with `crates_dir` the
-/// framework's Rust tags ([`crate_tag_problems`]). In file and line order. A file that does not read is logged and
+/// of every loaded component ([`index_problems`], writable by [`writable_components`]), and with `crates` the tags in
+/// the framework's Rust. In file and line order. A file that does not read is logged and
 /// passed over.
 #[must_use]
-pub fn check_components(
-    factory: &ExecutionContextFactory,
-    components: &[String],
-    crates_dir: Option<&Path>,
-) -> Vec<Problem> {
+pub fn check_components(factory: &ExecutionContextFactory, components: &[String], crates: bool) -> Vec<Problem> {
     let index = MemoryIndex::build(factory);
     let writable = writable_components(factory);
     let scope = Scope {
@@ -1107,10 +1147,7 @@ pub fn check_components(
             &text,
         ));
     }
-    problems.extend(index_problems(&index, components, &scope));
-    if let Some(dir) = crates_dir {
-        problems.extend(crate_tag_problems(&index, dir));
-    }
+    problems.extend(index_problems(&index, components, crates, &scope));
     problems.sort_by(|a, b| (&a.path, a.line, a.column, &a.rule).cmp(&(&b.path, b.line, b.column, &b.rule)));
     problems.dedup();
     problems

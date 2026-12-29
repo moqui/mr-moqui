@@ -102,7 +102,9 @@ feature("v5.0.0-4.4.4: a /notws upgrade without a signed-in session is refused",
     },
 })
 
-const SESSION_COOKIE = server.secure ? "__Host-moqui.session" : "moqui.session"
+// The session cookie of a response or a session's jar: __Host- over https, and on a dev instance with its port (.8443).
+const SESSION_COOKIE = server.secure ? /^__Host-moqui\.session(\.\d+)?$/ : /^moqui\.session(\.\d+)?$/
+const sessionCookie = (from) => (Array.isArray(from) ? from : from.cookies).find((c) => SESSION_COOKIE.test(c.name)) ?? null
 
 // Configuration in the matrix: webapp-list/webapp[webroot]@client-ip-header names the header a proxy in front sets, and
 // with @trusted-proxies the forwarding headers (the client address, X-Forwarded-Proto, -Host and -Port) are believed only
@@ -133,9 +135,9 @@ feature("v5.0.0-4.1.3: a client's own forwarding headers change neither its sche
         plain.status == 200
         scheme.status == 200
         // the session cookie keeps the name and flags of the request's own scheme, and HSTS comes only over https
-        plain.cookie(SESSION_COOKIE) != null
-        scheme.cookie(SESSION_COOKIE) != null
-        scheme.cookie(SESSION_COOKIE).secure == plain.cookie(SESSION_COOKIE).secure
+        sessionCookie(plain) != null
+        sessionCookie(scheme) != null
+        sessionCookie(scheme).secure == sessionCookie(plain).secure
         (scheme.header("Strict-Transport-Security") == null) == (plain.header("Strict-Transport-Security") == null)
         host.status == 401
         host.header("Access-Control-Allow-Origin") == null
@@ -214,5 +216,53 @@ feature("v5.0.0-4.2.1: a body is framed by its chunks when lengths disagree; mal
         short.status == 200 && !short.echo
         both.every((res) => res.status == 400 || (res.status == 200 && res.echo))
         malformed.every((res) => res.status == 400 || (res.status > 0 && !res.echo))
+    },
+})
+
+// Does not prove: a user's own file, which is sent with the type it was stored with (its charset is not known), nor an
+// application's own answers.
+feature("v5.0.0-4.1.1: an answer with a body names its type, and a text one its charset", {
+    when() {
+        const s = session()
+        const all = [s.get("/Login"), s.get("/js/MoquiLib.js"), s.get("/css/WebrootVue.qvt.css"), s.get("/no/such/page"),
+            s.get("/rest/e1/moqui.basic.Enumeration", { accept: "json" }), s.get("/rest/e1/moqui.basic.Enumeration", { accept: "html" }),
+            s.get("/js/none.js"), s.get("/Login", { headers: { Origin: "https://evil.example" } }), s.request("PROPFIND", "/dav/")]
+        return { all: all.filter((res) => res.text.length > 0).map((res) => ({ path: res.url, status: res.status, type: res.header("Content-Type") ?? "none" })) }
+    },
+    then({ all }) {
+        all.length >= 7
+        const said = (type) => /^application\/json/i.test(type) || /charset=/i.test(type)
+        all.filter(({ type }) => type == "none" || !said(type)).map(({ path, status, type }) => `${path} ${status}: ${type}`) == []
+    },
+})
+
+// A page takes GET, HEAD and POST (a form or the shell may ask for one with its parameters in the body), a file GET and
+// HEAD, a transition the method it declares, or GET, HEAD and POST when it declares none, and only the REST routes PUT,
+// PATCH and DELETE. An OPTIONS names a route's methods and runs nothing. That a refused method runs nothing, and that a
+// declared GET takes a HEAD, are the Rust test's (screen::tests a_screen_and_an_any_transition_...).
+// Does not prove: the host's own routes (/dav, /git, /notws), nor that each transition names its method, which is
+// TransitionMethods'.
+feature("v5.0.0-4.1.4: a route refuses the methods it does not support, and an OPTIONS names those it does", {
+    when() {
+        const s = session()
+        const ask = (method, path) => {
+            const res = s.request(method, path)
+            return `${method} ${path} ${res.status} ${res.header("Allow")}`
+        }
+        return {
+            // the controls: the methods each takes
+            taken: [["GET", "/Login"], ["HEAD", "/Login"], ["POST", "/Login"], ["GET", "/js/MoquiLib.js"], ["HEAD", "/robots.txt"],
+                ["GET", "/robots.txt"]].map(([method, path]) => s.request(method, path).status),
+            refused: ["/Login", "/Login/login", "/robots.txt", "/menuData", "/js/MoquiLib.js"].flatMap((path) =>
+                ["PUT", "PATCH", "DELETE"].map((method) => ask(method, path))),
+            options: ["/Login", "/Login/login", "/js/MoquiLib.js", "/rest/s1/moqui/basic/enums", "/no/such/page"].map((path) => ask("OPTIONS", path)),
+        }
+    },
+    then({ taken, refused, options }) {
+        taken.every((status) => status == 200)
+        refused.filter((line) => !/ 405 [A-Z, ]+$/.test(line)) == []
+        options == ["OPTIONS /Login 204 GET, HEAD, POST, OPTIONS", "OPTIONS /Login/login 204 POST, OPTIONS",
+            "OPTIONS /js/MoquiLib.js 204 GET, HEAD, OPTIONS",
+            "OPTIONS /rest/s1/moqui/basic/enums 204 GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS", "OPTIONS /no/such/page 204 null"]
     },
 })

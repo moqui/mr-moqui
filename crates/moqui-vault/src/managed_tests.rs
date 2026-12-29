@@ -164,6 +164,7 @@ fn a_confirmation_is_the_holders_for_the_share_the_instance_sent() {
     let value = ShareValue {
         instance_id: "prod-1".to_string(),
         instance_name: "prod 1".to_string(),
+        link_fingerprint: link_fingerprint(link_key(21).verifying_key().as_bytes()),
         set_id: "set-1".to_string(),
         index: 2,
         of: 5,
@@ -174,17 +175,31 @@ fn a_confirmation_is_the_holders_for_the_share_the_instance_sent() {
     assert_eq!(parsed, value);
     assert_eq!(parsed.item_name(), "Recovery share 2 of 5, prod 1");
     let signature = confirm_share(&holder, &value);
-    let digest = share_digest("the-share");
-    assert!(verify_confirmation(&holder.verifying_key(), "prod-1", "set-1", 2, &digest, &signature).is_ok());
-    assert!(verify_confirmation(&holder.verifying_key(), "prod-1", "set-1", 3, &digest, &signature).is_err());
-    assert!(verify_confirmation(
-        &holder.verifying_key(),
-        "prod-1",
-        "set-1",
-        2,
-        &share_digest("another-share"),
-        &signature
-    )
-    .is_err());
-    assert!(verify_confirmation(&link_key(12).verifying_key(), "prod-1", "set-1", 2, &digest, &signature).is_err());
+    let (digest, another) = (share_digest("the-share"), share_digest("another-share"));
+    let kept = ConfirmedShare {
+        instance_id: "prod-1",
+        link_fingerprint: &value.link_fingerprint,
+        set_id: "set-1",
+        index: 2,
+        digest: &digest,
+    };
+    let holder_key = holder.verifying_key();
+    assert!(verify_confirmation(&holder_key, &kept, &signature).is_ok());
+    for other in [
+        ConfirmedShare { index: 3, ..kept },
+        ConfirmedShare {
+            digest: &another,
+            ..kept
+        },
+        ConfirmedShare {
+            link_fingerprint: "ab",
+            ..kept
+        },
+    ] {
+        assert!(verify_confirmation(&holder_key, &other, &signature).is_err());
+    }
+    assert!(verify_confirmation(&link_key(12).verifying_key(), &kept, &signature).is_err());
+    // the holder files the link key the instance names in the sealed value, not another the manager hands over
+    assert!(value.check_link(&link_key(21).verifying_key()).is_ok());
+    assert!(value.check_link(&link_key(22).verifying_key()).is_err());
 }

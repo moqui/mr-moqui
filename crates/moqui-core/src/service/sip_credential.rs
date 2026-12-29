@@ -107,7 +107,8 @@ fn claim_sip_digest_nonce(
 /// `compute#SipDigestResponse` (plans/archive/Edge-Node.md §5.4 "Voice (SIP)", E8): the response a phone's digest answer must
 /// have, from its verifier `ha1` and what the edge node's registrar sent (`nonce`, `nc`, `cnonce`, `qop`, and `ha2`, its
 /// H(method:uri)), as moqui-sip's `NonceBook::verify_ha1` computes it: H(ha1:nonce:nc:cnonce:auth:ha2) with qop auth,
-/// H(ha1:nonce:ha2) with none. Empty for an algorithm other than SHA-256, SHA-512-256 or MD5, or another qop.
+/// H(ha1:nonce:ha2) with none. Empty for an algorithm other than SHA-256, SHA-512-256 or MD5 (while
+/// `sip-server@md5-digest` is on), or another qop.
 fn compute_sip_digest_response(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -119,8 +120,12 @@ fn compute_sip_digest_response(
             .map(to_plain_string)
             .unwrap_or_default()
     };
+    let algorithm = text("algorithm");
+    if algorithm.trim().eq_ignore_ascii_case("MD5") && !md5_digest() {
+        return Ok(BTreeMap::from([("response".to_string(), Value::string(""))]));
+    }
     let response = digest_response(
-        &text("algorithm"),
+        &algorithm,
         &text("ha1").to_ascii_lowercase(),
         &text("nonce"),
         Some(text("qop")).filter(|qop| !qop.is_empty()).as_deref(),
@@ -132,6 +137,12 @@ fn compute_sip_digest_response(
         "response".to_string(),
         Value::string(response.unwrap_or_default()),
     )]))
+}
+
+/// `sip-server@md5-digest`: whether a phone or trunk that knows only MD5 may sign in, true unless it is set.
+fn md5_digest() -> bool {
+    let set = crate::context::conf_env::setting("sip-server@md5-digest");
+    set.trim().is_empty() || crate::context::conf_env::switch_on(&set)
 }
 
 /// The digest of `text` under `algorithm` (RFC 7616's names), hex; none for another algorithm.
@@ -196,7 +207,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 /// `make#SipCredential`: in `realm` (required), `username` (generated when empty: digits, not starting with 0) and
-/// `legacy` (an MD5 verifier too); out `username`, `password` and `verifierList` ([{algorithm, ha1}]).
+/// `legacy` (an MD5 verifier too, refused while `sip-server@md5-digest` is off); out `username`, `password` and `verifierList` ([{algorithm, ha1}]).
 fn make_sip_credential(
     parameters: &BTreeMap<String, Value>,
     _facade: &EntityFacade,
@@ -225,6 +236,11 @@ fn credential(parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, V
         name => name,
     };
     let legacy = matches!(text("legacy").as_str(), "true" | "Y" | "y");
+    if legacy && !md5_digest() {
+        return Err(LibError::new(
+            "sip-server@md5-digest is off: no credential with an MD5 verifier is made",
+        ));
+    }
     let password = random_text(PASSWORD_CHARS, PASSWORD_LENGTH)?;
     let secret = format!("{username}:{realm}:{password}");
     let mut verifiers = vec![("SHA-256", hex(&Sha256::digest(secret.as_bytes())))];

@@ -16,6 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     a trunk) and active (a SIP server up and a trunk working), each on its own with why not (plans/archive/Comms-Framework.md §3.1);
     whether emergency calls are ready for the signed-in admin; the servers whose SIP engine is up and the media servers. From
     org.moqui.call.VoiceServices.get#VoiceStatus. -->
+<!-- hemp: basic-comms:outline/VoiceLines -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Status" default-menu-index="1">
     <actions><script><![CDATA[
@@ -47,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <container-box type="warning"><box-body><label type="p" text="${reasonText}"/></box-body></container-box>
         </widgets></section>
         <container-box><box-header title="Phone calls"/><box-body-nopad>
+            <!-- hemp: basic-comms:outline/VoiceLines#erdwl -->
             <form-list name="Capabilities" list="capabilityList" skip-form="true" paginate="false">
                 <field name="name"><default-field title=""><display/></default-field></field>
                 <field name="value"><default-field title=""><display style="text-weight-medium"/></default-field></field>
@@ -56,6 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NoSipNodes" condition="!sipNodeList.length"><widgets>
                 <label type="p" style="m-muted q-pa-sm q-mb-none" text="No SIP server has started. A server starts one when sip-server@enabled is true and it has the sip feature."/>
             </widgets></section>
+            <!-- hemp: basic-comms:outline/VoiceLines#erdwl -->
             <form-list name="SipNodes" list="sipNodeList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Server"><display/></default-field></field>
                 <field name="sipAddress"><default-field title="SIP"><display/></default-field></field>
@@ -73,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section name="NoMediaNodes" condition="!mediaNodeList.length"><widgets>
                 <label type="p" style="m-muted q-pa-sm q-mb-none" text="No media server is running. A server starts one when media-server@enabled is true."/>
             </widgets></section>
+            <!-- hemp: basic-comms:outline/VoiceLines#erdwl -->
             <form-list name="MediaNodes" list="mediaNodeList" skip-form="true" paginate="false">
                 <field name="instanceId"><default-field title="Server"><display/></default-field></field>
                 <field name="mediaAddress"><default-field title="Media address"><display/></default-field></field>

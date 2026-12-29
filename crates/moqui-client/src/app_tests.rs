@@ -116,6 +116,7 @@ fn the_entered_local_addresses_are_kept_and_shown_with_the_announced_and_whether
         server: "https://moqui.example.com".to_string(),
         username: "john.doe".to_string(),
         pins: vec![moqui_lib::tls_pin::hex(&[3; 32])],
+        pin_dates: [(moqui_lib::tls_pin::hex(&[3; 32]), crate::lan::now_secs())].into(),
         ..Default::default()
     });
     assert_eq!(
@@ -126,5 +127,23 @@ fn the_entered_local_addresses_are_kept_and_shown_with_the_announced_and_whether
         client.local_addresses("acct").unwrap()["pinned"],
         serde_json::json!(true)
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The account's own comms app is the first, where its screens and what is kept of them are; a link under any it may open is one to a
+/// comms screen. A server from before several, or with no calls, has one.
+#[test]
+fn the_comms_apps_of_an_account_are_those_its_client_config_says() {
+    let (client, dir) = client("comms-roots");
+    let several = br#"{"calls": {"appRoot": "/qapps/HomeComms", "appRoots": [
+        {"path": "/qapps/Comms", "suite": "business"}, {"path": "/qapps/HomeComms", "suite": "home"}]}}"#;
+    client.config_seen("a1", several, false);
+    assert_eq!(client.comms_roots_of("a1"), ["/qapps/HomeComms", "/qapps/Comms"]);
+    assert_eq!(client.comms_root_of("a1"), "/qapps/HomeComms");
+    assert_eq!(client.noted_comms_root("a1").as_deref(), Some("/qapps/HomeComms"));
+    client.config_seen("a2", br#"{"calls": {"appRoot": "/qapps/Comms"}}"#, false);
+    assert_eq!(client.comms_roots_of("a2"), ["/qapps/Comms"]);
+    client.config_seen("a3", br#"{"calls": null}"#, false);
+    assert_eq!(client.comms_roots_of("a3"), [offline::DEFAULT_COMMS_ROOT]);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -14,9 +14,9 @@
 
 //! Devices (plans/archive/Machine-Learning.md §2.1.1, Hardware; §2.1.4, `ml@device`): the CPU always, and each GPU
 //! when this binary was built with its feature and the device is present: Metal, CUDA and Vulkan
-//! (plans/Candle-Vulkan.md); and `auto`, which takes the best one there is: CUDA, then Metal, then a discrete Vulkan
+//! (plans/archive/Candle-Vulkan.md); and `auto`, which takes the best one there is: CUDA, then Metal, then a discrete Vulkan
 //! GPU, then one that is not discrete (integrated, virtual or other) that won its probe against the CPU
-//! ([`probe`], plans/Candle-Vulkan.md VK4), then the CPU. What hardware the machine has beyond what this binary can use is hardware detection's, not this
+//! ([`probe`], plans/archive/Candle-Vulkan.md VK4), then the CPU. What hardware the machine has beyond what this binary can use is hardware detection's, not this
 //! module's.
 
 use std::collections::HashMap;
@@ -170,7 +170,7 @@ pub fn set_build_revision(revision: &str) {
 
 static BUILD_REVISION: OnceLock<String> = OnceLock::new();
 
-/// Weighs a GPU that is not discrete for `auto` (plans/Candle-Vulkan.md VK4): when candle's Vulkan is this build's and
+/// Weighs a GPU that is not discrete for `auto` (plans/archive/Candle-Vulkan.md VK4): when candle's Vulkan is this build's and
 /// its GPUs are none discrete (no CUDA or Metal GPU opens, no discrete Vulkan GPU is there), the first one's probe
 /// against the CPU, remembered in `dir`'s record (the kernel cache) or measured now (well under a second on each),
 /// says whether `auto` takes it. Once a process; the engine calls it as it starts with `ml@device` `auto`, after the
@@ -270,7 +270,7 @@ fn said_once(e: &Error) {
 }
 
 /// Where the GPU backends keep what they compile, so a model's kernels are built once per machine and not again at each
-/// start: `dir`, the models location's `.kernels`, never a workspace's `target/` nor the user's cache. candle's Vulkan
+/// start: `dir` (`moqui_ml_meta::kernels::dir`), never a workspace's `target/` nor the user's cache. candle's Vulkan
 /// keeps its driver's pipeline cache there ([`CANDLE_VULKAN_PIPELINE_CACHE`]), loaded into a device already open (the
 /// helper's hello opens its GPUs before it is told where the models are) and written at its sync points and by
 /// [`save_kernel_caches`]. The caller that opens the device sets it (moqui-llm's engine), and `session::Engine::new`
@@ -533,6 +533,49 @@ fn shared_gpu<F: FnOnce() -> Result<Device>>(kind: DeviceKind, make: F) -> Resul
         });
     gpus.insert(kind, opened.clone());
     opened.map_err(Error::Device)
+}
+
+/// An opened GPU that takes no more work, by its name and why, once it has reported an error that lasts: a CUDA context
+/// after a fault in a kernel, or a Vulkan device whose work was lost. Each GPU is opened once a process ([`shared_gpu`])
+/// and only another process can use it again, so the helper asks this after a call that failed and ends itself. It
+/// waits for the work each GPU has.
+pub fn lost_gpu() -> Option<String> {
+    let opened: Vec<(DeviceKind, Device)> = gpus()
+        .iter()
+        .filter_map(|(kind, opened)| Some((*kind, opened.as_ref().ok()?.clone())))
+        .collect();
+    opened.into_iter().find_map(|(kind, device)| {
+        let why = lasting_error(device.as_candle()?)?;
+        Some(format!("{}: {why}", kind_name(kind)))
+    })
+}
+
+/// The error `device` answers every call with from now on, if it does.
+#[cfg_attr(not(any(feature = "cuda", feature = "vulkan")), allow(unused_variables))]
+fn lasting_error(device: &candle_core::Device) -> Option<String> {
+    #[cfg(feature = "cuda")]
+    if let candle_core::Device::Cuda(cuda) = device {
+        let stream = cuda.cuda_stream();
+        // cudarc answers the first call with an error it kept (a buffer's release that failed), which may have passed;
+        // the second answer is the context's own
+        let error = stream.synchronize().or_else(|_| stream.synchronize()).err();
+        return error.filter(|e| cuda_lasts(e.0 as u32)).map(|e| format!("{e:?}"));
+    }
+    #[cfg(feature = "vulkan")]
+    if let candle_core::Device::Vulkan(_) = device {
+        // a submission or a wait that fails marks candle's device lost, and every later operation fails
+        return device.synchronize().err().map(|e| e.to_string());
+    }
+    None
+}
+
+/// Whether CUDA's error `code` leaves "the process in an inconsistent state and any further CUDA work will return the
+/// same error. To continue using CUDA, the process must be terminated and relaunched", as cuda.h says of each of these;
+/// of 710, a kernel's assert, it says that the context "cannot be used anymore, and must be destroyed", which is as
+/// lasting here, where a process opens a GPU once.
+#[cfg(feature = "cuda")]
+fn cuda_lasts(code: u32) -> bool {
+    matches!(code, 226 | 700 | 702 | 710 | 714..=719 | 721 | 810 | 911)
 }
 
 fn metal(ordinal: usize) -> Result<Device> {

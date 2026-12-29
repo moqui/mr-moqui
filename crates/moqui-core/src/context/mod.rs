@@ -30,6 +30,7 @@ pub(crate) mod identity;
 pub mod layout;
 mod locate;
 mod message;
+pub(crate) mod proposed;
 mod resource;
 pub mod resources;
 mod save_location;
@@ -48,9 +49,10 @@ pub use conf::{
     merge_component_confs_with, merge_conf, merge_files, merge_files_with, runtime_conf_file, ConfFile, ConfRole,
     GateConf,
 };
+pub(crate) use factory::PageSuiteScope;
 pub use factory::{
     default_framework_dir, AgentOrigin, BeforeInit, BootOptions, ConfSnapshot, ContextGuard, ExecutionContext,
-    ExecutionContextFactory, Executor,
+    ExecutionContextFactory, Executor, UserContextScope,
 };
 pub use identity::secret_parameter;
 pub use locate::{framework_dir, locate};
@@ -61,8 +63,9 @@ pub use resource::version_author;
 pub(crate) use resource::{apply_changes_each, last_change_by_stat, tree_size_by_walk};
 pub(crate) use resource::{scheme_of, split_version};
 pub use resource::{
-    with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, Opened, ResourceChange,
-    ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat, ResourceVersion, VersionAuthor,
+    with_version_author, ChangeLogEntry, ChangeSetOutcome, ContentAddress, ContentKind, EntitySlot, Opened,
+    ResourceChange, ResourceChangeInfo, ResourceEntry, ResourceFacade, ResourceRef, ResourceStat, ResourceVersion,
+    VersionAuthor,
 };
 pub use save_location::{report_save_location_problem, report_save_roots, DEFAULT_REPORT_SAVE_ROOTS};
 

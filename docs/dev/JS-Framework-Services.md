@@ -30,7 +30,7 @@ ec.service.special().name("my.Services.notify#Shipped").parameters({ shipmentId 
 | `ec.service.sync()` | Runs in the caller's thread. `call()` returns the out-parameters. A failed call adds its errors to `ec.message` and the caller checks `ec.message.hasError()` ([Services](../logic/Services.md)) |
 | `ec.service.async()` | `call()` queues the call and returns nothing; `callFuture()` returns an object with `isDone()` and `get(timeoutMillis)` |
 | `ec.service.job(jobName)` | `parameters(map)`, `parameter(name, value)`, `run()`. A job that cannot start is an error in `ec.message` and `run()` returns null |
-| `ec.service.special()` | `name(...)`, `parameters(map)`, `parameter(name, value)`, then `registerOnCommit()` or `registerOnRollback()` |
+| `ec.service.special()` | `name(...)`, `parameters(map)`, `parameter(name, value)`, then `registerOnCommit()`, `registerOnRollback()` or, on this thread right after the commit, `runOnCommit()` |
 | `<service-call name="..." in-map="..." out-map="..."/>` | The same call from XML actions ([JS-XML-Actions](JS-XML-Actions.md)) |
 
 The builder members (`disableAuthz()`, `requireNewTransaction()`, `softValidate()`, `transactionTimeout()`, ...) are in [JS-Core-API](JS-Core-API.md). Writing a service is in [JS-Service-Scripts](JS-Service-Scripts.md), and what a failed call does to the transaction is in [Services](../logic/Services.md).
@@ -74,7 +74,7 @@ posting record. It has no access to a user's receipts.
 
 A service's name is the path of its file below a component's `service/` directory with dots, then `verb#noun`: `service/org/moqui/impl/UserServices.xml` with `<service verb="update" noun="Password">` is `org.moqui.impl.UserServices.update#Password`. A service with no noun is `path.verb` (`org.moqui.impl.BasicServices.noop`).
 
-The authorization action of a call comes from the service's `authz-action`, else from its verb: `create` is create, `update` and `store` are update, `delete` is delete, `view`, `find`, `get` and `search` are view, and any other verb is all.
+The authorization action of a call comes from the service's `authz-action`, else from its verb: `create` is create, `update` and `store` are update, `delete` is delete, `view`, `find`, `get` and `search` are view, and any other verb is all. A service that only reads and has another verb (`check#`, `count#`, `list#`, an approval hook's `answer#`) must declare `authz-action="view"`: a user whose grant is view only is otherwise refused it, also when another service calls it for them.
 
 ### Implicit entity-auto services
 
@@ -90,7 +90,7 @@ ec.service.sync().name("store#moqui.security.UserPreference")
 | Verb | |
 |---|---|
 | `create#Entity` | Creates the record. With one primary key field left out, it gets the entity's next sequenced id. With several, when the last one is left out it gets the next secondary sequence within the others (an item sequence id). A `fromDate` primary key left out is now |
-| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one |
+| `update#Entity` | Updates the record of the primary key given. With a `statusId` given on an entity that has that field, the results add `oldStatusId` and `statusChanged`, and a changed status needs a `StatusFlowTransition` from the old one to the new one. A status that a flow has is not cleared by a call in a request |
 | `store#Entity` | Creates the record when any primary key field is missing (sequenced as `create#`), else creates or updates it by its primary key. The `statusId` check of `update#` applies when the record exists |
 | `delete#Entity` | Deletes the record. Every primary key field is needed; `*` in one or more of them deletes each record that matches the other fields given |
 
@@ -167,16 +167,19 @@ Accounts, passwords, second factors and the current user's keys.
 | Service | |
 |---|---|
 | `create#UserAccount` | `username*`, `newPassword*`, `newPasswordVerify*`, `emailAddress`, `requirePasswordChange`, the other `UserAccount` fields → `userId` |
+| `create#UserAccountForReset` | `username*`, `emailAddress*`, `userFullName`, `partyId`: an account with a random password nobody sees, its user mailed a reset password → `userId` |
 | `update#UserAccount` | `userId*` and the `UserAccount` fields |
-| `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code` → `updateSuccessful`, `passwordIssues` |
-| `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only |
+| `update#Password` | `oldPassword*`, `newPassword*`, `newPasswordVerify*`, `userId` or `username`, `code`, `endCredentials` (also end the account's login keys, MCP clients and app passwords) → `updateSuccessful`, `passwordIssues` |
+| `update#PasswordInternal` | `userId*`, `newPassword*`, `newPasswordVerify*`, `requirePasswordChange` → `updateSuccessful`, `passwordIssues`. No old password: for server code only. Every rule for a new password is here ([what it may not be](../security/Sign-In-Pathways.md#what-a-new-password-may-not-be)); the reasons are public messages |
 | `reset#Password` | `userId` or `username` (or the email address as `username`): emails a reset password. Anonymous, and answers the same whether or not the account exists |
+| `issue#SignInCode`, `end#SignInCode` | `userId*` (to end only one user's: `issuedByUserId`): make, where `user-facade/password@sign-in-codes` is true, or end, a [sign-in code](../security/Sign-In-Pathways.md#a-sign-in-code-from-somebody-who-helps) for another account, which its user gives as `oldPassword` → `username`, `signInCode`, `expireDate`; `ended`. For a service that asked who may, with a recent sign-in: they run only with authorization disabled |
 | `enable#UserAccount`, `disable#UserAccount` | `userId*` |
-| `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference |
-| `end#UserVisit` | `visitId*` → `sessionCount`: end another session of the current user |
+| `set#Preference` | `preferenceKey*`, `preferenceValue`: the current user's preference, as `ec.user.setPreference` does |
+| `end#UserVisit` | `visitId*` (or a session's key, `ec.user.sessionKey`) → `sessionCount`: end another session of the current user |
 | `get#UserAuthcFactorInfo` | `userId*` → `secondFactorRequired`, `factorTypeEnumIds`, `userAuthcFactorList`, `sendableFactors` |
+| `get#ExternalUserAuthcFactorInfo` | The factors the sign-in or password change waiting in this session takes, `sendableFactors` with a masked `factorOption` before the sign-in; send a code by `factorId` |
 | `create#UserAuthcFactorEmail`, `create#UserAuthcFactorSms` | `userId*`, `factorOption*` (the address or number) → `factorId` |
-| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR values `qrUri`, `dataUri` |
+| `create#UserAuthcFactorTotp`, `setup#UserAuthcFactorTotp` | `userId*` → `factorId`, `factorOption`; the QR code's text `qrUri` |
 | `validate#UserAuthcFactorCode` | `userId*`, `code*` → `verified`, `factorId` |
 | `create#SingleUseAuthcCodes` | `userId*`, `numberOfCodes` → `singleUseCodes` |
 | `create#UserAccessToken`, `revoke#UserAccessToken` | `description`, `expireDays` → `accessToken`, `tokenId`, `loginKey`, `thruDate`. The token is shown once; revoke takes `tokenId` (or `loginKey`, the stored hash) |
@@ -189,6 +192,26 @@ Accounts, passwords, second factors and the current user's keys.
 The rest are the login steps (`login#UserAccount`, `validate#ExternalUserAuthcCode`, `send#ExternalAuthcCode`, `send#AuthcCodeEmail`, `send#AuthcCodeSms`), `get#InitialAdminNeeded` (→ `needed`, and while it is true the password
 rules `minLength`, `minDigits`, `minOthers`; `disabled` when no account exists but `user-facade/login@initial-admin-enabled` is off) and
 `create#InitialAdminAccount`, which refuses unless it is needed; its `joinAdvanced` puts the account in `ADMIN_ADV` too.
+
+The services that make or end a factor or its codes refuse another user's account whose sign-in asks for a second factor.
+
+### FactorRecoveryServices
+
+The recovery of a lost second factor ([Factor-Recovery](../security/Factor-Recovery.md)). A refusal is `applied` false with
+`reasonCode` and `reason`. Mantle's `IdentityServices` has the same for a caller scoped to organizations.
+
+| Service | |
+|---|---|
+| `request#StaffRecovery` | `userId*`, `verifyMethodEnumId` (`FvmInPerson`, `FvmVideoCall`, `FvmPhoneCall`), `verifyNote` → `factorRecoveryId`, `approvalRequired`, `operatorApproves`, `personTold` (false when the server cannot mail the owner) |
+| `approve#StaffRecovery`, `cancel#Recovery` | `factorRecoveryId*`: the second administrator's approval; the end of an open one |
+| `reveal#StaffCode` | `factorRecoveryId*` → `recoveryCode`, `codeExpireDate`, `username`: once, to who asked for it |
+| `find#Recoveries` | `userId*` → `recoveryList`, `canRequest` |
+
+The administrator signed in themselves in the last minutes; a job under their name, or Login as, has no such sign-in. The rest
+are the sign-in pages' (`use#RecoveryCode`, `get#Enrolment`, `confirm#Enrolment`,
+`cancel#ByLink`), the customer's steps (`request#CustomerRecovery`, `start#CustomerRecovery`), `moqui operator`'s
+(`find#WaitingApprovals`, `approve#ByOperator`, `start#ByOperator`: nobody else's, `ec.user.operatorUid()`), the job's
+(`run#FactorRecoveries`) and the server's own.
 
 ### SystemMessageServices
 
@@ -214,14 +237,14 @@ Data documents and feeds, entity snapshots, and sync between servers.
 |---|---|
 | `get#DataFeedDocuments` | `dataFeedId*`, `fromUpdateStamp`, `thruUpdateStamp` → `documentList` |
 | `get#DataFeedLatestDocuments` | `dataFeedId*` → `documentList`, and moves the feed's `lastFeedStamp` |
-| `create#DataDocument`, `clone#DataDocument`, `create#DataDocumentField` | Defining data documents in the database |
-| `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename`, `fileType` → `recordsWritten` |
-| `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded` |
+| `create#`, `update#`, `clone#DataDocument`; `create#`, `update#`, `delete#` of `DataDocumentField` and `DataDocumentCondition` | Defining data documents in the database: any for who may change them in Tools, and for another user a report of a group of theirs ([Attack-Surface-Tools](../security/Attack-Surface-Tools.md)) |
+| `export#EntityDataSnapshot` | `fromDate`, `thruDate`, `entitiesToInclude`, `entitiesToSkip`, `baseFilename` (the file's name ends in `-partial` for a user without `ADMIN_BACKUP_DOWNLOAD`), `fileType` → `recordsWritten` |
+| `import#EntityDataSnapshot` | `zipFilename*`, `dummyFks`, `useTryInsert`, `disableEntityEca`, ... → `recordsLoaded`, `failures` (`{location, reason, records}`, each an error too), `skipped` (`{entityName, records, reason}`, left out by rule) |
 | `rewrap#EncryptedFields` | `entityNameRegex` → `entitiesDone`, `recordsRewrapped`, `recordsSkipped`, `oldFormatLeft`, `entityList`: after a change of the field key version, or to move data loaded from Moqui Java, every encrypted value and audit copy to `v2` under the active key (plans/archive/Sealed-Secrets.md S1.5); a row changed meanwhile is left to its writer, and run again it writes only what is left; an entity left with no value in a Java format is marked v2 only, after which such a value read there is refused. Plain text stored before a field was encrypted is moved only while `entity-facade@crypt-read-plain` is `true`. Needs the sealed `ENCRYPTION_REWRAP`. Replaces `rewrite#EntityEncryptedFields` and `rewrite#EntityEncryptedFieldsAll` |
 | `get#EncryptedFieldStatus` | → `oldFormatTotal`, `entityList` (`entityName`, `oldFormatCount`, `v2Only`): the values still in a format of Moqui Java, by entity |
-| `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull |
+| `EntitySyncServices.run#EntitySync` | `entitySyncId*`: one sync of an `EntitySync` record, push or pull. The values of custom fields go with their records, their definitions by [a data file on the partner](../data/Custom-Fields.md#who-sees-a-field) |
 
-The top-level `org.moqui.EntityServices` has the interfaces a feed or a document names: `receive#DataFeed` (`documentList*`, `dataFeedId`, `feedStamp`), `receive#DataFeedDelete`, `add#ManualDocumentData`, `transform#DocumentMapping`; and `process#DataFeedPending`, the job that delivers pending feed rows.
+The top-level `org.moqui.EntityServices` has the interfaces a feed or a document names: `receive#DataFeed` (`documentList*`, `dataFeedId`, `feedStamp`), `receive#DataFeedDelete`, `add#ManualDocumentData` (its `deleted` out-parameter true when the document's source is gone, as a file deleted before it was indexed: the document is left out and a feed takes it out of the index), `transform#DocumentMapping`; and `process#DataFeedPending`, the job that delivers pending feed rows.
 
 ### ScreenServices
 
@@ -235,9 +258,23 @@ Form responses, database forms and scheduled screen renders.
 | `get#FormResponseStats` | `formId*` → `formResponseCount` and counts by field |
 | `publish#DbForm` | `formId*`, `fromDate`, `fieldNames` → `publishedFieldNames`: start the drafts of a dated form |
 | `evaluate#DbFormDependencies` | `formId*`, `values`, `asOfDate` → `visibleFieldNames`, `hiddenFieldNames`, `requiredFieldNames`, `missingFieldNames` |
-| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled` |
+| `render#ScheduledScreens` | The job that renders and emails each `ScreenScheduled`, as its user when it has one: a user who cannot log in or view the screen is sent nothing, nor is one who no longer has what the find's page was opened for (`pageParameters`) |
 
 The other DbForm services (`create#DbFormField`, `update#DbFormField`, `end#DbFormField`, `create#DbFormFieldSuccessor`, `store#DbFormFieldDependency`, ...) are what the form editor calls ([Db-Forms](../ui/Db-Forms.md)).
+
+### CustomFieldServices
+
+Custom field definitions and the values of a record ([Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)).
+
+| Service | |
+|---|---|
+| `find#CustomField` | `customFieldId`, `entityName`, `screenPath`, `appPath`, `text`, `includeEnded` → `fieldList`, `entityList`, `typeFieldList`, `screenList`, `groupList`, `mayShare`: what the user may define, with `mayEdit` and `mayLimit` of each field, and what a new field may be made of |
+| `store#CustomField` | `customFieldId`, `revision`, the fields of `CustomField`, `options`, `screens`, `recordTypes`, `userGroups` → `customFieldId` |
+| `end#CustomField` | `customFieldId*`, `restore` |
+| `get#CustomFieldValues` | `entityName*`, `primaryKey`, `recordType`, `screenPath`, `includeEnded` → `fieldList`: a record's custom fields that the user sees, or a new record's with their defaults. Only for services: it does not check the record |
+| `store#CustomFieldValues` | `entityName*`, `primaryKey*`, `values` (what a form posted; null is an error), `screenPath`, `isCreate`, `lastUpdatedStamp` (for a caller without a form), `skipRequired`, `checkOnly`, `recordValues` → `changedNames`, `changedValues` (with `checkOnly`): checks the values against the definitions and stores those that the user changed. Only for services: it does not check the record |
+
+Interface to implement: `get#ManagedScreens` (→ `screenList`, `groupList`, `recordLabels`), a `custom-field-screens` provider of an app: the screens whose custom fields the user manages, the groups a field may be limited to, and what the app calls its records.
 
 ### PrintServices, ImageServices
 
@@ -342,8 +379,9 @@ Rooms, members, messages and presence in `ChatServices`; end-to-end encryption k
 | `ChatServices.get#UnreadCounts` | `userId` → `total`, `unread`, `mentions`, `roomCounts` |
 | `ChatServices.upload#Attachment` | `chatRoomId*`, `file` or `uploadId` → `chatAttachmentId`, `location`, `fileName` |
 | `ChatServices.search#ChatEvents` | `searchText*`, `chatRoomId`, `limit`, `pageIndex` → `eventList`, `total` |
+| `ChatServices.make#KeptRoom`, `keep#RoomMember` | `roomName*`, `createdByUserId*` → `chatRoomId`; `chatRoomId*`, `userId*`, `roleEnumId` (out of the room with none) → `changed` (`in`, `out`, `role` or null). For a room whose people an application keeps by a record of its own, as a household's room; with authorization disabled only |
 | `ChatServices.create#Poll`, `vote#Poll`, `close#Poll` | `chatRoomId*`, `question*`, `optionList*`, `anonymous`, `multiple` → `eventSeq` |
-| `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus` |
+| `ChatServices.set#UserStatus`, `get#UserStatuses` | `status` (online, away, dnd, invisible), `statusText`, `emoji`, `clearAfterMinutes` → `myStatus`; `userIdList` → `statusMap` by user id, only the caller's own for an account from outside (`ec.user.isOutsideAccount()`) |
 | `ChatPushServices.run#ChatPush` | `nowMillis` → `jobCount`, `queuedCount`, `sentCount`, `retriedCount`, `failedCount`, `droppedCount`: one round of the chat push worker (internal; the tests' clock; [Qvt-Client, Chat push](../ui/Qvt-Client.md#install-and-web-push)) |
 | `ChatPushServices.filter#RingUsers` | `userIdList*`, `fromUserId`, `callSessionId` → `ringUserIdList`: whose devices a call rings through do not disturb (internal) |
 
@@ -380,6 +418,136 @@ The administration services (`find#`, `store#` and `delete#` of `VoiceTrunk`, `P
 
 Files in drives (`FileServices`), wiki pages (`WikiServices`), spreadsheets, rich-text images, co-edited documents, and the DAV server's address. `FileServices` and `WikiServices` are inline actions; the rest are Rust. A git-backed drive or wiki space keeps versions as commits ([Revision-Management](../data/Revision-Management.md)).
 
+### DocumentServices
+
+The internal services `get#DocumentInfo`, `read#Document` and `search#Document` take a `source` map. The
+dispatcher `DocumentSourceServices.open#DocumentSource` resolves it as the caller. No location or credentials
+are accepted. `DocumentSourceServices.find#DocumentFiles` takes `text` and returns up to 20 eligible Files hits.
+
+| `kind` | Keys and scope |
+| --- | --- |
+| `drive` | `driveId`, `path`, optional `versionName` under the drive's access rules |
+| `mail` | `store` (`email` or `internal`), `attachmentId` in the mounted Inbox provider |
+| `wiki` | `wikiPageId` and optional `versionName` for committed text, or `attachment` for a current page attachment. Room exclusions apply even before an agent run. Saved boards describe visible shapes at that revision. |
+| `git` | `repositoryId`, `path` and optional `revision` in a hosted repository. Use the owning drive or wiki for their repositories. |
+| `record` | `providerId: "invoice"`, `recordId`, `recordContentId` under the invoice provider's checks |
+| `sheet`, `board` | `documentId` or `roomId` for a CalcGrid JSON preview (top three rows and up to 30 columns from the first 20 visible sheets), `wikiPageId` for the live board's visible shapes as text |
+| `transcript` | One of `callSessionId`, `callRecordingId`, `fileTranscriptId` for a completed, retained transcript. Authorized call readers get `needsTranscript` when none is available. Files jobs require the requester and unchanged source content. |
+| `statement` | `driveId`, `path`, `paymentMethodId` and `formatEnumId` (`SifOfx`, `SifBai2` or `NachaReturn`) through Mantle |
+
+Uploads, room attachments and Dev worktree files use Assist's own conversation checks. See
+[Reading documents](../ai/Assist.md#reading-documents). The three services return `result` with a version,
+format, views, coverage, warnings, `nextCursor` and either `outline` or ordered `parts`. Each part has an `at`
+locator and a `cite` ID. `image` is a one-based index into the separate `images` output. Check `reasonCode`
+before using a result. A missing or denied source returns `unavailable`. Pass `version` for follow-up reads
+to detect replacement (`changed`). A cursor expires in 15 minutes and binds the source, version, caller and
+arguments. Supply the original request plus `cursor` to continue.
+
+`range` selects one domain. Counts start at one and both endpoints are included, except `timeMs`, which is a
+half-open interval from zero. Use `limit` for fewer parts and `maxChars` for less text. `search#Document` takes
+`query` and optional `caseSensitive`. It returns one snippet per matching part. A read accepts `view` of `auto`,
+`text`, `image`, `rows` or `transcript` where available.
+
+| Input | Selectors and fidelity |
+| --- | --- |
+| Plain text, Markdown, source, JSON, XML, YAML, logs, CSV and TSV | `lines:[1,10]` or logical delimited `rows:[1,10]`. HTML and EPUB skip directly hidden content. They do not evaluate external stylesheets. |
+| PDF, PNG, JPEG, WebP, GIF, BMP, TIFF, HEIC and HEIF | `pages:[2,3]` for PDF. PDF requires the server's PDF engine, pictures require image support and HEIC/HEIF require `heic`. First frame or image only. |
+| XLSX, XLSM, XLSB, ODS | `sheet:"Prices"` or visible `sheetIndex:1`, `cells:"A2:E10"`. Saved values, no recalculation. Requires `xlsx`. |
+| DOCX, ODT, RTF, EPUB, PPTX, ODP | `section` and `paragraphs` for body text (paragraphs only for RTF), `slides` for slide text. Slide notes and hidden slides require `includeNotes` and `includeHidden` respectively. Layout, embedded graphics, headers, footers and notes can be omitted. A protected file gives `encrypted`; a book that only obscures its fonts is read. |
+| EML, MBOX, ZIP, TAR, GZIP, TGZ | Select `message` or one listed `member` ID, then pass `childRange` for the member. No extraction to disk. `get#DocumentInfo` lists the first 1,000 entries of a ZIP or TAR, and the first messages of an MBOX with the count of all, also where a read is refused for its size or their number. |
+| ICS, VCF, transcript text, EDI | `section` for an event or contact, `timeMs` for timestamped text, `segments` for X12, EDIFACT and iTrade. No imports or transcription. |
+| SQLite | With `sqlite`, select an ordinary `table` by name from the outline and optionally `rows`. `get#DocumentInfo` with a `table` gives its `columns` in their order. The preview omits blobs and inspects at most 10,000 rows. |
+| DOC, PPT, XLS, MSG | Export a copy as DOCX, PPTX, XLSX or EML respectively. See the [decision](../../plans/archive/Document-Legacy-Review.md). |
+
+#### A user's file in another screen
+
+A screen that opens or imports a file the user has on the server takes one parameter, `fileSource`: the keys of a
+`drive`, `mail` or `wiki` source with an `attachment`, as JSON text. The script that uses it resolves it as the user
+each time, with authorization on:
+
+```js
+const {fileFor} = ec.resource.script("component://framework/service/org/moqui/resource/DocumentSources.js")
+const file = fileFor(fileSource, {maxBytes: 32 * 1024 * 1024})
+if (file.reasonCode) { ec.message.addError(file.message); return }
+const text = ec.resource.getLocationText(file.location)
+```
+
+It answers `fileName`, `contentType`, `size`, `location` and `versionName`, and for a drive file `driveId`, `path` and
+`canWrite`; or `reasonCode` (`unavailable`, `limit`) with a localized `message`. `maxBytes` is
+`document-reader@max-bytes` when not given. `infoOnly` leaves `location` out, to show what would be opened. Its rules are
+those of a download, and those of Assist's reads as well for an agent, in its run or over `agent-apps`
+([Attack surface](../security/Attack-Surface-Files.md#a-file-opened-or-imported-in-another-screen)). Call it in the screen's own
+request, never in an async service or a job: a worker does not know of `agent-apps`. With `assistRules` a person's request is
+answered as an agent's: `unavailable` for a file they have says that Assist may not open it (`limit` only that it is too
+large), which a screen asks that keeps the file open where an agent could read it, as CalcGrid does. Assist's server
+asks the same (`DocumentSourceServices.check#AssistFile`) before the page's `fileSource` reaches a model. Never send the
+location to a client, and write nothing when the screen is only opened. A `file-opener` puts the screen in the menus of files
+([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)).
+
+The default `resource-facade/document-reader` settings allow 16 MiB, 30 seconds, two concurrent reads per
+user and four per server. Results have at most 12,000 characters, 100 parts or 20 hits, 26 columns per tabular part and five
+images. The reader bounds work at two million decoded characters or 200 PDF pages, and containers at
+1,000 members and 64 MiB expanded across the parent and child. Source and model limits may be smaller.
+
+#### A file shown to a person
+
+`FileServices.get#Preview` shows a file of a drive. For an archive, a message, a mailbox, a document and a SQLite file, and
+to say why a workbook does not open, it calls
+`preview#Document` (`location*`, `fileName*`, `table`, `maxRows`, `maxChars`), which does not check who asks: a service that
+calls it by location has checked that the user may have the file.
+
+| Input | Answer |
+| --- | --- |
+| ZIP, TAR, TGZ, GZ | `kind` `archive`, `rows` of `[name, size]`, at most 1,000 |
+| EML | `kind` `text`: who wrote it to whom, date, subject, the names of its attachments, and its text, also of a message that has only HTML |
+| MBOX | `kind` `text`: how many messages, and the first 200 subjects |
+| DOCX, ODT, PPTX, ODP, EPUB, RTF | `kind` `text`: its text, of which `get#Preview` asks for 4,000 characters |
+| XLSX, XLSM, XLSB, ODS | `kind` `spreadsheet`: the `sheetNames` alone; the rows are `ec.resource.readSheetPreview`'s |
+| SQLite | `kind` `spreadsheet`: the tables as `sheetNames`, and the first rows of `table`, else of the first one, under its columns; blobs are left out |
+
+`truncated` says that there is more. A file with no preview gives `reasonCode` (`busy`, `timeout`, `canceled`, `limit`,
+`malformed`, `encrypted`, `unsupportedFormat`, `featureOff`, `unavailable`) alone. Do not keep the answer `busy`, `timeout`, `canceled` or
+`unavailable`: the next one may be another.
+
+#### A file as a page
+
+`convert#Document` gives a file as Markdown and its pictures, for a page of a wiki space. It writes nothing, and the caller
+has checked that the user may have the file.
+
+```js
+const made = ec.service.sync().name("org.moqui.resource.DocumentServices.convert#Document")
+    .parameters({fileName: file.fileName, contentType: file.contentType, location: file.location}).call()
+if (made.reasonCode) { ec.message.addError(made.message); return }
+const [page] = made.sectionList // {title, markdown, filenameList}
+for (const {filename, content} of made.imageList) ec.resource.getLocationReference(folder + "/" + filename).putStream(content)
+```
+
+`content` (an uploaded file, a stream or bytes) is given in place of `location`. `sectionList` has one section, or with
+`split` one for each chapter of an EPUB, whose `filenameList` names the pictures it uses. The Markdown has them as
+`![alt](_attachments/<filename>)`. Each `content` of `imageList` is a stream, so a script holds none of the bytes.
+Call it with no transaction in place, and have `MalwareScan.js` look at the pictures before they are kept.
+
+| Input | Kept | Left out |
+| --- | --- | --- |
+| HTML | Headings, bold, italic, strike, code, links, lists, tables, quotes. The article alone when the page has exactly one, else the only `<main>`, else all of it | Navigation, forms, scripts, what the page hides |
+| MD, MARKDOWN | The text as it is, raw HTML too, so clean it (`StringUtilities.cleanMarkdown`) where its writer is not trusted. YAML front matter becomes a block of code, and its `title` the title | |
+| TXT | Paragraphs and line breaks. A sign that Markdown would read is escaped | Indents and runs of spaces |
+| EPUB | As HTML, in the order of reading. With `split`, a file that neither the contents nor a heading of its own names goes on with the chapter before it | The contents (`<nav>`), and the page of contents when only a heading is left of it |
+| DOCX | Headings by style or outline level, the title, bold, italic, strike, lists with their numbers, links, tables, quotes, code by its style, pictures with their alternative text, text boxes after their paragraph, text added in tracked changes, foot- and endnotes as `[1]` with a list at the end, the words of an equation | The table of contents, underline and colors, and with a note to the user: headers and footers, comments, deleted and hidden text, charts, SmartArt and embedded objects, EMF and WMF pictures, numbers such as `1.1` or `(a)` and those of headings |
+| ODT | As DOCX, an equation as it was typed | As DOCX |
+| RTF | As DOCX. The number or sign written beside a paragraph makes it an item of a list where the file has no table of lists | As DOCX |
+| PPTX, ODP | Each slide under its title or `Slide 3`, its text as nested lists, other boxes as paragraphs, tables, pictures | Dates, footers and numbers of slides, and with a note to the user: hidden slides, speaker notes, comments, and objects as of DOCX |
+
+PNG, JPEG, GIF and WebP pictures are kept as they came, BMP and TIFF as PNG or JPEG, and never an SVG. A picture on a website stays
+there under its address. A link is kept with `http`, `https`, `mailto` or `tel`, in a Markdown file also a relative one; of any
+other the words stay. `noteList` tells the user what was left out, as localized texts.
+
+A file past a limit is refused, never cut: `document-reader@max-bytes` of input, 64 MiB and 1,000 members expanded, 1 MiB of
+Markdown a section and 8 MiB in all. A picture past 200, 10 MiB or 32 MiB in all leaves its alternative text, and is counted
+in `noteList`. A refusal has a `reasonCode` (`busy`, `timeout`, `canceled`, `limit`, `malformed`, `encrypted`,
+`unsupportedFormat`, `featureOff`, `unavailable`) and a localized `message`. Markdown and plain text of up to 4 MiB take none of
+the reader's places, so they are never `busy`.
+
 ### FileServices
 
 A drive is a tree of files with members and permissions; every user has a personal drive.
@@ -391,15 +559,19 @@ A drive is a tree of files with members and permissions; every user has a person
 | `list#Folder` | `driveId*`, `path` → `fileList`, `folder`, `drive`, `breadcrumbList` |
 | `get#ResourceInfo` | `driveId*`, `path*`, `versionName` → `resource`, with the location to read it from |
 | `find#Resources` | `text`, `driveId`, `path`, `fileType`, `modifiedFrom`, `tagId`, `limit` → `resultList` |
-| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy` → `uploadedList`, `versionName` |
-| `save#Text` | `driveId*`, `path*`, `text`, `versionNote` → `versionName`; refused past the drive's quota |
+| `upload#Resource` | `driveId*`, `path`, `file` or `fileList`, `versionNote`, `conflictPolicy`, `expectedDigest` → `uploadedList`, `versionName`, `conflict`, `gone`, `currentDigest`. With `expectedDigest`, for one file with `conflictPolicy` `replace`, the right to edit is asked of that file (a share of it alone is enough), and a file that is not as it was read is left as it is, and `conflict`, `gone` and `currentDigest` say so as `save#Text`'s do; `uploadedList` is then empty |
+| `convert#ImageFile` | `driveId*`, `path*` → `newPath`, `name`, `size`: a picture (HEIC, TIFF, BMP, ...) as a PNG beside it, under a free name |
+| `save#Text` | `driveId*`, `path*`, `text`, `versionNote`, `expectedDigest` → `versionName`, `conflict`, `gone`, `currentDigest`, `diff`; refused past the drive's quota. With `expectedDigest`, the `ec.resource.digest` of the file taken before its text was read, nothing is written when the file is not that any more: `conflict` is true (no error), and `gone`, `currentDigest` and `diff` are as `get#TextDiff` answers them. A file that has exactly `text` already is no conflict: nothing is written, and `versionName` is its present one. It has its own transaction, begun after the malware scan: call it with none in place |
 | `create#Folder` | `driveId*`, `path`, `name*` → `newPath` |
 | `rename#Resource` | `driveId*`, `path*`, `newName*` → `newPath` |
 | `move#Resource`, `copy#Resource` | `driveId*`, `path` or `pathList`, `toDriveId`, `toPath`, `conflictPolicy` → `movedList`, `copiedList` |
 | `trash#Resource`, `restore#Resource`, `empty#Trash` | `driveId*`, `path` or `pathList` → `trashList` |
+| `get#TextDiff` | `driveId*`, `path*`, `text` → `gone` (no file is there), and else `currentDigest`, for the `expectedDigest` of a save over it, and `diff` (`ec.resource.textDiff` from the file to `text`; null for a file that is no text or over 2 MB). Writes nothing |
 | `get#Versions`, `get#VersionDiff`, `restore#Version` | `driveId*`, `path*` → `versionList` |
 | `share#Resource` | `driveId*`, `path`, `sharedWithUserId` (or a group, party, email, or `isLink`), `permissionEnumId`, `expireDate`, `password` → `shareId`, `linkToken`, `linkPath` |
 | `download#Zip` | `driveId*`, `path` or `pathList` → `zipLocation`, `zipFilename`, `fileCount` |
+
+What a file is by its name (`fileType`, `icon`, `isEditableText`), and what to do with one of an older Office format, is `kindOf(name, isDirectory)` and `adviceFor(name)` of `component://framework/service/org/moqui/resource/FileKinds.js`.
 
 Also members and ownership, favorites, tags, activity, previews, public share links (`open#PublicShare`, `list#PublicShare`, ...) and the index jobs.
 
@@ -423,16 +595,19 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `get#PublishedWikiPageText` | `wikiSpaceId*`, `pagePath`, `versionName`, `getPageText` → `wikiPageId`, `pageText`, `pageLocation`, `publishedVersionName` |
 | `get#WikiPageInfo` | The parameters of `get#WikiPageReference`, `versionName` → `pageLocation`, `pageName`, `attachmentList`, `breadcrumbMapList`, `currentVersionName` |
 | `update#WikiPage` | `wikiSpaceId*`, `pageName*`, `wikiPageId` or `pagePath`, `parentPath`, `pageText`, `wikiType`, `versionNote` → `wikiPageId`, `pagePath`, `versionName`, `createdRecord`. Creates the page when it is not there. Without the space's `allowAnyHtml` an `html` page is cleaned and an `md` page's raw HTML; a `txt` page, and one of a type of no renderer, is stored as written |
-| `render#WikiPage` | `wikiSpaceId`, `pagePath` or `wikiPageId`, `versionName`, `baseLinkUrl` → `pageHtml`, `pageText`, `wikiType`, `renderedAs`, `exists`: the page as HTML to show, found under its space (never by a location), for a user who may view it, by its type and the space: markdown or HTML cleaned unless `allowAnyHtml`, a script page live only with `allowScriptPages`, anything else escaped text. Write `pageHtml` with no template expansion (in Vue, `v-html` or `v-pre`) |
+| `import#WikiPage` | `file` (an upload) or `fileSource`, `wikiSpaceId` (the user's notes by default), `parentPath`, `pageName`, `split` (a book as a page for each chapter), `keepOriginal` → `wikiSpaceId`, `wikiPageId`, `pagePath`, `pageCount`, `imagesKept`, `warningList` (localized texts), `failedPaths`. Internal. Call it with no transaction in place ([A document made a page](../data/Revision-Management.md#a-document-made-a-page)) |
+| `render#WikiPage` | `wikiSpaceId`, `pagePath` or `wikiPageId`, `versionName`, `baseLinkUrl` → `pageHtml`, `pageText`, `wikiType`, `renderedAs`, `exists`: the page as HTML to show, found under its space (never by a location), for a user who may view it, by its type and the space: markdown or HTML cleaned unless `allowAnyHtml`, a script page live only with `allowScriptPages`, anything else escaped text. With `allowAnyHtml` a Markdown page that has HTML outside of the safe set shows a board's `[[...]]` as written. Write `pageHtml` with no template expansion (in Vue by `v-html`: a `</div>` of the page ends a `v-pre`) |
 | `get#WikiPageTypes` | → `wikiTypeList`, `scriptTypes`, `plainTypeList`, `scriptTypeList`: the types a user may give a new page, `md`, `html`, `txt`, and with `DATABASE_ADMIN` the script types `fancy`, `html.fancy`, `md.fancy`, `markdown.fancy`, which run as server script for whoever views the page. `check#WikiPageType` refuses any other, and a script page's file to a user without it (SEC-SCR-81) |
+| `check#BoardSpace` | `wikiSpaceId*` → `offered`: whether the boards of the space are offered on this page beside the user's own. True, unless an application's service ECA says otherwise; not remote |
 | `create#WikiSpace` | `wikiSpaceId*`, `rootPageDirectory`, `wikiType`, `repositoryKind`, `memberList` → `wikiSpaceId`, `rootPageLocation` |
 | `move#WikiPage`, `delete#WikiPage` | `wikiPageId`, or `wikiSpaceId` and `pagePath`; `toWikiSpaceId`, `toParentPath`, `toPageName` |
 | `get#WikiSpacePages` | `wikiSpaceId*`, `currentPagePath` → `allChildFileFlatList`, `rootChildResourceList` |
-| `search#WikiPages` | `text*`, `wikiSpaceId`, `limit` → `pageList` |
+| `search#WikiPages` | `text*`, `wikiSpaceId`, `wikiSpaceIdList` (only of these spaces), `limit`, `retrieval` (`hybrid`: by meaning too where an embedding model is set up) → `pageList`, `usedIndex`, `usedMeaning` |
 | `get#WikiPageHistory`, `get#WikiPageVersionDiff`, `restore#WikiPageVersion` | The page → `versionList`, `currentVersionName`, `publishedVersionName` |
 | `get#WikiPageBacklinks`, `get#WikiPageLinks` | The page → `backlinkList` |
 | `upload#WikiPageAttachment`, `delete#WikiPageAttachment` | The page, `attachmentFile` or `filename` → `attachmentReference`; a deleted file of a `dbresource://` space goes to the trash |
-| `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `approve#`, `refuse#`, `cancel#WikiPageReview` |
+| `request#WikiPageReview` | The page, `versionName`, `reviewerUserIdList`, `dueDate`, `note` → `wikiPageReviewIdList`; then `decide#`, `refuse#`, `cancel#WikiPageReview` |
+| `decide#WikiPageReview` | `wikiPageReviewId*`, `decision*` (`approve` or `changes`), `decisionNote`, `comparedVersionName`, `publish` → `statusId`, `publishedVersionName`. An approval that publishes needs the `comparedVersionName` that `get#WikiPageVersionDiff` answers for the `wikiPageReviewId`, with what the version changes |
 
 ### The others
 
@@ -442,6 +617,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `SpreadsheetServices.calculate#Spreadsheet` | `location` or `contentBytes` (an xlsx with formulas), `cellValues` (cell to value: `B2`, `Inputs!B2`; a text is set as typed, so `=B2*2` is a formula), `readCells` (cells and ranges), `outputLocation`, `returnBytes` → `sheetNameList`, `valueMap`, `textMap` (as formatted), `contentBytes`. Sets the cells, evaluates the workbook on the IronCalc engine and reads; xlsx only, and a workbook given back keeps no charts, images or pivot tables |
 | `SpreadsheetServices.load#SpreadsheetEntity` | `entityName*`, `location` or `contentBytes`, `fieldMap`, `loadMode` → `recordCount` |
 | `ResourceServices.upload#RichTextImage`, `get#RichTextImage` | `contentFile*` → `url`; `imageId*` → `location` |
+| `MalwareServices.scan#File` | `location` or `content` (bytes, text or a stream), `fileName`, `mimeType`, `place` (the way the file came in, for the log), or a `fileList` of such maps, which have one time limit together (once the scanner does not answer, the rest are not sent) → `clean`; `content`, the bytes to keep in place of those given (a picture without its metadata, `resource-facade/uploads@remove-image-metadata`); `message`, when the file is refused (by the scanner, or by the rules of `resource-facade/uploads`); `tryAgain`, when the scanner did not answer; `unscannedReason`, when nobody looked at it (`OFF`: `resource-facade/malware-scan@address` is empty; `OVER_SIZE`: it is over `max-bytes` and `over-size` is `allow`); for a `fileList` a `resultList` of these. A file not scanned is not `clean`: the caller decides. `component://framework/service/org/moqui/resource/MalwareScan.js` has `check(files, place)`, which throws for a refused file and lets one through that was not scanned, `refused(files, place)`, which answers the first refused one, and `answers(files, place)`, each file's; all of them put the bytes to keep in the file's `content`, so keep that. For bytes that come in Base64 or in parts; an uploaded file has been through it ([The malware scan](../security/Attack-Surface-Files.md#the-malware-scan)). Call it before the transaction's first use of the database |
 | `ResourceServices.gc#ContentBlobs` | `dryRun` → `deletedCount`, `deletedBytes`: the job that removes unreferenced blobs |
 | `CollabServices.get#CollabDocument`, `save#CollabDocument` | `documentKey*`, `versionNote` → `snapshotText`, `isOpen`, `versionName`. The `collab` feature |
 | `DavServices.get#SyncAddresses` | `driveId` → `enabled`, `davUrl`, `filesUrl`, `calendarsUrl`, `addressBooksUrl`, `sftpUrl` ([Sync](../interfaces/Sync.md)). The `dav` feature |
@@ -482,6 +658,7 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 | `ReportServices.check#ReportAudience`, `find#ReportRecipients` | `definitionId*`, `recipientUserIds`, `recipientGroupIds`, `recipientCap` → `recipients` (each `eligible` or not with a `reasonCode`), `overCap`; `permissionId`, `term`, `userIds`, `groupIds` → `canDeliver`, `users` and `groups` that may be proposed, `selectedUsers`, `refusedUserIds`, `refusedGroupIds`: who may be named as a recipient, by the engine's rule or among a permission's holders |
 | `ReportServices.find#ReportOccurrences`, `get#ReportOccurrence` | `screenScheduledId`, `received`, `administrative`, `pageIndex` → `occurrences`; `occurrenceId*` → `occurrence` (with `ownerName` for its owner and the administrator), `deliveries`, `ownDelivery`, `administers` |
 | `ReportServices.get#AlertState`, `find#AlertDeliveries` | `definitionId*` → an alert rule the caller reads: `own`, `ownerName` (the owner by name; none for a shipped rule), `business`, `template`, `paused`, `available` with a `reasonCode`, and for the owner or an equivalent recipient `instances` (each series' labels, state, times and last value); `definitionId`, `received`, `administrative` → `deliveries`: each recipient's last outcome of the caller's own business rules, or the deliveries to the caller |
+| `ReportServices.find#FiringAlerts` | `businessOnly`, `hiddenComponents` → `alerts` (`definitionId`, `title`, `own`, `ownerName`, `business`, `firingCount`, `firingSince`), `alertCount`: the rules firing now whose state the caller may know |
 | `ReportServices.find#ScreenSchedules`, `store#ScreenSchedule` | `screenScheduledId` → `schedules`: the screen schedules the caller set up for themselves; `screenScheduledId*`, `cronExpression`, `renderMode`, `noResultsAbort`, `fromDate`, `thruDate`, `emailSubject`, `paused`, `clearFields` → `paused`: the timing, format, subject and pause of one of them, nothing else of the row |
 | `ReportServices.create#Annotation` | `text*`, `time`, `source`, `tags`, `serviceName`, `recordType`, `recordId`, `link` → `annotationId`: a change marker or a business event on the time series |
 | `MonitorServices.create#Incident`, `update#Incident`, `add#IncidentNote`, `list#Incidents` | `title*`, `severity`, `serviceName`, `summary` → `incidentId`, `incident` |
@@ -492,21 +669,27 @@ The trash of `dbresource://` deletes a user asks for ([Revision-Management, Tras
 
 ## User interface: `org.moqui.ui`
 
-What the shell and shared widgets call. `NotificationServices` is inline actions with Rust for push, `StatusServices` is inline, `ShellServices` is Rust, and `UnitServices` runs `UnitPolicy.js`.
+What the shell and shared widgets call. `NotificationServices` is inline actions with Rust for push, `StatusServices` is inline, `ShellServices` is Rust but for `get#ScreenHelp` (a script), and `UnitServices` runs `UnitPolicy.js`.
 
 | Service | |
 |---|---|
 | `NotificationServices.get#UserNotifications` | `inboxEnumId`, `topic`, `viewed`, `fromDate`, `text`, `pageIndex`, `pageSize` → `notificationList`, `notificationListCount`, `unreadCounts`, `approvalCount` |
 | `NotificationServices.mark#NotificationsViewed` | `notificationMessageId` or `notificationMessageIdList`, `inboxEnumId` → `viewedCount` |
-| `NotificationServices.approve#NotificationMessage`, `refuse#NotificationMessage` | `notificationMessageId*`, `reason` → `results`: calls the topic's approve or refuse service |
+| `NotificationServices.approve#NotificationMessage`, `refuse#NotificationMessage` | `notificationMessageId*`, `reason` → `results`: calls the topic's approve or refuse service. A topic with `approveAtLink` is approved on its link's page only |
 | `NotificationServices.store#WebPushSubscription`, `delete#WebPushSubscription`, `get#WebPushStatus` | `endpoint*`, `p256dhKey*`, `authSecret*` → `subscriptionId` |
 | `NotificationServices.register#PushDevice`, `unregister#PushDevice` | `provider*` (fcm, unifiedpush), `token*`, `p256dhKey`, `authSecret`, `appId`, `platform`: a native app's FCM token or UnifiedPush endpoint, with its push keys |
 | `NotificationServices.ack#Push` | `ackId*` → `acked`: the current user's device showed the push |
 | `NotificationServices.find#PushHealth` | → `deviceList`, `totals`: every user's push devices and their counts (PushHealthAdmin) |
-| `NotificationServices.send#WebPush` | `userIdList*`, `title`, `link`, `topic`, `tag` → `sentCount`, `failedCount`. Internal; a persisted notification sends it |
-| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`; `userIdList*`: the badge counts of the shell |
-| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId` → `providerList`; `results`, `failedParts`: the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`, `sms-consent` only) |
+| `NotificationServices.send#WebPush` | `userIdList*`, `title`, `link`, `linkList` (in place of `link`: each user gets the first they may open), `topic`, `tag` → `sentCount`, `failedCount`. Internal; a persisted notification sends it |
+| `ShellServices.get#ShellCounts`, `publish#ShellCounts` | `userId` → `counts`, `suites`; `userIdList*`: the badge counts of the shell, and of each [suite](../ui/Qvt-Client.md#suites) with its own |
+| `ShellServices.get#OtherSuiteTopics` | `userId` → `topicList`: the notification topics the user finds in another suite's shell than the page's, which a list or count here leaves out |
+| `ShellServices.get#OtherSuiteApps` | → `appNameList`: the current user's apps of another suite than the page's |
+| `ShellServices.get#CommsRoot`, `get#CommsLinks` | `userId` → `appRoot`, `appRootList` (`path`, `suite`); `path*`, `chatRoomId`, `userIdList` → `linkList`: the Comms app for the links a person follows, and a link for others ([Links to Comms](../tools/Comms.md#links-to-comms)). Internal; a script uses `CommsLinks.js` |
+| `ShellServices.get#Providers`, `call#Providers` | `hook*`, `parameters`, `sourceId`, `mutation` → `providerList`; `results`, `failedParts`, `refusedUserIdList` and `allowedUserIdList` (of `chat-target` and `call-target`): the shell providers the apps declare, then those a component's conf registers (`screen-facade/shell-providers`: `sms-consent`, `shell-indicator`, `same-organization`). A `world-source` and a `world-act` name the screen that guards them and run in its frame; one whose screen the user may not view is left out. A `world-source` is refused with `mutation`, a `world-act` without `mutation` and `sourceId` |
+| `WatchServices.get#People`, `open#PeopleChat` | `recordList*` (`[[entityName, id]]`), `lastChange` → `recordList` (`people`, `more`, `changedBy`); `recordEntityName*`, `recordId*`, `userId` → `chatRoomId`: who else has a record open that a page of the user is about, and a chat with them ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)) |
+| `WatchServices.get#UserNames` | `userIdList*`, `chat` → `nameMap`, `chatUserIdList`: what the current user is told these people are called, where they edit a document with them or are in one [place](../tools/Comms.md#rooms), and with `chat` those of them the user may start a chat with. Internal; the sockets run it |
 | `ShellServices.get#Appearance`, `set#UserScreenTheme` | `screenThemeId` → `appearance` ([Themes](../ui/Themes.md)) |
+| `ShellServices.get#ScreenHelp` | `screenPath*` → `found`, `helpList` (`title`, `text`), `truncated`: a screen's help pages for an agent (the `screen_help` tool), for a screen the user may open |
 | `StatusServices.get#StatusBar` | `statusId`, `statusTypeId`, `statusFlowId` → `current`, `stages`, `transitions`, `next` |
 | `StatusServices.get#StatusColors` | `statusIdList` → `colors` |
 | `UnitServices.get#UnitContext`, `store#Unit`, `store#UnitConversion`, `preview#UnitConversion`, `end#UnitConversion` | Units and conversions with revisions: `uomId`, `toUomId`, `conversionFactor`, `amount` → `unitRows`, `conversionRows`, `convertedAmount` |
@@ -526,7 +709,8 @@ A notification itself is sent with `ec.makeNotificationMessage()` ([JS-Core-API]
 | `sso.RecentAuthServices.check#RecentAuth` | `maxAgeSeconds`, `required` → `recent`, `authAgeSeconds`, `method`, `secondFactor` |
 | `sso.RecentAuthServices.reauthenticate#User` | `password`, `code` → `reauthenticated`, `codeNeeded`, `sendableFactors` |
 | `public.AccountServices.start#Session`, `complete#Session`, `end#Session` | `input` → `result`: sign in and out |
-| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account` | `input` → `result` |
+| `public.AccountServices.send#SessionCode` | `input` (`factorId`, one of the `sendableFactors` that `start#Session` answered) → `result.message`: a code for the sign-in that waits in this session, with the same answer when none waits |
+| `public.AccountServices.begin#Registration`, `verify#Registration`, `request#Recovery`, `manage#Account`, `manage#FactorRecovery` | `input` → `result` |
 | `ext.GoogleServices.verify#ReCaptcha` | `reCaptchaToken`, `reCaptchaSecret`: an error when the token does not verify |
 
 ## Administration: `org.moqui.admin`
@@ -546,7 +730,8 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ConfigurationServices.store#LocalizedMessage` | `original*`, `locale*`, `localized`, `expectedRevision` |
 | `ConfigurationServices.find#Connections`, `store#Connection`, `test#Connection` | `adapterKey*`, `connectionKey`, `values`, `enabled` → `connectionList`; `passed`, `checkList` |
 | `IdentityServices.find#Sessions`, `revoke#Sessions` | `userId`, `userIdList` or `allUsers` (with `text`, a name), `activeOnly`; `sessionKeyList`, `allOthers` → `sessionList`; `sessionCount` |
-| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts` |
+| `IdentityServices.get#AccountCredentials`, `revoke#AccountAccess` | `userId*`, `kindList`, `reason` → `factorList`, `credentialList`; `revokedCounts`, `failedKinds`, `leftList` |
+| `IdentityServices.revoke#AllAccess` | `kindList`, `countOnly`, `reason` → `revokedCounts`, `failedKinds`, `pausedJobNames`. Every account's; `ADMIN_IDENTITY_MANAGE`, `ADMIN_IDENTITY_GLOBAL` and a recent sign-in |
 | `OperationServices.find#Jobs`, `store#Job`, `find#JobRuns` | `jobName*`, `expectedRevision*`, `cronExpression`, `paused` → `jobList`; `applied`, `nextRun` |
 | `OperationServices.find#Messages`, `apply#MessageRecovery` | System messages by `state`, `systemMessageTypeId`, `direction` → `messageList` |
 | `OperationServices.find#MailOutcomes`, `retry#MailOutcome` | `state`, `emailMessageId`; `emailMessageId*`, `expectedRevision*` → `outcomeList`; `sent` |
@@ -560,12 +745,13 @@ A screen reads through `AdminCalls.js` beside them: `ec.resource.script('compone
 | `ListenerServices.get#Listeners`, `set#Listener` | The listeners turned on and off while the server runs (Rust, `moqui_core::listeners`; [Run-Deploy](../Run-Deploy.md#settings-and-the-environment)): each listener's state and the settings behind it, with where each value comes from (with its port, host, own settings, the services carried on it with their switches, and for a way in whether clients reach it) → `listenerList`, `running`, `origin`, `recentChanges` (the last 20 changes since the start); `name*`, `enabled*`, `port`, `host`, `access`, `reason` (to turn one off), `persist`, `endNow`, `confirmLockout`, `confirmPublicHttp`, `confirmDependents` → `applied`, `message`, `settingList`, `outcomeList`, `noteList`, or `reasonCode` and `confirm`. `ADMIN`; to set, also the sealed `LISTENER_CONTROL` and a recent sign-in |
 | `BackupServices.get#Coverage`, `find#Archives`, `run#Backup` | What is backed up and how the last backup went, the archives kept (metadata only), and one run of the instance's backup job: `reason`, `operationKey` → `coverage`, `canRun`, `mayRun`, `holdReason`; `archiveList`; `applied`, `stateText`, `reason`. `ADMIN_BACKUP_VIEW`, `ADMIN_BACKUP_RUN` |
 
-| `ReadinessServices.get#Readiness`, `request#Refresh` | The checks of the registered readiness providers (`moqui.server.ReadinessProvider`) the caller may read, and one run of a registered refresh (`RefreshOperation`): `providerKey`, `ownerApp`, `healthGroupEnumId`, `state`, `scopeParameters`, `instanceOnly` → `checks` (each with `state`, `message`, `subject`, `scope`, the freshness texts, `fixRoute`, `fixId`, `fixParameters`, `refreshKey`), `providers`, `failedProviders`, `checkedText`, `ownerOptions` and `groupOptions` (the owners and groups of the providers the caller may read, less those whose service refused the caller); `refreshKey*`, `scopeParameters`, `reason`, `operationKey` → `state` (`requested` or `failed`), `message`. A signed-in user; each provider's and operation's own permission |
-| `ReadinessServices.get#Overview`, `get#HealthCards`, `get#SupportSummary` | The checks that are not ready, worst first, and the health cards (each with the key of its place: `route`, `routeId`, `parameters`); the health cards alone, with no provider run (Health's header); the support summary of the instance, its checks, protocols and effective settings, `redacted` for someone outside → `attention`, `cards`, `failedProviders`; `cards`; `summary`. `ADMIN_OVERVIEW_VIEW` |
+| `ReadinessServices.get#Readiness`, `request#Refresh` | The checks of the registered readiness providers (`moqui.server.ReadinessProvider`) the caller may read, and one run of a registered refresh (`RefreshOperation`): `providerKey`, `ownerApp`, `healthGroupEnumId`, `state` (`notReady`: every one but `ready`), `scopeParameters`, `instanceOnly`, `expensiveOnly` (default false for lightweight providers, true for expensive providers only) → `hasExpensive`, `checks` (each with `state`, `message`, `subject`, `scope`, the freshness texts, `fixRoute`, `fixId`, `fixParameters`, `refreshKey`), `providers`, `failedProviders`, `checkedText`, `ownerOptions` and `groupOptions` (the owners and groups of the providers the caller may read, less those whose service refused the caller); `refreshKey*`, `scopeParameters`, `reason`, `operationKey` → `state` (`requested` or `failed`), `message`. A signed-in user; each provider's and operation's own permission |
+| `ReadinessServices.get#Overview`, `get#HealthCards`, `get#SupportSummary` | The checks that are not ready, worst first, and the health cards (each with the key of its place: `route`, `routeId`, `parameters`); the health cards alone, with no provider run (Health's header); the support summary of the instance, its checks, protocols and effective settings, `redacted` for someone outside → `attention`, `notReadyCount` (all of them), `cards`, `failedProviders`, `hasExpensive`; `cards`; `summary`. `ADMIN_OVERVIEW_VIEW` |
 | `ReadinessServices.find#Settings` | The settings index: `text`, `ownerApp`, `settingsGroupEnumId` → `entries` (the registered `SettingsEntry` rows whose screen opens to the caller's own groups, each with `destinationRoute` and `providerKey`), `appOptions`, `groupOptions`. A signed-in user |
 | `ReadinessServices.check#InstanceSetup` | One of the framework's own checks, by its provider's key: `providerKey*` → `checks`. `ADMIN_OVERVIEW_VIEW` |
+| `ServiceStatusServices.get#ServiceStatus` | Whether what people use on this server works, for whoever is signed in: always the same list → `serviceList`, each with `serviceKey` (`pages`, `sync`, `mailOut`, `comms`, `media`, `maps`, `backup`), `state` (`working`, `notWorking`, `notSetUp`, `notKnown`), `isSetUp`, `checkedDate` and, for `backup`, `lastSuccessDate`. No reason, host, path or count, which are `get#Readiness`'s. Outgoing mail with a server is `notKnown` and `isSetUp`. Kept for a minute (cache `moqui.admin.service.status`). A signed-in user |
 
-`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
+`IdentityServices` and `OperationServices` also define the interfaces an application implements so its records show in administration: `define#OwnedResourceLookup`, `define#OwnedResourceTransfer`, `define#OwnedResourcePause`. `DataTransferServices` defines those of a transfer target's owner (`define#ImportStep`, `validate#TargetRow`, `apply#TargetRow`, `find#TargetScopes`, `find#TargetRuns`, `run#TargetExport`); a target's `ownerRoute` is a key the screen showing it resolves by its mount's routes ([Mounting the administration screens](../../runtime/components/base/tools/README.md#mounting-the-administration-screens)), never a URL. A component that gives out links, codes or invitations ends its own when every one is ended by a post-service rule on `IdentityServices.end#ComponentLinks` (`kind`, `countOnly` → `endedCount`, `failedCount`), with `org/moqui/admin/GivenLinks.js` ([Credentials](../security/Credentials.md#ending-access)). A readiness provider, a refresh operation and a settings entry are seed rows too, with a service answering the readiness contract: [Practices-App-Dev](Practices-App-Dev.md#readiness-refresh-and-settings-registrations).
 
 ## Git: `org.moqui.git`
 
@@ -573,8 +759,9 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 
 | Service | |
 |---|---|
-| `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
-| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId` |
+| `GitServices.find#GitRepositories` | `text`, `repositoryKind`, `includeArchived`, `includeMirrorSets`, `mirrorSetId`, `pageIndex`, `pageSize` → `repositoryList`, `repositoryListCount` |
+| `GitMirrorSetServices.find#MirrorSets`, `store#MirrorSet` | Lists of repositories kept as mirrors ([Git-Hosting, Mirror sets](../interfaces/Git-Hosting.md#mirror-sets)) |
+| `GitServices.init#GitRepository`, `fetch#GitRepository` | `repositoryId*` → `headCommitId`. A fetch may take minutes: call it with no transaction in place |
 | `GitServices.get#GitRefs` | `repositoryId*`, `refType` → `defaultBranch`, `headCommitId`, `refList` |
 | `GitServices.get#GitLog` | `repositoryId*`, `revision`, `path`, `afterCommitId`, `limit` → `commitList`, `hasMore` |
 | `GitServices.get#GitCommit` | `repositoryId*`, `commitId*`, `stats` → `commit`, `fileList`, `insertions`, `deletions` |
@@ -600,7 +787,7 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitReviewServices.propose#MergeRequest` | `repositoryId*`, `targetRef*`, `headCommitId*`, `topic`, `title`, `description`, `draft`, `mergeRequestId` → `mergeRequestId`, `mergeRequestNum`, `created`: what a push to `refs/for/<branch>` calls; authorization disabled only |
 | `GitReviewServices.detach#MergeRequestSource` | `mergeRequestId*` → `sourceDetachedDate`: a merge request from a fork stops following the fork's branch; the delete right on the fork, its author, or authorization disabled |
 | `GitReviewServices.set#MergeRequestHidden` | `mergeRequestId*`, `hidden` → `hiddenDate`: its head is not fetched or read by id while hidden; authorization disabled, else the delete right |
-| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note` → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
+| `GitReviewServices.submit#MergeRequestReview`, `merge#MergeRequest`, `find#MergeRequests` | `mergeRequestId*`, `decision*`, `note`, `expectedHeadCommitId` (an approval needs it: `GitHeadRequired`; when another is the head now: `GitStaleRef`) → `statusId`; `mergeMethodEnumId`, `message`, `expectedHeadCommitId` (another head now: `GitStaleRef`), `deleteSourceBranch`, `forceDeleteSourceBranch` (authorization disabled only: a fork's branch) → `commitId`, `conflictPaths` |
 | `GitServices.queue#GitWebhookEvent`, `GitReviewServices.queue#MergeRequestEvent` | `repositoryId*`, `event*`, `action`, `payload`; `mergeRequestId*`, `action*`: an event to the repository's webhooks. The update right on the repository, or authorization disabled |
 | `GitCiServices.find#PipelineRuns` | `repositoryId*`, `refName`, `event`, `statusId`, `mergeRequestId`, `commitId`, `pipelineName`, `pageIndex`, `pageSize`, `includeHidden` → `runList`, `runCount`: pipeline runs ([Pipelines](../interfaces/Pipelines.md#services)) |
 | `GitCiServices.get#PipelineRun`, `get#JobRun` | `pipelineRunId` (or `repositoryId`, `runNum`); `jobRunId*` → `run`, `jobList`, `canUpdate`; `job`, `stepList`, `failedTestList`, `artifactList` |
@@ -611,10 +798,11 @@ Repositories kept by the server (in the database, on disk, or a mirror of a remo
 | `GitCiServices.run#Pipeline`, `rerun#PipelineRun` | `repositoryId*`, `pipelineName*`, `refName`; `pipelineRunId*` → `pipelineRunId`, `runNum`, `statusId`. Need update |
 | `GitCiServices.cancel#PipelineRun`, `approve#PipelineRun`, `retry#JobRun` | `pipelineRunId*`; `jobRunId*` → `statusId`, `approvalState`, `jobRunId`. Need update (approve: or authorization disabled) |
 | `GitCiServices.find#CiSecrets`, `store#CiSecret`, `delete#CiSecret` | `repositoryId` or `ownerId`; `secretId`, `name`, `value`, `scope` (`protected`, `tags`, `environment`), `environmentId` → `secretList` (no values), `secretId`, `deleted` |
-| `GitCiServices.find#CiEnvironments`, `store#CiEnvironment`, `delete#CiEnvironment` | `repositoryId` or `ownerId`; `environmentId`, `name`, `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `allowedRefs`, `dataTypes` → `environmentList` (`hasToken`, never the token; `targetUrl` and `cloneUrl` to a maintainer only), `environmentId`, `deleted` |
+| `GitCiServices.find#CiEnvironments`, `store#CiEnvironment`, `delete#CiEnvironment` | `repositoryId` or `ownerId`; `environmentId`, `name`, `targetUrl`, `token`, `cloneUrl`, `requiredPipeline`, `approvalRequired`, `approverGroupId`, `allowedRefs`, `dataTypes` → `environmentList` (`hasToken`, never the token; `targetUrl`, `cloneUrl` and `approverGroupId` to a maintainer only, `approverGroupSet` to everybody), `environmentId`, `deleted` |
 | `GitCiServices.request#GitDeployment` | `repositoryId*`, `environment` (or `environmentId`), `refName`, `commitId` → `deploymentId`, `statusId`, `pipelineRunId`, `message`. Needs update ([Pipelines](../interfaces/Pipelines.md#deployments)) |
 | `GitCiServices.decide#GitDeployment`, `cancel#GitDeployment` | `deploymentId*`, `decision` (approve, refuse), `reason` → `statusId`. Decide: an approver, never the requester; cancel: update or the requester |
-| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` to a maintainer only |
+| `GitCiServices.find#GitDeployments`, `get#GitDeployment` | `repositoryId*`, `environment`, `statusId`, `commitId`, `pageIndex`, `pageSize` → `deploymentList`, `deploymentCount`; `deploymentId*` → `deployment`, `canDecide`, `canCancel`. Need view; `errorText` and all of `deployResult` to a maintainer only (others: its `status`, `component` and `commitId`), `leaseId` also to who may approve it |
+| `GitCiServices.find#GitDeploymentDeciders` | `deploymentId*`, `userIds*` → `userIds`: those of them who decide the deployment, as `decide#GitDeployment` holds its caller (an application that keeps the repository has a say: `check#GitRestWrite` `deployment.approver`). Authorization disabled only |
 | `GitCiServices.find#RunnerPools`, `store#RunnerPool`, `delete#RunnerPool`, `create#RunnerPoolToken` | `runnerPoolId`, `poolName`, `instanceHostId`, `poolKind`, `trusted`, `enabled`, `maxConcurrent`, `allowedImages`, limits → `poolList`, `runnerPoolId`, `token` |
 | `GitCiServices.get#RunnerUsage`, `delete#RepositoryRuns` | `repositoryId` or `ownerId`, `periodKey` → `minutesUsed`, `secondsUsed`, `untrustedMinutesUsed`, `jobCount`, `runningCount`; `repositoryId*` → `runCount` (a repository's runs, secrets, environments and schedules removed; `delete#GitRepository` does this itself) |
 | `GitCiServices.check#PipelineRun`, `get#PipelineRunUrl` | Interfaces: what the conf's `git-ci` `run-check-service` and `run-url-service` receive and answer |
@@ -634,10 +822,12 @@ LLM tasks, agent runs, approvals, triggers, skills and the administration of mod
 | `AiTaskServices.run#Generate` | `instructions*`, `text` → `generatedText` |
 | `AiTaskServices.run#AiTask` | `taskType*`, `input`, `modelId` → `output`, `modelId`: a task of the registry (`list#AiTaskTypes`) |
 | `AiTaskServices.propose#AiFieldValue` | `entityName*`, `fieldName*`, `pk` or `recordId`, `instructions` → `proposedValue`, `currentValue`, `reason` |
+| `OutsideServices.ask#Question` | `question`, `shownHost` → `state`, `answer`, `links` (`title`, `url`), `host`: for an account from outside with `AgentAskOutside`, with no transaction open ([Outside answers](../ai/Outside-Answers.md)). `OutsideServices.find#Sources` is the interface of the service that finds the articles |
 | `AgentServices.start#AgentRun` | `messageText*`, `agentId`, `conversationId`, `surface` → `runId`, `conversationId`, `statusId`, `queued` |
 | `AgentServices.cancel#AgentRun`, `submit#AgentInput`, `get#AgentRunEvents` | `runId*`, `messageText`, `afterSeq` → `statusId`, `eventList` |
 | `AgentServices.decide#AgentApproval` | `approvalId*`, `decision*`, `feedback`, `arguments` → `statusId` |
 | `AgentTriggerServices.store#AgentTrigger`, `fire#AgentTrigger` | `agentId`, `triggerTypeEnumId`, `cronExpression`, `dataDocumentId`, `instructions` → `triggerId`; `runId` |
+| `AccountPolicyServices.get#AccountPolicies`, `store#AccountPolicy`, `withdraw#Allowances` | `userIdList` → `policyMap`, by user id what is allowed to each [guarded account](../ai/Guarded-Accounts.md#what-it-is-allowed); `userId*`, `allowLinks`, `allowOutsideSites`, `allowOutsideMail`, `allowOutsideCalls`, `allowAgentsAround`, `disabled` → `changed`; `userId*` → `changed`, turns off what is allowed beyond the start and nothing on. Internal; the last two only with authorization disabled, by a service that checked who may |
 | `AgentAdminServices.check#LlmQuota` | `userId`, `scope` → `withinQuota`, `reason`, `usedTokens`, `maxTokens` |
 | `AgentAdminServices.get#EffectiveConfig`, `test#Endpoint` | → `enabled`, `endpointList`, `modelList`, `bindingList`; `ok`, `latencyMs` |
 | `AgentAdminServices.get#AgentModels` | `agentId*` → `modelList`: the model the agent would run on now, on its own and as a worker of each agent that calls it |
@@ -652,6 +842,7 @@ Each `run#` task also takes `async` (answers `taskId`), `webhookUrl` and `allowI
 |---|---|
 | `EdgeServices.get#LinkStatus` | → `nodeRole`, `state`, `url`, `rttMs`, `lastError`, `compatible` |
 | `EdgeServices.create#PairingCode`, `pair#EdgeNode` | `validMinutes` → `code`; `url*`, `code*`, `expectFingerprint` |
+| `EdgeServices.get#PairingCodes`, `cancel#PairingCode` | → `codeList` (the unused codes); `pairingCodeId*` → `cancelled` |
 | `EdgeServices.enqueue#Item` | `kind*`, `conversationKey*`, `idempotencyKey`, `payload`, `contentLocation` → `queueItemId`, `created`: an item for the other end, delivered in order once the link is up |
 | `EdgeServices.get#QueueStatus` | `pairedNodeId` → `kindList`, `paused` |
 | `ClientSyncServices.call#ClientRequest` | `serviceName*`, `clientRef`, `parameters` → `result`, `duplicate`: the call runs once per `clientRef` of the user |
@@ -665,13 +856,21 @@ What the Tools and System apps call. Their reach is wide (SQL, conf files, resta
 | File | |
 |---|---|
 | `DatabaseServices` | The database tools: `get#Capabilities`, `compare#Schema` (`entityNames` → `tables`, `errors`), `run#Sql` (`sqlText*`, `parameters`, `allowChanges`, `token`, `limit` → `results`), `explain#Sql`, `get#TableStats`, `get#DatabaseActivity`, the data grid (`get#DataGridRows`, `export#DataGrid`), saved queries and connections ([Database](../tools/Database.md)) |
-| `org.moqui.calc.CalcServices` | CalcGrid documents ([Database](../tools/Database.md#calc-mode), `moqui-calc`): `open#CalcDocument` (`definitionId`, or `source` with `columns`, `sort`, `filter`, or `workbookLocation` → `roomId`, `shared`, `seq`, `unsaved`, `sheets`, `charts`, `evaluateMs`, `slowMs` (`calc@slow-ms`), `truncated`, `functions`), `get#CalcCells` (`roomId*`, `sheet`, `row`, `column`, `width`, `height`, `since`, `client`, `selection` → `blockJson`, `seq`, `unchanged`, `peers`), `get#CalcState` (`roomId*` → the room's state), `edit#CalcDocument` (`roomId*`, `ops*`: edits applied in order, then one calculation: `input`, `paste`, `restore`, `clear`, `clearFormatting`, `style`, `fill`, `width`, `height`, `freeze`, `insertRows`, `deleteRows`, `insertColumns`, `deleteColumns`, `addSheet`, `renameSheet`, `moveSheet`, `deleteSheet`, `charts`, and alone `undo` or `redo` of the caller's own → the room's state with `canUndo`, `canRedo`), `get#CalcCellContent` (a cell as typed), `refresh#CalcDocument`, `save#CalcDocument` (`roomId*`, `title`, `definitionId`, `userGroupId` → `definitionId`, `version`, `roomId`), `revert#CalcDocument` (`roomId*`: everyone's unsaved edits discarded → the room's state), `export#CalcDocument` (→ `contentBytes`, `filename`), `close#CalcDocument`. `render#CalcDocument` (`definitionId*`, `profileId` → `contentBytes`, `filename`, `title`, `rowCount`: the saved document as an xlsx in no room, what a scheduled report sends; `allow-remote` false) and `get#CalcScope` (`definitionId*`, `profileId` → `scope`, `access`: the fingerprint of the caller's scope, which decides who shares a room and who may be sent an export). `get#CalcProfiles` (→ `tools`, `profiles`, `canAuthor`), `find#CalcEntities` (`profileId`, `term` → `entityNames`), `set#CalcProfile` (`profileId*`: the caller's current access), `get#CalcFrame` (`definitionId*`, `range*`, `profileId` → `frame`: a range as a table, the source of the report dataset `calcgrid`). Each takes `profileId`: without it the call needs the Tools app, with it the access profile named, which the caller must hold ([CalcGrid and access profiles](../tools/Database.md#calcgrid-and-access-profiles)). A saved document's room is shared by the people of one scope on the server that opened it, and follows the document's edit log; a scratch workbook's is its opener's |
+| `org.moqui.calc.CalcServices` | CalcGrid documents ([Database](../tools/Database.md#calc-mode), `moqui-calc`): `open#CalcDocument` (`definitionId`, or `source` with `columns`, `sort`, `filter`, or `workbookBytes` with `workbookName`, or `workbookLocation` → `roomId`, `shared`, `seq`, `unsaved`, `sheets`, `charts`, `evaluateMs`, `slowMs` (`calc@slow-ms`), `truncated`, `functions`, and of a workbook file `asValues`, `leftOut`, `lost`), `get#CalcCells` (`roomId*`, `sheet`, `row`, `column`, `width`, `height`, `since`, `client`, `selection` → `blockJson`, `seq`, `unchanged`, `peers`), `get#CalcState` (`roomId*` → the room's state), `edit#CalcDocument` (`roomId*`, `ops*`: edits applied in order, then one calculation: `input`, `paste`, `restore`, `clear`, `clearFormatting`, `style`, `fill`, `width`, `height`, `freeze`, `insertRows`, `deleteRows`, `insertColumns`, `deleteColumns`, `addSheet`, `renameSheet`, `moveSheet`, `deleteSheet`, `charts`, and alone `undo` or `redo` of the caller's own → the room's state with `canUndo`, `canRedo`), `get#CalcCellContent` (a cell as typed), `refresh#CalcDocument`, `save#CalcDocument` (`roomId*`, `title`, `definitionId`, `userGroupId` → `definitionId`, `version`, `roomId`), `revert#CalcDocument` (`roomId*`: everyone's unsaved edits discarded → the room's state), `export#CalcDocument` (`maxBytes`: refused with a message when the workbook is larger → `contentBytes`, `filename`), `close#CalcDocument`. `render#CalcDocument` (`definitionId*`, `profileId` → `contentBytes`, `filename`, `title`, `rowCount`: the saved document as an xlsx in no room, what a scheduled report sends; `allow-remote` false) and `get#CalcScope` (`definitionId*`, `profileId` → `scope`, `access`: the fingerprint of the caller's scope, which decides who shares a room and who may be sent an export). `check#CalcAgentRead` (`definitionId*` → `keptReason`: why agents may not have the document at all). `get#CalcProfiles` (→ `tools`, `profiles`, `canAuthor`), `find#CalcEntities` (`profileId`, `term` → `entityNames`), `set#CalcProfile` (`profileId*`: the caller's current access), `offer#FileOpener` (→ `offer`: whether the caller may open a file as a sheet; the condition service of the file-opener `calcgrid`, `allow-remote` false), `get#CalcFrame` (`definitionId*`, `range*`, `profileId` → `frame`: a range as a table, the source of the report dataset `calcgrid`). Each takes `profileId`: without it the call needs the Tools app, with it the access profile named, which the caller must hold ([CalcGrid and access profiles](../tools/Database.md#calcgrid-and-access-profiles)). A saved document's room is shared by the people of one scope on the server that opened it, and follows the document's edit log; a scratch workbook's is its opener's |
 | `EtlServices` | Mappings that load a file into entities: `store#EtlMapping`, `check#EtlSample`, `run#EtlMapping` (`mappingId` or `mapping`, `location` or `contentBytes`, `wait` → `runId`, `statusId`, `loadCount`, `errorCount`), `get#EtlRuns` |
 | `DevToolsServices` | The artifact index and XML edits: `find#Artifacts` (`text`, `kinds`, `components` → `artifacts`), `get#Artifact`, `get#ArtifactRefs` (`artifactId*`, `direction`), `apply#XmlOps`, `restart#Server` |
 | `ComponentServices` | Conf and components on a running server: `reload#Conf`, `scan#Components`, `load#Component` (`componentName*`, `dataTypes` → `report`), `load#ComponentData`, `deploy#Component`, `update#Component` ([Component-Deploy](../tools/Component-Deploy.md)) |
 | `LoadServices` | Load runs from Tools: `start#LoadRun` (`scriptLocation*`, `targetUrl`, `parameters` → `runId`), `get#LoadRunStatus`, `compare#LoadRuns` ([Load-Runner](../tools/Load-Runner.md)) |
 | `SimServices` | `run#Steps` (`steps`, `read`, `label` → `steps`, `readResult`): service calls one after another in a sim run |
 | `InstanceServices` | Provisioning application instances and their databases: `provision#AppInstance` (`appInstanceId`), and the interfaces `init#Instance`, `start#Instance`, `create#Database` with Docker, MySQL and Postgres implementations |
+
+## Process stories: `org.moqui.hemp`
+
+The process stories of the loaded components, from the `hemp/` directory each one ships ([Dev AIDE](../tools/Dev-AIDE.md)): who does what with an application, step by step. Rust (`moqui-devkit`, `src/hemp/story/`), read only, and there on a production server too. Both ask for the permission `HEMP_STORY_VIEW`: grant it to the groups your application shows stories to, and check your own right first.
+
+| File | |
+|---|---|
+| `StoryServices` | `find#Stories` (`component` → `stories`, each with `component`, `story`, `title`, `kind`, `stepCount`, `actorCount`, `laneCount` and, for one that cannot be read, `problem`; `setCount`: how many components have a `hemp/` at all) and `get#Story` (`component*`, `story*` → `title`, `description`, `hash`, the counts, `lanes` and `steps`, each step with its `condition`, `action`, `sentence`, `leadsTo` and, when another story tells it, `detail`). A story is named, never located: `story` is `FulfillOrder`. The files are read at each call, so keep what you need |
 
 ## Comms screens: `basic-comms`
 
@@ -697,4 +896,4 @@ What the Tools and System apps call. Their reach is wide (SQL, conf files, resta
 
 ## Tools: `tools`
 
-`runtime/components/base/tools/service/moqui/tools/` has only a few services of the Tools and System home screens: `SystemHomeServices.get#SystemAttention` (→ `items`: what needs an administrator, the readiness checks of `org.moqui.admin.ReadinessServices.get#Readiness` that are not ready among them), `SystemHomeServices.get#CounterSeries`, `ToolsHomeServices.get#ScreenCount` and `DatabaseLoadServices.run#LoadWrap`. Their names start `moqui.tools.`. The services behind the Tools screens are the [`org.moqui.dev`](#development-and-operations-orgmoquidev) group. `tools/service/moqui.rest.xml` is the REST mapping of the framework's services.
+`runtime/components/base/tools/service/moqui/tools/` has only a few services of the Tools and System home screens: `SystemHomeServices.get#SystemAttention` (→ `hasExpensive`, `items`: what needs an administrator, the readiness checks of `org.moqui.admin.ReadinessServices.get#Readiness` that are not ready among them), `SystemHomeServices.get#CounterSeries`, `ToolsHomeServices.get#ScreenCount` and `DatabaseLoadServices.run#LoadWrap`. Their names start `moqui.tools.`. The services behind the Tools screens are the [`org.moqui.dev`](#development-and-operations-orgmoquidev) group. `tools/service/moqui.rest.xml` is the REST mapping of the framework's services.

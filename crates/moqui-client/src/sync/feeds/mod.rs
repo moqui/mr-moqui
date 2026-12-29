@@ -424,6 +424,13 @@ pub(crate) fn run_for(host: &dyn ClientHost, client: &Client, id: &str, scope: S
             ..Synced::default()
         };
     };
+    // a server that takes no app this old: nothing is read until the update
+    if client.waits_for_update(&account, &key) {
+        return Synced {
+            ended: Some(Ended::Offline),
+            ..Synced::default()
+        };
+    }
     let transport = mirror::ProxyTransport {
         host,
         client,

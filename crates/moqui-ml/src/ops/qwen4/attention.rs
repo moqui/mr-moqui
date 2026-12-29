@@ -105,6 +105,23 @@ impl Attention {
         state: &mut AttentionState,
         turns: &Turns<'_>,
     ) -> Result<(Tensor, Option<Tensor>)> {
+        self.advance(x, state, turns, false)?
+            .ok_or_else(|| Error::op(OP, &[], "missing attention output"))
+    }
+
+    /// A known draft-model input needs only the KV and indexer updates.
+    pub(super) fn cache(&self, x: &Tensor, state: &mut AttentionState, turns: &Turns<'_>) -> Result<()> {
+        self.advance(x, state, turns, true)?;
+        Ok(())
+    }
+
+    fn advance(
+        &self,
+        x: &Tensor,
+        state: &mut AttentionState,
+        turns: &Turns<'_>,
+        cache_only: bool,
+    ) -> Result<Option<(Tensor, Option<Tensor>)>> {
         let (t, _) = x.dims2().op(OP, &[("x", x)])?;
         let (hk, dh) = (self.kv_heads, self.head_dim);
         let capacity = state.cache.dim(2).op(OP, &[("cache", &state.cache)])?;
@@ -150,6 +167,10 @@ impl Attention {
         let v = on_candle(OP, &v)?.reshape((t, hk, dh)).map_err(fail)?;
         let cache = on_candle(OP, &state.cache)?;
         candle_nn::fused::kv_write(&cache, &k, &v, state.len).map_err(fail)?;
+        if cache_only {
+            state.len += t;
+            return Ok(None);
+        }
         let scale = 1.0 / (dh as f32).sqrt();
         let sel = match &sel {
             Some(s) => Some(on_candle(OP, s)?),
@@ -169,6 +190,6 @@ impl Attention {
             ),
         )?;
         state.len += t;
-        Ok((self.o.forward(&attn)?, rows))
+        Ok(Some((self.o.forward(&attn)?, rows)))
     }
 }

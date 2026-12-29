@@ -122,7 +122,7 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     paint.fixed(
         x + u16::try_from(used).unwrap_or(0),
         top,
-        &format!(" · {title}"),
+        &format!(" · {}{title}", if assist.private().on { "Private · " } else { "" }),
         Look::role(Role::Muted),
         room.saturating_sub(used),
     );
@@ -181,12 +181,25 @@ fn draw_body(paint: &mut Painter, session: &Session, x: u16, room: usize, top: u
     let status_row = composer_row - 1;
     let (status, look) = match &assist.bootstrap {
         Some(boot) if !boot.enabled => (boot.reason.clone(), Look::role(Role::Negative)),
+        _ if assist.has_no_agent() => (super::NO_AGENT.to_string(), Look::role(Role::Negative)),
+        _ if assist.composer.starts_with("/doc") => (
+            r#"/document {"kind":"board","wikiPageId":"…"}"#.to_string(),
+            Look::role(Role::Muted),
+        ),
+        _ if assist.composer.starts_with("/file") || assist.composer.starts_with("/cite") => (
+            "/files [search] · /file DRIVE PATH · /cite REF".to_string(),
+            Look::role(Role::Muted),
+        ),
         _ if assist.composer.starts_with('/') && !assist.composer.contains(char::is_whitespace) => {
             (plan::help(assist.modes()), Look::role(Role::Muted))
         }
         _ if !thread.owner.following && !thread.owner.client_id.is_empty() && thread.active_run.is_some() => {
             ("Following in another window".to_string(), Look::role(Role::Muted))
         }
+        _ if !assist.documents.is_empty() => (
+            format!("{} attached · /files · {}", assist.documents.len(), thread.status()),
+            Look::role(Role::Info),
+        ),
         _ => (thread.status(), Look::role(Role::Info)),
     };
     paint.fixed(x, status_row, &truncate_width(&status, room), look, room);
@@ -295,6 +308,9 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                     for line in plan.lines() {
                         push(&line, Look::role(Role::Text));
                     }
+                    if !card.hidden.is_empty() {
+                        push(&format!("! {}", card.hidden), Look::role(Role::Warning));
+                    }
                     for choice in plan::choices(assist.for_assist(), plan.next.iter().any(|mode| mode == plan::AUTO)) {
                         push(&format!("[ {choice} ]"), Look::role(Role::Primary));
                     }
@@ -314,6 +330,9 @@ fn card_lines(session: &Session, room: usize) -> Vec<CardLine> {
                     Look::role(Role::Warning).bold().focused(focused),
                 );
                 push(&card.summary, Look::role(Role::Text));
+                if !card.hidden.is_empty() {
+                    push(&format!("! {}", card.hidden), Look::role(Role::Warning));
+                }
                 let shown = (session.path(), session.parameters());
                 let (told, details) = tool::card_lines(card.tool.as_ref(), &card.changes, &assist.agent_name(), shown);
                 for line in told {

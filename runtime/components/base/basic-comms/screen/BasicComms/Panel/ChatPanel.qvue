@@ -32,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
             <q-btn flat round dense icon="sym_o_arrow_back" :aria-label="t('Back to chats')" @click="archivedView = false"></q-btn>
             <div class="col ellipsis text-h6 q-pl-sm">{{t('Archived')}}</div>
         </div>
-        <div v-else class="row items-center no-wrap q-pb-xs">
+        <div v-else-if="!floating" class="row items-center no-wrap q-pb-xs">
             <div class="col ellipsis" :class="home ? 'text-h6 q-pl-sm' : 'text-subtitle2'">{{t('Chat')}}<span v-if="unreadTotal" class="text-caption m-muted"> · {{fill(t('{count} unread'), {count: unreadTotal})}}</span></div>
             <q-btn v-if="!home" flat round dense icon="sym_o_edit_square" color="primary" :aria-label="t('New message')" @click="toggleNew"><q-tooltip>{{t('New message')}}</q-tooltip></q-btn>
             <q-btn flat round dense icon="sym_o_done_all" :disable="!unreadTotal" :aria-label="t('Mark all read')" @click="markAllRead"><q-tooltip>{{t('Mark all read')}}</q-tooltip></q-btn>
@@ -49,7 +49,7 @@ along with this software (see the LICENSE.md file). If not, see
                     data-filter="phone" @click="phoneOnly = true">{{t('Phone')}}</q-chip>
         </div>
         <div v-if="newOpen && !home" class="q-pb-sm">
-            <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
+            <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
             <m-text-line v-if="pickKind === 'group'" v-model="newName" name="panelRoomName" :label="t('Name (optional): makes a room')" class="q-mt-xs"></m-text-line>
             <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && numbers.length > 1" v-model="fromNumber" name="panelFromNumber" :options="numbers" :label="t('From')" class="q-mt-xs"></m-drop-down>
             <div v-if="pickKind === 'mixed'" class="text-caption text-negative q-mt-xs">{{pickHint}}</div>
@@ -115,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
             <div v-if="loaded && !rooms.length" class="column items-center q-pa-lg text-center">
                 <q-icon name="sym_o_forum" size="40px" class="m-muted"></q-icon>
                 <div class="text-subtitle2 q-mt-sm">{{t('No conversations yet')}}</div>
-                <div class="text-caption m-muted q-mb-sm">{{t('Message a colleague: one person, or several for a group.')}}</div>
+                <div class="text-caption m-muted q-mb-sm">{{words.chatPanelStart || t('Message a colleague: one person, or several for a group.')}}</div>
                 <q-btn v-if="!home" unelevated no-caps color="primary" icon="sym_o_person_add" :label="t('New message')" @click="openNew"></q-btn>
             </div>
             <div v-if="loaded && !home && rooms.length > shownRooms.length" class="text-center q-py-sm">
@@ -130,7 +130,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-h6 q-ml-sm col">{{t('New conversation')}}</div>
                 </div>
                 <div class="q-px-md">
-                    <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
+                    <m-drop-down v-model="newUserIds" name="panelDirectUserIds" multiple server-search :server-min-length="1" :options-url="url('searchUsers')" :options-parameters="pickParameters" :options-extra="contactOptions" :label="toLabel"></m-drop-down>
                     <m-text-line v-if="pickKind === 'group'" v-model="newName" name="panelRoomName" :label="t('Name (optional): makes a room')" class="q-mt-sm"></m-text-line>
                     <m-drop-down v-if="(pickKind === 'number' || pickKind === 'numbers') && numbers.length > 1" v-model="fromNumber" name="panelFromNumber" :options="numbers" :label="t('From')" class="q-mt-sm"></m-drop-down>
                     <div class="text-caption q-mt-sm m-chat-new-hint" :class="pickKind === 'mixed' ? 'text-negative' : 'm-muted'">{{pickHint}}</div>
@@ -184,11 +184,11 @@ const MAX_SHOWN = 30;
 module.exports = {
     name: 'ChatPanel',
     // home: the phone shell's start screen (Root.qvue): the whole screen, every room, a search, Start chat and bubbles
-    props: { home: Boolean },
+    props: { home: Boolean, floating: Boolean },
     emits: ['room'],
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
+        return { loaded: !!memo.rooms, rooms: memo.rooms || [], me: memo.me || {}, words: memo.words || {}, prefs: memo.prefs || {}, roomId: null, componentVersion: 0,
             height: 520, newOpen: false, newUserIds: [], newName: '', fromNumber: '', numbers: [], busy: false, filter: '', archivedView: false,
             roomSheet: { open: false, room: null }, mailLines: memo.mailLines || {}, phoneOnly: false };
     },
@@ -196,7 +196,11 @@ module.exports = {
         // Qvue screens have no container ID wrapper; the loader supplies its identity before mount or measurement.
         inDialog() { return !!this.mScreen && this.mScreen.containerId === 'm-quick-create-body'; },
         // the Chat screen beside this panel's (.../Panel/Chat), under whichever app mounts it
-        base() { const path = (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Panel/Chat'); return path.replace(/\/Panel\/Chat$/, '/Chat'); },
+        base() {
+            // The shell's current screen can be Mail while its home Chat panel is floating.
+            const path = (this.home && this.$root.chatPath) || this.mScreen?.path || (this.$root.basePath + '/BasicComms/Panel/Chat');
+            return path.replace(/\/Panel\/Chat$/, '/Chat');
+        },
         linkBase() { const base = this.base; const root = this.$root; return base.indexOf(root.basePath + '/') === 0 ? root.linkBasePath + base.slice(root.basePath.length) : base; },
         roomComponent() { void this.componentVersion; return memo.roomComponent; },
         avatarSize() { return this.home ? '48px' : '32px'; },
@@ -324,6 +328,8 @@ module.exports = {
                 if (settings !== this.settingRevision) return this.refresh();
                 const json = result.json || {};
                 this.me = memo.me = json.me || {};
+                // the words of the app that mounts the panel
+                this.words = memo.words = (json.mount && json.mount.words) || {};
                 this.prefs = memo.prefs = json.prefs || {};
                 const previous = new Map(this.rooms.map((room) => [room.chatRoomId, room]));
                 this.rooms = memo.rooms = json.roomList || [];
@@ -437,15 +443,15 @@ module.exports = {
             const room = this.rooms.find((item) => item.chatRoomId === payload.chatRoomId);
             if (!room) { this.scheduleRooms(); return; }
             room.lastEventSeq = Math.max(Number(room.lastEventSeq || 0), Number(event.eventSeq));
-            // a bridge's old message (backfill, a SIM import) is not the last when the room has a newer one, and dates the room
-            // only up to itself, as the server does (append#Event)
-            const older = event.backfill && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
+            // a message a bridge brings late with its own time (a SIM import, a network's archive) is not the last when the room has a newer one,
+            // and dates the room only up to itself, as the server does (append#Event)
+            const older = event.late && room.lastMessage && Number(room.lastMessage.sentDate || 0) > Number(event.sentDate || 0);
             if (event.type === 'message' && event.threadRootEventSeq == null && !older) {
                 const text = String(event.bodyText || '').replace(/\s+/g, ' ').trim();
                 room.lastMessage = { eventSeq: event.eventSeq, senderUserId: event.senderUserId, senderName: event.senderName, sentDate: event.sentDate,
                     snippet: event.encrypted ? null : (text.length > 140 ? text.slice(0, 139) + '…' : text) || (event.attachments || []).map((file) => '📎 ' + file.fileName).join(', '),
                     redacted: false, encrypted: !!event.encrypted };
-                room.lastEventDate = event.backfill ? Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0)) : event.sentDate;
+                room.lastEventDate = Math.max(Number(room.lastEventDate || 0), Number(event.sentDate || 0));
             } else if (event.type === 'redaction' || event.type === 'membership' || event.type === 'system') this.scheduleRooms();
         },
         measure() {
@@ -464,8 +470,9 @@ module.exports = {
         this.backOff = moqui.back ? [moqui.back.track(this, () => this.roomId, () => this.closeRoom()), moqui.back.track(this, () => this.archivedView, () => { this.archivedView = false; }),
             moqui.back.track(this, () => this.newOpen, () => { this.newOpen = false; }), moqui.back.track(this, () => this.roomSheet.open, () => { this.roomSheet.open = false; })] : [];
         this.measure();
+        const asked = !this.inDialog && moqui.chat && moqui.chat.takeRoom ? moqui.chat.takeRoom() : null;
         if (this.inDialog) this.newOpen = true;
-        else if (memo.roomId) this.openRoom(memo.roomId);
+        else if (asked || memo.roomId) this.openRoom(asked || memo.roomId);
         if (window.ResizeObserver && this.$el.parentElement) {
             this.resizer = new window.ResizeObserver(() => this.measure());
             this.resizer.observe(this.$el.parentElement);
@@ -474,6 +481,8 @@ module.exports = {
         if (moqui.chat) {
             this.unsubscribe.push(moqui.chat.on('event', (payload) => this.onEvent(payload)));
             this.unsubscribe.push(moqui.chat.on('room', () => this.scheduleRooms()));
+            // a room to show from elsewhere in the page (moqui.chat.showRoom)
+            this.unsubscribe.push(moqui.chat.on('show', () => { const room = this.inDialog ? null : moqui.chat.takeRoom(); if (room) this.openRoom(room); }));
         }
         this.refresh();
     },

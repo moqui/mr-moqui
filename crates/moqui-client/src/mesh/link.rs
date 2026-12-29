@@ -16,7 +16,8 @@
 //!
 //! 1. The server's mesh part of the client config: its radios, the user's addresses and follows, the direct rooms'
 //!    people.
-//! 2. Unless the radio's key is the user's already: a link code over IP (`/qapps/meshLinkCode`), sent from the radio
+//! 2. Unless the radio's key is the user's already: a link code over IP (`/qapps/meshLinkCode`), which the server gives
+//!    after a sign-in in the last five minutes (`reauthRequired` else: the shell asks the user and links again), sent from the radio
 //!    to the server's radio as `link <code>`, after an advert so the server's radio has ours as a contact. The code
 //!    goes from the radio because a key alone proves nothing: a radio's public key is in every advert it sends, and
 //!    linking it over IP alone would let anyone claim another's radio (its messages posted as them, its owner locked
@@ -101,7 +102,8 @@ fn connected_key(link: &RadioLink) -> Result<String, String> {
 }
 
 /// Link the account's radio to its user on the server; see the module notes. On this thread (it waits on the radio
-/// and the server): `{linked, chatAddressId, commandKey (kept, reauthRequired or why not), serverRadio}`.
+/// and the server): `{linked, chatAddressId, commandKey (kept, reauthRequired or why not), serverRadio}`, or
+/// `{linked: false, reasonCode: reauthRequired}` when the user must first confirm who they are.
 ///
 /// # Errors
 ///
@@ -123,10 +125,16 @@ pub(crate) fn link_by(client: &Client, account: &str, transport: &dyn Transport)
     };
     if config.address(&own).is_none() {
         let code = post(transport, "/qapps/meshLinkCode", &[])?;
+        if code["reasonCode"] == "reauthRequired" {
+            return Ok(json!({ "linked": false, "reasonCode": "reauthRequired" }));
+        }
         let code = code["linkCode"]
             .as_str()
             .filter(|code| !code.is_empty())
-            .ok_or_else(|| code["errors"].as_str().unwrap_or("No link code was made").to_string())?
+            .ok_or_else(|| {
+                let reason = code["reason"].as_str().filter(|reason| !reason.is_empty());
+                reason.unwrap_or("No link code was made").to_string()
+            })?
             .to_string();
         link.keep_contacts();
         // the server's radio reads a direct message only from a contact: it adds ours from our advert

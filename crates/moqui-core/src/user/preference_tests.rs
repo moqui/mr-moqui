@@ -132,6 +132,71 @@ fn set_and_get_preference_with_group_and_default_fallback() {
     session::reset_session();
 }
 
+/// A secret of the process or of `.env` is no preference, by any of its names; another property still overrides as in Java.
+/// A preference that the conf names as the user's own (`own-preference`) is set by nobody and nothing else: no agent for
+/// them, no narrow credential, nobody signed in as them. What others may set all the same is in the conf too.
+#[test]
+fn a_preference_of_the_users_own_is_set_by_the_user_alone() {
+    session::reset_session();
+    let conf = r#"<moqui-conf><user-facade><authz><own-preference name="SEEN" others-may-set="none"/></authz></user-facade>
+        </moqui-conf>"#;
+    let ctx = ExecutionContextFactory::test_context_with_conf(conf);
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    seed(&facade);
+    let _entered = ctx.enter();
+    session::set_user("ada", "ada");
+    let sets = || {
+        let set = |key: &str, value| set_preference(key, value).is_ok();
+        [
+            set("SEEN", Some("all")),
+            set("SEEN", None),
+            set("SEEN", Some("none")),
+            set("theme.dark", Some("true")),
+        ]
+    };
+    let others = [false, false, true, true];
+    assert_eq!(sets(), [true; 4]);
+    set_preference("SEEN", Some("all")).unwrap();
+    ctx.set_agent_origin(Some(crate::context::AgentOrigin {
+        agent_id: "helper".to_string(),
+        run_id: None,
+        withheld: None,
+        floor_scope: None,
+        mesh_session: None,
+    }));
+    assert!(set_preference("SEEN", Some("")).is_err());
+    assert_eq!(get_preference("SEEN").unwrap().as_deref(), Some("all"));
+    assert_eq!(sets(), others, "an agent");
+    ctx.set_agent_origin(None);
+    // nor by another user, who may write the row: the rule of the entity asks for whoever writes it
+    let gives =
+        |user: &str| [Some("all"), None, Some("none")].map(|value| assert_own_preference(user, "SEEN", value).is_ok());
+    assert_eq!((gives("ada"), gives("bob")), ([true; 3], [false, false, true]));
+    assert!(assert_own_preference("bob", "theme.dark", Some("true")).is_ok());
+    session::set_narrow_scope(Some("rest"));
+    assert_eq!(sets(), others, "an access token");
+    assert_eq!(gives("ada"), [false, false, true]);
+}
+
+#[test]
+fn a_secret_of_the_environment_is_no_preference() {
+    let (ctx, _facade) = open_ctx();
+    let _guard = ctx.enter();
+    let secret = "moqui_conf__llm_facade__endpoint__ACME__api_key";
+    moqui_lib::env::set_property(secret, "sk-not-for-scripts");
+    moqui_lib::env::set_property("acme_api_token", "tok-not-for-scripts");
+    moqui_lib::env::set_property("acme.export.dir", "/srv/out");
+    let read = |key: &str| get_preference_for(key, None).unwrap();
+    assert_eq!(read(secret), None);
+    assert_eq!(read("acme_api_token"), None);
+    assert_eq!(read("acme.api.token"), None, "by the dotted name too");
+    assert_eq!(read("acme.export.dir").as_deref(), Some("/srv/out"));
+    for key in [secret, "acme_api_token", "acme.export.dir"] {
+        moqui_lib::env::clear_property(key);
+    }
+}
+
 #[test]
 fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     let (ctx, facade) = open_ctx();
@@ -150,11 +215,11 @@ fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     crate::script::clear_context_stack();
     crate::script::run_actions(
         r#"<actions><script><![CDATA[
-                ec.user.setPreference("qz.print.enabled", "true")
-                ec.user.setPreference("qz.printer", "Front Desk")
-                const prefs = ec.user.getPreferences("qz\\..*")
+                ec.user.setPreference("desk.print.enabled", "true")
+                ec.user.setPreference("desk.printer", "Front Desk")
+                const prefs = ec.user.getPreferences("desk\\..*")
                 prefKeys = Object.keys(prefs).sort().join(",")
-                printer = ec.user.getPreference("qz.printer")
+                printer = ec.user.getPreference("desk.printer")
                 pageSize = ec.user.getPreference("page.size")
                 canEdit = ec.user.hasPermission("EDIT_PAGES")
                 canDelete = ec.user.hasPermission("DELETE_PAGES")
@@ -167,7 +232,7 @@ fn scripts_reach_preferences_groups_permissions_and_session_attributes() {
     )
     .unwrap();
     let text = |name: &str| crate::script::context_value(name).map(|value| to_plain_string(&value));
-    assert_eq!(text("prefKeys").as_deref(), Some("qz.print.enabled,qz.printer"));
+    assert_eq!(text("prefKeys").as_deref(), Some("desk.print.enabled,desk.printer"));
     assert_eq!(text("printer").as_deref(), Some("Front Desk"));
     assert_eq!(text("pageSize").as_deref(), Some("50"));
     assert_eq!(crate::script::context_value("canEdit"), Some(Value::Bool(true)));
@@ -320,4 +385,94 @@ fn an_external_user_is_external_on_the_clock_whatever_the_effective_time() {
     );
     ctx.set_effective_time(None);
     session::reset_session();
+}
+
+/// An account is one from outside with no group in date besides `ALL_USERS`, or with the external permission; any other
+/// group makes it an insider's. No user is no account, and rows that cannot be read count as outside.
+#[test]
+fn an_account_in_no_group_or_with_the_external_permission_is_one_from_outside() {
+    session::reset_session();
+    {
+        // no entity facade: nothing can be read
+        let ctx = ExecutionContextFactory::test_context();
+        let _guard = ctx.enter();
+        assert!(is_outside_account("ada"));
+        assert!(
+            outside_account("ada").is_err(),
+            "a check of something open tells it from an answer"
+        );
+        assert!(!is_outside_account(""));
+    }
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    seed(&facade);
+    let member = |user: &str, group: &str, thru: Option<i64>| {
+        let mut fields = vec![
+            ("userGroupId", Value::string(group)),
+            ("userId", Value::string(user)),
+            ("fromDate", crate::user::stamp_value(1)),
+        ];
+        fields.extend(thru.map(|thru| ("thruDate", crate::user::stamp_value(thru))));
+        row(&facade, GROUP_MEMBER, &fields);
+    };
+    member("listed", ALL_USERS, None);
+    member("former", "EDITORS", Some(2));
+    member("admin", "ADMIN", None);
+    member("client", "EDITORS", None);
+    member("client", "CLIENTS", None);
+    row(
+        &facade,
+        GROUP_PERMISSION,
+        &[
+            ("userGroupId", Value::string("CLIENTS")),
+            ("userPermissionId", Value::string(EXTERNAL_USER)),
+            ("fromDate", crate::user::stamp_value(1)),
+        ],
+    );
+    for user in ["nobody", "listed", "former", "client"] {
+        assert!(is_outside_account(user), "{user}");
+        assert!(outside_account(user).unwrap(), "{user}");
+    }
+    for user in ["ada", "admin", ""] {
+        assert!(!is_outside_account(user), "{user:?}");
+    }
+
+    let asked = || crate::script::eval_value("ec.user.isOutsideAccount()").unwrap();
+    assert!(!current_user_outside(), "system work has no user");
+    assert_eq!(asked(), Value::Bool(false));
+    crate::user::internal_login_user("ada").unwrap();
+    assert!(!current_user_outside());
+    row(
+        &facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", Value::string("nobody")),
+            ("username", Value::string("nobody")),
+        ],
+    );
+    crate::user::internal_login_user("nobody").unwrap();
+    assert!(current_user_outside());
+    assert_eq!(asked(), Value::Bool(true));
+    session::reset_session();
+}
+
+/// The cached reads follow the user's own changes at once, and the own preference is never a group's.
+#[test]
+fn a_cached_preference_follows_a_write_and_the_own_one_is_not_the_groups() {
+    let (ctx, facade) = open_ctx();
+    let _guard = ctx.enter();
+    seed(&facade);
+    group_preference(&facade, ALL_USERS, "seen.level", "error", 1);
+    crate::user::internal_login_user("ada").unwrap();
+    let read = || {
+        (
+            get_preference_cached("seen.level").unwrap(),
+            get_own_preference("seen.level").unwrap(),
+        )
+    };
+    assert_eq!(read(), (Some("error".into()), None));
+    set_preference("seen.level", Some("off")).unwrap();
+    assert_eq!(read(), (Some("off".into()), Some("off".into())));
+    set_preference("seen.level", Some("crash")).unwrap();
+    assert_eq!(read(), (Some("crash".into()), Some("crash".into())));
 }

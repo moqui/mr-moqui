@@ -81,6 +81,22 @@ fn the_drafting_block_reads_an_image_where_it_is() {
     c.prefill_images(&model, &prompt, &ours).unwrap();
     let got = block(&c);
 
+    // The second token already has an unread pair. The image still starts
+    // at absolute position two when its remaining prompt joins that pair.
+    let mut pending = model.context(64, 1).unwrap();
+    pending.prefill(&model, &prompt[..1]).unwrap();
+    pending.accept(&model, prompt[1]).unwrap();
+    pending
+        .prefill_images(
+            &model,
+            &prompt[2..],
+            &[ImageSpan {
+                start: 0,
+                image: ours[0].image.clone(),
+            }],
+        )
+        .unwrap();
+
     // the same residuals, the block alone
     let mut state = model.state(64).unwrap();
     let (h, _) = model.forward_hidden(&prompt, &ours, &mut state).unwrap();
@@ -101,9 +117,14 @@ fn the_drafting_block_reads_an_image_where_it_is() {
         reader.mtp = Some(state);
         block(&reader)
     };
-    let apart = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    let apart = |a: &[f32], b: &[f32]| {
+        assert_eq!(a.len(), b.len());
+        a.iter().zip(b).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)
+    };
     let held = state.images.clone();
-    assert!(apart(&got, &alone(&ours, &held)) < 1e-4);
+    let expected = alone(&ours, &held);
+    assert!(apart(&got, &expected) < 1e-4);
+    assert!(apart(&block(&pending), &expected) < 1e-4);
     for (what, other) in [
         ("another image's rows", alone(&spans(2), &held)),
         ("no rows of an image", alone(&[], &held)),
@@ -172,4 +193,91 @@ fn text_has_the_same_bits_where_the_model_takes_images() {
     let mut c = blind.context(64, 1).unwrap();
     let refused = c.queue_images(&[sees.image_token.unwrap(); 2], &images).unwrap_err();
     assert!(refused.to_string().contains("reads text only"), "{refused}");
+}
+
+/// Exercise both sides of the n-gram injection without requiring two GPUs. Running
+/// one chunk per call keeps the same FP16 boundary but prevents any overlap.
+#[test]
+fn pipelined_chunks_keep_their_states_across_a_text_prefix_and_a_partial_tail() {
+    let (_files, mut model) = model("pipeline", true);
+    model.prefill_chunk = 8;
+    let prompt: Vec<u32> = (32..69).collect();
+    assert!(model.pipeline_split(prompt.len()).is_none());
+    for split in 1..=2 {
+        let run = |width| {
+            let mut state = model.state(64).unwrap();
+            model.forward(&[81, 72], &mut state).unwrap();
+            let mut logits = None;
+            for piece in prompt.chunks(width) {
+                logits = Some(model.pipeline(piece, &mut state, split).unwrap());
+            }
+            assert_eq!(state.len, 2 + prompt.len());
+            let head = logits.unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
+            (head, model.forward(&[75], &mut state).unwrap())
+        };
+        assert_eq!(run(prompt.len()), run(model.prefill_chunk));
+    }
+}
+
+#[test]
+fn pipeline_feeds_every_draft_pair_once_and_releases_a_failed_context() {
+    let (_files, mut model) = model("draft-pipeline", true);
+    model.prefill_chunk = 8;
+    let prompt: Vec<u32> = (32..69).collect();
+    let greedy = SampleOptions {
+        temperature: 0.0,
+        ..SampleOptions::default()
+    };
+    let run = |width| {
+        let mut c = model.context(96, 7).unwrap();
+        c.prefill(&model, &[81, 72]).unwrap();
+        for _ in 0..3 {
+            c.step(&model, &greedy, 0).unwrap();
+        }
+        assert_eq!(c.pend_t.len(), 3);
+        let mut left = prompt.as_slice();
+        while !left.is_empty() {
+            let n = left.len().min(width - usize::from(c.pending().is_some()));
+            c.queue(&left[..n]).unwrap();
+            left = &left[n..];
+            while c.queued() > 0 {
+                c.pipeline_group(&model, 1).unwrap();
+            }
+        }
+        assert_eq!(c.tokens().len(), 42);
+        assert_eq!(c.mtp.as_ref().unwrap().attn.len, c.tokens().len());
+        assert!(c.pend_t.is_empty() && c.pend_h.is_empty());
+        let cache = block(&c);
+        let next = c.step(&model, &greedy, 2).unwrap();
+        let checked = c.step(&model, &greedy, 2).unwrap();
+        (cache, next, checked, c.stats().accepted)
+    };
+    // The pending token occupies the first chunk's first position.
+    assert_eq!(run(prompt.len() + 1), run(8));
+
+    let mut broken = model.context(96, 1).unwrap();
+    broken.queue(&prompt).unwrap();
+    broken.mtp = Some(model.mtp_state(8).unwrap());
+    assert!(broken.pipeline_group(&model, 1).is_err());
+    assert_eq!(broken.max_len(), 0);
+    assert!(broken.mtp.is_none() && broken.state.mixers.is_empty());
+}
+
+#[test]
+fn a_failed_prefill_cannot_rewind_or_continue_either_stage() {
+    let (_files, mut model) = model("failed-pipeline", true);
+    model.prefill_chunk = 4;
+    for invalid in [false, true] {
+        // Either fill the suffix's attention cache first, or fail the
+        // producer's next embedding lookup after the first handoff.
+        let mut state = model.state(if invalid { 32 } else { 5 }).unwrap();
+        let _ = model.forward_checked(&[60, 61], &mut state).unwrap();
+        let mut prompt = vec![42; 16];
+        if invalid {
+            prompt[4] = u32::MAX;
+        }
+        assert!(model.pipeline(&prompt, &mut state, 1).is_err());
+        assert!(model.rollback(&mut state, 1).is_err());
+        assert!(model.forward(&[62], &mut state).is_err());
+    }
 }

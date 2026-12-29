@@ -119,20 +119,20 @@ const SRI_JS: &str = r#"(function (global, hidden) {
     };
     for (const name of ["sendRedirectAndStopRender", "baseLinkUrl", "getBaseLinkUrl", "setFocusField", "uniqueId",
         "htmlText", "write", "stamp", "renderSection", "renderSectionValue", "renderSectionInclude", "checkCondition", "renderSubscreen", "renderIncludeScreen",
-        "renderDynamicForm", "renderUserColumnsForm", "renderText", "renderTextValue", "renderInlineText",
+        "renderDynamicForm", "renderFormForUser", "renderText", "renderTextValue", "renderInlineText",
         "writeInlineText", "takeTemplateWrite",
-        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
+        "doBoundaryComments", "getRenderMode", "isAgentRender", "isOverlaid", "watchRecord", "coEditForm", "coEditFields", "encodeHtml", "getActiveScreenDef", "getScreenUrlInfo", "pushContext",
         "popContext", "setInContext", "pushSingleFormMapContext", "getSingleFormMap", "holdNodeLits",
         "getFieldValueString", "getFieldValue", "getFieldValuePlainString", "getFieldValueClass", "getFieldValueTexts",
-        "getNamedValuePlain", "getFieldEntityValue", "getFieldOptions", "openFormList", "startFormListRow",
-        "endFormListRow", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
+        "getNamedValuePlain", "getFieldEntityValue", "customFieldText", "hasCustomFields", "getFieldOptions", "openFormList", "startFormListRow",
+        "endFormListRow", "formListKeyFields", "formListSubRowCount", "startFormListSubRow", "endFormListSubRow", "safeCloseList",
         "formListColumnCharWidths", "getFormNode", "getFormInstance", "getFormHiddenParameters",
         "getSavedFindFullLocation", "getUserFormListFinds", "getUserDefaultFormListFindId",
         "getFormListFindScreenScheduled", "appendToAfterScreenWriter", "appendToScriptWriter", "once",
-        "getAfterScreenWriterText", "getScriptWriterText", "getThemeIconClass", "getCurrentThemeId", "getThemeValues",
+        "getAfterScreenWriterText", "getScriptWriterText", "getListRows", "startListRows", "endListRows", "getThemeIconClass", "getCurrentThemeId", "getThemeValues",
         "getSectionIncludedNode", "getFieldValidation", "getFieldValidationJsRules", "getFieldValidationRules",
         "getFieldTransitionValue", "getMenuItems", "getMenuData", "getExtItems", "getShellData", "getShellProviders",
-        "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticNote", "xlsxSheet", "xlsxHeader",
+        "getShellSearch", "staticUrl", "staticDisableKey", "staticCheck", "staticShownWords", "staticNote", "xlsxSheet", "xlsxHeader",
         "xlsxCell", "xlsxCellCount", "xlsxEndRow",
         "buildUrl", "buildUrlFromTarget", "getScreenUrlInstance", "getCurrentScreenUrl", "makeUrlByType",
         "isAnchorLink", "assetVersion"]) {
@@ -185,13 +185,7 @@ static SRI: &[Method] = &[
         render_include_screen
     ),
     method!("sri", "renderDynamicForm", [Text], Release, render_dynamic_form),
-    method!(
-        "sri",
-        "renderUserColumnsForm",
-        [Text],
-        Release,
-        render_user_columns_form
-    ),
+    method!("sri", "renderFormForUser", [Text], Release, render_form_for_user),
     method!("sri", "renderText", [Text, OptText], Release, render_text),
     method!("sri", "renderTextValue", [Text, OptText], Release, render_text_value),
     method!("sri", "renderInlineText", [Text], render_inline_text),
@@ -201,6 +195,12 @@ static SRI: &[Method] = &[
     method!("sri", "getRenderMode", [], Keep, leaf, get_render_mode),
     method!("sri", "isAgentRender", [], Keep, leaf, is_agent_render),
     method!("sri", "isOverlaid", [], Keep, leaf, is_overlaid),
+    method!("sri", "watchRecord", [Text, Text, Bool], None, watch_record),
+    method!("sri", "coEditForm", [Text, Text], None, co_edit_form),
+    method!("sri", "coEditFields", [Text, Bool, Value], None, co_edit_fields),
+    method!("sri", "getListRows", [], Keep, leaf, get_list_rows),
+    method!("sri", "startListRows", [], None, leaf, start_list_rows),
+    method!("sri", "endListRows", [], None, leaf, end_list_rows),
     method!("sri", "encodeHtml", [OptValue], None, leaf, encode_html),
     method!("sri", "getActiveScreenDef", [], Keep, leaf, get_active_screen_def),
     method!("sri", "getScreenUrlInfo", [], Keep, leaf, get_screen_url_info),
@@ -226,7 +226,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValuePlainString",
-        [Node, OptText],
+        [Node, OptText, OptBool],
         Keep,
         get_field_value_plain_string
     ),
@@ -240,10 +240,25 @@ static SRI: &[Method] = &[
     ),
     method!("sri", "getNamedValuePlain", [Text, Node], Keep, get_named_value_plain),
     method!("sri", "getFieldEntityValue", [Node], Keep, get_field_entity_value),
+    method!(
+        "sri",
+        "hasCustomFields",
+        [Text, Text, OptText, OptBool],
+        Keep,
+        has_custom_fields
+    ),
+    method!(
+        "sri",
+        "customFieldText",
+        [Text, Text, OptValue],
+        Keep,
+        custom_field_text
+    ),
     method!("sri", "getFieldOptions", [Node], Release, get_field_options),
     method!("sri", "openFormList", [Text, OptBool], Release, open_form_list),
     method!("sri", "startFormListRow", [Value, Int], Release, start_form_list_row),
     method!("sri", "endFormListRow", [], Release, leaf, pop_context),
+    method!("sri", "formListKeyFields", [Value], Keep, form_list_key_fields),
     method!(
         "sri",
         "formListSubRowCount",
@@ -340,7 +355,7 @@ static SRI: &[Method] = &[
     method!(
         "sri",
         "getFieldValidationJsRules",
-        [Node],
+        [Node, OptBool],
         Keep,
         get_field_validation_js_rules
     ),
@@ -362,7 +377,13 @@ static SRI: &[Method] = &[
     method!("sri", "getMenuData", [Texts], Keep, get_menu_data),
     method!("sri", "getExtItems", [Texts], Keep, get_ext_items),
     method!("sri", "getShellData", [], Keep, get_shell_data),
-    method!("sri", "getShellProviders", [OptValue], Keep, get_shell_providers),
+    method!(
+        "sri",
+        "getShellProviders",
+        [OptValue, OptBool],
+        Keep,
+        get_shell_providers
+    ),
     method!(
         "sri",
         "getShellSearch",
@@ -373,6 +394,7 @@ static SRI: &[Method] = &[
     method!("sri", "staticUrl", [Text, OptText], Keep, static_url),
     method!("sri", "staticDisableKey", [Node], None, leaf, static_disable_key),
     method!("sri", "staticCheck", [Text], None, leaf, static_check),
+    method!("sri", "staticShownWords", [Text, Text], None, leaf, static_shown_words),
     method!("sri", "staticNote", [Text, Text, Text], None, leaf, static_note),
     method!("sri", "xlsxSheet", [Text], Keep, leaf, xlsx_sheet),
     method!("sri", "xlsxHeader", [Value], Keep, leaf, xlsx_header),
@@ -533,10 +555,10 @@ fn render_dynamic_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(done())
 }
 
-fn render_user_columns_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+fn render_form_for_user(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = opt_text(call, 0).to_string();
     let runner = call.ops.screen_runner()?;
-    in_render(|state| logic::render_user_columns_form(state, runner, &name)).map(Ret::from)
+    in_render(|state| logic::render_form_for_user(state, runner, &name)).map(Ret::from)
 }
 
 fn render_include_screen(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -604,6 +626,68 @@ fn is_agent_render(_: &mut Call<'_>) -> Result<Ret, HostError> {
 /// (plans/archive/Security-Review-Medium.md SEC-AI-82).
 fn is_overlaid(_: &mut Call<'_>) -> Result<Ret, HostError> {
     read_render(logic::active_overlaid).map(Ret::from)
+}
+
+/// `sri.watchRecord(entityName, id, viewers)`: the screen is about this record ([`crate::watch::focus`]).
+fn watch_record(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let viewers = call.bool(2) != Some(false);
+    crate::watch::focus(&call.text_or_empty(0), &call.text_or_empty(1), viewers);
+    Ok(Ret::Undefined)
+}
+
+/// `sri.coEditForm(name, declared)`: what the form-single being opened is known by to those who may fill it in together
+/// ([`crate::watch::form`]), or null. `declared` is its `co-edit`.
+fn co_edit_form(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    if !crate::watch::read::on() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    let (location, entity) = read_render(|state| {
+        (
+            logic::active_def(state).location.clone(),
+            state.form_map_entity.borrow_mut().take(),
+        )
+    })?;
+    let form = crate::watch::form(&location, &call.text_or_empty(0), &call.text_or_empty(1), entity);
+    Ok(Ret::Value(form.map_or(Value::Null, Value::string)))
+}
+
+/// `sri.coEditFields(form, own, [[name, kind], ..])`: the fields of the form [`co_edit_form`] answered with that the user
+/// may edit ([`crate::watch::form_fields`]).
+fn co_edit_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let text = |value: &Value| Arc::from(moqui_lib::object::to_plain_string(value).as_str());
+    let Value::List(fields) = call.value_or_null(2) else {
+        return Ok(Ret::Undefined);
+    };
+    let fields = fields.iter().filter_map(|field| match field {
+        Value::List(pair) => Some((text(pair.first()?), text(pair.get(1)?))),
+        _ => None,
+    });
+    crate::watch::form_fields(&call.text_or_empty(0), call.bool(1) != Some(false), fields.collect());
+    Ok(Ret::Undefined)
+}
+
+/// `sri.getListRows()`: the form and the view a request asks the rows of ([`crate::screen::list_rows`]), null in any other
+/// render.
+fn get_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    let asked = read_render(|state| state.list_rows.asked().cloned())?;
+    Ok(Ret::Value(asked.map_or(Value::Null, |asked| {
+        map([
+            ("formId", Value::String(asked.form_id)),
+            ("view", Value::String(asked.view)),
+        ])
+    })))
+}
+
+/// `sri.startListRows()`: what is written from here to `endListRows` is the answer to a request for rows.
+fn start_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    read_render(crate::screen::list_rows::start)?;
+    Ok(done())
+}
+
+/// `sri.endListRows()`: the rows are written, and the render ends.
+fn end_list_rows(_: &mut Call<'_>) -> Result<Ret, HostError> {
+    read_render(crate::screen::list_rows::end)?;
+    Ok(done())
 }
 
 /// `sri.encodeHtml(text)`: null-safe as Java's `WebUtilities.encodeHtml`, so a null or undefined argument is empty
@@ -723,6 +807,10 @@ fn form_map(call: &Call<'_>) -> Result<Value, HostError> {
 
 fn push_single_form_map_context(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let host = form_map(call)?;
+    if crate::watch::read::on() {
+        let entity = crate::script::value_entity_name(&host);
+        read_render(|state| *state.form_map_entity.borrow_mut() = entity)?;
+    }
     logic::push_single_form_map_context(&host);
     Ok(done())
 }
@@ -755,7 +843,8 @@ fn get_field_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 fn get_field_value_plain_string(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = node(call, 0)?;
-    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1))).map(Ret::from)
+    let sent = call.bool(2).unwrap_or(false);
+    in_render(|_| logic::get_field_value_plain_string(&field, opt_text(call, 1), sent)).map(Ret::from)
 }
 
 /// `sri.getFieldValueTexts(widget, withString)`: `[value string, plain string, value class]` of a display widget's field,
@@ -780,6 +869,18 @@ fn get_named_value_plain(call: &mut Call<'_>) -> Result<Ret, HostError> {
 fn get_field_entity_value(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let widget = node(call, 0)?;
     in_render(|_| logic::get_field_entity_value(&widget)).map(Ret::from)
+}
+
+fn has_custom_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity_name, record, path) = (opt_text(call, 0), opt_text(call, 1), opt_text(call, 2));
+    let may_change = call.bool(3).unwrap_or(false);
+    in_render(|state| logic::has_custom_fields(state, entity_name, record, path, may_change)).map(Ret::from)
+}
+
+fn custom_field_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity_name, key) = (opt_text(call, 0).to_string(), opt_text(call, 1).to_string());
+    let text = crate::screen::custom_fields::custom_field_text(&entity_name, &key, &call.value_or_null(2));
+    Ok(Ret::from(text))
 }
 
 /// The `[key, text]` pairs the shim makes a `Map` of, so the order of the options is kept whatever the keys look like.
@@ -836,6 +937,12 @@ fn start_form_list_row(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(in_render(|state| {
         logic::start_form_list_row(state, id, index)
     })?))
+}
+
+fn form_list_key_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let id = list_id(call)?;
+    let names = read_render(|state| logic::form_list_key_fields(state, id))?;
+    Ok(Ret::Value(Value::List(names.into_iter().map(Value::string).collect())))
 }
 
 fn form_list_sub_row_count(call: &mut Call<'_>) -> Result<Ret, HostError> {
@@ -1030,13 +1137,20 @@ fn get_field_validation(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(object)))
 }
 
-/// `getFieldValidationJsRules(sub)`: `[{expr, message}]`, the browser checks of a field's validation.
+/// `getFieldValidationJsRules(sub, numberInput)`: `[{expr, message}]`, the browser checks of a field's validation, of the
+/// value of an `<input type="number">` when `numberInput`.
 fn get_field_validation_js_rules(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let sub = node(call, 0)?;
+    let number_input = call.bool(1).unwrap_or(false);
     let rules = in_render(|_| logic::field_validation_rules(&sub))?;
     let out = rules
         .into_iter()
-        .map(|(rule, message)| map([("expr", text(rule.js())), ("message", Value::String(message))]))
+        .map(|(rule, message)| {
+            map([
+                ("expr", text(rule.js(number_input))),
+                ("message", Value::String(message)),
+            ])
+        })
         .collect();
     Ok(Ret::Value(Value::List(out)))
 }
@@ -1135,11 +1249,13 @@ fn get_shell_data(_: &mut Call<'_>) -> Result<Ret, HostError> {
     in_render(crate::screen::shell::shell_data).map(or_null)
 }
 
-/// `sri.getShellProviders(kind)`: the providers of the apps the user may open without the menus and counts of
+/// `sri.getShellProviders(kind, everySuite)`: the providers of the apps the user may open without the menus and counts of
 /// `getShellData` (`screen/shell.rs` `shell_providers`), only `kind` in each app's providers when given; kept per session.
+/// Those of the page's suite and of none, or with `everySuite` of all.
 fn get_shell_providers(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let kind = call.opt_text(0);
-    in_render(|state| crate::screen::shell::shell_providers(state, kind.as_deref())).map(Ret::Value)
+    let every_suite = call.bool(1).unwrap_or(false);
+    in_render(|state| crate::screen::shell::shell_providers(state, kind.as_deref(), every_suite)).map(Ret::Value)
 }
 
 /// `sri.getShellSearch(text, groups, limit)`: the palette groups of the `shellSearch` transition, or null after an error
@@ -1218,6 +1334,16 @@ fn static_check(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
     }
     Ok(Ret::Undefined)
+}
+
+/// `sri.staticShownWords(expression, text)`: an expression of a text with the words it shows localized, as
+/// `ec.resource.expand` of the text runs it.
+fn static_shown_words(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let expression = opt_text(call, 0);
+    if !crate::script::shown_words::applies(opt_text(call, 1)) {
+        return Ok(expression.to_string().into());
+    }
+    Ok(crate::script::shown_words::in_expression(expression).into_owned().into())
 }
 
 /// `sri.staticNote(kind, element, detail)`: server-only work a static macro could not write into the template.

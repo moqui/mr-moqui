@@ -112,6 +112,21 @@ fn list_columns_kept_with_the_form_match_the_fields_read_from_it() {
     );
 }
 
+/// A find selects a field with a `hide` expression only while it is shown, a custom field too, which it selects by its key.
+#[test]
+fn a_field_that_may_be_hidden_is_selected_by_its_expression() {
+    let form = parse(
+        r#"<form-list name="L" list="rows">
+                <field name="a"><default-field><display/></default-field></field>
+                <field name="b" hide="hideB"><default-field><display/></default-field></field>
+                <field name="customFields.c" custom-key="c:text" hide="hideC"><default-field><display/></default-field></field>
+            </form-list>"#,
+    );
+    let (selected, shown) = super::select_attributes(&form);
+    assert_eq!(selected, "a");
+    assert_eq!(shown, r#"((hideB) ? "" : "b"), ((hideC) ? "" : "customFields.c:text")"#);
+}
+
 #[test]
 fn an_override_form_replaces_attributes_the_entity_find_and_the_layout() {
     let base = parse(
@@ -362,6 +377,53 @@ fn a_data_document_name_gives_the_auto_fields_of_its_view() {
     field("04", "enumTypeId", &[]);
     let shape = super::entity_shape("DataDocument.FormDoc").unwrap();
     assert!(shape.fields.iter().any(|(name, _, _)| name == "enumTypeId"));
+}
+
+/// The auto fields of a view leave out an alias that reads a password field, whatever the alias is named.
+#[test]
+fn the_auto_fields_of_a_view_leave_out_a_renamed_password_field() {
+    use moqui_lib::object::Value;
+    let facade = crate::testing::open();
+    let context = crate::context::ExecutionContextFactory::test_context();
+    context.factory().set_entity(facade.clone());
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let create = |entity: &str, pairs: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (name, value) in pairs {
+            row.set(*name, Value::string(*value));
+        }
+        row.create(&facade).unwrap();
+    };
+    create(
+        "moqui.entity.view.DbViewEntity",
+        &[("dbViewEntityName", "AccountView"), ("packageName", "moqui.test")],
+    );
+    create(
+        "moqui.entity.view.DbViewEntityMember",
+        &[
+            ("dbViewEntityName", "AccountView"),
+            ("entityAlias", "UA"),
+            ("entityName", "moqui.security.UserAccount"),
+        ],
+    );
+    for (alias, field) in [("userId", "userId"), ("login", "username"), ("note", "currentPassword")] {
+        create(
+            "moqui.entity.view.DbViewEntityAlias",
+            &[
+                ("dbViewEntityName", "AccountView"),
+                ("fieldAlias", alias),
+                ("entityAlias", "UA"),
+                ("fieldName", field),
+            ],
+        );
+    }
+    let shape = super::entity_shape("moqui.test.AccountView").unwrap();
+    assert_eq!(shape.hidden, ["note"]);
+    let form = parse(r#"<form-list name="L"/>"#);
+    let mut shown = add_entity_fields(&shape, "all", "display", &[], &form, "L");
+    shown.sort();
+    assert_eq!(shown, ["login", "userId"]);
 }
 
 /// A `display-entity` of a status or an enumeration shows its `description`: the first non-key field ending in

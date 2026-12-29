@@ -39,12 +39,16 @@ const AT_ENTITY: &str = "AT_ENTITY";
 const MEMBERSHIP: &str = "moqui.security.UserGroupMember";
 
 /// Bumped when authorization tables change, to refresh membership, tarpit and filter caches.
-/// The authorization-check list itself follows Java's current-user lifetime.
 static AUTHZ_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Moved with [`AUTHZ_GENERATION`] when the memberships themselves may have changed: the checks kept across the write
-/// then need the new dates ([`note_written_boundaries`]).
+/// are then of other groups, or need the new dates ([`note_written_memberships`]).
 static MEMBERSHIP_WRITES: AtomicU64 = AtomicU64::new(0);
+
+/// Moved with [`AUTHZ_GENERATION`] when the rows of the checks themselves may have changed (`ArtifactAuthz` and the
+/// members of an artifact group): a user's kept checks are then read again, in work already under way too (ASVS 8.3.2),
+/// where Java keeps them until the user's login ends.
+static CHECK_WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// The entity facade's entity-changed notice calls this: for a write here, a cluster peer's invalidation, and a
 /// whole-cache clear (`None`, every entity). Only the authorization tables, the entity filter tables among them, change
@@ -55,16 +59,17 @@ static MEMBERSHIP_WRITES: AtomicU64 = AtomicU64::new(0);
 /// rollback then undid, and must not keep them.
 pub(crate) fn note_entity_write(entity_name: Option<&str>) {
     let Some(entity_name) = entity_name else {
+        bump_checks();
         bump_memberships();
         return;
     };
     if !is_authz_entity(entity_name) {
         return;
     }
-    let bump_generation = if entity_name == MEMBERSHIP {
-        bump_memberships
-    } else {
-        bump_generation
+    let bump_generation = match entity_name {
+        MEMBERSHIP => bump_memberships,
+        "moqui.security.ArtifactAuthz" | "moqui.security.ArtifactGroupMember" => bump_checks,
+        _ => bump_generation,
     };
     bump_generation();
     let tx = ExecutionContext::with_current(|ec| ec.factory().entity())
@@ -93,11 +98,18 @@ pub(crate) fn is_authz_entity(entity_name: &str) -> bool {
             | "moqui.security.ArtifactAuthzFilter"
             | "moqui.security.EntityFilterSet"
             | "moqui.security.EntityFilter"
+            // the groups' address lists (`login.rs` `GroupLists`)
+            | "moqui.security.UserGroup"
     )
 }
 
 fn bump_memberships() {
     MEMBERSHIP_WRITES.fetch_add(1, Ordering::SeqCst);
+    bump_generation();
+}
+
+fn bump_checks() {
+    CHECK_WRITES.fetch_add(1, Ordering::SeqCst);
     bump_generation();
 }
 
@@ -138,12 +150,17 @@ pub(crate) struct AuthzCheck {
 /// What was authorized for an artifact frame, and whether a child frame may inherit it.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct AuthInfo {
+    /// Inherited only during the synchronous work of a disabled server JS spec. Never serialized.
+    pub(crate) spec_fixture: bool,
     pub(crate) user_id: String,
     pub(crate) authz_type: Option<String>,
     pub(crate) action: Option<String>,
     pub(crate) inheritable: bool,
     pub(crate) granted: Option<bool>,
     pub(crate) aacv: Option<Arc<AuthzCheck>>,
+    /// The concrete artifact name and action that matched an inheritable record. An async child rechecks this
+    /// artifact, never the record's pattern or a cached allow. Entity frames do not register deferred work.
+    pub(crate) grant_source: Option<Arc<(String, String)>>,
     /// In a session narrowed by what the user turned off for agents ([`super::withhold`]): the same frame decided
     /// without the narrowing, asked and not used. The next frame's shadow decision chains from it, the frame is
     /// inheritable only when both are, and its entity filters are those of both records ([`super::filter`]), so the
@@ -235,6 +252,7 @@ fn frame_json(info: &AuthInfo) -> serde_json::Value {
 fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
     let text = |name: &str| frame.get(name).and_then(serde_json::Value::as_str).map(str::to_string);
     AuthInfo {
+        spec_fixture: false,
         user_id: text("userId").unwrap_or_default(),
         authz_type: text("authzType"),
         action: text("action"),
@@ -244,6 +262,7 @@ fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
             .unwrap_or(false),
         granted: frame.get("granted").and_then(serde_json::Value::as_bool),
         aacv: None,
+        grant_source: None,
         unnarrowed: frame
             .get("unnarrowed")
             .filter(|_| outer)
@@ -253,14 +272,20 @@ fn frame_from_json(frame: &serde_json::Value, outer: bool) -> AuthInfo {
 }
 
 impl AuthInfo {
-    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, granted: bool) -> Self {
+    fn from_check(check: &Arc<AuthzCheck>, user_id: &str, decision: &str, name: &str, action: &str) -> Self {
+        // An authorization service can replace the row's type. Children inherit the decision,
+        // including a denial recorded while the outer call itself bypassed authorization.
+        let granted = decision != AUTHZT_DENY;
         Self {
+            spec_fixture: false,
             user_id: user_id.to_string(),
-            authz_type: Some(check.authz_type.clone()),
+            authz_type: Some(decision.to_string()),
             action: Some(check.authz_action.clone()),
             inheritable: check.inherit_authz,
             granted: Some(granted),
             aacv: Some(Arc::clone(check)),
+            grant_source: (granted && check.inherit_authz && check.artifact_type != AT_ENTITY)
+                .then(|| Arc::new((name.to_string(), action.to_string()))),
             unnarrowed: None,
             withheld_by: None,
         }
@@ -367,24 +392,24 @@ fn authorize_as(artifact_type: &str, name: &str, action: &str, is_access: bool) 
     }
 }
 
-/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, as a push
-/// decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a hit or recording a
-/// failure: a check of whether the user may, not a use. For a write that needs two actions allowed before it runs,
-/// such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
+/// Whether an `AT_ENTITY` frame for `action` on `name` would be allowed against the top of the stack, and the frame's
+/// auth info, as a push decides it (`requires_authz` from the entity's `authorize-skip`), without pushing it, counting a
+/// hit or recording a failure: a check of whether the user may, not a use. For a write that needs two actions allowed
+/// before it runs, such as an upsert that creates or updates (Parity-Diffs, atomic create-or-update).
 ///
 /// # Errors
 ///
 /// Returns an error when the user's authorization records cannot be read.
-pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -> Result<bool, Error> {
+pub(super) fn entity_decision(name: &str, action: &str, requires_authz: bool) -> Result<(bool, AuthInfo), Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok((true, AuthInfo::default()));
     }
     let StackAuthz {
         last,
         ancestor_deny,
         authz_disabled: disabled,
     } = ExecutionContext::with_current(|ec| ec.stack_authz_state()).unwrap_or(StackAuthz::NO_CONTEXT);
-    let (permitted, _) = is_permitted(
+    is_permitted(
         AT_ENTITY,
         name,
         action,
@@ -397,8 +422,7 @@ pub(crate) fn entity_permitted(name: &str, action: &str, requires_authz: bool) -
         },
         last.as_ref(),
         ancestor_deny,
-    )?;
-    Ok(permitted)
+    )
 }
 
 /// Authorize `action` on an artifact by its own authorization records only: an inheritable authorization of the frames
@@ -459,12 +483,22 @@ fn authorize_own_as(artifact_type: &str, name: &str, action: &str, is_access: bo
 ///
 /// Returns an error when the user's authorization records cannot be read.
 pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bool, Error> {
+    permitted_own_grant(artifact_type, name, action, None)
+}
+
+/// Require the actual winning grant when a caller relies on its attached filters (for example, an area administrator).
+pub(crate) fn permitted_own_grant(
+    artifact_type: &str,
+    name: &str,
+    action: &str,
+    grant: Option<&str>,
+) -> Result<bool, Error> {
     if !context_entered() {
-        return Ok(true);
+        return Ok(grant.is_none());
     }
     // the caller's state comes back when the scope drops, whatever an authorization service run here toggles
     let _required = ExecutionContext::with_current(ExecutionContext::require_authz);
-    let (permitted, _) = is_permitted(
+    let (permitted, info) = is_permitted(
         artifact_type,
         name,
         action,
@@ -478,7 +512,21 @@ pub fn permitted_own(artifact_type: &str, name: &str, action: &str) -> Result<bo
         None,
         /* ancestor_deny */ false,
     )?;
-    Ok(permitted)
+    Ok(permitted && grant.is_none_or(|id| info.aacv.as_ref().is_some_and(|row| row.artifact_authz_id == id)))
+}
+
+/// Whether an authorization service has a say in the screens the current user may open or the services behind a
+/// transition: another user in the same groups may then be answered otherwise, which without one they never are.
+pub(crate) fn authz_service_decides_screens() -> Result<bool, Error> {
+    let _guard = disable_authz_guard()?;
+    let checks = user_checks(&entity_facade()?)?;
+    Ok(checks.iter().any(|check| {
+        !check.authz_service_name.is_empty()
+            && matches!(
+                check.artifact_type.as_str(),
+                "AT_XML_SCREEN" | "AT_XML_SCREEN_TRANS" | "AT_SERVICE"
+            )
+    }))
 }
 
 /// What a push asks of [`is_permitted`].
@@ -628,6 +676,11 @@ fn decide(
     pass: &Pass<'_>,
 ) -> Result<(bool, AuthInfo), Error> {
     let is_entity = artifact_type == AT_ENTITY;
+    // A login or logout below a parent must not carry the previous user's authority into a new
+    // session. Only a frame explicitly marked anonymous for any identity spans that change.
+    let last = last.filter(|parent| {
+        parent.user_id == "_NA_" || with_session(|session| session.user_id().unwrap_or_default() == parent.user_id)
+    });
     let inherited = |info: &mut AuthInfo| {
         if let Some(last) = last {
             *info = last.clone();
@@ -743,13 +796,13 @@ fn decide(
             }
             match authz_type.as_str() {
                 AUTHZT_DENY => deny = Some(Arc::clone(check)),
-                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, true))),
+                AUTHZT_ALWAYS => return Ok((true, AuthInfo::from_check(check, &user_id, AUTHZT_ALWAYS, name, action))),
                 AUTHZT_ALLOW if deny.is_none() && !ancestor_deny => allow = Some(Arc::clone(check)),
                 _ => {}
             }
         }
         if let Some(check) = deny {
-            info = AuthInfo::from_check(&check, &user_id, false);
+            info = AuthInfo::from_check(&check, &user_id, AUTHZT_DENY, name, action);
             if !permit.requires_authz || permit.authz_disabled {
                 return Ok((true, info));
             }
@@ -759,11 +812,10 @@ fn decide(
             return Ok((false, info));
         }
         if let Some(check) = allow {
-            return Ok((true, AuthInfo::from_check(&check, &user_id, true)));
+            return Ok((true, AuthInfo::from_check(&check, &user_id, AUTHZT_ALLOW, name, action)));
         }
         if let Some(last) = last {
             if last.inheritable
-                && (last.user_id == "_NA_" || last.user_id == user_id)
                 && (last.action.as_deref() == Some(AUTHZA_ALL) || last.action.as_deref() == Some(action_id))
                 && last.authz_type.as_deref() != Some(AUTHZT_DENY)
             {
@@ -810,16 +862,17 @@ pub(super) fn pattern_matches(pattern: &str, name: &str) -> Result<bool, String>
         .map_err(|err| format!("name pattern [{pattern}]: {err}"))
 }
 
-/// Every entry of the check's `filterMap` must equal the same parameter. Without parameters the
-/// filter does not apply, as in Java.
+/// Every entry of the check's `filterMap` must equal the same parameter. A probe without
+/// parameters cannot establish that a resource belongs to this user. An empty map is unconditional.
 fn filter_map_matches(expression: &str, parameters: Option<&BTreeMap<String, Value>>) -> Result<bool, String> {
-    let Some(parameters) = parameters else {
-        return Ok(true);
-    };
+    // A skipped script returns an empty map, which would turn a conditional grant into an unconditional one.
+    if crate::script::preview::skipped() {
+        return Err("filterMap cannot be evaluated in a nested preview".to_string());
+    }
     let wanted = crate::script::eval_map(expression).map_err(|err| format!("filterMap [{expression}]: {err}"))?;
     Ok(wanted
         .iter()
-        .all(|(key, value)| parameters.get(key).is_some_and(|actual| actual == value)))
+        .all(|(key, value)| parameters.and_then(|map| map.get(key)) == Some(value)))
 }
 
 /// The service named on an authz record may change the record's type. A call that leaves errors fails the check, where
@@ -837,11 +890,25 @@ fn authz_service_type(
     parameters.insert("authzActionEnumId".to_string(), Value::string(action_id));
     parameters.insert("artifactTypeEnumId".to_string(), Value::string(artifact_type));
     parameters.insert("artifactName".to_string(), Value::string(name));
-    let result = crate::service::call::sync_checked(service, &parameters, &Default::default())?;
+    // An authorization service is part of deciding a grant. Do not ask it to authorize itself
+    // when a nested call restores authorization inside the decision's disabled scope.
+    let options = crate::service::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let result = crate::service::call::sync_checked(service, &parameters, &options)?;
     Ok(result
         .get("authzTypeEnumId")
         .map(moqui_lib::object::to_plain_string)
         .filter(|text| !text.is_empty()))
+}
+
+/// The failure row of a write the user's entity filters refuse ([`super::filter::outside_write`]).
+pub(super) fn record_entity_failure(name: &str, action: &str, user_id: &str) {
+    let guard = disable_authz_guard();
+    if let (Ok(_guard), Ok(facade)) = (guard, entity_facade()) {
+        record_failure(&facade, AT_ENTITY, name, action_enum(action), user_id, false);
+    }
 }
 
 /// Write the failure row. It is advisory, so a failure here is logged and the decision stands.
@@ -862,6 +929,10 @@ fn record_failure(
         row.set("userId", Value::string(user_id));
         row.set("failureDate", super::login::now_value());
         row.set("isDeny", Value::string(if is_deny { "Y" } else { "N" }));
+        let client_ip = super::login::client_ip();
+        if !client_ip.is_empty() {
+            row.set("clientIpAddress", Value::String(client_ip));
+        }
         row.create(facade)?;
         Ok(())
     })();
@@ -926,7 +997,9 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
     let times = ExecutionContext::with_current(|ec| ec.factory().tarpit_times(&key)).unwrap_or_default();
     let mut lock_for = 0_i64;
     let mut longest = 0_i64;
-    for check in matching {
+    // a page the server told to look for changes: held to a lock there is, and no hit of the user's
+    let counted = !crate::watch::check::uncounted();
+    for check in matching.iter().filter(|_| counted) {
         let window_ms = check.max_hits_duration.saturating_mul(1000);
         longest = longest.max(window_ms);
         let recent = times
@@ -944,9 +1017,11 @@ fn check_tarpit(artifact_type: &str, name: &str) -> Result<(), Error> {
             );
         }
     }
-    ExecutionContext::with_current(|ec| {
-        ec.factory().record_tarpit_hit(&key, now, longest.max(60_000));
-    });
+    if counted {
+        ExecutionContext::with_current(|ec| {
+            ec.factory().record_tarpit_hit(&key, now, longest.max(60_000));
+        });
+    }
     let releases = tarpit_releases(&facade, &user_id, name, artifact_type)?;
     let now_value = super::login::now_value();
     for release in releases.iter() {
@@ -1044,31 +1119,37 @@ pub(super) fn generation() -> u64 {
     AUTHZ_GENERATION.load(Ordering::SeqCst)
 }
 
-/// Refresh generation-bound caches, retaining Java's current-user authorization-check list. A write leaves that list
-/// as it was; a membership that started or ended by its own dates does not ([`AuthzCache::pass_boundary`]).
+/// Refresh generation-bound caches. The user's checks are read again only after a write to their own rows
+/// ([`CHECK_WRITES`]), after one to the memberships that changes the user's groups ([`note_written_memberships`]), or once a
+/// membership started or ended by its own dates ([`AuthzCache::pass_boundary`]); any other write leaves them.
 fn with_cache<T>(body: impl FnOnce(&mut AuthzCache) -> T) -> T {
+    // the checks' count first: a write that moves both between the two reads leaves the generation to move once more
+    let check_writes = CHECK_WRITES.load(Ordering::SeqCst);
     let now = generation();
     with_session(|session| {
         let cache = &mut session.authz;
         cache.pass_boundary();
         if cache.generation != now {
-            // Java retains the current UserInfo's authorization list across entity writes.
-            // Login/logout reset it with the rest of the user's state.
             cache.generation = now;
             cache.groups = None;
             cache.tarpit.clear();
+        }
+        if cache.check_writes != check_writes {
+            cache.check_writes = check_writes;
+            cache.checks = None;
+            cache.unnarrowed = None;
         }
         body(cache)
     })
 }
 
-/// What a write to an authorization table does to a kept read.
+/// Which writes to the authorization tables drop a kept read. One a write overlapped is returned but not kept.
 #[derive(Clone, Copy, PartialEq)]
 enum Across {
-    /// The read is dropped, and one the write overlapped is returned but not kept.
+    /// Any of them.
     Write,
-    /// The read stays for the user's login, as Java's authorization list does.
-    Login,
+    /// One to the rows of the checks themselves ([`CHECK_WRITES`]).
+    CheckWrite,
 }
 
 /// How often a read is made again when a membership started or ended while it ran. Each one is a boundary of the user's
@@ -1076,7 +1157,7 @@ enum Across {
 const BOUNDARY_READS: usize = 3;
 
 /// What `read` finds in the session's cache, or else what `load` returns, kept by `store` unless something moved since
-/// the load began: for [`Across::Write`] the generation, and for both a membership that started or ended. Such a load
+/// the load began: what `across` names, and a membership that started or ended. Such a load
 /// read the memberships of before, and its boundary is already passed, so kept it would never be dropped. It is made
 /// again, and not kept if that goes on.
 fn cached<T: Clone>(
@@ -1087,14 +1168,18 @@ fn cached<T: Clone>(
 ) -> Result<T, Error> {
     let mut tries = 1;
     loop {
-        let (generation, passed, found) = with_cache(|cache| (cache.generation, cache.boundaries_passed, read(cache)));
+        let moved = |cache: &AuthzCache| match across {
+            Across::Write => cache.generation,
+            Across::CheckWrite => cache.check_writes,
+        };
+        let (written, passed, found) = with_cache(|cache| (moved(cache), cache.boundaries_passed, read(cache)));
         if let Some(found) = found {
             return Ok(found);
         }
         let value = load()?;
         let current = with_cache(|cache| {
             let current = cache.boundaries_passed == passed;
-            if current && (across == Across::Login || cache.generation == generation) {
+            if current && moved(cache) == written {
                 store(cache, value.clone());
             }
             current
@@ -1106,11 +1191,13 @@ fn cached<T: Clone>(
     }
 }
 
-/// Note the dates of the memberships again when one was written since they were last read and the user's checks are
-/// kept across that write: a start or end it set for later takes effect then, though the write itself leaves the checks
-/// as they were. A date already passed at this check counts as the write's own change, since the row does not say
-/// whether it was set for later. A failed read is logged and made again at the next check, which would have made none before the write.
-fn note_written_boundaries(facade: &EntityFacade) {
+/// Read the memberships again when one was written since they were last read and the user's checks are kept: when the
+/// user's groups are not those the checks were read for any more, the checks go, so a membership ended or given takes
+/// effect in work already under way (ASVS 8.3.2); a start or end the write set for later takes effect then. The groups
+/// are compared whoever read them: a service's, screen's or REST call's own look at them (its tarpit) comes before its
+/// check, and leaves nothing to read here. A write of another user's membership costs one read and leaves the checks. A
+/// failed read is logged and made again at the next check, which would have made none before the write.
+fn note_written_memberships(facade: &EntityFacade) {
     let stale = with_cache(|cache| {
         let kept = cache.checks.is_some() || cache.unnarrowed.is_some();
         let writes = MEMBERSHIP_WRITES.load(Ordering::SeqCst);
@@ -1118,9 +1205,24 @@ fn note_written_boundaries(facade: &EntityFacade) {
     });
     if stale {
         if let Err(err) = load_user_groups(facade) {
-            tracing::warn!(error = %err, "could not read the dates of the user's group memberships");
+            tracing::warn!(error = %err, "could not read the user's group memberships again");
         }
     }
+    with_session(|session| {
+        let cache = &mut session.authz;
+        let (Some(checked), Some(read)) = (&cache.checked_groups, &cache.groups_read) else {
+            return;
+        };
+        if Arc::ptr_eq(checked, read) {
+            return;
+        }
+        if checked != read {
+            cache.checks = None;
+            cache.unnarrowed = None;
+        }
+        // compared once for each read
+        cache.checked_groups = Some(Arc::clone(read));
+    });
 }
 
 /// The current user's groups, `ALL_USERS` included, as `ec.user.userGroupIdSet`.
@@ -1174,11 +1276,13 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
     }
     // Noted even when the groups are not kept (a write overlapped the read), since checks read for them may be. An
     // earlier one noted before stays: checks kept across a write were read under it.
+    let groups = Arc::new(groups);
     with_session(|session| {
         session.authz.note_boundaries(dates);
         session.authz.memberships_read = Some(writes);
+        session.authz.groups_read = Some(Arc::clone(&groups));
     });
-    Ok(Arc::new(groups))
+    Ok(groups)
 }
 
 /// The user's checks as every decision reads them: narrowed by what the user turned off for agents, when a run set it
@@ -1186,9 +1290,9 @@ fn load_user_groups(facade: &EntityFacade) -> Result<Arc<HashSet<String>>, Error
 /// group and keeps every deny, so it never widens what the user may do. A withheld group's record with an
 /// authorization service is kept, since the service may answer deny; [`decide`] counts it only as a deny.
 fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    note_written_boundaries(facade);
+    note_written_memberships(facade);
     cached(
-        Across::Login,
+        Across::CheckWrite,
         |cache| cache.checks.clone(),
         || {
             // The user's full checks are kept beside the narrowed ones: lifting the narrowing for a while
@@ -1196,15 +1300,24 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
             let all = unnarrowed_checks(facade)?;
             let withheld =
                 with_session(|session| session.authz.withheld.clone()).filter(|held| !held.artifact_groups.is_empty());
-            let Some(withheld) = withheld else {
+            let mut protected = std::collections::BTreeSet::new();
+            if super::withhold::floor_scope().is_some() {
+                for group in user_groups(facade)?.iter() {
+                    protected.extend(crate::service::protected_grants(facade, group)?);
+                }
+            }
+            if withheld.is_none() && protected.is_empty() {
                 return Ok(all);
-            };
+            }
             Ok(all
                 .iter()
                 .filter(|check| {
                     check.authz_type == AUTHZT_DENY
-                        || !check.authz_service_name.is_empty()
-                        || !withheld.artifact_groups.contains(&check.artifact_group_id)
+                        || (!protected.contains(&check.artifact_authz_id)
+                            && (!check.authz_service_name.is_empty()
+                                || withheld.as_ref().is_none_or(|held| {
+                                    !held.artifact_groups.contains(&check.artifact_group_id)
+                                })))
                 })
                 .cloned()
                 .collect())
@@ -1215,18 +1328,20 @@ fn user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
 
 /// The user's checks without the narrowing: what a refusal is compared with to name what the user turned off.
 fn unnarrowed_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
-    note_written_boundaries(facade);
+    note_written_memberships(facade);
     cached(
-        Across::Login,
+        Across::CheckWrite,
         |cache| cache.unnarrowed.clone(),
         || load_user_checks(facade),
         |cache, checks| cache.unnarrowed = Some(checks),
     )
 }
 
-/// One `ArtifactAuthzCheckView` read per group, as Java's `getArtifactAuthzCheckList`.
+/// One `ArtifactAuthzCheckView` read per group, as Java's `getArtifactAuthzCheckList`. The groups are noted with the
+/// checks ([`note_written_memberships`]).
 fn load_user_checks(facade: &EntityFacade) -> Result<Arc<[Arc<AuthzCheck>]>, Error> {
     let groups = user_groups(facade)?;
+    with_session(|session| session.authz.checked_groups = Some(Arc::clone(&groups)));
     let ordered: Vec<&String> = groups.iter().collect();
     load_group_checks(facade, ordered)
 }
@@ -1457,8 +1572,10 @@ pub fn view_only_problem(user_id: &str) -> Result<Option<String>, Error> {
 
 /// Bounded delegation for an action taken as or on another account (SEC-ADM-05, Identity.js `heldBeyond`): the reason
 /// the current user may not act as `user_id`, or None when they may. An account in a privileged group the current user
-/// is not in, or holding through a current group a sealed permission the current user lacks, holds access the current
-/// user could not be given.
+/// is not in, in a group only the holders of a permission assign (its `CapabilityBundle`'s `delegablePermissionId`)
+/// that the current user is neither in nor holds the permission for, or holding through a current group a sealed
+/// permission the current user lacks, holds access the current user could not be given. A member of `ADMIN` administers
+/// the members of every such bundle.
 ///
 /// # Errors
 ///
@@ -1482,9 +1599,34 @@ pub fn held_beyond(user_id: &str) -> Result<Option<String>, Error> {
     };
     let privileged = crate::service::privileged_groups();
     for group in &groups {
+        if !crate::service::protected_grants(&facade, group)?.is_empty()
+            && (super::withhold::floor_scope().is_some()
+                || super::withhold::withheld().is_some_and(|held| !held.artifact_groups.is_empty())
+                || (!super::is_in_group(group)? && !super::is_in_group("ADMIN")?))
+        {
+            return Ok(Some(format!("The account has protected organization access through {group}")));
+        }
         if privileged.contains(group) && !super::is_in_group(group)? {
             return Ok(Some(format!(
                 "The account is in the privileged group {group}, which you are not in"
+            )));
+        }
+        let delegable = {
+            let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+            facade
+                .find("moqui.security.CapabilityBundle")?
+                .eq("userGroupId", Value::string(group))
+                .one()?
+                .map(|bundle| text(&bundle, "delegablePermissionId"))
+                .unwrap_or_default()
+        };
+        if !delegable.is_empty()
+            && !super::has_permission(&delegable)?
+            && !super::is_in_group(group)?
+            && !super::is_in_group("ADMIN")?
+        {
+            return Ok(Some(format!(
+                "The account is in the group {group}, which only holders of {delegable} assign"
             )));
         }
     }

@@ -145,7 +145,7 @@ fn a_lookup_labels_only_the_rows_the_frame_names() {
 /// field, a condition that is not a plain value, a restricted entity and a view over one.
 #[test]
 fn a_lookup_refuses_secret_fields_other_keys_and_restricted_entities() {
-    let (ctx, _facade) = setup();
+    let (ctx, facade) = setup();
     let _entered = ctx.enter();
     let refused = |lookup: Json| refusal(&ctx, &lookup).unwrap_or_default();
     assert!(refused(
@@ -186,6 +186,43 @@ fn a_lookup_refuses_secret_fields_other_keys_and_restricted_entities() {
         &json!({"entityName":"moqui.basic.Uom","keyField":"uomId","conditions":{"uomTypeId":"UT_CURRENCY_MEASURE"}})
     )
     .is_none());
+    // a custom field the user does not see, and all of a record's
+    {
+        let _authz = ctx.disable_authz();
+        moqui_core::testing::json_fields::limited_record(&facade);
+    }
+    let shown =
+        |field: &str| refused(json!({"entityName":"moqui.test.TestCustom","keyField":"testId","displayField":field}));
+    assert_eq!(shown("customFields.open"), "");
+    for field in ["customFields.shut", "customFields.shut:id", "customFields"] {
+        assert!(shown(field).contains("limited"), "{field}: {}", shown(field));
+    }
+    // nor the change of one in the audit log
+    use moqui_core::testing::json_fields::{OPEN_VALUE, SHUT_VALUE};
+    let _authz = ctx.disable_authz();
+    for (id, key, value) in [("A1", "shut", SHUT_VALUE), ("A2", "open", OPEN_VALUE)] {
+        let mut change = facade.make_value("moqui.entity.EntityAuditLog").unwrap();
+        for (name, given) in [
+            ("auditHistorySeqId", id),
+            ("changedEntityName", "moqui.test.TestCustom"),
+            ("changedFieldName", &format!("customFields.{key}")),
+            ("newValueText", value),
+        ] {
+            change.set(name, Value::string(given));
+        }
+        change.create(&facade).unwrap();
+    }
+    let lookup = json!({"entityName":"moqui.entity.EntityAuditLog","keyField":"auditHistorySeqId","displayField":"newValueText"});
+    let keys = ["A1", "A2"].map(|id| json!(id).to_string()).into_iter().collect();
+    let read = super::resolve(&ctx, &lookup, &keys).unwrap();
+    assert_eq!(read, [json!({"value": "A2", "text": OPEN_VALUE})]);
+    // a member of the field's group sees both, and an administrator of the custom fields
+    for (user, sees, _) in moqui_core::testing::json_fields::VIEWERS {
+        moqui_core::user::session::set_user(user, user);
+        assert_eq!(shown("customFields.shut").is_empty(), sees, "{user}");
+        let read = format!("{:?}", super::resolve(&ctx, &lookup, &keys).unwrap());
+        assert_eq!(read.contains(SHUT_VALUE), sees, "{user}: {read}");
+    }
 }
 
 /// A view's alias of an account's identity field is refused by its origin, whatever its name and through a view of a

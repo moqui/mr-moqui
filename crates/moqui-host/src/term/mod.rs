@@ -23,6 +23,10 @@
 //! closes after [`LOGIN_WAIT`] without a login, or after [`MAX_LOGIN_FAILURES`] refused ones. At most
 //! `terminal` `max-sessions` run at once in this process, `terminal` `max-sessions-per-user` of them for one user; a session with
 //! no user yet counts toward the first only. Files are not downloaded.
+//!
+//! The terminal is for the people of the organization: an account from outside ([`moqui_core::user::is_outside_account`])
+//! is refused by every client of it. [`serve`] asks as a session starts and at each [`crate::recheck`], whoever starts it,
+//! the dialog as somebody logs in; the socket, `open#TerminalSession` and `agent-apps` refuse before that.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, Weak};
@@ -128,6 +132,31 @@ impl Terminal {
         });
         Theme::detect(&env, ascii, false)
     }
+}
+
+/// What an account from outside is told where the terminal would start.
+pub(crate) const NOT_OPEN: &str = "the terminal is not open to this account";
+
+/// Whether the terminal is refused to the account `user_id`: one from outside, and one that cannot be asked about now.
+pub(crate) async fn refused_to(factory: &Weak<ExecutionContextFactory>, user_id: &str) -> bool {
+    let user_id = user_id.to_string();
+    crate::worker::on_pool(factory, move |_| Ok(moqui_core::user::is_outside_account(&user_id)))
+        .await
+        .unwrap_or_else(|err| {
+            tracing::warn!(
+                "a terminal was refused: its account could not be asked about: {}",
+                err.message()
+            );
+            true
+        })
+}
+
+/// Whether the account `user_id`, whose terminal is open, is one from outside by now. A busy pool or a failed read
+/// changes nothing.
+pub(crate) async fn now_outside(factory: &Weak<ExecutionContextFactory>, user_id: &str) -> bool {
+    let user_id = user_id.to_string();
+    let outside = crate::worker::on_pool(factory, move |_| moqui_core::user::outside_account(&user_id)).await;
+    matches!(outside, Ok(true))
 }
 
 /// The conf's `terminal` attribute `name` as a positive number, else `default`.
@@ -244,8 +273,8 @@ impl Drop for SessionSlot {
 /// Who a session runs as.
 #[derive(Clone, Debug)]
 pub(crate) enum Who {
-    /// A user the transport logged in.
-    User(String),
+    /// The account the transport logged in: every call is that account's, whoever has its username later.
+    User(session::Account),
     /// No user yet: the client's dialog logs in, starting with `name` (the SSH login name). `done` is the transport's
     /// part in that login ([`DialogLogin`]). Only SSH starts one.
     #[cfg_attr(not(feature = "ssh"), allow(dead_code))]
@@ -267,8 +296,8 @@ pub(crate) trait DialogLogin: Send + Sync + std::fmt::Debug {
     fn take(&self, username: &str) -> Result<(), String>;
     /// The login failed: give back what [`Self::take`] took.
     fn give_back(&self);
-    /// The login succeeded.
-    fn done(&self);
+    /// `account` logged in, by the password as `standing` has it.
+    fn done(&self, account: &session::Account, standing: moqui_core::user::PasswordStanding);
     /// A sign-in or a code request with a password is about to be checked: the reason it may not be now (web
     /// protection's rate limit or ban of the client's address).
     ///
@@ -305,10 +334,14 @@ pub(crate) struct Start {
     /// The client's address, which a login in the dialog checks `ipAllowed` against; with none, an account held to one is
     /// refused.
     pub client_ip: String,
+    /// The client came through an edge node's tunnel, which named that address: never this machine.
+    pub via_edge: bool,
     /// The session's place in [`Sessions`].
     pub admission: Admission,
     /// Notified when a client attaches again to a kept session: the session writes its whole screen again.
     pub redraw: Option<Arc<tokio::sync::Notify>>,
+    /// Whether the user can see a kept session; none for one that ends with its window.
+    pub window: Option<watch::Receiver<moqui_tui::Window>>,
     /// The listener the session's calls came over, which they say ([`Origin`]).
     pub listener: Origin,
 }
@@ -346,11 +379,13 @@ impl Start {
             size: self.size.clone(),
             label: self.label.clone(),
             client_ip: self.client_ip.clone(),
+            via_edge: self.via_edge,
             admission: match self.admission {
                 Admission::Counted => Admission::Counted,
                 Admission::Take | Admission::Held(_) => Admission::Take,
             },
             redraw: self.redraw.clone(),
+            window: self.window.clone(),
             listener: self.listener.clone(),
         }
     }

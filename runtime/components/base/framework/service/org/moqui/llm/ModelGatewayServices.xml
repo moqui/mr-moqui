@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- One answer of a model for a server script, by alias, on ec.llm (ModelGateway.js; docs/ai/Gateway.md, From a service's
+    script). A model call may not run inside a database transaction, so the services use transaction="ignore". -->
+<services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
+    <service verb="call" noun="Model" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>One answer of the model an alias of the gateway names, made with ec.llm for the current user: it counts
+            against their quota and is in the log of calls as theirs. The gateway need not be on. With an idempotencyKey the
+            answer is kept for a day in this server's memory and given again for the same request of the same user; two calls at
+            the same time may both run. It fails with a code instead of an empty answer: MODEL_ALIAS_UNBOUND,
+            MODEL_UNAVAILABLE, MODEL_SCHEMA_MISMATCH, MODEL_INVALID_REQUEST, and MODEL_REFUSED for a user no model works for
+            (docs/ai/Guarded-Accounts.md). It is refused with a transaction open, whose locks would wait for the
+            answer.</description>
+        <in-parameters>
+            <parameter name="alias" required="true"><description>A name of the gateway's for a model or a feature (llm-facade/gateway/alias, LlmModelAlias)</description></parameter>
+            <parameter name="messages" type="List" required="true"><description>Chat messages [{role, content}] as OpenAI's API has them: system,
+                developer, user or assistant, each with text</description></parameter>
+            <parameter name="responseSchema" type="Map"><description>Optional JSON schema of the answer. The model is asked once more for an answer
+                that does not follow it</description></parameter>
+            <parameter name="idempotencyKey"><description>Optional key of the kept answer; one used
+                for another request of the alias is refused</description></parameter>
+            <parameter name="timeoutMs" type="Integer"><description>How long the call may take in all, in milliseconds, in whole seconds (default 60000)</description></parameter>
+            <parameter name="maxTokens" type="Integer"><description>Optional max completion tokens, those of its reasoning among them</description></parameter>
+            <parameter name="reasoning"><description>How much the model may reason first: none, low, medium, high or max. When empty,
+                the level of the binding for an alias of a feature, and low for an alias of a model</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="alias"/>
+            <parameter name="model"><description>The model's id</description></parameter>
+            <parameter name="content" allow-html="any"/>
+            <parameter name="parsed" type="Object"><description>The answer's JSON, with a responseSchema</description></parameter>
+            <parameter name="finish"><description>stop, or length for an answer cut at its limit</description></parameter>
+            <parameter name="usage" type="Map"><description>inputTokens, cachedInputTokens, outputTokens and cost (null with no prices)</description></parameter>
+            <parameter name="callIds" type="List"><description>The LlmCall rows of the answer</description></parameter>
+            <parameter name="cached" type="Boolean"><description>Whether it is a kept answer, whose usage is the first call's</description></parameter>
+            <parameter name="idempotencyKey"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('callModel', context))</script></actions>
+    </service>
+    <service verb="get" noun="ModelsRefused" type="rust" location="moqui_core::service::chat::get_models_refused"
+            transaction="ignore" allow-remote="false">
+        <description>Internal: whether no model works for the user userId, the current user when empty: an outside user or a
+            guarded account (docs/ai/Guarded-Accounts.md). A user whose rows cannot be read is one.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <out-parameters><parameter name="refused" type="Boolean"/></out-parameters>
+    </service>
+    <service verb="check" noun="ModelReadiness" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Whether each alias an app needs has a model that can take a call now. Nothing is sent to a model.
+            Answers a warning for each that has none, or one when model calls are not on, and logs them.</description>
+        <in-parameters>
+            <parameter name="requiredAliases" type="List" required="true"><description>Alias names required by the caller</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="ready" type="Boolean"/>
+            <parameter name="availableAliases" type="List"><description>Those of requiredAliases that can take a call</description></parameter>
+            <parameter name="missingAliases" type="List"/>
+            <parameter name="warnings" type="List"><description>Maps of state, code, alias, subject, message and fixRoute</description></parameter>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('checkReadiness', context))</script></actions>
+    </service>
+    <service verb="clear" noun="ModelGatewayCache" authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Forget the answers kept for idempotency keys.</description>
+        <in-parameters>
+            <parameter name="idempotencyKey"><description>Optional key of the current user to clear; clears all keys when omitted</description></parameter>
+            <parameter name="alias"><description>Optional alias paired with idempotencyKey</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="cleared" type="Boolean"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/llm/ModelGateway.js').execute('clearCache', context))</script></actions>
+    </service>
+</services>

@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use base64::Engine as _;
+
 use super::*;
 
 fn refused(kind: Kind, body: Json) -> (u16, Json) {
@@ -603,6 +605,7 @@ fn the_audio_routes_and_what_each_model_takes() {
             media_type: media_type.map(str::to_string),
             declared: String::new(),
         }),
+        images: Vec::new(),
     };
     assert!(check_audio(&audio(Some("audio/ogg")), &local, "stt").is_ok());
     let refusal = check_audio(&audio(Some("audio/mpeg")), &local, "stt").unwrap_err();
@@ -637,11 +640,14 @@ fn the_audio_routes_and_what_each_model_takes() {
     );
     assert_eq!(crate::embed::embeddings_url(&routed), "http://h/openai/v2/embeddings");
     // the form sent upstream reads back as it was made, a prompt with line breaks and dashes kept in its part
-    let (content_type, body) = multipart_form(
+    let (content_type, body) = crate::embed::multipart_form(
         &[("model", "m".to_string()), ("prompt", "a\r\n--b\r\n".to_string())],
-        b"RIFF--x",
-        "audio.wav",
-        "audio/wav",
+        &[crate::embed::FormFile {
+            field: "file",
+            name: "audio.wav",
+            media_type: "audio/wav",
+            bytes: b"RIFF--x",
+        }],
     );
     let read = moqui_core::web::multipart::parse(&content_type, &body).unwrap();
     assert_eq!(read.fields[1], ("prompt".to_string(), "a\r\n--b\r\n".to_string()));
@@ -747,12 +753,12 @@ fn audio_endpoint_of(
     (url, rx)
 }
 
-/// The gateway's audio routes end to end through [`serve`], on a test database: a key of a user with
+/// The gateway's audio and image routes end to end through [`serve`], on a test database: a key of a user with
 /// `LlmGatewayUse`, a fake speech to text and text to speech model on the built-in engine, and a loopback endpoint
 /// for each API. Each call is one `LlmCall` of source `gateway` with its use estimated; a model on an endpoint that has
 /// no audio API (Anthropic Messages) is `unsupported_model`; the token quota counts the audio.
 #[test]
-fn the_audio_routes_answer_through_the_gateway() {
+fn the_audio_and_image_routes_answer_through_the_gateway() {
     // an HTTP sender installed for the process (the provider's fixture test) sends a whole request and reads a whole
     // answer: the form's audio would go as text and a cut answer would fail its open, so not while one is installed
     let _sender = moqui_core::user::session::cookie_property_lock();
@@ -764,6 +770,19 @@ fn the_audio_routes_answer_through_the_gateway() {
     );
     let upstream_wav = moqui_audio::wav::write(&[0_i16; 2400], 24_000);
     let (tts_url, tts_seen) = audio_endpoint(200, "audio/wav", upstream_wav.clone());
+    let mark = moqui_ml_api::making::Mark {
+        model: "theirs",
+        seed: None,
+    };
+    let theirs = moqui_ml_api::making::png(&[9; 32 * 16 * 3], 32, 16, &mark).unwrap();
+    let theirs = base64::engine::general_purpose::STANDARD.encode(theirs);
+    let (images_url, images_seen) = audio_endpoint(
+        200,
+        "application/json",
+        json!({"created": 1, "data": [{"b64_json": theirs}]})
+            .to_string()
+            .into_bytes(),
+    );
     let refusal = br#"{"error": {"message": "model at http://10.9.9.9 is not loaded"}}"#.to_vec();
     let (stt_bad, _) = audio_endpoint(500, "application/json", refusal.clone());
     let (tts_bad, _) = audio_endpoint(503, "application/json", refusal.clone());
@@ -775,7 +794,10 @@ fn the_audio_routes_answer_through_the_gateway() {
     <endpoint id="local" protocol="local" local="true"/>
     <endpoint id="up-stt" protocol="chat-completions" url="{stt_url}" api-key="sk-central"/>
     <endpoint id="up-tts" protocol="chat-completions" url="{tts_url}"/>
+    <endpoint id="up-image" protocol="chat-completions" url="{images_url}"/>
     <endpoint id="claude" protocol="anthropic-messages" url="http://127.0.0.1:9"/>
+    <endpoint id="up-embed" protocol="chat-completions" url="http://127.0.0.1:9"/>
+    <model id="there-embed" endpoint="up-embed" name="embed-up"/>
     <endpoint id="stt-bad" protocol="chat-completions" url="{stt_bad}"/>
     <endpoint id="tts-bad" protocol="chat-completions" url="{tts_bad}"/>
     <endpoint id="tts-json" protocol="chat-completions" url="{tts_json}"/>
@@ -784,13 +806,16 @@ fn the_audio_routes_answer_through_the_gateway() {
     <model id="tts-json" endpoint="tts-json" name="x"/><model id="tts-cut" endpoint="tts-cut" name="x"/>
     <model id="here-stt" endpoint="local" name="fake:stt"/>
     <model id="here-tts" endpoint="local" name="fake:tts"/>
+    <model id="here-image" endpoint="local" name="fake:image"/>
+    <model id="there-image" endpoint="up-image" name="image-up"/>
     <model id="there-stt" endpoint="up-stt" name="whisper-up"/>
     <model id="there-tts" endpoint="up-tts" name="tts-up"><api-config>{{"voice": "ryan"}}</api-config></model>
     <model id="claude" endpoint="claude" name="claude-x"/>
     <gateway enabled="true" require-client="false">
         <alias name="stt" model="here-stt"/><alias name="tts" model="here-tts"/>
+        <alias name="image" model="here-image"/><alias name="up-image" model="there-image"/>
         <alias name="up-stt" model="there-stt"/><alias name="up-tts" model="there-tts"/>
-        <alias name="claude" model="claude"/>
+        <alias name="claude" model="claude"/><alias name="up-embed" model="there-embed"/>
         <alias name="stt-bad" model="stt-bad"/><alias name="tts-bad" model="tts-bad"/>
         <alias name="tts-json" model="tts-json"/><alias name="tts-cut" model="tts-cut"/>
     </gateway>
@@ -820,6 +845,15 @@ fn the_audio_routes_answer_through_the_gateway() {
         (
             "moqui.security.UserGroupPermission",
             &[("userGroupId", "GA_USERS"), ("userPermissionId", "LlmGatewayUse")][..],
+        ),
+        ("moqui.security.UserGroup", &[("userGroupId", "GA_IMAGE")][..]),
+        (
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", "GA_IMAGE"), ("userId", "GA_ANN")][..],
+        ),
+        (
+            "moqui.security.UserGroupPermission",
+            &[("userGroupId", "GA_IMAGE"), ("userPermissionId", "ImageGenerate")][..],
         ),
         (
             "moqui.llm.LlmQuota",
@@ -1173,6 +1207,116 @@ fn the_audio_routes_answer_through_the_gateway() {
     assert_eq!(text(&row, "finishReason"), "error");
     assert!(!kept.bytes.is_empty() && kept.bytes.len() <= upstream_wav.len());
 
+    // an image, by the engine and by an endpoint, marked by this server and counted by its size
+    let image = |key: &str, body: Json| {
+        let body = body.to_string().into_bytes();
+        json_of(&call(key, "/images/generations", "application/json", body))
+    };
+    let png_of = |body: &Json| {
+        base64::engine::general_purpose::STANDARD
+            .decode(body["data"][0]["b64_json"].as_str().unwrap_or_default())
+            .unwrap()
+    };
+    let (status, body) = image(
+        &ann,
+        json!({"model": "image", "prompt": "A fox", "size": "512x256", "seed": 7}),
+    );
+    assert_eq!(status, 200, "{body}");
+    assert!(png_of(&body).starts_with(b"\x89PNG"));
+    assert_eq!(body["usage"]["output_tokens"], 512, "{body}");
+    let row = calls().last().cloned().unwrap();
+    assert_eq!(
+        (text(&row, "outputTokens"), text(&row, "finishReason")),
+        ("512".to_string(), "stop".to_string())
+    );
+    // an edit, of one image in a form
+    let picture = moqui_ml_api::making::png(
+        &[90; 32 * 16 * 3],
+        32,
+        16,
+        &moqui_ml_api::making::Mark { model: "m", seed: None },
+    )
+    .unwrap();
+    let edit_of = |key: &str, model: &str, picture: &[u8]| {
+        let fields = [
+            ("model", model.to_string()),
+            ("prompt", "Snow".to_string()),
+            ("size", "256x256".to_string()),
+        ];
+        let file = crate::embed::FormFile {
+            field: "image",
+            name: "a.png",
+            media_type: "image/png",
+            bytes: picture,
+        };
+        let (content_type, body) = crate::embed::multipart_form(&fields, &[file]);
+        json_of(&call(key, "/images/edits", &content_type, body))
+    };
+    let edit = |key: &str, model: &str| edit_of(key, model, &picture);
+    let (status, body) = edit(&ann, "image");
+    assert_eq!(status, 200, "{body}");
+    let edited = moqui_core::service::model_image::pixels(&png_of(&body)).unwrap();
+    assert_eq!((edited.width, edited.rgb[0]), (256, 90));
+    assert_eq!(edit(&bob, "image").0, 403);
+    // one the model cannot read names the field, and a body of the images' size is let through to be read
+    let (status, body) = edit_of(&ann, "image", &picture[..40]);
+    assert_eq!((status, &body["error"]["param"]), (400, &json!("image")), "{body}");
+    assert!(max_body("/images/edits").unwrap() > moqui_ml_api::making::MAX_IMAGES_BYTES);
+    assert_eq!(max_body("/images/generations"), None);
+    let (status, body) = image(&ann, json!({"model": "up-image", "prompt": "A fox"}));
+    assert_eq!(status, 200, "{body}");
+    let file = png_of(&body);
+    assert!(String::from_utf8_lossy(&file).contains("image-up") && !String::from_utf8_lossy(&file).contains("theirs"));
+    let sent = String::from_utf8(images_seen.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+    assert!(
+        sent.starts_with("POST /v1/images/generations ") && sent.contains("A fox"),
+        "{sent}"
+    );
+    // a user without the permission, a side out of range, and a model that makes no images
+    for (key, asked, expected) in [
+        (
+            &bob,
+            json!({"model": "image", "prompt": "A fox"}),
+            (403, "permission_denied"),
+        ),
+        (
+            &ann,
+            json!({"model": "image", "prompt": "A fox", "size": "100x100"}),
+            (400, "size"),
+        ),
+        (&ann, json!({"model": "claude", "prompt": "A fox"}), (400, "model")),
+    ] {
+        let (status, body) = image(key, asked);
+        assert!(
+            status == expected.0 && body["error"].to_string().contains(expected.1),
+            "{status} {body}"
+        );
+    }
+
+    // embeddings by a model outside this server: tried (nothing listens there), and refused while an account is guarded
+    let embed = || {
+        let body = json!({"model": "up-embed", "input": "a sentence"})
+            .to_string()
+            .into_bytes();
+        json_of(&call(&ann, "/embeddings", "application/json", body))
+    };
+    let (status, body) = embed();
+    assert!(status >= 500, "{status} {body}");
+    crate::run::test_support::grant(&facade, "GA_BOB", moqui_core::user::GUARDED_ACCOUNT);
+    let (status, body) = embed();
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (403, Some("model_not_allowed")),
+        "{body}"
+    );
+    let _ = facade
+        .find("moqui.security.UserGroupMember")
+        .unwrap()
+        .eq("userGroupId", Value::string("TEST_GUARDED_ACCOUNT"))
+        .disable_authz()
+        .delete_all()
+        .unwrap();
+
     // the user's token quota counts the audio: 5 tokens do not take a second of WAV
     let kept = call(
         &bob,
@@ -1186,4 +1330,198 @@ fn the_audio_routes_answer_through_the_gateway() {
         (429, Some("insufficient_quota")),
         "{body}"
     );
+}
+
+#[test]
+fn managed_chat_gateway_retries_a_busy_member_and_attributes_each_call() {
+    let _sender = moqui_core::user::session::cookie_property_lock();
+    moqui_core::script::clear_context_stack();
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_with_conf(
+        r#"<moqui-conf><llm-facade enabled="true"><gateway enabled="true" require-client="false">
+        <alias name="chat" model="mh-chat"/></gateway></llm-facade></moqui-conf>"#,
+    );
+    let f = moqui_core::testing::open();
+    ctx.factory().set_entity(f.clone());
+    let _entered = ctx.enter();
+    let mut registry = crate::helpers::pool::tests::registry();
+    let mut user = f.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string("pool_user"));
+    user.set("username", Value::string("pool_user"));
+    user.create(&f).unwrap();
+    let caller = Caller {
+        user_id: "pool_user".into(),
+        client: None,
+    };
+    let request = HttpRequest {
+        method: "POST".into(),
+        path: "/v1/chat/completions".into(),
+        body: br#"{"model":"chat","messages":[{"role":"user","content":"hello"}],"prompt_cache_key":"same"}"#.to_vec(),
+        ..HttpRequest::default()
+    };
+    let members = registry.pools.get_mut("mh-chat").unwrap();
+    members.truncate(2);
+    let (busy, seen) = audio_endpoint(503, "application/json", br#"{"error":{"message":"busy"}}"#.to_vec());
+    let target = registry.resolve_model("mh-chat", ReasoningLevel::None).unwrap();
+    let mut identity = json!({"prompt_cache_key":"same"});
+    namespace_cache_key(&mut identity, &target, &caller);
+    let spare = crate::helpers::pool::ordered(&target, identity["prompt_cache_key"].as_str().or(Some("pool_user")))[1]
+        .id
+        .clone();
+    let (url,ok)=audio_endpoint(200,"application/json",br#"{"id":"1","model":"chat","choices":[{"index":0,"message":{"role":"assistant","content":"yes"},"finish_reason":"stop"}]}"#.to_vec());
+    let pool = registry.pools.get_mut("mh-chat").unwrap();
+    let pos = pool.iter().position(|m| m.endpoint.id == spare).unwrap();
+    pool[pos].endpoint.url = url;
+    pool[1 - pos].endpoint.url = busy;
+    let open = |_: &str| -> Result<Held, Reply> { Ok(Box::new(())) };
+    let answer = call(ctx.factory(), &f, &registry, &caller, Kind::Chat, &request, &open).unwrap();
+    let Answer::Later { held: _held, work } = answer else {
+        panic!("no upstream")
+    };
+    let mut kept = Kept::default();
+    work(&mut kept);
+    let reply = kept.reply.unwrap();
+    assert_eq!(reply.status, 200, "{}", reply.body);
+    assert!(reply.body.contains("yes"));
+    for rx in [&seen, &ok] {
+        assert!(
+            String::from_utf8_lossy(&rx.recv_timeout(Duration::from_secs(2)).unwrap()).contains("/chat/completions")
+        );
+    }
+    let rows = f.find("moqui.llm.LlmCall").unwrap().disable_authz().list().unwrap();
+    let helpers: std::collections::BTreeSet<_> = rows
+        .values()
+        .iter()
+        .filter_map(|row| crate::text_of(row, "helperId"))
+        .collect();
+    assert_eq!(helpers.len(), 2);
+}
+
+/// A loopback endpoint that reads one request, tells of it, and answers nothing until its connection closes.
+fn silent_endpoint() -> (String, std::sync::mpsc::Receiver<()>) {
+    use std::io::Read;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else { return };
+        let mut chunk = [0_u8; 8192];
+        while stream.read(&mut chunk).is_ok_and(|count| count > 0) {
+            let _ = tx.send(());
+        }
+    });
+    (url, rx)
+}
+
+/// A call that was sent and whose caller went away before an answer began counts its prompt, whole or streamed; one whose
+/// connection was refused counts nothing. An error a stream tells is the gateway's own words to the caller, with the
+/// server's in the log.
+#[test]
+fn a_call_that_was_sent_counts_its_prompt_and_a_streams_error_is_told_in_the_gateways_words() {
+    let _sender = moqui_core::user::session::cookie_property_lock();
+    moqui_core::outbound::clear_http_sender();
+    moqui_core::script::clear_context_stack();
+    let (whole, whole_seen) = silent_endpoint();
+    let (streamed, streamed_seen) = silent_endpoint();
+    let frames = concat!(
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"error\":{\"message\":\"worker http://10.9.9.9 died\",\"type\":\"server_error\"}}\n\n",
+        "data: [DONE]\n\n"
+    );
+    let (broken, _) = audio_endpoint(200, "text/event-stream", frames.as_bytes().to_vec());
+    // an error with a status of success, to a call that streams and to one that does not
+    let died = br#"{"error": {"message": "worker http://10.9.9.9 died", "type": "server_error"}}"#;
+    let (whole_error, _) = audio_endpoint(200, "application/json", died.to_vec());
+    let (stream_error, _) = audio_endpoint(200, "application/json", died.to_vec());
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_with_conf(&format!(
+        r#"<moqui-conf><llm-facade enabled="true">
+        <endpoint id="whole" protocol="chat-completions" url="{whole}"/>
+        <endpoint id="streamed" protocol="chat-completions" url="{streamed}"/>
+        <endpoint id="broken" protocol="chat-completions" url="{broken}"/>
+        <endpoint id="closed" protocol="chat-completions" url="http://127.0.0.1:9"/>
+        <endpoint id="whole-error" protocol="chat-completions" url="{whole_error}"/>
+        <endpoint id="stream-error" protocol="chat-completions" url="{stream_error}"/>
+        <model id="whole-error" endpoint="whole-error" name="m"/>
+        <model id="stream-error" endpoint="stream-error" name="m"/>
+        <model id="whole" endpoint="whole" name="m"/><model id="streamed" endpoint="streamed" name="m"/>
+        <model id="broken" endpoint="broken" name="m"/><model id="closed" endpoint="closed" name="m"/>
+        <gateway enabled="true" require-client="false">
+        <alias name="whole-error" model="whole-error"/><alias name="stream-error" model="stream-error"/>
+        <alias name="whole" model="whole"/><alias name="streamed" model="streamed"/>
+        <alias name="broken" model="broken"/><alias name="closed" model="closed"/></gateway></llm-facade></moqui-conf>"#
+    ));
+    let facade = moqui_core::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let mut user = facade.make_value("moqui.security.UserAccount").unwrap();
+    user.set("userId", Value::string("sent_user"));
+    user.set("username", Value::string("sent_user"));
+    user.create(&facade).unwrap();
+    let caller = Caller {
+        user_id: "sent_user".into(),
+        client: None,
+    };
+    let registry = crate::facade(ctx.factory()).registry(&facade);
+    let ask = |model: &str, stream: bool, seen: Option<std::sync::mpsc::Receiver<()>>| {
+        let body =
+            json!({"model": model, "stream": stream, "messages": [{"role": "user", "content": "word ".repeat(200)}]});
+        let request = HttpRequest {
+            method: "POST".into(),
+            path: "/v1/chat/completions".into(),
+            body: body.to_string().into_bytes(),
+            ..HttpRequest::default()
+        };
+        let open = |_: &str| -> Result<Held, Reply> { Ok(Box::new(())) };
+        let answer = call(ctx.factory(), &facade, &registry, &caller, Kind::Chat, &request, &open);
+        let Ok(Answer::Later { held: _held, work }) = answer else {
+            panic!("the call to {model} was not admitted")
+        };
+        let mut kept = Kept::default();
+        if let Some(seen) = seen {
+            let gone = kept.gone.clone();
+            std::thread::spawn(move || {
+                let _ = seen.recv_timeout(Duration::from_secs(5));
+                gone.cancel();
+            });
+        }
+        work(&mut kept);
+        let row = facade
+            .find("moqui.llm.LlmCall")
+            .unwrap()
+            .eq("modelId", Value::string(model))
+            .disable_authz()
+            .one()
+            .unwrap()
+            .unwrap();
+        (kept, row)
+    };
+    let tokens = |row: &moqui_core::entity::EntityValue| crate::int_of(row, "inputTokens").unwrap_or(0);
+    let estimated = |row: &moqui_core::entity::EntityValue| crate::flag_of(row, "usageEstimated") == Some(true);
+    for (model, stream, seen) in [("whole", false, whole_seen), ("streamed", true, streamed_seen)] {
+        let (_, row) = ask(model, stream, Some(seen));
+        assert_eq!(
+            crate::text_of(&row, "finishReason").as_deref(),
+            Some("canceled"),
+            "{row:?}"
+        );
+        assert!(tokens(&row) > 100 && estimated(&row), "{row:?}");
+    }
+    let (kept, row) = ask("closed", false, None);
+    assert_eq!(kept.reply.unwrap().status, 502);
+    assert_eq!((tokens(&row), estimated(&row)), (0, false), "{row:?}");
+
+    for (model, stream) in [("whole-error", false), ("stream-error", true)] {
+        let (kept, row) = ask(model, stream, None);
+        let reply = kept.reply.unwrap();
+        assert_eq!(reply.status, 502, "{model}");
+        assert!(!reply.body.to_string().contains("10.9.9.9"), "{model}");
+        assert!(crate::text_of(&row, "errorText").unwrap().contains("died"), "{row:?}");
+    }
+
+    let (kept, row) = ask("broken", true, None);
+    let told = String::from_utf8(kept.bytes).unwrap();
+    assert!(told.contains("Hel") && told.contains("upstream_error"), "{told}");
+    assert!(!told.contains("10.9.9.9") && !told.contains("[DONE]"), "{told}");
+    assert_eq!(crate::text_of(&row, "errorClass").as_deref(), Some("server"));
+    assert!(crate::text_of(&row, "errorText").unwrap().contains("died"), "{row:?}");
+    assert!(tokens(&row) > 100 && estimated(&row), "{row:?}");
 }

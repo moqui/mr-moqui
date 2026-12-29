@@ -19,7 +19,8 @@
 //! branch rule protects (never the requester; a run's own approval does not count for it); then the deploy
 //! step deploys it. A repository that is not a Moqui component (the framework's own) is not deployed here: its change
 //! ships as a new archive or image. Each move is written as the commit status `deploy/<environment>` and told to the
-//! requester (and to the approvers while one is awaited) on the notification topic [`TOPIC`].
+//! requester (and to the approver group's members who may decide it, while one is awaited) on the notification topic
+//! [`TOPIC`].
 //!
 //! **Where it deploys** (plans/archive/Vault-Instances.md §4.6, M3):
 //!
@@ -49,7 +50,10 @@ use moqui_core::entity::{Condition, EntityFacade, EntityValue};
 
 use super::file::Event;
 use super::queue::{self, RunRequest};
-use super::{field, millis, now_millis, one, opt, set_fields, status, CI_ENVIRONMENT, DEPLOYMENT, PIPELINE_RUN};
+use super::{
+    field, millis, now_millis, one, opt, set_fields, status, status_value, word_of, CI_ENVIRONMENT, DEPLOYMENT,
+    PIPELINE_RUN,
+};
 use crate::GitProvider;
 
 pub const REQUESTED: &str = "requested";
@@ -149,7 +153,7 @@ pub fn request(
     row.set("commitId", Value::string(commit_id));
     row.set("refName", Value::string(ref_name));
     row.set("tagName", along.tag.map_or(Value::Null, Value::string));
-    row.set("statusId", Value::string(REQUESTED));
+    row.set("statusId", status_value(DEPLOYMENT, REQUESTED));
     row.set("requestedByUserId", opt(user_id.clone()));
     row.set("approvalRequired", Value::string(if approval { "Y" } else { "N" }));
     row.set("createdDate", moqui_core::user::now_value());
@@ -166,6 +170,9 @@ pub fn request(
     };
     if !queue::enabled(entity) {
         return refused("pipelines are not on here: there is no enabled runner pool".to_string());
+    }
+    if !queue::on_for(entity, &repository)? {
+        return refused(queue::off_for(&repository));
     }
     let mut run_request = RunRequest::new(&repository, Event::Deploy, ref_name, commit_id);
     run_request.user_id = user_id;
@@ -234,7 +241,7 @@ pub(crate) fn run_ended(entity: &EntityFacade, pipeline_run_id: &str) {
         let waiting = entity
             .find(DEPLOYMENT)?
             .eq("pipelineRunId", Value::string(pipeline_run_id))
-            .eq("statusId", Value::string(WAITING_PIPELINE))
+            .eq("statusId", status_value(DEPLOYMENT, WAITING_PIPELINE))
             .list()?;
         for deployment in waiting.iter() {
             if let Err(err) = after_run(entity, &run, deployment) {
@@ -253,7 +260,7 @@ pub(crate) fn run_ended(entity: &EntityFacade, pipeline_run_id: &str) {
 
 fn after_run(entity: &EntityFacade, run: &EntityValue, deployment: &EntityValue) -> Result<(), Error> {
     let id = field(deployment, "deploymentId").unwrap_or_default();
-    let run_status = field(run, "statusId").unwrap_or_default();
+    let run_status = word_of(run).unwrap_or_default();
     if run_status != "success" {
         let message = format!(
             "pipeline {} run {} ended {run_status}{}",
@@ -306,7 +313,7 @@ fn after_run(entity: &EntityFacade, run: &EntityValue, deployment: &EntityValue)
         )? {
             if let Some(row) = one(entity, DEPLOYMENT, "deploymentId", &id)? {
                 write_status(entity, &row, "pending", "Waiting for approval");
-                notify(&row, &environment, "waits for approval", true);
+                notify(entity, &row, &environment, "waits for approval", true);
             }
         }
         return Ok(());
@@ -418,7 +425,7 @@ fn call_as_caller(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BT
 fn lease_open(entity: &EntityFacade, lease_id: &str) -> Result<bool, Error> {
     let _rows = crate::rows_guard();
     Ok(one(entity, VAULT_LEASE, "leaseId", lease_id)?
-        .and_then(|row| field(&row, "statusId"))
+        .and_then(|row| word_of(&row))
         .is_some_and(|status| status == "VlsOpen"))
 }
 
@@ -495,7 +502,7 @@ fn lease_waited(entity: &EntityFacade, deployment_id: &str, lease_id: &str, limi
         let Some(deployment) = found else {
             return Ok(());
         };
-        let state = field(&deployment, "statusId").unwrap_or_default();
+        let state = word_of(&deployment).unwrap_or_default();
         if let Err(err) = waited {
             if state == WAITING_APPROVAL {
                 let why = format!(
@@ -526,7 +533,7 @@ fn lease_waited(entity: &EntityFacade, deployment_id: &str, lease_id: &str, limi
     }
     .ok()
     .flatten()
-    .is_some_and(|row| field(&row, "statusId").as_deref() == Some(DEPLOYING));
+    .is_some_and(|row| word_of(&row).as_deref() == Some(DEPLOYING));
     if deploying {
         if let Err(err) = step(entity, deployment_id) {
             tracing::error!(deployment = %deployment_id, "a deploy step failed: {err}");
@@ -539,7 +546,7 @@ fn lease_waited(entity: &EntityFacade, deployment_id: &str, lease_id: &str, limi
 /// ends and the deployment is refused, naming who approved it.
 fn decide_by_lease(entity: &EntityFacade, deployment: &EntityValue, lease_id: &str) -> Result<(), Error> {
     let approver = lease_approver(entity, lease_id)?;
-    if lease_approver_decides(entity, deployment, &approver) {
+    if user_decides(entity, deployment, &approver, crate::server::permitted) {
         decide(entity, deployment, Some(approver), true, None, None)?;
         return Ok(());
     }
@@ -554,10 +561,17 @@ fn lease_approver(entity: &EntityFacade, lease_id: &str) -> Result<String, Error
         .unwrap_or_default())
 }
 
-/// Whether `approver`, who approved a deployment's lease, decides the deployment: not its requester, and an approver
-/// of its environment, checked as themselves with authorization on, as decide#GitDeployment checks its caller.
-fn lease_approver_decides(entity: &EntityFacade, deployment: &EntityValue, approver: &str) -> bool {
-    if approver.is_empty() || field(deployment, "requestedByUserId").as_deref() == Some(approver) {
+/// Whether the user `user_id` decides the deployment, whatever its state: not its requester, and an approver of its
+/// environment from whom the application that keeps the repository takes a decision, checked as themselves with
+/// authorization on, as decide#GitDeployment checks its caller. Asked of who approved its lease, of who is told that it
+/// waits, and by `find#GitDeploymentDeciders`. `permitted` as for [`approver_now`].
+pub(crate) fn user_decides(
+    entity: &EntityFacade,
+    deployment: &EntityValue,
+    user_id: &str,
+    permitted: fn(&str, &str) -> bool,
+) -> bool {
+    if user_id.is_empty() || field(deployment, "requestedByUserId").as_deref() == Some(user_id) {
         return false;
     }
     let repository = field(deployment, "repositoryId").unwrap_or_default();
@@ -571,8 +585,10 @@ fn lease_approver_decides(entity: &EntityFacade, deployment: &EntityValue, appro
             })
             .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
-    moqui_core::user::as_user(approver, || {
-        approver_now(group.as_deref(), &repository) && instance_approver(entity, deployment).is_ok()
+    moqui_core::user::as_user(user_id, || {
+        approver_now(group.as_deref(), &repository, permitted)
+            && instance_approver(entity, deployment).is_ok()
+            && application_takes(&repository).is_ok()
     })
     .unwrap_or(false)
 }
@@ -598,7 +614,7 @@ fn refuse_by_lease(
 
 /// For a deployment to managed instances, whether the current user (the decider, checked as themselves) is a member of
 /// the `InstanceEnvironment`'s approver group when it names one: approving the deployment opens what that environment
-/// holds (plans/archive/Vault-Instances.md §4.6). Why not.
+/// holds (plans/archive/Vault-Instances.md §4.6). Why not, naming no group.
 pub(crate) fn instance_approver(entity: &EntityFacade, deployment: &EntityValue) -> Result<(), String> {
     let group = {
         let _rows = crate::rows_guard();
@@ -618,20 +634,34 @@ pub(crate) fn instance_approver(entity: &EntityFacade, deployment: &EntityValue)
             .and_then(|environment| field(&environment, "approverUserGroupId"))
     };
     match group {
-        Some(group) if !moqui_core::user::is_in_group(&group).unwrap_or(false) => Err(format!(
-            "deciding a deployment to these managed instances needs their environment's approver group {group}"
-        )),
+        Some(group) if !moqui_core::user::is_in_group(&group).unwrap_or(false) => Err(
+            "a deployment to these managed instances is decided only by members of the approver group their environment names"
+                .to_string(),
+        ),
         _ => Ok(()),
     }
 }
 
-/// Whether the current user approves for an environment of `repository_id` whose approver group is `group`.
-pub(crate) fn approver_now(group: Option<&str>, repository_id: &str) -> bool {
+/// Whether the current user approves for an environment of `repository_id` whose approver group is `group`; `permitted`
+/// asks for a right on the repository, recording a refusal or not.
+pub(crate) fn approver_now(group: Option<&str>, repository_id: &str, permitted: fn(&str, &str) -> bool) -> bool {
     match group {
-        Some(group) => {
-            moqui_core::user::is_in_group(group).unwrap_or(false) && crate::server::permitted(repository_id, "view")
-        }
-        None => crate::server::permitted(repository_id, "delete"),
+        Some(group) => moqui_core::user::is_in_group(group).unwrap_or(false) && permitted(repository_id, "view"),
+        None => permitted(repository_id, "delete"),
+    }
+}
+
+/// Whether the application that keeps the repository takes a decision from the current user, an approver by the engine's
+/// own rule: `git-server` `rest-write-check-service` is asked `deployment.approver` (Smithy takes none from an account
+/// with no confirmed address, or one suspended on its site). Why not, in its words. Yes where no application keeps it.
+pub(crate) fn application_takes(repository_id: &str) -> Result<(), String> {
+    let keeper = crate::service::rest::keeper(repository_id, "deployment.approver", None);
+    if keeper.allowed {
+        Ok(())
+    } else if keeper.message.is_empty() {
+        Err("the application that keeps this repository takes no decision from this account".to_string())
+    } else {
+        Err(keeper.message)
     }
 }
 
@@ -650,7 +680,7 @@ fn ready(entity: &EntityFacade, id: &str, from: &str, more: Vec<(&str, Value)>) 
 }
 
 /// Approve or refuse a deployment that waits for approval, as `user_id`; the caller checked that the user is an
-/// approver and not the requester. Its new state.
+/// approver and not the requester. The state it is in then (another than decided when a cancel came first).
 ///
 /// # Errors
 ///
@@ -676,8 +706,8 @@ pub fn decide(
         one(entity, DEPLOYMENT, "deploymentId", &id)?.unwrap_or_else(|| deployment.clone())
     };
     let deployment = &deployment;
-    let state = field(deployment, "statusId").unwrap_or_default();
-    if approve && field(deployment, "approvedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
+    let state = word_of(deployment).unwrap_or_default();
+    if approve && field(deployment, "decidedByUserId").is_some() && matches!(state.as_str(), DEPLOYING | DEPLOYED) {
         return Ok(state);
     }
     if state != WAITING_APPROVAL {
@@ -708,7 +738,9 @@ pub fn decide(
         // not decide the deployment (its requester, or not an approver of the environment) refuses it, as the lease's
         // watch does
         let approver = lease_approver(entity, lease_id)?;
-        if user_id.as_deref() != Some(approver.as_str()) && !lease_approver_decides(entity, deployment, &approver) {
+        if user_id.as_deref() != Some(approver.as_str())
+            && !user_decides(entity, deployment, &approver, crate::server::permitted)
+        {
             refuse_by_lease(entity, deployment, lease_id, &approver)?;
             return Ok(REFUSED.to_string());
         }
@@ -720,11 +752,12 @@ pub fn decide(
             &id,
             WAITING_APPROVAL,
             vec![
-                ("approvedByUserId", opt(user_id)),
-                ("approvedDate", moqui_core::user::now_value()),
+                ("decidedByUserId", opt(user_id)),
+                ("decidedDate", moqui_core::user::now_value()),
+                ("decisionNote", opt(reason.map(str::to_string))),
             ],
         )?;
-        return Ok(DEPLOYING.to_string());
+        return state_now(entity, &id, DEPLOYING);
     }
     let message = format!(
         "Refused by {}{}",
@@ -740,9 +773,20 @@ pub fn decide(
         WAITING_APPROVAL,
         REFUSED,
         &message,
-        vec![("refusedByUserId", opt(user_id))],
+        vec![
+            ("decidedByUserId", opt(user_id)),
+            ("decidedDate", moqui_core::user::now_value()),
+            ("decisionNote", opt(reason.map(str::to_string))),
+        ],
     )?;
-    Ok(REFUSED.to_string())
+    state_now(entity, &id, REFUSED)
+}
+
+/// The state deployment `id` is in: `moved_to`, unless something else moved it first (a cancel at the same time).
+fn state_now(entity: &EntityFacade, id: &str, moved_to: &str) -> Result<String, Error> {
+    Ok(one(entity, DEPLOYMENT, "deploymentId", id)?
+        .and_then(|row| word_of(&row))
+        .unwrap_or_else(|| moved_to.to_string()))
 }
 
 /// Cancel a deployment whose deploy step has not begun; a run of its pipeline that has not ended is cancelled too.
@@ -753,7 +797,7 @@ pub fn decide(
 pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&str>) -> Result<(), Error> {
     let _rows = crate::rows_guard();
     let id = field(deployment, "deploymentId").unwrap_or_default();
-    let state = field(deployment, "statusId").unwrap_or_default();
+    let state = word_of(deployment).unwrap_or_default();
     let message = format!("Cancelled by {}", user_id.unwrap_or("the application"));
     let cancelled = match state.as_str() {
         REQUESTED | WAITING_PIPELINE | WAITING_APPROVAL => {
@@ -761,7 +805,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
                 one(entity, DEPLOYMENT, "deploymentId", &id)
                     .ok()
                     .flatten()
-                    .is_some_and(|row| field(&row, "statusId").as_deref() == Some(CANCELLED))
+                    .is_some_and(|row| word_of(&row).as_deref() == Some(CANCELLED))
             })?
         }
         // not yet begun: the step's claim and this cancel take the same row by one conditional update each
@@ -770,7 +814,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
                 entity,
                 DEPLOYMENT,
                 &[
-                    ("statusId", Value::string(CANCELLED)),
+                    ("statusId", status_value(DEPLOYMENT, CANCELLED)),
                     ("errorText", Value::string(&message)),
                     ("finishedDate", moqui_core::user::now_value()),
                 ],
@@ -815,7 +859,7 @@ pub fn cancel(entity: &EntityFacade, deployment: &EntityValue, user_id: Option<&
 fn not_started(id: &str) -> Condition {
     Condition::and(vec![
         Condition::equals("deploymentId", Value::string(id)),
-        Condition::equals("statusId", Value::string(DEPLOYING)),
+        Condition::equals("statusId", status_value(DEPLOYMENT, DEPLOYING)),
         Condition::is_null("startedDate"),
     ])
 }
@@ -931,7 +975,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
         .list()?
         .iter()
     {
-        let state = field(row, "statusId").unwrap_or_default();
+        let state = word_of(row).unwrap_or_default();
         // a step that began ends its lease as it ends: the step's own time limit below covers it
         let begun = millis(row, "startedDate").is_some();
         if !(state == WAITING_APPROVAL || (state == DEPLOYING && !begun)) {
@@ -953,7 +997,7 @@ pub fn resume(entity: &EntityFacade, now: i64) -> Result<(usize, usize), Error> 
     }
     for row in entity
         .find(DEPLOYMENT)?
-        .eq("statusId", Value::string(DEPLOYING))
+        .eq("statusId", status_value(DEPLOYMENT, DEPLOYING))
         .list()?
         .iter()
     {
@@ -1129,7 +1173,7 @@ fn deploy_managed(
     let run = field(deployment, "pipelineRunId")
         .and_then(|id| one(entity, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .ok_or_else(|| "its pipeline run is gone".to_string())?;
-    if field(&run, "statusId").as_deref() != Some("success") {
+    if word_of(&run).as_deref() != Some("success") {
         return Err("its pipeline run did not pass".to_string());
     }
     let parameters: BTreeMap<String, Value> = [
@@ -1274,7 +1318,7 @@ fn attest_and_post(entity: &EntityFacade, deployment: &EntityValue, component: &
     let run = field(deployment, "pipelineRunId")
         .and_then(|id| one(entity, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .ok_or_else(|| "its pipeline run is gone".to_string())?;
-    if field(&run, "statusId").as_deref() != Some("success") {
+    if word_of(&run).as_deref() != Some("success") {
         return Err("its pipeline run did not pass".to_string());
     }
     let base = crate::server::public_base_url();
@@ -1395,7 +1439,7 @@ fn post(
     let sim = ExecutionContext::with_current(|ec| ec.factory().entity().is_some_and(|entity| entity.sim_active()))
         .unwrap_or(false);
     let client = moqui_lib::http::RestClient::new()
-        .deny_internal_addresses(!private)
+        .private_network(private)
         .timeout(timeout())
         .max_response_bytes(1024 * 1024)
         .truncate_body(true)
@@ -1470,30 +1514,59 @@ fn write_status(entity: &EntityFacade, deployment: &EntityValue, state: &str, de
     }
 }
 
-/// Tell the requester how a deployment ended (and the approvers, when one was awaited or decided).
+/// Tell the requester how a deployment ended (and the members of the approver group who decide it, when one was awaited
+/// or decided).
 fn notify_end(entity: &EntityFacade, deployment: &EntityValue) {
     let environment = field(deployment, "gitCiEnvironmentId")
         .and_then(|id| one(entity, CI_ENVIRONMENT, "gitCiEnvironmentId", &id).ok().flatten());
-    let state = field(deployment, "statusId").unwrap_or_default();
+    let state = word_of(deployment).unwrap_or_default();
     let what = match state.as_str() {
         DEPLOYED => "was deployed",
         REFUSED => "was refused",
         CANCELLED => "was cancelled",
         _ => "failed",
     };
-    let to_approvers = field(deployment, "approvedByUserId").is_some() || state == REFUSED;
+    let to_approvers = field(deployment, "decidedByUserId").is_some() || state == REFUSED;
     match environment {
-        Some(environment) => notify(deployment, &environment, what, to_approvers),
-        None => notify_users(deployment, None, what),
+        Some(environment) => notify(entity, deployment, &environment, what, to_approvers),
+        None => notify_users(deployment, &[], what),
     }
 }
 
-fn notify(deployment: &EntityValue, environment: &EntityValue, what: &str, to_approvers: bool) {
+fn notify(entity: &EntityFacade, deployment: &EntityValue, environment: &EntityValue, what: &str, to_approvers: bool) {
     let group = field(environment, "approverUserGroupId").filter(|_| to_approvers);
-    notify_users(deployment, group.as_deref(), what);
+    let approvers = group.map_or_else(Vec::new, |group| {
+        deciding_members(entity, deployment, &group).unwrap_or_else(|err| {
+            tracing::error!(deployment = ?field(deployment, "deploymentId"), "the approvers of a deployment were not read, so none is told: {err}");
+            Vec::new()
+        })
+    });
+    notify_users(deployment, &approvers, what);
 }
 
-fn notify_users(deployment: &EntityValue, approver_group: Option<&str>, what: &str) {
+/// The members now of the approver group `group` who decide the deployment ([`user_decides`]), each once: who is told of
+/// it can decide it.
+fn deciding_members(entity: &EntityFacade, deployment: &EntityValue, group: &str) -> Result<Vec<String>, Error> {
+    let members = {
+        let _rows = crate::rows_guard();
+        entity
+            .find("moqui.security.UserGroupMember")?
+            .eq("userGroupId", Value::string(group))
+            .list()?
+    };
+    let now = moqui_core::user::now_value();
+    let users: std::collections::BTreeSet<String> = members
+        .iter()
+        .filter(|member| moqui_core::user::membership_open(member, &now))
+        .filter_map(|member| field(member, "userId"))
+        .collect();
+    Ok(users
+        .into_iter()
+        .filter(|user| user_decides(entity, deployment, user, crate::server::permitted_unrecorded))
+        .collect())
+}
+
+fn notify_users(deployment: &EntityValue, approvers: &[String], what: &str) {
     let id = field(deployment, "deploymentId").unwrap_or_default();
     let repository = field(deployment, "repositoryId").unwrap_or_default();
     let environment = field(deployment, "environmentName").unwrap_or_default();
@@ -1513,18 +1586,16 @@ fn notify_users(deployment: &EntityValue, approver_group: Option<&str>, what: &s
             message.insert(key.to_string(), Value::string(value));
         }
         message.insert("statusId".to_string(), opt(field(deployment, "statusId")));
+        message.insert("statusCode".to_string(), opt(word_of(deployment)));
         // the lease its approval opens, for the lease dialog
         message.insert("leaseId".to_string(), opt(field(deployment, "leaseId")));
         message
     };
-    let mut targets: Vec<(Option<String>, Option<&str>)> = Vec::new();
-    if let Some(user) = field(deployment, "requestedByUserId") {
-        targets.push((Some(user), None));
-    }
-    if let Some(group) = approver_group {
-        targets.push((None, Some(group)));
-    }
-    for (user, group) in targets {
+    let requester: Vec<String> = field(deployment, "requestedByUserId").into_iter().collect();
+    for users in [requester.as_slice(), approvers] {
+        if users.is_empty() {
+            continue;
+        }
         let mut notice = moqui_core::notify::NotificationMessage::new();
         notice
             .topic(TOPIC)
@@ -1532,13 +1603,8 @@ fn notify_users(deployment: &EntityValue, approver_group: Option<&str>, what: &s
             .title(title.clone())
             .message_map(message())
             .persist(true)
-            .show_alert(true);
-        if let Some(user) = &user {
-            notice.user_id(user);
-        }
-        if let Some(group) = group {
-            notice.user_group_id(group);
-        }
+            .show_alert(true)
+            .user_ids(users);
         if let Err(err) = notice.send() {
             tracing::warn!(deployment = %id, "a deployment notice was not sent: {err}");
         }

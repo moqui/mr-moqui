@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     calendar entry is an app's (the chat-calendar provider hook), or the event's .ics file. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/ChatRoomRecord#dcf4n -->
     <entity entity-name="ChatCalEvent" package="moqui.chat" use="transactional" cache="never">
         <description>An event: the message eventSeq of chatRoomId. startDate and endDate are instants, shown and written in
             timeZone (an IANA zone); allDay Y is whole days in that zone (endDate the start of the day after the last).
@@ -47,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.chat.ChatEvent" short-alias="event"/>
         <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount" short-alias="createdBy">
             <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="CancelledBy" related="moqui.security.UserAccount">
+            <key-map field-name="cancelledByUserId" related="userId"/></relationship>
         <index name="CHAT_CAL_START"><index-field name="startDate"/></index>
     </entity>
 
@@ -70,6 +73,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="ChatCalAnswerType" related="moqui.basic.Enumeration" short-alias="answer">
             <key-map field-name="answerEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatMessageReminder"/>
         <index name="CHAT_CAL_ANSWER_USER"><index-field name="userId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Chat Event Answer" enumTypeId="ChatCalAnswerType"/>

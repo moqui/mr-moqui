@@ -20,6 +20,10 @@
         const trans = sri.makeUrlByType('go', 'transition', {name: 'x', attrs: {'parameter-map': '{p: 1}'},
             children: [{name: 'parameter', attrs: {name: 'q', value: 'two'}}, {name: 'parameter', attrs: {name: 'who'}}]});
         const change = sri.buildUrl('change');
+        const encoded = sri.buildUrl('../Forms').addParameter('a+b', 'x+y%2F é&c=1#');
+        const looksEncoded = sri.buildUrl('../Forms').addParameter('a', 'x+y%41');
+        const plains = ['javascript:alert(1)', ' \tJaVa\nScript:alert(1)', 'vbscript:x', 'data:text/html,x', 'data:image/png;base64,AA==',
+            'mailto:a@example.com', 'https://example.com/?next=javascript:x', '/data:x'].map((text) => sri.makeUrlByType(text, 'plain', null).url);
 
         // field values: the map, the context, error-free default
         mapValues = {amount: 12.5, name: 'Ada'}
@@ -71,7 +75,7 @@
         ec.web.sendJsonResponse({
             mode: sri.getRenderMode(), boundary: sri.doBoundaryComments(), active: sri.getActiveScreenDef().getScreenName(),
             path: url.path, url: url.url, readOnly: url.readOnly, withParam: withParam.pathWithParams, clone: clone.pathWithParams,
-            made: made.url, madePath: made.path,
+            made: made.url, madePath: made.path, encoded: encoded.pathWithParams, looksEncoded: looksEncoded.pathWithParams, plains: plains.join(' '),
             trans: trans.pathWithParams, transReadOnly: trans.isReadOnly(), changeReadOnly: change.isReadOnly(),
             anchor: sri.isAnchorLink({attrs: {'link-type': 'anchor'}}, url),
             anchorAuto: sri.isAnchorLink({attrs: {}}, url), anchorAutoTransition: sri.isAnchorLink({attrs: {}}, change),

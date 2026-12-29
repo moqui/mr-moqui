@@ -28,6 +28,7 @@ fn facts(origin: Origin) -> LineFacts {
 
 fn bridged(verified: bool) -> Origin {
     Origin::Bridged {
+        external_room_id: "follow:1".to_string(),
         chat_bridge_id: "B1".to_string(),
         verified,
         text_max: 0,
@@ -204,6 +205,7 @@ fn a_cut_keeps_whole_characters() {
 fn a_bridges_limit_cuts_shorter_than_a_local_session() {
     assert_eq!(Origin::Local.text_max(), LOCAL_TEXT_MAX);
     let mesh = Origin::Bridged {
+        external_room_id: "follow:1".to_string(),
         chat_bridge_id: "M".to_string(),
         verified: true,
         text_max: 133,

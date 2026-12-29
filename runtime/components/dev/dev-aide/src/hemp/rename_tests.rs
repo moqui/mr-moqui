@@ -101,6 +101,10 @@ fn an_actor_renamed_records_its_earlier_id() {
         rename_actor_text(actors, "Clerk", "Packer").is_err(),
         "an actor of the id is there"
     );
+    assert!(
+        rename_actor_text(actors, "Clerk", "packer").is_err(),
+        "one that differs by capitals only"
+    );
     // a new name with the same id changes only the name
     let spaced = rename_actor_text(actors, "Packer", "Pack er").unwrap();
     assert!(spaced.contains(r#"<actor name="Pack er"/>"#));
@@ -146,4 +150,24 @@ fn a_move_to_another_component_reads_the_items_earlier_references_in_the_old_one
     // within one component nothing is rewritten but the file's own alias
     let (renamed, _) = moved_text(story, &file("site:story/F"), &file("site:story/G")).unwrap();
     assert!(renamed.contains(r#"was="story/Old#a1aa other:story/Older#a1aa""#));
+}
+
+#[test]
+fn a_page_link_names_its_component_once_its_file_has_moved_out_of_it() {
+    let story = r#"<process-story title="F">
+    <link type="documents" file="docs/Fulfil.md"/>
+    <activity id="a1aa"><action>packs</action><link type="documents" file="component://other/docs/Pack.md"/></activity>
+</process-story>
+"#;
+    let (moved, _) = moved_text(story, &file("site:story/F"), &file("other:story/F")).unwrap();
+    assert!(moved.contains(r#"file="component://site/docs/Fulfil.md""#), "{moved}");
+    assert!(moved.contains(r#"file="docs/Pack.md""#), "{moved}");
+    // a deployment's steps name actors as activities do
+    let plan = r#"<deployment-plan title="Go"><step id="c1aa" actors="Packer"/></deployment-plan>"#;
+    let (moved, actors) = moved_text(plan, &file("site:deployment/Go"), &file("other:deployment/Go")).unwrap();
+    assert!(actors.contains("Packer"), "{moved}");
+    let mut remap = Remap::default();
+    remap.add(file("site:actors#Packer"), file("site:actors#Packager"));
+    let plan = rewrite_xml(plan, "site", &remap).unwrap().unwrap();
+    assert!(plan.contains(r#"actors="Packager""#), "{plan}");
 }

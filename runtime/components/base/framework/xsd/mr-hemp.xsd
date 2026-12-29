@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
 <!-- HEMP: the requirements and designs of a component, the XML files under its hemp/ directory
-    (plans/Dev-HEMP.md §3). No Java counterpart (MR Moqui). The names are the book's (H1). The link registry, which
+    (plans/archive/Dev-HEMP.md §3). No Java counterpart (MR Moqui). The names are the book's (H1). The link registry, which
     says what each link type is from and to, its flow and whether a tag mirrors it, is
     crates/moqui-devkit/src/hemp/registry.rs.
 
@@ -69,16 +69,26 @@ along with this software (see the LICENSE.md file). If not, see
                             screen or service that supports the activity.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="designs"><xs:annotation><xs:documentation>A design (outline element,
                             process outline, interface, data statement) to an activity it is based on.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="styles"><xs:annotation><xs:documentation>A graphic design to an outline of
+                            a screen it is for.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="serves"><xs:annotation><xs:documentation>A cut-over step to the activity
+                            it makes possible or is part of.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="target"><xs:annotation><xs:documentation>An outline element's response to
                             the outline of the screen it goes to: the Screen Flow.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="maps"><xs:annotation><xs:documentation>An outline or interface field to
-                            the entity field it shows or carries: the Data Mapping.</xs:documentation></xs:annotation></xs:enumeration>
+                            the entity field it shows or carries: the Data Mapping. A migration item to the entity or
+                            field its data goes to.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="prototype"><xs:annotation><xs:documentation>An outline to its screen
                             while that screen is the Functional Wireframe.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="implements"><xs:annotation><xs:documentation>A design to the
-                            implementation artifact built from it.</xs:documentation></xs:annotation></xs:enumeration>
-                        <xs:enumeration value="code"><xs:annotation><xs:documentation>A design to a Rust, .qvue or
-                            client JavaScript file of the component (file="..."): for finding, never counted.</xs:documentation></xs:annotation></xs:enumeration>
+                            implementation artifact built from it; a migration item to the service or data file that
+                            does it.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="code"><xs:annotation><xs:documentation>A design to a Rust, .qvue,
+                            JavaScript or CSS file of the component, or a Rust file of the framework's crates
+                            (file="..."): for finding, never counted.</xs:documentation></xs:annotation></xs:enumeration>
+                        <xs:enumeration value="documents"><xs:annotation><xs:documentation>A story, an activity or an
+                            outline to the page of the End User Documentation that tells its users how to do it
+                            (file="docs/...md").</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="spec"><xs:annotation><xs:documentation>A test scenario to the spec file
                             made from it.</xs:documentation></xs:annotation></xs:enumeration>
                         <xs:enumeration value="tests"><xs:annotation><xs:documentation>A scenario step to the activity
@@ -93,8 +103,21 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:attribute name="artifact" type="xs:string"><xs:annotation><xs:documentation>An implementation artifact by
                 its index id, whole: screen:component://..., form:component://...#Name, service:pkg.Name.verb#noun,
                 field:entity.field, entity:entity, data:component://....</xs:documentation></xs:annotation></xs:attribute>
-            <xs:attribute name="file" type="xs:string"><xs:annotation><xs:documentation>A file of the component that the
-                index does not otherwise read, by its path in the component (src/hemp/story.rs).</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="file" type="xs:string"><xs:annotation><xs:documentation>A code file: one of the
+                component by its path there (src/hemp/story.rs, service/demo/PublicText.js), or a Rust file of the
+                framework's crates (crate://moqui-host/src/smtp.rs). Of a documents link a page: a Markdown file of the
+                component's docs/ by its path in the component (docs/screen/Packing.md), or another component's by its
+                location (component://my-site/docs/Packing.md). Plans (docs/plan/, docs/plans/) are no pages.</xs:documentation></xs:annotation></xs:attribute>
+            <xs:attribute name="pin">
+                <xs:annotation><xs:documentation>What the activity said when the link was made or last confirmed: the
+                    first 8 hex digits of a hash of its actors, condition and action. When the activity says something
+                    else now, the link is "changed since", until someone confirms that it still fits. Only the links made
+                    from an activity have one: designs, analysed, tests, reviews and serves. Written by Dev AIDE and by moqui
+                    check --hemp --pin; a link with no pin is not reported.</xs:documentation></xs:annotation>
+                <xs:simpleType>
+                    <xs:restriction base="xs:string"><xs:pattern value="[0-9a-f]{8}"/></xs:restriction>
+                </xs:simpleType>
+            </xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -232,10 +255,12 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="process-story">
         <xs:annotation><xs:documentation>A Process Story, hemp/story/Name.xml (the file's name is the story's identity;
             title is what is shown). Each sentence is an activity: an actor performing an action. The order is the
-            order in the file.</xs:documentation></xs:annotation>
+            order in the file. Its own links name the pages of the End User Documentation for it (type
+            documents).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
                 <xs:choice minOccurs="0" maxOccurs="unbounded">
                     <xs:element ref="activity"/>
                     <xs:element ref="alternate"/>
@@ -259,12 +284,14 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
     <xs:element name="activity">
         <xs:annotation><xs:documentation>An activity, id a....: "[condition,] Actor action." A high-level activity names
-            its detailed story (detail). A tombstone (removed="true") keeps its condition, action, actors and detail,
+            its detailed story (detail). Its links name the pages of the End User Documentation for it alone (type
+            documents). A tombstone (removed="true") keeps its condition, action, actors and detail,
             hidden: none of them is a link while it is removed.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" ref="condition"/>
                 <xs:element minOccurs="0" ref="action"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
             </xs:sequence>
             <xs:attributeGroup ref="ItemIdentity"/>
             <xs:attribute name="actors" type="xs:string"><xs:annotation><xs:documentation>Actor ids, separated by spaces,
@@ -418,7 +445,8 @@ along with this software (see the LICENSE.md file). If not, see
     <xs:element name="screen-outline">
         <xs:annotation><xs:documentation>A Screen Outline, hemp/outline/Screen.xml: the screen's sections and elements,
             what each shows, the interaction and the response. Its own links name the prototype screen (the
-            Functional Wireframe) and then the Screen it became. An image beside it (outline/Screen.png) is an
+            Functional Wireframe) and then the Screen it became, and the pages of the End User Documentation for it
+            (type documents). An image beside it (outline/Screen.png) is an
             attached wireframe; outline/Screen.excalidraw is a layout sketch.</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
@@ -491,6 +519,40 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:complexType>
     </xs:element>
 
+    <xs:element name="graphic-design">
+        <xs:annotation><xs:documentation>A Graphic Design, hemp/graphic-design/Name.xml: what it covers (its
+            description), its style rules, and its mockups, the images beside it (graphic-design/Name.png, Name-2.svg).
+            Its links name the outlines it is for (type styles), the data file of a theme made from it (type implements)
+            and a style sheet or code file made from it (type code).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="rule"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="rule">
+        <xs:annotation><xs:documentation>A style rule, id g....: what it is of (title), the rule, and why. A link names
+            the style sheet or code file that keeps it (type code).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" ref="reason"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="title" type="xs:string"><xs:annotation><xs:documentation>What the rule is of: color,
+                type, spacing, a component of the screens.</xs:documentation></xs:annotation></xs:attribute>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="reason" type="xs:string">
+        <xs:annotation><xs:documentation>Why the rule is, so that a later reader knows when it no longer
+            applies.</xs:documentation></xs:annotation>
+    </xs:element>
+
     <!-- ===== Technical Design ===== -->
 
     <xs:element name="data-concept">
@@ -536,14 +598,17 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>What starts the process: a time, a user action, a data change.</xs:documentation></xs:annotation>
     </xs:element>
     <xs:element name="step">
-        <xs:annotation><xs:documentation>A step of a process outline (id t....) or of a test scenario (id c....; links to
-            the activities it tests, type tests).</xs:documentation></xs:annotation>
+        <xs:annotation><xs:documentation>A step of a process outline (id t....), of a test scenario (id c....; links to
+            the activities it tests, type tests), or of a deployment plan's cut-over (id c....; its actors, and links to
+            the activities it serves, type serves).</xs:documentation></xs:annotation>
         <xs:complexType>
             <xs:sequence>
                 <xs:element minOccurs="0" ref="text"/>
                 <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
             </xs:sequence>
             <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="actors" type="xs:string"><xs:annotation><xs:documentation>Who does it, of a cut-over step
+                only: actor ids, separated by spaces, as an activity's.</xs:documentation></xs:annotation></xs:attribute>
         </xs:complexType>
     </xs:element>
 
@@ -568,6 +633,58 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:element>
     <xs:element name="transport" type="xs:string">
         <xs:annotation><xs:documentation>How it travels (REST call, SFTP file, message queue), and who starts it.</xs:documentation></xs:annotation>
+    </xs:element>
+
+    <!-- ===== Business Implementation ===== -->
+
+    <xs:element name="deployment-plan">
+        <xs:annotation><xs:documentation>A Deployment and Migration Plan, hemp/deployment/Name.xml: the environments, the
+            data to migrate, and the steps of the cut-over in order. It names no password, key or token and no address
+            with one in it, only where it is kept; the check warns on what looks like one (hemp.secret).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="description"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="environment"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="migration"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="step"/>
+            </xs:sequence>
+            <xs:attribute name="title" type="xs:string" use="required"/>
+            <xs:attributeGroup ref="FileAlias"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="environment">
+        <xs:annotation><xs:documentation>An environment, id e....: its name (title), what it is for (text), and
+            notes.</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" ref="notes"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="notes" type="xs:string">
+        <xs:annotation><xs:documentation>Notes on the environment: its size, who looks after it, where its settings and
+            secrets are kept, never a secret itself.</xs:documentation></xs:annotation>
+    </xs:element>
+    <xs:element name="migration">
+        <xs:annotation><xs:documentation>A migration item, id m....: what comes from the old source (title), how (text) and
+            how it is checked. Its links name the entity or field it goes to (type maps) and the service or data file
+            that does it (type implements).</xs:documentation></xs:annotation>
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element minOccurs="0" ref="text"/>
+                <xs:element minOccurs="0" ref="check"/>
+                <xs:element minOccurs="0" maxOccurs="unbounded" ref="link"/>
+            </xs:sequence>
+            <xs:attributeGroup ref="ItemIdentity"/>
+            <xs:attribute name="title" type="xs:string"/>
+        </xs:complexType>
+    </xs:element>
+    <xs:element name="check" type="xs:string">
+        <xs:annotation><xs:documentation>How the migrated data is checked: a count, a total, a sample
+            compared.</xs:documentation></xs:annotation>
     </xs:element>
 
     <!-- ===== Review ===== -->

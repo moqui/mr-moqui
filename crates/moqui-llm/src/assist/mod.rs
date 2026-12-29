@@ -37,12 +37,14 @@
 mod adjust;
 pub mod audit;
 mod canvas;
+pub(crate) mod documents;
 mod extras;
 pub mod files;
 mod history;
 mod mode;
 pub(crate) mod page;
 pub(crate) mod pictures;
+mod private;
 pub mod prompts;
 pub(crate) mod read;
 pub(crate) use read::surface_agents;
@@ -61,7 +63,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
-use moqui_core::context::{ErrorKind, ExecutionContext, ExecutionContextFactory};
+use moqui_core::context::{client_text, is_refusal_kind, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
@@ -104,11 +106,13 @@ pub const CALLS: &[&str] = &[
     "answer",
     "feedback",
     "tasks",
+    "stopWatch",
     "prompts",
     "mentions",
     "queued",
     "attachments",
     "attachment",
+    "document",
     "transcribe",
     "speak",
     "textAction",
@@ -120,6 +124,7 @@ pub const CALLS: &[&str] = &[
     "settings",
     "summarize",
     "mode",
+    "private",
     "page",
     "canvasState",
     "canvasAction",
@@ -178,17 +183,26 @@ impl DrawerError {
     }
 
     /// The error of a failed operation: a tarpit is 429 with its seconds, an unavailable database or pool 503, an
-    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, anything else 500.
+    /// authorization failure 403, a sign-in needed (a user who cannot be logged in) 401, and a refusal by its kind as a
+    /// service refuses it (MD5-5): a thing that is not there 404 `not_found` (a model the caller named that is not
+    /// configured, [`crate::registry::Registry::resolve_model`]), one not in a state that takes this 409 `conflict` (a
+    /// model turned off), any other refusal 400 `invalid`; anything else, a fault, 500. The text is the client text of the
+    /// error ([`moqui_core::context::client_text`]): a script's stack and the other indented diagnostic lines are left
+    /// to the log.
     pub fn of(error: &Error) -> Self {
+        let text = client_text(error.message());
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => Self {
                 retry_after: retry_after_of(error),
-                ..Self::new(429, "tarpit", error.message())
+                ..Self::new(429, "tarpit", text)
             },
-            ErrorKind::Unavailable => Self::new(503, "unavailable", error.message()),
-            ErrorKind::Unauthorized => Self::new(403, "refused", error.message()),
-            ErrorKind::AuthenticationRequired => Self::new(401, "unauthorized", error.message()),
-            _ => Self::new(500, "failed", error.message()),
+            ErrorKind::Unavailable => Self::new(503, "unavailable", text),
+            ErrorKind::Unauthorized => Self::new(403, "refused", text),
+            ErrorKind::AuthenticationRequired => Self::new(401, "unauthorized", text),
+            ErrorKind::NotFound => Self::new(404, "not_found", text),
+            ErrorKind::Conflict => Self::conflict(text),
+            kind if is_refusal_kind(kind) => Self::invalid(text),
+            _ => Self::new(500, "failed", text),
         }
     }
 
@@ -412,6 +426,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "conversations" => read::conversations(&caller, params),
         "conversation" => read::conversation(&caller, params),
         "tasks" => read::tasks(&caller),
+        "stopWatch" => write::stop_watch(&caller, params),
         "prompts" => read::prompts(&caller, params),
         "mentions" => read::mentions(&caller, params),
         "turn" => write::turn(&caller, params),
@@ -422,6 +437,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "exportConversation" => history::export(&caller, params),
         "summarize" => write::summarize(&caller, params),
         "mode" => mode::mode(&caller, params),
+        "private" => private::private(&caller, params),
         "page" => page::page(&caller, params),
         "retry" => write::retry(&caller, params),
         "follow" => write::follow(&caller, params),
@@ -439,6 +455,7 @@ pub fn call(name: &str, params: &Params) -> Answer {
         "feedback" => write::feedback(&caller, params),
         "queued" => extras::queued(&caller, params),
         "attachments" => files::attachments(&caller, params),
+        "document" => documents::details(&caller, params),
         "attachment" => files::download(&caller, params).map(|()| Json::Null),
         "transcribe" => extras::transcribe(&caller, params),
         "speak" => extras::speak(&caller, params),

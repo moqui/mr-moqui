@@ -80,7 +80,12 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
         "max-age=86400, must-revalidate, public",
         false,
     ),
-    ("screen-secure", "Strict-Transport-Security", "max-age=31536000", false),
+    (
+        "screen-secure",
+        "Strict-Transport-Security",
+        "max-age=31536000; includeSubDomains",
+        false,
+    ),
     (
         "screen-render",
         "Cache-Control",
@@ -90,12 +95,20 @@ const DEFAULT_RESPONSE_HEADERS: &[(&str, &str, &str, bool)] = &[
     (
         "screen-render",
         "Content-Security-Policy",
-        "frame-ancestors 'none'; form-action 'self';",
+        "frame-ancestors 'none'; form-action 'self'; object-src 'none'; base-uri 'none'; \
+         script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'; worker-src 'self' blob:",
         false,
     ),
     ("screen-render", "X-Frame-Options", "sameorigin", true),
     ("screen-render", "X-XSS-Protection", "1; mode=block", false),
     ("screen-render", "X-Content-Type-Options", "nosniff", true),
+    (
+        "screen-render",
+        "Cross-Origin-Opener-Policy",
+        "same-origin-allow-popups",
+        false,
+    ),
+    ("screen-signed-in", "Cross-Origin-Resource-Policy", "same-site", false),
     ("cors-actual", "Vary", "Origin", false),
     ("cors-actual", "Access-Control-Allow-Credentials", "true", false),
     (
@@ -237,11 +250,15 @@ pub struct BootOptions {
     /// on a model-only boot (`moqui refs`, `moqui check`, `moqui lsp`). The conf, XSDs and templates stay the framework
     /// directory's; its entities and services are not loaded, the component's are in their place.
     pub framework_component: Option<PathBuf>,
-    /// A boot that only reads another project's artifacts inside a running process (a dev server answering about a
-    /// Moqui checkout that is not its runtime): the process is left as it is. No `runtime/.env` or default property is
-    /// applied, the work runs inline (no worker threads, no scheduler), no tool factory or resource provider of the conf
-    /// is started, no extension's after-boot hook or session hook runs, a `service-type` whose runner is not linked is
-    /// logged and left out, and the factory is not the last booted one that locations fall back to.
+    /// A boot that only reads a project's artifacts, inside a running process (a dev server answering about a Moqui
+    /// checkout that is not its runtime) or for a command that reads files (`moqui check`): the process is left as it
+    /// is, and the project's conf chooses nothing that runs. No `runtime/.env` or default property is applied, the
+    /// conf's default locale and time zone do not become the process's, no seal is opened or made and no secret, no
+    /// `http(s)` location is fetched, the work runs inline (no worker threads, no scheduler), no tool factory or
+    /// resource provider of the conf is started, no extension's after-boot hook or session hook runs, a `service-type`
+    /// whose runner is not linked is logged and left out, a service of a Rust function that is not there is read as the
+    /// others are, and the factory is not the last booted one that locations fall back to
+    /// ([`ExecutionContextFactory::resolve_locations`]).
     pub artifacts_only: bool,
     /// The seal's gate (plans/archive/Sealed-Secrets.md §3.3), run right after the conf is merged, before the generated secrets,
     /// the database and every listener: a server passes the host's, which opens the operator socket and waits there
@@ -317,10 +334,11 @@ impl ExecutionContextFactory {
             )));
         }
         // runtime/.env before the first merge, so its conf names (plans/archive/Conf-Paths.md §3) are in every merge, component
-        // discovery's too; MOQUI_CONF was chosen without it
+        // discovery's too; MOQUI_CONF was chosen without it. Another project's never becomes this process's table: its
+        // conf merge reads the file by itself.
         let env_path = runtime_dir.join(".env");
         ensure_env_readable(&env_path)?;
-        if env_path.is_file() {
+        if env_path.is_file() && !options.artifacts_only {
             env::load_dotenv_file(&env_path)?;
         }
         let phase = std::time::Instant::now();
@@ -434,10 +452,16 @@ impl ExecutionContextFactory {
         if let Some(before_init) = &options.before_init {
             before_init(&conf_node)?;
         }
-        crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
-        crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(&conf_node, super::conf_env::TIME_ZONE));
+        if !artifacts_only {
+            crate::l10n::init_server_locale(&super::conf_env::conf_attribute(&conf_node, super::conf_env::LOCALE));
+            crate::l10n::init_server_time_zone(&super::conf_env::conf_attribute(
+                &conf_node,
+                super::conf_env::TIME_ZONE,
+            ));
+        }
         let entity = Arc::new(RwLock::new(None));
-        let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity));
+        let resource = ResourceFacade::new(runtime_dir.clone(), component_roots(&components), Arc::clone(&entity))
+            .with_artifacts_only(artifacts_only);
         tracing::info!("Resource Facade initialized");
         let cache = CacheFacade::from_conf(&conf_node)?;
         tracing::info!("Cache Facade initialized");
@@ -513,8 +537,10 @@ impl ExecutionContextFactory {
         *write(&RUNNING) = Arc::downgrade(&factory);
         factory.pools.attach(&factory);
         // The host calls cluster::start after the entity facade is installed.
+        crate::outbound::install_conf();
         install_session_flush(&factory);
         crate::user::session::install_session_end(&factory);
+        crate::watch::cluster::install(&factory);
         crate::live_settings::install(&factory);
         Ok(factory)
     }
@@ -553,17 +579,7 @@ impl ExecutionContextFactory {
     /// Java's `waitWorkerPoolEmpty(retryLimit)`: wait up to `retry_limit` times 100 ms for the async service work to
     /// finish. Queued inline work runs here. Returns whether the pool is empty.
     pub fn wait_worker_pool_empty(&self, retry_limit: u32) -> bool {
-        for attempt in 0..=retry_limit {
-            self.pools.run_pending();
-            let status = self.pools.status();
-            if status.active == 0 && status.queued == 0 && self.pools.pending() == 0 {
-                return true;
-            }
-            if attempt < retry_limit {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }
-        false
+        self.pools.wait_empty(retry_limit)
     }
 
     /// Write dirty `moqui.server.HttpSession` rows. The host calls this on shutdown so an
@@ -587,6 +603,17 @@ impl ExecutionContextFactory {
     }
 
     pub fn new_context(self: &Arc<Self>) -> ExecutionContext {
+        self.context_for_spec(false)
+    }
+
+    /// Only the server test runner creates a fixture context, one per JS spec. A request, a worker,
+    /// and another context from this factory have no fixture grant, even during a test run.
+    #[doc(hidden)]
+    pub fn new_spec_context(self: &Arc<Self>) -> ExecutionContext {
+        self.context_for_spec(true)
+    }
+
+    fn context_for_spec(self: &Arc<Self>, server_spec: bool) -> ExecutionContext {
         ExecutionContext {
             state: Rc::new(ContextState {
                 factory: Arc::clone(self),
@@ -594,8 +621,12 @@ impl ExecutionContextFactory {
                 artifacts: RefCell::new(ArtifactStack::new()),
                 session: RefCell::new(crate::user::Memory::default()),
                 user_context: RefCell::new(std::collections::BTreeMap::new()),
+                page_suite: RefCell::new(None),
+                install_worker: std::cell::Cell::new(false),
+                spec_fixture: server_spec.then(RefCell::default),
                 agent_origin: RefCell::new(None),
                 listener_origin: RefCell::new(None),
+                operator: std::cell::Cell::new(None),
                 shared_map: RefCell::new(indexmap::IndexMap::default()),
                 #[cfg(feature = "telemetry")]
                 telemetry: std::cell::OnceCell::new(),
@@ -644,6 +675,13 @@ impl ExecutionContextFactory {
             .register_components(components.iter().map(|info| (info.name.clone(), info.location.clone())));
         super::locate::remember(&self.framework_dir, &components);
         self.components.store(Arc::new(components));
+    }
+
+    /// Resolve the locations asked with no execution context entered in this factory's components, as those of the last
+    /// full boot do ([`super::locate`]): for a command whose process reads this one project, booted
+    /// [`BootOptions::artifacts_only`].
+    pub fn resolve_locations(&self) {
+        super::locate::remember(&self.framework_dir, &self.components());
     }
 
     /// Whether the conf merge takes each component's `test/MoquiConf.xml` (a `moqui test` run).
@@ -763,9 +801,16 @@ impl ExecutionContextFactory {
         self.native_tools.names()
     }
 
-    /// The tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`.
+    /// The conf's tool factories that give a TypeScript type for their instance, as (name, type), for `moqui types`:
+    /// from the factories linked into this binary, none of them started.
     pub fn tool_type_declarations(&self) -> Vec<(String, &'static str)> {
-        self.native_tools.type_declarations()
+        MNode::parse_shared("moqui-conf", &self.conf_text())
+            .map_err(Error::from)
+            .and_then(|conf| self.native.tool_type_declarations(&conf))
+            .unwrap_or_else(|err| {
+                tracing::error!("The types of the tools were not read from the conf: {err}");
+                Vec::new()
+            })
     }
 
     /// Bind a `type="rust"` service location to a closure for this factory, beside the linked catalogue's functions. For
@@ -840,10 +885,16 @@ impl ExecutionContextFactory {
         self.conf().user_facade_attr(child, name)
     }
 
-    /// The `name`s of the `user-facade` `authz` children named `element` (`sealed-permission`, `privileged-group`),
-    /// which components add to the lists of the attributes.
+    /// The `name`s of the `user-facade` `authz` children named `element` (`sealed-permission`, `privileged-group`,
+    /// `recent-auth-job`), which components add to the framework's lists.
     pub fn authz_names(&self, element: &str) -> Vec<String> {
         self.conf().authz_names(element)
+    }
+
+    /// The values that others may set of the preference `key`, which only its user sets otherwise (`user-facade` `authz`
+    /// `own-preference`); none for a preference the conf does not name.
+    pub fn own_preference(&self, key: &str) -> Option<Vec<String>> {
+        self.conf().own_preference(key)
     }
 
     /// The root URL of a conf `webapp` for a render with no request: Java's `makeWebappHost` with no
@@ -1294,6 +1345,7 @@ impl ExecutionContextFactory {
 
     /// Install the entity facade. `dbresource://` reads and writes through it.
     pub fn set_entity(&self, facade: EntityFacade) {
+        crate::watch::attached(self, &facade);
         *write(&self.entity) = Some(facade);
     }
 
@@ -1358,11 +1410,20 @@ struct ContextState {
     /// `ec.user.context`: values for this execution context's user, such as the organizations `setup#UserOrganizationInfo`
     /// finds, that entity filter maps read.
     user_context: RefCell<std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+    /// The suite of apps of the page this context works for ([`ExecutionContext::page_suite`]).
+    page_suite: RefCell<Option<String>>,
+    /// A continuation of an unrestricted data file, set on its own worker context by the queue only.
+    install_worker: std::cell::Cell<bool>,
+    /// An explicit disableAuthz in the JS spec itself binds its fixture grant to one signed-in actor.
+    spec_fixture: Option<RefCell<Option<String>>>,
     /// The agent run this context works for ([`AgentOrigin`]), which entity hooks deep in a service call read.
     agent_origin: RefCell<Option<AgentOrigin>>,
     /// The listener this context's work came over when no request of its own says so: the SSH server's terminal
     /// client, whose renders and services each run in a context of their own ([`crate::listeners::origin`]).
     listener_origin: RefCell<Option<String>>,
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`ExecutionContext::operator`]).
+    operator: std::cell::Cell<Option<u32>>,
     /// `ec.context.sharedMap`: one map for the execution context, shared by every service call and script in it.
     shared_map: RefCell<moqui_lib::object::ValueMap>,
     #[cfg(feature = "telemetry")]
@@ -1372,6 +1433,32 @@ struct ContextState {
     /// The guard of a script's `ec.artifactExecution.disableAuthz()`, held until `enableAuthz()`, the end of the
     /// [`AuthzScope`] it was taken in (which sets the caller's aside and puts it back) or the end of the context.
     script_authz: Rc<RefCell<Option<AuthzGuard>>>,
+}
+
+/// [`ExecutionContext::keep_user_context`].
+#[must_use = "dropping the guard puts the user context back"]
+pub struct UserContextScope {
+    saved: std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    state: Rc<ContextState>,
+}
+
+impl Drop for UserContextScope {
+    fn drop(&mut self) {
+        *self.state.user_context.borrow_mut() = std::mem::take(&mut self.saved);
+    }
+}
+
+/// [`ExecutionContext::enter_page_suite`].
+#[must_use = "dropping the guard puts the page's suite back"]
+pub(crate) struct PageSuiteScope {
+    saved: Option<String>,
+    state: Rc<ContextState>,
+}
+
+impl Drop for PageSuiteScope {
+    fn drop(&mut self) {
+        self.state.page_suite.replace(self.saved.take());
+    }
 }
 
 impl ExecutionContext {
@@ -1408,6 +1495,55 @@ impl ExecutionContext {
     /// The `ec.user.context` map.
     pub fn user_context(&self) -> RefMut<'_, std::collections::BTreeMap<String, moqui_lib::object::Value>> {
         self.state.user_context.borrow_mut()
+    }
+
+    /// The `ec.user.context` map as it is, put back when the guard drops however the work ends: a nested render or a shell
+    /// provider sets what its own app is of, which is never what its caller goes on with.
+    pub fn keep_user_context(&self) -> UserContextScope {
+        UserContextScope {
+            saved: self.state.user_context.borrow().clone(),
+            state: Rc::clone(&self.state),
+        }
+    }
+
+    /// The suite of apps (`shell-providers` `suite`) of the page this context works for, as [`crate::screen::shell`] settles it from the
+    /// request; empty for the shell of the theme. None with no page: a job, a socket, work done as another user, whose
+    /// context is one of its own.
+    pub fn page_suite(&self) -> Option<String> {
+        self.state.page_suite.borrow().clone()
+    }
+
+    /// Work for a page of `suite` until the guard drops.
+    pub(crate) fn enter_page_suite(&self, suite: Option<String>) -> PageSuiteScope {
+        PageSuiteScope {
+            saved: self.state.page_suite.replace(suite),
+            state: Rc::clone(&self.state),
+        }
+    }
+
+    pub(crate) fn install_worker(&self) -> bool {
+        self.state.install_worker.get()
+    }
+
+    pub(crate) fn enter_install_worker(&self) -> impl Drop + '_ {
+        struct Install<'a>(&'a std::cell::Cell<bool>, bool);
+        impl Drop for Install<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+        Install(&self.state.install_worker, self.state.install_worker.replace(true))
+    }
+
+    /// The system user of the `moqui operator` command this context runs a service for
+    /// ([`crate::service::call_as_operator`], the one place that sets it); none for a request, a job, a queued call or a
+    /// script, which have no way to set it.
+    pub(crate) fn operator(&self) -> Option<u32> {
+        self.state.operator.get()
+    }
+
+    pub(crate) fn set_operator(&self, uid: u32) {
+        self.state.operator.set(Some(uid));
     }
 
     /// The agent run this context works for: a step job of an agent run sets it after its login, so a trigger's entity
@@ -1456,8 +1592,8 @@ impl ExecutionContext {
     }
 
     /// Set the agent run this context works for. An origin with a narrowing ([`AgentOrigin::withheld`]) sets it on this
-    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (a
-    /// login as another user drops it) and with nothing on the artifact stack (a frame already there keeps the
+    /// context's session too, as [`crate::user::withhold::set_withheld`] does: call this after the context's login (the
+    /// narrowing is that user's) and with nothing on the artifact stack (a frame already there keeps the
     /// authorization it was decided with; it is set anyway and an error logged). An origin without a narrowing, one
     /// whose narrowing is empty (a user who turned nothing off), and `None` leave the session's narrowing as it is
     /// ([`crate::user::withhold::scoped_withheld`] lifts it). An origin that carries only a narrowing
@@ -1563,13 +1699,68 @@ impl ExecutionContext {
         tarpit: Tarpit,
         parameters: Option<&std::collections::BTreeMap<String, moqui_lib::object::Value>>,
     ) -> Result<(), Error> {
+        self.push_frame_checked((artifact_type, name, action), authz, tarpit, parameters, false)
+    }
+
+    /// Ordinary synchronous service dispatch. Queue checks, permission probes and manual pushes
+    /// take the normal path even in a spec.
+    pub(crate) fn push_sync_service(
+        &self,
+        name: &str,
+        action: &str,
+        authz: Authz,
+        parameters: &std::collections::BTreeMap<String, moqui_lib::object::Value>,
+    ) -> Result<(), Error> {
+        self.push_frame_checked(
+            ("AT_SERVICE", name, action),
+            authz,
+            Tarpit::Count,
+            Some(parameters),
+            true,
+        )
+    }
+
+    fn push_frame_checked(
+        &self,
+        (artifact_type, name, action): (&str, &str, &str),
+        authz: Authz,
+        tarpit: Tarpit,
+        parameters: Option<&std::collections::BTreeMap<String, moqui_lib::object::Value>>,
+        sync_service: bool,
+    ) -> Result<(), Error> {
         let StackAuthz {
-            last,
+            mut last,
             ancestor_deny,
             authz_disabled,
         } = self.stack_authz_state();
         // A frame of an isolated check asks whether the user may (a menu item, a link), it is not a use: Java's isAccess.
         let is_access = !self.state.artifacts.borrow().in_isolated_check();
+        if let Some(actor) = &self.state.spec_fixture {
+            // An ordinary inherited ALLOW, after the user's real grant or denial. The spec is
+            // below a nested call only. Do not replace a real grant or a narrowed session.
+            if is_access
+                && !ancestor_deny
+                && (sync_service || artifact_type == "AT_ENTITY")
+                && self.top_authz_info().is_some()
+                && last.as_ref().is_none_or(|frame| frame.authz_type.is_none())
+                && self.agent_origin().is_none()
+                && crate::user::session::device_scope().is_none()
+                && !crate::user::session::identity_held()
+                && crate::user::withhold::withheld().is_none()
+            {
+                if let Some(id) = actor.borrow().as_deref() {
+                    if crate::user::current_user_id()?.as_deref() == Some(id) {
+                        let mut fixture = AuthInfo {
+                            spec_fixture: true,
+                            granted: Some(true),
+                            ..AuthInfo::default()
+                        };
+                        fixture.anonymous_all(id);
+                        last = Some(fixture);
+                    }
+                }
+            }
+        }
         // The decision reads entities, which push their own frames, so no borrow is held here.
         let permit = crate::user::Permit {
             requires_authz: authz == Authz::Required,
@@ -1603,7 +1794,8 @@ impl ExecutionContext {
         let artifacts = self.state.artifacts.borrow();
         let (last, ancestor_deny) = artifacts.authz_state();
         StackAuthz {
-            last,
+            // Never offer a fixture to permission probes or work registered for later.
+            last: last.filter(|frame| !frame.spec_fixture),
             ancestor_deny,
             authz_disabled: artifacts.authz_disabled(),
         }
@@ -1663,7 +1855,33 @@ impl ExecutionContext {
             );
         }
         self.state.artifacts.borrow_mut().pop()?;
+        self.emit_validation_events();
         Ok(())
+    }
+
+    /// The validation errors added while the frame ran, each as a `moqui.form.validation` client event with its form
+    /// (or service), field and rule, never its message (telemetry/client.rs [`crate::telemetry::client::emit`]).
+    fn emit_validation_events(&self) {
+        let events = {
+            let Ok(mut messages) = self.state.messages.try_borrow_mut() else {
+                return;
+            };
+            if !messages.has_validation_events() {
+                return;
+            }
+            messages.take_validation_events()
+        };
+        for event in events {
+            crate::telemetry::client::emit(
+                self.factory(),
+                "moqui.form.validation",
+                &[
+                    ("moqui.form.name", moqui_lib::object::Value::String(event.form)),
+                    ("moqui.form.field", moqui_lib::object::Value::String(event.field)),
+                    ("moqui.validation.rule", moqui_lib::object::Value::string(event.rule)),
+                ],
+            );
+        }
     }
 
     /// Set the artifact subtype; the legacy parameter argument is accepted without retention.
@@ -1791,7 +2009,14 @@ impl ExecutionContext {
     /// and a guard taken here under a guard of Rust code (a service called with authorization disabled, such as the
     /// shell counts service) would outlive that guard and leave the whole context unchecked.
     pub fn script_disable_authz(&self) -> bool {
-        if self.authz_disabled() {
+        let disabled = self.authz_disabled();
+        if let Some(actor) = &self.state.spec_fixture {
+            // A disabled Rust guard can never start a spec fixture.
+            if (!disabled || self.state.script_authz.borrow().is_some()) && self.top_authz_info().is_none() {
+                *actor.borrow_mut() = crate::user::current_user_id().ok().flatten();
+            }
+        }
+        if disabled {
             return true;
         }
         *self.state.script_authz.borrow_mut() = Some(self.disable_authz());
@@ -1801,8 +2026,36 @@ impl ExecutionContext {
     /// Java's `enableAuthz()` for a script: drops the guard of [`Self::script_disable_authz`]. A guard Rust code
     /// holds stays in force.
     pub fn script_enable_authz(&self) {
+        if self.state.spec_fixture.is_some() && self.top_authz_info().is_none() {
+            self.end_spec_fixture();
+        }
         let guard = self.state.script_authz.borrow_mut().take();
         drop(guard);
+    }
+
+    pub(crate) fn end_spec_fixture(&self) {
+        if let Some(actor) = &self.state.spec_fixture {
+            actor.borrow_mut().take();
+        }
+    }
+
+    /// A spec running with its root script guard held can change the actor of its fixture.
+    /// A login in a service, under a one-call bypass or on a device ends that fixture instead.
+    pub(crate) fn spec_login(&self, user_id: &str) {
+        if let Some(actor) = &self.state.spec_fixture {
+            let root = self.state.script_authz.borrow().is_some() && self.top_authz_info().is_none();
+            *actor.borrow_mut() = root.then(|| user_id.to_string());
+        }
+    }
+
+    /// Only the server spec's own synchronous JS builder can start a one-call fixture.
+    pub(crate) fn spec_call_fixture(&self) -> Option<SpecCallFixture> {
+        let actor = self.state.spec_fixture.as_ref()?;
+        if self.authz_disabled() || self.top_authz_info().is_some() || self.in_service_body() {
+            return None;
+        }
+        *actor.borrow_mut() = crate::user::current_user_id().ok().flatten();
+        Some(SpecCallFixture(self.handle()))
     }
 
     /// Java's `disableEntityEca`: entity ECA rules do not run for writes of this context until
@@ -1921,11 +2174,33 @@ impl ExecutionContext {
         Some(body(&current))
     }
 
+    /// `read` of the current context's session, `None` with no context or while either is borrowed. It never panics and
+    /// takes no handle, so the log and the panic hook may call it wherever they run.
+    pub(crate) fn try_current_session<R>(read: impl FnOnce(&crate::user::Memory) -> R) -> Option<R> {
+        ENTERED
+            .try_with(|slot| {
+                let slot = slot.try_borrow().ok()?;
+                let session = slot.last()?.state.session.try_borrow().ok()?;
+                Some(read(&session))
+            })
+            .ok()
+            .flatten()
+    }
+
     /// Another handle to this context's state, for the thread-local slot.
     pub(crate) fn handle(&self) -> ExecutionContext {
         ExecutionContext {
             state: Rc::clone(&self.state),
         }
+    }
+}
+
+/// Limit a spec's per-call disable to that synchronous call, including on failure.
+pub(crate) struct SpecCallFixture(ExecutionContext);
+
+impl Drop for SpecCallFixture {
+    fn drop(&mut self) {
+        self.0.end_spec_fixture();
     }
 }
 
@@ -2344,6 +2619,7 @@ impl ExecutionContextFactory {
         });
         factory.pools.attach(&factory);
         crate::user::session::install_session_end(&factory);
+        crate::watch::cluster::install(&factory);
         crate::live_settings::install(&factory);
         factory.new_context()
     }

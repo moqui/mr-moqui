@@ -21,6 +21,13 @@
     // A datetime-local value with a T between date and time becomes the timestamp text the server reads.
     const normalizeDateTime = (value) => (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value || "") ? value.replace("T", " ") : value);
 
+    // What a number input sends is 65000.5 in every locale. Where the user's numbers have a decimal comma the server would read
+    // 1.234 as 1,234, so that is sent as 1.2340 (sendNumbers of MoquiLib.js).
+    const decimalComma = (locale) => {
+        try { return new Intl.NumberFormat(locale || "en").format(0.5).indexOf(".") < 0; } catch (err) { return false; }
+    };
+    const sentNumber = (value, locale) => (/^-?\d{1,3}\.\d{3}$/.test(value || "") && decimalComma(locale) ? value + "0" : value);
+
     const excludeEmptyFields = (data) => {
         const empty = Array.from(data.entries()).filter(([, value]) => value === "" || value === null || value === undefined).map(([name]) => name);
         empty.forEach((name) => data.delete(name));
@@ -177,8 +184,10 @@
     };
 
     // Quick entry in a drop-down search (a barcode scanner types fast and ends with ENTER or TAB): the key waits while options
-    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed.
-    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || 500));
+    // load and until `quiet` ms have passed since the last key, so it acts on the options of what was typed. moqui.quickKeys has
+    // how long that is (tests set it).
+    const quickKeys = { quiet: 500 };
+    const quickKeyWaits = (loading, lastKeyTime, now, quiet) => !!loading || (lastKeyTime > 0 && now - lastKeyTime < (quiet || quickKeys.quiet));
 
     // The value a select keeps when its options are replaced: the current values still offered, or, as a native single
     // select with no empty option, the first option.
@@ -219,8 +228,16 @@
         return hex.slice(0, 8) + "-" + hex.slice(8, 12) + "-" + hex.slice(12, 16) + "-" + hex.slice(16, 20) + "-" + hex.slice(20);
     };
 
-    const pure = { normalizeDateTime, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
-        datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId };
+    // A link a notification may follow, the same rule as MoquiLib.js's followableLink: a path, or an http, https, mailto or
+    // tel URL, the spaces around it cut; else null, also for one with a control character anywhere.
+    const followableLink = (link) => {
+        const given = String(link == null ? "" : link), text = given.trim();
+        const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(text);
+        return text && !/[\u0000-\u001f\u007f-\u009f]/.test(given) && (!scheme || ["http", "https", "mailto", "tel"].includes(scheme[1].toLowerCase())) ? text : null;
+    };
+
+    const pure = { normalizeDateTime, sentNumber, excludeEmptyFields, parseJson, queryString, optionList, dependsParams, orderByValue, treeNodes, editableOptions,
+        datePattern, dateKey, quickKeyWaits, keptValue, scanOutcome, scanIntent, scanEndsWithTab, scanId, followableLink };
 
     // ---------- the browser client ----------
 
@@ -391,11 +408,47 @@
             })).catch((err) => notify(String(err.message || err), "danger"));
     };
 
+    // The "Confirm it is you" step (moqui.reauth, /js/WebrootReAuth.js), loaded when a form needs it.
+    const withReAuth = () => (root.moqui.reauth ? Promise.resolve() : loadScript("/js/WebrootReAuth.js")).then(() => root.moqui.reauth);
+    // A form whose transition needs a recent sign-in asks before it is sent, so a file in it is sent once and stays chosen when
+    // the user cancels. The server checks too.
+    const initRecentAuth = (form) => {
+        let confirmed = false;
+        let asking = false;
+        form.addEventListener("submit", (event) => {
+            if (confirmed) { confirmed = false; return; }
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (asking) return;
+            asking = true;
+            const submitter = event.submitter;
+            withReAuth().then((reauth) => reauth.ensure()).finally(() => { asking = false; }).then(() => {
+                confirmed = true;
+                form.requestSubmit(submitter && submitter.form === form ? submitter : undefined);
+            }, (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+        });
+    };
+
+    // A link whose transition needs one (a download): the browser follows it once the user confirmed, and stays on the page.
+    let linkAsking = false;
+    const followRecentAuth = (link) => {
+        if (linkAsking) return;
+        linkAsking = true;
+        withReAuth().then((reauth) => reauth.ensure()).finally(() => { linkAsking = false; }).then(() => root.location.assign(link.href),
+            (err) => { if (!err || err.reasonCode !== "cancelled") notify(String((err && (err.errors || err.message)) || err), "danger"); });
+    };
+
     const initForm = (form) => {
-        // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T
+        // first, so nothing else takes the submit it holds
+        if (form.hasAttribute("data-recent-auth")) initRecentAuth(form);
+        // datetime-local values go to the server as "yyyy-MM-dd HH:mm" and not with a T, number values as sentNumber has them
         form.addEventListener("formdata", (event) => {
             Array.from(form.elements).forEach((field) => {
                 if (field.type === "datetime-local" && field.name && field.value) event.formData.set(field.name, normalizeDateTime(field.value));
+                if (field.type === "number" && field.name && event.formData.has(field.name)) {
+                    const sent = sentNumber(field.value, doc.documentElement.lang);
+                    if (sent !== field.value) event.formData.set(field.name, sent);
+                }
             });
             if (form.dataset.excludeEmptyFields === "true") excludeEmptyFields(event.formData);
         });
@@ -434,10 +487,11 @@
 
     const readValue = (id) => { const field = doc.getElementById(id); return field ? field.value : ""; };
 
-    const fetchOptions = (node, term) => {
+    // selected: the value whose label is asked for, with it as the term too, as the server's own render does (getFieldTransitionValue).
+    const fetchOptions = (node, term, selected) => {
         const params = dependsParams(parseJson(node.dataset.depends, []), readValue, node.hasAttribute("data-optional"));
         if (!params) return Promise.resolve(null);
-        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }))
+        return askJson(node, node.dataset.url, Object.assign({}, parseJson(node.dataset.params, {}), params, { term: term || "" }, selected ? { selected } : null))
             .then((data) => optionList(data, node.dataset.value, node.dataset.label === "load" ? "label" : node.dataset.label));
     };
 
@@ -615,7 +669,7 @@
                 instance.on("change", (value) => { if (note) note.textContent = instance.options[value] ? instance.options[value].text : value; });
                 // The text of the value the page started with comes from the transition when the page did not give it.
                 if (select.dataset.label === "load" && select.value) {
-                    fetchOptions(select, select.value).then((options) => {
+                    fetchOptions(select, select.value, select.value).then((options) => {
                         const hit = (options || []).find((item) => item.value === select.value);
                         if (hit) { instance.updateOption(hit.value, { value: hit.value, text: hit.text }); if (note) note.textContent = hit.text; }
                     });
@@ -630,10 +684,16 @@
     };
 
     const initDefault = (input) => {
+        let given = null;
         const fill = () => {
             const params = dependsParams(parseJson(input.dataset.depends, []), readValue, input.hasAttribute("data-optional"));
             if (!params) return;
-            ask(input, input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => { input.value = text; });
+            ask(input, input.dataset.url, Object.assign({}, parseJson(input.dataset.params, {}), params)).then((r) => r.text()).then((text) => {
+                // a text area keeps what was typed: only an empty one, or the text given before, is replaced
+                if (input.tagName === "TEXTAREA" && input.value && input.value !== given) return;
+                input.value = text;
+                given = input.value;
+            });
         };
         onDepends(input, fill);
         fill();
@@ -786,8 +846,10 @@
     // ---------- click to edit ----------
 
     const initEditable = (node) => {
+        // while the value of now is asked for, a second click would draw the editor again, over what is typed in the first
+        let asking = false;
         node.addEventListener("click", () => {
-            if (node.querySelector("form")) return;
+            if (asking || node.querySelector("form")) return;
             const originalHtml = node.innerHTML;
             const original = node.dataset.empty === "true" ? "" : node.textContent;
             const widget = node.dataset.widget;
@@ -822,15 +884,20 @@
                     }).catch((err) => { restore(); notify(String(err.message || err), "danger"); });
                 });
             };
+            const askValue = (currentValue, loaded) => {
+                asking = true;
+                post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue })).then((response) => {
+                    if (!response.ok) throw new Error(response.status + " " + response.statusText);
+                    return response.text();
+                }).then(loaded).catch((err) => notify(String(err.message || err), "danger")).finally(() => { asking = false; });
+            };
             if (widget === "select") {
                 const given = parseJson(node.dataset.options, []);
                 const current = node.dataset.value !== undefined ? node.dataset.value : ((given.find((option) => option.label === original) || {}).value ?? original);
                 if (node.dataset.loadUrl) {
-                    post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: current })).then((r) => r.json())
-                        .then((answer) => { const loaded = editableOptions(answer); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); })
-                        .catch((err) => notify(String(err.message || err), "danger"));
+                    askValue(current, (text) => { const loaded = editableOptions(JSON.parse(text)); render(loaded.selected !== undefined ? String(loaded.selected) : current, loaded.options); });
                 } else render(current, given);
-            } else if (node.dataset.loadUrl) post(node.dataset.loadUrl, Object.assign({}, parseJson(node.dataset.loadParams, {}), { currentValue: original })).then((r) => r.text()).then((text) => render(text));
+            } else if (node.dataset.loadUrl) askValue(original, (text) => render(text));
             else render(original);
         });
     };
@@ -937,7 +1004,7 @@
         each(scope, "dialog", initDialog);
         each(scope, "[data-load]:not(dialog)", (node) => load(node));
         each(scope, "select[data-ts]", initSelect);
-        each(scope, "input[data-default]", initDefault);
+        each(scope, "input[data-default], textarea[data-default]", initDefault);
         each(scope, "span.scan-input", initScan);
         each(scope, "[data-dynamic]:not(nav)", initDynamicDisplay);
         each(scope, ".tree", initTree);
@@ -974,7 +1041,25 @@
         input.dispatchEvent(new Event("change", { bubbles: true }));
     };
 
+    // A link to another site on the page of a guarded account (the meta moqui-outside of Header.html.fancy), however it is followed: the
+    // user is shown all of its address and opens it, or gets the address alone, to read and copy (as WebrootVue.qvt.js onOutsideClick).
+    const onOutsideLink = (event) => {
+        const meta = $("meta[name=moqui-outside]");
+        const link = meta && event.target.closest && event.target.closest("a[href], area[href]");
+        if (!link || event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
+        let url;
+        try { url = new URL(link.getAttribute("href"), root.location.href); } catch (err) { return; }
+        if (!/^https?:$/.test(url.protocol) || url.origin === root.location.origin || url.hostname === (meta.dataset.host || "").replace(/:\d+$/, "")) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (event.type === "dragstart") return;
+        const note = meta.content.replace("{host}", () => url.host);
+        if (meta.dataset.opens !== "true") root.prompt(note, url.href);
+        else if (root.confirm(note + "\n\n" + url.href)) root.open(url.href, "_blank", "noopener,noreferrer");
+    };
+
     const delegate = () => {
+        ["click", "auxclick", "contextmenu", "dragstart"].forEach((type) => doc.addEventListener(type, onOutsideLink, true));
         doc.addEventListener("keydown", onDateKey);
         doc.addEventListener("change", (event) => {
             const target = event.target;
@@ -999,6 +1084,8 @@
             if (!target.closest) return;
             const confirmed = target.closest("[data-confirm]");
             if (confirmed && !root.confirm(confirmed.dataset.confirm)) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+            const guarded = target.closest("a[data-recent-auth]");
+            if (guarded) { event.preventDefault(); followRecentAuth(guarded); return; }
             const opener = target.closest("[data-dialog]");
             if (opener) { const dialog = doc.getElementById(opener.dataset.dialog); if (dialog) openDialog(dialog); return; }
             const closer = target.closest("[data-close]");
@@ -1046,9 +1133,10 @@
         if (!data || !data.title || data.showAlert !== true) return;
         notify(data.title, ["success", "warning", "danger"].indexOf(data.type) >= 0 ? data.type : "info");
         const toast = $("#toasts") && $("#toasts").lastElementChild;
-        if (toast && data.link) {
+        const href = followableLink(data.link);
+        if (toast && href) {
             const text = toast.lastChild;
-            const link = el("a", { href: data.link }, data.title);
+            const link = el("a", { href }, data.title);
             if (text && text.nodeType === 3) toast.replaceChild(link, text);
         }
     };
@@ -1114,5 +1202,5 @@
         connectNotifications();
     };
 
-    return { pure, client: { bind, notify, load, request, post, start, downloadData } };
+    return { pure, client: { bind, notify, load, request, post, start, downloadData, quickKeys } };
 });

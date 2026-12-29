@@ -20,7 +20,7 @@
 //! resolve inside its root (symlinks followed). A library may require others; a cycle is an error.
 //!
 //! A root may be pinned ([`pin_libraries`]: the standalone helper's copy of the scripts its binary carries,
-//! plans/Candle-Vulkan.md §6 RH3), by the path the lib roots name it with: a library from it runs only when the bytes
+//! plans/archive/Candle-Vulkan.md §6 RH3), by the path the lib roots name it with: a library from it runs only when the bytes
 //! read are the pinned SHA-256 of its name, a name not pinned there is refused, and so is every library of it once the
 //! root resolves somewhere other than where it did when it was pinned (a link on its path changed). The server pins
 //! nothing.

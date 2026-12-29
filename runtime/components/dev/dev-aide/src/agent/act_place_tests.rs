@@ -14,7 +14,9 @@
 
 use std::os::unix::fs::{symlink, PermissionsExt};
 
-use super::{on_branch, runs_with, stays, CHECKOUT, COMMIT};
+use moqui_llm::approval::ActPlace;
+
+use super::{of_all, on_branch, runs_with, stays, CHECKOUT, COMMIT};
 use crate::container_run::tree::tests::{git, git_in, Scratch};
 
 /// A file is in the worktree only when its own folders lead to it: no link, also one that leads nowhere yet or to another
@@ -124,4 +126,24 @@ fn what_a_commit_runs_on_this_machine_is_found() {
     git_in(&main, &["config", "filter.tidy.smudge", "scripts/tidy.sh"]);
     hook("main/.git/hooks/post-checkout", 0o755);
     assert_eq!(made(), ["filter.tidy.smudge", "post-checkout"]);
+}
+
+/// An act of several repositories is where the one held least is, with the programs of all of them.
+#[test]
+fn an_act_of_several_parts_has_the_least_held_place() {
+    let hook = |name: &str| (ActPlace::WorktreeHost, vec![name.to_string()]);
+    let stays = || (ActPlace::Worktree, Vec::new());
+    assert_eq!(of_all([stays(), stays()]), stays());
+    assert_eq!(
+        of_all([stays(), hook("post-merge"), hook("commit-msg"), hook("post-merge")]),
+        (
+            ActPlace::WorktreeHost,
+            vec!["commit-msg".to_string(), "post-merge".to_string()]
+        )
+    );
+    assert_eq!(
+        of_all([hook("a"), (ActPlace::Live, Vec::new()), stays()]).0,
+        ActPlace::Live
+    );
+    assert_eq!(of_all([]).0, ActPlace::Live);
 }

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<deployment-plan title="Work planning goes into use" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>How a group that keeps its tasks in a spreadsheet starts to plan them in the Group Tasks by Milestone
+        Screen.</description>
+    <environment id="e6r2d" title="Test">
+        <text>where the group tries the screens with sample records before the day</text>
+        <notes>Loaded again from the data files whenever someone asks.</notes>
+    </environment>
+    <environment id="e3h8v" title="Production">
+        <text>where the group plans its work from the day on</text>
+        <notes>The administrator keeps the database password in the server's settings, not here.</notes>
+    </environment>
+    <migration id="m5t1q" title="The open tasks of the spreadsheet">
+        <text>exported as CSV once the spreadsheet is closed, each row a task of its project; the finished ones stay
+            behind</text>
+        <check>the number of open tasks and the total of their estimated hours are the same in both</check>
+        <link type="maps" artifact="field:mantle.work.effort.WorkEffort.workEffortName"/>
+        <link type="maps" artifact="field:mantle.work.effort.WorkEffort.estimatedWorkTime"/>
+    </migration>
+    <migration id="m8b4n" title="Sample records for Test">
+        <text>loaded from the component's demo data</text>
+        <check>the gallery's Views screen shows them</check>
+        <link type="maps" artifact="entity:moqui.example.Example"/>
+        <link type="implements" artifact="data:component://example/data/ExampleDemoData.xml"/>
+    </migration>
+    <step id="c2p7s" actors="GroupManager"><text>closes the spreadsheet for changes and exports it</text></step>
+    <step id="c9f3z"><text>the open tasks are loaded, and their number and hours compared</text></step>
+    <step id="c4d6j" actors="GroupManager">
+        <text>puts each open task in its milestone</text>
+        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#agxzp" pin="95cc7a91"/>
+    </step>
+    <step id="c7y1w" actors="Contributor">
+        <text>accepts a first task, and says when something is missing</text>
+        <link type="serves" ref="story/GroupManagerReviewsGroupTasks#amwzl" pin="0860e187"/>
+    </step>
+</deployment-plan>

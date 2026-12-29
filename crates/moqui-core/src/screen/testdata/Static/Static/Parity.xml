@@ -29,7 +29,7 @@
         <label text="Product ${productName} at ${price}" text-map="product" type="p"/>
         <link url="viewProduct" text="View ${productName}" text-map="product" link-type="anchor"/>
         <button-menu text="Menu of ${productName}" text-map="product" icon="fa fa-bars">
-            <link url="viewProduct" text="View it" link-type="anchor"/>
+            <link url="viewProduct" text="View it" link-type="anchor" recent-auth="true"/>
             <label text="shown when qty is over 3" condition="qty &gt; 3"/>
             <label text="hidden when qty is over 3" condition="qty &lt;= 3"/>
         </button-menu>
@@ -42,7 +42,7 @@
                 <field-group title="Amounts"><field-ref name="price"/><field-ref name="note"/></field-group>
             </field-accordion></field-layout>
         </form-single>
-        <form-list name="EditList" list="itemsForEdit" transition="saveProduct" map-first-row="newItem" transition-first-row="createItem">
+        <form-list name="EditList" list="itemsForEdit" transition="saveProduct" recent-auth="true" map-first-row="newItem" transition-first-row="createItem">
             <field name="itemId"><first-row-field><text-line size="10"/></first-row-field><default-field><display/></default-field></field>
             <field name="name">
                 <first-row-field><text-line size="20"/></first-row-field>

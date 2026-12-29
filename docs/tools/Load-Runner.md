@@ -259,10 +259,14 @@ every other one is dropped. A run against another server has none: the target's 
   each backend evicting dirty pages all the time and their writeback stalling every query for up to a second.
   `conf/MoquiLoadTestConf.xml` gives the transactional datasource `shared-buffers="256MB"`; set more there, or on the
   conf of a server measured, for a larger load ([Database](Database.md)).
+- **On this machine only.** `conf/MoquiLoadTestConf.xml` serves HTTPS and SSH on `127.0.0.1`, since the demo data's
+  users have known passwords. To load the server from another machine or a container, start it with
+  `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (every address, or one address of the machine), and
+  for a script that uses `ssh` `moqui_conf__ssh_server__host=0.0.0.0` too, on a network you trust.
 - **Capacity from another machine.** A run from Tools shares the server's CPUs and, for services, its process. That
   is fine for finding a knee or a regression, not for a capacity number. For capacity, copy the binary and the
-  component's `test/load` directory (a checkout is simplest) to another machine, run `moqui test-load --server
-  https://<host>` there, and import its result into Tools to keep it with the others.
+  component's `test/load` directory (a checkout is simplest) to another machine, open the server to it (above), run
+  `moqui test-load --server https://<host>` there, and import its result into Tools to keep it with the others.
 - **Comparing servers.** The same script can walk MR Moqui and a Java Moqui (OrderToCash does), and Compare lines up
   the names. The pages are not the same byte for byte, so it compares the same business steps, not equal work per
   request; the database and the PDF renderer differ too unless set up alike.

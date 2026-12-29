@@ -6,7 +6,7 @@
     CSRF token are checked as for any post. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" standalone="true" default-menu-include="false">
-    <transition name="status" begin-transaction="false">
+    <transition name="status" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.ui.NotificationServices.get#WebPushStatus')
                     .parameters({endpoint: ec.web.parameters.endpoint || null}).disableAuthz().call() || {}

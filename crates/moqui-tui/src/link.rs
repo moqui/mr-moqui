@@ -22,6 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::layout::PAGE_ROWS;
 use crate::model::{Cell, Choice, ListRow, Messages, ModelError, Node, ScreenModel, ValidationError};
+use crate::state::Request;
+use crate::watch::{TabAsk, Watched};
 
 pub const GALLERY_LIST_JSON: &str = include_str!("../fixtures/list.json");
 pub const GALLERY_DETAIL_JSON: &str = include_str!("../fixtures/detail.json");
@@ -69,7 +71,8 @@ pub struct AdminSetup {
 }
 
 impl AdminSetup {
-    /// The rules as the dialog says them: "at least 12 characters, 1 digit, 1 other".
+    /// The rules as the dialog says them: "at least 12 characters, 1 digit, 1 other", without the ones the conf
+    /// does not ask for.
     pub fn hint(&self) -> String {
         let mut parts = vec![format!("at least {} characters", self.min_length)];
         if self.min_digits > 0 {
@@ -166,8 +169,12 @@ pub struct ShellInfo {
     pub colors: BTreeMap<String, String>,
     /// Action name to chords, merged over the default keymap.
     pub keys: BTreeMap<String, String>,
-    /// The apps the user may open, for the palette.
+    /// The apps the user may open, for the palette: those of the suite of the screen shown and of none.
     pub apps: Vec<MenuItem>,
+    /// The names of the user's apps of another suite, whose records the palette leaves out here too.
+    pub other_apps: Vec<String>,
+    /// The suite whose own tray and counts these are (docs/ui/Qvt-Client.md, "Suites"); empty for the theme's.
+    pub suite: String,
     /// The quick create items of the apps (F6).
     pub quick_create: Vec<ShellAction>,
     /// The palette's actions.
@@ -184,6 +191,11 @@ pub struct ShellInfo {
     pub mouse: Option<bool>,
     /// The key scheme: the user's `TUI_KEYS`, else the theme's `STRT_TUI_KEY_SCHEME`; None for neither, then Modern.
     pub key_scheme: Option<crate::keys::KeyScheme>,
+    /// Whether the server tells of changes to what a screen shows and the user left it on (`ENTITY_WATCH`); None from a
+    /// server that does not say.
+    pub entity_watch: Option<bool>,
+    /// How the user's numbers and times are written, for the forms filled in together.
+    pub locale: crate::together::Locale,
 }
 
 /// A quick create item or a palette action: what it is called, and the screen or form it opens.
@@ -305,7 +317,16 @@ impl ShellKey {
     }
 }
 
-/// The counts of a `shellCounts` answer, or of the shell data's `counts`: each number by its name.
+/// The counts of a `shellCounts` answer for the shell of `suite` (empty for the theme's): each number by its name.
+pub fn counts_for(value: &serde_json::Value, suite: &str) -> BTreeMap<String, i64> {
+    if suite.is_empty() {
+        return counts_of(value);
+    }
+    let own = value.get("suites").and_then(|suites| suites.get(suite));
+    own.map(counts_of).unwrap_or_default()
+}
+
+/// The counts of a map of them, or of one's `counts`: each number by its name.
 pub fn counts_of(value: &serde_json::Value) -> BTreeMap<String, i64> {
     let counts = value.get("counts").unwrap_or(value);
     counts
@@ -411,6 +432,8 @@ pub enum Reply {
     Json(Result<serde_json::Value, LinkError>),
     Fragment(Result<ScreenModel, LinkError>),
     Raw(Result<RawBody, LinkError>),
+    /// What a part shows now, for a call that only looks ([`ScreenLink::call_at`]).
+    Looked(Result<Watched, LinkError>),
 }
 
 impl Reply {
@@ -426,7 +449,8 @@ impl Reply {
             | Self::CreateInitialAdmin(Err(err))
             | Self::Json(Err(err))
             | Self::Fragment(Err(err))
-            | Self::Raw(Err(err)) => Some(err),
+            | Self::Raw(Err(err))
+            | Self::Looked(Err(err)) => Some(err),
             _ => None,
         }
     }
@@ -437,7 +461,8 @@ impl Reply {
 ///
 /// With `frame`, it is instead a frame of a room the session joined ([`Pushes::frame`]; a CalcGrid room's on
 /// `calc:<room>`): `message` is the whole frame, it goes to the component that wants its topic, and no counter is read
-/// for it.
+/// for it. A frame of Entity Watch has the topic [`WATCH_TOPIC`]: what the server says of the parts on screen, or
+/// `{"watch": "open"}` when the channel is there (again).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Push {
     pub topic: String,
@@ -445,6 +470,9 @@ pub struct Push {
     pub message: serde_json::Value,
     pub frame: bool,
 }
+
+/// The topic of Entity Watch's frames.
+pub const WATCH_TOPIC: &str = "watch";
 
 /// Called on the link's own thread with each push.
 pub type PushSink = Arc<dyn Fn(Push) + Send + Sync>;
@@ -555,6 +583,25 @@ pub trait ScreenLink: Send + Sync {
         None
     }
 
+    /// Run one call of a session that watches for changes: the request says which tab it is of, and which part of its screen
+    /// it loads, and the answer's model says whether it is watched ([`ScreenModel::watched`]). One that only looks
+    /// ([`TabAsk::check`]) is a level, a parent or a fragment asked again, answered with [`Reply::Looked`], and with the fragment
+    /// itself where that is to be shown ([`TabAsk::live`]); it changes nothing on the server or in the link. A link of a server that watches nothing runs the call alone.
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        if tab.check {
+            return Reply::Looked(Err(LinkError::Missing("a look at a part".to_string())));
+        }
+        self.call(call)
+    }
+
+    /// Run a session's request.
+    fn answer(&self, request: &Request) -> Reply {
+        match &request.tab {
+            Some(tab) => self.call_at(&request.call, tab),
+            None => self.call(&request.call),
+        }
+    }
+
     /// Run one call.
     fn call(&self, call: &LinkCall) -> Reply {
         match call {
@@ -655,6 +702,10 @@ impl<L: ScreenLink + ?Sized> ScreenLink for Arc<L> {
 
     fn subscribe(&self, sink: PushSink) -> Option<Subscription> {
         (**self).subscribe(sink)
+    }
+
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        (**self).call_at(call, tab)
     }
 }
 

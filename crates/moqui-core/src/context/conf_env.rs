@@ -36,6 +36,22 @@ pub enum Source {
     Environment,
     /// `runtime/.env`.
     DotEnv,
+    /// A default given at the start ([`HOST_DEFAULT`]), by the app that hosts this node or by a server option, over the
+    /// conf files and under all of the others.
+    HostDefault,
+}
+
+/// The first segment of a process property or an environment variable that gives an attribute a default at the start, in
+/// place of `moqui_conf`: `moqui_conf_default__ssh_server__enabled`. The app that hosts this node (the desktop app) sets
+/// its own so, and `--https-port` the port of the URLs. It sets the attribute over the conf files and any other name of
+/// it wins, so what a person sets on Services and ports, kept in `runtime/.env`, holds at the next start.
+pub const HOST_DEFAULT: &str = "moqui_conf_default";
+
+/// The name that gives the attribute of the environment name `name` (`moqui_conf__...`) a default at the start.
+#[must_use]
+pub fn host_default_name(name: &str) -> String {
+    name.split_once("__")
+        .map_or_else(|| name.to_string(), |(_, path)| format!("{HOST_DEFAULT}__{path}"))
 }
 
 impl Source {
@@ -46,6 +62,7 @@ impl Source {
             Self::Property => "-D",
             Self::Environment => "the environment",
             Self::DotEnv => "runtime/.env",
+            Self::HostDefault => "a default given at the start",
         }
     }
 }
@@ -87,7 +104,8 @@ impl Override {
 }
 
 /// The environment names of the conf with their values, highest source first and in name order within a source, each
-/// with a value that is not empty (an empty value is not applied). The `.env` ones are read from `env_file`, the
+/// with a value that is not empty (an empty value is not applied); the start's defaults ([`HOST_DEFAULT`]) come last, a
+/// property's before the environment's, each under the attribute's environment name. The `.env` ones are read from `env_file`, the
 /// runtime's own `runtime/.env`, at each call, so what a server wrote there since it was loaded is seen and another
 /// runtime's (a test's factories in one process share the loaded table) is not; `None` takes the loaded table.
 #[must_use]
@@ -133,6 +151,23 @@ pub fn candidates(env_file: Option<&Path>) -> Vec<(String, String, Source)> {
         .collect();
     dotenv.sort();
     found.extend(dotenv.into_iter().map(|(name, value)| (name, value, Source::DotEnv)));
+    let default = |(name, value): (String, String)| {
+        let (first, path) = name.split_once("__")?;
+        (first == HOST_DEFAULT && !value.is_empty()).then(|| (format!("{}__{path}", path::ENV_PREFIX), value))
+    };
+    let mut defaults: Vec<(String, String)> = env::property_entries().into_iter().filter_map(default).collect();
+    defaults.sort();
+    let mut from_environment: Vec<(String, String)> = std::env::vars_os()
+        .filter_map(|(name, value)| default((name.into_string().ok()?, value.into_string().ok()?)))
+        .filter(|(name, _)| !defaults.iter().any(|(given, _)| given == name))
+        .collect();
+    from_environment.sort();
+    defaults.append(&mut from_environment);
+    found.extend(
+        defaults
+            .into_iter()
+            .map(|(name, value)| (name, value, Source::HostDefault)),
+    );
     found
 }
 
@@ -281,6 +316,8 @@ pub fn same_selector(first: &str, second: &str) -> bool {
 pub const WEBROOT: &str = "webapp-list/webapp[webroot]";
 /// The instance's purpose (production, dev, test): what much of the server's behavior turns on.
 pub const PURPOSE: &str = "instance@purpose";
+/// The app that hosts this node and shows it in a window of its own, so it is always a way in: `desktop`, or empty.
+pub const HOST_APP: &str = "instance@host-app";
 /// The instance's id, when the conf names one; else the cluster member keeps its own (`runtime/db/instance_id`).
 pub const INSTANCE_ID: &str = "instance@id";
 /// The zone of a session with no user zone, and of the server's own times.
@@ -335,8 +372,17 @@ pub fn setting(selector: &str) -> String {
     if let Some(factory) = super::ExecutionContextFactory::running() {
         return of(&factory);
     }
-    name.map(|name| env::get_prop_or_env(&name).trim().to_string())
-        .unwrap_or_default()
+    name.map(|name| match env::get_prop_or_env(&name) {
+        none if none.is_empty() => {
+            let default = host_default_name(&name);
+            env::get_property(&default)
+                .or_else(|| std::env::var(default).ok())
+                .unwrap_or_default()
+        }
+        value => value,
+    })
+    .map(|value| value.trim().to_string())
+    .unwrap_or_default()
 }
 
 /// Keep settings at run time, as pairing does: each named by a conf selector, or by a property name. A secret selector
@@ -465,25 +511,31 @@ pub fn secret_set(selector: &str) -> Option<zeroize::Zeroizing<String>> {
 /// the server factory this process booted last. `None` when none has it; an error of the store is logged.
 #[must_use]
 pub fn secret(selector: &str) -> Option<zeroize::Zeroizing<String>> {
+    try_secret(selector).unwrap_or_else(|err| {
+        tracing::warn!("The secret {selector} could not be read: {err}");
+        None
+    })
+}
+
+/// [`secret`] for code that makes one where none is kept, which must not take one it cannot read for none.
+///
+/// # Errors
+///
+/// The server is sealed, or the store cannot be read or refuses the secret.
+pub fn try_secret(selector: &str) -> Result<Option<zeroize::Zeroizing<String>>, Error> {
     let name = env_name_of(selector);
     if !name.is_empty() {
         let given = env::get_property(&name).or_else(|| std::env::var(&name).ok().filter(|value| !value.is_empty()));
         if let Some(value) = given {
             // the use log of secret handles (plans/archive/Sealed-Secrets.md §3.10); the factory's reader counts its own
             crate::secret_log::note_use(selector);
-            return Some(zeroize::Zeroizing::new(value.trim().to_string()));
+            return Ok(Some(zeroize::Zeroizing::new(value.trim().to_string())));
         }
     }
-    let of = |factory: &super::ExecutionContextFactory| {
-        factory.secret(selector).unwrap_or_else(|err| {
-            tracing::warn!("The secret {selector} could not be read: {err}");
-            None
-        })
-    };
-    if let Some(found) = super::ExecutionContext::with_current(|ec| of(ec.factory())) {
+    if let Some(found) = super::ExecutionContext::with_current(|ec| ec.factory().secret(selector)) {
         return found;
     }
-    super::ExecutionContextFactory::running().and_then(|factory| of(&factory))
+    super::ExecutionContextFactory::running().map_or(Ok(None), |factory| factory.secret(selector))
 }
 
 /// [`setting`] on `factory`: the process property or OS environment variable of the attribute's environment name, else
@@ -643,7 +695,7 @@ pub fn declared_secret(selector: &str) -> bool {
 /// (empty when the value carries over): the gRPC listener's port and address moved to the webroot webapp beside the
 /// HTTP and HTTPS ports (`grpc-listen-port`, `grpc-listen-bind`), which every gRPC service shares; the SSH login
 /// dialog's flag became one of the SSH access modes (plans/archive/Runtime-Config.md §3.4); and the times MR Moqui
-/// added that gave no unit name it now (plans/Big-Reviews1.md 4.1), with no alias. Nothing reads the old ones, so a
+/// added that gave no unit name it now (plans/archive/Big-Reviews1.md 4.1), with no alias. Nothing reads the old ones, so a
 /// conf that sets one is refused rather than silently ignored. A step written without its key values (`ban` of
 /// `web-protection/ban@duration`) stands for every element of its list, and a replacement on the same elements is
 /// named on the element that set the old one.
@@ -706,6 +758,8 @@ pub const RETIRED_ATTRIBUTES: &[(&str, &str, &str)] = &[
         "dev-aide@git-network-timeout-seconds",
         "",
     ),
+    ("dev-aide@git-read-timeout", "dev-aide@git-read-timeout-seconds", ""),
+    ("dev-aide@git-write-timeout", "dev-aide@git-write-timeout-seconds", ""),
 ];
 
 /// Why setting the attribute at `path` is refused, when it is a renamed one ([`RETIRED_ATTRIBUTES`]): the message

@@ -35,7 +35,7 @@ sri.write("</div>");
 sri.write("</div>\n");
 if ($h.containerDialog({"name":"container-dialog","attrs":{"id":"Dlg","button-text":"Open","icon":"fa fa-plus","condition":"allowed","width":"500"}})) {
     $h.label({"name":"label","attrs":{"text":"dialog body"}});
-    sri.write("</div></dialog>\n");
+    $h.containerDialogEnd();
 }
 $h.dynamicContainer({"name":"dynamic-container","attrs":{"id":"Dyn","transition":"load"},"children":[{"name":"parameter","attrs":{"name":"p","value":"1"}}]});
 $h.dynamicDialog({"name":"dynamic-dialog","attrs":{"id":"DynDlg","button-text":"Edit","transition":"edit"},"children":[{"name":"parameter","attrs":{"name":"id","from":"rowId"}}]});

@@ -68,19 +68,21 @@
 //!   takes its place. An engine that does not start, or `ml@enabled` false, is logged, and local models answer
 //!   [`LocalError::NotBuiltIn`] with why.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, wait_timeout, write};
 use serde_json::Value as Json;
 
 use moqui_helper::process::Spawn;
 use moqui_ml_meta::catalog::FileLoad;
 use moqui_ml_meta::catalog::{Catalog, CatalogEntry, Mode};
 use moqui_ml_meta::device::DeviceKind;
+use moqui_ml_meta::hardware;
+use moqui_ml_meta::store::checked::{CheckedFile, Checks};
 use moqui_ml_meta::store::need::{device_class, need_of_files_with, HeldOn, Need};
 use moqui_ml_meta::store::{mib, Fetch, Progress, Status, Store, StoreError};
 use moqui_ml_proto::types::{
@@ -94,8 +96,9 @@ use super::models::{files_location_for, mount_point, HttpFetch, MlSettings, Sour
 use super::remote::{Event, HelperConf, OpenBounds, RemoteEngine as Engine, RemoteSession as Session};
 use super::rows::LocalModelRow;
 use super::{
-    Call, ChatReply, ChatRequest, Classified, EmbedKind, LocalEngine, LocalError, ModelStatus, Segment, SpeakOptions,
-    Timing, TranscribeOptions, TranscribeStream, Transcript, Voice,
+    Call, ChatReply, ChatRequest, Classified, EmbedKind, ImageOptions, LocalEngine, LocalError, MadeImage, MadeVideo,
+    ModelStatus, Opened, Segment, SpeakOptions, Timing, TranscribeOptions, TranscribeStream, Transcript, VideoLimits,
+    VideoOptions, VideoPart, Voice,
 };
 use crate::conf::ModelConf;
 use crate::provider::CancelToken;
@@ -114,6 +117,9 @@ const REAP_EVERY: Duration = Duration::from_secs(30);
 const INFO_RETRY: Duration = Duration::from_secs(30);
 /// The working memory of a model added by hand whose settings name none (`working_memory_mb`), as a catalog entry's.
 const HAND_WORKING_BYTES: u64 = 256 * 1024 * 1024;
+
+/// The most of a failure's detail kept for the Built-in page ([`last_failure`]).
+const FAILURE_CHARS: usize = 1000;
 
 /// How long `calls/agent@local-legs` `auto` waits for the helper to say what GPU it has.
 const AUTO_WAIT: Duration = Duration::from_secs(10);
@@ -260,6 +266,18 @@ impl LocalEngine for Dispatch {
         Self::engine(model).ok().and_then(|engine| engine.revision(model))
     }
 
+    fn in_memory(&self, model: &ModelConf) -> bool {
+        Self::engine(model).is_ok_and(|engine| engine.in_memory(model))
+    }
+
+    fn load(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        Self::engine(model)?.load(model, call)
+    }
+
+    fn fits_beside(&self, model: &ModelConf) -> bool {
+        Self::engine(model).is_ok_and(|engine| engine.fits_beside(model))
+    }
+
     fn embed(
         &self,
         model: &ModelConf,
@@ -314,6 +332,36 @@ impl LocalEngine for Dispatch {
         call: &Call<'_>,
     ) -> Result<(), LocalError> {
         Self::engine(model)?.speak(model, text, options, on_frame, call)
+    }
+
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        Self::engine(model).map_or(0, |engine| engine.edits_at_once(model))
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        Self::engine(model)?.generate_image(model, prompt, options, on_step, call)
+    }
+
+    fn video_limits(&self, model: &ModelConf) -> Option<VideoLimits> {
+        Self::engine(model).ok()?.video_limits(model)
+    }
+
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &VideoOptions,
+        on_part: &mut dyn FnMut(VideoPart) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        Self::engine(model)?.generate_video(model, prompt, options, on_part, call)
     }
 
     fn chat(
@@ -386,6 +434,42 @@ enum Named<'a> {
     Hand(LocalModelRow),
 }
 
+/// Why a model has no session here: in full, for the log and the Built-in page, and as the user of a call is told, who
+/// is not told where the server's files are.
+struct Told {
+    full: LocalError,
+    said: String,
+}
+
+impl Told {
+    fn of(full: LocalError, said: String) -> Told {
+        Told { full, said }
+    }
+
+    /// The error for the user of a call of the model `id`, the rest of it noted ([`note_failure`]).
+    fn noted(self, id: &str) -> LocalError {
+        if self.said == self.full.message() {
+            return self.full;
+        }
+        note_failure(id, self.full.message());
+        match self.full {
+            LocalError::NotBuiltIn(_) => LocalError::NotBuiltIn(self.said),
+            LocalError::NotDownloaded(_) => LocalError::NotDownloaded(self.said),
+            LocalError::Invalid(_) => LocalError::Invalid(self.said),
+            LocalError::Timeout(_) => LocalError::Timeout(self.said),
+            LocalError::Canceled(_) => LocalError::Canceled(self.said),
+            LocalError::Failed(_) => LocalError::Failed(self.said),
+        }
+    }
+}
+
+impl From<LocalError> for Told {
+    fn from(full: LocalError) -> Told {
+        let said = full.message().to_string();
+        Told { full, said }
+    }
+}
+
 /// The wait before the next try after `failures` failed ones: [`FETCH_RETRY`] doubling, at most [`FETCH_RETRY_MAX`].
 fn retry_after(failures: u32) -> Duration {
     let doublings = failures.saturating_sub(1).min(16);
@@ -403,6 +487,15 @@ fn retried(error: &StoreError) -> bool {
             | StoreError::Outside { .. }
     )
 }
+
+/// The record of the checked files, in the runtime's `db/`: the server's own, which the helper may not write.
+const CHECKED_FILES: &str = "ml-checked.json";
+/// How often one that waits for a load looks at its own bounds.
+const LOAD_POLL: Duration = Duration::from_millis(50);
+/// The longest a load waits for its model to be free for the next call.
+const FRESH_WAIT: Duration = Duration::from_secs(5);
+/// How long after a session opened its model is in memory, whatever the helper said last.
+const JUST_OPENED: Duration = Duration::from_secs(1);
 
 /// The built-in engine: the components' catalogs, the store and the engine in its helper ([`Engine`]).
 pub struct BuiltIn {
@@ -442,6 +535,47 @@ pub struct BuiltIn {
     /// Each model's last load that was refused or failed, when and why (with an admission refusal's numbers, or its
     /// script's own, as Qwen4's plan says them), until it next opens ([`BuiltIn::refusal`]).
     refusals: Mutex<HashMap<String, Refused>>,
+    /// How each model's sessions open: which are opening, and when one last did ([`BuiltIn::place_of`]).
+    opens: Mutex<HashMap<String, Opens>>,
+    /// The models (by the name asked for) that [`LocalEngine::load`] loads now.
+    loads: Mutex<HashSet<String>>,
+    /// A load of `loads` ended.
+    load_ended: Condvar,
+    /// The models' files found to be the catalog's, so a load reads only those that changed whole.
+    checks: Arc<Checks>,
+}
+
+/// The sessions of a model as they open.
+#[derive(Debug, Default)]
+struct Opens {
+    /// Opening now: the model loads, or they wait for a place.
+    opening: usize,
+    /// When one last opened, while the model is in memory since.
+    opened: Option<Instant>,
+    /// Settings of the latest successful open, for the setup screen.
+    settings: Option<(Option<DeviceKind>, Json)>,
+}
+
+/// Where a model is for its next call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Place {
+    InMemory,
+    /// A call that came before loads it.
+    Opening,
+    Out,
+}
+
+/// A load in [`BuiltIn::loads`], until it is dropped.
+struct Loading<'a> {
+    engine: &'a BuiltIn,
+    name: String,
+}
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        lock(&self.engine.loads).remove(&self.name);
+        self.engine.load_ended.notify_all();
+    }
 }
 
 /// A model's load that was refused or failed: when, and the engine's words with their numbers.
@@ -452,7 +586,7 @@ pub struct Refused {
 }
 
 /// A catalog model's `filesLocation` and `filesMounted` as its row has them.
-type FilesWanted = (String, Option<bool>);
+type FilesWanted = (String, Option<bool>, bool);
 
 /// What `auto` legs were worked out for: the GPU's name and memory, and the agent's chat model.
 type AutoKey = (String, Option<u64>, Option<String>);
@@ -590,7 +724,7 @@ impl BuiltIn {
         spawn: Option<Arc<dyn Spawn>>,
     ) -> BuiltIn {
         let config = settings.engine_config();
-        let catalog = sources.catalog();
+        let catalog = sources.catalog(settings);
         let lib_roots = sources.lib_roots();
         let conf = HelperConf {
             helper: settings.helper.clone(),
@@ -628,6 +762,10 @@ impl BuiltIn {
             files_taken: Mutex::new(HashMap::new()),
             files_mounts: Mutex::new(HashSet::new()),
             refusals: Mutex::new(HashMap::new()),
+            opens: Mutex::new(HashMap::new()),
+            loads: Mutex::new(HashSet::new()),
+            load_ended: Condvar::new(),
+            checks: Checks::open(settings.runtime.join("db").join(CHECKED_FILES)),
         }
     }
 
@@ -656,14 +794,18 @@ impl BuiltIn {
         let Some(entry) = self.catalog.get(id) else {
             return false;
         };
-        let wanted = row.and_then(|row| row.files_location.clone().map(|text| (text, row.files_mounted)));
+        let wanted = row.and_then(|row| {
+            row.files_location
+                .clone()
+                .map(|text| (text, row.files_mounted, row.files_in_place))
+        });
         let (changed, restart) = {
             // held until the helper has the set, so two changes reach it in the order they were taken; its stop waits
             // until the lock is let go
             let mut taken = lock(&self.files_taken);
             let refused = self.store.files_refused(id);
             // taken again when its disk went away, or (a row that records nothing) when it became a mount point
-            let unset = matches!(wanted, Some((_, None)));
+            let unset = matches!(wanted, Some((_, None, _)));
             let disk_changed = self.store.own_location(id).is_some_and(|own| {
                 let mount = mount_point(&own.dir);
                 (own.mount && !mount) || (unset && !own.mount && mount)
@@ -671,7 +813,7 @@ impl BuiltIn {
             if refused.is_none() && !disk_changed && taken.get(id).is_some_and(|last| *last == wanted) {
                 return false;
             }
-            let checked = wanted.as_ref().map(|(text, mounted)| {
+            let checked = wanted.as_ref().map(|(text, mounted, _)| {
                 let checked = files_location_for(id, text, *mounted, &self.runtime, &self.store, &self.catalog);
                 match checked {
                     // a row that records nothing (a data load): a mount point found there is kept, by the directory
@@ -710,7 +852,11 @@ impl BuiltIn {
                     taken.insert(id.to_string(), wanted.clone());
                 }
             }
-            let changed = self.store.set_files_location(entry, checked.clone());
+            let changed = if row.is_some_and(|row| row.files_in_place) {
+                self.store.set_files_in_place(entry, checked.clone())
+            } else {
+                self.store.set_files_location(entry, checked.clone())
+            };
             let mut restart = None;
             if changed {
                 let reads = match &checked {
@@ -822,6 +968,14 @@ impl BuiltIn {
             .or_else(|| members.first().copied())
     }
 
+    /// The same engine with the record of checked files `checks`, for a test.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_checks(mut self, checks: Arc<Checks>) -> BuiltIn {
+        self.checks = checks;
+        self
+    }
+
     /// The same engine reading the `LlmLocalModel` rows through `rows` (the server's database; a test's own).
     #[must_use]
     pub fn with_rows(self, rows: Rows) -> BuiltIn {
@@ -919,6 +1073,11 @@ impl BuiltIn {
                 "{id} is not downloaded, since its files location is refused: {why}"
             ));
         }
+        if self.store.is_in_place(id) {
+            return Err(format!(
+                "{id} uses its files in place, read-only. Detach them before downloading"
+            ));
+        }
         if self.download == DownloadPolicy::Never {
             return Err(format!(
                 "ml@download is never on this server: copy the files of {id} into {}",
@@ -956,8 +1115,31 @@ impl BuiltIn {
     /// The fit of model `name` now and where (plans/archive/ML-Helper.md H-6): on the device it would load on, its need
     /// there and that memory's free and total bytes. A family's is its variant's ([`BuiltIn::variant_of`]).
     pub fn fit_report(&self, name: &str) -> Option<ml::FitReport> {
+        self.fit_report_with(name, hardware::memory)
+    }
+
+    pub(super) fn fit_report_with(
+        &self,
+        name: &str,
+        memory: impl FnOnce() -> hardware::Memory,
+    ) -> Option<ml::FitReport> {
         let spec = self.spec_named(name)?;
-        Some(self.engine.fit_report(&spec))
+        Some(self.engine.fit_report_with(&spec, memory))
+    }
+
+    pub(super) fn opened_settings(&self, name: &str) -> Option<(Option<DeviceKind>, Json)> {
+        lock(&self.opens).get(name)?.settings.clone()
+    }
+
+    /// Ask for a preview at a common context, without saving a row or loading the model.
+    pub(super) fn preview_fit(
+        &self,
+        entry: &CatalogEntry,
+        row: &LocalModelRow,
+        memory: impl FnOnce() -> hardware::Memory,
+    ) -> Option<ml::FitReport> {
+        let spec = self.catalog_spec(entry, Some(row)).ok()?;
+        Some(self.engine.fit_report_with(&spec, memory))
     }
 
     /// What a session of model `name` would run (a family's on the device it last resolved to), whether or not its
@@ -1033,6 +1215,7 @@ impl BuiltIn {
     /// Stops the sessions and any automatic fetch (what arrived is kept for a resume).
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.checks.shutdown();
         self.engine.shutdown();
         // the rows reader holds the factory's database: a replaced engine reads it no more
         *write(&self.rows) = Arc::new(|_| None);
@@ -1079,10 +1262,9 @@ impl BuiltIn {
         }
         if let Some(why) = self.store.files_refused(&entry.id) {
             // never the store's in its place, nor a download there
-            return Err(LocalError::NotDownloaded(format!(
-                "model {} ({}) has no files to read: {why}",
-                model.id, entry.id
-            )));
+            let what = format!("model {} ({}) has no files to read", model.id, entry.id);
+            let full = LocalError::NotDownloaded(format!("{what}: {why}"));
+            return Err(Told::of(full, format!("{what} on this server now")).noted(&entry.id));
         }
         match self.store.status(entry) {
             Status::Present => {}
@@ -1107,9 +1289,13 @@ impl BuiltIn {
             }
         }
         let mut specs = lock(&self.specs);
-        let spec = self
-            .catalog_spec(entry, row.as_ref())
-            .map_err(|why| LocalError::Failed(format!("model {} ({}): {why}", model.id, entry.id)))?;
+        let spec = self.catalog_spec(entry, row.as_ref()).map_err(|why| {
+            note_failure(&entry.id, &format!("model {} ({}): {why}", model.id, entry.id));
+            LocalError::Failed(format!(
+                "model {} is not set up as it should be on this server",
+                entry.id
+            ))
+        })?;
         specs.insert(entry.id.clone(), (fingerprint, spec.clone()));
         Ok(spec)
     }
@@ -1146,7 +1332,9 @@ impl BuiltIn {
                 return Ok(spec.clone());
             }
         }
-        let spec = self.hand_spec(model, row, Some(mode))?;
+        let spec = self
+            .hand_spec(model, row, Some(mode))
+            .map_err(|told| told.noted(&row.id))?;
         lock(&self.specs).insert(row.id.clone(), (key, spec.clone()));
         Ok(spec)
     }
@@ -1154,7 +1342,7 @@ impl BuiltIn {
     /// What a session of a model added by hand runs (D13): its directory or file held to the store's roots, its files
     /// found there, and its script, a component's or a confirmed one of its own directory pinned to its hash. With
     /// `mode`, the row's mode must be it.
-    fn hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Option<Mode>) -> Result<ModelSpec, LocalError> {
+    fn hand_spec(&self, model: &ModelConf, row: &LocalModelRow, mode: Option<Mode>) -> Result<ModelSpec, Told> {
         let what = format!("model {} ({}, added from disk)", model.id, row.id);
         let row_mode = row
             .mode
@@ -1162,13 +1350,13 @@ impl BuiltIn {
             .and_then(Mode::parse)
             .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no mode")))?;
         if let Some(mode) = mode.filter(|mode| *mode != row_mode) {
-            return Err(LocalError::Invalid(format!("{what} is a {row_mode} model, not {mode}")));
+            return Err(LocalError::Invalid(format!("{what} is a {row_mode} model, not {mode}")).into());
         }
         let location = row.location.as_deref().unwrap_or_default();
-        let found = self
-            .store
-            .inspect_hand_model(Path::new(location))
-            .map_err(|error| LocalError::NotDownloaded(format!("{what}: {error}")))?;
+        let found = self.store.inspect_hand_model(Path::new(location)).map_err(|error| {
+            let full = LocalError::NotDownloaded(format!("{what}: {error}"));
+            Told::of(full, format!("{what} has no files to read on this server now"))
+        })?;
         let (script, script_sha256) = self.hand_script(&what, row, &found.dir)?;
         let device = device_of(row).map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
         let settings = merged_settings(&Json::Object(serde_json::Map::new()), row);
@@ -1179,7 +1367,10 @@ impl BuiltIn {
             quantizes(&settings),
             working_bytes(row, &found.weights),
         )
-        .map_err(|error| LocalError::Failed(format!("{what}: {error}")))?;
+        .map_err(|error| {
+            let full = LocalError::Failed(format!("{what}: {error}"));
+            Told::of(full, format!("the files of {what} could not be measured"))
+        })?;
         let given_file = (found.path != found.dir).then_some(found.path.as_path());
         Ok(ModelSpec {
             id: row.id.clone(),
@@ -1200,40 +1391,44 @@ impl BuiltIn {
 
     /// The script of a model added by hand: a component's, or a `.js` file directly in its directory, confirmed, and
     /// still the file it was confirmed as.
-    fn hand_script(
-        &self,
-        what: &str,
-        row: &LocalModelRow,
-        dir: &Path,
-    ) -> Result<(PathBuf, Option<String>), LocalError> {
+    fn hand_script(&self, what: &str, row: &LocalModelRow, dir: &Path) -> Result<(PathBuf, Option<String>), Told> {
         let location = row
             .script_location
             .as_deref()
             .ok_or_else(|| LocalError::NotBuiltIn(format!("{what} has no script")))?;
         if location.starts_with("component://") {
-            let script = self
-                .sources
-                .script(location)
-                .map_err(|why| LocalError::Failed(format!("{what}: {why}")))?;
+            let script = self.sources.script(location).map_err(|why| {
+                Told::of(
+                    LocalError::Failed(format!("{what}: {why}")),
+                    format!("{what} has no script here"),
+                )
+            })?;
             return Ok((script, None));
         }
+        let unread = format!("the script of {what} may not run or cannot be read");
         let path = own_script_path(&self.store, dir, location)
-            .map_err(|why| LocalError::NotBuiltIn(format!("{what}: {why}")))?;
+            .map_err(|why| Told::of(LocalError::NotBuiltIn(format!("{what}: {why}")), unread.clone()))?;
         let (true, Some(sha256)) = (row.confirmed(), row.script_sha256.as_deref()) else {
-            return Err(LocalError::NotBuiltIn(format!(
-                "{what}: its script {} is not confirmed; a holder of ML_MODEL_ADMIN confirms it in System › LLM and \
-                 Agents › Models › Built-in",
-                path.display()
-            )));
+            let confirms =
+                "is not confirmed; a holder of ML_MODEL_ADMIN confirms it in System › LLM and Agents › Models › \
+                            Built-in";
+            let full = LocalError::NotBuiltIn(format!("{what}: its script {} {confirms}", path.display()));
+            return Err(Told::of(full, format!("{what}: its script {confirms}")));
         };
         match self.store.check_confirmed(&path, sha256) {
             Ok(()) => Ok((path, Some(sha256.to_string()))),
-            Err(StoreError::Unconfirmed { actual, .. }) => Err(LocalError::NotBuiltIn(format!(
-                "{what}: its script {} changed since it was confirmed (SHA-256 {actual}, confirmed as {sha256}); it does \
-                 not run until it is confirmed again",
-                path.display()
-            ))),
-            Err(error) => Err(LocalError::NotBuiltIn(format!("{what}: {error}"))),
+            Err(StoreError::Unconfirmed { actual, .. }) => {
+                let again = "it does not run until it is confirmed again";
+                let full = LocalError::NotBuiltIn(format!(
+                    "{what}: its script {} changed since it was confirmed (SHA-256 {actual}, confirmed as {sha256}); {again}",
+                    path.display()
+                ));
+                Err(Told::of(
+                    full,
+                    format!("{what}: its script changed since it was confirmed; {again}"),
+                ))
+            }
+            Err(error) => Err(Told::of(LocalError::NotBuiltIn(format!("{what}: {error}")), unread)),
         }
     }
 
@@ -1244,16 +1439,20 @@ impl BuiltIn {
             _ => String::new(),
         };
         let what = format!("model {} ({}) is not downloaded{here}", model.id, entry.id);
+        if self.store.is_in_place(&entry.id) {
+            return LocalError::NotDownloaded(format!(
+                "{what}. Check the files in its read-only location or detach it"
+            ));
+        }
         LocalError::NotDownloaded(match self.download {
             // `moqui models fetch` reads no database, so it writes the store, not a files location of the model's own
             DownloadPolicy::Ask => match self.store.files_location(&entry.id) {
-                Some(dir) => format!(
-                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location {} with \
+                Some(_) => format!(
+                    "{what}: an administrator downloads it ({}, its licence {} / {}) into its files location with \
                      Download on System's Built-in page",
                     mib(entry.download_bytes()),
                     entry.licence.code,
-                    entry.licence.weights,
-                    dir.display()
+                    entry.licence.weights
                 ),
                 None => format!(
                     "{what}: an administrator downloads it ({}, its licence {} / {}) with `moqui models fetch {}`",
@@ -1263,13 +1462,9 @@ impl BuiltIn {
                     entry.id
                 ),
             },
-            DownloadPolicy::Never => format!(
-                "{what}, and ml@download is never: copy its files into {}",
-                self.store
-                    .model_dir(&entry.id)
-                    .unwrap_or_else(|_| self.store.location().join(&entry.id))
-                    .display()
-            ),
+            DownloadPolicy::Never => {
+                format!("{what}, and ml@download is never: an administrator copies its files into its files location")
+            }
             DownloadPolicy::Auto => format!("{what}: {}", self.fetch_in_background(entry, &entry.id)),
         })
     }
@@ -1281,24 +1476,22 @@ impl BuiltIn {
         let mut failures = 0;
         match fetches.get(key) {
             Some(Fetching::Running(progress)) => return describe(progress.as_ref(), entry),
-            Some(Fetching::Failed {
-                message, retry: None, ..
-            }) => {
+            Some(Fetching::Failed { retry: None, .. }) => {
                 return format!(
-                    "its download failed ({message}); it is not tried again until the server starts again or an \
+                    "its download failed (the Built-in page says why); it is not tried again until the server starts again or an \
                      administrator fetches it (`moqui models fetch {}`)",
                     entry.id
                 );
             }
             Some(Fetching::Failed {
-                message,
                 at,
                 failures: before,
                 retry: Some(retry),
+                ..
             }) => {
                 if at.elapsed() < *retry {
                     return format!(
-                        "its download failed ({message}); it is tried again in {} s",
+                        "its download failed (the Built-in page says why); it is tried again in {} s",
                         retry.saturating_sub(at.elapsed()).as_secs().max(1)
                     );
                 }
@@ -1379,6 +1572,143 @@ impl BuiltIn {
     /// [`BuiltIn::session`] for `caller` (else the current user's) and with an affinity (a conversation's key: the
     /// session that last served it is taken first, where its key/value cache is).
     fn session_for(
+        &self,
+        model: &ModelConf,
+        mode: Mode,
+        extra: Json,
+        call: &Call<'_>,
+        caller_key: Option<&str>,
+        affinity: Option<&str>,
+    ) -> Result<Session, LocalError> {
+        // one that is being loaded is waited for, never loaded a second time beside it
+        while self.load_runs(&model.name) {
+            call.check()?;
+        }
+        self.session_now(model, mode, extra, call, caller_key, affinity)
+    }
+
+    /// A session of model `id` begins to open: what was opened before counts no more when the model went since.
+    fn begins_to_open(&self, id: &str) {
+        let old = |opens: &Opens| opens.opening == 0 && opens.opened.is_some_and(|at| at.elapsed() >= JUST_OPENED);
+        let asks = lock(&self.opens).get(id).is_some_and(old);
+        let gone = asks && !self.engine.loaded().iter().any(|loaded| loaded.id == id);
+        let mut opens = lock(&self.opens);
+        let opens = opens.entry(id.to_string()).or_default();
+        if gone && old(opens) {
+            opens.opened = None;
+        }
+        opens.opening += 1;
+    }
+
+    /// The files of `spec` that are as they were when they were found to have their hash.
+    fn checked_files(&self, spec: &ModelSpec) -> Vec<CheckedFile> {
+        let known = |(file, sha256): &(String, String)| {
+            let identity = self.checks.unchanged(&spec.dir.join(file), sha256)?;
+            Some(CheckedFile {
+                file: file.clone(),
+                sha256: sha256.clone(),
+                identity,
+            })
+        };
+        spec.file_sha256.iter().filter_map(known).collect()
+    }
+
+    /// Reads the files of catalog model `id` whole, whatever is known of them, within `call`: those that are not the catalog's,
+    /// with why. A file that changed just now, or on a file system that does not tell, is left to its next load's check.
+    ///
+    /// # Errors
+    ///
+    /// It is in no catalog, is not here, or the call's bound.
+    pub fn check_files(&self, id: &str, call: &Call<'_>) -> Result<Vec<String>, LocalError> {
+        let files = self.files_of(id)?;
+        let paths: Vec<PathBuf> = files.iter().map(|(path, _)| path.clone()).collect();
+        self.checks.check(&paths, true, &|| call.check().is_ok());
+        call.check()?;
+        let wrong = files.iter().filter(|(path, sha256)| {
+            let has = self.checks.has(path);
+            has.is_some_and(|has| !has.eq_ignore_ascii_case(sha256))
+        });
+        Ok(wrong
+            .map(|(path, _)| path.file_name().unwrap_or_default().to_string_lossy().into_owned())
+            .collect())
+    }
+
+    /// When the files of catalog model `id` were last all found to be the catalog's, in milliseconds since 1970; `None`
+    /// when one of them changed since, or was not checked here.
+    pub fn files_checked(&self, id: &str) -> Option<i64> {
+        let files = self.files_of(id).ok()?;
+        let each = files.iter().map(|(path, sha256)| self.checks.checked_at(path, sha256));
+        each.collect::<Option<Vec<i64>>>()?.into_iter().min()
+    }
+
+    /// The files of catalog model `id` that are here, with the catalog's hashes.
+    fn files_of(&self, id: &str) -> Result<Vec<(PathBuf, String)>, LocalError> {
+        let unknown = || LocalError::NotBuiltIn(format!("{id} is in no model catalog"));
+        let entry = self.catalog.get(id).ok_or_else(unknown)?;
+        if self.store.status(entry) != Status::Present {
+            return Err(LocalError::NotDownloaded(format!("{id} is not downloaded")));
+        }
+        let dir = self
+            .store
+            .model_dir(id)
+            .map_err(|error| LocalError::Failed(error.to_string()))?;
+        let vision = entry.vision.iter().filter(|_| self.store.has_vision(entry));
+        Ok(entry
+            .files
+            .iter()
+            .chain(vision)
+            .map(|file| (dir.join(&file.path), file.sha256.clone()))
+            .collect())
+    }
+
+    /// Whether a session of model `id` is free for the next call.
+    fn idle(&self, id: &str) -> bool {
+        let loaded = self.engine.loaded();
+        loaded.iter().any(|loaded| loaded.id == id && loaded.idle > 0)
+    }
+
+    /// Where `model` is, by what the helper says of its sessions and what opens here.
+    fn place_of(&self, model: &ModelConf) -> Place {
+        let id = match self.named(&model.name) {
+            None => return Place::Out,
+            Some(Named::Catalog(entry, _)) => entry.id.clone(),
+            Some(Named::Hand(row)) => row.id,
+        };
+        self.place(&id)
+    }
+
+    /// [`BuiltIn::place_of`] the model of id `id`.
+    fn place(&self, id: &str) -> Place {
+        let loaded = self.engine.loaded().into_iter().find(|loaded| loaded.id == id);
+        let mut opens = lock(&self.opens);
+        let opens = opens.entry(id.to_string()).or_default();
+        // what the helper says may be a moment old
+        if opens.opened.is_some_and(|at| at.elapsed() < JUST_OPENED) {
+            return Place::InMemory;
+        }
+        let Some(loaded) = loaded else {
+            opens.opened = None;
+            return if opens.opening > 0 { Place::Opening } else { Place::Out };
+        };
+        // one that loads counts as busy there, as one at work does
+        if loaded.idle > 0 || opens.opened.is_some() || opens.opening == 0 {
+            Place::InMemory
+        } else {
+            Place::Opening
+        }
+    }
+
+    /// Whether [`LocalEngine::load`] loads `name` now, after a short wait for the end of that.
+    fn load_runs(&self, name: &str) -> bool {
+        let loads = lock(&self.loads);
+        if !loads.contains(name) {
+            return false;
+        }
+        wait_timeout(&self.load_ended, loads, LOAD_POLL).0.contains(name)
+    }
+
+    /// [`BuiltIn::session_for`] with no regard to a load that runs, which is this one.
+    fn session_now(
         &self,
         model: &ModelConf,
         mode: Mode,
@@ -1535,6 +1865,16 @@ impl BuiltIn {
         if let Json::Object(extra) = extra {
             options.extend(extra.into_iter().filter(|(_, value)| !value.is_null()));
         }
+        let mut checked = self.checked_files(spec);
+        let checks = checked.len() < spec.file_sha256.len() && self.place(&spec.id) != Place::InMemory;
+        self.begins_to_open(&spec.id);
+        if checks {
+            // read here, as the record is the server's; the helper checks what has none
+            let paths: Vec<PathBuf> = spec.file_sha256.iter().map(|(file, _)| spec.dir.join(file)).collect();
+            let go_on = || call.check().is_ok() && !self.stopping.load(Ordering::SeqCst);
+            self.checks.check(&paths, false, &go_on);
+            checked = self.checked_files(spec);
+        }
         // the wait for a thread ends at the call's deadline, or when it is canceled
         let canceled = || call.cancel.is_some_and(CancelToken::is_canceled);
         let bounds = OpenBounds {
@@ -1543,9 +1883,26 @@ impl BuiltIn {
                 .map(|deadline| deadline.saturating_duration_since(Instant::now())),
             give_up: call.cancel.is_some().then_some(&canceled as &(dyn Fn() -> bool + Sync)),
             affinity,
+            checked: &checked,
         };
         let who = caller_key.map_or_else(caller, str::to_string);
-        let opened = self.engine.open_bounded(spec, &who, Json::Object(options), bounds);
+        let opened = if call.check().is_ok() {
+            self.engine.open_bounded(spec, &who, Json::Object(options), bounds)
+        } else {
+            let why = "its files are still being checked".to_string();
+            Err(SessionError {
+                model: spec.id.clone(),
+                mode: spec.mode,
+                kind: ErrorKind::Busy(why),
+            })
+        };
+        if let Some(opens) = lock(&self.opens).get_mut(&spec.id) {
+            opens.opening -= 1;
+            if opened.is_ok() {
+                opens.opened = Some(Instant::now());
+                opens.settings = Some((spec.device, spec.settings.clone()));
+            }
+        }
         match &opened {
             Ok(_) => {
                 lock(&self.refusals).remove(&spec.id);
@@ -1614,6 +1971,58 @@ impl LocalEngine for BuiltIn {
                 settings(Some(&row))
             )),
         }
+    }
+
+    fn in_memory(&self, model: &ModelConf) -> bool {
+        !lock(&self.loads).contains(&model.name) && self.place_of(model) == Place::InMemory
+    }
+
+    fn load(&self, model: &ModelConf, call: &Call<'_>) -> Result<(), LocalError> {
+        let mode = self.mode_of(&model.name).ok_or_else(|| self.unknown(model))?;
+        loop {
+            call.check()?;
+            if self.load_runs(&model.name) {
+                continue;
+            }
+            match self.place_of(model) {
+                Place::InMemory => return Ok(()),
+                // a call loads it
+                Place::Opening => {
+                    std::thread::sleep(LOAD_POLL);
+                    continue;
+                }
+                Place::Out => {}
+            }
+            // a place among the engine's calls first, as one that waits for this load may hold one
+            let led = super::with_permit(call, || {
+                if !lock(&self.loads).insert(model.name.clone()) {
+                    return Ok(false);
+                }
+                let _loading = Loading {
+                    engine: self,
+                    name: model.name.clone(),
+                };
+                let opened = Opened::default();
+                drop(self.session_now(model, mode, Json::Null, &call.noting(&opened), None, None)?);
+                // let go, its model is made fresh for the next call, which would load a second one until then
+                let until = Instant::now() + FRESH_WAIT;
+                while opened.model().is_some_and(|id| !self.idle(&id)) && Instant::now() < until {
+                    std::thread::sleep(LOAD_POLL);
+                }
+                Ok(true)
+            });
+            match led {
+                Ok(true) => return Ok(()),
+                Ok(false) => {}
+                // the load ran to its end all the same
+                Err(LocalError::Timeout(_)) if self.in_memory(model) => return Ok(()),
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fn fits_beside(&self, model: &ModelConf) -> bool {
+        self.fit_of(&model.name) == Some(ml::Fit::Fits)
     }
 
     fn status(&self, model: &ModelConf) -> ModelStatus {
@@ -1826,6 +2235,144 @@ impl LocalEngine for BuiltIn {
         self.blind_to_images(model)
     }
 
+    fn edits_at_once(&self, model: &ModelConf) -> usize {
+        let settings = self.spec(model, Mode::Image).map(|spec| spec.settings);
+        let most = settings.ok().and_then(|settings| settings.get("max_images")?.as_u64());
+        most.and_then(|most| usize::try_from(most).ok()).unwrap_or(0)
+    }
+
+    fn generate_image(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &ImageOptions,
+        on_step: &mut dyn FnMut(u32, u32) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeImage>, LocalError> {
+        // what the model refuses, said before it is loaded
+        if !options.images.is_empty() {
+            let settings = self.spec(model, Mode::Image)?.settings;
+            moqui_ml_proto::image::check_making(&settings, &Json::Null, options.images.len())
+                .map_err(|error| refused_making(&error).unwrap_or(LocalError::Invalid(error)))?;
+        }
+        let own = given([
+            ("width", options.width),
+            ("height", options.height),
+            ("steps", options.steps),
+            ("seed", options.seed),
+        ]);
+        let request = Request::GenerateImage {
+            prompt: prompt.to_string(),
+            options: own,
+            images: options.images.clone(),
+        };
+        let made = self.making(model, Mode::Image, request, call, &mut |chunk| match chunk {
+            Chunk::Step { step } => on_step(small(&step, "step").unwrap_or(0), small(&step, "steps").unwrap_or(0)),
+            _ => true,
+        })?;
+        let Some(response) = made else {
+            return Ok(None);
+        };
+        match response {
+            Response::Image { stopped: true, .. } => Ok(None),
+            Response::Image {
+                pixels,
+                width,
+                height,
+                result,
+                ..
+            } if Some(pixels.len() as u64) == (u64::from(width) * u64::from(height)).checked_mul(3) => {
+                Ok(Some(MadeImage {
+                    width,
+                    height,
+                    rgb: pixels,
+                    seed: small(&result, "seed"),
+                    steps: small(&result, "steps"),
+                    tokens: result.get("tokens").and_then(Json::as_u64).unwrap_or(0),
+                    truncated: result.get("truncated").and_then(Json::as_bool) == Some(true),
+                }))
+            }
+            Response::Image {
+                pixels, width, height, ..
+            } => Err(LocalError::Failed(format!(
+                "model {} gave {} bytes for an image of {width} by {height}",
+                model.id,
+                pixels.len()
+            ))),
+            other => Err(unexpected(model, &other)),
+        }
+    }
+
+    fn video_limits(&self, model: &ModelConf) -> Option<VideoLimits> {
+        if self.mode_of(&model.name) != Some(Mode::Video) {
+            return None;
+        }
+        let settings = self.spec(model, Mode::Video).ok()?.settings;
+        let most = |name: &str| settings.get(name).and_then(Json::as_u64);
+        Some(VideoLimits {
+            max_pixels: most("max_pixels").unwrap_or(u64::MAX),
+            max_frames: most("max_frames")
+                .and_then(|n| u32::try_from(n).ok())
+                .unwrap_or(u32::MAX),
+        })
+    }
+
+    fn generate_video(
+        &self,
+        model: &ModelConf,
+        prompt: &str,
+        options: &VideoOptions,
+        on_part: &mut dyn FnMut(VideoPart) -> bool,
+        call: &Call<'_>,
+    ) -> Result<Option<MadeVideo>, LocalError> {
+        let own = given([
+            ("width", options.width),
+            ("height", options.height),
+            ("frames", options.frames),
+            ("seed", options.seed),
+        ]);
+        // what the model refuses, said before it is loaded
+        let settings = self.spec(model, Mode::Video)?.settings;
+        moqui_ml_proto::image::check_video(&settings, &own)
+            .map_err(|error| refused_making(&error).unwrap_or(LocalError::Invalid(error)))?;
+        let request = Request::GenerateVideo {
+            prompt: prompt.to_string(),
+            options: own,
+        };
+        let made = self.making(model, Mode::Video, request, call, &mut |chunk| match chunk {
+            Chunk::Step { step } => on_part(VideoPart::Step {
+                step: small(&step, "step").unwrap_or(0),
+                steps: small(&step, "steps").unwrap_or(0),
+            }),
+            Chunk::Pictures {
+                frames,
+                width,
+                height,
+                pixels,
+            } => on_part(VideoPart::Frames {
+                frames,
+                width,
+                height,
+                rgb: pixels,
+            }),
+            _ => true,
+        })?;
+        match made {
+            None | Some(Response::Video { stopped: true, .. }) => Ok(None),
+            Some(Response::Video { result, .. }) => Ok(Some(MadeVideo {
+                width: small(&result, "width").unwrap_or(0),
+                height: small(&result, "height").unwrap_or(0),
+                frames: small(&result, "frames").unwrap_or(0),
+                fps: small(&result, "fps").unwrap_or(24),
+                seed: small(&result, "seed"),
+                steps: small(&result, "steps"),
+                tokens: result.get("tokens").and_then(Json::as_u64).unwrap_or(0),
+                truncated: result.get("truncated").and_then(Json::as_bool) == Some(true),
+            })),
+            Some(other) => Err(unexpected(model, &other)),
+        }
+    }
+
     fn mode(&self, model: &ModelConf) -> Option<String> {
         self.mode_of(&model.name).map(|mode| mode.name().to_string())
     }
@@ -1850,6 +2397,79 @@ impl LocalEngine for BuiltIn {
     fn resolved(&self, name: &str) -> Option<String> {
         self.resolution(name).map(|resolved| resolved.model)
     }
+}
+
+impl BuiltIn {
+    /// What `request` of a model that makes images or videos answers, `on_chunk` given each part; `None` once that
+    /// returned false: whatever the script did after it is not an error of the call. Within `call`'s deadline and
+    /// [`moqui_ml_proto::IMAGE_TIMEOUT`].
+    fn making(
+        &self,
+        model: &ModelConf,
+        mode: Mode,
+        request: Request,
+        call: &Call<'_>,
+        on_chunk: &mut dyn FnMut(Chunk) -> bool,
+    ) -> Result<Option<Response>, LocalError> {
+        // an older helper cannot read a message that names the mode; one not started yet says so once it is
+        let too_old = || {
+            let why = self.engine.hello().as_ref().and_then(makes_no_images)?;
+            Some(LocalError::NotBuiltIn(format!("model {}: {why}", model.id)))
+        };
+        if let Some(error) = too_old() {
+            return Err(error);
+        }
+        let mut session = self
+            .session(model, mode, Json::Null, call)
+            .map_err(|error| too_old().unwrap_or(error))?;
+        let left = call.deadline.map(|at| at.saturating_duration_since(Instant::now()));
+        session.set_timeout(left.map_or(moqui_ml_proto::IMAGE_TIMEOUT, |left| {
+            left.min(moqui_ml_proto::IMAGE_TIMEOUT)
+        }));
+        let mut refused = false;
+        let mut bound: Option<LocalError> = None;
+        let result = run(&session, &self.stopping, request, call, &mut |chunk| {
+            if refused || bound.is_some() {
+                return false;
+            }
+            if let Err(error) = call.check() {
+                bound = Some(error);
+                return false;
+            }
+            refused = !on_chunk(chunk);
+            !refused
+        });
+        if let Some(error) = bound {
+            return Err(error);
+        }
+        if refused {
+            // the caller stopped it: whatever the script did after that is not an error of the call
+            return Ok(None);
+        }
+        result
+            .map(Some)
+            .map_err(|error| refused_making(error.message()).unwrap_or(error))
+    }
+}
+
+/// The options of `values` that are given.
+fn given<const N: usize>(values: [(&str, Option<u32>); N]) -> Json {
+    let given = values
+        .into_iter()
+        .filter_map(|(name, value)| Some((name.to_string(), value?.into())));
+    Json::Object(given.collect())
+}
+
+/// The whole number `name` of what a script told.
+fn small(told: &Json, name: &str) -> Option<u32> {
+    u32::try_from(told.get(name)?.as_u64()?).ok()
+}
+
+/// The error of `message` when it is a model's own refusal of what was asked.
+fn refused_making(message: &str) -> Option<LocalError> {
+    use moqui_ml_proto::image::{making_refusal, refusal};
+    let why = making_refusal(message).or_else(|| refusal(message))?;
+    Some(LocalError::Invalid(why.to_string()))
 }
 
 /// What a chat model's script says of itself (its `info(model)`), kept per spec.
@@ -2088,6 +2708,18 @@ fn takes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
     })
 }
 
+/// Why the helper that said `hello` makes no images and no videos: it is of a build before those modes.
+fn makes_no_images(hello: &moqui_ml_proto::message::Hello) -> Option<String> {
+    (!moqui_ml_proto::message::makes_images(hello.protocol.1)).then(|| {
+        format!(
+            "the ML helper (version {}, revision {}) is of an older build that makes no images or videos: build it again with \
+             this server (./moq build)",
+            hello.version,
+            hello.revision.as_deref().unwrap_or("unknown")
+        )
+    })
+}
+
 /// The directories of the catalog's model scripts (which the helper may read), each once.
 fn script_roots(sources: &Sources, catalog: &Catalog) -> Vec<PathBuf> {
     let mut roots: Vec<PathBuf> = Vec::new();
@@ -2127,8 +2759,9 @@ impl TranscribeStream for Stream {
                 Ok((!text.is_empty()).then_some(text))
             }
             other => Err(LocalError::Failed(format!(
-                "model {}'s stream answered {other:?} to a push",
-                self.model
+                "model {}'s stream answered with {} to a push",
+                self.model,
+                other.kind()
             ))),
         }
     }
@@ -2139,8 +2772,9 @@ impl TranscribeStream for Stream {
         match run(&self.session, &self.stopping, Request::Finish, call, &mut |_| true)? {
             Response::Transcript(transcript) => Ok(local_transcript(transcript)),
             other => Err(LocalError::Failed(format!(
-                "model {}'s stream answered {other:?} to its finish",
-                self.model
+                "model {}'s stream answered with {} to its finish",
+                self.model,
+                other.kind()
             ))),
         }
     }
@@ -2514,30 +3148,67 @@ fn run(
 /// does not try again; the helper ending, killed as hung or not started in time is a failure, which a caller may try
 /// again (the helper is started again for its next open); an interrupt is the call's timeout or cancel, and so is a
 /// wait for a thread past the call's deadline; the rest are the engine's failures.
+///
+/// What it says reaches the caller's user, so it is this server's own sentence: a script's stack, a file's path and the
+/// helper's log lines are in the log and on the Built-in page ([`last_failure`]). A model's own refusal of an image
+/// (`moqui_ml_proto::image`) or of another thing the request asks for ([`SessionError::refusal_line`]), a full queue and a model that does not fit are said as they are.
 fn local_error(error: &SessionError, call: &Call<'_>, stopping: bool) -> LocalError {
     if call.cancel.is_some_and(CancelToken::is_canceled) {
-        return LocalError::Canceled(format!("the built-in engine's call was canceled: {error}"));
+        return LocalError::Canceled("the built-in engine's call was canceled".to_string());
     }
     if stopping {
-        return LocalError::NotBuiltIn(format!(
-            "the built-in engine stopped (a restart or a shutdown) during the call: {error}"
-        ));
+        return LocalError::NotBuiltIn(
+            "the built-in engine stopped (a restart or a shutdown) during the call".to_string(),
+        );
     }
-    match &error.kind {
-        ErrorKind::Config(_) => LocalError::NotBuiltIn(format!("the built-in engine is not available: {error}")),
-        ErrorKind::Closed(_) => LocalError::Failed(format!(
-            "the built-in engine's helper ended, or is starting again; try again: {error}"
-        )),
-        ErrorKind::Interrupted(_) => LocalError::Timeout(error.to_string()),
-        _ if call.deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
-            LocalError::Timeout(format!("the built-in engine's call ran out of time: {error}"))
+    let detail = error.to_string();
+    if let Some(why) = error.request_refusal() {
+        return LocalError::Invalid(why.to_string());
+    }
+    if let Some(refused) = error.refusal_line() {
+        return LocalError::Failed(refused.to_string());
+    }
+    let model = &error.model;
+    let late = call.deadline.is_some_and(|deadline| Instant::now() >= deadline);
+    let said = match &error.kind {
+        ErrorKind::Config(_) => {
+            LocalError::NotBuiltIn("the built-in engine is not available on this server now".to_string())
         }
-        _ => LocalError::Failed(error.to_string()),
+        ErrorKind::Closed(_) => LocalError::Failed(
+            "the built-in engine's helper ended, or is starting again; try again in a moment".to_string(),
+        ),
+        ErrorKind::Interrupted(_) => LocalError::Timeout(format!("model {model} did not answer in time")),
+        _ if late => LocalError::Timeout("the built-in engine's call ran out of time".to_string()),
+        ErrorKind::Busy(_) | ErrorKind::Admission(_) => return LocalError::Failed(detail),
+        ErrorKind::Load(_) => LocalError::Failed(format!("model {model} did not load")),
+        ErrorKind::Script(_) | ErrorKind::Panic(_) | ErrorKind::Contract(_) => {
+            LocalError::Failed(format!("model {model} failed"))
+        }
+    };
+    note_failure(model, &detail);
+    said
+}
+
+/// The last failure of each model since this server started, with its detail, for the Built-in page.
+static FAILURES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Logs why a call of `model` failed, unless it is what the one before said, and keeps it for the Built-in page.
+fn note_failure(model: &str, detail: &str) {
+    let at = jiff::Timestamp::now().strftime("%Y-%m-%d %H:%M UTC");
+    let why = format!(": {}", detail.chars().take(FAILURE_CHARS).collect::<String>());
+    let before = lock(&FAILURES).insert(model.to_string(), format!("{at}{why}"));
+    if !before.is_some_and(|before| before.ends_with(&why)) {
+        tracing::warn!("the built-in engine: {detail}");
     }
 }
 
+/// Why the last failed call of the built-in model `id` failed, and when; `None` when none did since this server started.
+pub fn last_failure(id: &str) -> Option<String> {
+    lock(&FAILURES).get(id).cloned()
+}
+
 fn unexpected(model: &ModelConf, response: &Response) -> LocalError {
-    LocalError::Failed(format!("model {} answered {response:?}", model.id))
+    LocalError::Failed(format!("model {} answered with {}", model.id, response.kind()))
 }
 
 fn local_transcript(transcript: ml::Transcript) -> Transcript {

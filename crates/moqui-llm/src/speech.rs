@@ -98,15 +98,18 @@ pub fn speech_feature(asked: &str) -> Result<&'static str, SpeechError> {
     }
 }
 
-/// The feature a request for `asked` (a [`speech_feature`]) goes to, by what is bound: `transcribe-live` falls back to
-/// `transcribe` when it is unbound. `None` when neither is.
+/// The feature a request for `asked` goes to, by what is bound: `transcribe-live` falls back to `transcribe` when it is
+/// unbound, and `image-edit` to `image`. `None` when neither is.
 pub fn bound_feature(asked: &'static str, bound: impl Fn(&str) -> bool) -> Option<&'static str> {
     if bound(asked) {
         Some(asked)
-    } else if asked == LIVE_FEATURE && bound(FEATURE) {
-        Some(FEATURE)
     } else {
-        None
+        let instead = match asked {
+            LIVE_FEATURE => FEATURE,
+            crate::imagine::EDIT_FEATURE => crate::imagine::FEATURE,
+            _ => return None,
+        };
+        bound(instead).then_some(instead)
     }
 }
 
@@ -124,7 +127,7 @@ pub fn local_model_of(factory: &ExecutionContextFactory, feature: &str) -> Optio
 }
 
 /// The model bound to `feature` (as [`bound_feature`] picks it; `speak` is text to speech's,
-/// [`crate::speak::FEATURE`]). Not configured when the facade is off or nothing is bound (a fallback model is a chat
+/// [`crate::speak::FEATURE`], `image` and `image-edit` those of [`crate::imagine`], and `video` [`crate::video`]'s). Not configured when the facade is off or nothing is bound (a fallback model is a chat
 /// model, not a speech one, so it is not used). The call worker (moqui-host `rtc/worker`) resolves its two models here.
 ///
 /// # Errors
@@ -141,10 +144,12 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
         return quietly(|| llm.resolve_feature(&facade, SUMMARIZE_FEATURE))
             .map_err(|error| SpeechError::new("notConfigured", error.message()));
     }
-    let asked = if feature.trim() == crate::speak::FEATURE {
-        crate::speak::FEATURE
-    } else {
-        speech_feature(feature)?
+    let asked = match feature.trim() {
+        crate::speak::FEATURE => crate::speak::FEATURE,
+        crate::imagine::FEATURE => crate::imagine::FEATURE,
+        crate::imagine::EDIT_FEATURE => crate::imagine::EDIT_FEATURE,
+        crate::video::FEATURE => crate::video::FEATURE,
+        other => speech_feature(other)?,
     };
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     let registry = quietly(|| llm.registry(&facade));
@@ -154,8 +159,11 @@ pub fn target(factory: &ExecutionContextFactory, feature: &str) -> Result<Target
             format!("no model is bound to the {asked} feature"),
         ));
     };
-    quietly(|| llm.resolve_feature(&facade, feature))
-        .map_err(|error| SpeechError::new("notConfigured", error.message()))
+    quietly(|| llm.resolve_feature(&facade, feature)).map_err(|error| {
+        // there may be a model that a private conversation's words do not go to
+        let private = run::model::context_run().is_some_and(|run_id| crate::private::run_is_private(&facade, &run_id));
+        SpeechError::new(if private { "refused" } else { "notConfigured" }, error.message())
+    })
 }
 
 /// The provider [`transcribe`] (or, for `speak`, [`crate::speak::speak`]) would use for `feature` (empty is
@@ -194,13 +202,15 @@ pub fn provider_of(target: &Target) -> SpeechProvider {
     }
 }
 
-/// One transcription for a server job: the audio checked, the binding resolved, the user's `api` quota checked, the
-/// call made with the caller's timeout and kept as an `LlmCall` (`source` api, `clientId` the request's purpose).
+/// One transcription for a server job: the audio checked, the binding resolved, refused to a user the models
+/// are refused to (who asks: a staff member may have an outside person's note as text; a caller that knows whose voice it is
+/// says so to `transcribe#Audio`, which keeps a guarded account's from the model whoever asks), the user's `api` quota checked,
+/// the call made with the caller's timeout and kept as an `LlmCall` (`source` api, `clientId` the request's purpose).
 ///
 /// # Errors
 ///
 /// A [`SpeechError`]: `invalid` audio, `notConfigured`, `notBuiltIn` (a model on the built-in engine with no engine
-/// here), `quota`, `timeout` or `failed`.
+/// here), `refused` (the user), `quota`, `timeout` or `failed`.
 pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>) -> Result<String, SpeechError> {
     speech_feature(request.feature)?;
     if request.audio.is_empty() {
@@ -220,6 +230,12 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
     let target = target(factory, request.feature)?;
     let facade = run::facade_of(factory).map_err(|error| SpeechError::new("notConfigured", error.message()))?;
     if let Some(user_id) = request.user_id.filter(|id| !id.is_empty()) {
+        if moqui_core::user::models_refused(user_id, moqui_core::user::ModelUse::SpeechToText) {
+            return Err(SpeechError::new(
+                "refused",
+                "the audio was not transcribed: the models are not available to this user",
+            ));
+        }
         if let Some(reason) = quota_exceeded(factory, user_id)? {
             return Err(SpeechError::new(
                 "quota",
@@ -291,8 +307,7 @@ pub fn transcribe(factory: &ExecutionContextFactory, request: &SpeechRequest<'_>
 /// silence), cut into stretches of speech by level ([`moqui_audio::stretches`], at most [`LONGEST_TURN`] each), and
 /// each stretch sent to [`transcribe`] as a WAV of its own, so its words keep their time and each is an `LlmCall` as a
 /// caption is. A stretch the provider fails on is logged and left out (counted in `failed`); a refusal that holds for
-/// all (`notConfigured`,
-/// `notBuiltIn`, `quota`) ends it. The request's `progress` is told the fraction of the audio done before the first
+/// all (`notConfigured`, `notBuiltIn`, `quota`, `refused`) ends it. The request's `progress` is told the fraction of the audio done before the first
 /// stretch and then at most every [`PROGRESS_EVERY`], and ends it when it answers false.
 ///
 /// # Errors
@@ -343,7 +358,9 @@ pub fn transcribe_turns(factory: &ExecutionContextFactory, request: &SpeechReque
                 end_ms: stretch.end_ms(TURN_RATE),
                 text: text.trim().to_string(),
             }),
-            Err(error) if matches!(error.code, "notConfigured" | "notBuiltIn" | "quota") => return Err(error),
+            Err(error) if matches!(error.code, "notConfigured" | "notBuiltIn" | "quota" | "refused") => {
+                return Err(error)
+            }
             Err(error) => {
                 tracing::warn!(
                     "{}: the speech at {} ms was not transcribed: {error}",
@@ -576,6 +593,7 @@ pub fn transcribe_with(target: &Target, request: &SpeechRequest<'_>) -> Result<S
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
+        connect_timeout: Some(target.endpoint.connect_duration()),
     })?;
     let mut text = String::new();
     std::io::Read::read_to_string(&mut std::io::Read::take(&mut response.reader, MAX_ANSWER), &mut text)

@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which helper program runs the engine (`ml@helper`, plans/archive/ML-Helper.md §2.1, H7; plans/Candle-Vulkan.md V6):
+//! Which helper program runs the engine (`ml@helper`, plans/archive/ML-Helper.md §2.1, H7; plans/archive/Candle-Vulkan.md V6):
 //! `auto` takes the CUDA helper when it is installed and its hello reports a working CUDA GPU, else the default helper,
 //! which has Metal on macOS and candle's Vulkan where it was built with `glslc` (its own `ml@device` `auto` then takes
 //! a discrete Vulkan GPU, an integrated one that won its probe against the CPU, or the CPU). A CUDA helper whose hello
@@ -133,6 +133,7 @@ pub fn installed(program: &str) -> bool {
 pub fn probe(program: &str) -> Result<Hello, String> {
     let spawn = CommandSpawn {
         program: program.to_string(),
+        env: Vec::new(),
     };
     let process = spawn.spawn(&[]).map_err(|error| error.to_string())?;
     // its log is not read: dropped, so a helper that logs much is not held on a full pipe

@@ -8,9 +8,10 @@ function readModule(file) {
     return runInContext(ec.resource.getLocationText(location), {});
 }
 
-// The ScreenSupport helpers a runtime takes as source (parseOrder); the macro tables are not compiled here.
+// The ScreenSupport helpers a runtime takes as source (parseOrder, stepLinks, formDefaultsSource); the macro tables are not compiled here.
 function support() {
-    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: readModule('ScreenSupport.js')({}).parseOrder };
+    const S = readModule('ScreenSupport.js')({});
+    return { anyMacros: () => ({}), allElements: [], opaqueElements: [], parseOrder: S.parseOrder, stepLinks: S.stepLinks, formDefaultsSource: S.formDefaultsSource };
 }
 
 function renderList({ saved = true, header = true, denied = false, hideNav = false, noSearch = false, finds = [], active = null, scheduled = null, fields = [], hidden = {}, headerColumns = null, headerFields = [] } = {}) {
@@ -20,14 +21,14 @@ function renderList({ saved = true, header = true, denied = false, hideNav = fal
     const url = () => ({
         path: '/qapps/FindThing', getDisableLink: () => denied,
         cloneUrlInstance: url, removeParameter() { return this; },
-        getParameterMap: () => ({ statusId: 'PmntProposed' }),
+        getParameterMap: () => ({ statusId: 'PmntProposed' }), getPageParameterMap: () => ({}),
         addParameter(name, value) { this.pathWithParams = this.path + '?' + name + '=' + value; return this; }
     });
     const context = {
         sri: {
             write: text => { html += text; }, buildUrl: url, makeUrlByType: url,
             getScreenUrlInstance: url, getCurrentScreenUrl: url,
-            getFormHiddenParameters: () => hidden, getFormListHeaderValues: () => ({}),
+            getFormHiddenParameters: () => hidden, getListRows: () => null, getFormListHeaderValues: () => ({}),
             getUserFormListFinds: () => finds, getUserDefaultFormListFindId: () => '', getFormListFindScreenScheduled: () => scheduled,
             getSavedFindFullLocation: (name) => '/qapps/FindThing.xml.form_list$' + name,
             pushSingleFormMapContext() {}, popContext() {}, safeCloseList() {}
@@ -234,7 +235,15 @@ feature('server-static forms also separate Saved Finds from Find Options', { exp
     let html = '';
     const context = { sri: { write: text => { html += text; }, staticUrl: () => ({ path: '/qapps/FindThing', exists: true }), staticDisableKey: () => 'mqDisable_test' } };
     runInContext(module.runtime, context);
-    context.$mqQvtS.formList({ attrs: { name: 'PaymentList', list: 'payments', 'saved-finds': 'true', 'header-dialog': 'true' }, children: [] }, [], []);
+    // a find field, as a list with none draws no Find Options dialog (Big-Reviews1 4.3)
+    const node = (name, attrs = {}, children = []) => {
+        const result = { name, attrs, children };
+        children.forEach(child => { child.parent = result; });
+        return result;
+    };
+    const find = node('field', { name: 'paymentId' }, [node('header-field', {}, [node('text-find')])]);
+    context.$mqQvtS.formList(node('form-list', { name: 'PaymentList', list: 'payments', 'saved-finds': 'true', 'header-dialog': 'true' }, [find]), [], [find]);
+    assert.match(dialog(html, 'PaymentList_hdialog'), /Find Options/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /icon="find_in_page"/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /Save New Find/);
     assert.match(dialog(html, 'PaymentList_sfdialog'), /nv\.findUrl\('_clear'\)/);
@@ -354,6 +363,54 @@ feature('dependent remote dropdowns load initial options with one dependency', {
     assert.match(html, /options-load-init/);
     assert.match(html, /countryGeoId/);
     assert.match(html, /value-field="geoId"/);
+})(); } });
+
+feature('a drop-down or a text area of a required field is required, while the field shows', { expect() { (function () {
+    const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
+    const draw = (attrs, whens = [], kind = 'dropDown') => {
+        let html = '';
+        const context = {
+            sri: { write: text => { html += text; }, getFieldOptions: () => new Map([['A', 'Alpha']]), getFieldValuePlainString: () => '', getFieldValueString: () => '' },
+            ec: { context: { get: () => null }, resource: { expand: text => text, expandNoL10n: text => text }, l10n: { localize: text => text } }
+        };
+        runInContext(module.runtime, context);
+        const sub = { attrs, parent: { attrs: { name: 'unit' }, parent: { attrs: { name: 'Edit' } } }, children: [] };
+        const widget = { name: kind === 'dropDown' ? 'drop-down' : 'text-area', attrs: { 'allow-empty': 'true' }, parent: sub, children: [] };
+        sub.children = [widget, ...whens.map(name => ({ name, attrs: { field: 'kind', value: 'A' }, children: [], parent: sub }))];
+        context.$mqQvt[kind](widget);
+        return html;
+    };
+    assert.doesNotMatch(draw({}), /required/);
+    assert.match(draw({ required: 'true' }), / required[ >]/);
+    // hidden by its visible-when it asks for nothing, and a require-when is the rule while it holds
+    assert.match(draw({ required: 'true' }, ['visible-when']), / :required="/);
+    assert.match(draw({}, ['require-when']), / :required="/);
+    assert.doesNotMatch(draw({}, [], 'textArea'), /required/);
+    assert.match(draw({ required: 'true' }, [], 'textArea'), / required[ >]/);
+})(); } });
+
+feature('a visible-when or require-when after a widget leaves the value the widget starts with', { expect() { (function () {
+    const module = readModule('ScreenQvt.js')({ stmt: fn => fn, noops: () => ({}) }, support());
+    let html = '';
+    const context = {
+        sri: {
+            // no form of this is filled in by several people together
+            coEditForm: () => null,
+            write: text => { html += text; }, getFieldValuePlainString: field => ({ groups: '[ONE, TWO]', due: '1798000000000' })[field.attrs.name],
+            getFieldValueString: () => '2026-12-23', getNamedValuePlain: () => null, getFormSavedErrors: () => null,
+            makeUrlByType: () => ({ path: '/qapps/save', getPageParameterMap: () => ({}), getDisableLink: () => false, isScreenUrl: () => false, isTransition: () => true,
+                getTransitionMethod: () => 'post', isReadOnly: () => false })
+        },
+        ec: { context: { get: () => null }, resource: { expand: text => text }, l10n: { localize: text => text } }
+    };
+    runInContext(module.runtime, context);
+    const desc = (name, widget, attrs) => ({ name, field: { name: 'field', attrs: { name } }, subs: [{ cond: null, sets: [], widgets: [
+        { name: widget, attrs }, { name: 'visible-when', attrs: { field: 'kind', value: 'A' } }, { name: 'require-when', attrs: { field: 'kind', value: 'A' } }] }] });
+    context.$mqQvt.formOpen({ name: 'form-single', attrs: { name: 'Edit', transition: 'save' } },
+        [desc('groups', 'drop-down', { 'allow-multiple': 'true' }), desc('due', 'date-time', { type: 'date' })]);
+    const initial = html.match(/:fields-initial="([^"]*)"/)[1];
+    assert.ok(initial.includes("'groups':['ONE','TWO']"), initial);
+    assert.ok(initial.includes("'due':'2026-12-23'"), initial);
 })(); } });
 
 feature('compiled summaries retain header-only filters without adding table columns', { expect() { (function () {

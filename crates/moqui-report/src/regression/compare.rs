@@ -70,17 +70,41 @@ pub enum Metric {
     ErrorRate,
     LatencyP95,
     RollbackRate,
+    /// The client metrics, each per subject ([`super::client`]).
+    Completion,
+    CrashRate,
+    CostP50,
+    FrustrationRate,
+    ZeroResultRate,
 }
 
 impl Metric {
+    /// The server metrics, compared for each service version with request metrics.
     pub const ALL: [Metric; 3] = [Metric::ErrorRate, Metric::LatencyP95, Metric::RollbackRate];
+    /// The client metrics, compared for each subject of a client version ([`super::client`]).
+    pub const CLIENT: [Metric; 5] = [
+        Metric::Completion,
+        Metric::CrashRate,
+        Metric::CostP50,
+        Metric::FrustrationRate,
+        Metric::ZeroResultRate,
+    ];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ErrorRate => "error_rate",
             Self::LatencyP95 => "latency_p95",
             Self::RollbackRate => "rollback_rate",
+            Self::Completion => "completion",
+            Self::CrashRate => "crash_rate",
+            Self::CostP50 => "cost_p50",
+            Self::FrustrationRate => "frustration_rate",
+            Self::ZeroResultRate => "zero_result_rate",
         }
+    }
+
+    pub fn is_client(self) -> bool {
+        Self::CLIENT.contains(&self)
     }
 }
 
@@ -146,7 +170,7 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    fn insufficient(metric: Metric, baseline_samples: u64, candidate_samples: u64, note: String) -> Self {
+    pub(crate) fn insufficient(metric: Metric, baseline_samples: u64, candidate_samples: u64, note: String) -> Self {
         Self {
             metric,
             baseline_value: 0.0,
@@ -169,6 +193,7 @@ pub fn compare(metric: Metric, baseline: &Stats, candidate: &Stats, thresholds: 
     let (samples_b, samples_c) = match metric {
         Metric::ErrorRate | Metric::LatencyP95 => (baseline.requests, candidate.requests),
         Metric::RollbackRate => (baseline.operation_runs, candidate.operation_runs),
+        _ => return Verdict::insufficient(metric, 0, 0, "a client metric is compared from client stats".into()),
     };
     if samples_b < thresholds.min_samples || samples_c < thresholds.min_samples {
         return Verdict::insufficient(
@@ -197,7 +222,7 @@ pub fn compare(metric: Metric, baseline: &Stats, candidate: &Stats, thresholds: 
             quality,
             thresholds,
         ),
-        Metric::LatencyP95 => latency(baseline, candidate, quality, thresholds),
+        _ => latency(baseline, candidate, quality, thresholds),
     }
 }
 
@@ -225,7 +250,13 @@ fn quality(baseline: &Stats, candidate: &Stats, thresholds: &Thresholds) -> Qual
     }
 }
 
-fn rate(metric: Metric, baseline: (u64, u64), candidate: (u64, u64), quality: Quality, th: &Thresholds) -> Verdict {
+pub(crate) fn rate(
+    metric: Metric,
+    baseline: (u64, u64),
+    candidate: (u64, u64),
+    quality: Quality,
+    th: &Thresholds,
+) -> Verdict {
     let (x_b, n_b) = (baseline.0 as f64, baseline.1 as f64);
     let (x_c, n_c) = (candidate.0 as f64, candidate.1 as f64);
     let (p_b, p_c) = (x_b / n_b, x_c / n_c);
@@ -302,17 +333,22 @@ fn latency(baseline: &Stats, candidate: &Stats, quality: Quality, th: &Threshold
 }
 
 /// The p95 of merged buckets, interpolated, with the bucket it falls in.
-struct Quantile {
-    value: f64,
-    bucket: usize,
-    lower: f64,
-    upper: f64,
+pub(crate) struct Quantile {
+    pub value: f64,
+    pub bucket: usize,
+    pub lower: f64,
+    pub upper: f64,
 }
 
 fn p95(bounds: &[f64], buckets: &[u64]) -> Option<Quantile> {
-    let value = moqui_core::telemetry::maintenance::histogram_percentile(bounds, buckets, 0.95)?;
+    quantile(bounds, buckets, 0.95)
+}
+
+/// A quantile of merged buckets, interpolated, with the bucket it falls in.
+pub(crate) fn quantile(bounds: &[f64], buckets: &[u64], q: f64) -> Option<Quantile> {
+    let value = moqui_core::telemetry::maintenance::histogram_percentile(bounds, buckets, q)?;
     let total: u64 = buckets.iter().sum();
-    let target = 0.95 * total as f64;
+    let target = q * total as f64;
     let mut seen = 0_u64;
     let bucket = buckets.iter().position(|count| {
         seen += count;
@@ -467,7 +503,7 @@ fn upper_gamma_regularized(a: f64, x: f64) -> f64 {
 }
 
 /// ln Γ(x) for x > 0 (Lanczos, g = 7).
-fn ln_gamma(x: f64) -> f64 {
+pub(crate) fn ln_gamma(x: f64) -> f64 {
     const COEFFICIENTS: [f64; 9] = [
         0.999_999_999_999_809_9,
         676.520_368_121_885_1,

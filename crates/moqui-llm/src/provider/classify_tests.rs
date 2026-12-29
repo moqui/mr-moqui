@@ -12,6 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
+use serde_json::json;
+
 use super::*;
 
 fn class(status: u16, body: &str) -> ErrorClass {
@@ -133,6 +135,26 @@ fn http_errors_by_status_and_body() {
         )
         .into_finish(),
         Finish::ContextOverflow
+    );
+}
+
+#[test]
+fn an_error_with_nothing_in_it_is_none() {
+    for body in [
+        json!({"error": null}),
+        json!({"error": ""}),
+        json!({"error": {}}),
+        json!({"error": {"message": ""}}),
+    ] {
+        assert_eq!(error_fields(&body), None, "{body}");
+    }
+    assert_eq!(
+        error_fields(&json!({"error": "busy"})),
+        Some((None, None, "busy".to_string()))
+    );
+    assert_eq!(
+        error_fields(&json!({"error": {"code": 7}})),
+        Some((Some("7".to_string()), None, String::new()))
     );
 }
 

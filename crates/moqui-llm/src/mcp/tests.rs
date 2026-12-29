@@ -141,7 +141,7 @@ pub(super) fn row(facade: &EntityFacade, entity: &str, fields: &[(&str, &str)]) 
 }
 
 /// A login key of `username`, made in the context entered.
-fn login_key(username: &str) -> String {
+pub(super) fn login_key(username: &str) -> String {
     moqui_core::user::internal_login_user(username).unwrap();
     let key = moqui_core::user::get_login_key(None).unwrap();
     moqui_core::user::logout().unwrap();
@@ -191,7 +191,7 @@ pub(super) fn request(key: &str, body: &Json, headers: &[(&str, &str)]) -> HttpR
 }
 
 /// Serve `request`, a wait run to its end: the status and the body.
-fn serve(bed: &Bed, request: &HttpRequest) -> (u16, Json) {
+pub(super) fn serve(bed: &Bed, request: &HttpRequest) -> (u16, Json) {
     let reply = match super::serve(&bed.factory, request) {
         Answer::Reply(reply) => reply,
         Answer::Later { finish, .. } => finish(&|| false),
@@ -686,6 +686,36 @@ pub(super) fn ready(bed: &Bed) -> (String, String) {
     (key, other)
 }
 
+/// The server's agent, when a permission offers it (usePermissionId), is there for those who hold that alone.
+#[test]
+fn the_servers_agent_is_there_for_those_it_is_offered_to() {
+    let bed = bed("");
+    let _entered = bed.ctx.enter();
+    let (key, other) = ready(&bed);
+    let mut agent = bed
+        .facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("mcp"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", Value::string("TestOffer"));
+    agent.update(&bed.facade).unwrap();
+    grant(&bed, USER, "TestOffer");
+    let read = |key: &str| call(&bed, key, "enum_find", json!({"enumTypeId": "McpType"}), json!({}));
+    let refused = read(&other);
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|why| why.contains("is not set up on this server")),
+        "{refused}"
+    );
+    assert!(!refused.to_string().contains("MCP_E1"), "{refused}");
+    let found = read(&key);
+    assert!(text_of(&found["result"]).contains("MCP_E1"), "{found}");
+}
+
 #[test]
 fn a_read_runs_fenced_with_no_run() {
     let bed = bed("");
@@ -969,6 +999,12 @@ fn the_documents_name_the_endpoint() {
     let card = server::server_card("https://erp.example.com", &["2026-07-28".to_string()]);
     assert_eq!(card["name"], "org.moqui/moqui");
     assert!(card["description"].as_str().unwrap().len() <= 100);
+    // v5.0.0-13.4.6: the card is public, so it gives the major version alone; the schema requires one
+    let version = card["version"].as_str().unwrap();
+    assert!(
+        !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()),
+        "{version}"
+    );
     assert_eq!(card["remotes"][0]["url"], "https://erp.example.com/mcp");
     assert_eq!(card["remotes"][0]["type"], "streamable-http");
     let catalog = server::ai_catalog("https://erp.example.com:8443");
@@ -1131,10 +1167,18 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
             .one()
             .unwrap()
             .unwrap();
+        let mut agents = None;
         for (field, text) in fields {
-            client.set(*field, Value::string(*text));
+            if *field == "allowedAgents" {
+                agents = Some(crate::allowed_agents::set_indicator(&mut client, Some(*text)));
+            } else {
+                client.set(*field, Value::string(*text));
+            }
         }
         client.update(&bed.facade).unwrap();
+        if let Some(agents) = agents {
+            crate::allowed_agents::store(&bed.facade, &client, &agents).unwrap();
+        }
     };
     for (fields, allowed) in [
         // a key whose rows are for the gateway or A2A only: MCP is bounded by the account's permissions alone
@@ -1142,6 +1186,8 @@ fn an_api_client_of_the_key_must_have_the_mcp_scope_and_allow_the_agent() {
         (&[("scopes", "a2a,mcp"), ("disabled", "Y")][..], false),
         (&[("disabled", "N"), ("allowedAgents", "assist")][..], false),
         (&[("allowedAgents", "assist,mcp")][..], true),
+        // limited with no agent named: none, not every one
+        (&[("allowedAgents", ""), ("limitAgents", "Y")][..], false),
     ] {
         set(fields);
         let (status, answer) = list(&bed);
@@ -1664,6 +1710,7 @@ fn prompts_are_the_callers_procedure_skills_with_their_arguments_filled() {
         username: USER.to_string(),
         base_url: "https://moqui.example.com".to_string(),
         read_only: true,
+        ..Default::default()
     };
     let listed = super::prompts::list(&bed.factory, &caller, &json!({})).unwrap();
     assert!(listed["prompts"]
@@ -1860,6 +1907,7 @@ fn a_rooms_wiki_space_follows_the_agent_chat_rule_and_a_remote_member_reads_no_o
         username: user.to_string(),
         base_url: "https://moqui.example.com".to_string(),
         read_only: false,
+        ..Default::default()
     };
     // signed in as the caller, as authenticate leaves a request
     let readable = |user: &str, space: &str| {

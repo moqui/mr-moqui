@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Which runtime files are built into the binary at each [`Level`], and how they are packed: build.rs includes this
-//! file (`#[path]`), and the crate has it too, so the rules are the ones its tests check on scratch runtimes.
+//! Which runtime files are built into the binary at each [`Level`], and how they are packed: moqui-embedded-data's
+//! build.rs includes this file (`#[path]`), and the crate has it too, so the rules are the ones its tests check on
+//! scratch runtimes.
 //!
 //! Each file is deflated on its own into one blob, so one file is read without unpacking the rest, and an index lists
 //! them, one line each: `name<TAB>offset<TAB>packed length<TAB>size`, sorted by name. Both are the same for the same
@@ -22,12 +23,12 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-/// How much of the runtime is built in: the cargo features `production` and `all` of this crate (`embed-production`
-/// and `embed-all` of the binary, `./moq build --embed <level>`).
+/// How much of the runtime is built in: the cargo features `production` and `all` of moqui-embedded-data
+/// (`embed-production` and `embed-all` of the binary, `./moq build --embed <level>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
-    /// The framework and tools components less their `test/`, the webroot stub `webroot-files.txt` names, the skeleton
-    /// files and the runtime's confs: what the binary's own code needs.
+    /// The framework and tools components less their `test/` and `hemp/`, the webroot stub `webroot-files.txt` names,
+    /// the skeleton files and the runtime's confs: what the binary's own code needs.
     Framework,
     /// What `./moq archive` puts in by default: the framework level with the whole webroot, and every other component of
     /// the base and add-on sets, each less its top-level `test/`, `plan/` and `plans/`.
@@ -70,11 +71,13 @@ impl Level {
     }
 
     /// The top-level directories of a component that are neither packed nor compared at this level: what only the
-    /// tests (the regression and acceptance suites) and the plans need.
+    /// tests (the regression and acceptance suites) need, and at the production level the plans. A component's HEMP set
+    /// (`hemp/`) says what is built and what it is for, and applications may read it, so a production package has it; the
+    /// framework level, what the binary's own code needs, does not.
     #[must_use]
     pub fn component_skip(self) -> &'static [&'static str] {
         match self {
-            Self::Framework => &["test"],
+            Self::Framework => &["test", "hemp"],
             Self::Production => &["test", "plan", "plans"],
             Self::All => &[],
         }

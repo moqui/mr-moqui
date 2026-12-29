@@ -48,7 +48,7 @@ sri.write("</div>");
 sri.write("</div>\n");
 if ($v.containerDialog({"name":"container-dialog","attrs":{"id":"D1","button-text":"Open ${name}"}})) {
     $v.label({"name":"label","attrs":{"text":"in dialog"}});
-    sri.write("</m-container-dialog>\n");
+    $v.containerDialogEnd();
 }
 sri.write('<div class="m-ai-opt-out" data-ai-opt-out="section">');
 sri.renderSection("First");

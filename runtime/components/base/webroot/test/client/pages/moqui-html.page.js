@@ -16,6 +16,13 @@ test("a datetime-local value becomes a timestamp with a space", () => {
     assert.equal(u.normalizeDateTime(undefined), undefined);
 });
 
+test("a number input's decimal of three places is sent with a zero after it where numbers have a decimal comma", () => {
+    assert.deepEqual(["1.234", "-12.345", "65000.5", "1234.567", "65000", ""].map((value) => u.sentNumber(value, "de-DE")),
+        ["1.2340", "-12.3450", "65000.5", "1234.567", "65000", ""]);
+    assert.equal(u.sentNumber("1.234", "en-US"), "1.234");
+    assert.equal(u.sentNumber("1.234", ""), "1.234");
+});
+
 test("parseJson falls back on empty or broken text", () => {
     assert.deepEqual(u.parseJson('{"a":1}', null), { a: 1 });
     assert.equal(u.parseJson("", 5), 5);
@@ -162,6 +169,11 @@ test("empty-field exclusion preserves whitespace, zero, false, and multiple valu
     assert.deepEqual(data.getAll("tags"), ["a", "b"]);
 });
 
+test("a notification's link is a path or a web, mail or phone address", () => {
+    for (const link of ["/apps/x?id=1", "//example.com/a", "https://example.com/a", "mailto:a@example.com", "tel:+18015550100"]) assert.equal(u.followableLink(link), link);
+    for (const link of ["javascript:alert(1)", " java\tscript:alert(1)", "\u0001JavaScript:alert(1)", "/apps\t/x", "/apps/x\n", "https://example.com/\u007f", "data:text/html,x", "vbscript:x", "", null, undefined]) assert.equal(u.followableLink(link), null);
+});
+
 test("a scan's outcome, its intent and a scanner's Tab follow the qvt client's rules", () => {
     assert.equal(u.scanOutcome({ matches: [] }).kind, "none");
     assert.equal(u.scanOutcome({ matches: [{ id: "A1" }] }).match.id, "A1");
@@ -175,4 +187,39 @@ test("a scan's outcome, its intent and a scanner's Tab follow the qvt client's r
     assert.match(u.scanId(), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     assert.ok(u.scanEndsWithTab(10, 1000, 1100));
     assert.ok(!u.scanEndsWithTab(10, 1000, 2000));
+});
+
+test("an editable whose value is asked for is drawn once, and what is typed in it stays", async () => {
+    const box = document.createElement("div");
+    box.innerHTML = '<span class="editable" data-url="/save" data-name="title" data-widget="text-line" data-load-url="/now">Old</span>';
+    document.body.appendChild(box);
+    const answers = [], fetched = window.fetch;
+    window.fetch = () => new Promise((done) => answers.push((text, status) => done(new Response(text, { status: status || 200 }))));
+    const later = () => new Promise((done) => setTimeout(done, 5));
+    try {
+        window.moqui.bind(box);
+        const title = box.firstChild;
+        title.click();
+        title.click();
+        assert.equal(answers.length, 1);
+        answers.pop()("New");
+        await later();
+        assert.equal(title.querySelector("input").value, "New");
+        title.querySelector("input").value = "Mine";
+        title.click();
+        await later();
+        assert.deepEqual([answers.length, title.querySelector("input").value], [0, "Mine"]);
+        title.querySelector("button[type=button]").click();
+        // an answer that is no value leaves the text, and it can be asked for again
+        title.click();
+        answers.pop()("<h1>Down</h1>", 503);
+        await later();
+        assert.deepEqual([title.textContent, document.getElementById("toasts").textContent.includes("503")], ["Old", true]);
+        title.click();
+        assert.equal(answers.length, 1);
+    } finally {
+        window.fetch = fetched;
+        box.remove();
+        document.getElementById("toasts")?.remove();
+    }
 });

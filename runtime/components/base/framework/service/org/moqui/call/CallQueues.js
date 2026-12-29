@@ -36,16 +36,7 @@ const LIMITS = {
   announceSeconds: [60, 0, 600],
 }
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const intOr = (value, fallback) => (blank(value) || Number.isNaN(Number(value)) ? fallback : Math.round(Number(value)))
 const limit = (queue, key) => clamp(intOr(queue[key], LIMITS[key][0]), LIMITS[key][1], LIMITS[key][2])
@@ -103,7 +94,7 @@ function agentBusy(agent, atMs, offered) {
   if (agent.paused === 'Y') return 'paused'
   if (agent.wrapUpUntilDate && ms(agent.wrapUpUntilDate) > atMs) return 'wrapUp'
   const account = one(ACCOUNT, { userId: agent.userId })
-  if (!account || account.disabled === 'Y') return 'disabled'
+  if (!account || !ec.user.accountOpen(account.username)) return 'disabled'
   if (one(STATUS, { userId: agent.userId })?.inCall === 'Y') return 'inCall'
   if (offered.has(agent.userId)) return 'offered'
   return null
@@ -507,7 +498,7 @@ function storeAgent(p) {
   if (denied) return denied
   if (!one(QUEUE, { callQueueId: p.callQueueId })) return refuse('notFound', 'Queue not found')
   const account = p.userId ? one(ACCOUNT, { userId: p.userId }) : null
-  if (!account || account.disabled === 'Y') return refuse('notFound', 'User not found')
+  if (!account || !ec.user.accountOpen(account.username)) return refuse('notFound', 'User not found')
   const row = one(AGENT, { callQueueId: p.callQueueId, userId: p.userId })
   const sequenceNum = intOr(p.sequenceNum, row ? intOr(row.sequenceNum, 0) : (rows(AGENT, { callQueueId: p.callQueueId }).length + 1) * 10)
   if (row) {

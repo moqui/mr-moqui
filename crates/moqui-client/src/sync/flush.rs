@@ -337,6 +337,28 @@ fn settle(job: &Job<'_>, op: &OutboxOp, outcome: Outcome, flushed: &mut Flushed)
                     .map(|_| ())
             })
         }
+        Outcome::Done(Some(answer)) if op.kind == super::layout::KIND => {
+            let changed = with(job.store, |store| {
+                store.atomic(|store| {
+                    super::layout::accept(store, op, &answer["receipt"])?;
+                    store.outbox_remove(&op.id).map(|_| ())
+                })
+            });
+            match changed {
+                Some(Ok(())) => {
+                    flushed.sent.push(sent_event(op, answer));
+                    changed
+                }
+                // the server has it, and answers the same receipt to the same operation again: sent again later, where
+                // one left as being sent would hold the layout's later changes until the store is opened again
+                Some(Err(err)) => {
+                    tracing::warn!("Outbox {}: its receipt was not kept, tried again: {err}", op.id);
+                    let again = update(OutboxState::Retry, now + backoff_ms(op.attempts), None);
+                    with(job.store, |store| store.outbox_update(&op.id, &again).map(|_| ()))
+                }
+                None => changed,
+            }
+        }
         Outcome::Done(answer) => {
             if let Some(answer) = answer {
                 flushed.sent.push(sent_event(op, answer));
@@ -556,6 +578,33 @@ fn send_op(job: &Job<'_>, op: &OutboxOp) -> Outcome {
             fields.push(("clientRef".to_string(), op.id.clone()));
             let sent = post_form(job, &format!("{}/send", compose_base(&job.comms_root)), &fields);
             sent_outcome(&sent)
+        }
+        super::layout::KIND => {
+            let params = payload
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_string())))
+                .collect::<Vec<_>>();
+            let sent = post_form(job, super::layout::SAVE, &params);
+            if !is_ok(&sent) {
+                return not_sent(&sent);
+            }
+            let answer = sent.json();
+            if super::layout::confirmed(op, &payload, &answer["receipt"]) {
+                Outcome::Done(Some(answer))
+            } else {
+                Outcome::NotSent(
+                    400,
+                    Some(
+                        answer["receipt"]["error"]
+                            .as_str()
+                            .map(str::to_string)
+                            .or_else(|| errors_of(&answer))
+                            .unwrap_or_else(|| "Missing or invalid layout receipt".into()),
+                    ),
+                )
+            }
         }
         MAP_PLACE => send_place(job, op, &payload),
         SIM_IN => send_sim_in(job, op, &payload),
@@ -1574,10 +1623,7 @@ impl Flusher {
     /// Wait for a wake, or `timeout`.
     fn wait(&self, timeout: Duration) {
         let guard = moqui_lib::sync::lock(&self.woken);
-        let (mut woken, _) = self
-            .signal
-            .wait_timeout_while(guard, timeout, |woken| !*woken)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (mut woken, _) = moqui_lib::sync::wait_timeout_while(&self.signal, guard, timeout, |woken| !*woken);
         *woken = false;
     }
 }
@@ -1655,6 +1701,14 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             }
             continue;
         }
+        // a server that takes no app this old, by its kept client config: the outbox waits for the update
+        let mut server = client.server_sync_of(&account.id);
+        if server.outdated.is_some() {
+            if client.waits_for_update(&account, &key) {
+                continue;
+            }
+            server = client.server_sync_of(&account.id);
+        }
         let transport = ProxyTransport {
             host,
             client,
@@ -1673,7 +1727,7 @@ fn flush_all(client: &Client, host: &dyn ClientHost, until: Option<i64>) -> Opti
             comms_root: client.comms_root_of(&account.id),
             now: &now_ms,
             claimed: &|| host.notify_pages(&account.id, &json!({ "kind": "changed" })),
-            server: client.server_sync_of(&account.id),
+            server,
             until,
             mesh: mesh.as_deref(),
         };

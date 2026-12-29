@@ -358,11 +358,16 @@ impl DocumentMapping {
 
     /// Text and keyword fields anywhere in the document, as dotted names.
     pub fn textual_fields(&self) -> Vec<(String, FieldMapping)> {
+        let mut out = self.every_field();
+        out.retain(|(_, field)| field.kind.is_textual());
+        out
+    }
+
+    /// Every field anywhere in the document, as dotted names.
+    pub fn every_field(&self) -> Vec<(String, FieldMapping)> {
         fn walk(prefix: &str, object: &ObjectMapping, out: &mut Vec<(String, FieldMapping)>) {
             for (name, field) in &object.fields {
-                if field.kind.is_textual() {
-                    out.push((format!("{prefix}{name}"), *field));
-                }
+                out.push((format!("{prefix}{name}"), *field));
             }
             for (name, child) in &object.children {
                 walk(&format!("{prefix}{name}."), child, out);

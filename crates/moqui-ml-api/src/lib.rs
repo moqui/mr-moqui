@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! OpenAI's API for the built-in engine's models (plans/Candle-Vulkan.md §6, "One translation"; docs/ai/Gateway.md):
+//! OpenAI's API for the built-in engine's models (plans/archive/Candle-Vulkan.md §6, "One translation"; docs/ai/Gateway.md):
 //! what the server's gateway (moqui-llm `gateway`) and the helper's serve mode both speak, implemented once. No engine,
 //! no framework and no transport: a caller hands it a request's bytes or fields and the engine's events, and sends what
 //! it gives back.
@@ -31,6 +31,7 @@
 //!   template family as it streams.
 //! - **A chat script's reply** ([`script`]): its tokens read into the API's events and its answer into the usage and
 //!   the finish, as the server's local protocol and the helper's serve mode both read them.
+//! - **Making images** ([`making`]): the request's bounds, and the PNG that says a model made it.
 //! - **Refusals** are [`ApiError`]s, OpenAI's error shape with its status.
 //! - **Bounds**: the crate holds a request's content to its bounds (the messages, the prompt's characters, the tools
 //!   and schemas, the inputs, the documents, a form's parts); the size of the body read is the caller's to limit before
@@ -41,8 +42,10 @@ use serde_json::{json, Value as Json};
 pub mod answer;
 pub mod audio;
 pub mod chat;
+pub mod edits;
 pub mod embeddings;
 mod images;
+pub mod making;
 pub mod models;
 pub mod request;
 pub mod rerank;

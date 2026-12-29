@@ -23,6 +23,23 @@ use std::sync::Arc;
 use moqui_embedded::{Kind, Set};
 use moqui_lib::error::Error;
 
+// The framework's macro modules and the source revision, which moqui-core reads from the binary.
+moqui_core::built_in::submit! {
+    moqui_core::built_in::BuiltIn {
+        framework_file,
+        revision: moqui_embedded::revision,
+    }
+}
+
+/// The built-in framework file `path` as text; one that cannot be unpacked (a damaged binary) is logged and not found.
+fn framework_file(path: &str) -> Option<String> {
+    let bytes = moqui_embedded::file(Set::Framework, path).unwrap_or_else(|err| {
+        tracing::error!("Could not read the framework file {path} built into this binary: {err}");
+        None
+    })?;
+    String::from_utf8(bytes).ok()
+}
+
 /// One built-in set, mounted on its directory of a runtime ([`Set::dir_in`]).
 struct Builtin(Set);
 
@@ -258,6 +275,10 @@ fn log_differences(dirs: &[(Set, PathBuf)], loaded: &[PathBuf]) {
             missing.join(", ")
         );
     }
+    if !moqui_embedded::linked() {
+        tracing::error!("This program was built without the runtime files (it does not link moqui-embedded-data)");
+        return;
+    }
     let differences = match compare(dirs) {
         Ok(differences) => differences,
         Err(err) => {
@@ -481,6 +502,13 @@ fn info() {
         "Postgres",
         crate::db::embedded::archive().map(|(bytes, version)| (bytes.len(), version)),
     );
+    if crate::db::embedded::archive().is_some() {
+        // unpacked over the Postgres install; `scripts/pg-payload.sh pgvector` builds it (docs/data/Vector-Search.md)
+        match crate::db::embedded::pgvector() {
+            Some((_, version)) => println!("{:<11} {version} (in the embedded Postgres)", "pgvector"),
+            None => println!("{:<11} not built in", "pgvector"),
+        }
+    }
     program(
         "OpenSearch",
         moqui_embedded::programs::opensearch().map(|archive| (archive.bytes.len(), archive.version)),

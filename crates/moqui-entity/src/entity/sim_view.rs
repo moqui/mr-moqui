@@ -25,7 +25,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 
 use moqui_db::model::{AliasExpr, EntityDefinition, EntityModel};
-use moqui_db::sql::Condition;
+use moqui_db::sql::{Condition, Exists};
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -297,6 +297,28 @@ impl ViewPlan {
         Ok(())
     }
 
+    /// Copy the records `condition` names beside the view's members (`Condition::Exists`), by the keys the members' rows
+    /// in the sim schema hold, after [`Self::prepare`] put those there.
+    pub(super) fn copy_named(&self, facade: &EntityFacade, condition: Option<&Condition>) -> Result<(), Error> {
+        let mut named = Vec::new();
+        if let Some(condition) = condition {
+            named_records(condition, None, &mut named);
+        }
+        let _bypass = Bypass::enter();
+        let mut copied = 0_usize;
+        for (entity_alias, exists) in named {
+            if let Some(member) = self
+                .members
+                .iter()
+                .find(|member| Some(member.alias.as_str()) == entity_alias)
+            {
+                let rows = cache::sim_table_rows(facade, &member.entity_name)?;
+                copy_named_by(facade, exists, &rows, &mut copied)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Copy every row of a member, for an aggregate view: its sums count production's rows and the sim's together.
     fn copy_whole(&self, facade: &EntityFacade, member: &Member, copied: &mut usize) -> Result<(), Error> {
         let rows = facade
@@ -315,6 +337,57 @@ impl ViewPlan {
         }
         copy_rows(facade, &member.entity_name, rows.values(), copied)
     }
+}
+
+/// Each condition on another record in `condition`, with the alias of the member whose key names it; not those inside
+/// such a condition.
+fn named_records<'c>(
+    condition: &'c Condition,
+    entity_alias: Option<&'c str>,
+    out: &mut Vec<(Option<&'c str>, &'c Exists)>,
+) {
+    match condition {
+        Condition::And(list) | Condition::Or(list) => {
+            for child in list {
+                named_records(child, entity_alias, out);
+            }
+        }
+        Condition::Not(inner) => named_records(inner, entity_alias, out),
+        Condition::OfMember(entity_alias, inner) => named_records(inner, Some(entity_alias), out),
+        Condition::Exists(exists) => {
+            let own = exists.keys.first().and_then(|(field, _)| field.entity_alias.as_deref());
+            out.push((own.or(entity_alias), exists));
+        }
+        _ => {}
+    }
+}
+
+/// Copy the records of `exists` that `rows` name, and those its condition names in turn.
+fn copy_named_by(facade: &EntityFacade, exists: &Exists, rows: &[FieldMap], copied: &mut usize) -> Result<(), Error> {
+    cache::ensure_sim_table(facade, &exists.entity_name)?;
+    let mut seen = HashSet::new();
+    let tuples: Vec<Vec<Value>> = rows
+        .iter()
+        .filter_map(|row| {
+            let key = exists.keys.iter();
+            key.map(|(field, _)| row.get(field.name.as_str()).filter(|value| !value.is_null()).cloned())
+                .collect::<Option<Vec<Value>>>()
+        })
+        .filter(|tuple| seen.insert(tuple.iter().map(to_plain_string).collect::<Vec<_>>()))
+        .collect();
+    let fields: Vec<String> = exists.keys.iter().map(|(_, related)| related.clone()).collect();
+    let found = matching_rows(facade, &exists.entity_name, &fields, &tuples)?;
+    copy_rows(facade, &exists.entity_name, &found, copied)?;
+    let mut named = Vec::new();
+    named_records(&exists.condition, None, &mut named);
+    if named.is_empty() {
+        return Ok(());
+    }
+    let next: Vec<FieldMap> = found.into_iter().map(|value| value.fields().clone()).collect();
+    for (_, exists) in named {
+        copy_named_by(facade, exists, &next, copied)?;
+    }
+    Ok(())
 }
 
 /// The rows of `entity_name` whose `fields` hold one of `tuples`, in batches. In a sim these finds see the sim's own

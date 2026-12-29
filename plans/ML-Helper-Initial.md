@@ -1,0 +1,95 @@
+# ML helper and local models for 0.1.0
+
+What the built-in engine, its helpers and the local models have in 0.1.0, what comes after, and where work resumes. It
+replaces the ten plans listed [at the end](#the-archived-plans), archived 2026-12-25. The guides are
+[Built-In-Models](../docs/ai/Built-In-Models.md) and [Ml-Helper](../docs/interfaces/Ml-Helper.md).
+
+## Decisions (the user, 2026-12-25)
+
+- In: faster i-quant experts on the CPU, a draft count that follows acceptance, the local helper in a container.
+- Larger Qwen4 files (UD-Q6_K_XL, Q8_0) are planned and deferred: the user tests them later on a machine with 48 GB
+  of GPU memory.
+- NemoChonk ships as a preview with the MXFP4 and Q3_K files. IQ1_M goes: it passed 1 of 25 Assist tasks.
+- One bounded round of GPU speed work on two gaps, then the fork takes only correctness and memory fixes until 0.1.0.
+- Assist's evaluation checks are corrected and screens described in the search results before the local models are
+  measured again.
+
+## In 0.1.0
+
+| Work | State |
+|---|---|
+| A setting for how long a call may take, on every kind of helper | done: a 125,658-token prompt to Glimmer IQ3_XXS on a standalone Vulkan helper took 226 s (2026-12-25) |
+| The CPU's repacked weights counted when a model is admitted | done |
+| What the server holds of a helper's answers bounded | done |
+| Free memory read on Android and Windows | done; compiled for both, and to be read once on Windows ([Testing-Needed](Testing-Needed.md)) |
+| Qwen4 on one Vulkan card with four contexts or 32k: a context that does not fit refused, not out of memory | done: the plan counts every context's caches since; four contexts of 16k and two of 32k ran on the 5070 Ti alone with 10 GB of experts in RAM, and 16 of 256k are refused with the numbers (2026-12-25) |
+| The tests recorded as failing on Vulkan fixed or explained | done: two pass now, one is of a CPU's time limit, and the logits differ by 0.0022 where NVIDIA's cooperative matrices multiply f32 at f16 |
+| The kernel cache kept where the models' folder cannot be written | done |
+| A video canceled from Assist | done |
+| Candle: `half_matmul.rs` without slices of unwritten memory; conv2d's kernel widened once | done |
+| Candle: Metal's conv2d in blocks (needs the Mac) | open; until then the docs say `vae_tile` 512 |
+| NemoChonk without IQ1_M, labelled as a preview | done |
+| The i-quants' expert kernels for a CPU prompt, x86 and arm64 | done, IQ1_M's too: Qwen4 IQ3_S's 512-token prompt on the CPU went from 60 to 150 tok/s, and one of 5,251 tokens on one Vulkan card, 5 layers' experts in RAM, from 9.0 to 2.4 s (2026-12-25). The arm64 form is compiled, not run ([Testing-Needed](Testing-Needed.md)) |
+| The draft count that follows acceptance | done, on in UD-Q4_K_XL. Tokens a second on two Vulkan cards with no drafts, two always, and up to three as they pay: prose 102, 93, 110; code 103, 143, 144; a list 104, 162, 169; reasoning 103, 140, 141. GSQ-RCO IQ3_S keeps none by default: prose 104 to 101 on two cards, and 94 to 81 on one, where the block moves three layers' experts to RAM. Nano keeps none, as its block takes 1.6 to 1.9 GiB (2026-12-25) |
+| One round each: Glimmer IQ3's 512-token prompt and Nano Q3_K's decode, on Vulkan | done (2026-12-25). Nano: the router's scores and the experts' input come to the host in one read, 40.5 to 41.4 tokens a second with the same logits (llama.cpp 42.3). Glimmer: no change, at 1,362 tokens a second. llama.cpp's 1,804 comes from products that add up in FP16, which reached 1,483 here and changed the logits; FP16 inputs shared by gate and up could give 0.5% at most, as converting them takes 16 us a layer. The kernels now take only fixes until 0.1.0 |
+| The local helper in a container, from the Built-in page | done: on Docker, an administrator switched the chat models to a container and back twice on the page, and the server's own helper kept the embeddings (2026-12-25). `auto` takes the CPU over this machine's integrated GPU; with the GPU named, the image answered on it. NVIDIA and Podman are in [Testing-Needed](Testing-Needed.md) |
+| Assist's checks corrected, screens described in search, new baselines, a chat model guide | done (2026-12-25), 84 runs each: Glimmer IQ3_XXS and INT4 at `low` 0.99, NemoChonk Q3_K at `low` 0.89, Qwen4 IQ3_S with no reasoning 0.75 ([Which chat model](../docs/ai/Built-In-Models.md#which-chat-model)). The Claude models and Qwen4 UD-Q4_K_XL have not been run on the corrected checks |
+| The helper's images published to GitHub's registry, which the seed data names (a release step, the user's) | open |
+| A last look at upstream Candle | open |
+
+## After 0.1.0
+
+- **Larger Qwen4 files**, on the 48 GB machine: [the plan](#larger-qwen4-files).
+- **NVFP4 and checkpoints read straight from safetensors** (compressed-tensors' and ModelOpt's formats, FP8 with its
+  scales, MXFP8): QV4 to QV6 of [Qwen4-Local](archive/Qwen4-Local.md#phases). QV4, a comparison on llama.cpp, comes first
+  and decides whether the kernels are written. Glimmer's NVFP4 file goes with it.
+- **NemoChonk**: images, CUDA and Metal. **Glimmer**: video.
+- **Speed**: drafting under a schema, pinned memory for parked conversations, smaller sparse-attention keys, CUDA graphs,
+  FP8 attention past 128k in segments, a group norm kernel on Vulkan (28 ms against CUDA's 2.7), attention with no score
+  matrix for a large image, and Metal's prompt attention past 2,048 positions, which runs a token at a time.
+- **Images and video**: video from a first image, and pages for people who are not administrators.
+- **Helpers**: one set up over SSH without a container, routing by group, placement of models across helpers by itself.
+  Hardware detection on Windows beyond cores, SIMD features and memory.
+- **Small vision models**: photo search and tags for mr-home (CLIP or SigLIP), OCR, and one for phones
+  ([Candle-Upstream](archive/Candle-Upstream.md#later-vision-and-image-generation)).
+- **Upstream Candle** is watched, not followed: the lazy backend and `wax`, CUDA loaded at run time, older NVIDIA cards on
+  request ([Candle-Upstream](archive/Candle-Upstream.md#backends-and-direction-watch)). The fork's own workflow is unchanged:
+  tested commits are pushed to `moqui/candle` and pinned in all four manifests.
+
+Security findings of the engine and its helpers are kept with the others, in [Security-Review2](Security-Review2.md); the
+attack surface is in [Attack-Surface-AI](../docs/security/Attack-Surface-AI.md).
+
+### Larger Qwen4 files
+
+UD-Q6_K_XL (30.5 GB) and Q8_0 (38.2 GB), each with the Q8_0 n-gram table (21.8 GB), from the catalog's pinned
+repository. Every type they use has kernels already.
+
+1. Check Q8_0 experts on CUDA (the indexed product and MMQ) against the CPU, and add their layout to the CPU's
+   expert-major kernel. UD-Q6_K_XL's experts are all Q6_K, which both have, so it goes first.
+2. Measure the row cache of the n-gram table at 136 bytes a row (IQ4_NL's are 72). The Q5_1 table goes with
+   UD-Q5_K_XL.
+3. Add the catalog entries to Qwen4's group, so that the Set up page offers them by what fits.
+4. On the 48 GB machine: `agrees_on_gpu` and `long_context_on_gpu`, a 512-token prompt and decode, and the Assist
+   evaluation beside UD-Q4_K_XL's.
+5. Keep an entry only where it does better than UD-Q4_K_XL on the evaluation.
+
+### Where speed work resumes
+
+After 0.1.0, as the kernels take only fixes until then. Compare full logits and replay recorded Assist requests for each
+change; the commands are in the archived plans.
+
+| Model | Now, against llama.cpp on the same cards (Vulkan, tokens a second) | Next |
+|---|---|---|
+| Qwen4 GSQ-RCO IQ3_S | 512-token prompt 5,087 against 4,816 on one 5070 Ti; decode 104 | The IQ3_S products are the largest cost, then Gated DeltaNet, on varied routes ([Vulkan-Qwen4](archive/Vulkan-Qwen4.md#throughput-at-512-tokens)) |
+| Glimmer IQ3_XXS | 512-token prompt 1,362 against 1,804; decode 41; with drafts on two cards 41 after 512 tokens and 132 after 2,560 | llama.cpp adds up in FP16, which changes the logits. A gain has to come from the products themselves ([Vulkan-Glimmer](archive/Vulkan-Glimmer.md#next-experiments-1)) |
+| Glimmer INT4, two cards | 512-token prompt 1,447 against 1,603; 2,560 tokens 1,749 against 1,535; decode 34, and 98 with drafts | Idle time of each card at the first and last rows ([Vulkan-Glimmer](archive/Vulkan-Glimmer.md#next-experiments)) |
+| NemoChonk Q3_K, two cards and the CPU | 512-token prompt 530 against 486; decode 41.4 against 42.3 | The wait on the second card; drafts on real conversations ([NemoChonk](archive/NemoChonk.md#where-to-resume)) |
+
+### The archived plans
+
+[Qwen4-Local](archive/Qwen4-Local.md), [Qwen4-Metal](archive/Qwen4-Metal.md), [Vulkan-Qwen4](archive/Vulkan-Qwen4.md),
+[Glimmer-Validation](archive/Glimmer-Validation.md), [Vulkan-Glimmer](archive/Vulkan-Glimmer.md),
+[NemoChonk](archive/NemoChonk.md), [Candle-Vulkan](archive/Candle-Vulkan.md), [Candle-Upstream](archive/Candle-Upstream.md),
+[ML-Helper-Validation](archive/ML-Helper-Validation.md) and [Image-Generation](archive/Image-Generation.md), with the earlier
+[ML-Helper](archive/ML-Helper.md) and [Machine-Learning](archive/Machine-Learning.md). Speech ideas, the training strategy and
+Inkling are in [Future-Plans](Future-Plans.md#machine-learning); checks on other machines in [Testing-Needed](Testing-Needed.md).

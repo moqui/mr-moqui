@@ -61,7 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <div class="col"><q-input dense outlined v-model="mapping.sourceLocation" label="Location" @change="readFile" @update:model-value="touch"
                                     hint="Your uploads, dbresource://moqui/etl/…, runtime://import/…; ${date} is today"></q-input></div>
                             <div class="col-auto"><q-btn flat dense no-caps icon="upload" label="Upload" :loading="uploading" @click="$refs.upload.click()"></q-btn>
-                                <input ref="upload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods,.xml" @change="upload"></div>
+                                <input ref="upload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.ods,.xml" @change="upload"></div>
                         </div>
                         <div v-if="mapping.sourceTypeEnumId === 'EtlsFile'" class="row q-col-gutter-xs">
                             <div class="col-6 col-sm-3"><q-select dense outlined v-model="mapping.fileFormat" :options="['auto', 'csv', 'xlsx']" label="Format" @update:model-value="touch(); readFile()"></q-select></div>
@@ -160,7 +160,7 @@ along with this software (see the LICENSE.md file). If not, see
         <q-card-section class="q-pt-none row items-center q-col-gutter-xs">
             <div class="col"><q-input dense outlined v-model="testLocation" label="Test against another file" hint="A location, or upload one: the sample is read from it in place of the mapping's"></q-input></div>
             <div class="col-auto"><q-btn flat dense no-caps icon="upload" label="Upload" :loading="uploading" @click="$refs.testUpload.click()"></q-btn>
-                <input ref="testUpload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods,.xml" @change="(event) => upload(event, true)"></div>
+                <input ref="testUpload" type="file" style="display:none" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.xlsb,.ods,.xml" @change="(event) => upload(event, true)"></div>
             <div class="col-auto"><q-btn flat dense no-caps label="Test" :disable="!testLocation || !mapping.targetName" @click="sample(testLocation)"></q-btn></div>
         </q-card-section>
     </q-card>
@@ -224,7 +224,7 @@ module.exports = {
         go(screen, search) { this.$root.setUrl(this.$root.linkBasePath + '/' + this.$root.currentPathList.slice(0, -1).concat([screen]).join('/') + (search ? '?' + search : '')); },
         // a transition's answer, its errors shown; a mapping (which may hold SQL) always goes in a POST body
         call(name, params, method) {
-            return moqui.request(this.etlUrl(name), { method: method || 'POST', params: params instanceof FormData ? params : (params || {}) }).then((result) => {
+            return moqui.request(this.etlUrl(name), { method: method || 'POST', reauth: true, params: params instanceof FormData ? params : (params || {}) }).then((result) => {
                 const json = result.json || {};
                 if (json.errors) { moqui.notifyMessages(null, json.errors); return null; }
                 if (!result.ok) { moqui.handleAjaxError(result); return null; }

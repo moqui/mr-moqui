@@ -137,7 +137,7 @@ feature("a user with no party calls john.doe and he answers, through the Calls t
         const caps = request(root, "Calls/capabilities", {}, null)
         const started = post(root, "startCall", {calleeUserIdList: john(), video: "true"})
         callId = started.json.callSessionId
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const ringing = request(root, "Calls/activeCalls", {}, null)
         const answered = post(root, "answerCall", {callSessionId: callId})
         const history = request(root, "Calls/History", {}, null)
@@ -168,7 +168,7 @@ feature("a user who is not in the call is refused what works for john.doe, throu
             move: post(r, "moveCall", {callSessionId: callId}).json,
             hold: post(r, "holdOwnLeg", {callSessionId: callId}).json
         }))
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const allowed = roots.map(r => request(r, "Calls/callState", {callSessionId: callId}, null).json)
         return {refused, allowed}
     },
@@ -179,6 +179,68 @@ feature("a user who is not in the call is refused what works for john.doe, throu
         refused.every(r => r.move.reasonCode == "notFound" && r.move.callLegId == null)
         refused.every(r => r.hold.reasonCode == "notFound")
         allowed.every(a => a.call && a.call.status == "active")
+    }
+})
+
+feature("a room's meeting starts quietly and is told of through the transitions, to a member and not to a stranger", {
+    when() {
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        const {chatRoomId} = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec meeting", memberUserIdList: [CALLER]}).call())
+        const started = post(root, "startCall", {chatRoomId, quiet: "true", video: "true"}).json
+        const again = post(root, "startCall", {chatRoomId, quiet: "true", video: "true"}).json
+        const rooms = {chatRoomIdList: "NO_SUCH_ROOM," + chatRoomId}
+        ec.user.internalLoginUser("basic.comms.caller")
+        const member = {rooms: request(root, "Calls/roomCalls", rooms, null).json, ringing: request(root, "Calls/activeCalls", {}, null).json}
+        const joined = post(root, "joinCall", {callSessionId: started.callSessionId}).json
+        ec.user.internalLoginUser("basic.comms.call.stranger")
+        const stranger = request(root, "Calls/roomCalls", rooms, null).json
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        post(root, "endCall", {callSessionId: started.callSessionId})
+        return {chatRoomId, started, again, member, joined, stranger}
+    },
+    then({chatRoomId, started, again, member, joined, stranger}) {
+        started.callLegId != null && started.call.status == "active"
+        again.reasonCode == "callActive" && again.callSessionId == started.callSessionId
+        member.rooms.roomCallList.map(r => [r.chatRoomId, r.callSessionId, r.inCount]) == [[chatRoomId, started.callSessionId, 1]]
+        !member.ringing.callList.some(c => c.callSessionId == started.callSessionId)
+        joined.callLegId != null
+        stranger.roomCallList == [] && stranger.errors == null
+    }
+})
+
+feature("a screen of another component takes part in a call with the included transitions, for one without the Comms app, and answers nobody with nothing", {
+    when() {
+        const door = "component://basic-comms/test/screen/MeetingDoor.xml"
+        const visitor = "BASIC_COMMS_DOOR"
+        sys(() => {
+            const account = ec.entity.makeValue("moqui.security.UserAccount")
+            account.setFields({userId: visitor, username: "basic.comms.door", userFullName: "Calls door", disabled: "N"}, true, null, null).createOrUpdate()
+        })
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        const {chatRoomId} = sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.create#Room")
+            .parameters({roomTypeEnumId: "CrtPrivate", roomName: "Calls spec door", memberUserIdList: [visitor]}).call())
+        assert.ok(ec.user.internalLoginUser("basic.comms.door"))
+        const comms = request(root, "Calls/startCall", {chatRoomId, quiet: "true"}, "post")
+        const started = request(door, "startCall", {chatRoomId, quiet: "true"}, "post").json
+        const rooms = request(door, "roomCalls", {chatRoomIdList: chatRoomId}, null).json.roomCallList
+        // a refusal is an answer, of a transition with no transaction too
+        const refused = request(door, "saveTranscript", {callSessionId: "NO_SUCH_CALL"}, "post")
+        const left = request(door, "leaveCall", {callSessionId: started.callSessionId}, "post").json
+        ec.user.logoutUser()
+        const nobody = [["startCall", {chatRoomId, quiet: "true"}, "post"], ["roomCalls", {chatRoomIdList: chatRoomId}, null], ["callPreferences", {}, null],
+            ["saveCallPreferences", {alwaysRelay: "true"}, "post"], ["saveTranscript", {callSessionId: started.callSessionId}, "post"]]
+            .map(([name, parameters, method]) => request(door, name, parameters, method))
+        return {comms, started, rooms, refused, left, nobody}
+    },
+    then({comms, started, rooms, refused, left, nobody}) {
+        comms.json.callSessionId == null
+        started.callLegId != null
+        rooms.map(r => [r.callSessionId, r.inCount]) == [[started.callSessionId, 1]]
+        refused.json.reasonCode == "notFound" && refused.json.errors != null
+        left.call.status == "ended"
+        nobody.map(r => r.json.reasonCode || null) == ["notSignedIn", null, null, null, "notSignedIn"]
+        nobody[1].json.roomCallList == [] && nobody[2].json.alwaysRelay == false && nobody[3].json.errors != null
     }
 })
 
@@ -214,7 +276,7 @@ function captionService(verb, parameters) {
 // (transcriptAllowed false), and a member asking to keep a transcript is refused.
 feature("a person on hold, captions off with Turn on, and a member's view without the Transcript menu", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const held = post(root, "holdOwnLeg", {callSessionId: callId}).json
         return withConf("calls/captions@enabled", "true", () => ({
             held,
@@ -261,12 +323,14 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
                     takenDate: ec.user.nowTimestamp}, true, null, null)
                 look.create()
             })
+            // the caller in the call with a second browser tab too
+            for (const tab of ["a3f200000001", "9b7e00000002"]) post(root, "joinCall", {callSessionId: callId, tab})
             const shown = sys(() => ec.screen.makeTest().rootScreen(root).renderMode("tui").render("Calls/CallTui", {callSessionId: callId}, null))
             const text = String(shown.output || "")
             ec.message.clearErrors()
             assist("N")
             sys(() => ec.entity.find("moqui.call.CallAssistLook").condition("callSessionId", callId).deleteAll())
-            login("john.doe")
+            assert.ok(ec.user.internalLoginUser("john.doe"))
             tui("withdrawTranscript")
             const withdrawn = consent()
             tui("ackTranscript")
@@ -283,7 +347,7 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
     then({text, withdrawn, again, page, stopped}) {
         text.includes("On hold")
         text.includes("not live in the terminal")
-        text.includes("Calls basic.comms.caller")
+        text.includes("Calls basic.comms.caller · a3f2") && text.includes("Calls basic.comms.caller · 9b7e")
         text.includes("Captions are on")
         text.includes("Turn off captions")
         /[AP]M: Assist looked at the screen of John Doe, Calls .+ asked/.test(text)
@@ -303,9 +367,10 @@ feature("the terminal twin shows the call, its captions, a kept transcript's not
     }
 })
 
-feature("john leaves the call through the terminal twin, which ends it", {
+feature("john leaves the call through the terminal twin with each of his browser tabs, which ends it", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        for (const tab of ["c1d200000003", "d4e500000004"]) post(root, "joinCall", {callSessionId: callId, tab})
         request(root, "Calls/CallTui/leave", {callSessionId: callId}, "post")
         return {after: request(root, "Calls/callState", {callSessionId: callId}, null).json}
     },
@@ -329,7 +394,7 @@ feature("an end-to-end encrypted call through the transitions: john's view of it
         ec.user.internalLoginUser("basic.comms.caller")
         const started = post(root, "startCall", {calleeUserIdList: johnId, video: "true", requireE2ee: "true"})
         const encryptedId = started.json.callSessionId
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the call as john's views read it (get#Call): the terminal twin's encrypted state is its render's, checked once above
         const view = request(root, "Calls/callState", {callSessionId: encryptedId}, null).json
         const plainly = post(root, "answerCall", {callSessionId: encryptedId})
@@ -368,7 +433,7 @@ feature("an end-to-end encrypted call through the transitions: john's view of it
 
 feature("History has Call links, and the Meetings of an app's meetings-source through either mount", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const own = request(root, "Calls/History", {}, null)
         const app = bossInstalled ? request(bossRoot, "Calls/History", {}, null) : null
         const meetings = sys(() => call("org.moqui.ui.ShellServices.call#Providers", {hook: "meetings-source",
@@ -422,7 +487,7 @@ feature("Recordings lists a recording for its owner, and its file is nothing for
         ec.user.internalLoginUser("basic.comms.call.stranger")
         const stranger = request(root, "Calls/Recordings/recordingFile", file, null)
         const strangerList = request(root, "Calls/Recordings/recordings", {}, null).json
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const member = request(root, "Calls/Recordings/recordingFile", file, null)
         return {list, tuiText, owner, rangedOut, stranger, strangerList, member}
     },

@@ -23,6 +23,9 @@ use super::session::{Kind, Session};
 /// The headers a program sends its session's id and token in.
 pub(crate) const SESSION_HEADER: &str = "x-moqui-terminal-session";
 pub(crate) const TOKEN_HEADER: &str = "x-moqui-terminal-token";
+/// The header a program signed in by a login key sends its ticket of `confirm#TerminalUser` in: a header, since most of
+/// what drives a session is a GET, whose address logs and proxies keep (ASVS 14.2.1).
+pub(crate) const TICKET_HEADER: &str = "x-moqui-terminal-ticket";
 
 /// The conf's token key, when it is set and not the placeholder the conf ships. Read with no context too.
 fn conf_key() -> Option<zeroize::Zeroizing<String>> {
@@ -61,7 +64,7 @@ pub(crate) fn holds(id: &str, token: &str) -> bool {
 /// reaches. A command line or a shell reaches the user's command lines and shells; a thread terminal only the thread
 /// terminals of its own conversation (its agent may run as another account, and never types into the person's shell).
 pub(crate) fn reaches(from: &Session, to: &Session) -> bool {
-    if from.username != to.username {
+    if !to.is_of(&from.user_id) {
         return false;
     }
     match (from.kind, to.kind) {

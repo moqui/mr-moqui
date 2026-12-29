@@ -74,6 +74,24 @@ pub fn fixture_tree(name: &str) -> std::path::PathBuf {
     root
 }
 
+/// Adds mr-plans to the tree, an add-on in a repository of its own that addons.xml does not list, depending on
+/// mr-other.
+pub fn unlisted_component(root: &Path) -> std::path::PathBuf {
+    let plans = root.join("runtime/components/addon/mr-plans");
+    std::fs::create_dir_all(&plans).unwrap();
+    init_repo(&plans);
+    commit(
+        &plans,
+        "A <a@example.com>",
+        "plans",
+        &[(
+            "component.xml",
+            "<component name=\"mr-plans\" version=\"0.1.0\">\n    <depends-on name=\"mr-other\" version=\"0.1.0\"/>\n</component>\n",
+        )],
+    );
+    plans
+}
+
 #[test]
 fn versions_are_read_from_each_place() {
     let root = fixture_tree("versions-read");

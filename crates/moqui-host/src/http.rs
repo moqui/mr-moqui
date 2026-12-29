@@ -59,14 +59,14 @@ pub(crate) use listening::{AddressHold, GrpcNames, ServeTask, WebContext};
 pub(crate) use serve::h2_request_form;
 pub(crate) use serve::{http1_builder, run_connection, Activity, Http, Listening, Serving};
 // the gRPC listener's connections end with its stop's grace as the web listeners' do
-#[cfg(feature = "grpc")]
-pub(crate) use serve::WriteStall;
 pub(crate) use serve::{DownServe, Forward, Peer, WebApp};
+#[cfg(feature = "grpc")]
+pub(crate) use serve::{InFlight, WriteStall};
 pub(crate) use upload::read_to_spool;
 use upload::{read_multipart, upload_has_user};
 // the edge link's down connection and its tunnels use these, and the tests
 #[cfg_attr(not(feature = "edge"), allow(unused_imports))]
-pub(crate) use serve::{serve_request, serve_tunneled, ExtendedConnect};
+pub(crate) use serve::{serve_request, serve_tunneled, ExtendedConnect, FromNode};
 
 pub(crate) struct HttpState {
     pub factory: Arc<ExecutionContextFactory>,
@@ -237,6 +237,8 @@ struct RequestTelemetry {
     /// Whether the conf now keeps every query value in a span (`<telemetry query-values="all">`), not only
     /// [`KEPT_QUERY_VALUES`] (SEC-TLS-18).
     all_query_values: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Whether a span keeps no IP address (`logging@client-address` false).
+    hide_addresses: fn() -> bool,
 }
 
 type TokenRoutes = Arc<dyn Fn() -> Arc<moqui_core::screen::token_route::Redaction> + Send + Sync>;
@@ -306,6 +308,7 @@ pub(crate) async fn listen(
     reload_conf_on_hangup(&factory, shutdown_rx.clone());
     crate::monitor::register_guard_gauges(&factory, &guard);
     tokio::spawn(sweep(Arc::clone(&guard), shutdown_rx.clone()));
+    crate::notws::watch::start(&factory, shutdown_rx.clone());
     tokio::spawn(sample_load(
         Arc::clone(&factory),
         Arc::clone(&guard),
@@ -420,6 +423,10 @@ pub(crate) async fn listen(
         refuse_on_site_host,
     ));
     let app = app.fallback(dispatch_screen);
+    // the members of a cluster share the session cookie key, so with one ratio they keep the same traces
+    if let Ok(key) = moqui_core::user::derived_cookie_key("moqui trace sampling v1") {
+        moqui_core::telemetry::share_sampling_key(&key);
+    }
     // Every request owns its SERVER span across the asynchronous response.
     let request_telemetry = RequestTelemetry {
         telemetry: moqui_core::telemetry::for_factory(&factory),
@@ -427,11 +434,22 @@ pub(crate) async fn listen(
             let factory = Arc::clone(&factory);
             Arc::new(move || moqui_core::screen::token_route::redaction(&factory))
         },
+        hide_addresses: crate::logging::addresses_hidden,
         all_query_values: {
             let factory = Arc::clone(&factory);
             Arc::new(move || factory.conf_setting("telemetry", "query-values") == "all")
         },
     };
+    // an app older than the server takes (client-pages@oldest-client), before every route and socket; a request forwarded
+    // from an edge node is for the node behind it to judge
+    let app = app.layer(axum::middleware::from_fn_with_state(
+        {
+            let factory = Arc::clone(&factory);
+            Arc::new(move || moqui_core::context::conf_env::setting_on(&factory, crate::oldest_client::SETTING))
+                as crate::oldest_client::Setting
+        },
+        crate::oldest_client::refuse_older,
+    ));
     // inside the request log: on an edge node, a terminate host's request goes down its node's link here
     let app = app.layer(axum::middleware::from_fn(edge_forward));
     let app = app.layer(axum::middleware::from_fn_with_state(request_telemetry, log_http));
@@ -441,8 +459,20 @@ pub(crate) async fn listen(
     let app = app
         .layer(tower_http::compression::CompressionLayer::new().compress_when(Compressible))
         .with_state(state);
+    let otlp = {
+        let factory = Arc::clone(&link_factory);
+        let switches = carried::switches(&link_factory);
+        move |host: &str, grpc: bool| {
+            let which = if grpc { Carried::OtlpGrpc } else { Carried::Otlp };
+            which.built()
+                && switches.serves(&factory, which)
+                && !moqui_core::screen::info::host_refuses_framework_routes(&factory, host)
+        }
+    };
     let web = WebApp {
+        otlp: Some(Arc::new(otlp)),
         allowed_hosts: serve::allowed_hosts_property(),
+        security_headers: Some(security_headers(&factory)),
         ..WebApp::new(app, limits, Arc::clone(&guard))
     };
     // git at a page's URL on a public-site host (docs/interfaces/Git-Hosting.md, Clone URLs)
@@ -1222,13 +1252,9 @@ async fn health(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     via: Option<axum::Extension<moqui_core::web::RequestVia>>,
     client: Option<axum::Extension<ClientAddr>>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    if !status_request_allowed(
-        &state.factory.webapp_setting("webroot", "status-ips"),
-        peer.ip(),
-        client.map_or(peer.ip(), |client| client.0 .0),
-        via.map(|via| via.0).unwrap_or_default(),
-    ) {
+    if !status_allowed(&state, peer.ip(), client, via, &headers) {
         return plain(404, "not found");
     }
     // A drained instance (the isolate-instance recovery action) is taken out of the load balancer but still serves.
@@ -1251,12 +1277,7 @@ async fn metrics(
     uri: axum::http::Uri,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    if !status_request_allowed(
-        &state.factory.webapp_setting("webroot", "status-ips"),
-        peer.ip(),
-        client.map_or(peer.ip(), |client| client.0 .0),
-        via.map(|via| via.0).unwrap_or_default(),
-    ) {
+    if !status_allowed(&state, peer.ip(), client, via, &headers) {
         return plain(404, "not found");
     }
     let Some(stats) = pool_stats(&state.factory) else {
@@ -1282,6 +1303,7 @@ async fn metrics(
     for (name, value) in crate::monitor::receiver_metrics_values(&state.factory) {
         text.push_str(&format!("{name} {value}\n"));
     }
+    text.push_str(&moqui_core::telemetry::client::metrics_text(&state.factory, false));
     let counters = moqui_core::telemetry::for_factory(&state.factory).counters();
     text.push_str(&format!("telemetry_queued_total {}\ntelemetry_exported_total {}\ntelemetry_dropped_total {}\ntelemetry_export_failures_total {}\n", counters.queued, counters.exported, counters.dropped, counters.failed));
     text.push_str(&format!(
@@ -1364,7 +1386,8 @@ async fn prometheus_metrics(
             replica.primary_fallbacks as f64,
         ));
     }
-    let text = crate::monitor::prometheus_body(sdk, &observed, &totals, &gauges);
+    let mut text = crate::monitor::prometheus_body(sdk, &observed, &totals, &gauges);
+    text.push_str(&moqui_core::telemetry::client::metrics_text(&state.factory, true));
     Response::builder()
         .status(200)
         .header("content-type", "text/plain; version=0.0.4; charset=utf-8")
@@ -1394,7 +1417,7 @@ async fn dispatch_screen(
         .unwrap_or_default();
     // which listener it came over, for the listener services' lockout guard (plans/archive/Runtime-Config.md §3.6)
     web.listener = parts.extensions.get::<OnListener>().map(|on| on.name.to_string());
-    web.headers = header_map(&parts.headers);
+    web.headers = header_map(&parts.headers, state.guard.conf().addressing().header());
     web.query = moqui_core::web::form_pairs(parts.uri.query().unwrap_or(""));
     web.raw_query = parts.uri.query().map(str::to_string);
     // The limit is `webapp-list/webapp[webroot]/web-protection/requests@max-body` (10 MiB), or `webapp-list/webapp[webroot]/web-protection/requests@max-upload` for a multipart body, and it stops the read.
@@ -1434,7 +1457,8 @@ async fn dispatch_screen(
             Ok(slot) => slot,
             Err(refused) => return refused.response(),
         };
-        match read_multipart(&state, body, limit, &content_type, slot).await {
+        let read = read_multipart(&state, body, limit, &content_type, &web.path, client, slot);
+        match read.await {
             Ok(parsed) => web.multipart = Some(Arc::new(parsed)),
             Err(refused) => return refused.response(),
         }
@@ -1623,6 +1647,10 @@ async fn refuse_on_site_host(
     {
         let mut response = Response::new(axum::body::Body::from("Not found"));
         *response.status_mut() = axum::http::StatusCode::NOT_FOUND;
+        response.headers_mut().insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("text/plain; charset=utf-8"),
+        );
         return response;
     }
     next.run(request).await
@@ -1635,6 +1663,40 @@ async fn edge_forward(mut request: Request, next: Next) -> Response {
         Some(forward) => forward.send(request).await,
         None => next.run(request).await,
     }
+}
+
+/// Gives each answer made here the conf's security headers it does not set itself, over the router's routes and the
+/// refusals before it (`moqui_core::web::missing_security_headers`): `nosniff`, a policy of who may frame it, and HSTS over
+/// https. A WebSocket's 101 is left as it is.
+fn security_headers(factory: &Arc<ExecutionContextFactory>) -> serve::SecurityHeaders {
+    let factory = Arc::clone(factory);
+    Arc::new(move |https: bool, host: &str, path: &str, response: &mut Response| {
+        if response.status() == axum::http::StatusCode::SWITCHING_PROTOCOLS {
+            return;
+        }
+        let present = response
+            .headers()
+            .iter()
+            .map(|(name, value)| {
+                let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+                (name.as_str().to_string(), value)
+            })
+            .collect();
+        let status = response.status().as_u16();
+        let (added, policy) = moqui_core::web::missing_security_headers(&factory, https, host, path, status, present);
+        let headers = response.headers_mut();
+        for (name, value) in added {
+            if let (Ok(name), Ok(value)) = (
+                axum::http::HeaderName::try_from(name),
+                axum::http::HeaderValue::try_from(value),
+            ) {
+                headers.append(name, value);
+            }
+        }
+        if let Some(policy) = policy.and_then(|policy| axum::http::HeaderValue::try_from(policy).ok()) {
+            headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, policy);
+        }
+    })
 }
 
 /// Whether the request log is on: the `logging` `request-log`, read once.
@@ -1688,20 +1750,26 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     let version = request.version();
     let referrer = request_header(request.headers(), "referer");
     let agent = request_header(request.headers(), "user-agent");
+    let kept = |text: &str| crate::logging::kept_in_trace(text, (state.hide_addresses)());
+    let kept_url = |text: &str| crate::logging::kept_url_in_trace(text, (state.hide_addresses)());
     span.set_attribute("http.request.method", Value::string(&method));
-    span.set_attribute("url.path", Value::string(&path));
+    span.set_attribute("url.path", Value::string(kept_url(&path)));
     span.set_attribute("url.scheme", Value::string(if https { "https" } else { "http" }));
     span.set_attribute("server.address", Value::string(&host));
-    span.set_attribute("client.address", Value::string(&client_ip));
-    span.set_attribute("user_agent.original", Value::string(&agent));
+    span.set_attribute("client.address", Value::string(kept(&client_ip)));
+    // not by the shape of an address: 120.0.0.0 is a version of a browser
+    span.set_attribute(
+        "user_agent.original",
+        Value::string(crate::logging::kept_in_trace(&agent, false)),
+    );
     let all_values = (state.all_query_values)();
     span.set_attribute(
         "url.query",
-        Value::string(redacted_query(&query, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_query(&query, &token_routes, all_values))),
     );
     span.set_attribute(
         "http.request.header.referer",
-        Value::string(redacted_referer(&referrer, &token_routes, all_values)),
+        Value::string(kept_url(&redacted_referer(&referrer, &token_routes, all_values))),
     );
     span.set_attribute("network.protocol.version", Value::string(format!("{version:?}")));
     // A browser page's later requests name the page's trace; it is recorded, never used as a parent.
@@ -1752,10 +1820,15 @@ async fn log_http(State(state): State<RequestTelemetry>, mut request: Request, n
     let mut has_error = false;
     if let Some(identity) = &identity {
         for (key, value) in &identity.attributes {
-            span.set_attribute(key, value.clone());
+            if key != "exception.message" {
+                span.set_attribute(key, value.clone());
+            }
         }
         if let Some(error) = identity.attributes.get("exception.message").and_then(Value::as_str) {
-            span.set_error(error);
+            // a refusal's message may name the client's address
+            let error = kept(error);
+            span.set_attribute("exception.message", Value::string(&error));
+            span.set_error(&error);
             has_error = true;
         }
         if let Some(session) = &identity.session {
@@ -1988,11 +2061,25 @@ pub(crate) fn forwarded(
     addressing: &moqui_core::web::address::ClientAddressing,
     name: &str,
 ) -> Option<String> {
-    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
-    let client = (!addressing.header().is_empty())
-        .then(|| header(addressing.header()))
-        .flatten();
-    addressing.forwarded_value(peer, client, header(name))
+    addressing.forwarded_value(
+        peer,
+        client_header(headers, addressing).as_deref(),
+        forwarding_header(headers, name).as_deref(),
+    )
+}
+
+/// A forwarding header, all its lines as one list (`web::address::header_list`); `None` only when there is none.
+pub(crate) fn forwarding_header(headers: &axum::http::HeaderMap, name: &str) -> Option<String> {
+    moqui_core::web::address::header_list(headers.get_all(name).iter().map(|value| value.as_bytes()))
+}
+
+/// The conf's `client-ip-header` of a request, as [`forwarding_header`]; `None` with none configured.
+pub(crate) fn client_header(
+    headers: &axum::http::HeaderMap,
+    addressing: &moqui_core::web::address::ClientAddressing,
+) -> Option<String> {
+    let name = addressing.header();
+    (!name.is_empty()).then(|| forwarding_header(headers, name)).flatten()
 }
 
 /// Whether credentials may be taken over a request's transport: the listener's TLS, a believed proxy's
@@ -2010,11 +2097,8 @@ pub(crate) fn secure_transport(
     }
     let peer = peer.to_canonical();
     if addressing.believes(peer) {
-        let named = headers
-            .get(addressing.header())
-            .and_then(|value| value.to_str().ok())
-            .filter(|value| !value.trim().is_empty());
-        return named.is_some_and(|named| addressing.resolve(peer, Some(named)).is_loopback());
+        let named = client_header(headers, addressing).filter(|value| !value.trim().is_empty());
+        return named.is_some_and(|named| addressing.resolve(peer, Some(&named)).is_loopback());
     }
     peer.is_loopback()
 }
@@ -2038,9 +2122,15 @@ pub(crate) fn secure_request(
     secure_transport(over_tls, &parts.headers, peer, addressing)
 }
 
-pub(crate) fn header_map(headers: &axum::http::HeaderMap) -> BTreeMap<String, String> {
+/// The headers of a request by lowercase name, repeated ones joined; one that is not ASCII is left out, but a forwarding
+/// header (`client_ip_header`, the conf's, is one) is always there when it was sent ([`forwarding_header`]).
+pub(crate) fn header_map(headers: &axum::http::HeaderMap, client_ip_header: &str) -> BTreeMap<String, String> {
     let mut map = BTreeMap::new();
     for name in headers.keys() {
+        if moqui_core::web::address::is_forwarding(name.as_str(), client_ip_header) {
+            map.extend(forwarding_header(headers, name.as_str()).map(|value| (name.as_str().to_string(), value)));
+            continue;
+        }
         let values: Vec<&str> = headers
             .get_all(name)
             .iter()
@@ -2071,32 +2161,23 @@ fn pool_stats(factory: &ExecutionContextFactory) -> Option<PoolStats> {
     Some(transactions.stats())
 }
 
-/// True when `ip` is in `configured` (the webapp's `status-ips`, comma-separated) or is a [`crate::local_peer`]: any in
-/// 127.0.0.0/8 (a client spec's own address on a test server, test_peer.rs) or `::1`, not named by an edge node.
-fn status_allowed(configured: &str, ip: &str, via: moqui_core::web::RequestVia) -> bool {
-    configured
-        .split(',')
-        .map(str::trim)
-        .any(|item| !item.is_empty() && item == ip)
-        || ip
-            .parse::<IpAddr>()
-            .is_ok_and(|address| crate::local_peer(address, via))
-}
-
-/// Whether `/health` and `/metrics` answer a request: its connection's `peer` passes [`status_allowed`], and when a
-/// believed `client-ip-header` names another `client`, that client is listed in `status-ips` too. A reverse proxy on
-/// this machine forwards every client from loopback, and an address a header names is never this machine's own
-/// (SEC-WEB-11).
-fn status_request_allowed(configured: &str, peer: IpAddr, client: IpAddr, via: moqui_core::web::RequestVia) -> bool {
-    let (peer, client) = (peer.to_canonical(), client.to_canonical());
-    let listed = |address: IpAddr| {
-        let text = address.to_string();
-        configured
-            .split(',')
-            .map(str::trim)
-            .any(|item| !item.is_empty() && item == text)
-    };
-    status_allowed(configured, &peer.to_string(), via) && (client == peer || listed(client))
+/// Whether `/health` and `/metrics` answer a request ([`moqui_core::web::status`], the rule of `/status` too).
+fn status_allowed(
+    state: &HttpState,
+    peer: IpAddr,
+    client: Option<axum::Extension<ClientAddr>>,
+    via: Option<axum::Extension<moqui_core::web::RequestVia>>,
+    headers: &axum::http::HeaderMap,
+) -> bool {
+    use moqui_core::web::status;
+    let names = headers.keys().map(axum::http::HeaderName::as_str);
+    status::allowed(
+        &state.factory.webapp_setting("webroot", "status-ips"),
+        peer,
+        client.map_or(peer, |client| client.0 .0),
+        via.map(|via| via.0).unwrap_or_default(),
+        status::forwarded_unnamed(names, peer, state.guard.conf().addressing()),
+    )
 }
 
 fn from_web(factory: &Arc<moqui_core::context::ExecutionContextFactory>, mut response: WebResponse) -> Response {

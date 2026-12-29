@@ -107,6 +107,9 @@ For a request to a screen path (`render.rs` `render_screens`):
   `NotFound` thrown in a path screen's `actions`) answers with its error page instead. A qvt or tui subscreen's error is
   shown inside the parents the client keeps, with the request's status as it was. The first screen's failure is the
   render's: its error page.
+- The error page renders inside the root screen it is mounted in, with the request's errors set aside, so the services
+  that the screens around it call do run. What failed is in `errorMessage`, `errorCode` and `errorType`; the errors are held
+  again after the render, for the log.
 - `sri.sendRedirectAndStopRender(url)` in `pre-actions` or `always-actions` answers with a redirect and renders
   nothing.
 
@@ -119,7 +122,9 @@ For a request to a transition (`render.rs` `run_transition_steps`), in one trans
    of theirs. An error they left refuses the transition: neither its `<service-call>` nor its `<actions>` run, and the
    `error-response` (or the `default-response`) is used. (The `actions` transition and `scanResolve` answer the errors
    as JSON.) An error held before them (a failed login) is no refusal of the path, so a REST body still answers it 401.
-2. The transition's `path-parameter` names take the extra path segments, and the `parameter` elements of the screen
+2. The transition's `path-parameter` names take the path names after the transition's own (a request with more names than
+   that is answered 404 before step 1, unless the transition says `allow-extra-path="true"` and reads them from
+   `sri.getScreenUrlInfo().extraPathNameList`), and the `parameter` elements of the screen
    and of the transition are set in the context: `from` as an expression, `value` as text, else the context or
    request value. A missing `required` parameter answers 400.
 3. The transition's `<condition>`. When it fails, an error is added, nothing runs, and the `error-response` (or the
@@ -130,7 +135,8 @@ For a request to a transition (`render.rs` `run_transition_steps`), in one trans
 
 The `service-call` of a transition has defaults a `service-call` in actions does not: `in-map="true"` (the whole
 context, of which the service takes its declared parameters) and `out-map="context"` (each result is a context name
-after the call). Java also defaults it to `multi="parameter"` (a multi call when the request has `_isMulti=true`); here
+after the call; [what the request sent under such a name](JS-XML-Actions.md#an-out-map-and-the-requests-values) is not a
+result). Java also defaults it to `multi="parameter"` (a multi call when the request has `_isMulti=true`); here
 that is the default only when a multi form of the screen posts to the transition (a `form-list` with `multi="true"`, or
 a `row-selection` action not in `list-mode`; its own, a `section-include`'s or a `screen-extend`'s), so any other
 shortcut is one call whatever the request says, and a posted `<name>_0` cannot stand in for an id the screen pinned
@@ -178,7 +184,7 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
 | Pattern | |
 |---|---|
 | `ec.web.parameters` | The request's parameters as a map. `requestParameters` is the same map |
-| `ec.web.sendJsonResponse(value)` | Sends the value as JSON. Entity values and lists in it are sent as plain maps and lists. Use `default-response type="none"` |
+| `ec.web.sendJsonResponse(value)` | Sends the value as JSON. Entity values and lists in it are sent as plain maps and lists, an encrypted field as `<field>IsSet`. Use `default-response type="none"` |
 | `ec.web.sendJsonError(status, message)`, `sendError`, `sendTextResponse`, `sendResourceResponse` | Other answers a script sends itself |
 | `ec.web.sessionAttributes` | The session: read a name, assign one, `put`, `remove` |
 | `ec.web.sessionToken` | The CSRF token of the session |
@@ -190,6 +196,9 @@ A transition with no `service-call` and no `actions` is read-only: a link, not a
 - **A JSON client gets the messages in the answer.** A request to `<transition>.json`, or with `Accept:
   application/json`, is answered with JSON in place of a redirect: `screenUrl`, `screenPathList` and
   `screenParameters` for a screen, the messages and the errors. The messages are then not saved for the next page.
+- **A refusal is told in words.** The code of `CODE: words` is not in the text a page gets: a JSON answer has it in
+  `reasonCodes`, which the page's code tests ([Services](../logic/Services.md#a-refusals-code-in-an-answer)). A screen takes no code off
+  by itself in a transition.
 - `ec.artifactExecution.runAsSystem` is refused in screen actions, transitions and widget expressions. Put the work
   in a service ([JS-Service-Scripts](JS-Service-Scripts.md#authorization)).
 
@@ -405,7 +414,7 @@ a form's or tree's data are covered as the render is. The code may call:
 | Messages and text | `ec.message`, `ec.l10n`, `ec.logger`; `ec.resource.expand`, `expandNoL10n`, `expression` and `condition`, which run more of the same text on the same host, their value copied out as data; `ec.resource.script` of a `component://` location, which runs inside the same region on the same list |
 | Settings | `ec.factory.getConfValue` (a secret one reads as null) |
 | Context | names read and written, `ec.context`, its shared map, `ec.user.context` reads |
-| The user | `ec.user` `userId`, `username`, `hasPermission`, `isInGroup`, `getUserGroupIdSet`, `getPreference`, `getPreferences`, `nowTimestamp`, `timestampMillis`, `locale`, `timeZone`, `getLocale`, `getTimeZone`, `userAccount` |
+| The user | `ec.user` `userId`, `username`, `hasPermission`, `isInGroup`, `isOutsideAccount`, `getUserGroupIdSet`, `getPreference`, `getPreferences`, `nowTimestamp`, `timestampMillis`, `locale`, `timeZone`, `getLocale`, `getTimeZone`, `userAccount` |
 | Helpers | `StringUtilities`, `CollectionUtilities`, the pure `WebUtilities` encoders, `compare`, the decimal and date globals |
 | `sri` | the reads of the render, its field values, options and validations, and the URL builders (`buildUrl`, `makeUrlByType`, `UrlInstance`); no render, write or redirect |
 | Authorization | `ec.artifactExecution.authzLocked()`, `isPermitted`, `isPermittedOwn` |
@@ -598,9 +607,10 @@ naming a screen there overwrites that screen. With no file the report goes to st
 | `<text template="true">` bodies | Must compile as a fancy template |
 | Widget elements | An element no macro names is reported: it would render as a placeholder |
 | Attributes | An attribute the XSD does not define on its element (`<container condition>`, `<display align>`) is listed as a warning: the renderers ignore it, or the XSD has not caught up with one they read. It does not change the exit code, as `moqui check`'s schema warnings do not |
+| Declared actions and panels | An `ext-action` or `ext-panel` the load would leave out (no `name` or `slot`, not exactly one target, a screen by location, a `condition` or `parameter` that is not of its form, an `app-root` that is not a list of names) is an error |
 | `plain-screen-link` | A `link`, `image` or transition response (`default-response`, `conditional-response`, `error-response`) with `url-type="plain"` whose `url` is a screen path: a literal `//Name...` (not a host: its first name has no `.` or `:` and is not `localhost`) or a `${}` expression that reads `sharedLinks`, `appLinks` or `linkBase`. A plain url is written as it is, so the browser takes `//People/Person` for the host `People` (a response redirects there); leave out `url-type` or use `screen`. Listed under its name as a warning, with its count (zero when none), and it does not change the exit code. Only what the XML decides is checked: a url from another variable is not |
 
-A parse failure, an unknown element or a template that does not compile is printed and makes the command exit 1.
+A parse failure, an unknown element, a declared action or panel that would be left out, or a template that does not compile is printed and makes the command exit 1.
 
 The report also has, as information:
 

@@ -27,18 +27,6 @@ enterprise = ["axum", "postgres", "mysql", "pdf", "mail", "git", "image", "heic"
 # the iMessage adapter (imessage).
 maximal = ["enterprise", "embedded-postgres", "imessage"]
 
-# How much of the runtime is built into the binary (crates/moqui-embedded, `./moq build --embed <level>`): with
-# neither, the framework level (framework, tools, a webroot stub and the confs); embed-production adds the whole webroot
-# and every other base and add-on component less its tests and plans (the file set of `./moq archive`); embed-all adds
-# the tests, plans and the dev and test sets. In no package; a build option.
-embed-production = ["moqui-embedded/production"]
-embed-all = ["moqui-embedded/all"]
-# The OpenSearch and Chromium archives built in (crates/moqui-embedded/src/programs.rs), unpacked into the install
-# directory and run as their own processes, as the embedded Postgres is (`./moq build --embed-opensearch`,
-# `--embed-chromium`). Each is separate; in no package.
-embed-opensearch = ["moqui-embedded/opensearch"]
-embed-chromium = ["moqui-embedded/chromium"]
-
 # The database drivers (crates/moqui-drivers).
 embedded-postgres = ["postgres", "moqui-drivers/embedded-postgres"]
 postgres = ["moqui-drivers/postgres"]
@@ -116,7 +104,7 @@ ml = ["llm", "moqui-llm/ml"]
 # supervisor speaking moqui-media's protocol, the job directories, the variants and org.moqui.media.MediaServices;
 # sysinfo reads a helper's resident memory where the system does not hold it to its limit (macOS). Without it the
 # services answer that media processing is not available (src/media_off.rs). In Maximal and Enterprise; not Lite (D23).
-media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image"]
+media = ["dep:moqui-media", "dep:moqui-helper", "dep:sysinfo", "dep:ab_glyph", "dep:image", "image"]
 # Phone calls (crates/moqui-sip, plans/archive/Comms-Framework.md §5.2, docs/interfaces/SIP.md): the SIP engine (src/sip/), its
 # trunks and the RTP of phone legs, joined to the call media. It starts only when sip-server@enabled is true. In Maximal,
 # Enterprise and Debug; not Lite.
@@ -245,7 +233,8 @@ moqui-vault-server = { workspace = true, optional = true }
 # The vault crypto's client session (ops::Session), natively, for `moqui vault` and the test client's vault member.
 moqui-vault = { workspace = true, optional = true, features = ["json"] }
 moqui-instance = { workspace = true, optional = true }
-# The runtime files built into the binary (crates/moqui-embedded), in every build; the embed-* features add to them.
+# Reading the runtime files built into the binary, in every build. The files are in moqui-embedded-data, which only the
+# final binary links (crates/moqui and its embed-* features), so an edit to one does not compile this crate again.
 moqui-embedded = { workspace = true }
 # The development kit (crates/moqui-devkit), in every build: moqui test, lint, check and types; its file watcher is the
 # devtools feature's.
@@ -283,6 +272,8 @@ zeroize = { workspace = true }
 # the crypto rustls already links.
 aws-lc-rs = { workspace = true }
 socket2 = { workspace = true, features = ["all"] }
+# The version of an app and the oldest one the server takes (src/oldest_client.rs). Already in the graph.
+semver = { workspace = true }
 # The WebSocket accept key of a forwarded upgrade on an edge node (src/edge_link/web.rs). Already in the graph.
 sha1 = { workspace = true, optional = true }
 base64 = { workspace = true }
@@ -329,6 +320,10 @@ libc = { workspace = true }
 # window size, and the session leader of `moqui term-exec`. A workspace dependency already; these features add no crate.
 rustix = { workspace = true, features = ["pty", "process", "termios", "fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# The console's echo, off while a secret is typed (src/echo.rs): the windows-sys the tree already has.
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_Console"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # A host session as another OS account (src/term/runas.rs, plans/archive/Terminal-Fancy2.md §4.6): the thread's credentials,
 # which on Linux are the one-threaded term-exec child's. No crate is added.
@@ -352,6 +347,8 @@ sasl = { workspace = true }
 # code with MOQUI_REGENERATE_PROTO=1, and otherwise checks that it matches. No protoc.
 tonic-prost-build = { workspace = true }
 protox = { workspace = true }
+# The built-in files a binary has, for the tests; never a dependency of the library (above).
+moqui-embedded-data = { workspace = true }
 # the dev-aide component's services, for the tests of tests/it/devaide.rs
 dev-aide = { workspace = true }
 # A request's frame on the test's thread (moqui_core::screen::gate::with_request_frame): a header login's request, for
@@ -426,6 +423,13 @@ test = false
 # CARGO_PROFILE_RELEASE_DEBUG=1 cargo test --release -p moqui-host --test tx_cache_speed -- --ignored --nocapture
 [[test]]
 name = "tx_cache_speed"
+test = false
+
+# Opt-in entity filter timings: finds and writes of rows held by a field of their own and as their parents are. Not
+# linked by a default `cargo test`.
+# CARGO_PROFILE_RELEASE_DEBUG=1 cargo test --release -p moqui-host --test filter_speed -- --ignored --nocapture
+[[test]]
+name = "filter_speed"
 test = false
 
 # Opt-in entity data loader timings: generated XML, CSV and JSON files and the framework data. Not linked by a

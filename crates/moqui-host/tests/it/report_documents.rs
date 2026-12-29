@@ -194,6 +194,10 @@ fn verify_documents(opensearch_url: Option<&str>, vector: bool) {
         );
         let facade = search::SearchFacade::new(Arc::new(backend), factory.entity().unwrap());
         facade.set_embedder(Some(Arc::new(search::semantic::HashEmbedder::new(64))));
+        facade.set_semantic(search::semantic::SemanticSettings {
+            max_chars: 4000,
+            ..search::semantic::SemanticSettings::default()
+        });
         search::install(factory, facade);
         VectorSchema { tx, schema }
     });
@@ -237,7 +241,7 @@ fn verify_documents(opensearch_url: Option<&str>, vector: bool) {
             if vector {
                 assert_eq!(
                     facade
-                        .embed_pending(&search::Target::Index("report_mixed".into()), 100, 4000)
+                        .embed_pending(&search::Target::Index("report_mixed".into()), 100)
                         .unwrap(),
                     7
                 );

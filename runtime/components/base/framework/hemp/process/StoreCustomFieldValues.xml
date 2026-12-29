@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-outline title="Store the custom fields of a record" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Called by the service of the app whose record it is, which has checked that the user may change the
+        record.</description>
+    <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.get#CustomFieldValues"/>
+    <link type="implements" artifact="service:org.moqui.impl.CustomFieldServices.store#CustomFieldValues"/>
+    <trigger>Someone saves a form that has custom fields.</trigger>
+    <step id="tr9fk"><text>Refuse a form that took a record that is there for a new one, as it would undo what someone else
+        changed, and tell the developer in the log.</text></step>
+    <step id="tdya3"><text>Take the values the form posted that are of custom fields, and refuse one the user may not change as
+        one that is not there.</text></step>
+    <step id="tq5hd"><text>Of a record that was there, leave alone what the form gives back as it was given, though someone else
+        changed it since or the field asks more now, and refuse what both changed, with who changed it to what.</text></step>
+    <step id="tn4gx"><text>Leave out what the form posts of a field that the posted type of record hides, and refuse a value of
+        any other that is not for the record's type.</text></step>
+    <step id="t6j2a"><text>Check each value the user changed against its field: the type, the options, the limits, and that a
+        required one is given.</text></step>
+    <step id="tw8vc"><text>On a new record take all that the form shows, a copy's values too, ask for what is required, and give
+        each field with a default that value when none was given, one the user does not see too.</text></step>
+    <step id="tndcc"><text>When one is refused, store none, and name each with its reason.</text></step>
+    <step id="tk7wm"><text>Store the values that changed, and leave the others as they are.</text></step>
+</process-outline>

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The board editor in the terminal (plans/Dev-HEMP.md 7.6): a board has no drawing there, so this shows its name, its
+<!-- The board editor in the terminal (plans/archive/Dev-HEMP.md 7.6): a board has no drawing there, so this shows its name, its
     text elements and its links, each with what it names and Open, and the board's link for the browser, where it is
     drawn. Board.tui.json loads it with the board's component, root and path. -->
 <!-- hemp: dev-aide:outline/BoardEditor -->
@@ -27,7 +27,7 @@ along with this software (see the LICENSE.md file). If not, see
             found = path ? lib.board(component, rootId, path) : {error: 'Open a board from the Boards list'}
             boardError = found.error || ''
             textRows = (found.texts || []).map(text => ({text}))
-            linkRows = boardError ? [] : lib.linkInfos(found.links || []).map(info => Object.assign({}, info,
+            linkRows = boardError ? [] : lib.linkInfos(found.links || [], found).map(info => Object.assign({}, info,
                 {labelText: info.label + (info.missing ? ' (not there: a broken link)' : ''), kindText: info.kind === 'hemp' ? 'HEMP item' : 'Artifact'}))
             browserUrl = found.boardUrl || '/qapps/dev/Boards/List'
             ]]></script>

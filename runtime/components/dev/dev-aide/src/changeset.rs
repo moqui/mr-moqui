@@ -18,6 +18,7 @@
 //! is a render of the page with its proposed text standing at the files' locations: the screen overlay's provider
 //! ([`preview_overlay`]) answers `approval:<approvalId>` tokens of the current user's own pending change sets.
 
+// hemp: dev-aide:outline/Sessions
 use std::sync::Arc;
 
 use moqui_core::context::framework_thread;
@@ -115,7 +116,7 @@ fn get_change_set(
     let mut out = Parameters::new();
     out.insert("approvalId".into(), Value::string(&approval_id));
     out.insert("status".into(), Value::string(view.status.as_str()));
-    out.insert("summary".into(), Value::string(view.summary()));
+    out.insert("summary".into(), Value::string(view.said()));
     out.insert(
         "changeSet".into(),
         json_value(&view.snapshot.get("changeSet").cloned().unwrap_or(Json::Null)),

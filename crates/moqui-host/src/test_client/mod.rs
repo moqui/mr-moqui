@@ -19,15 +19,18 @@
 //! context.
 //!
 //! A pure client: no execution context factory, database, listener, conf, `runtime/.env`, `runtime/log/moqui.log` or
-//! service workers. It reads the spec files and its components' files, and writes only under `--out` and `--junit`,
-//! so it runs beside a server in the same runtime directory, or from another machine.
+//! service workers. It reads the spec files and its components' files, and writes only under `--out` and `--junit`, and in
+//! a runtime directory the last results ([`moqui_devkit::testkit::results`]), so it runs beside a server in the same
+//! runtime directory, or from another machine.
 
 mod browser;
 pub mod cdp;
 mod http;
+mod journey;
 pub(crate) mod load;
 mod load_cmd;
 mod offline;
+mod outline;
 mod proofs;
 mod raw;
 mod serve;
@@ -44,16 +47,19 @@ mod vault;
 mod video;
 mod ws;
 
+pub use journey::{dispatch_journey, parse_journey_args, JourneyCommand};
 pub use load_cmd::{dispatch_test_load, parse_load_args, LoadArgs};
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::Write as _;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use moqui_core::service::{hmac_base64, timestamp_header};
+use moqui_devkit::testkit::results::Keeper;
 use moqui_devkit::testkit::{
     run_on_thread, run_spec, spec_missing_features, spec_offline, CaseExtras, RunOptions, SpecHost,
 };
@@ -402,8 +408,9 @@ pub fn run(args: &ClientArgs, print: &mut dyn FnMut(&str)) -> Result<(), Error> 
         print(line);
     }
     // the regression budget of the client specs (test/budget's client line, or its proofs line for the proofs); not
-    // the acceptance suite, nor the compare specs, which wait on a second server
-    if !args.acceptance && !args.compare {
+    // the acceptance suite, nor the compare specs, which wait on a second server, nor a deployment's run, which waits on
+    // its limits and has a speed of its own
+    if !args.acceptance && !args.compare && args.profile() == Profile::Fixtures {
         let key = if args.proofs { "proofs" } else { "client" };
         let (text, over) = report::budget_check(
             &results,
@@ -531,9 +538,15 @@ fn run_against(
     };
     let mut results = Vec::new();
     let local = http::is_loopback(&host.server.host);
+    let keeper = Keeper::of(&crate::runtime_framework_dirs().0);
+    for component in components {
+        keeper.sweep(&component.name, &component.dir);
+    }
     for (index, (c, s)) in run_order_in(components, &args.trees())?.into_iter().enumerate() {
         let component = &components[c];
         let spec = &component.specs[s];
+        // a server that this run did not start may run other files than these: its results are kept nowhere
+        let of_these_files = args.serve || spec_offline(&spec.source);
         *lock(&host.component_dir) = component.dir.clone();
         *lock(&host.current) = (component.name.clone(), spec.name.clone());
         *lock(&host.peer) = local.then(|| spec_peer(index));
@@ -575,6 +588,9 @@ fn run_against(
             }
             result
         };
+        if of_these_files {
+            keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
+        }
         let recorder = lock(&host.recording).take();
         if let Some(path) = recorder.and_then(video::Recorder::finish) {
             print(&format!("{} video: {}", spec.name, path.display()));
@@ -1031,8 +1047,16 @@ fn in_server_host_call(path: &str) -> bool {
     path == "__moquiTestHost.call" || PURE.iter().any(|prefix| path.starts_with(prefix))
 }
 
-/// `response.save` would write into the server's files.
-const NOT_IN_SERVER: [&str; 6] = ["browser.", "page.", "locator.", "load.run", "parallel", "response.save"];
+/// File output would write into the server's files.
+const NOT_IN_SERVER: [&str; 7] = [
+    "browser.",
+    "page.",
+    "locator.",
+    "load.run",
+    "parallel",
+    "response.save",
+    "output.",
+];
 
 /// A request's `expect: [401, ...]`: the statuses a load does not count as errors.
 fn expected(opts: &Value) -> Option<Vec<u16>> {
@@ -1103,6 +1127,42 @@ fn labels(args: &Value) -> Vec<String> {
 
 fn field<'a>(args: &'a Value, name: &str) -> &'a Value {
     args.get(name).unwrap_or(&Value::Null)
+}
+
+fn write_output(dir: &Path, args: &Value) -> Result<Value, String> {
+    let name = field(args, "name");
+    let name = name
+        .as_str()
+        .ok_or_else(|| format!("output.write: {name} is not a plain file name"))?;
+    let path = browser::output_file(dir, name, None).map_err(|err| format!("output.write: {err}"))?;
+    let write_error = |err| format!("output.write: {}: {err}", path.display());
+    match std::fs::symlink_metadata(&path) {
+        Ok(metadata) if !metadata.is_file() => {
+            return Err(format!("output.write: {} is not a regular file", path.display()));
+        }
+        Ok(_) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => return Err(write_error(err)),
+    }
+    let value = field(args, "value");
+    let text = match value {
+        Value::String(text) => std::borrow::Cow::Borrowed(text.as_str()),
+        value => {
+            std::borrow::Cow::Owned(serde_json::to_string_pretty(value).map_err(|err| format!("output.write: {err}"))?)
+        }
+    };
+    // A write replaces the output in one step. Parallel specs cannot leave a partial file.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let serial = NEXT.fetch_add(1, Ordering::Relaxed);
+    let staged = dir.join(format!(".output-{}-{serial}.part", std::process::id()));
+    let mut file = std::fs::File::create_new(&staged).map_err(write_error)?;
+    let written = file.write_all(text.as_bytes());
+    drop(file);
+    if let Err(err) = written.and_then(|()| std::fs::rename(&staged, &path)) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(write_error(err));
+    }
+    Ok(Value::String(path.display().to_string()))
 }
 
 fn text_field(args: &Value, name: &str) -> String {
@@ -1296,6 +1356,15 @@ impl ClientHost {
         }
     }
 
+    /// How a raw request or a socket of this run connects.
+    fn dial(&self, timeout: Duration) -> raw::Dial {
+        raw::Dial {
+            insecure: self.insecure,
+            in_server: self.in_server.is_some(),
+            timeout,
+        }
+    }
+
     /// A wait of a load run in a server, at most [`IN_SERVER_MAX_WAIT`]; any wait for `moqui test-client`.
     fn capped(&self, wait: Duration) -> Duration {
         if self.in_server.is_some() {
@@ -1388,7 +1457,7 @@ impl ClientHost {
         self.allow(&self.server.join(target))?;
         let answer = {
             let held = lock(&session);
-            raw::send(&self.server, &held, &text, cookies, self.insecure, timeout)?
+            raw::send(&self.server, &held, &text, cookies, self.dial(timeout))?
         };
         let content_type = answer.header("content-type").unwrap_or("").to_string();
         lock(&session).absorb(&answer.url, &answer.headers, &content_type, &answer.body);
@@ -1615,8 +1684,7 @@ impl ClientHost {
                 &path,
                 &pairs(field(args, "headers")),
                 origin.as_deref(),
-                self.insecure,
-                self.capped(self.seconds(args, "timeout", self.timeout)),
+                self.dial(self.capped(self.seconds(args, "timeout", self.timeout))),
             )
         };
         let name = || sample_name(args, || format!("ws {}", path.split('?').next().unwrap_or("")));
@@ -1819,6 +1887,7 @@ impl ClientHost {
                     "params": self.params,
                     "profile": self.profile.name(),
                     "insecure": self.insecure,
+                    "outputDir": self.out_dir.display().to_string(),
                     "timeout": self.timeout.as_secs_f64(),
                     "inServer": self.in_server.is_some(),
                     "threadToken": token,
@@ -1949,6 +2018,7 @@ impl ClientHost {
             }
             name if name.starts_with("vault.") => self.vaults.call(name, args),
             "files.list" => self.list(args),
+            "output.write" => write_output(&self.out_dir, args),
             "files.read" => {
                 let path = self.confined(&text_field(args, "path"))?;
                 std::fs::read_to_string(&path)
@@ -2082,6 +2152,27 @@ mod tests {
             assert!(host.allow(url).is_err_and(|err| err.contains("link-local")), "{url}");
         }
         assert_eq!(host.allow("http://10.0.0.5:8080/qapps"), Ok(()));
+    }
+
+    #[test]
+    fn output_writes_text_and_pretty_json_under_plain_names() {
+        let dir = std::env::temp_dir().join(format!("moqui-client-output-{}", std::process::id()));
+        for name in ["", "a/b", "a\\b", "..", "a..b"] {
+            let err = write_output(&dir, &json!({ "name": name, "value": "outside" })).unwrap_err();
+            assert!(
+                err.starts_with("output.write:") && err.contains("not a plain file name"),
+                "{err}"
+            );
+        }
+        let path = dir.join("x.json");
+        assert_eq!(
+            write_output(&dir, &json!({ "name": "x.json", "value": { "a": 1 } })).unwrap(),
+            path.display().to_string()
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\n  \"a\": 1\n}");
+        write_output(&dir, &json!({ "name": "x.json", "value": "text" })).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "text");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

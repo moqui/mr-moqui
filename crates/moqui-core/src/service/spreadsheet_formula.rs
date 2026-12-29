@@ -45,11 +45,12 @@ const UNDECODED: &str = "Unrecognised formula";
 /// The last column of a sheet, XFD.
 const LAST_COLUMN: u32 = 16_384;
 
-/// Whether calamine decoded an xls or xlsb formula as it is in the file. calamine 0.38 writes a reference to another
-/// sheet with its column wrong (an xls's `PtgRef3d` shifts it, `PtgArea3d` and the xlsb's keep the relative flags in
-/// it) and the sheet's name unquoted, an xlsb area's relative columns past the last one, and a mixed reference with
-/// its `$` on the other part (`$A1` comes out `A$1`: it reads each flag for the other axis): such a formula would
-/// calculate other cells than the file's, so its cell keeps its value. Not when it names another sheet (a `!` outside
+/// Whether calamine decoded an xls or xlsb formula as it is in the file. calamine 0.38 wrote a reference to another
+/// sheet with its column wrong (an xls's `PtgRef3d` shifted it, `PtgArea3d` and the xlsb's kept the relative flags in
+/// it), an xlsb area's relative columns past the last one, and a mixed reference with its `$` on the other part
+/// (`$A1` came out `A$1`): such a formula would calculate other cells than the file's, so its cell keeps its value.
+/// 0.41 reads these columns and flags by one function for both formats, but still leaves the sheet's name unquoted;
+/// what is refused here stays until real files of both formats were read with it. Not when it names another sheet (a `!` outside
 /// a text), a cell past column XFD, or a cell absolute in one part only.
 fn decoded_reliably(text: &str) -> bool {
     let mut chars = text.chars().peekable();

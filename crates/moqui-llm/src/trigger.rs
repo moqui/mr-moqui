@@ -237,6 +237,13 @@ fn store_state(facade: &EntityFacade, trigger_id: &str, fields: &[(&str, Value)]
 
 // ---- configuration ----
 
+fn attachment_cap() -> usize {
+    crate::tools::apps::factory()
+        .ok()
+        .and_then(|f| usize::try_from(crate::facade(&f).conf().assist.max_attachments).ok())
+        .unwrap_or_default()
+}
+
 /// `store#AgentTrigger`: create or change a trigger (AgentAdmin) and keep what fires it: the cron job (paused while the
 /// trigger is paused, its breaker open, or it is no cron trigger) and the link of its DataDocument to the trigger feed.
 fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
@@ -250,6 +257,7 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "cronExpression",
         "dataDocumentId",
         "instructions",
+        "documentsJson",
         "runAsUserId",
         "batchSeconds",
         "maxBatchEvents",
@@ -259,6 +267,15 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
         "approvalHold",
         "failureLimit",
         "paused",
+    ];
+    /// Those that say what is done and as whom; the others are when and how often.
+    const WORK: [&str; 6] = [
+        "agentId",
+        "runAsUserId",
+        "dataDocumentId",
+        "instructions",
+        "documentsJson",
+        "approvalHold",
     ];
     let stored = quietly(|| {
         run::in_tx(facade, || {
@@ -284,11 +301,15 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                     row
                 }
             };
+            // a browser posts its lines with another line end than they were stored with
+            let work = |row: &EntityValue| WORK.map(|field| text_of(row, field).map(|text| text.replace("\r\n", "\n")));
+            let before = work(&row);
             for field in FIELDS {
                 if let Some(value) = parameters.get(*field) {
                     row.set(*field, if is_empty(value) { Value::Null } else { value.clone() });
                 }
             }
+            let changes_work = creating || before != work(&row);
             if text_of(&row, "agentId").is_none() {
                 return Err(crate::refused(
                     moqui_core::context::ErrorKind::BadRequest,
@@ -310,6 +331,16 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
                         format!("a trigger runs as an agent's service user or as yourself, not as {run_as}"),
                     ));
                 }
+                // An account of another agent than the trigger's: who has a trigger work as it, or changes that work,
+                // needs what giving an agent the account needs. When and how often it runs, and a pause, do not.
+                if run_as != me && changes_work && !is_agents_own(facade, &row, &run_as)? {
+                    if let Some(problem) = crate::agent_admin::act_as_problem(&run_as)? {
+                        return Err(crate::refused(moqui_core::context::ErrorKind::Unauthorized, problem));
+                    }
+                }
+            }
+            if let Some(raw) = text_of(&row, "documentsJson") {
+                crate::assist::documents::job_sources(&raw, attachment_cap())?;
             }
             if creating {
                 row.create(facade)?;
@@ -329,6 +360,23 @@ fn store_agent_trigger(parameters: &Parameters, facade: &EntityFacade) -> Out {
             Ok(BTreeMap::new())
         }
     }
+}
+
+/// Whether `user_id` is an account of the trigger's own agent: its run-as or its chat user.
+fn is_agents_own(facade: &EntityFacade, trigger: &EntityValue, user_id: &str) -> Result<bool, Error> {
+    let agent = facade
+        .find("moqui.agent.AgentDefinition")?
+        .eq(
+            "agentId",
+            Value::string(text_of(trigger, "agentId").unwrap_or_default()),
+        )
+        .disable_authz()
+        .one()?;
+    Ok(agent.is_some_and(|agent| {
+        ["runAsUserId", "chatUserId"]
+            .into_iter()
+            .any(|field| text_of(&agent, field).as_deref() == Some(user_id))
+    }))
 }
 
 /// The cron job and the document link of a trigger, as its row says.
@@ -675,13 +723,24 @@ pub fn fire(factory: &Arc<ExecutionContextFactory>, trigger_id: &str, cause: &st
                 // a write its policy does not approve waits for the run-as user in the inbox
                 extra_caps.push(caps::APPROVAL_LINK.to_string());
             }
+            let attachments = if let Some(raw) = text_of(&row, "documentsJson") {
+                // A schedule can be fired by another user. Resolve the source on the worker after login.
+                crate::assist::documents::job_sources(&raw, attachment_cap())?
+                    .iter()
+                    .map(|source| crate::assist::documents::link(&facade, &user_id, source, ""))
+                    .collect::<Result<Vec<_>, _>>()?
+            } else {
+                Vec::new()
+            };
             let request = run::StartRequest {
+                attachments,
                 user_id,
                 agent_id: trigger.agent_id.clone(),
                 surface: Surface::Job,
                 text: message_of(&trigger, &events, cause),
                 client_request_id: Some(format!("trigger:{}:{token}", trigger.trigger_id)),
                 extra_caps,
+                by_trigger: true,
                 // its records and instructions are the site's; a cause of a caller's own words is not
                 answers_all: CAUSES.contains(&cause),
                 defer_submit: true,
@@ -1087,19 +1146,15 @@ pub(crate) fn inbox_message(
     title: &str,
     message: &Json,
 ) -> moqui_core::notify::NotificationMessage {
-    let mut map = match moqui_lib::json::from_json(message) {
+    let map = match moqui_lib::json::from_json(message) {
         Value::Map(map) => map,
         _ => indexmap::IndexMap::default(),
     };
-    // A notification's title is a template expanded as a script when it is sent, and an inbox title quotes text a model
-    // or an administrator wrote (an approval's summary, an agent or trigger id): taken from the message by name, it is
-    // expanded once and nothing in it runs.
-    map.insert("inboxTitle".to_string(), Value::string(title));
     let mut notice = moqui_core::notify::NotificationMessage::new();
     notice
         .topic(INBOX_TOPIC)
         .user_ids(user_ids.iter().cloned())
-        .title("${inboxTitle}")
+        .title(title)
         .message_map(map);
     notice
 }
@@ -1130,7 +1185,8 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         }
     };
     let run = run::RunRow::of(&row);
-    if run.surface != Surface::Job {
+    // nobody may be there to see the card of a turn that a change began
+    if run.surface != Surface::Job && !run.woken {
         return;
     }
     let trigger_id = text_of(&row, "triggerId");
@@ -1138,15 +1194,20 @@ pub(crate) fn observe(factory: &ExecutionContextFactory, batch: &RunEvents) {
         match event_type.as_str() {
             "approval.requested" => {
                 let summary = payload.get("summary").and_then(Json::as_str).unwrap_or_default();
+                let hidden = payload["hidden"]["count"]
+                    .as_u64()
+                    .and_then(|count| usize::try_from(count).ok())
+                    .map(|count| format!(" ({})", crate::approval::hidden_said(count)))
+                    .unwrap_or_default();
                 inbox(
                     factory,
                     std::slice::from_ref(&run.user_id),
-                    &format!("Approval waiting: {}", crate::tools::format::cut(summary, 120)),
+                    &format!("Approval waiting: {}{hidden}", crate::tools::format::cut(summary, 120)),
                     &json!({"kind": "approval", "runId": run.run_id, "conversationId": run.conversation_id,
                         "approvalId": payload.get("approvalId"), "triggerId": trigger_id, "summary": summary}),
                 );
             }
-            "run.done" => {
+            "run.done" if !run.woken => {
                 let state = payload
                     .get("state")
                     .and_then(Json::as_str)

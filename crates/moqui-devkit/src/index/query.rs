@@ -13,9 +13,9 @@
  */
 
 //! What a reference query and a lookup share over the memory index, the rows and another project's index
-//! (plans/Dev-HEMP.md §3.5, "Rules of the walk"): the reference type filter, which every reference list takes so a
-//! much-used artifact's HEMP links are not cut off by a row limit, and the exact lookup, which names an artifact by its
-//! id only and offers candidates for anything else, never the nearest match in its place.
+//! (plans/archive/Dev-HEMP.md §3.5, "Rules of the walk"): the reference type filter, which every reference list takes
+//! so a much-used artifact's HEMP links are not cut off by a row limit, and the exact lookup, which names an artifact
+//! by its id only and offers candidates for anything else, never the nearest match in its place.
 
 use std::sync::Arc;
 
@@ -61,8 +61,8 @@ pub(super) fn type_condition(filter: &str) -> Option<Condition> {
 
 /// The ids a name spells exactly, in the order they are tried: the name itself as an id; a `component://` location's
 /// screen, or for a Rust, `.qvue` or JavaScript file its tagged file (`file:<location>`); and a HEMP reference with its
-/// component (`my-site:story/FulfilOrder#a7k2`, plans/Dev-HEMP.md §3.1) behind each kind it may be, an item of its
-/// file's kind or the file.
+/// component (`my-site:story/FulfilOrder#a7k2`, plans/archive/Dev-HEMP.md §3.1) behind each kind it may be, an item of
+/// its file's kind or the file.
 #[must_use]
 pub fn exact_ids(name: &str) -> Vec<String> {
     let name = name.trim();
@@ -70,6 +70,10 @@ pub fn exact_ids(name: &str) -> Vec<String> {
         return Vec::new();
     }
     let mut ids = vec![name.to_string()];
+    if name.starts_with(crate::index::hemp::CRATE_SCHEME) {
+        ids.push(format!("{}:{name}", crate::index::hemp::FILE_KIND));
+        return ids;
+    }
     if name.starts_with("component://") {
         if [".rs", ".qvue", ".js"]
             .iter()
@@ -147,9 +151,16 @@ impl MemoryIndex {
     }
 }
 
-/// The file of a `component://<component>/<path>` location in a component `factory` loaded, when it is there.
+/// The file of a `component://<component>/<path>` location in a component `factory` loaded, or of a
+/// `crate://<crate>/src/<path>` one in the framework's checkout, when it is there.
 #[must_use]
 pub fn location_file(factory: &ExecutionContextFactory, location: &str) -> Option<std::path::PathBuf> {
+    if let Some(path) = location.trim().strip_prefix(super::hemp::CRATE_SCHEME) {
+        super::hemp::code_location("", location)?;
+        return super::crates_dir(factory)
+            .map(|crates| crates.join(path))
+            .filter(|path| path.is_file());
+    }
     let (name, rest) = location.trim().strip_prefix("component://")?.split_once('/')?;
     if rest.split('/').any(|part| part == "..") {
         return None;

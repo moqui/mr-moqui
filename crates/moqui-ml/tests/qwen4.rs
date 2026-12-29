@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Qwen4's checks on the real files (plans/Qwen4-Local.md), opt-in since the files are 36 GB:
+//! Qwen4's checks on the real files (plans/archive/Qwen4-Local.md), opt-in since the files are 36 GB:
 //! `MOQUI_QWEN4_GGUF=<dir> cargo test -p moqui-ml --release --test qwen4 -- --ignored --nocapture`, with `<dir>` holding
 //! Unsloth's `Qwen4-35B-A3B-UD-*-0000{1,2}-of-00002.gguf` (the second shard is the engram).
 
@@ -29,7 +29,7 @@ fn dir() -> PathBuf {
 }
 
 /// The quantization the tests run: `MOQUI_QWEN4_QUANT`, else UD-Q4_K_XL, and in a Metal build UD-IQ4_NL (the one a Mac
-/// of 32 GB has room for, plans/Qwen4-Metal.md).
+/// of 32 GB has room for, plans/archive/Qwen4-Metal.md).
 fn quant() -> String {
     std::env::var("MOQUI_QWEN4_QUANT").unwrap_or_else(|_| {
         let metal = cfg!(feature = "metal");
@@ -814,7 +814,7 @@ fn decode_on_gpu() {
     }
 }
 
-/// The engram cache's hit rates on real text (plans/Qwen4-Local.md §5): `MOQUI_QWEN4_CORPORA` names a JSON object of
+/// The engram cache's hit rates on real text (plans/archive/Qwen4-Local.md §5): `MOQUI_QWEN4_CORPORA` names a JSON object of
 /// token id lists (llama.cpp's tokens of prose, code, ...); each list's rows go through caches of several sizes, and
 /// the rates are printed for the whole list and for its second half (a warm cache).
 #[test]
@@ -871,7 +871,7 @@ fn engram_cache_hit_rates() {
     }
 }
 
-/// What reading a token's engram rows costs (plans/Qwen4-Local.md §5): the first 4000 tokens of the prose corpus
+/// What reading a token's engram rows costs (plans/archive/Qwen4-Local.md §5): the first 4000 tokens of the prose corpus
 /// (`MOQUI_QWEN4_CORPORA`), each token's 16 rows gathered on the CPU, with the engram file dropped from the page cache
 /// first (Linux, `posix_fadvise`), without a row cache and with one of 256 MB; printed per token.
 #[test]
@@ -921,7 +921,7 @@ fn engram_read_times() {
     run(&cached, "256 MB row cache, the same tokens again");
 }
 
-/// The placement plans for several devices (plans/Qwen4-Local.md §5), from the body's header alone: an 8 GB GPU,
+/// The placement plans for several devices (plans/archive/Qwen4-Local.md §5), from the body's header alone: an 8 GB GPU,
 /// this box's 16 GB ones (as much as is free on cuda:0 when built with CUDA), and an M1 Pro's Metal (about 24 GB).
 #[test]
 #[ignore = "needs the Qwen4 GGUF's header"]
@@ -1450,7 +1450,7 @@ fn batches_on_gpu() {
     }
 }
 
-/// A long prompt beside a reply (plans/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
+/// A long prompt beside a reply (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the others' replies"): one context
 /// decoding (greedy, two drafts a step) while another's prompt of `MOQUI_QWEN4_LONG_PROMPT` tokens (32768:
 /// `testdata/qwen4/long_12000.json`'s text over and over) is queued and run a piece a step in the same calls of the
 /// model (`Context::queue`, `Context::step_many`). The decoder's tokens keep coming (its longest wait between steps
@@ -1854,7 +1854,7 @@ fn needle_on_gpu() {
     assert_eq!(out[..answer.len()], answer[..], "the needle's code word not found");
 }
 
-/// The chat contract through the session engine (plans/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
+/// The chat contract through the session engine (plans/archive/Qwen4-Local.md §5): `ml/qwen4.js` over `ec.ml.Qwen4`, admitted
 /// as a model that places itself, on the GPU (with a second CUDA one where there is one). Greedy turns of one conversation
 /// (the second going on from the first's kept context), a tool call in Qwen's XML (another conversation, which
 /// parks the first), the first's third turn (resumed), a sampled reply with the block drafting, a thinking reply. `MOQUI_QWEN4_CONTEXT` (32768) and `MOQUI_QWEN4_KV` (`auto`) set the context.
@@ -2119,7 +2119,7 @@ fn steps_from_a_script_on_gpu() {
 function load(weights, conf) {{
     const names = Object.keys(weights.files)
     const file = re => weights.files[names.find(n => re.test(n))]
-    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$/), {{context: 4096, contexts: 2}})}}
+    return {{q: new ec.ml.Qwen4(file(/-00001-of-00002\.gguf$/), file(/-00002-of-00002\.gguf$|-ngram-/), {{context: 4096, contexts: 2}})}}
 }}
 function info(model) {{
     return {{context: 4096, contexts: model.q.contexts}}
@@ -2229,7 +2229,7 @@ return {{load, info, generate, reset}}
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
-/// Several callers on one loaded model (the catalog's `batches`, plans/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
+/// Several callers on one loaded model (the catalog's `batches`, plans/archive/Qwen4-Local.md S4): `MOQUI_QWEN4_BATCH` (4)
 /// sessions of `ml/qwen4.js` share it, their replies stepped together, against the same replies one after another on
 /// one session; each reply on topic, the tokens a second over all of them shown.
 #[cfg(any(feature = "cuda", feature = "metal", feature = "vulkan"))]
@@ -2337,7 +2337,7 @@ fn serves_sessions_together_on_gpu() {
     );
 }
 
-/// A long prompt beside a reply through the session engine (plans/Qwen4-Local.md §6, "A long prompt holds up the
+/// A long prompt beside a reply through the session engine (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the
 /// others' replies"): two sessions of `ml/qwen4.js` share the model. While one streams a reply, the other sends a
 /// message of about `MOQUI_QWEN4_LONG_PROMPT` tokens (32768: `testdata/qwen4/long_12000.json`'s text over and over) and
 /// a question: the reply's pieces keep coming while that prompt runs (the longest wait between them under a second).
@@ -2550,6 +2550,187 @@ fn tokenizes_as_llama_cpp() {
             tokenizer.decode(&ids, false).unwrap(),
             decoded,
             "the decoding of {text:?}"
+        );
+    }
+}
+
+/// Compare against the same weights, devices and chunk boundaries, with a blocking
+/// serial forward per chunk. MOQUI_QWEN4_LONG selects the 3,000 or 12,000 token fixture.
+/// MOQUI_QWEN4_MTP also checks draft acceptance after the pipelined prefix.
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs, two Vulkan devices and MOQUI_QWEN4_SPLIT"]
+fn pipelined_prompt_on_gpu() {
+    let placement = placed(0, false);
+    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    model.prefill_chunk = 512;
+    assert!(model.device.is_vulkan());
+    assert!(!model.layers[0].device.same_device(&model.device));
+    assert!(model.layers.last().unwrap().device.same_device(&model.device));
+    let ids = prompt_of(&long_reference(env("MOQUI_QWEN4_LONG", 3000)));
+    let width = model.prefill_chunk;
+    let len = ids.len();
+    let run = |serial: bool| {
+        let mut state = model.state(len + 32).unwrap();
+        let start = std::time::Instant::now();
+        let logits = if serial {
+            let mut last = None;
+            for piece in ids.chunks(width) {
+                last = Some(model.forward_hidden(piece, &[], &mut state).unwrap().1);
+            }
+            last.unwrap().squeeze(0).unwrap().to_vec1::<f32>().unwrap()
+        } else {
+            model.forward(&ids, &mut state).unwrap()
+        };
+        println!(
+            "prompt {len} serial={serial} {:.1} tok/s",
+            len as f64 / start.elapsed().as_secs_f64()
+        );
+        assert_eq!(state.len, len);
+        assert!(logits.iter().all(|x| x.is_finite()));
+        let next = model.forward(&[ids[0]], &mut state).unwrap();
+        (logits, next)
+    };
+    let compare = |actual: &[f32], expected: &[f32]| {
+        assert_eq!(actual.len(), expected.len());
+        assert_eq!(
+            actual
+                .iter()
+                .zip(expected)
+                .position(|(a, b)| a.to_bits() != b.to_bits()),
+            None
+        );
+    };
+    let (expected, next) = run(true);
+    for _ in 0..env("MOQUI_QWEN4_REPEATS", 1) {
+        let (got, decoded) = run(false);
+        compare(&got, &expected);
+        compare(&decoded, &next);
+    }
+    // Keep a prefix, accept a pending token, then run through several groups and
+    // a short tail. Restoring the prefix must also restore its n-gram history.
+    let mut ctx = model.context(len + 32, 7).unwrap();
+    ctx.prefill(&model, &ids[..width]).unwrap();
+    let prefix = ctx.snapshot().unwrap();
+    ctx.accept(&model, ids[width]).unwrap();
+    ctx.prefill(&model, &ids[width + 1..]).unwrap();
+    assert_eq!(ctx.tokens(), ids);
+    compare(&ctx.logits(&model).unwrap(), &expected);
+    let mut restored = prefix;
+    restored.prefill(&model, &ids[width..]).unwrap();
+    compare(&restored.logits(&model).unwrap(), &expected);
+
+    if placement.mtp {
+        let greedy = moqui_ml::ops::SampleOptions {
+            temperature: 0.0,
+            ..Default::default()
+        };
+        let decode = |mut c: moqui_ml::ops::qwen4::Context| {
+            let mut out = Vec::new();
+            for _ in 0..10 {
+                out.push(c.step(&model, &greedy, 2).unwrap());
+            }
+            (out, c.stats().accepted)
+        };
+        let piped = decode(restored);
+        let mut serial = model.context(len + 32, 7).unwrap();
+        for piece in ids.chunks(width) {
+            serial.prefill(&model, piece).unwrap();
+        }
+        assert_eq!(piped, decode(serial));
+    }
+
+    // A producer error must reach the caller even after a successful handoff.
+    let mut broken = ids[..width * 2].to_vec();
+    broken[width] = u32::MAX;
+    let mut state = model.state(len).unwrap();
+    let _ = model.forward_checked(&ids[..2], &mut state).unwrap();
+    assert!(model.forward(&broken, &mut state).is_err());
+    assert!(model.rollback(&mut state, 1).is_err());
+    assert!(model.forward(&ids[..1], &mut state).is_err());
+
+    // A suffix error must unblock the worker even if it is sending another chunk.
+    let mut state = model.state(len).unwrap();
+    let Some(moqui_ml::ops::qwen4::model::MixerState::Full(last)) = state.mixers.last_mut() else {
+        panic!("expected a full attention layer on the primary");
+    };
+    last.len = len;
+    let error = model.forward(&ids, &mut state).unwrap_err();
+    assert!(error.to_string().contains("fill the context"), "{error}");
+    assert!(state.mixers.is_empty());
+}
+
+/// Compare MTP on the same long prompt with serial and overlapping prefill.
+/// Time decode after the first token, with the draft block resident in all cases.
+/// A warm-up per shape excludes first-use Vulkan compilation from the medians.
+#[cfg(feature = "vulkan")]
+#[test]
+#[ignore = "needs the Qwen4 GGUFs, two Vulkan devices and MOQUI_QWEN4_SPLIT"]
+fn pipelined_mtp_on_gpu() {
+    use std::time::Instant;
+
+    let placement = placed(0, true);
+    let mut model = Qwen4::load_on(&body(), &engram(), &placement).unwrap();
+    model.prefill_chunk = 512;
+    assert!(model.device.is_vulkan() && !model.layers[0].device.same_device(&model.device));
+    assert!(model.layers.last().unwrap().device.same_device(&model.device));
+    let ids = prompt_of(&long_reference(env("MOQUI_QWEN4_LONG", 3000)));
+    let count = env("MOQUI_QWEN4_TOKENS", 96);
+    let runs = env("MOQUI_QWEN4_REPEATS", 3);
+    assert!(count > 1 && runs > 0);
+    let opts = moqui_ml::ops::SampleOptions {
+        temperature: 0.0,
+        ..Default::default()
+    };
+    let mut reference = None;
+    let mut plain = Vec::new();
+    let mut serial_two = None;
+    for (serial, drafts) in [(false, 0), (false, 1), (true, 2), (false, 2), (false, 3)] {
+        let mut prompt = Vec::new();
+        let mut decode = Vec::new();
+        let mut samples = None;
+        for run in 0..=runs {
+            let mut ctx = model.context((ids.len() + count + 32).max(4096), 7).unwrap();
+            placement.device.synchronize().unwrap();
+            model.layers[0].device.synchronize().unwrap();
+            let start = Instant::now();
+            let width = if serial { model.prefill_chunk } else { ids.len() };
+            for piece in ids.chunks(width) {
+                ctx.prefill(&model, piece).unwrap();
+            }
+            let logits = ctx.logits(&model).unwrap();
+            let pp = ids.len() as f64 / start.elapsed().as_secs_f64();
+            assert!(logits.iter().all(|x| x.is_finite()));
+            assert_eq!(logits, *reference.get_or_insert_with(|| logits.clone()));
+            let mut out = ctx.step(&model, &opts, 0).unwrap();
+            let start = Instant::now();
+            while out.len() < count {
+                let want = drafts.min(count - out.len() - 1);
+                out.extend(ctx.step(&model, &opts, want).unwrap());
+            }
+            let tg = (count - 1) as f64 / start.elapsed().as_secs_f64();
+            let stats = ctx.stats();
+            let sample = (out, stats.steps, stats.accepted, stats.drafted);
+            assert_eq!(sample, *samples.get_or_insert_with(|| sample.clone()));
+            if run > 0 {
+                prompt.push(pp);
+                decode.push(tg);
+            }
+        }
+        let sample = samples.unwrap();
+        if drafts == 0 {
+            plain.clone_from(&sample.0);
+        } else if drafts == 2 {
+            assert_eq!(sample, *serial_two.get_or_insert_with(|| sample.clone()));
+        }
+        let common = sample.0.iter().zip(&plain).take_while(|(a, b)| a == b).count();
+        let median = |mut rates: Vec<f64>| {
+            rates.sort_by(f64::total_cmp);
+            (rates[(runs - 1) / 2] + rates[runs / 2]) / 2.
+        };
+        println!(
+            "serial={serial} drafts={drafts} prompt {:.1} decode {:.1} tok/s, accepted {}/{}, common prefix {common}/{count}",
+            median(prompt), median(decode), sample.2, sample.3
         );
     }
 }

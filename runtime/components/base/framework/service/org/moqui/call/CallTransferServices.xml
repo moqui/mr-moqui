@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     are internal (the SIP engine). No Java counterpart. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/PlaceCall -->
     <service verb="transfer" noun="Call">
         <description>The call's outside party (its phone) goes to targetType user, number or queue (targetId): mode
             blind (the user leaves at once; the far end hears ringing until the target answers; nobody answers in

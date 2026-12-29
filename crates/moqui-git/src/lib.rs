@@ -38,12 +38,14 @@ mod conditional;
 pub(crate) mod db;
 pub(crate) mod delta;
 pub(crate) mod diff;
+pub(crate) mod durable;
 pub(crate) mod events;
-pub(crate) mod fetch_refs;
+pub(crate) mod fetch_due;
+mod fetch_refs;
 pub(crate) mod file_commit;
 pub(crate) mod fork;
 pub(crate) mod fs;
-pub use fs::{deny_internal, pinned_ssh_command, DenyInternal};
+pub use fs::{deny_internal, header_setting, operator_ssh, pinned_ssh_command, unknown_ssh_host, DenyInternal};
 pub mod gc;
 pub(crate) mod hosting;
 pub(crate) mod index;
@@ -67,6 +69,7 @@ pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 pub(crate) mod values;
+pub(crate) mod watched;
 
 moqui_core::extension::submit! {
     moqui_core::extension::Extension {
@@ -288,21 +291,23 @@ pub(crate) fn number_setting<T: std::str::FromStr>(name: &str, default: T) -> T 
     setting(name).parse().unwrap_or(default)
 }
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use gix::objs::tree::EntryKind;
 use gix::objs::Kind;
 use gix::ObjectId;
 use moqui_lib::object::{basic_convert, Value};
+use moqui_lib::resource::SizeWalk;
 
-use self::index::BranchIndex;
+use self::index::{BranchIndex, SharedIndex};
 use self::ops::{Author, Edit};
 use self::store::GitStore;
 use moqui_core::context::{
-    ChangeLogEntry, ChangeSetOutcome, Error, ErrorKind, ExecutionContextFactory, ResourceChange, ResourceChangeInfo,
-    ResourceEntry, ResourceStat, ResourceVersion,
+    ChangeLogEntry, ChangeSetOutcome, EntitySlot, Error, ErrorKind, ExecutionContextFactory, ResourceChange,
+    ResourceChangeInfo, ResourceEntry, ResourceStat, ResourceVersion,
 };
 use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::script::bounded::BoundedMap;
@@ -310,6 +315,10 @@ use moqui_core::script::bounded::BoundedMap;
 pub(crate) const GIT_REPOSITORY: &str = "moqui.resource.GitRepository";
 /// What pushes, fetches and collections leave of a repository, apart from its row (plans/archive/Data-Model-Review.md D4).
 pub(crate) const GIT_REPOSITORY_STATE: &str = "moqui.resource.GitRepositoryState";
+
+/// The mirror sets in use, and which repositories are in each (docs/interfaces/Git-Hosting.md, Mirror sets).
+pub(crate) const GIT_MIRROR_SET: &str = "moqui.resource.GitMirrorSet";
+pub(crate) const GIT_MIRROR_SET_REPOSITORY: &str = "moqui.resource.GitMirrorSetRepository";
 
 /// The state rows (`GitRepositoryState`) of `ids`, by repository id: none for a repository nothing changed yet.
 pub(crate) fn repository_states(
@@ -347,9 +356,19 @@ pub const GIT_CLASS: &str = moqui_core::native::GIT_RESOURCE_CLASS;
 
 const DEFAULT_BRANCH: &str = "main";
 
-/// Path indexes kept in memory: at most this many branches, and about this many bytes.
-const INDEX_BRANCHES: usize = 32;
+/// Path indexes kept in memory: at most this many branches and commits, and about this many bytes, with room for one
+/// index at its limit ([`index::MAX_INDEX_BYTES`] and a quarter).
+const INDEX_BRANCHES: usize = 256;
 const INDEX_BYTES: usize = 256 * 1024 * 1024;
+/// Path indexes built at once.
+const INDEX_BUILDS: usize = 2;
+/// How long a caller waits for a path index that is not ready: a page's file list; a date or a last change asked for by
+/// location; a file's history or a log.
+const INDEX_WAIT_LIST: Duration = Duration::from_secs(5);
+const INDEX_WAIT_CHANGE: Duration = Duration::from_secs(20);
+const INDEX_WAIT_HISTORY: Duration = Duration::from_secs(120);
+/// The time of an import's transaction, which writes a whole history: `delete#GitRepository`'s.
+const IMPORT_TIME: Duration = Duration::from_secs(1800);
 
 /// How a repository is kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -387,9 +406,51 @@ pub(crate) struct Definition {
     pub archived: bool,
     /// The root of the fork network this repository is in (`forkNetworkId`): its own id on the root.
     pub network: Option<String>,
+    /// For a `remote` repository, what its fetches bring.
+    pub fetching: Fetching,
+}
+
+/// A mirror's fetch settings on its row, and what its state says of the fetches so far.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fetching {
+    pattern: String,
+    depth: Option<i64>,
+    /// `fetchedDepth`: the depth of the last fetch that worked.
+    fetched_depth: Option<u32>,
+    /// `remoteBranch`: the remote's default branch, when a fetch gave the row its branch.
+    remote_branch: Option<String>,
+    fail_count: i64,
+    /// The mirror set that made the repository.
+    mirror_set: Option<String>,
+}
+
+impl Fetching {
+    fn of(row: &EntityValue, state: Option<&EntityValue>) -> Self {
+        let of_state = |name: &str| state.and_then(|state| long(state.get(name)));
+        Self {
+            pattern: text(row.get("fetchRefPattern")).unwrap_or_default(),
+            depth: long(row.get("fetchDepth")),
+            fetched_depth: of_state("fetchedDepth").and_then(|depth| u32::try_from(depth).ok()),
+            remote_branch: state.and_then(|state| text(state.get("remoteBranch"))),
+            fail_count: of_state("fetchFailCount").unwrap_or(0),
+            mirror_set: text(row.get("mirrorSetId")),
+        }
+    }
 }
 
 impl Definition {
+    /// What a fetch of this mirror brings. The branch follows the remote's default one while the row names none, or
+    /// still names the one a fetch gave it.
+    fn mirror_options(&self) -> Result<fs::MirrorOptions, Error> {
+        let options = fs::MirrorOptions::parse(&self.fetching.pattern, self.fetching.depth)
+            .map_err(|why| Error::new(format!("git repository {}: {why}", self.id)))?;
+        Ok(fs::MirrorOptions {
+            follow_head: !self.branch_explicit || self.fetching.remote_branch.as_ref() == Some(&self.branch),
+            fetched_depth: self.fetching.fetched_depth,
+            ..options
+        })
+    }
+
     /// The id the objects of a `db` repository are stored under: the root of its fork network, else its own.
     pub(crate) fn objects_id(&self) -> &str {
         self.network.as_deref().unwrap_or(&self.id)
@@ -425,7 +486,7 @@ pub struct GitProvider {
 
 struct Inner {
     /// The factory's entity facade slot: it is installed after boot, so repositories are read on first use.
-    entity: Arc<RwLock<Option<EntityFacade>>>,
+    entity: EntitySlot,
     runtime_dir: PathBuf,
     repos: RwLock<HashMap<String, Arc<Repo>>>,
     /// The repository rows changing in transactions not yet ended, and a count of forgets (see [`Changing`]).
@@ -433,6 +494,10 @@ struct Inner {
     /// Writers of a repository in this process take turns; across processes the ref compare-and-set keeps refs
     /// consistent. Kept apart from `repos`, so a refresh that reopens a repository does not give it a second lock.
     locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// The mirrors this process fetches now ([`GitProvider::fetch_turn`]).
+    fetching: Mutex<HashSet<String>>,
+    /// When the job's last fetch of a mirror set's repository ended ([`fetch_due`]).
+    last_set_fetch: Mutex<Option<std::time::Instant>>,
     /// The runs of each repository's gitECA post events take turns, so they run one change at a time, in order.
     event_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     /// When each repository's refs last changed (milliseconds): a push of commits dated in the past still changes the
@@ -447,7 +512,8 @@ struct Inner {
     /// The commits each repository's refs reach, for reads by id (`reach`).
     reach: reach::ReachCache,
     /// The path index of each branch ("repositoryId\nbranch"), brought to the branch's head when it is used.
-    indexes: Mutex<BoundedMap<String, Arc<Mutex<BranchIndex>>>>,
+    indexes: Mutex<BoundedMap<String, Arc<SharedIndex>>>,
+    index_builds: index::Builds,
     /// Whether this node is a cluster member, and when that was read ([`GitProvider::clustered`]).
     clustered: Mutex<Option<(std::time::Instant, bool)>>,
     /// Set once this node was seen to be a cluster member: it stays one for refusing new on-disk repositories, even
@@ -456,6 +522,15 @@ struct Inner {
     /// The factory this provider is its `git` scheme's, for what it reads with no context entered (a background
     /// thread): the conf's settings and the cluster's members. Weak, as the factory holds the provider.
     factory: std::sync::OnceLock<std::sync::Weak<ExecutionContextFactory>>,
+}
+
+/// A mirror's one fetch in this process, until it is dropped.
+struct FetchTurn(Arc<Inner>, String);
+
+impl Drop for FetchTurn {
+    fn drop(&mut self) {
+        lock_set(&self.0.fetching).remove(&self.1);
+    }
 }
 
 impl std::fmt::Debug for GitProvider {
@@ -524,7 +599,7 @@ fn millis(value: Option<&Value>) -> Option<i64> {
 }
 
 impl GitProvider {
-    pub(crate) fn new(entity: Arc<RwLock<Option<EntityFacade>>>, runtime_dir: PathBuf) -> Self {
+    pub(crate) fn new(entity: EntitySlot, runtime_dir: PathBuf) -> Self {
         Self {
             inner: Arc::new(Inner {
                 entity,
@@ -532,6 +607,8 @@ impl GitProvider {
                 repos: RwLock::new(HashMap::new()),
                 changing: Mutex::new(Changing::default()),
                 locks: Mutex::new(HashMap::new()),
+                fetching: Mutex::new(HashSet::new()),
+                last_set_fetch: Mutex::new(None),
                 event_locks: Mutex::new(HashMap::new()),
                 updated: Mutex::new(HashMap::new()),
                 objects: std::sync::OnceLock::new(),
@@ -539,6 +616,7 @@ impl GitProvider {
                 attributes: attributes::rules_cache(),
                 reach: Mutex::new(reach::ReachSets::default()),
                 indexes: Mutex::new(BoundedMap::with_bytes(INDEX_BRANCHES, INDEX_BYTES)),
+                index_builds: index::Builds::new(INDEX_BUILDS),
                 clustered: Mutex::new(None),
                 was_clustered: std::sync::atomic::AtomicBool::new(false),
                 factory: std::sync::OnceLock::new(),
@@ -552,8 +630,9 @@ impl GitProvider {
     }
 
     fn entity(&self) -> Result<EntityFacade, Error> {
-        moqui_lib::sync::read(&self.inner.entity)
-            .clone()
+        self.inner
+            .entity
+            .get()
             .ok_or_else(|| Error::new("git resources need the entity facade, which is not installed"))
     }
 
@@ -565,14 +644,22 @@ impl GitProvider {
     ///
     /// # Errors
     ///
-    /// The `localPath` is not a name under `runtime/git` or a path under a listed root.
+    /// The `localPath`, or with none the id, is not a name under `runtime/git` or a path under a listed root.
     pub(crate) fn path_of(&self, repository_id: &str, local_path: Option<String>) -> Result<PathBuf, Error> {
         let git = self.inner.runtime_dir.join("git");
         let Some(path) = local_path
             .map(|path| path.trim().to_string())
             .filter(|path| !path.is_empty())
         else {
-            return Ok(git.join(repository_id));
+            // the id as it is: name_under trims a name, and a location takes the id as one part of its path
+            if repository_id.trim() != repository_id || repository_id.contains('/') {
+                return Err(Error::new(format!(
+                    "the id of git repository {repository_id} is no name of a directory: it has a / in it, or a space at \
+                     an end"
+                )));
+            }
+            return moqui_lib::write_root::name_under(&git, repository_id)
+                .map_err(|reason| Error::new(format!("the id of git repository {repository_id}: {reason}")));
         };
         let given = Path::new(&path);
         if given.is_absolute() {
@@ -671,6 +758,7 @@ impl GitProvider {
             },
             archived: text(row.get("archivedDate")).is_some(),
             network: text(row.get("forkNetworkId")),
+            fetching: Fetching::of(&row, state.as_ref()),
         })
     }
 
@@ -929,7 +1017,7 @@ impl GitProvider {
         )?;
         if let Some(id) = made {
             self.log_protected_write(repo, id);
-            self.remember_head(&repo.definition.id, Some(id), None);
+            self.remember_head(&repo.definition.id, Some(id));
             if let Some(prior) = prior {
                 let old = prior
                     .iter()
@@ -957,19 +1045,54 @@ impl GitProvider {
         moqui_lib::sync::lock(&self.inner.updated).get(repository_id).copied()
     }
 
-    /// Set `headCommitId` and `lastUpdateDate` (and the fetch outcome, when given) on a repository's state
-    /// (`GitRepositoryState`). A failure is logged: the commit, push or fetch it describes already happened.
-    fn remember_head(&self, repository_id: &str, head: Option<ObjectId>, fetch: Option<Option<&str>>) {
+    /// Set `headCommitId` and `lastUpdateDate` on a repository's state (`GitRepositoryState`). A failure is logged: the
+    /// commit, push or fetch it describes already happened.
+    fn remember_head(&self, repository_id: &str, head: Option<ObjectId>) {
+        self.remember_head_and(repository_id, head, |_| {});
+    }
+
+    /// [`Self::remember_head`] with the other fields `more` sets.
+    fn remember_head_and(&self, repository_id: &str, head: Option<ObjectId>, more: impl FnOnce(&mut EntityValue)) {
         self.write_row(repository_id, |row| {
             row.set(
                 "headCommitId",
                 head.map_or(Value::Null, |id| Value::string(id.to_string())),
             );
-            if let Some(error) = fetch {
-                row.set("lastFetchDate", moqui_core::user::now_effective_value());
-                row.set("lastFetchError", error.map_or(Value::Null, Value::string));
+            more(row);
+        });
+    }
+
+    /// Record a fetch of the mirror `definition` on its state: when it was, and how it ended. One that failed counts
+    /// toward the wait before the next.
+    fn remember_fetch(&self, definition: &Definition, head: Option<ObjectId>, outcome: &Result<Option<String>, &str>) {
+        self.remember_head_and(&definition.id, head, |row| {
+            row.set("lastFetchDate", moqui_core::user::now_effective_value());
+            // what a rule declined is the fetch's error, though the rest was fetched
+            let error = match outcome {
+                Ok(declined) => declined.as_deref(),
+                Err(error) => Some(*error),
+            };
+            row.set("lastFetchError", error.map_or(Value::Null, Value::string));
+            if outcome.is_ok() {
+                row.set("fetchFailCount", Value::I64(0));
+                row.set("fetchedDepth", Value::I64(definition.fetching.depth.unwrap_or(0)));
+            } else {
+                row.set(
+                    "fetchFailCount",
+                    Value::I64(definition.fetching.fail_count.saturating_add(1)),
+                );
             }
         });
+    }
+
+    /// The remote's default branch becomes that of a mirror that follows it.
+    fn follow_remote_branch(&self, definition: &Definition, branch: &str) {
+        if definition.branch != branch || !definition.branch_explicit {
+            self.set_default_branch(&definition.id, branch);
+        }
+        if definition.fetching.remote_branch.as_deref() != Some(branch) {
+            self.write_row(&definition.id, |row| row.set("remoteBranch", Value::string(branch)));
+        }
     }
 
     /// Set only `lastUpdateDate`: refs changed, the default branch did not.
@@ -977,8 +1100,8 @@ impl GitProvider {
         self.write_row(repository_id, |_| {});
     }
 
-    /// Name the default branch of a repository whose row named none, after the first push to it: the branch on the
-    /// repository's row (its configuration), the change on its state.
+    /// Name the default branch of a repository whose row named none, after the first push to it or the first fetch of a
+    /// mirror: the branch on the repository's row (its configuration), the change on its state.
     fn set_default_branch(&self, repository_id: &str, branch: &str) {
         let named = (|| -> Result<(), Error> {
             let _rows = rows_guard();
@@ -1114,47 +1237,125 @@ impl GitProvider {
             return Ok(Vec::new());
         };
         let joined = path.join("/");
-        self.indexed(repo, &head, |index| index.versions(&joined))
+        self.indexed(repo, &head, |index, at| index.versions(at, &joined))
     }
 
-    /// Run `query` on the path index of the repository's branch, brought to `head` first (built on first use, extended
-    /// when the branch moved forward, rebuilt when it was replaced).
+    /// The path index kept under `name`: a branch, or `@<commitId>` for a commit on none. One for all who ask at once.
+    fn index_of(&self, repo: &Repo, name: &str) -> (String, Arc<SharedIndex>) {
+        let key = format!("{}\n{name}", repo.definition.id);
+        let mut indexes = moqui_lib::sync::lock(&self.inner.indexes);
+        let index = indexes.get(&key).unwrap_or_else(|| {
+            let index = Arc::new(SharedIndex::default());
+            indexes.insert(key.clone(), Arc::clone(&index));
+            index
+        });
+        (key, index)
+    }
+
+    /// Bring an index to `head` within `wait`, and tell the cache its size; false when there was not time.
+    fn bring_index(
+        &self,
+        repo: &Repo,
+        (key, index): &(String, Arc<SharedIndex>),
+        head: &ObjectId,
+        base: Option<&SharedIndex>,
+        until: Instant,
+    ) -> Result<bool, Error> {
+        let before = index.bytes();
+        let ready = index.bring(repo.store.as_ref(), head, base, &self.inner.index_builds, until);
+        let bytes = index.bytes();
+        if bytes != before {
+            // more than the whole cache may hold is one with an unfinished build beside it
+            moqui_lib::sync::lock(&self.inner.indexes).insert_sized(
+                key.clone(),
+                Arc::clone(index),
+                bytes.min(INDEX_BYTES),
+            );
+        }
+        ready
+    }
+
+    /// Run `query` on the path index of the repository's branch and the position of `head` in it: the index is built on
+    /// first use, extended when the branch moved forward, rebuilt when it was replaced. An error when it is not ready
+    /// after [`INDEX_WAIT_HISTORY`]: a history is whole or not given.
     fn indexed<T>(
         &self,
         repo: &Repo,
         head: &ops::CommitInfo,
-        query: impl FnOnce(&BranchIndex) -> T,
+        query: impl FnOnce(&BranchIndex, usize) -> T,
     ) -> Result<T, Error> {
-        self.indexed_at(repo, &repo.definition.branch, head, query)
+        let index = self.index_of(repo, &repo.definition.branch);
+        self.bring_index(repo, &index, &head.id, None, Instant::now() + INDEX_WAIT_HISTORY)?;
+        index.1.read(&head.id, query).ok_or_else(|| {
+            Error::new(format!(
+                "the history of git repository {} is long and is still being read; ask again in a while",
+                repo.definition.id
+            ))
+        })
     }
 
-    /// [`Self::indexed`] for any branch (`name`), or for a commit not on a branch (`name` `@<commitId>`).
-    fn indexed_at<T>(
+    /// The last commit that changed each of `paths` on the first-parent line of `head`, which is on the branch `branch`
+    /// (`None`: a commit named by its id), from the path index. All are `None` when the index is not ready within `wait`:
+    /// what it is asked for (a date, the columns of a file list) is left out then, and the next call goes on with it.
+    fn last_changes(
         &self,
         repo: &Repo,
-        name: &str,
-        head: &ops::CommitInfo,
-        query: impl FnOnce(&BranchIndex) -> T,
-    ) -> Result<T, Error> {
-        let key = format!("{}\n{name}", repo.definition.id);
-        let cached = moqui_lib::sync::lock(&self.inner.indexes).get(&key);
-        let (index, fresh) = match cached {
-            Some(index) => (index, false),
-            None => (
-                Arc::new(Mutex::new(BranchIndex::build(repo.store.as_ref(), &head.id)?)),
-                true,
-            ),
+        branch: Option<&str>,
+        head: &ObjectId,
+        paths: &[String],
+        wait: Duration,
+    ) -> Result<Vec<Option<Arc<index::IndexedCommit>>>, Error> {
+        let until = Instant::now() + wait;
+        let none = || vec![None; paths.len()];
+        let main = self.index_of(repo, &repo.definition.branch);
+        if branch == Some(repo.definition.branch.as_str()) {
+            self.bring_index(repo, &main, head, None, until)?;
+            return Ok(main
+                .1
+                .read(head, |index, at| index.last_changes(at, paths))
+                .unwrap_or_else(none));
+        }
+        // a commit on the default branch's line is in its index, and another one joins that line somewhere
+        if let Some(main_head) = Self::head(repo)? {
+            if !self.bring_index(repo, &main, &main_head.id, None, until)? {
+                return Ok(none());
+            }
+        }
+        if let Some(found) = main.1.read(head, |index, at| index.last_changes(at, paths)) {
+            return Ok(found);
+        }
+        let own = self.index_of(repo, &branch.map_or_else(|| format!("@{head}"), str::to_string));
+        self.bring_index(repo, &own, head, Some(&main.1), until)?;
+        let Some((mut found, joins)) = own
+            .1
+            .read(head, |index, at| (index.last_changes(at, paths), index.joins))
+        else {
+            return Ok(none());
         };
-        let mut guard = moqui_lib::sync::lock(&index);
-        let moved = guard.head != head.id;
-        if moved {
-            guard.advance(repo.store.as_ref(), &head.id)?;
+        let older: Vec<usize> = (0..paths.len()).filter(|slot| found[*slot].is_none()).collect();
+        if let Some(joins) = joins.filter(|_| !older.is_empty()) {
+            let asked: Vec<String> = older.iter().map(|slot| paths[*slot].clone()).collect();
+            if let Some(lasts) = main.1.read(&joins, |index, at| index.last_changes(at, &asked)) {
+                for (slot, last) in older.into_iter().zip(lasts) {
+                    found[slot] = last;
+                }
+            }
         }
-        if fresh || moved {
-            let bytes = guard.bytes;
-            moqui_lib::sync::lock(&self.inner.indexes).insert_sized(key, Arc::clone(&index), bytes);
-        }
-        Ok(query(&guard))
+        Ok(found)
+    }
+
+    /// [`Self::last_changes`] of one path on the repository's branch.
+    fn last_change_of(
+        &self,
+        repo: &Repo,
+        head: &ops::CommitInfo,
+        path: String,
+    ) -> Result<Option<Arc<index::IndexedCommit>>, Error> {
+        let branch = Some(repo.definition.branch.as_str());
+        Ok(self
+            .last_changes(repo, branch, &head.id, &[path], INDEX_WAIT_CHANGE)?
+            .pop()
+            .flatten())
     }
 
     /// Apply a change set as one commit on the branch: each change against the tree the changes before it made, a
@@ -1284,8 +1485,21 @@ impl GitProvider {
 
     // ---- operations of org.moqui.git.GitServices ----
 
+    /// The turn of a mirror's one fetch in this process: a second one is told so at once, as it would wait for the network
+    /// and the malware scan of the first, on a worker, to fetch the same again.
+    fn fetch_turn(&self, repository_id: &str) -> Result<FetchTurn, Error> {
+        if !lock_set(&self.inner.fetching).insert(repository_id.to_string()) {
+            return Err(Error::of_kind(
+                ErrorKind::Conflict,
+                format!("a fetch of git repository {repository_id} is running"),
+            ));
+        }
+        Ok(FetchTurn(Arc::clone(&self.inner), repository_id.to_string()))
+    }
+
     /// Fetch a `remote` repository's branches and tags into its mirror (created on the first fetch), and record the
-    /// outcome on its row. The new head of its branch.
+    /// outcome on its state, in a transaction of its own: the refs have moved whatever becomes of the caller's, which may
+    /// be past its time after a long fetch. The new head of its branch. Refused at once while another fetch of it runs.
     pub fn fetch(&self, repository_id: &str) -> Result<Option<String>, Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Remote {
@@ -1314,8 +1528,10 @@ impl GitProvider {
             source: "fetch",
             transport: "internal",
             user_id: moqui_core::user::current_user_id().ok().flatten(),
+            no_events: definition.fetching.mirror_set.is_some(),
             ..Default::default()
         };
+        let options = definition.mirror_options()?;
         // the pre events of source fetch, when a rule listens: on the fetched objects, before a branch or tag moves
         let mut gate = |store: &fs::FsStore, before: &[(String, ObjectId)], changes: &[store::RefChange]| {
             let refs: Vec<events::RefUpdate> = changes
@@ -1345,6 +1561,12 @@ impl GitProvider {
                 None => decided.refused_refs.into_iter().collect(),
             }
         };
+        let _fetch = self.fetch_turn(repository_id)?;
+        // a repository made in the caller's transaction is not there for another one yet; asked before the refresh below,
+        // which counts as a change of it
+        let made_now = moqui_lib::sync::lock(&self.inner.changing)
+            .rows
+            .contains_key(repository_id);
         let outcome = {
             // the lease before this process's lock, so no writer holds the lock while it waits on another member
             let shared = self.shared_turn(repository_id, definition.kind)?;
@@ -1360,8 +1582,8 @@ impl GitProvider {
                 &url,
                 &definition.branch,
                 &definition.credentials,
-                true,
-                if events::pre_listening("fetch") {
+                Some(&options),
+                if !origin.no_events && events::pre_listening("fetch") {
                     Some(&mut gate)
                 } else {
                     None
@@ -1369,6 +1591,8 @@ impl GitProvider {
                 // and again right before the refs move, after the long network read
                 &|| lease::check(shared.as_ref()),
             )
+            // the mirror's remoteUrl and token are its configuration: what the remote refuses or lacks is a fault
+            .map_err(|err| err.with_kind(ErrorKind::General))
         };
         self.refresh(repository_id);
         match outcome {
@@ -1395,15 +1619,25 @@ impl GitProvider {
                         .collect();
                     format!("declined: {}", refs.join("; "))
                 });
-                self.remember_head(repository_id, fetched.head, Some(declined.as_deref()));
-                if let Ok(repo) = self.repo(repository_id) {
-                    self.record_update(
-                        repository_id,
-                        &origin,
-                        repo.store.as_ref(),
-                        &fetched.before,
-                        &fetched.changes,
-                    );
+                let record = || {
+                    self.remember_fetch(&definition, fetched.head, &Ok(declined.clone()));
+                    if let Some(branch) = &fetched.default_branch {
+                        self.follow_remote_branch(&definition, branch);
+                    }
+                    if let Ok(repo) = self.repo(repository_id) {
+                        self.record_update(
+                            repository_id,
+                            &origin,
+                            repo.store.as_ref(),
+                            &fetched.before,
+                            &fetched.changes,
+                        );
+                    }
+                };
+                if made_now {
+                    record();
+                } else {
+                    self.kept(repository_id, record);
                 }
                 if let Some(declined) = declined {
                     return Err(Error::new(declined));
@@ -1415,70 +1649,11 @@ impl GitProvider {
                     .ok()
                     .and_then(|store| store.read_ref(&ops::branch_ref(&definition.branch)).ok().flatten());
                 self.kept(repository_id, || {
-                    self.remember_head(repository_id, current, Some(Some(err.message())));
+                    self.remember_fetch(&definition, current, &Err(err.message()));
                 });
                 Err(err)
             }
         }
-    }
-
-    /// Fetch every `remote` repository whose `fetchIntervalMinutes` has passed since its last fetch. A failing
-    /// repository is recorded on its row and logged, and the others are still fetched. (fetched, failed) ids.
-    pub fn fetch_due(&self) -> Result<(Vec<String>, Vec<String>), Error> {
-        let entity = self.entity()?;
-        // one member of a cluster fetches at a time; another's pass that finds it held leaves this one to it
-        let Some(_pass) = lease::try_take(&entity, "fetch-due", lease::TTL)? else {
-            tracing::debug!("the git mirror fetches are being made by another cluster member");
-            return Ok((Vec::new(), Vec::new()));
-        };
-        let rows_authz = rows_guard();
-        let rows = entity
-            .find(GIT_REPOSITORY)?
-            .eq("repositoryKind", Value::string("remote"))
-            .list()?;
-        drop(rows_authz);
-        // when each was last fetched is its state's
-        let ids: Vec<String> = rows.iter().filter_map(|row| text(row.get("repositoryId"))).collect();
-        let states = repository_states(&entity, &ids)?;
-        let now = jiff::Timestamp::now().as_millisecond();
-        let (mut fetched, mut failed) = (Vec::new(), Vec::new());
-        for row in rows.iter() {
-            let Some(id) = text(row.get("repositoryId")) else {
-                continue;
-            };
-            let Some(interval) = long(row.get("fetchIntervalMinutes")).filter(|minutes| *minutes > 0) else {
-                continue;
-            };
-            if states
-                .get(&id)
-                .and_then(|state| millis(state.get("lastFetchDate")))
-                .is_some_and(|last| last + interval * 60_000 > now)
-            {
-                continue;
-            }
-            if let Some(url) = untrusted_host_remote(row) {
-                // once a repository and URL in the process, not each pass
-                if lock_set(&SKIPPED_HOST_REMOTES).insert((id.clone(), url.clone())) {
-                    tracing::error!(
-                        repository = %id,
-                        "git fetch skipped: its remoteUrl {} is not https and was not stored by a holder of \
-                         GIT_REPOSITORY_ADMIN or the system (trustedRemoteUrl, Git.eecas.xml); such a holder saves it \
-                         again",
-                        moqui_core::outbound::redacted(&url)
-                    );
-                }
-                failed.push(id);
-                continue;
-            }
-            match self.fetch(&id) {
-                Ok(_) => fetched.push(id),
-                Err(err) => {
-                    tracing::error!(repository = %id, "git fetch failed: {err}");
-                    failed.push(id);
-                }
-            }
-        }
-        Ok((fetched, failed))
     }
 
     /// Make a repository ready: create the bare repository of a `local` kind, fetch a `remote` one. A `db` repository
@@ -1568,7 +1743,8 @@ impl GitProvider {
 
     /// Copy a repository's branch into a `db` repository: from `source` (a `git://` repository id, a bare or
     /// non-bare repository directory, or a URL fetched into a scratch directory under `runtime/tmp`), else from the
-    /// repository's `remoteUrl`. The branch is replaced. (new head, objects copied).
+    /// repository's `remoteUrl`. The branch is replaced, in one transaction, begun after the network and the malware scan
+    /// when the caller has none. (new head, objects copied).
     pub fn import(&self, repository_id: &str, source: Option<&str>) -> Result<(String, usize), Error> {
         let definition = self.definition(repository_id)?;
         if definition.kind != RepositoryKind::Db {
@@ -1590,6 +1766,7 @@ impl GitProvider {
                     format!("no source to import git repository {repository_id} from"),
                 )
             })?;
+        // removed when this ends, however it does
         let mut scratch = None;
         let (from, branch): (Box<dyn GitStore>, String) = if let Some(other) = source.strip_prefix("git://") {
             let other = other.trim_matches('/');
@@ -1629,13 +1806,12 @@ impl GitProvider {
                 std::process::id(),
                 jiff::Timestamp::now().as_millisecond()
             ));
-            // an http(s) source was checked for public addresses (import_source_allowed): the fetch connects only to one,
-            // so a name that resolves to an internal address by then is refused, unless webhook-private-network allows
-            // them. Another scheme is a TERMINAL_HOST holder's, who may name an internal host.
-            let checked_public = from_caller
-                && (source.starts_with("https://") || source.starts_with("http://"))
-                && !mirror::private_network();
-            let _deny = checked_public.then(fs::deny_internal);
+            scratch = Some(Scratch(path.clone()));
+            // an http(s) source connects only to a public address, as a mirror's fetch does, unless
+            // webhook-private-network allows internal ones: a caller's was checked for one (import_source_allowed), and
+            // a name that resolves to an internal address by now is refused. Another scheme is a TERMINAL_HOST or
+            // GIT_REPOSITORY_ADMIN holder's, who may name an internal host.
+            let _deny = (http_url(&source) && !mirror::private_network()).then(fs::deny_internal);
             // the token stored for the repository's remoteUrl goes only to that address: a caller's other source is
             // fetched with none, or its host would be offered the token once it asks (SEC-GIT-86)
             let own_remote = definition.remote_url.as_deref().map(str::trim) == Some(source.as_str());
@@ -1645,8 +1821,15 @@ impl GitProvider {
             } else {
                 &definition.credentials
             };
-            fs::fetch(&path, &source, &definition.branch, credentials, false, None, &|| Ok(()))?;
-            scratch = Some(path.clone());
+            // a source the caller named that is not there, or refuses, is their refusal; the repository's own
+            // remoteUrl is its configuration, a fault
+            fs::fetch(&path, &source, &definition.branch, credentials, None, None, &|| Ok(())).map_err(|err| {
+                if from_caller {
+                    err
+                } else {
+                    err.with_kind(ErrorKind::General)
+                }
+            })?;
             (Box::new(fs::FsStore::open(&path)?), definition.branch.clone())
         };
         // a branch missing from a source the caller named is their refusal; from the repository's own remoteUrl, its
@@ -1656,13 +1839,42 @@ impl GitProvider {
         } else {
             ErrorKind::General
         };
-        let outcome = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
-        if let Some(path) = scratch {
-            if let Err(err) = std::fs::remove_dir_all(&path) {
-                tracing::warn!("cannot remove {}: {err}", path.display());
-            }
+        // what came from another server is scanned before the repository has it
+        if scratch.is_some() {
+            self.scan_import(repository_id, from.as_ref(), &branch, &source)?;
         }
-        outcome
+        let mut copied = None;
+        let ran = self.entity()?.transactions_for(GIT_REPOSITORY)?.run(
+            moqui_core::transaction::TransactionAttribute::UseOrBegin,
+            Some(IMPORT_TIME),
+            || {
+                // the refusal keeps its kind, which the transaction's error has no place for
+                let done = self.copy_branch(repository_id, &definition.branch, from.as_ref(), &branch, missing);
+                let ended = done
+                    .as_ref()
+                    .map(|_| ())
+                    .map_err(|err| moqui_lib::error::Error::new(err.message()));
+                copied = Some(done);
+                ended
+            },
+        );
+        match (copied, ran) {
+            (Some(Err(err)), _) => Err(err),
+            (_, Err(err)) => Err(err.into()),
+            (Some(done), Ok(())) => done,
+            (None, Ok(())) => Err(Error::new(format!("the import into {repository_id} did not run"))),
+        }
+    }
+
+    /// The malware scan of what an import fetched, before the repository has it.
+    fn scan_import(&self, repository_id: &str, from: &dyn GitStore, branch: &str, source: &str) -> Result<(), Error> {
+        let Some(head) = from.read_ref(&ops::branch_ref(branch))? else {
+            return Ok(());
+        };
+        let haves = self.repo(repository_id)?.store.list_refs("refs/")?;
+        let haves: Vec<ObjectId> = haves.into_iter().map(|(_, id)| id).collect();
+        let place = format!("git import from {}", moqui_core::outbound::redacted(source));
+        server::scan::scan_new(from, &[head], &haves, &place)
     }
 
     fn copy_branch(
@@ -1723,7 +1935,7 @@ impl GitProvider {
             )));
         }
         drop(_turn);
-        self.remember_head(repository_id, Some(head), None);
+        self.remember_head(repository_id, Some(head));
         if current != Some(head) {
             let change = store::RefChange {
                 name,
@@ -1831,11 +2043,8 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         // the file's last change; the newest is when the refs last moved here, as a push of commits dated in the past,
         // or two saves within a second, still change what caches over git:// locations go by
         let joined = path.join("/");
-        let changed = self.indexed(&repo, &head, |index| {
-            index
-                .last_change(&joined)
-                .map(|commit| (commit.info.id, commit.info.seconds))
-        })?;
+        let changed = self.last_change_of(&repo, &head, joined)?;
+        let changed = changed.map(|commit| (commit.info.id, commit.info.seconds));
         let head_millis = head.seconds.saturating_mul(1000);
         let last_modified = Some(match changed {
             Some((id, seconds)) if id != head.id => seconds.saturating_mul(1000),
@@ -2133,9 +2342,9 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             return Ok(None);
         };
         let joined = path.join("/");
-        let change = self.indexed(&repo, &head, |index| {
-            index.last_change(&joined).map(|commit| commit.version(None))
-        })?;
+        let change = self
+            .last_change_of(&repo, &head, joined)?
+            .map(|commit| commit.version(None));
         let size = if mode.is_tree() {
             None
         } else {
@@ -2160,19 +2369,18 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         };
         let entries = ops::list(repo.store.as_ref(), &tree)?;
         let prefix = path.join("/");
-        let changes = self.indexed(&repo, &head, |index| {
-            entries
-                .iter()
-                .map(|entry| {
-                    let child = if prefix.is_empty() {
-                        entry.name.clone()
-                    } else {
-                        format!("{prefix}/{}", entry.name)
-                    };
-                    index.last_change(&child).map(|commit| commit.version(None))
-                })
-                .collect::<Vec<_>>()
-        })?;
+        let children: Vec<String> = entries
+            .iter()
+            .map(|entry| {
+                if prefix.is_empty() {
+                    entry.name.clone()
+                } else {
+                    format!("{prefix}/{}", entry.name)
+                }
+            })
+            .collect();
+        let branch = Some(repo.definition.branch.as_str());
+        let changes = self.last_changes(&repo, branch, &head.id, &children, INDEX_WAIT_CHANGE)?;
         let mut found = Vec::with_capacity(entries.len());
         for (entry, change) in entries.into_iter().zip(changes) {
             let size = if entry.is_file {
@@ -2180,6 +2388,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
             } else {
                 None
             };
+            let change = change.map(|commit| commit.version(None));
             found.push((entry.name, change_info(entry.is_file, size, change)));
         }
         Ok(found)
@@ -2192,7 +2401,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         };
         let joined = path.join("/");
         Ok(self
-            .indexed(&repo, &head, |index| index.log(&joined, limit))?
+            .indexed(&repo, &head, |index, at| index.log(at, &joined, limit))?
             .into_iter()
             .map(|(version, paths)| ChangeLogEntry { version, paths })
             .collect())
@@ -2255,7 +2464,7 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         })
     }
 
-    fn tree_size(&self, location: &str) -> Result<u64, Error> {
+    fn tree_size(&self, location: &str, walk: &mut SizeWalk) -> Result<u64, Error> {
         let (repo, path) = self.located(location)?;
         let Some(head) = Self::head(&repo)? else {
             return Ok(0);
@@ -2266,15 +2475,69 @@ impl moqui_core::native::ResourceProvider for GitProvider {
         if !mode.is_tree() {
             return self.file_size(&repo, &id);
         }
-        let mut total = 0;
-        let mut pending = vec![id];
-        while let Some(tree) = pending.pop() {
-            for entry in ops::read_tree(repo.store.as_ref(), &tree)?.entries {
+        self.directory_size(&repo, id, walk)
+    }
+}
+
+/// The directory an import fetches into, removed with this.
+struct Scratch(PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        match std::fs::remove_dir_all(&self.0) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("cannot remove {}: {err}", self.0.display());
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A directory whose size is being added up.
+struct OpenTree {
+    id: ObjectId,
+    /// Of its files, and of the directories in it that are done.
+    bytes: u64,
+    /// The directories still to add.
+    trees: Vec<ObjectId>,
+}
+
+impl GitProvider {
+    /// The bytes of every file under tree `root`. One directory may be there under many paths: it is read once, and
+    /// what it holds counts at each of them.
+    fn directory_size(&self, repo: &Repo, root: ObjectId, walk: &mut SizeWalk) -> Result<u64, Error> {
+        let mut read = |id: ObjectId| -> Result<OpenTree, Error> {
+            let mut open = OpenTree {
+                id,
+                bytes: 0,
+                trees: Vec::new(),
+            };
+            for entry in ops::read_tree(repo.store.as_ref(), &id)?.entries {
+                walk.count()?;
                 if entry.mode.is_tree() {
-                    pending.push(entry.oid);
+                    open.trees.push(entry.oid);
                 } else if !entry.mode.is_commit() {
-                    total += self.file_size(&repo, &entry.oid)?;
+                    open.bytes = open.bytes.saturating_add(self.file_size(repo, &entry.oid)?);
                 }
+            }
+            Ok(open)
+        };
+        let mut known: HashMap<ObjectId, u64> = HashMap::new();
+        let mut open = vec![read(root)?];
+        let mut total = 0;
+        while let Some(top) = open.last_mut() {
+            if let Some(next) = top.trees.last().copied() {
+                if let Some(bytes) = known.get(&next) {
+                    top.bytes = top.bytes.saturating_add(*bytes);
+                    top.trees.pop();
+                } else {
+                    let below = read(next)?;
+                    open.push(below);
+                }
+            } else {
+                total = top.bytes;
+                known.insert(top.id, total);
+                open.pop();
             }
         }
         Ok(total)
@@ -2342,8 +2605,8 @@ pub(crate) fn http_url(url: &str) -> bool {
 static SKIPPED_HOST_REMOTES: std::sync::Mutex<std::collections::BTreeSet<(String, String)>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
-fn lock_set<T>(set: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    set.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+fn lock_set<T>(set: &std::sync::Mutex<T>) -> moqui_lib::sync::MutexGuard<'_, T> {
+    moqui_lib::sync::lock(set)
 }
 
 /// A repository row's `remoteUrl` when it is not [`http_url`] and its `trustedRemoteUrl` is not that URL: one stored

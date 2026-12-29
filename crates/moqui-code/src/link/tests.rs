@@ -399,6 +399,7 @@ fn p6s_rotation_promotes_on_first_use_or_after_a_day_and_old_keys_fail() {
 fn link_task(facade: &EntityFacade, id: &str, link: &str) {
     let mut row = facade.make_value(crate::delegate::TASK).unwrap();
     row.set("taskId", Value::string(id));
+    row.set("mode", Value::string("code"));
     row.set("linkId", Value::string(link));
     row.set("statusId", Value::string("running"));
     row.create(facade).unwrap();

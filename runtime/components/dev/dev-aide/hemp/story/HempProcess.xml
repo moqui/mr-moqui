@@ -14,9 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <process-story title="The Story of HEMP" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Dev AIDE's summary story (plans/Dev-HEMP.md H22): the six high-level activities of the book's chapter 2
-        (book/The-Story-of-HEMP.md) as written there, each naming the detailed story that tells it, titled with its
-        sentence. Dev AIDE's menu follows them, a phase page each.</description>
+    <description>The process Dev AIDE follows, a detailed story of Team develops a site (story/DevelopSite): the six
+        high-level activities of the book's chapter 2 (book/The-Story-of-HEMP.md) as written there, each naming the
+        detailed story that tells it, titled with its sentence. Dev AIDE's menu follows them, a phase page
+        each.</description>
     <activity id="a55og" actors="BusinessAnalyst ExpertUser" detail="story/GatherRequirements"><action>gather and document
         requirements</action></activity>
     <activity id="ash91" actors="BusinessAnalyst" detail="story/AnalyseExistingSystem"><action>documents overlaps and gaps

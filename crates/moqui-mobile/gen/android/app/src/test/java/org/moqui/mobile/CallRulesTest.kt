@@ -11,10 +11,49 @@ import org.junit.Test
 class CallRulesTest {
     @Test
     fun aRingEndsByTheServersTimeLeftNotThePhonesClock() {
-        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "5"))
-        assertEquals(7_000L, CallRules.expiresAt(1_000_000, null, "7000"))
+        // the server's end a little past by this phone's clock, or far ahead: the time left counts
+        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "700000"))
+        assertEquals(1_040_000L, CallRules.expiresAt(1_000_000, "40", "90000000"))
+        assertEquals("over a little ago", 700_000L, CallRules.expiresAt(1_000_000, null, "700000"))
+        assertEquals("an end far from the phone's clock says nothing", 1_000_000 + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(1_000_000, null, "7000"))
         assertEquals(1_000_000 + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(1_000_000, "x", null))
         assertEquals(1_000_000L, CallRules.expiresAt(1_000_000, "0", null))
+    }
+
+    @Test
+    fun aRingIsShownForMinutesAtMostAndNotLongAfterItsCall() {
+        val now = 100_000_000L
+        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, "86400", null))
+        assertEquals(now + CallRules.RING_MAX_MS, CallRules.expiresAt(now, null, "${now + CallRules.RING_LATE_MS}"))
+        assertEquals(now + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(now, null, "${now * 2}"))
+        val late = "${now - CallRules.RING_LATE_MS - 1}"
+        assertEquals(now + 45_000, CallRules.expiresAt(now, "45", "${now - CallRules.RING_LATE_MS}", 0L))
+        assertEquals("over", now, CallRules.expiresAt(now, "45", late, 0L))
+    }
+
+    /** The phone's clock is hours wrong: the server's, as its last answer told it, says whether a ring is late. */
+    @Test
+    fun aPhoneWithAWrongClockRings() {
+        val now = 100_000_000L
+        val hour = 3_600_000L
+        val end = "${now - 2 * hour + 40_000}"
+        assertEquals("two hours ahead", now + 45_000, CallRules.expiresAt(now, "45", end, -2 * hour))
+        assertEquals("with no time left said", now + 40_000, CallRules.expiresAt(now, null, end, -2 * hour))
+        assertEquals("two hours behind", now + 45_000, CallRules.expiresAt(now, "45", "${now + 2 * hour + 40_000}", 2 * hour))
+        assertEquals("not known", now + 45_000, CallRules.expiresAt(now, "45", end))
+        assertEquals("not known, with no time left said", now + CallRules.DEFAULT_RING_MS, CallRules.expiresAt(now, null, end))
+        assertEquals("the clock was set right since", now + 45_000, CallRules.expiresAt(now, "45", "${now + 40_000}", 2 * hour))
+        assertEquals("late by both", now, CallRules.expiresAt(now, "45", end, hour))
+    }
+
+    @Test
+    fun aCallThatIsOverRingsNoMore() {
+        // a call that is over rings no more; one declined or answered elsewhere rings when the user is called again
+        assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", true))
+        assertEquals(CallRules.OVER_MEMORY_MS, CallRules.endedMemory("ended", false))
+        assertEquals(CallRules.ENDED_MEMORY_MS, CallRules.endedMemory("declined", false))
+        assertEquals(CallRules.ENDED_MEMORY_MS, CallRules.endedMemory("timedOut", false))
+        assertEquals(0L, CallRules.endedMemory("answered", true))
     }
 
     @Test
@@ -23,6 +62,35 @@ class CallRulesTest {
         assertTrue(CallRules.watchdogEnds(true, false, 0, CallRules.JOIN_WATCHDOG_MS))
         assertFalse(CallRules.watchdogEnds(true, true, 0, CallRules.JOIN_WATCHDOG_MS * 10))
         assertFalse(CallRules.watchdogEnds(false, false, 0, CallRules.JOIN_WATCHDOG_MS * 10))
+    }
+
+    /** A question to the person (on a locked phone, after its PIN) is not a page that failed to join. */
+    @Test
+    fun anAnsweredCallWaitsWhileThePageAsksForTheCamera() {
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.JOIN_WATCHDOG_MS, true))
+        assertFalse(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS - 1, true))
+        assertTrue(CallRules.watchdogEnds(true, false, 0, CallRules.ASK_WATCHDOG_MS, true))
+    }
+
+    /** One press of Answer: after Android's question the call is answered by itself, or the person told. */
+    @Test
+    fun anAnswerGoesOnByItselfAfterTheQuestion() {
+        assertEquals(CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, true, true))
+        assertEquals("no camera: sound alone", CallRules.Asked.ANSWER_SOUND, CallRules.afterAsked(true, false, true, false))
+        assertEquals("a voice call needs none", CallRules.Asked.ANSWER, CallRules.afterAsked(true, false, false, false))
+        assertEquals("it ended meanwhile", CallRules.Asked.OVER, CallRules.afterAsked(false, false, true, true))
+        assertEquals(CallRules.Asked.OVER, CallRules.afterAsked(false, true, true, true))
+        assertEquals("nobody answered the question", CallRules.Asked.RING, CallRules.afterAsked(true, true, true, true))
+    }
+
+    @Test
+    fun aPermissionRefusedAtTheAnswerIsNotAskedAgainToJoin() {
+        val camera = "android.permission.CAMERA"
+        val microphone = "android.permission.RECORD_AUDIO"
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(microphone)))
+        assertTrue(CallRules.refusedAtAnswer(setOf(microphone), false, listOf(camera, microphone)))
+        assertFalse("the microphone was allowed", CallRules.refusedAtAnswer(setOf(camera), false, listOf(microphone)))
+        assertFalse("in the call the camera may be asked again", CallRules.refusedAtAnswer(setOf(camera), true, listOf(camera)))
     }
 
     @Test
@@ -184,5 +252,27 @@ class CallRulesTest {
         assertTrue(CallRules.askContacts(granted = false, askedBefore = false))
         assertFalse(CallRules.askContacts(granted = false, askedBefore = true))
         assertFalse(CallRules.askContacts(granted = true, askedBefore = false))
+    }
+
+    /** A call that ends under Android's question leaves the ring screen to the one that rings after it. */
+    @Test
+    fun theRingScreenShowsTheCallThatRings() {
+        assertEquals("a", CallRules.ringShown("a", listOf("a")))
+        assertEquals("b", CallRules.ringShown("a", listOf("b")))
+        assertEquals("b", CallRules.ringShown("b", listOf("a", "b")))
+        assertEquals("a", CallRules.ringShown(null, listOf("a", "b")))
+        assertNull(CallRules.ringShown("a", emptyList()))
+    }
+
+    /** A press meant for a call that has just ended, or a second one on Decline, must not reach the next call. */
+    @Test
+    fun theRingScreensButtonsRestWhenItChangesItsCall() {
+        val first = CallRules.ringPressFrom(null, "a", 5_000, 0)
+        assertTrue("the first call is answered at once", first <= 5_000)
+        val changed = CallRules.ringPressFrom("a", "b", 6_000, first)
+        assertEquals(7_000, changed)
+        assertEquals("a redraw does not end it", 7_000, CallRules.ringPressFrom("b", "b", 6_500, changed))
+        assertEquals("nor begin it again", 7_000, CallRules.ringPressFrom("b", "b", 9_000, changed))
+        assertEquals("another call, another second", 7_600, CallRules.ringPressFrom("b", "c", 6_600, changed))
     }
 }

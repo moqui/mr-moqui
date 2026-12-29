@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use moqui_core::context::{layout, ExecutionContextFactory};
 use moqui_devkit::autodoc::source::MemorySource;
+use moqui_devkit::hemp::pin_files::{self, PinPlan};
 use moqui_devkit::hemp::trace::{trace_from, Toward, Trace, DEFAULT_LIMIT};
 use moqui_devkit::index::{Direction, MemoryIndex};
 use moqui_devkit::{check, Problem, Severity};
@@ -80,6 +81,10 @@ struct CheckArgs {
     json: bool,
     extensions: bool,
     hemp: bool,
+    /// `--hemp --pin`: write the pins that are missing in place of checking.
+    pin: bool,
+    /// `--hemp --repin REF`: confirm the changed links of each reference in place of checking.
+    repin: Vec<String>,
     agreement: bool,
     server: Option<String>,
     project: Option<ProjectArg>,
@@ -91,6 +96,8 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
         json: false,
         extensions: false,
         hemp: false,
+        pin: false,
+        repin: Vec::new(),
         agreement: false,
         server: None,
         project: None,
@@ -101,6 +108,14 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
             "--json" => parsed.json = true,
             "--extensions" => parsed.extensions = true,
             "--hemp" => parsed.hemp = true,
+            "--pin" => parsed.pin = true,
+            "--repin" => parsed.repin.push(
+                rest.next()
+                    .filter(|reference| !reference.starts_with('-'))
+                    .cloned()
+                    .ok_or_else(|| crate::usage::command_usage("check"))?,
+            ),
+            other if let Some(reference) = other.strip_prefix("--repin=") => parsed.repin.push(reference.to_string()),
             "--agreement" => parsed.agreement = true,
             "--server" => {
                 parsed.server = Some(
@@ -116,6 +131,17 @@ fn parse_check(args: &[String]) -> Result<CheckArgs, Error> {
             other if other.starts_with('-') => return Err(crate::usage::command_usage("check")),
             other => parsed.paths.push(PathBuf::from(other)),
         }
+    }
+    let pins = parsed.pin || !parsed.repin.is_empty();
+    if pins && (!parsed.hemp || parsed.extensions || (parsed.pin && !parsed.repin.is_empty())) {
+        return Err(Error::new(
+            "moqui check: --pin and --repin REF are for --hemp, one of them at a time and without --extensions",
+        ));
+    }
+    if !parsed.repin.is_empty() && !parsed.paths.is_empty() {
+        return Err(Error::new(
+            "moqui check --hemp --repin: give each item after a --repin of its own, and no path",
+        ));
     }
     Ok(parsed)
 }
@@ -134,7 +160,11 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
         if args.server.is_some() {
             return Err(Error::new("moqui check --hemp runs here, not with --server"));
         }
-        return check_hemp(&args);
+        return if args.repin.is_empty() {
+            check_hemp(&args)
+        } else {
+            repin_hemp(&args)
+        };
     }
     let paths = if args.paths.is_empty() && !args.extensions {
         changed_files(&["xml"])?
@@ -144,7 +174,7 @@ pub(crate) fn dispatch_check(args: &[String]) -> Result<(), Error> {
     let mut files = Vec::new();
     for path in &paths {
         if path.is_dir() {
-            collect_xml(path, &mut files);
+            files.extend(xml_files(path)?);
         } else {
             files.push(path.clone());
         }
@@ -228,13 +258,15 @@ fn report_problems(problems: &[Problem], json: bool, what: &str) -> Result<(), E
 /// The files git shows as changed that a HEMP check looks at: a HEMP file, a board, and the files that carry tags.
 const HEMP_CHANGED: &[&str] = &["xml", "excalidraw", "rs", "qvue", "js"];
 
-/// `moqui check --hemp [paths]` (plans/Dev-HEMP.md §3.5, "The check"): the components of the paths (each component a
-/// path is in or holds), or with none every component with a `hemp/` set and those of the files git shows as changed;
-/// their HEMP XML files' XML checks (the schema among them), and the HEMP rules of `moqui_devkit::hemp::check` over the
-/// memory index of every loaded component. In the framework's checkout, with no paths or a path at or in `crates/`,
-/// the tags in the framework's Rust too. The writable components (a built-for link's target there needs its tag) are
-/// Dev AIDE's as the conf sets them (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or
-/// is in no loaded component is an error. With `--extensions`, the extension checks too.
+/// `moqui check --hemp [paths]` (plans/archive/Dev-HEMP.md §3.5, "The check"): the components of the paths (each
+/// component a path is in or holds), or with none every component with a `hemp/` set and those of the files git shows
+/// as changed; their HEMP XML files' XML checks (the schema among them), and the HEMP rules of
+/// `moqui_devkit::hemp::check` over the memory index of every loaded component. In the framework's checkout, with no
+/// paths or a path at or in `crates/`, the tags in the framework's Rust too. The writable components (a built-for
+/// link's target there needs its tag) are Dev AIDE's as the conf sets them
+/// (`moqui_devkit::hemp::check::writable_components`). A path that does not exist or is in no loaded component is an
+/// error. With `--extensions`, the extension checks too. With `--pin`, no check: the pins that the components' links
+/// lack are written ([`moqui_devkit::hemp::pin_files::missing`]).
 fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
     if let Some(missing) = args.paths.iter().find(|path| !path.exists()) {
         return Err(Error::new(format!(
@@ -264,17 +296,12 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
             components.push(component.name.clone());
         }
     }
-    let crates = factory
-        .runtime_dir()
-        .parent()
-        .map(|checkout| canonical(&checkout.join("crates")))
-        .filter(|crates| crates.is_dir() && crates.parent().is_some_and(|top| top.join("Cargo.toml").is_file()))
-        .filter(|crates| {
-            asked.is_empty()
-                || asked
-                    .iter()
-                    .any(|path| path.starts_with(crates) || crates.starts_with(path))
-        });
+    let crates = moqui_devkit::index::crates_dir(&factory).filter(|crates| {
+        asked.is_empty()
+            || asked
+                .iter()
+                .any(|path| path.starts_with(crates) || crates.starts_with(path))
+    });
     // a path that names no loaded component (nor the framework's crates/) is a mistake, not a clean check
     let loaded: Vec<PathBuf> = factory
         .components()
@@ -294,6 +321,10 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
             stray.display()
         )));
     }
+    if args.pin {
+        let plan = pin_files::missing(&MemoryIndex::build(&factory), &components);
+        return write_pins(&factory, &plan, args.json, "pinned");
+    }
     let files: Vec<PathBuf> = moqui_devkit::index::component_files(&factory)
         .into_iter()
         .filter(|file| file.kind == moqui_devkit::ArtifactKind::Hemp && components.contains(&file.component))
@@ -303,7 +334,7 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
     problems.extend(moqui_devkit::hemp::check::check_components(
         &factory,
         &components,
-        crates.as_deref(),
+        crates.is_some(),
     ));
     if args.extensions {
         problems.extend(check::check_extensions(&factory));
@@ -315,6 +346,89 @@ fn check_hemp(args: &CheckArgs) -> Result<(), Error> {
         if crates.is_some() { " and crates/" } else { "" }
     );
     report_problems(&problems, args.json, &what)
+}
+
+/// `moqui check --hemp --repin REF`: the links that changed since and that each reference confirms
+/// ([`pin_files::changed_of`]) get the pin of what their activity says now.
+fn repin_hemp(args: &CheckArgs) -> Result<(), Error> {
+    let factory = model_only(args.project.as_ref())?;
+    let index = MemoryIndex::build(&factory);
+    let mut plan = PinPlan::default();
+    for reference in &args.repin {
+        plan.merge(pin_files::changed_of(&index, reference)?);
+    }
+    write_pins(&factory, &plan, args.json, "confirmed")
+}
+
+/// Write `plan` where the conf does not lock the upstream components, and print what was written by file: its path, its
+/// links that were `done` ("pinned", "confirmed") and each of them when they were confirmed; as JSON one object a file.
+/// An error when a file was not written.
+fn write_pins(factory: &ExecutionContextFactory, plan: &PinPlan, json: bool, done: &str) -> Result<(), Error> {
+    let writable = moqui_devkit::hemp::check::unlocked_components(factory);
+    let report = pin_files::write_plan(plan, &|component| writable.contains(component));
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let shown = |path: &str| {
+        let path = Path::new(path);
+        path.strip_prefix(&cwd).unwrap_or(path).display().to_string()
+    };
+    let links = |count: usize| format!("{count} link{}", if count == 1 { "" } else { "s" });
+    let mut count = 0;
+    for (path, file) in &report.written {
+        count += file.pins.len();
+        if json {
+            let pins: Vec<serde_json::Value> = file
+                .pins
+                .iter()
+                .map(|pin| serde_json::json!({"line": pin.line, "from": pin.from, "to": pin.to, "pin": pin.pin}))
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({"path": path, "component": file.component, "pins": pins})
+            );
+            continue;
+        }
+        println!("{}: {} {done}", shown(path), links(file.pins.len()));
+        if done == "confirmed" {
+            for pin in &file.pins {
+                println!("  {}: {} to {}", pin.line, pin.from, pin.to);
+            }
+        }
+    }
+    for (component, count) in &report.read_only {
+        eprintln!(
+            "moqui check --hemp: {component} is read only (the upstream lock): {} not {done}",
+            links(*count)
+        );
+    }
+    for (path, why) in &report.failed {
+        eprintln!("moqui check --hemp: {} was not written: {why}", shown(path));
+    }
+    if !json {
+        let files = report.written.len();
+        let no_activity = if plan.no_activity == 0 {
+            String::new()
+        } else {
+            format!(
+                "; {} that name{} no activity got no pin (see moqui check --hemp)",
+                links(plan.no_activity),
+                if plan.no_activity == 1 { "s" } else { "" }
+            )
+        };
+        eprintln!(
+            "moqui check --hemp: {} {done} in {files} file{}{no_activity}",
+            links(count),
+            if files == 1 { "" } else { "s" }
+        );
+    }
+    if report.failed.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::new(format!(
+            "moqui check --hemp: {} file{} not written",
+            report.failed.len(),
+            if report.failed.len() == 1 { " was" } else { "s were" }
+        )))
+    }
 }
 
 /// `path` made canonical, or as it is when it cannot be (a path gone).
@@ -560,27 +674,17 @@ fn git(args: &[&str]) -> Result<String, Error> {
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-fn collect_xml(dir: &Path, into: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// The XML files under `dir` that `moqui check` reads.
+fn xml_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
+    // the XSDs' own catalog is not a Moqui file
+    let enters = |name: &str| !name.starts_with('.') && !matches!(name, "target" | "node_modules" | "xsd");
+    let takes = |path: &Path| {
+        path.extension().is_some_and(|ext| ext == "xml")
+            && !path
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with('.'))
     };
-    let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
-    paths.sort();
-    for path in paths {
-        // The XSDs' own catalog is not a Moqui file.
-        let skipped = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with('.') || matches!(name, "target" | "node_modules" | "xsd"));
-        if skipped {
-            continue;
-        }
-        if path.is_dir() {
-            collect_xml(&path, into);
-        } else if path.extension().is_some_and(|ext| ext == "xml") {
-            into.push(path);
-        }
-    }
+    moqui_devkit::walk::project_files(std::slice::from_ref(&dir.to_path_buf()), &enters, &takes)
 }
 
 pub(crate) use moqui_devkit::project::ModelDirs;
@@ -664,35 +768,21 @@ fn mr_framework_for(configured: Option<PathBuf>, exe: Option<&Path>) -> Option<P
         .find(|dir| is_framework(dir))
 }
 
-/// A factory booted on the runtime with an entity facade of the framework's and the components' entities that opens no
-/// database, as `moqui types` boots. `project` names another Moqui project to read instead ([`model_dirs`]).
+/// A factory of the runtime, or of the Moqui project that `project` names ([`model_dirs`]), for a command that reads its
+/// files ([`model_only_in`]).
 pub(crate) fn model_only(project: Option<&ProjectArg>) -> Result<Arc<ExecutionContextFactory>, Error> {
-    model_only_in(model_dirs(project)?)
+    model_only_in(&model_dirs(project)?)
 }
 
-/// [`model_only`] on `dirs`.
-fn model_only_in(dirs: ModelDirs) -> Result<Arc<ExecutionContextFactory>, Error> {
-    let options = moqui_core::context::BootOptions {
-        framework_component: dirs.framework_component,
-        ..moqui_core::context::BootOptions::default()
-    };
-    let factory = ExecutionContextFactory::boot_with_options(&dirs.runtime, &dirs.framework, options)
-        .map_err(|err| Error::new(err.to_string()))?;
-    let pool = moqui_core::transaction::PoolConfig {
-        min: 0,
-        max: 1,
-        reserve: 0,
-        acquire_timeout: std::time::Duration::from_millis(10),
-        ..Default::default()
-    };
-    let facade = crate::db::entity_facade::open_entity_facade_for_factory(
-        &factory,
-        Arc::new(crate::qvt_report::ModelOnly),
-        pool,
-        "postgres",
-    )?;
-    facade.set_model_only();
-    crate::db::entity_facade::attach(&factory, facade);
+/// A factory of `dirs` booted for its artifacts only, with the entity model over no database
+/// ([`moqui_devkit::project::boot`]), as a server reads another project. The conf of what is read chooses nothing that
+/// runs: no seal is opened or made, no secret, tool factory, datasource, scheduled work or hook of an extension starts.
+/// The runtime this process stands in is booted no further: it is as often a checkout somebody else wrote (a clone, a
+/// build server's), and the definitions, the native implementations linked into this binary among them, are all that
+/// reading its files asks for.
+pub(crate) fn model_only_in(dirs: &ModelDirs) -> Result<Arc<ExecutionContextFactory>, Error> {
+    let factory = moqui_devkit::project::boot(dirs)?;
+    factory.resolve_locations();
     Ok(factory)
 }
 
@@ -892,6 +982,116 @@ pub(crate) fn dispatch_autodoc(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The flags of `moqui surface`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct SurfaceArgs {
+    component: String,
+    out: Option<PathBuf>,
+    check: bool,
+    write: bool,
+    grade: Option<PathBuf>,
+    project: Option<ProjectArg>,
+}
+
+fn parse_surface_args(args: &[String]) -> Result<SurfaceArgs, Error> {
+    let usage = || crate::usage::command_usage("surface");
+    let mut parsed = SurfaceArgs::default();
+    let mut component = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "--out" => parsed.out = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
+            "--check" => parsed.check = true,
+            "--write" => parsed.write = true,
+            "--grade" => parsed.grade = Some(PathBuf::from(rest.next().ok_or_else(usage)?)),
+            other if let Some(found) = ProjectArg::parse(other, &mut rest) => {
+                parsed.project = Some(found.ok_or_else(usage)?);
+            }
+            other if other.starts_with('-') => return Err(usage()),
+            other if component.is_none() => component = Some(other.to_string()),
+            _ => return Err(usage()),
+        }
+    }
+    parsed.component = component.ok_or_else(usage)?;
+    if usize::from(parsed.check) + usize::from(parsed.write) + usize::from(parsed.grade.is_some()) > 1 {
+        return Err(Error::new(
+            "moqui surface: --check, --write and --grade are separate runs",
+        ));
+    }
+    Ok(parsed)
+}
+
+/// `moqui surface <component> [--out DIR] [--check | --write | --grade DIR] [--project DIR | --java DIR]`: what a
+/// component offers its callers as six sorted files of one fact a line (`moqui_devkit::surface`), from the artifact
+/// index read into memory and a model-only boot: no database. It compares them with the files in DIR (the component's
+/// `test/surface/`), writes nothing and fails when one differs, with `--check` or no flag; `--write` alone writes them
+/// there, only the files whose text changed; `--grade DIR` lists each fact that differs from the files in DIR with its
+/// grade and fails on a significant one.
+pub(crate) fn dispatch_surface(args: &[String]) -> Result<(), Error> {
+    use moqui_devkit::surface::{self, grade::Grade};
+    let parsed = parse_surface_args(args)?;
+    crate::logging::install_with_console(Some(tracing::Level::ERROR));
+    let factory = model_only(parsed.project.as_ref())?;
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    moqui_core::service::load_definitions()?;
+    let index = MemoryIndex::build(&factory);
+    let made = surface::generate(&factory, &index, &parsed.component)?;
+    for note in &made.notes {
+        eprintln!("surface: {note}");
+    }
+    let out = match parsed.out {
+        Some(out) => out,
+        None => factory
+            .components()
+            .iter()
+            .find(|loaded| loaded.name == parsed.component)
+            .map(|loaded| loaded.location.join("test/surface"))
+            .ok_or_else(|| Error::new(format!("no component {} is loaded", parsed.component)))?,
+    };
+    if let Some(old) = parsed.grade {
+        let graded = made.graded_against(&old);
+        for fact in &graded {
+            println!("{}", fact.line());
+        }
+        let overall = surface::grade::overall(&graded);
+        println!(
+            "surface: {} facts changed from {}: {}",
+            graded.len(),
+            old.display(),
+            overall.name()
+        );
+        if overall == Grade::Significant {
+            return Err(Error::new(
+                "moqui surface: a significant change needs the owner's approval",
+            ));
+        }
+        return Ok(());
+    }
+    if !parsed.write {
+        let stale = made.stale_in(&out);
+        if !stale.is_empty() {
+            return Err(Error::new(format!(
+                "moqui surface: {} in {} differ from the code: {}",
+                stale.join(", "),
+                out.display(),
+                "nothing was written (--write updates them, with the owner's approval of the difference)"
+            )));
+        }
+        println!("surface: {} matches the code", out.display());
+        return Ok(());
+    }
+    let written = made.write(&out)?;
+    println!(
+        "surface: {} files in {} ({} written)",
+        made.files.len(),
+        out.display(),
+        written.len()
+    );
+    Ok(())
+}
+
 /// The flags of `moqui refs`.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct RefsArgs {
@@ -980,8 +1180,9 @@ fn parse_refs(args: &[String]) -> Result<RefsArgs, Error> {
 /// what it uses (`--out`), from the artifact index read into memory (plans/archive/design-dev-aide.md 7.1, 13.6). The
 /// name is an index id (`entity:moqui.example.Example`), a full or short name (`OrderHeader`, `place#Order`), or a
 /// file; `--kind` keeps the references whose other side is of that kind (entity, field, service, screen, transition,
-/// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`, plans/Dev-HEMP.md
-/// §3.5). With `--hemp`, the trace of plans/Dev-HEMP.md §3.5 in place of one step ([`local_trace`]).
+/// form, seca, ...), and `--type` those of a reference type or a prefix ending in `-` (`hemp-`,
+/// plans/archive/Dev-HEMP.md §3.5). With `--hemp`, the trace of plans/archive/Dev-HEMP.md §3.5 in place of one step
+/// ([`local_trace`]).
 pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     let parsed = parse_refs(args)?;
     crate::logging::install_with_console(Some(tracing::Level::ERROR));
@@ -1079,10 +1280,10 @@ pub(crate) fn dispatch_refs(args: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
-/// `moqui refs <name> --hemp`: the trace of plans/Dev-HEMP.md §3.5 over a memory index of every loaded component's
-/// files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a `component://` location
-/// of one, starts from every artifact it defines. Toward implementation from a HEMP item or file, toward requirements
-/// from anything else, unless `toward` says. Printed grouped by the step of the process
+/// `moqui refs <name> --hemp`: the trace of plans/archive/Dev-HEMP.md §3.5 over a memory index of every loaded
+/// component's files. The name is looked up exactly (a miss prints the candidates and fails); a file, or a
+/// `component://` location of one, starts from every artifact it defines. Toward implementation from a HEMP item or
+/// file, toward requirements from anything else, unless `toward` says. Printed grouped by the step of the process
 /// ([`moqui_devkit::hemp::trace_text`]), or with `json` as the trace's JSON.
 fn local_trace(
     project: Option<&ProjectArg>,

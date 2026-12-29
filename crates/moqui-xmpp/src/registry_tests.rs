@@ -26,10 +26,10 @@ fn entry(registry: &Registry, user_id: &str, resource: &str, queue: usize) -> (E
         resource: resource.to_string(),
         tx,
         overflow: Arc::new(Notify::new()),
-        notify: Arc::new(Mutex::new(HashSet::new())),
+        notify: Interests::default(),
         available,
         carbons,
-        blocked: Arc::new(Mutex::new(None)),
+        blocked: SharedBlocks::default(),
         detached: Arc::new(AtomicBool::new(false)),
     };
     registry.register(entry.clone());
@@ -90,6 +90,21 @@ fn a_session_whose_queue_is_full_is_told_to_close_and_the_others_still_get_the_p
     assert_eq!(registry.sessions_of("dan").len(), 1);
 }
 
+/// A user has an allowance for what they send other servers, more of it taken for a server not reached yet; another
+/// user has their own.
+#[test]
+fn a_user_has_an_allowance_for_other_servers() {
+    let registry = Registry::with_limits(0.0, 2.0);
+    let sent = |user: &str, reached: bool| (0..100).take_while(|_| registry.may_send_remote(user, reached)).count();
+    assert_eq!(sent("ann", true), 20);
+    assert_eq!(sent("bob", false), 2);
+    assert_eq!(
+        sent("bob", true),
+        4,
+        "what is left goes to the servers that are reached"
+    );
+}
+
 fn stanza(n: usize) -> Element {
     Element::builder("message", crate::ns::CLIENT)
         .append(n.to_string().as_str())
@@ -147,7 +162,7 @@ fn overflow_not_notified(entry: &Entry) -> bool {
 fn a_blocked_senders_stanza_never_reaches_the_queue() {
     let registry = Registry::default();
     let (bob, mut bob_rx) = entry(&registry, "bob", "phone", 4);
-    *lock(&bob.blocked) = Some(HashSet::from(["eve@example.com".to_string()]));
+    bob.blocked.set(HashSet::from(["eve@example.com".to_string()]));
     for n in 0..10 {
         assert_eq!(
             registry.route("eve", "eve@example.com", &bob, stanza(n)),

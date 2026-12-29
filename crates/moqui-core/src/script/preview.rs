@@ -30,15 +30,25 @@
 
 use std::cell::Cell;
 
+/// What the entries pass over on this thread ([`skipped`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Skips {
+    Nothing,
+    /// A proposed screen's, in a preview with no runtime of its own ([`PreviewHeld`]).
+    Proposed,
+    /// Every screen's ([`ScreensRead`]).
+    All,
+}
+
 thread_local! {
     /// How many [`PreviewCode`] regions are open on this thread, zero inside a [`lift`].
     static DEPTH: Cell<u32> = const { Cell::new(0) };
 }
 
 thread_local! {
-    /// Set while a preview holds the thread with no runtime of its own ([`PreviewHeld`]): its text runs no code, and
-    /// the render passes over it ([`skipped`]).
-    static SHARED: Cell<bool> = const { Cell::new(false) };
+    /// What is passed over while a preview holds the thread with no runtime of its own ([`PreviewHeld`]), whose text
+    /// runs no code, or a report only reads the screens ([`ScreensRead`]).
+    static SKIPS: Cell<Skips> = const { Cell::new(Skips::Nothing) };
     /// Set while a preview holds the thread with a runtime of its own ([`PreviewHeld`]): the screens' code outside a
     /// region (the framework's render units, the shell's actions) runs on the units' list ([`unit_allowed`]).
     static HELD: Cell<bool> = const { Cell::new(false) };
@@ -49,7 +59,7 @@ thread_local! {
 /// its structure and literal text with its code left out ([`skipped`]).
 pub(crate) struct PreviewHeld {
     _runtime: Option<crate::script::oxide::PreviewRuntime>,
-    shared_before: bool,
+    skips_before: Skips,
     held_before: bool,
 }
 
@@ -60,9 +70,14 @@ impl PreviewHeld {
         if shared {
             tracing::warn!("a preview of proposed screen text renders inside a script: its code is left out");
         }
+        let skips = match SKIPS.with(Cell::get) {
+            Skips::All => Skips::All,
+            _ if shared => Skips::Proposed,
+            _ => Skips::Nothing,
+        };
         Self {
             _runtime: runtime,
-            shared_before: SHARED.with(|held| held.replace(shared)),
+            skips_before: SKIPS.with(|held| held.replace(skips)),
             held_before: HELD.with(|held| held.replace(!shared)),
         }
     }
@@ -70,19 +85,45 @@ impl PreviewHeld {
 
 impl Drop for PreviewHeld {
     fn drop(&mut self) {
-        SHARED.with(|held| held.set(self.shared_before));
+        SKIPS.with(|held| held.set(self.skips_before));
         HELD.with(|held| held.set(self.held_before));
     }
 }
 
-/// Whether a proposed screen's code is passed over now instead of run: a preview holds the thread with no runtime of
-/// its own ([`PreviewHeld`], a preview asked for inside a running script) and a proposed screen's code would run
-/// ([`crate::screen::proposed_running`]). The entries then run nothing and give a placeholder: actions are skipped, a
-/// condition is false, a value or a field's value null, a map empty, and a `${}` template its text with each
-/// expression as [`placeholder`] shows it. The preview shows the proposed screen's labels, structure and literal text.
-/// What reaches [`enter`] anyway is refused there.
+/// No screen's code runs on this thread while it lives, but the framework's render units: a report that only reads the
+/// screens of a project, which `moqui lint --screens --qvt-static` makes of files that anybody may have written. What
+/// would run is passed over ([`skipped`]).
+pub(crate) struct ScreensRead(Skips);
+
+impl ScreensRead {
+    pub(crate) fn hold() -> Self {
+        Self(SKIPS.with(|held| held.replace(Skips::All)))
+    }
+
+    /// Whether one lives on this thread.
+    pub(crate) fn held() -> bool {
+        SKIPS.with(Cell::get) == Skips::All
+    }
+}
+
+impl Drop for ScreensRead {
+    fn drop(&mut self) {
+        SKIPS.with(|held| held.set(self.0));
+    }
+}
+
+/// Whether a screen's code is passed over now instead of run: a preview holds the thread with no runtime of its own
+/// ([`PreviewHeld`], a preview asked for inside a running script) and a proposed screen's code would run
+/// ([`crate::screen::proposed_running`]), or the screens are only read ([`ScreensRead`]). The entries then run nothing
+/// and give a placeholder: actions are skipped, a condition is false, a value or a field's value null, a map empty, and
+/// a `${}` template its text with each expression as [`placeholder`] shows it. The preview shows the proposed screen's
+/// labels, structure and literal text. What reaches [`enter`] anyway is refused there.
 pub(crate) fn skipped() -> bool {
-    SHARED.with(Cell::get) && crate::screen::proposed_running()
+    match SKIPS.with(Cell::get) {
+        Skips::Nothing => false,
+        Skips::Proposed => crate::screen::proposed_running(),
+        Skips::All => true,
+    }
 }
 
 /// What a `${}` template of proposed text shows when its code is skipped ([`skipped`]): its literal text, each
@@ -111,24 +152,35 @@ pub(crate) fn placeholder(template: &str) -> String {
 
 /// A run of a preview's proposed text, while it lives; nothing when no proposed screen's code runs.
 #[must_use = "dropping the guard ends the region"]
-pub(crate) struct PreviewCode(Option<u32>);
+pub(crate) struct PreviewCode {
+    before: Option<u32>,
+    _held: Option<moqui_lib::proposal::Held>,
+}
 
 /// Open a region when a proposed screen's code runs now ([`crate::screen::proposed_running`]).
 ///
 /// # Errors
 ///
-/// When the preview has no runtime of its own ([`PreviewHeld`]): the text runs no code then. The entries pass over
-/// the text before this ([`skipped`]), so this refuses only what would run anyway.
+/// When the preview has no runtime of its own ([`PreviewHeld`]), or the screens are only read ([`ScreensRead`]): the
+/// text runs no code then. The entries pass over the text before this ([`skipped`]), so this refuses only what would
+/// run anyway.
 pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
-    if !crate::screen::proposed_running() {
-        return Ok(PreviewCode(None));
+    if ScreensRead::held() {
+        return Err(crate::context::Error::new(
+            "the screens are only read here: none of their code runs",
+        ));
     }
-    if SHARED.with(Cell::get) {
+    if !crate::screen::proposed_running() {
+        return Ok(PreviewCode::of(None));
+    }
+    if SKIPS.with(Cell::get) == Skips::Proposed {
         return Err(crate::context::Error::new(
             "a preview of proposed screen text inside a script runs none of its code",
         ));
     }
-    Ok(PreviewCode(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))))
+    Ok(PreviewCode::of(Some(
+        DEPTH.with(|depth| depth.replace(depth.get() + 1)),
+    )))
 }
 
 /// Open a region for an entry that evaluates text, an expression, a template's `${}`, a condition, a map or an actions
@@ -143,30 +195,40 @@ pub(crate) fn enter() -> Result<PreviewCode, crate::context::Error> {
 /// As [`enter`].
 pub(crate) fn enter_entry() -> Result<PreviewCode, crate::context::Error> {
     if HELD.with(Cell::get) && !crate::screen::proposed_running() {
-        return Ok(PreviewCode(Some(DEPTH.with(|depth| depth.replace(depth.get() + 1)))));
+        return Ok(PreviewCode::of(Some(
+            DEPTH.with(|depth| depth.replace(depth.get() + 1)),
+        )));
     }
     enter()
 }
 
 /// Lift the regions open on this thread while the guard lives: trusted code the text called (a service's own code, an
-/// ECA rule's actions) has the whole host.
+/// ECA rule's actions) has the whole host, but for what a service may not read for proposed code
+/// ([`crate::context::proposed`]).
 pub(crate) fn lift() -> PreviewCode {
     let before = DEPTH.with(|depth| depth.replace(0));
-    PreviewCode((before > 0).then_some(before))
+    PreviewCode {
+        before: (before > 0).then_some(before),
+        _held: (before > 0).then(|| crate::context::proposed::hold(true, Vec::new())),
+    }
 }
 
 impl Drop for PreviewCode {
     fn drop(&mut self) {
-        if let Some(before) = self.0 {
+        if let Some(before) = self.before {
             DEPTH.with(|depth| depth.set(before));
         }
     }
 }
 
 impl PreviewCode {
+    fn of(before: Option<u32>) -> Self {
+        Self { before, _held: None }
+    }
+
     /// Whether this guard opened a region.
     pub(crate) fn opened(&self) -> bool {
-        self.0.is_some() && DEPTH.with(Cell::get) > 0
+        self.before.is_some() && DEPTH.with(Cell::get) > 0
     }
 }
 
@@ -214,6 +276,7 @@ const USER_READS: &[&str] = &[
     "username",
     "hasPermission",
     "isInGroup",
+    "isOutsideAccount",
     "getUserGroupIdSet",
     "getPreference",
     "getPreferences",
@@ -235,6 +298,7 @@ const SRI_READS: &[&str] = &[
     "getRenderMode",
     "isAgentRender",
     "isOverlaid",
+    "watchRecord",
     "getActiveScreenDef",
     "getScreenUrlInfo",
     "pushContext",
@@ -249,6 +313,8 @@ const SRI_READS: &[&str] = &[
     "getFieldValueTexts",
     "getNamedValuePlain",
     "getFieldEntityValue",
+    "customFieldText",
+    "hasCustomFields",
     "getFieldOptions",
     "getFormHiddenParameters",
     "getSavedFindFullLocation",
@@ -263,6 +329,7 @@ const SRI_READS: &[&str] = &[
     "checkCondition",
     "doBoundaryComments",
     "formListColumnCharWidths",
+    "formListKeyFields",
     "formListSubRowCount",
     "nodeLit",
     "nodeLitParent",
@@ -312,6 +379,7 @@ const WEB_UTILITIES: &[&str] = &[
     "fieldValuesEncodeHtmlJsSafe",
     "isSafeSinglePathSegment",
     "lastPathSegment",
+    "urlParts",
 ];
 
 /// The `ec.web` members a preview's render units may call: the request's reads, the screen history, and the JSON answer
@@ -367,6 +435,7 @@ const UNIT_TOOLS: &[&str] = &[
     "markdownHtml",
     "cronDescription",
     "isTextFilename",
+    "isEditableTextFilename",
     "getRuntimePath",
     "getInstanceId",
     "convertValidateCleanParameters",
@@ -413,7 +482,7 @@ pub(crate) fn unit_allowed(path: &str, first: Option<&str>) -> bool {
         ),
         "ec.screen" => matches!(
             name,
-            "isRenderModeValid" | "getMimeTypeByMode" | "isRenderModeText" | "isRenderModeBinary"
+            "isRenderModeValid" | "getMimeTypeByMode" | "isRenderModeText" | "isRenderModeBinary" | "isAgentRender"
         ),
         "ec.user" => matches!(
             name,

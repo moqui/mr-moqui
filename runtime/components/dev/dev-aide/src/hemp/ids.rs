@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The ids of HEMP items (plans/Dev-HEMP.md §3.2, H28): the letter of the item's kind and four random lowercase letters
-//! or digits, unique in the file, made by the operation that adds the item. Never a counter: two branches that each
-//! add an activity get different ids and merge.
+//! The ids of HEMP items (plans/archive/Dev-HEMP.md §3.2, H28): the letter of the item's kind and four random lowercase
+//! letters or digits, unique in the file, made by the operation that adds the item. Never a counter: two branches that
+//! each add an activity get different ids and merge.
 
 use std::collections::HashSet;
 

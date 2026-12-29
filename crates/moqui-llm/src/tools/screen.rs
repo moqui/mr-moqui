@@ -29,21 +29,24 @@
 //! the screen, the user's own save is. When the user's page follows (the drawer's `screen.follow`), the session's
 //! follow events are stored events of the run. The session's state is kept on the conversation after each call, so a
 //! later run or another node opens where this one stood.
+//!
+//! An agent with `screenPaths` is kept to those screens ([`AgentDef::may_be_at`]): a `go` elsewhere runs nothing, and
+//! what a press, a key or the user's own page led to elsewhere is not told, kept or followed.
 
 use std::sync::Arc;
 
 use serde_json::{json, Value as Json};
 
 use super::schema::{object, Property};
-use super::screen_tool::ScreenBinding;
+use super::screen_tool::{ScreenBinding, HIDDEN, VALUE_CHARS};
 use super::{caps, AgentTool, Classification, ToolInput, ToolOutcome, ToolResult, ToolSpec};
 use crate::approval::{self, ApprovalRequest, ChangeRow, HandoffTarget, PreviewMode, Requested, Resumed, TargetKind};
 use crate::assist::FollowStamp;
-use crate::run::context::{ScreenHandle, TurnContext};
+use crate::run::context::{AgentDef, ScreenHandle, TurnContext};
 use crate::run::screen_note;
 use crate::screen::{
-    self, ApprovalGrant, OpenSpec, PendingWrite, ScreenAnswer, ScreenCommand, ScreenError, ScreenSessions, ScreenState,
-    StateWriter,
+    self, ApprovalGrant, OpenSpec, PendingWrite, PostedOrigin, PostedValue, ScreenAnswer, ScreenCommand, ScreenError,
+    ScreenSessions, ScreenState, StateWriter,
 };
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 
@@ -118,17 +121,22 @@ impl AgentTool for ScreenTool {
             Ok(command) => command,
             Err(problem) => return ToolOutcome::Failed(problem),
         };
+        // judged before the path is looked up, so that nothing is said of what is there
+        if command.go.as_deref().is_some_and(|path| !ctx.agent.may_be_at(path)) {
+            return elsewhere(ctx.agent);
+        }
         command.agent_id.clone_from(&ctx.agent.agent_id);
         command.run_id = ctx.run.map(|run| run.run_id.clone());
         // a go that is not a screen the user may open runs nothing: the screen as it is, and why, with the nearest
         // screens of the user's menus when the path names none (as the data tool's no_screen does)
         let refused = command.go.as_deref().and_then(|path| {
             screen::refused_screen_path(&factory, path).err().map(|refused| {
-                let near = if refused.missing {
+                let mut near = if refused.missing {
                     super::apps::nearest_screens(ctx, path, 3)
                 } else {
                     Vec::new()
                 };
+                near.retain(|path| ctx.agent.may_be_at(path));
                 if near.is_empty() {
                     refused.message
                 } else {
@@ -163,6 +171,9 @@ impl AgentTool for ScreenTool {
             Ok(answer) => answer,
             Err(error) => return ToolOutcome::Failed(error.to_string()),
         };
+        if !is_shown(ctx.agent, &answer) {
+            return elsewhere(ctx.agent);
+        }
         // a filter in one call (`set` its find fields, `do` Find): the set ran before the list's find was open and
         // named a field out of reach, so the find opens first and the set and the press run again, the description's
         // steps (do Find, set its fields, do Find)
@@ -175,12 +186,18 @@ impl AgentTool for ScreenTool {
                 ..ScreenCommand::default()
             };
             let opened = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &open);
+            if opened.as_ref().is_ok_and(|opened| !is_shown(ctx.agent, opened)) {
+                return elsewhere(ctx.agent);
+            }
             if let Some(opened) = opened.ok().filter(|opened| opened.ok && opened.held.is_none()) {
                 let again = ScreenCommand {
                     go: None,
                     ..command.clone()
                 };
                 let retried = run_command(&factory, sessions.as_ref(), handle, ctx.user, ctx.agent, follow, &again);
+                if retried.as_ref().is_ok_and(|retried| !is_shown(ctx.agent, retried)) {
+                    return elsewhere(ctx.agent);
+                }
                 let mut events = std::mem::take(&mut answer.follow);
                 events.extend(opened.follow.iter().cloned());
                 // the session now has the find open: an answer that is not the retried one is the opened one, with why
@@ -278,6 +295,22 @@ impl AgentTool for ScreenTool {
             Err(error) => ToolOutcome::Failed(format!("the approval could not be read: {error}")),
         }
     }
+}
+
+/// Whether the agent may be told of `answer`: the session stands on one of its screens, with nothing of another over
+/// it.
+fn is_shown(agent: &AgentDef, answer: &ScreenAnswer) -> bool {
+    agent.screen_paths.is_empty() || (agent.may_be_at(&answer.path) && !answer.over)
+}
+
+/// The answer of a call that asked for, or came to, a screen the agent may not be at: where it may be, and nothing
+/// else. The session stays where it is, and a `go` to one of those takes it from there.
+fn elsewhere(agent: &AgentDef) -> ToolOutcome {
+    ToolOutcome::Failed(format!(
+        "This agent works only in the screens under {}. This is not one of them, so nothing of it is told: go to one of \
+         those.",
+        agent.screen_paths.join(", ")
+    ))
 }
 
 /// The tools of the page an answer came to, by a `go` or by a press that led there.
@@ -406,7 +439,8 @@ fn held_write(
             return refused(answer, &unchanged(&transition, &write.prefilled));
         }
     }
-    let request = approval_request(answer, write);
+    let redact_keys = crate::facade(factory).conf().content_log.redact_keys.clone();
+    let request = approval_request(answer, write, &redact_keys);
     match approval::request(ctx, &request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Refused(why) => refused(answer, &why),
@@ -492,24 +526,77 @@ fn unchanged(transition: &str, prefilled: &[String]) -> String {
 /// would grant it.
 fn not_allowed(transition: &str, access: &super::discover::Access) -> String {
     use super::discover::Access;
+    let key = super::discover::key_note();
     match access {
         Access::Off(what) => format!(
             "the user turned off {what} for agents in Assist settings, so nothing was saved; tell the user they can \
              turn it back on there"
         ),
         Access::Needs(grants) if !grants.is_empty() => format!(
-            "the user is not allowed to run {transition} ({grants} would grant it); that is the answer about \
+            "the user is not allowed to run {transition} ({grants} would grant it){key}; that is the answer about \
              permission, and nothing was saved"
         ),
         _ => format!(
-            "the user is not allowed to run {transition}; that is the answer about permission, and nothing was saved"
+            "the user is not allowed to run {transition}{key}; that is the answer about permission, and nothing was saved"
         ),
     }
 }
 
-/// The approval a held write asks for: the held request as its arguments, the changed fields as the snapshot, the
-/// screen and the form for an Edit in screen.
-fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequest {
+/// The most values of a form, as the page had them, that a card lists; one more row says how many others there are.
+const AS_IT_WAS_ROWS: usize = 40;
+
+/// The rows of a held write's card for what it posts besides the changed fields, each saying where it comes from. What the
+/// page's address gives, and that a password was set, is always shown; hidden fields and a button's own parameters are under
+/// Details, named on the fold, unless no field was changed and they are all the write says; the form's other fields are
+/// under Details. A secret's value is hidden.
+fn posted_rows(write: &PendingWrite, redact_keys: &[String]) -> Vec<ChangeRow> {
+    let row = |posted: &PostedValue| {
+        let secret = crate::assist::state::secret_field(&posted.field, redact_keys);
+        let proposed = match posted.origin {
+            PostedOrigin::Password => "set".to_string(),
+            _ if secret => HIDDEN.to_string(),
+            _ => super::format::cut(&super::title::without_secrets(&posted.value, redact_keys), VALUE_CHARS),
+        };
+        let folded = match posted.origin {
+            PostedOrigin::Address | PostedOrigin::Password => false,
+            PostedOrigin::Hidden => !write.changes.is_empty(),
+            PostedOrigin::AsItWas => true,
+        };
+        ChangeRow {
+            field: posted.field.clone(),
+            label: if posted.label.is_empty() {
+                posted.field.clone()
+            } else {
+                posted.label.clone()
+            },
+            current: String::new(),
+            proposed,
+            origin: posted.origin.as_str().to_string(),
+            folded,
+            more: folded && posted.origin == PostedOrigin::Hidden,
+        }
+    };
+    let (kept, said): (Vec<&PostedValue>, Vec<&PostedValue>) = write
+        .posted
+        .iter()
+        .partition(|posted| posted.origin == PostedOrigin::AsItWas);
+    let mut rows: Vec<ChangeRow> = said.into_iter().map(row).collect();
+    rows.extend(kept.iter().take(AS_IT_WAS_ROWS).copied().map(row));
+    if kept.len() > AS_IT_WAS_ROWS {
+        rows.push(ChangeRow {
+            label: "Other fields".to_string(),
+            proposed: (kept.len() - AS_IT_WAS_ROWS).to_string(),
+            origin: PostedOrigin::AsItWas.as_str().to_string(),
+            folded: true,
+            ..ChangeRow::default()
+        });
+    }
+    rows
+}
+
+/// The approval a held write asks for: the held request as its arguments, the changed fields and what else it posts
+/// ([`posted_rows`]) as the snapshot, the screen and the form for an Edit in screen.
+fn approval_request(answer: &ScreenAnswer, write: &PendingWrite, redact_keys: &[String]) -> ApprovalRequest {
     let transition = write.transition().to_string();
     let location = write.held["screenLocation"].as_str().unwrap_or_default().to_string();
     let changes: Vec<ChangeRow> = write
@@ -536,7 +623,9 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         .filter_map(Json::as_str)
         .map(str::to_string)
         .collect();
-    let handoff = (!write.form.is_empty() && !changes.is_empty()).then(|| HandoffTarget {
+    let edits = !changes.is_empty();
+    let changes = [changes, posted_rows(write, redact_keys)].concat();
+    let handoff = (!write.form.is_empty() && edits).then(|| HandoffTarget {
         path: write.path.clone(),
         parameters: write.parameters.clone(),
         form: write.form.clone(),
@@ -558,8 +647,10 @@ fn approval_request(answer: &ScreenAnswer, write: &PendingWrite) -> ApprovalRequ
         preview: PreviewMode::OnDemand,
         handoff,
         always_asks: false,
+        outside_read: false,
         place: approval::ActPlace::Live,
         kept: Json::Null,
+        sign_in: approval::SignIn::None,
         plan_allows: None,
         asks: None,
         facts: json!({"screen": write.path, "transition": transition, "service": write.held.get("service")}),
@@ -632,6 +723,14 @@ fn execute(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, view: &
             let llm = crate::facade(factory);
             answer.text = super::title::without_secrets(&answer.text, &llm.conf().content_log.redact_keys);
             answer.text = crate::prompt::elide_markers(&answer.text);
+            if !is_shown(ctx.agent, &answer) {
+                // where the save led is a screen the agent may not be at: it is told how the save came out, no more
+                answer = ScreenAnswer {
+                    ok: answer.ok,
+                    text: answer.text.rsplit('\n').next().unwrap_or_default().to_string(),
+                    ..ScreenAnswer::default()
+                };
+            }
             approval::finish(
                 ctx,
                 &grant.approval_id,
@@ -714,6 +813,7 @@ fn refresh(ctx: &mut TurnContext<'_>, factory: &ExecutionContextFactory, write: 
         ..ScreenCommand::default()
     };
     match sessions.command(&session_id, &ctx.user.user_id, &command) {
+        Ok(answer) if !is_shown(ctx.agent, &answer) => {}
         Ok(answer) => {
             if let Some(conversation_id) = ctx.screen.as_deref().map(|handle| handle.conversation_id.clone()) {
                 keep_state(ctx, factory, &conversation_id, &answer.state);
@@ -788,7 +888,7 @@ fn run_command(
     sessions: &dyn ScreenSessions,
     handle: &mut ScreenHandle,
     user: &crate::run::context::UserRef,
-    agent: &crate::run::context::AgentDef,
+    agent: &AgentDef,
     follow: bool,
     command: &ScreenCommand,
 ) -> Result<ScreenAnswer, ScreenError> {
@@ -811,7 +911,7 @@ fn open_spec(
     factory: &ExecutionContextFactory,
     handle: &ScreenHandle,
     user: &crate::run::context::UserRef,
-    agent: &crate::run::context::AgentDef,
+    agent: &AgentDef,
     follow: bool,
     command: &ScreenCommand,
 ) -> OpenSpec {
@@ -837,6 +937,7 @@ fn open_spec(
             .start_path
             .clone()
             .filter(|path| screen::path_problem(path).is_none())
+            .or_else(|| agent.screen_paths.first().cloned())
             .unwrap_or_else(|| screen::DEFAULT_START_PATH.to_string()),
         columns: handle.size.map_or(screen::DEFAULT_COLUMNS, |(columns, _)| columns),
         rows: command
@@ -920,6 +1021,32 @@ mod tests {
         assert!(command_of(&json!({"rows": 500})).is_err());
         assert!(command_of(&json!({"set": ["Name", "Ann"]})).is_err());
         assert_eq!(command_of(&json!({})).unwrap(), ScreenCommand::default());
+    }
+
+    /// What an agent with `screenPaths` may be told of: a screen under one of them with nothing of another over it.
+    #[test]
+    fn an_answer_is_shown_only_from_the_screens_the_agent_may_be_at() {
+        let agent = AgentDef {
+            screen_paths: vec!["/apps/Warehouse".to_string(), "/apps/Shipping".to_string()],
+            ..AgentDef::default()
+        };
+        let at = |path: &str, over: bool| ScreenAnswer {
+            path: path.to_string(),
+            over,
+            ..ScreenAnswer::default()
+        };
+        assert!(is_shown(&agent, &at("/qapps/Warehouse/Home", false)));
+        assert!(!is_shown(&agent, &at("/apps/Warehouse/Home", true)), "the palette");
+        assert!(!is_shown(&agent, &at("/apps/Accounting", false)));
+        assert!(
+            !is_shown(&agent, &ScreenAnswer::default()),
+            "an answer that names no path"
+        );
+        assert!(is_shown(&AgentDef::default(), &at("/apps/Accounting", true)));
+        let ToolOutcome::Failed(text) = elsewhere(&agent) else {
+            panic!("not a failure");
+        };
+        assert!(text.contains("/apps/Warehouse, /apps/Shipping"), "{text}");
     }
 
     /// A filter in one call (set and do Find) that failed on a field out of reach is run again with the find open; any
@@ -1060,7 +1187,7 @@ mod tests {
             }],
             ..PendingWrite::default()
         };
-        let request = approval_request(&answer, &write);
+        let request = approval_request(&answer, &write, &[]);
         assert_eq!(request.target_kind, TargetKind::Screen);
         assert_eq!(request.target_name, "component://x/Thing.xml#updateThing");
         assert_eq!(request.summary, "updateThing on Thing Detail");
@@ -1082,6 +1209,61 @@ mod tests {
         );
         assert_eq!(handoff.extra_path, ["T1"]);
         assert_eq!(handoff.fields, ["description"]);
+        // what else it posts has a row that says where it is from; the short card of an edit names the page's record
+        let value = |field: &str, value: &str, origin| PostedValue {
+            field: field.to_string(),
+            label: String::new(),
+            value: value.to_string(),
+            origin,
+        };
+        let write = PendingWrite {
+            posted: vec![
+                value("comments", "As before", PostedOrigin::AsItWas),
+                value("newPassword", "", PostedOrigin::Password),
+                value("statusId", "ThgActive", PostedOrigin::Hidden),
+                value("thingId", "T1", PostedOrigin::Address),
+            ],
+            ..write
+        };
+        let rows = |write: &PendingWrite| {
+            let changes = approval_request(&answer, write, &[]).changes;
+            let row = |row: &ChangeRow| {
+                (
+                    row.field.clone(),
+                    row.proposed.clone(),
+                    row.origin.clone(),
+                    row.folded,
+                    row.more,
+                )
+            };
+            changes.iter().map(row).collect::<Vec<_>>()
+        };
+        let row = |field: &str, proposed: &str, origin: &str, folded, more| {
+            (
+                field.to_string(),
+                proposed.to_string(),
+                origin.to_string(),
+                folded,
+                more,
+            )
+        };
+        assert_eq!(
+            rows(&write),
+            [
+                row("description", "New", "", false, false),
+                row("newPassword", "set", "password", false, false),
+                row("statusId", "ThgActive", "hidden", true, true),
+                row("thingId", "T1", "address", false, false),
+                row("comments", "As before", "asItWas", true, false),
+            ]
+        );
+        // a button's own parameters are all its card can say, so they are not folded
+        let pressed = PendingWrite {
+            changes: Vec::new(),
+            posted: vec![value("statusId", "ThgClosed", PostedOrigin::Hidden)],
+            ..write
+        };
+        assert_eq!(rows(&pressed), [row("statusId", "ThgClosed", "hidden", false, false)]);
         let refused = refused(&answer, "no");
         let ToolOutcome::Done(result) = refused else {
             panic!("a refusal is a result");

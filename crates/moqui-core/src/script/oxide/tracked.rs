@@ -312,6 +312,12 @@ pub(super) fn note_access<J: Js>(js: &mut J, name: &str, value: &Value) -> Resul
         if *count != BIND_AT {
             return Ok(());
         }
+        // a name that still holds what the request sent stays with the hooks, so an assignment to it, of an equal value
+        // too, reaches the stack and makes it the script's (`drop_request_values`)
+        if STACK.with(|stack| stack.borrow().from_request(name)) {
+            *count -= 1;
+            return Ok(());
+        }
     }
     let key = key(name)?;
     let global = js.global_object()?;

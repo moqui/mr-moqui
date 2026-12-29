@@ -21,7 +21,7 @@
 //! through its confinement and write checks.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use moqui_lib::error::Error;
 use serde::{Deserialize, Serialize};
@@ -152,8 +152,36 @@ pub struct WriteReport {
     pub failures: Vec<(String, String)>,
 }
 
+/// Where the tree path `path` is under `dir`, or why it is not a file of the tree: a path that is not plain names, or one
+/// that a link takes out of `dir`. The manifest and the links are the directory's, which may be a checkout of somebody
+/// else's, and a path to write follows a package's name. None when its directory is not there.
+fn within(dir: &Path, path: &str) -> std::io::Result<Option<PathBuf>> {
+    let outside = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file of the output directory");
+    let relative = Path::new(path);
+    if path.is_empty() || !relative.components().all(|part| matches!(part, Component::Normal(_))) {
+        return Err(outside());
+    }
+    let target = dir.join(relative);
+    // the nearest directory of the path that is there: the ones below it are still to be made
+    let mut parent = target.parent().unwrap_or(dir);
+    let there = parent.is_dir();
+    while !parent.is_dir() && parent != dir {
+        parent = parent.parent().unwrap_or(dir);
+    }
+    if dir.is_dir() && !parent.canonicalize()?.starts_with(dir.canonicalize()?) {
+        return Err(outside());
+    }
+    if target.is_symlink() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a link, which is not written through",
+        ));
+    }
+    Ok(there.then_some(target))
+}
+
 /// Do `plan` in `dir` on the file system: each file on its own (one that fails is reported and the rest go on), then the
-/// manifest.
+/// manifest. Nothing outside `dir` is written or removed.
 #[must_use]
 pub fn write_plan(dir: &Path, plan: &WritePlan) -> WriteReport {
     let mut report = WriteReport {
@@ -161,26 +189,28 @@ pub fn write_plan(dir: &Path, plan: &WritePlan) -> WriteReport {
         ..WriteReport::default()
     };
     for (path, text) in &plan.write {
-        let target = dir.join(path);
-        let done = target
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&target, text));
+        let done = within(dir, path).and_then(|there| {
+            let target = there.unwrap_or_else(|| dir.join(path));
+            target.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+            std::fs::write(&target, text)
+        });
         match done {
             Ok(()) => report.written += 1,
             Err(err) => report.failures.push((path.clone(), err.to_string())),
         }
     }
     for path in &plan.remove {
-        match std::fs::remove_file(dir.join(path)) {
-            Ok(()) => report.removed += 1,
+        match within(dir, path).and_then(|there| there.map(std::fs::remove_file).transpose()) {
+            Ok(Some(())) => report.removed += 1,
+            Ok(None) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
             Err(err) => report.failures.push((path.clone(), err.to_string())),
         }
     }
-    if let Err(err) =
-        std::fs::create_dir_all(dir).and_then(|()| std::fs::write(dir.join(MANIFEST), &plan.manifest_text))
-    {
+    let manifest = std::fs::create_dir_all(dir)
+        .and_then(|()| within(dir, MANIFEST))
+        .and_then(|_| std::fs::write(dir.join(MANIFEST), &plan.manifest_text));
+    if let Err(err) = manifest {
         report.failures.push((MANIFEST.to_string(), err.to_string()));
     }
     report

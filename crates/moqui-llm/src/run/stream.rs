@@ -100,6 +100,47 @@ pub trait Reader {
     fn settled(&mut self, facade: &EntityFacade, run_id: &str) -> Result<bool, Error>;
 }
 
+/// How often a stream asks again whether what opened it still stands, as the sockets do.
+pub const ACCESS_CHECK: Duration = Duration::from_secs(60);
+
+/// Asks every [`ACCESS_CHECK`] whether a stream's credential, account and permission still stand; once they do not, or
+/// cannot be read, it says so for good, and the client that may still read opens the stream again.
+#[derive(Debug)]
+pub struct Recheck {
+    every: Duration,
+    at: std::cell::Cell<Instant>,
+    ended: std::cell::Cell<bool>,
+}
+
+impl Default for Recheck {
+    fn default() -> Self {
+        Self::every(ACCESS_CHECK)
+    }
+}
+
+impl Recheck {
+    fn every(every: Duration) -> Self {
+        Self {
+            every,
+            at: std::cell::Cell::new(Instant::now()),
+            ended: std::cell::Cell::new(false),
+        }
+    }
+
+    /// Whether the stream may go on; `look` is called when a check is due.
+    pub fn stands(&self, look: impl FnOnce() -> Result<bool, Error>) -> bool {
+        if !self.ended.get() && self.at.get().elapsed() >= self.every {
+            self.at.set(Instant::now());
+            let stands = look().unwrap_or_else(|error| {
+                tracing::error!("whether a stream's access still stands could not be read, so it ends: {error}");
+                false
+            });
+            self.ended.set(!stands);
+        }
+        !self.ended.get()
+    }
+}
+
 /// What a follow came to: how it ended and the last stored sequence it handed the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Followed {
@@ -200,5 +241,22 @@ fn replay(
         if i64::try_from(page.len()).unwrap_or(0) < PAGE {
             return Ok(None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recheck_looks_when_it_is_due_and_an_ended_access_stays_ended() {
+        let waiting = Recheck::default();
+        assert!(waiting.stands(|| panic!("not due yet")));
+        let due = Recheck::every(Duration::ZERO);
+        assert!(due.stands(|| Ok(true)));
+        assert!(!due.stands(|| Ok(false)));
+        assert!(!due.stands(|| Ok(true)));
+        let unread = Recheck::every(Duration::ZERO);
+        assert!(!unread.stands(|| Err(Error::new("not read"))));
     }
 }

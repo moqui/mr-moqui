@@ -20,7 +20,8 @@ along with this software (see the LICENSE.md file). If not, see
             every screen and so loads each definition: about two seconds the first time in a process and a few
             milliseconds after. So this answers the count kept in the cache tools.home.counts (null when there is none
             yet), and when there is none or it is ten minutes old it calls count#Screens on a worker, once: counting is
-            true from then until that count is kept.</description>
+            true while there is no count or a new one is asked for. A user who may not call count#Screens gets neither a
+            count nor counting, and no error.</description>
         <out-parameters>
             <parameter name="screenCount" type="Integer"/>
             <parameter name="counting" type="Boolean"/>
@@ -30,19 +31,23 @@ along with this software (see the LICENSE.md file). If not, see
             const counts = ec.cache.getCache('tools.home.counts')
             let kept = null
             try { kept = JSON.parse(counts.get('screens') || 'null') } catch (error) { kept = null }
-            screenCount = kept && kept.count != null ? Number(kept.count) : null
-            counting = !kept || Date.now() - Number(kept.time || 0) > STALE
-            if (counting) {
+            // the user's own grant, asked without a refusal on record (isPermitted writes an ArtifactAuthzFailure)
+            const allowed = ec.artifactExecution.isPermittedOwn('moqui.tools.ToolsHomeServices.count#Screens', 'AT_SERVICE', 'AUTHZA_VIEW')
+            screenCount = allowed && kept && kept.count != null ? Number(kept.count) : null
+            const ask = allowed && (!kept || Date.now() - Number(kept.time || 0) > STALE)
+            counting = allowed && (ask || screenCount == null)
+            if (ask) {
                 // the time is now, so the renders of the next ten minutes do not ask again
                 counts.put('screens', JSON.stringify({count: screenCount, time: Date.now()}))
                 ec.service.async().name('moqui.tools.ToolsHomeServices.count#Screens').call()
             }
         ]]></script></actions>
     </service>
-    <service verb="count" noun="Screens" transaction="ignore">
+    <service verb="count" noun="Screens" authz-action="view" transaction="ignore">
         <description>Count the screens under the root screens of the webapps, each root with every screen below it,
             and keep the count for get#ScreenCount (the cache tools.home.counts, key screens, the JSON text of {count,
-            time}). A root that does not load is logged as an error and left out.</description>
+            time}). A root that does not load is logged as an error and left out. It reads the screens and writes no
+            record, so a grant to view is enough.</description>
         <out-parameters><parameter name="screenCount" type="Integer"/></out-parameters>
         <actions><script><![CDATA[
             let count = 0
@@ -56,6 +61,44 @@ along with this software (see the LICENSE.md file). If not, see
             }
             ec.cache.getCache('tools.home.counts').put('screens', JSON.stringify({count, time: Date.now()}))
             screenCount = count
+        ]]></script></actions>
+    </service>
+    <!-- Big-Reviews1 (Easy-Wins A1-15): the palette's entity and service names -->
+    <service verb="search" noun="Artifacts" transaction="ignore">
+        <description>The palette's Entities and services group (Tools.xml shell-providers): the entity names (deprecated ones
+            left out) and service names that hold the text, ignoring case, entities first, each a row {title, subtitle,
+            icon, url} opening Tools' entity page (Schema/Entity) or service page (Service/ServiceDetail); at most limit in
+            all. Names only, never a record or a definition's content. Only for a user whose own grant opens Tools
+            (isPermittedOwn of Tools.xml, as Tools itself decides, so an app's inheritable always-allow widens nothing):
+            anyone else gets no rows.</description>
+        <in-parameters>
+            <parameter name="text"/>
+            <parameter name="limit" type="Integer" default="5"/>
+            <parameter name="docTypes" type="List"/>
+            <parameter name="idMatch" type="Boolean"/>
+        </in-parameters>
+        <out-parameters><parameter name="rows" type="List"/></out-parameters>
+        <actions><script><![CDATA[
+            rows = []
+            const term = String(text || '').trim().toLowerCase()
+            const allowed = term.length >= 3 && ec.artifactExecution.isPermittedOwn('component://tools/screen/Tools.xml') === true
+            const max = Math.max(1, Math.min(Number(limit) || 5, 20))
+            const holds = (name) => name.toLowerCase().includes(term)
+            // an exact or ending match first, then by length, so "OrderHeader" finds mantle.order.OrderHeader before its views
+            const rank = (name) => (name.toLowerCase().endsWith(term) ? 0 : 1) * 1000 + name.length
+            const pick = (names) => names.filter(holds).sort((a, b) => rank(a) - rank(b)).slice(0, max)
+            for (const name of allowed ? pick(Array.from(ec.entity.getAllEntityNames(null, true) || []).map(String)) : []) {
+                const cut = name.lastIndexOf('.')
+                rows.push({title: cut < 0 ? name : name.slice(cut + 1), subtitle: ec.l10n.localize('Entity') + ' · ' + name,
+                    icon: 'sym_o_table', url: '/qapps/tools/Schema/Entity?selectedEntity=' + encodeURIComponent(name)})
+            }
+            for (const name of allowed ? pick(Array.from(ec.service.getKnownServiceNames() || []).map(String)) : []) {
+                if (rows.length >= max) break
+                // the service file and the verb#noun: ToolsHomeServices.search#Artifacts
+                rows.push({title: name.split('.').slice(-2).join('.'), subtitle: ec.l10n.localize('Service') + ' · ' + name,
+                    icon: 'sym_o_settings', url: '/qapps/tools/Service/ServiceDetail?serviceName=' + encodeURIComponent(name)})
+            }
+            rows = rows.slice(0, max)
         ]]></script></actions>
     </service>
 </services>

@@ -15,7 +15,7 @@
 //! A zipped shapefile as an overlay (plans/archive/Maps.md §4.1, §7; the ESRI Shapefile Technical Description, 1998, and
 //! dBASE III): the zip's one `.shp`, read record by record in order (its `.shx` index is not needed), with the `.dbf`
 //! record of the same number as the feature's properties (read as a GeoJSON feature's are: name, title or label and
-//! description or desc kept as plain text, the other fields counted), the `.prj` for its CRS and the `.cpg` for the
+//! description or desc kept as plain text, any other field noted), the `.prj` for its CRS and the `.cpg` for the
 //! `.dbf`'s text encoding (UTF-8 or Windows-1252; with none, UTF-8 when a field is valid UTF-8 and Windows-1252 when
 //! not; another code page's fields that are not UTF-8 are left out and counted). A dBASE 7 table (48-byte field
 //! descriptors) is not read: its features have no names, and that is noted.
@@ -38,9 +38,10 @@
 
 use std::io::{Cursor, Read};
 
-use serde_json::{Map, Value};
-
-use super::{crs_unsupported, rings_to_polygons, Crs, OverlayError, Position, Raw, Reader};
+use super::{
+    columns_of, crs_unsupported, is_text_name, rings_to_polygons, Crs, OverlayError, Position, Raw, Reader,
+    DESCRIPTIONS, LABELS, OTHER_PROPERTIES,
+};
 
 const MAX_ENTRIES: usize = 64;
 const MAX_RATIO: u64 = 100;
@@ -162,6 +163,12 @@ impl Encoding {
         }
     }
 
+    /// Whether a field holds anything but space, in a code page that is read.
+    fn is_filled(self, raw: &[u8]) -> bool {
+        (self != Self::Other && raw.iter().any(u8::is_ascii_graphic))
+            || self.decode(raw).is_some_and(|text| !trimmed(&text).is_empty())
+    }
+
     /// A field's text, or None when its code page is not read and it is not UTF-8.
     fn decode(self, raw: &[u8]) -> Option<String> {
         match (std::str::from_utf8(raw), self) {
@@ -173,20 +180,39 @@ impl Encoding {
     }
 }
 
-/// A `.dbf` table (dBASE III or IV, 32-byte field descriptors): its fields and records, each read when asked for.
+/// A field's text without the space and the NULs it is padded with.
+fn trimmed(text: &str) -> &str {
+    text.trim_matches(|ch: char| ch.is_whitespace() || ch == '\0')
+}
+
+/// A field of a record: where it begins (after the deletion flag), its width, and whether it is a label or description.
+struct Field {
+    offset: usize,
+    width: usize,
+    is_text: bool,
+}
+
+/// A `.dbf` table (dBASE III or IV, 32-byte field descriptors): its fields and records, each record read when asked
+/// for.
 struct Table<'a> {
     bytes: &'a [u8],
-    /// name, offset in the record (after the deletion flag), width
-    fields: Vec<(String, usize, usize)>,
+    /// the fields of a width of a byte or more, so a record has no more of them than bytes
+    fields: Vec<Field>,
+    /// the fields a record's label is read from, by their place in `fields`, and those of its description
+    label: Vec<usize>,
+    description: Vec<usize>,
     header_len: usize,
     record_len: usize,
     records: usize,
     encoding: Encoding,
 }
 
-/// A record read: its properties, and whether a field was left out for its code page.
+/// A record read: its label and description (empty for none), whether another field of it holds anything, and whether a
+/// field was left out for its code page.
 struct Record {
-    properties: Map<String, Value>,
+    label: String,
+    description: String,
+    others: bool,
     undecoded: bool,
 }
 
@@ -205,7 +231,7 @@ impl<'a> Table<'a> {
         if header_len < 33 || header_len > bytes.len() || record_len == 0 {
             return Err("a .dbf whose header lengths are not its own".to_string());
         }
-        let mut fields = Vec::new();
+        let (mut names, mut fields) = (Vec::new(), Vec::new());
         let mut offset = 0;
         let mut at = 32;
         while at + 32 <= header_len && bytes[at] != 0x0D {
@@ -213,7 +239,14 @@ impl<'a> Table<'a> {
             let name_end = descriptor[..11].iter().position(|byte| *byte == 0).unwrap_or(11);
             let name = String::from_utf8_lossy(&descriptor[..name_end]).trim().to_string();
             let width = usize::from(descriptor[16]);
-            fields.push((name, offset, width));
+            if width > 0 {
+                fields.push(Field {
+                    offset,
+                    width,
+                    is_text: is_text_name(&name),
+                });
+                names.push(name);
+            }
             offset += width;
             at += 32;
         }
@@ -225,6 +258,8 @@ impl<'a> Table<'a> {
         Ok(Self {
             bytes,
             fields,
+            label: columns_of(&names, &LABELS),
+            description: columns_of(&names, &DESCRIPTIONS),
             header_len,
             record_len,
             records,
@@ -242,22 +277,29 @@ impl<'a> Table<'a> {
         if record[0] == b'*' {
             return None;
         }
-        let mut properties = Map::new();
-        let mut undecoded = false;
-        for (name, offset, width) in &self.fields {
-            let Some(raw) = record.get(1 + offset..1 + offset + width) else {
-                continue;
-            };
-            let Some(text) = self.encoding.decode(raw) else {
-                undecoded = true;
-                continue;
-            };
-            let text = text.trim_matches(|ch: char| ch.is_whitespace() || ch == '\0');
-            if !text.is_empty() {
-                properties.insert(name.clone(), Value::String(text.to_string()));
-            }
-        }
-        Some(Record { properties, undecoded })
+        let raw = |field: &Field| {
+            record
+                .get(1 + field.offset..1 + field.offset + field.width)
+                .unwrap_or_default()
+        };
+        let text = |columns: &[usize]| {
+            columns
+                .iter()
+                .filter_map(|column| self.encoding.decode(raw(&self.fields[*column])))
+                .map(|text| trimmed(&text).to_string())
+                .find(|text| !text.is_empty())
+                .unwrap_or_default()
+        };
+        Some(Record {
+            label: text(&self.label),
+            description: text(&self.description),
+            others: self
+                .fields
+                .iter()
+                .any(|field| !field.is_text && self.encoding.is_filled(raw(field))),
+            undecoded: self.encoding == Encoding::Other
+                && self.fields.iter().any(|field| std::str::from_utf8(raw(field)).is_err()),
+        })
     }
 }
 
@@ -483,7 +525,7 @@ impl Reader {
         };
         let mut index = 0;
         while let Some(record) = shapes.next() {
-            self.number += 1;
+            self.next_feature()?;
             let found = table.as_ref().and_then(|table| table.record(index));
             let deleted = table
                 .as_ref()
@@ -491,12 +533,18 @@ impl Reader {
             index += 1;
             if deleted {
                 self.count("{count} records marked deleted in the .dbf were left out");
+                self.left_out += 1;
                 continue;
             }
             if found.as_ref().is_some_and(|record| record.undecoded) {
                 self.count("{count} records had fields in the .cpg's code page, which were left out");
             }
-            let (label, description) = self.pick_properties(found.as_ref().map(|record| &record.properties));
+            if found.as_ref().is_some_and(|record| record.others) {
+                self.count(OTHER_PROPERTIES);
+            }
+            let (label, description) = found
+                .map(|record| (record.label, record.description))
+                .unwrap_or_default();
             self.use_crs(crs)?;
             match record {
                 Ok(content) => self.add_raw(shape(content), &label, &description)?,

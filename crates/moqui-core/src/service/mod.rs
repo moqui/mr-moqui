@@ -16,6 +16,7 @@
 
 #[macro_use]
 pub(crate) mod rust_services;
+mod account_policy;
 #[cfg(test)]
 mod anonymous_tests;
 pub(crate) mod backup;
@@ -28,6 +29,7 @@ pub mod bucket;
 pub mod call;
 mod call_media;
 mod chat;
+pub use chat::{contact_name as chat_contact_name, rooms_without_agents as chat_rooms_without_agents};
 pub mod chat_bridge;
 pub mod chat_command;
 pub mod chat_expiry;
@@ -61,28 +63,38 @@ mod idle;
 #[cfg(feature = "image")]
 mod images;
 #[cfg(feature = "image")]
-pub(crate) use images::decode_limited as decode_image;
+pub(crate) use images::decode_at as decode_image;
+#[cfg(feature = "image")]
+pub(crate) use images::{work_apart as picture_apart, APART as APART_PICTURE};
 pub mod http_fixtures;
 pub mod info;
+mod initial_admin;
 #[cfg(test)]
 mod inline_tests;
 mod job_lease;
 mod jobs;
+pub mod key_age;
 pub mod keys;
 mod listeners;
 pub mod mail_capture;
 pub mod mesh_admin;
 pub mod model_image;
+mod object_store;
+mod operator;
+pub use operator::call_as_operator;
 pub mod optional;
 mod outbox;
 pub mod overlay;
 pub mod pool;
 mod protocol_admin;
+mod queued_authz;
 mod recent_auth;
 mod remote;
 mod replay_store;
+pub use replay_store::take_once;
 mod request_pool;
 mod rest;
+mod room_call;
 pub(crate) mod rule_actions;
 mod schedule;
 #[cfg(test)]
@@ -91,6 +103,7 @@ mod seca;
 pub mod secret_access;
 mod security_checks;
 pub(crate) mod semaphore;
+mod sends;
 pub mod shell;
 mod sign_in_policy;
 mod sip_credential;
@@ -113,13 +126,13 @@ mod workflow_recovery;
 
 pub use call::is_service_defined;
 pub use call::{
-    async_call, call, call_future, register_callback, register_on_end, start_future, sync, ServiceCallback,
-    ServiceFuture,
+    async_call, call, call_future, hold_call, register_callback, register_on_end, start_future, sync, HeldCall, OnEnd,
+    ServiceCallback, ServiceFuture,
 };
 pub use define::load_definitions;
 pub use define::{
-    check, configured_service_files, lint, reload as reload_definitions, reload_parsed as reload_parsed_definitions,
-    ReloadPhases, ServiceReload,
+    check, check_with_notes, configured_service_files, lint, reload as reload_definitions,
+    reload_parsed as reload_parsed_definitions, ReloadPhases, ServiceReload,
 };
 pub use define::{input_hints, input_rules, merge_param, ClientRule};
 pub use eca::{run_data_file_service, run_matched_eca, schedule_feed_receive, search_not_up};
@@ -131,11 +144,18 @@ pub use jobs::job_time_zone;
 #[cfg(test)]
 pub(crate) use jobs::send_job_error_notification;
 pub use jobs::{current_job_name, current_job_run_id, in_job_run, run_job_now, run_job_now_locked, PassReport};
-pub use pool::{start_pools, PoolStatus, RunnerStats, ServicePools};
+pub use pool::{start_pools, HeldEnd, PoolStatus, RunnerStats, ServicePools};
+pub use recent_auth::{
+    ask_for_sign_in, asks_a_person, assert_opened_tool, assert_person_confirmed, require_opened_tool,
+    require_recent_auth, undefined_recent_auth_jobs, Answered, OpenedTool, SavedSql,
+};
+pub(crate) use recent_auth::{
+    asked_for_sign_in, assert_job_change, assert_recent_auth, job_asks, keep_asking, StartConfirmed,
+};
 #[cfg(feature = "http")]
 pub use remote::shared_http_client;
 pub use request_pool::{
-    agent_room, caps, check_serve_caps, spare_connections, transfer_readers, transfer_workers, RequestPool,
+    agent_room, caps, check_serve_caps, outside, spare_connections, transfer_readers, transfer_workers, RequestPool,
     RequestPoolStatus,
 };
 #[cfg(test)]
@@ -150,10 +170,10 @@ pub use rest::{operation_decision as rest_operation_decision, operation_permitte
 pub use rest::{rest_operations, RestOp, RestRuns};
 pub use seca::run_seca_rules;
 pub(crate) use security_checks::{
-    assert_document_condition, assert_document_expression, assert_document_template,
+    assert_document_condition, assert_document_expression, assert_document_template, assert_form_attribute,
     assert_privileged_group_membership, assert_sealed_group_membership, assert_sealed_permission_grant,
     assert_stored_expression, assert_stored_template, assert_translation, membership_ends_sooner, privileged_groups,
-    sealed_permissions,
+    protected_grants, sealed_permissions,
 };
 pub use security_checks::{privileged_members, security_checks_run};
 pub(crate) use system_sync::receive_rest_message;
@@ -174,4 +194,22 @@ pub(crate) fn parse_json(text: &str) -> Result<moqui_lib::object::Value, crate::
 /// its own, such as a screen transition.
 pub(crate) fn semaphore_entity_name() -> &'static str {
     define::ServiceDef::semaphore_entity()
+}
+
+/// `work` in one of the places the work on pictures has (`resource-facade@image-max-concurrent`), once one is free.
+pub(crate) fn in_image_slot<T>(work: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "image")]
+    let _slot = images::image_slot();
+    work()
+}
+
+/// A webp with only the chunks that draw it; none when it cannot be read, or in a build with no `image` feature.
+pub(crate) fn webp_without_metadata(bytes: &[u8]) -> Option<Vec<u8>> {
+    #[cfg(feature = "image")]
+    return images::webp_without_metadata(bytes).ok();
+    #[cfg(not(feature = "image"))]
+    {
+        let _ = bytes;
+        None
+    }
 }

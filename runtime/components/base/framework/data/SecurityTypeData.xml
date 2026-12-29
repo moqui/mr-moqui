@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
         with an app password (docs/interfaces/Sync.md). Each checks the drive's members and shares itself, as for the Files screens. -->
     <moqui.security.ArtifactGroup artifactGroupId="DriveDeviceServices" description="Drive services of devices (WebDAV, SFTP)"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="DriveDeviceServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource)"/>
+            artifactName="org\.moqui\.resource\.FileServices\.(get#UserDrives|list#Folder|get#ResourceInfo|upload#Resource|create#Folder|rename#Resource|move#Resource|copy#Resource|trash#Resource|keep#ReplacedShares)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="DriveDeviceServicesALL" userGroupId="ALL_USERS" artifactGroupId="DriveDeviceServices"
             authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>
 
@@ -69,6 +69,18 @@ along with this software (see the LICENSE.md file). If not, see
             artifactName="org.moqui.ui.ShellServices.get#ShellIndicators"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="ShellIndicatorServicesALL" userGroupId="ALL_USERS" artifactGroupId="ShellIndicatorServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
+    <!-- who else has a record open and a chat with them (Entity Watch, /watchPeople and /watchChat): each answers only a user with the
+        record open, and nobody from outside (EXTERNAL_USER); inheritable for the providers and the chat services they call -->
+    <moqui.security.ArtifactGroup artifactGroupId="WatchPeopleServices" description="Who else has a record open, for the current user"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.get#People"/>
+    <!-- asked by the server alone, for those it found in a document the user edits (moqui-core watch/names.rs) -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.get#UserNames"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="WatchPeopleServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
+        artifactName="org.moqui.ui.WatchServices.open#PeopleChat"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="WatchPeopleServicesALL" userGroupId="ALL_USERS" artifactGroupId="WatchPeopleServices"
+        authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
     <!-- An app home's pins and recent records (HomeServices, the saved-find-pins and recent-records widgets, the /recentRecord
         transition): every signed-in user, for their own rows; not inheritable, so a pin's count renders the list as the user and a
@@ -76,6 +88,8 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.ArtifactGroup artifactGroupId="HomeWidgetServices" description="An app home's pins and recent records"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="HomeWidgetServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
             artifactName="org\.moqui\.ui\.HomeServices\..*"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="HomeWidgetServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="N" nameIsPattern="Y"
+            artifactName="org\.moqui\.ui\.LayoutServices\..*"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="HomeWidgetServicesALL" userGroupId="ALL_USERS" artifactGroupId="HomeWidgetServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
 
@@ -86,13 +100,30 @@ along with this software (see the LICENSE.md file). If not, see
         grants; check#RecordVisible shows them no record whatever the app's hook says (crates/moqui-core user::EXTERNAL_USER,
         ChatServices, FileServices.get#DriveAccess). Granted to no group here: an app grants it to its outside users' group. -->
     <moqui.security.UserPermission userPermissionId="EXTERNAL_USER" description="External user (no record rooms, records drive, others' presence or agents)"/>
+    <!-- An account others look after, such as a child's: never the agent permissions, whatever else a group grants; no model
+        works for it (text, embeddings, speech, pictures), no agent acts in a room it is in, a call it is in has no captions,
+        transcript or voice agent, and while any open account holds it no text is embedded by a model outside this server
+        (crates/moqui-core user::GUARDED_ACCOUNT; docs/ai/Guarded-Accounts.md). Unlike EXTERNAL_USER it keeps nothing of the
+        organization from its holder. Granted to no group here: an app grants it to its group of such accounts. -->
+    <moqui.security.UserPermission userPermissionId="GUARDED_ACCOUNT" description="Guarded account (no AI for it or around it)"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_PASSWORD" description="Admin Password Update"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0020" userGroupId="ADMIN" userPermissionId="ADMIN_PASSWORD" fromDate="0"/>
+    <!-- The custom fields of every record (moqui.entity.CustomField): made and changed on any screen, and the ones shared by
+        all screens. Its holder sees the values of every field, one limited to groups they are not in too, and changes such
+        a value only as a member of a group that may (docs/data/Custom-Fields.md, Who sees a field). -->
+    <moqui.security.UserPermission userPermissionId="CUSTOM_FIELD_ADMIN" description="Administer the custom fields of every record and screen, and see the values of all of them"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_CUSTOM_FIELD_ADMIN" userGroupId="ADMIN" userPermissionId="CUSTOM_FIELD_ADMIN" fromDate="0"/>
+    <!-- The process stories of the loaded components' hemp/ sets, the server's own files (org.moqui.hemp.StoryServices, which ask
+        for it whatever called them): an application that shows stories grants it to those it shows them to (IronStone Insights:
+        its flow editors). -->
+    <moqui.security.UserPermission userPermissionId="HEMP_STORY_VIEW" description="Read the process stories of the loaded components"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_HEMP_STORY_VIEW" userGroupId="ADMIN" userPermissionId="HEMP_STORY_VIEW" fromDate="0"/>
     <!-- Any HTML in a wiki space (WikiSpace.allowAnyHtml Y: its pages are kept and shown as written, scripts and all; Wiki.eecas.xml,
         WikiServices clone#WikiSpace; Big-Reviews1 2.2). Sealed (MoquiDefaultConf authz sealed-permissions), so only a holder grants
         it; ADMIN's here. -->
     <!-- The administrator of the hosted repositories (Big-Reviews1 2.2): a drive's and a wiki space's mirror made and its URL
-        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), and, in an application's
+        changed (FileServices create#Drive and update#Drive, WikiServices make#WikiSpaceStorage), a repository's place on the
+        disk set (Git.eecas.xml), and, in an application's
         screens that ask it before they call the GitServices (IronStone Projects' Code settings, Commons' Files and
         Knowledge), a mirror made, changed and fetched and a repository collected, checked, exported and imported. Sealed
         (MoquiDefaultConf authz sealed-permissions); ADMIN's here, an application grants it to its own group. -->
@@ -123,6 +154,9 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_VIEW" description="Admin: view backup coverage"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_RUN" description="Admin: request a backup"/>
     <moqui.security.UserPermission userPermissionId="ADMIN_BACKUP_DOWNLOAD" description="Admin: download a backup archive"/>
+    <!-- a search of an address or place that goes to a geocoder outside this server (org.moqui.maps.MapServices.find#Places); the
+        server's own index of addresses needs none -->
+    <moqui.security.UserPermission userPermissionId="MAPS_OUTSIDE_SEARCH" description="Maps: search addresses and places at a service outside this server"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0019" userGroupId="ADMIN" userPermissionId="ADMIN_OVERVIEW_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0016" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0015" userGroupId="ADMIN" userPermissionId="ADMIN_IDENTITY_MANAGE" fromDate="0"/>
@@ -141,6 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0010" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_VIEW" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0009" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_RUN" fromDate="0"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0008" userGroupId="ADMIN" userPermissionId="ADMIN_BACKUP_DOWNLOAD" fromDate="0"/>
+    <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_MAPS_OUTSIDE_ADMIN" userGroupId="ADMIN" userPermissionId="MAPS_OUTSIDE_SEARCH" fromDate="0"/>
     <!-- Admin P3 (mr-boss plan/impl-admin.md P3): the access administration services, org.moqui.admin.AccessServices and
         IdentityServices.check#AdministrationPath, for every signed-in user: each checks ADMIN_ACCESS_VIEW or ADMIN_ACCESS_MANAGE
         itself and writes the security rows through the entity facade with authorization on, so the sealed-permission and
@@ -150,13 +185,19 @@ along with this software (see the LICENSE.md file). If not, see
         ADMIN_IDENTITY_VIEW or ADMIN_IDENTITY_MANAGE, checked by the service -->
     <moqui.security.ArtifactGroup artifactGroupId="AdminAccessServices" description="Admin access services"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.admin\.(AccessServices\.(find#Groups|get#Group|create#Group|store#Group|store#Membership|end#Membership|preview#Grants|apply#Grants|store#GroupPreference|check#GrantProposal|apply#GrantProposal)|IdentityServices\.(check#AdministrationPath|find#Sessions|revoke#Sessions|get#AccountCredentials|revoke#AccountAccess))"/>
+            artifactName="org\.moqui\.admin\.AccessServices\.(find#Groups|get#Group|create#Group|store#Group|store#Membership|end#Membership|preview#Grants|apply#Grants|store#GroupPreference|check#GrantProposal|apply#GrantProposal)"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.admin\.IdentityServices\.(check#AdministrationPath|find#Sessions|revoke#Sessions|get#AccountCredentials|revoke#AccountAccess)"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="AdminAccessServicesALL" userGroupId="ALL_USERS" artifactGroupId="AdminAccessServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <!-- The account's own "sign out everywhere and end my keys and app passwords" (SEC-WEB-06), the caller's own account
         only, with its sign-in in the last five minutes checked by the service; a member row of its own -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
             artifactName="org.moqui.admin.IdentityServices.revoke#OwnAccess"/>
+    <!-- The open public file links an account made, listed with ADMIN_IDENTITY_VIEW and ended with ADMIN_IDENTITY_MANAGE and a
+        recent sign-in (the caller's own without), checked by the service; a member row of its own -->
+    <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
+            artifactName="org\.moqui\.admin\.IdentityServices\.(find#AccountFileLinks|end#AccountFileLinks)"/>
     <!-- Usernames held by more than one account in another case or form (plans/archive/Sealed-Secrets.md S7b), listed with
         ADMIN_IDENTITY_VIEW and filled with ADMIN_IDENTITY_MANAGE, checked by the service -->
     <moqui.security.ArtifactGroupMember artifactGroupId="AdminAccessServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="N"
@@ -199,10 +240,41 @@ along with this software (see the LICENSE.md file). If not, see
         update#EmailAccount; plans/archive/Security-Review.md SEC-MAIL-01) -->
     <moqui.security.UserPermission userPermissionId="EMAIL_ACCOUNT_HOSTED" description="Mail: make or re-address an account hosted on this server"/>
     <moqui.security.UserGroupPermission userGroupPermissionId="SEED_UGP_0057" userGroupId="ADMIN" userPermissionId="EMAIL_ACCOUNT_HOSTED" fromDate="0"/>
-    <moqui.security.ArtifactGroup artifactGroupId="ResourceOwnerServices" description="Owned resource lookup and owner change"/>
-    <moqui.security.ArtifactGroupMember artifactGroupId="ResourceOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y" nameIsPattern="Y"
-            artifactName="org\.moqui\.(resource\.FileServices\.(find#OwnedDrives|transfer#DriveOwner)|mail\.EmailClientServices\.(find#OwnedEmailAccounts|transfer#EmailAccountOwner))"/>
-    <moqui.security.ArtifactAuthz artifactAuthzId="ResourceOwnerServicesALL" userGroupId="ALL_USERS" artifactGroupId="ResourceOwnerServices"
+    <!-- Move the existing grant to a new group on reload so its old unfiltered pattern cannot keep granting access.
+        Each service checks the stored owner and the recipient too. Those checks also protect calls under an inherited
+        always-allow. A permission allows a different owner and includes grants to custom groups. -->
+    <moqui.security.ArtifactGroup artifactGroupId="ScopedOwnerServices" description="Own resources or an authorized change of owner"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.resource.FileServices.find#OwnedDrives" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('DRIVE_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.resource.FileServices.transfer#DriveOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('DRIVE_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.mail.EmailClientServices.find#OwnedEmailAccounts" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.mail.EmailClientServices.transfer#EmailAccountOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('EMAIL_ACCOUNT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.find#OwnedSchedules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.pause#OwnedSchedules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.find#OwnedAlertRules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.pause#OwnedAlertRules" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {userId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.transfer#DefinitionOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="ScopedOwnerServices" artifactTypeEnumId="AT_SERVICE" inheritAuthz="Y"
+            artifactName="org.moqui.report.ReportServices.transfer#AlertRuleOwner" nameIsPattern="N"
+            filterMap="ec.user.hasPermission('REPORT_OWNER_CHANGE') ? {} : {fromUserId: ec.user.userId}"/>
+    <moqui.security.ArtifactAuthz artifactAuthzId="ResourceOwnerServicesALL" userGroupId="ALL_USERS" artifactGroupId="ScopedOwnerServices"
             authzTypeEnumId="AUTHZT_ALLOW" authzActionEnumId="AUTHZA_ALL"/>
     <!-- A coordinator's call of a stored step's owner service (IdentityServices.call#OwnedResourceService; impl-admin P6 review,
         F-P6-1): not inheritable, so the coordinator's own inheritable ALLOW (Mantle's identity services') stops here and the owner
@@ -264,6 +336,11 @@ along with this software (see the LICENSE.md file). If not, see
         this group, or on a group of their own with the repositoryId (or a pattern) as the artifact name. -->
     <moqui.security.ArtifactGroup artifactGroupId="GitRepositories" description="All git repositories"/>
     <moqui.security.ArtifactGroupMember artifactGroupId="GitRepositories" artifactName=".*" nameIsPattern="Y"
+            artifactTypeEnumId="AT_GIT_REPOSITORY" inheritAuthz="N"/>
+    <!-- every repository a git mirror set made (GitMirrorSet), for an authorization of a user group to clone them; no group has
+        one until an administrator gives it, so only administrators see them -->
+    <moqui.security.ArtifactGroup artifactGroupId="GitMirrorSetRepositories" description="Repositories of the git mirror sets"/>
+    <moqui.security.ArtifactGroupMember artifactGroupId="GitMirrorSetRepositories" artifactName="MIRROR_.*" nameIsPattern="Y"
             artifactTypeEnumId="AT_GIT_REPOSITORY" inheritAuthz="N"/>
     <moqui.security.ArtifactAuthz artifactAuthzId="GitRepositoriesADMIN" userGroupId="ADMIN"
             artifactGroupId="GitRepositories" authzTypeEnumId="AUTHZT_ALWAYS" authzActionEnumId="AUTHZA_ALL"/>

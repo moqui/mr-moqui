@@ -92,6 +92,7 @@ pub struct FileSource {
 impl FileSource {
     pub fn open(path: impl Into<PathBuf>) -> Result<Self, Error> {
         let path = path.into();
+        moqui_lib::proposal::check(&path).map_err(|err| Error::new(err.to_string()))?;
         let metadata =
             std::fs::metadata(&path).map_err(|err| Error::new(format!("cannot read {}: {err}", path.display())))?;
         Ok(Self {

@@ -27,6 +27,7 @@ use std::sync::Arc;
 use moqui_git::ci::driver::docker::{LocalMount, LocalRun, LocalVolume};
 
 use super::agent::{Image, Limits, MOQUI, WORKDIR};
+use super::clean::CleanVolume;
 use super::session::is_built;
 use super::slots::{Record, Slot, Stamps};
 use super::tree::{Change, TreeCopy};
@@ -40,6 +41,8 @@ const CARGO_HOME: &str = "/cargo";
 /// The folders of a cargo home that hold crates. Nothing else of it is mounted: `credentials.toml` is a login, and
 /// `config.toml` may name tokens and programs.
 const CRATES: [&str; 2] = ["registry", "git"];
+/// The `moqui` of a clean build in a run's container ([`Clean`]), called by its path: no other runs in its place.
+pub(crate) const CLEAN_MOQUI: &str = "/workspace/target/debug/moqui";
 /// A file that a build leaves at the tree's top when there is a `moqui` in its `target` at its end.
 pub(super) const MARK: &str = ".agent-built";
 /// Where the last `moqui` of a slot is kept, by its hash: the next build replaces the one cargo made.
@@ -214,10 +217,11 @@ pub(super) fn fitted(limits: &Limits, memory: Option<Memory>) -> Result<(Limits,
     Ok((Limits { memory_mb, ..*limits }, jobs))
 }
 
-/// What a run has of a slot.
+/// What a run has of a slot, or of a clean build's volume.
 pub(super) enum Uses {
     Build(Build),
     Own(Own),
+    Clean(Clean),
 }
 
 /// A build: its slot, and what the server knows of the tree it builds.
@@ -243,18 +247,37 @@ pub(super) struct Own {
     pub moqui: String,
 }
 
+/// A clean build's volume ([`super::clean`]) as `target`: the server's own build of `moqui` writes it, or a run of the `moqui` built
+/// there has it read only.
+pub(super) struct Clean {
+    pub volume: Arc<CleanVolume>,
+    /// For the build: the crates, and how many jobs cargo runs ([`fitted`]).
+    pub build: Option<(Vec<LocalMount>, usize)>,
+}
+
 impl Uses {
-    pub(super) fn slot(&self) -> &Arc<Slot> {
+    /// The volume's name.
+    pub(super) fn volume(&self) -> &str {
         match self {
-            Uses::Build(build) => &build.slot,
-            Uses::Own(own) => &own.slot,
+            Uses::Build(build) => &build.slot.volume,
+            Uses::Own(own) => &own.slot.volume,
+            Uses::Clean(clean) => &clean.volume.name,
+        }
+    }
+
+    /// What holds the volume for the run, until the thread of its container lets it go.
+    pub(super) fn holder(&self) -> Box<dyn std::any::Any + Send + Sync> {
+        match self {
+            Uses::Build(build) => Box::new(Arc::clone(&build.slot)),
+            Uses::Own(own) => Box::new(Arc::clone(&own.slot)),
+            Uses::Clean(clean) => Box::new(Arc::clone(&clean.volume)),
         }
     }
 
     /// The words of the command as the container runs them.
     pub(super) fn argv(&self, argv: &[String]) -> Vec<String> {
         match self {
-            Uses::Own(_) => argv.to_vec(),
+            Uses::Own(_) | Uses::Clean(_) => argv.to_vec(),
             Uses::Build(build) => ["sh", "-c", SCRIPT, "sh", &build.moqui, &build.stay.join(" ")]
                 .into_iter()
                 .map(str::to_string)
@@ -266,28 +289,41 @@ impl Uses {
     /// Give `run` what it has besides.
     pub(super) fn fit(&self, run: &mut LocalRun) {
         let target = format!("{WORKDIR}/{TARGET}");
-        let mut env = |name: &str, value: String| run.env.push((name.to_string(), value));
+        let cargo = |crates: &[LocalMount], jobs: usize, run: &mut LocalRun| {
+            for (name, value) in [
+                ("CARGO_HOME", CARGO_HOME.to_string()),
+                ("CARGO_BUILD_JOBS", jobs.to_string()),
+                ("CARGO_NET_OFFLINE", "true".to_string()),
+                ("CARGO_TARGET_DIR", target.clone()),
+                ("CARGO_TERM_COLOR", "never".to_string()),
+            ] {
+                run.env.push((name.to_string(), value));
+            }
+            run.mounts.extend(crates.iter().cloned());
+        };
         match self {
             Uses::Build(build) => {
                 // a `moqui` of this run comes before the server's
-                env("PATH", format!("{target}/debug:{PATH}"));
-                env("CARGO_HOME", CARGO_HOME.to_string());
-                env("CARGO_BUILD_JOBS", build.jobs.to_string());
-                env("CARGO_NET_OFFLINE", "true".to_string());
-                env("CARGO_TARGET_DIR", target.clone());
-                env("CARGO_TERM_COLOR", "never".to_string());
-                run.mounts.extend(build.crates.iter().cloned());
+                run.env.push(("PATH".to_string(), format!("{target}/debug:{PATH}")));
+                cargo(&build.crates, build.jobs, run);
             }
             Uses::Own(own) => {
-                env("PATH", format!("{target}/{KEPT}/{}:{PATH}", own.moqui));
+                run.env
+                    .push(("PATH".to_string(), format!("{target}/{KEPT}/{}:{PATH}", own.moqui)));
                 // where the tree's own is not found after all, nothing runs in its place
                 run.mounts.retain(|mount| mount.target != MOQUI);
             }
+            Uses::Clean(Clean {
+                build: Some((crates, jobs)),
+                ..
+            }) => cargo(crates, *jobs, run),
+            // its command names the clean `moqui` by its path, and the server's is not there to run in its place
+            Uses::Clean(Clean { build: None, .. }) => run.mounts.retain(|mount| mount.target != MOQUI),
         }
         run.volumes.push(LocalVolume {
-            name: self.slot().volume.clone(),
+            name: self.volume().to_string(),
             target,
-            read_only: matches!(self, Uses::Own(_)),
+            read_only: matches!(self, Uses::Own(_) | Uses::Clean(Clean { build: None, .. })),
         });
     }
 }

@@ -45,13 +45,15 @@ The node runs in process with no port by default (MD2); switch to the sidecar fr
 checks marked both, and run them in each mode.
 
 1. **First run** (both). Install and open the app on the clean machine.
-   - The splash page shows, then the node's login page asks for the initial admin. Create it.
-   - The attach wizard opens once (`/qapps/system/EdgeNode/Pair`).
-   - Record: the time from opening to the login page (cold start), and that the wizard opened.
+   - The splash page shows, says that the database is set up the first time, then the node's login page asks for the
+     initial admin. Create it. For check 2 select "Also join Administrators - Advanced" for `LISTENER_CONTROL`.
+   - The apps open, and System's home suggests an edge node under Needs attention, linked to the pairing wizard.
+   - Record: the time from opening to the login page (cold start).
 2. **No port** (in process). With the app running, `lsof -nP -iTCP -sTCP:LISTEN` (macOS) or `ss -ltnp` (Linux).
    - Record: no HTTP or cluster port of the app; only listeners the runtime's properties ask for (SSH, SMTP, calls).
-   - Turn on "Open ports for other devices" in the tray: after the restart the node also answers on its loopback port
-     (`node-port` in the config directory), and the window stays on the app scheme. Turn it off again.
+   - Turn HTTPS on at "Services and ports…" in the tray: `https://localhost:8443/` answers on this computer alone, with the
+     self-signed certificate, and the window stays on the app scheme. Change its address to `0.0.0.0`: another device reaches
+     it. Restart the app: both hold. The same for SSH. Turn them off again.
 3. **Pairing with an edge node** (both). Pair through the wizard with the edge node's token.
    - From the second device, open the local node's web access name on the edge node and sign in.
    - Record: the pairing succeeded, the site answers through the edge, and the edge's status page shows the link up.
@@ -322,6 +324,12 @@ Still open on Linux after that run:
 
 | Check | Date | Platform | App version | Result |
 |---|---|---|---|---|
+| MD1/2-1 Recovery, in process | 2026-12-19 | macOS 27.2.1, M1 Pro, arm64 bundle then /Applications, disposable home, file key store | 0.1.0 at `bc1a74fc1` with the run's changes | The production database finished while the shares stayed on screen. Quit before acknowledgment kept the marker. The next launch explained the replacement and showed five new shares with none in common. Save wrote a 0600 file. Continue still needed the checkbox and then cleared the marker. The screen and file now cover a manually chosen passphrase too. |
+| MD1/2-1, 2, 12 First sign-in and window, in process | 2026-12-19 | macOS as above, installed app | same | The first administrator signed in to Applications. System › Needs attention linked to EdgeNode/Pair/EdgeUrl. No TCP listener (`lsof`). An ordinary administrator saw the listeners and the permission required. Close kept the node alive, a second launch restored the same page, closing again left `closed-told` unchanged, and ⌘Q stopped the node. The temporary home prompted Chromium for a login keychain. Cancel let the app continue. Startup timings include input and that prompt. |
+| MD1/2-1, 2 First run, sidecar | 2026-12-19 | macOS as above, installed app, separate disposable home | same | Both modes loaded 27,083 records. The sidecar answered ready behind the shares with only its HTTP port on 127.0.0.1. The first administrator signed in to Applications. The suggestion under System › Needs attention opened the wizard at Address and Pairing code. No connection attempted. |
+| MD1/2-12 Sidecar restart | 2026-12-19 | macOS as above | same | Stopped the child with SIGTERM, then after Restart with SIGKILL. Each time the app reported the exit and Restart reopened the node on the same loopback port with the same seal and no new shares or seed data. Ready in 5.3 and 5.2 s including unlock. After SIGKILL the original Postgres PID stayed. ⌘Q stopped all three processes. A crash of the parent itself remains to test. |
+| MD1/2-2 Loopback switches, sidecar | 2026-12-19 | macOS 27.2.1, M1 Pro, rebuilt arm64 bundle, disposable home | same | With ADMIN_ADV, System › Services and ports turned on HTTPS 8443 and SSH 2222. Before and after a child restart, `lsof` showed both on 127.0.0.1 only, HTTPS health was ready and SSH answered SSH-2.0. The app stayed signed in on its original loopback HTTP port. Turning both off with a reason closed both ports, persisted both false in the runtime's .env and left HTTP ready. The in-process changes and access from another device remain open. |
+| MD1/2-9 Bundle | 2026-12-19 | macOS as above | same | Chromium credits present. The first DMG build hit a busy temporary volume at eject. Ejecting it again and converting the image worked. `CI=true ./moq desktop build` completed unattended including the CEF helper check. The final DMG passed `hdiutil verify` and its mounted app matched the build. PDF output remains to test. |
 | MD1/2-1 First run, in process | 2026-12-06 | Ubuntu 26.04.1 amd64, Plasma 6.6.7: Wayland (.deb), X11 (AppImage) | 0.1.0 at `0ce83eb5c` | Fail (blocker), fixed: the node logged "gcc could not build the libxml2 shim" and never served; the build now links the shim |
 | MD1/2-14 Linux sidecar lookup | 2026-12-06 | Ubuntu 26.04.1 amd64, Plasma 6.6.7, Wayland, installed .deb | 0.1.0 at `0ce83eb5c` | Fail, fixed: sidecar mode looked for `moqui` beside `/usr/share/MR-Moqui/moqui-desktop`, not at `/usr/bin/moqui` where the .deb installs it |
 | MD1/2-1 First administrator | 2026-12-06 | Ubuntu 26.04.1 amd64, Plasma 6.6.7: both packages | 0.1.0 at `0ce83eb5c` with the run's fixes | Fail, fixed: on a new database `/Login/initialAdminNeeded` answered false (the seeded `_NODE_` counted as an account) |
@@ -473,8 +481,8 @@ Android phone of MD6 (Android 11 or later) with a screen lock and a fingerprint 
    the phone: open it, then press the power button and unlock again.
    - Record: each time the page shows the vault locked on its next call, and an item no longer opens without the
      passphrase (or device memory). On Linux the screen lock is logind's and the screen saver's (record the desktop,
-     GNOME or KDE, and Wayland or X11); on Windows the session's lock and the sleep (built 2026-11-25, compiled for
-     Windows here and not yet run on it).
+     GNOME or KDE, and Wayland or X11); on Windows the session's lock and the sleep (not yet run; built on a Windows machine,
+     not cross-compiled here).
 3. **Only the vault screens.** With the vault open in one app window, open another screen of the same account in a
    second window, and in its DevTools console (a development run with `MOQUI_DESKTOP_DEVTOOLS_PORT`) call
    `moquiDesktop.vault.call("status", {})`; also in the vault window after navigating to another screen.

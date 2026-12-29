@@ -134,8 +134,8 @@ fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
     dev.start(Mode::Operator).unwrap();
     dev.set_bootstrap_secret("transactional-password", b"pg-secret")
         .unwrap();
-    let data_key = dev.secret_value_key().unwrap();
-    let keyring_key = dev.keyring().unwrap().key;
+    let data_key = dev.secret_value_key().unwrap().write;
+    let keyring_key = dev.keyring().unwrap().key.write;
     let dev_root = dev.status().root_id;
     let dev_file = dev.seal_file().unwrap();
     drop(dev);
@@ -176,8 +176,16 @@ fn a_rekey_off_the_dev_seal_makes_a_production_seal_with_a_new_root() {
             .as_slice(),
         b"pg-secret"
     );
-    assert_eq!(production.secret_value_key().unwrap().as_bytes(), data_key.as_bytes());
-    assert_eq!(production.keyring().unwrap().key.as_bytes(), keyring_key.as_bytes());
+    assert_eq!(
+        production.secret_value_key().unwrap().write.as_bytes(),
+        data_key.as_bytes()
+    );
+    assert_eq!(
+        production.keyring().unwrap().key.write.as_bytes(),
+        keyring_key.as_bytes()
+    );
+    // new ones are there for the rows, which stay under these until the server has moved them (settle_tests.rs)
+    assert!(production.is_settling());
     // a second rekey by the dev authorization is refused: the seal is a passphrase seal now
     assert!(production
         .rekey(rotate::Rekey {
@@ -592,8 +600,8 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
     let issued = init(&made, MethodKind::Passphrase, Some("correct horse battery"));
     made.set_bootstrap_secret("transactional-password", b"pg-secret")
         .unwrap();
-    let data_key = made.secret_value_key().unwrap();
-    let keyring_key = made.keyring().unwrap().key;
+    let data_key = made.secret_value_key().unwrap().write;
+    let keyring_key = made.keyring().unwrap().key.write;
     let root_id = made.status().root_id;
     // a lost passphrase: three recovery shares open the seal
     let keeper = keeper(&scratch, "test");
@@ -638,9 +646,9 @@ fn the_recovery_shares_open_any_method_and_rekey_changes_only_the_method() {
             .as_slice(),
         b"pg-secret"
     );
-    assert_eq!(reopened.secret_value_key().unwrap(), data_key);
+    assert_eq!(reopened.secret_value_key().unwrap().write, data_key);
     // the keyring key too, so the keyring rows in the database still open (S1)
-    assert_eq!(reopened.keyring().unwrap().key, keyring_key);
+    assert_eq!(reopened.keyring().unwrap().key.write, keyring_key);
     // too few or wrong recovery shares do not rekey
     assert!(reopened
         .rekey(rotate::Rekey {
@@ -668,8 +676,8 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
     let keeper = Arc::new(keeper(&scratch, "production"));
     let issued = init(&keeper, MethodKind::Shamir, None);
     keeper.set_bootstrap_secret("crypt-pass", b"field-key-pass").unwrap();
-    let data_key = keeper.secret_value_key().unwrap();
-    let keyring_key = keeper.keyring().unwrap().key;
+    let data_key = keeper.secret_value_key().unwrap().write;
+    let keyring_key = keeper.keyring().unwrap().key.write;
     let old_root = keeper.status().root_id;
     let old_text = std::fs::read_to_string(scratch.seal_path()).unwrap();
 
@@ -701,6 +709,9 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
         b"field-key-pass"
     );
 
+    after_crash
+        .record_secret_generations(&[("ops-token".to_string(), 3)])
+        .unwrap();
     // a rotation that completes: a new root key, new method shares, the same recovery shares and secrets
     let rotated = after_crash
         .rotate_root(rotate::RotateRoot {
@@ -717,13 +728,16 @@ fn rotate_root_rewraps_everything_and_one_stopped_before_its_rename_keeps_the_ol
             .unwrap();
     }
     assert_eq!(next.status().root_id, new_root);
+    // and what it names of the stored secrets
+    assert_eq!(next.seal_file().unwrap().secret_generations["ops-token"], 3);
     assert_eq!(
         next.bootstrap_secret("crypt-pass").unwrap().unwrap().as_slice(),
         b"field-key-pass"
     );
-    assert_eq!(next.secret_value_key().unwrap(), data_key);
-    // the keyring key too, so the keyring rows in the database still open (S1)
-    assert_eq!(next.keyring().unwrap().key, keyring_key);
+    // the keys the database's rows are under stay until the server has moved them to the new ones (settle_tests.rs)
+    assert_eq!(next.secret_value_key().unwrap().write, data_key);
+    assert_eq!(next.keyring().unwrap().key.write, keyring_key);
+    assert!(next.is_settling());
     // the old method shares no longer open it
     let old_shares = reopen(&scratch, "production");
     old_shares.set_base_delay(Duration::from_millis(1));
@@ -755,14 +769,16 @@ fn a_bootstrap_secret_moved_to_another_name_does_not_open() {
     assert!(keeper.bootstrap_secret("a").is_err(), "sealed: no bootstrap secret");
 }
 
-/// A stub of `systemd-creds` in `dir`: base64 for encrypt and decrypt, failing while `fail` is in `dir`.
+/// A stub of `systemd-creds` in `dir`: the headers of a credential bound to the TPM2 and PCR 7 (72 bytes), then its
+/// input, in base64, for encrypt, and that input for decrypt; it fails while `fail` is in `dir`, and the arguments of
+/// each call are a line of `calls` there.
 #[cfg(unix)]
 fn stub_systemd_creds(dir: &std::path::Path) -> String {
     let path = dir.join("systemd-creds");
     std::fs::write(
         &path,
         format!(
-            "#!/bin/sh\n[ -e '{}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) base64 ;;\n  decrypt) base64 -d ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\necho \"$*\" >> '{0}/calls'\n[ -e '{0}/fail' ] && {{ echo 'no TPM' >&2; exit 1; }}\ncase \"$1\" in\n  encrypt) echo DHzAexF2RZGcSwvqCLwg/iAAAAABAAAADAAAABAAAAABAQEBAQEBAQEBAQEAAAAAgAAAAAAAAAALACMAAgAAAAIAAAACAgIC; base64 ;;\n  decrypt) base64 -d | tail -c +73 ;;\n  *) exit 2 ;;\nesac\n",
             dir.display()
         ),
     )
@@ -770,6 +786,56 @@ fn stub_systemd_creds(dir: &std::path::Path) -> String {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     path.display().to_string()
+}
+
+/// A program that refuses before it reads its input is reported by its own words, not as a pipe that broke while the
+/// input was written: in a busy run the TPM stub's "no TPM" had been lost so.
+#[cfg(unix)]
+#[test]
+fn a_program_that_refuses_before_reading_its_input_says_why() {
+    let scratch = Scratch::new();
+    let command = stub_systemd_creds(&scratch.0);
+    std::fs::write(scratch.0.join("fail"), "").unwrap();
+    // more than a pipe holds, so the write is still going when the program has ended
+    let input = vec![b'x'; 1 << 20];
+    let error = super::methods::tpm::run(&command, &["decrypt"], &input)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("no TPM"), "{error}");
+}
+
+/// A program that ends with success without reading its input answered nothing of it: an error, never its empty output
+/// taken for the answer.
+#[cfg(unix)]
+#[test]
+fn a_program_that_succeeds_without_reading_its_input_is_an_error() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("systemd-creds");
+    std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // more than a pipe holds, so the write is still going when the program has ended
+    let input = vec![b'x'; 1 << 20];
+    let command = path.display().to_string();
+    let error = super::methods::tpm::run(&command, &["decrypt"], &input)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("ended before reading its input"), "{error}");
+}
+
+/// The program gets the environment any child gets, and not the rest of the server's.
+#[cfg(unix)]
+#[test]
+fn a_seal_program_gets_only_the_environment_a_child_needs() {
+    let environment = super::methods::tpm::run("/usr/bin/env", &[], b"").unwrap();
+    let environment = String::from_utf8(environment.to_vec()).unwrap();
+    let names: Vec<&str> = environment
+        .lines()
+        .filter_map(|line| line.split_once('=').map(|(name, _)| name))
+        .collect();
+    assert!(names.contains(&"PATH"), "{names:?}");
+    // cargo gives each test this one
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some() && !names.contains(&"CARGO_MANIFEST_DIR"));
 }
 
 #[cfg(unix)]
@@ -782,6 +848,17 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
         systemd_creds_command: command.clone(),
         ..SealConf::with_purpose("production")
     };
+    let replaced = Scratch::new();
+    let other = Keeper::open(&replaced.seal_path(), conf.clone()).unwrap();
+    assert_eq!(other.start(Mode::Operator).unwrap(), Start::Unsealed);
+    let (prepared, _) = other.prepare_recovery_shares().unwrap();
+    assert!(
+        other.status().shares_waiting,
+        "the held ones open the seal until the new set is kept"
+    );
+    other.commit_recovery_shares(prepared).unwrap();
+    assert!(other.take_shares().is_err() && !other.status().shares_waiting);
+
     let first = Keeper::open(&scratch.seal_path(), conf.clone()).unwrap();
     assert_eq!(first.start(Mode::Operator).unwrap(), Start::Unsealed);
     assert!(first.status().shares_waiting);
@@ -791,6 +868,12 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
     assert!(!first.status().shares_waiting);
     let seal = file::load(&scratch.seal_path()).unwrap().unwrap();
     assert_eq!((seal.method_kind(), seal.method_text("command")), ("tpm", None));
+    let calls = std::fs::read_to_string(scratch.0.join("calls")).unwrap();
+    assert_eq!(
+        calls.lines().next(),
+        Some("encrypt --with-key=tpm2 --tpm2-pcrs=7 --name=moqui-seal - -"),
+        "bound to the Secure Boot state"
+    );
 
     // an unattended reboot of the same host unseals itself
     let reboot = Keeper::open(&scratch.seal_path(), conf.clone()).unwrap();
@@ -803,7 +886,11 @@ fn a_tpm_first_start_holds_the_shares_once_and_a_failed_unseal_waits_for_the_rec
     assert!(
         matches!(failed.start(Mode::Operator).unwrap(), Start::Waiting(reason) if reason.starts_with("auto-unseal failed"))
     );
-    assert!(failed.status().reason.contains("no TPM"));
+    let reason = failed.status().reason;
+    assert!(
+        reason.contains("no TPM") && reason.contains("moqui operator unseal --recovery"),
+        "{reason}"
+    );
     let unattended = Keeper::open(&scratch.seal_path(), conf).unwrap();
     assert!(unattended.start(Mode::Unattended).is_err());
     for share in &shares[..3] {
@@ -820,7 +907,9 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let scratch = Scratch::new();
     let made = keeper(&scratch, "production");
     let issued = init(&made, MethodKind::Shamir, None);
-    made.set_bootstrap_secret("embedded-postgres-password", b"pw").unwrap();
+    made.set_bootstrap_secret("embedded-postgres-password", b"a bootstrap password")
+        .unwrap();
+    made.record_secret_generations(&[("ops-token".to_string(), 3)]).unwrap();
     let bundle = made.export_bundle().unwrap();
     let parsed: Value = serde_json::from_str(&bundle).unwrap();
     assert_eq!(parsed["format"], export::BUNDLE_FORMAT);
@@ -828,11 +917,16 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
     let keyring_id = made.seal_file().unwrap().keyring.unwrap().id;
     assert_eq!(parsed["keyring_id"], Value::String(keyring_id.clone()));
     assert_eq!(parsed["seal"]["keyring"]["id"], Value::String(keyring_id));
-    assert!(!bundle.contains("pw\""), "the bundle holds wrapped values only");
+    // long enough that no wrapped value has it by chance
+    assert!(
+        !bundle.contains("a bootstrap password"),
+        "the bundle holds wrapped values only"
+    );
 
     let elsewhere = Scratch::new();
     let restored = keeper(&elsewhere, "production");
-    restored.restore(&bundle).unwrap();
+    let said = restored.restore(&bundle).unwrap();
+    assert!(!said.created.is_empty() && !said.other_database, "{said:?}");
     assert!(restored
         .restore(&bundle)
         .unwrap_err()
@@ -845,15 +939,125 @@ fn a_bundle_restored_on_a_new_runtime_unseals_with_the_recovery_shares() {
             .unwrap();
     }
     assert_eq!(restored.status().root_id, made.status().root_id);
+    assert_eq!(restored.seal_file().unwrap().secret_generations["ops-token"], 3);
     assert_eq!(
         restored
             .bootstrap_secret("embedded-postgres-password")
             .unwrap()
             .unwrap()
             .as_slice(),
-        b"pw"
+        b"a bootstrap password"
     );
     assert!(restored.restore("{\"format\": \"other\"}").is_err());
+}
+
+/// A restore says when its bundle was made and for which database, and whether the conf here names another; a member of
+/// a cluster, with an id of its own, is on the same one.
+#[test]
+fn a_restore_names_the_bundles_database_and_says_when_it_is_another() {
+    let of = |instance: &str, host: &str| SealConf {
+        database_identity: serde_json::json!({"instance_id": instance, "database_conf_name": "postgres", "schema_name": "public",
+            "host": host, "database": "moqui"}),
+        ..SealConf::with_purpose("test")
+    };
+    let scratch = Scratch::new();
+    let made = Keeper::open(&scratch.seal_path(), of("one", "db1")).unwrap();
+    init(&made, MethodKind::Shamir, None);
+    let bundle = made.export_bundle().unwrap();
+    for (conf, other) in [(of("two", "db1"), false), (of("one", "db2"), true)] {
+        let elsewhere = Scratch::new();
+        let restored = Keeper::open(&elsewhere.seal_path(), conf)
+            .unwrap()
+            .restore(&bundle)
+            .unwrap();
+        assert_eq!(restored.database, "moqui schema public on db1 (postgres)");
+        assert_eq!(restored.other_database, other);
+    }
+}
+
+/// New recovery shares while unsealed are authorized by what opens the seal: the passphrase, the method's own shares,
+/// or for an automatic method the host's root. Once kept they open the seal, and the ones before do not; until then the
+/// ones before do, and a sealed one makes none.
+#[cfg(unix)]
+#[test]
+fn new_recovery_shares_are_made_while_unsealed_by_what_opens_the_seal() {
+    let opens = |scratch: &Scratch, shares: &[Zeroizing<String>]| {
+        let sealed = reopen(scratch, "test");
+        sealed.set_base_delay(std::time::Duration::from_millis(1));
+        shares[..3]
+            .iter()
+            .all(|share| sealed.unseal(UnsealInput::Recovery(share.clone())).is_ok())
+            && sealed.is_unsealed()
+    };
+    let kept = |keeper: &Keeper, auth: &SharesAuth| {
+        let (prepared, shares) = keeper.new_recovery_shares(auth).unwrap();
+        keeper.commit_recovery_shares(prepared).unwrap();
+        shares
+    };
+    methods::passphrase::set_cost_for_tests(moqui_vault::kdf::Argon2Params::FLOOR);
+    let secret = |text: &str| Zeroizing::new(text.to_string());
+
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    made.set_base_delay(std::time::Duration::from_millis(1));
+    let first = init(&made, MethodKind::Passphrase, Some("the first passphrase")).recovery_shares;
+    let root_id = made.status().root_id;
+    assert!(made.new_recovery_shares(&SharesAuth::HostRoot).is_err());
+    assert!(made
+        .new_recovery_shares(&SharesAuth::Passphrase(secret("another passphrase")))
+        .is_err());
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let passphrase = SharesAuth::Passphrase(secret("the first passphrase"));
+    // made and never kept, as where the operator did not say that they have them
+    let (_, shown) = made.new_recovery_shares(&passphrase).unwrap();
+    assert!(opens(&scratch, &first) && !opens(&scratch, &shown));
+    let renewed = kept(&made, &passphrase);
+    assert_eq!((renewed.len(), made.status().root_id), (5, root_id));
+    assert!(opens(&scratch, &renewed) && !opens(&scratch, &first));
+    made.seal();
+    assert!(made
+        .new_recovery_shares(&SharesAuth::Passphrase(secret("the first passphrase")))
+        .is_err());
+
+    let scratch = Scratch::new();
+    let made = keeper(&scratch, "test");
+    let issued = init(&made, MethodKind::Shamir, None);
+    assert!(made.new_recovery_shares(&SharesAuth::HostRoot).is_err());
+    let two = SharesAuth::MethodShares(issued.method_shares[..2].to_vec());
+    assert!(made
+        .new_recovery_shares(&two)
+        .unwrap_err()
+        .to_string()
+        .contains("2 of the 3"));
+    let three = SharesAuth::MethodShares(issued.method_shares[1..4].to_vec());
+    let renewed = kept(&made, &three);
+    assert!(opens(&scratch, &renewed));
+
+    // an automatic first start whose shares nobody read
+    let scratch = Scratch::new();
+    let conf = SealConf {
+        method: "tpm".to_string(),
+        systemd_creds_command: stub_systemd_creds(&scratch.0),
+        ..SealConf::with_purpose("production")
+    };
+    let made = Keeper::open(&scratch.seal_path(), conf).unwrap();
+    made.start(Mode::Operator).unwrap();
+    assert!(made.status().shares_waiting);
+    let renewed = kept(&made, &SharesAuth::HostRoot);
+    assert!(!made.status().shares_waiting);
+    assert!(opens(&scratch, &renewed));
+}
+
+/// The directory a seal is made in is its owner's alone.
+#[cfg(unix)]
+#[test]
+fn a_seal_makes_its_directory_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scratch = Scratch::new();
+    let db = scratch.0.join("new").join("db");
+    let made = Keeper::open(&db.join("seal.json"), SealConf::with_purpose("dev")).unwrap();
+    made.start(Mode::Operator).unwrap();
+    assert_eq!(std::fs::metadata(&db).unwrap().permissions().mode() & 0o777, 0o700);
 }
 
 /// [`keeper`], for a test whose own variable is named `keeper`.
@@ -995,7 +1199,7 @@ fn a_restore_refuses_a_bundle_that_is_not_sound() {
 }
 
 #[test]
-fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
+fn the_socket_pacing_share_and_tpm_program_settings_come_only_from_the_conf_files() {
     use crate::context::conf_env::{Outcome, Override, Source};
     let conf = moqui_lib::node::MNode::parse_text(
         "conf",
@@ -1032,6 +1236,38 @@ fn the_socket_pacing_and_tpm_program_settings_come_only_from_the_conf_files() {
             overridden.systemd_creds_command.as_str()
         ),
         ("", 300, "")
+    );
+    // the share counts too, each as the last conf file that sets it says; the method may be set outside
+    let scratch = Scratch::new();
+    let files: Vec<crate::context::ConfFile> = [("first", "7", "4"), ("last", "", "5")]
+        .iter()
+        .map(|(name, shares, threshold)| {
+            let path = scratch.0.join(format!("{name}.xml"));
+            std::fs::write(
+                &path,
+                format!(r#"<moqui-conf><seal shares="{shares}" threshold="{threshold}"/></moqui-conf>"#),
+            )
+            .unwrap();
+            crate::context::ConfFile {
+                path,
+                role: crate::context::ConfRole::Runtime,
+            }
+        })
+        .collect();
+    let merged = moqui_lib::node::MNode::parse_text(
+        "conf",
+        r#"<moqui-conf><seal method="shamir" shares="2" threshold="2"/></moqui-conf>"#,
+    )
+    .unwrap();
+    let overrides = [
+        set_by("seal@method", Source::Environment),
+        set_by("seal@shares", Source::DotEnv),
+        set_by("seal@threshold", Source::Environment),
+    ];
+    let counted = SealConf::from_gate(&merged, &overrides, &files).unwrap();
+    assert_eq!(
+        (counted.shares, counted.threshold, counted.method.as_str()),
+        (7, 5, "shamir")
     );
     let relative = moqui_lib::node::MNode::parse_text(
         "conf",
@@ -1268,7 +1504,7 @@ fn a_value_of_the_inner_zone_does_not_open_under_an_outer_nodes_seal() {
     assert!(sealed.stored.starts_with("v2:field."), "{}", sealed.stored);
     assert!(!sealed.stored.contains("password"));
     assert!(to_plain_string(held.get("fieldsJson").unwrap()).contains("authJson"));
-    assert_eq!(opened, moqui_entity::entity::field_rw::DECRYPT_FAILED);
+    assert_eq!(opened, moqui_entity::entity::field_rw::decrypt_failed());
     assert_eq!(read(&boss), "a card number of the system of record");
 }
 
@@ -1422,6 +1658,40 @@ fn a_seal_written_before_its_mac_gets_one_as_dev_or_by_its_recovery_shares() {
     next.unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
         .unwrap();
     assert!(next.is_unsealed());
+}
+
+/// What another process that holds the root key wrote (an operator command beside the server) is taken before the next
+/// write here, and every write leaves a file whose MAC matches, so the seal opens by its method after each.
+#[test]
+fn a_write_takes_what_another_holder_of_the_root_key_wrote_and_signs_the_file_again() {
+    cheap_passphrases();
+    let scratch = Scratch::new();
+    let first = keeper(&scratch, "test");
+    let issued = init(&first, MethodKind::Passphrase, Some(MAC_PASSPHRASE));
+    let open = || {
+        let keeper = reopen(&scratch, "test");
+        keeper
+            .unseal(UnsealInput::Passphrase(Zeroizing::new(MAC_PASSPHRASE.to_string())))
+            .unwrap();
+        keeper
+    };
+    let second = open();
+    second.set_bootstrap_secret("a", b"first").unwrap();
+    second.mark_v2_only("moqui.test.One").unwrap();
+    first.set_bootstrap_secret("b", b"second").unwrap();
+    assert!(first.is_v2_only("moqui.test.One"));
+    let third = open();
+    assert_eq!(third.bootstrap_secret("a").unwrap().unwrap().as_slice(), b"first");
+    assert_eq!(third.bootstrap_secret("b").unwrap().unwrap().as_slice(), b"second");
+    // a new root key goes under the method the seal had
+    first
+        .rotate_root(rotate::RotateRoot {
+            shares: texts(&issued.recovery_shares[..3]),
+            passphrase: Some(Zeroizing::new(MAC_PASSPHRASE.to_string())),
+        })
+        .unwrap();
+    assert_eq!(first.seal_file().unwrap().method_kind(), MethodKind::Passphrase.name());
+    assert_eq!(open().bootstrap_secret("b").unwrap().unwrap().as_slice(), b"second");
 }
 
 /// A recovery bundle carries the seal's MAC, and the seal it restores opens by its method.

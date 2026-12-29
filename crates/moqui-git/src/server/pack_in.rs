@@ -452,6 +452,25 @@ impl Quarantine<'_> {
         Ok(())
     }
 
+    /// Have the malware scanner look at each file the pack brings, when one is set ([`super::scan`]); `place` says where
+    /// they were to go.
+    ///
+    /// # Errors
+    ///
+    /// What the sender is told of the first file refused; none of the pack is to be accepted then.
+    pub(crate) fn scan(&self, place: &str) -> Result<(), Error> {
+        if !moqui_core::resource::malware::is_on() {
+            return Ok(());
+        }
+        let brought: Vec<ObjectId> = self
+            .kinds
+            .keys()
+            .filter(|id| !self.bases.contains(*id))
+            .copied()
+            .collect();
+        super::scan::scan_files(&brought, &|id| self.find_in_pack(id), place)
+    }
+
     /// The objects outside the pack that a pushed commit names as a parent or a pushed tag as its target, as
     /// [`Quarantine::check_closure`] found them.
     pub(crate) fn linked(&self) -> Vec<ObjectId> {
@@ -493,11 +512,14 @@ impl Quarantine<'_> {
                     .ok_or_else(|| Error::new(format!("pushed pack file {} has no name", file.display())))?;
                 let target = pack_dir.join(name);
                 if target.exists() {
+                    // it may have come moments ago, with a push that ended before it was forced
+                    crate::durable::file(&target)?;
                     continue;
                 }
-                std::fs::rename(file, &target)
-                    .map_err(|err| pack_error(&format!("cannot move {} into the repository", file.display()), err))?;
+                crate::durable::take(file, &target)?;
             }
+            // before a ref names what is in it
+            crate::durable::names(&pack_dir)?;
             return Ok(ids.len());
         }
         let referenced = std::mem::take(&mut *moqui_lib::sync::lock(&self.referenced));
@@ -622,6 +644,14 @@ impl GitStore for Quarantine<'_> {
             Some(found) => Ok(Some(found)),
             None => self.base.find(id),
         }
+    }
+
+    fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
+        self.base.is_shallow(id)
+    }
+
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        self.base.shallow_commits()
     }
 
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {

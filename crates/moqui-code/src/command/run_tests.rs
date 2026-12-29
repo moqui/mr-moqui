@@ -457,7 +457,7 @@ mod pipeline {
             .unwrap()
             .unwrap();
         assert_eq!(text_of(&row, "statusId").as_deref(), Some("AgaRejected"));
-        assert_eq!(text_of(&row, "feedback").as_deref(), Some("no"));
+        assert_eq!(text_of(&row, "reason").as_deref(), Some("no"));
         assert_eq!(effect_types(&facade).last().map(String::as_str), Some(effects::RESPOND));
         let twice = send(
             &facade,

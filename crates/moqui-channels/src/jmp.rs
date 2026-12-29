@@ -229,6 +229,45 @@ pub(crate) fn capabilities(bridge: &BridgeInfo) -> Capabilities {
     }
 }
 
+/// Whether number `number` is routed to user `user_id`.
+#[cfg(feature = "jmp-client")]
+pub(crate) fn routed_to(facade: &EntityFacade, number: &str, user_id: &str) -> Result<bool, LibError> {
+    Ok(routing_of(facade, number)?.0.is_some_and(|routed| routed == user_id))
+}
+
+/// The user number `number` is routed to, and the bridge its texts go through.
+fn routing_of(facade: &EntityFacade, number: &str) -> Result<(Option<String>, Option<String>), LibError> {
+    let row = facade
+        .find("moqui.call.PhoneNumber")?
+        .eq("phoneNumber", Value::string(number))
+        .disable_authz()
+        .one()?;
+    let text = |name: &str| row.as_ref().and_then(|row| row.get(name)).map(to_plain_string);
+    let user = text("routeId").filter(|user| !user.is_empty() && text("routeTypeEnumId").as_deref() == Some("PnrUser"));
+    Ok((user, text("messagingBridgeId")))
+}
+
+/// The person JMP's bot hears on `bridge`: the user its number is routed to while the number texts through the bridge,
+/// who is the bridge's owner when it has one; an empty one when there is none. None outside a context.
+fn holder_of(bridge: &BridgeInfo, number: &str) -> Result<Option<String>, LibError> {
+    let facade = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten();
+    let Some(facade) = facade else { return Ok(None) };
+    let row = facade
+        .find("moqui.chat.ChatBridge")?
+        .eq("chatBridgeId", Value::string(&bridge.chat_bridge_id))
+        .select_field("ownerUserId")
+        .disable_authz()
+        .one()?;
+    let owner = row
+        .and_then(|row| row.get("ownerUserId").map(to_plain_string))
+        .filter(|owner| !owner.is_empty());
+    let (routed, texts_through) = routing_of(&facade, number)?;
+    let holder = routed
+        .filter(|_| texts_through.as_deref() == Some(bridge.chat_bridge_id.as_str()))
+        .filter(|routed| owner.as_ref().is_none_or(|owner| owner == routed));
+    Ok(Some(holder.unwrap_or_default()))
+}
+
 /// Deliver `request` of `account`'s bridge as messages from JID `from` (the number's here, or the account's elsewhere,
 /// J6), each sent by `send` (stanzas, the delivery's id): the bot room's to the gateway itself, a pair room's after the
 /// SMS core's checks, its files as the links `links` gives (this server's signed URLs, or the account's HTTP upload).
@@ -240,9 +279,29 @@ pub(crate) fn deliver_from(
     links: impl FnOnce(&DeliveryRequest) -> Result<Vec<String>, String>,
     send: impl FnOnce(&[String], &str) -> DeliveryOutcome,
 ) -> DeliveryOutcome {
-    let id = format!("moqui-{}", request.chat_bridge_delivery_id);
-    // the bot room: commands to JMP's bot, the gateway itself
+    // a direct send has no delivery: its idempotency key is its own
+    let id = if request.chat_bridge_delivery_id.is_empty() {
+        request.idempotency_key.clone()
+    } else {
+        format!("moqui-{}", request.chat_bridge_delivery_id)
+    };
+    // the bot room: commands to JMP's bot, the gateway itself, which takes them as the number's person's
     if request.external_room_id == BOT_ROOM {
+        match holder_of(bridge, &account.number) {
+            Ok(holder) if holder.is_none() || holder == request.sender_user_id => {}
+            Ok(_) => {
+                return DeliveryOutcome::Failed {
+                    reason_code: "notBridgeOwner".to_string(),
+                    error: "JMP's bot hears only the person whose number it is".to_string(),
+                };
+            }
+            Err(error) => {
+                return DeliveryOutcome::Retry {
+                    error: format!("the number's person was not read: {error}"),
+                    not_connected: false,
+                };
+            }
+        }
         let text = request.text.as_deref().unwrap_or("").trim();
         if text.is_empty() {
             return DeliveryOutcome::Failed {
@@ -437,6 +496,7 @@ pub fn receive_jmp_stanza(
         addresses: list_param(parameters, "addressList"),
         error: text_param(parameters, "errorCondition"),
         owner_echo: false,
+        origin_millis: None,
     };
     take(facade, &bridge, &account, &stanza)
 }
@@ -460,6 +520,8 @@ pub(crate) struct Stanza {
     /// A message the number's owner sent from another app of theirs (a `sent` carbon on the client's stream, J6): its
     /// `from` is the outside number's JID it went to.
     pub(crate) owner_echo: bool,
+    /// When it was sent, of one the account's archive gave (J6).
+    pub(crate) origin_millis: Option<i64>,
 }
 
 /// The delivery id a message's id names: a file's message (`moqui-<delivery>-<n>`) is its text's delivery.
@@ -534,7 +596,7 @@ pub(crate) fn take(
         if body.is_empty() {
             return Ok(outcome("refused", Some("notTaken")));
         }
-        return to_bot_room(bridge, account, &id, &body, stanza.owner_echo).map(|()| outcome("accepted", None));
+        return to_bot_room(bridge, account, &id, &body, stanza).map(|()| outcome("accepted", None));
     }
     let Some(theirs) = from
         .strip_suffix(&format!("@{}", account.gateway))
@@ -607,12 +669,13 @@ pub(crate) fn take(
                     })
                     .collect(),
                 recipients,
-                origin_millis: None,
+                origin_millis: stanza.origin_millis,
                 thread_id: None,
                 location: None,
                 postback: None,
                 account: None,
                 owner_echo: stanza.owner_echo,
+                archived: stanza.origin_millis.is_some(),
                 to_agent: false,
             });
             events::work(bridge, &settings, event, |_| Handover::Here, |_, _| {});
@@ -621,9 +684,9 @@ pub(crate) fn take(
     Ok(outcome("accepted", None))
 }
 
-/// A message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's; or, `own`, one
-/// the number's owner sent the bot from another app of theirs, stored as the owner's.
-fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own: bool) -> Result<(), LibError> {
+/// `stanza`, a message of JMP's bot to the number's bot room (`JmpServices.ensure#BotRoom`), stored as the bot's; or one
+/// the number's owner sent the bot from another app of theirs, stored as the owner's. One the account's archive gave keeps its own time.
+fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, stanza: &Stanza) -> Result<(), LibError> {
     let room = crate::call(
         "org.moqui.chat.JmpServices.ensure#BotRoom",
         BTreeMap::from([("chatBridgeId".to_string(), Value::string(&bridge.chat_bridge_id))]),
@@ -642,7 +705,7 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
     } else {
         id.to_string()
     };
-    let item = moqui_lib::json::from_json(&if own {
+    let mut item = if stanza.owner_echo {
         serde_json::json!({
             "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
             "externalUserId": account.number, "displayName": account.number, "text": body, "ownerEcho": true,
@@ -652,7 +715,12 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
             "itemId": "b", "type": "message", "externalRoomId": BOT_ROOM, "externalEventId": event_id,
             "externalUserId": "jmp-bot", "displayName": "JMP", "text": body,
         })
-    });
+    };
+    if let Some(at) = stanza.origin_millis {
+        item["originDate"] = at.into();
+        item["archived"] = true.into();
+    }
+    let item = moqui_lib::json::from_json(&item);
     events::with_mark(&bridge.chat_bridge_id, || {
         crate::call(
             "org.moqui.chat.ChatBridgeServices.ingest#Event",
@@ -661,11 +729,14 @@ fn to_bot_room(bridge: &BridgeInfo, account: &Account, id: &str, body: &str, own
                 (
                     "transactionId".to_string(),
                     Value::string(
-                        format!("{}:{event_id}", if own { "jmp-bot-own" } else { "jmp-bot" })
-                            .chars()
-                            .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
-                            .take(128)
-                            .collect::<String>(),
+                        format!(
+                            "{}:{event_id}",
+                            if stanza.owner_echo { "jmp-bot-own" } else { "jmp-bot" }
+                        )
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || "_.:-".contains(*c))
+                        .take(128)
+                        .collect::<String>(),
                     ),
                 ),
                 ("transportVerified".to_string(), Value::Bool(true)),

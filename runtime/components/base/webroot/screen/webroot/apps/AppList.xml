@@ -18,7 +18,7 @@ The apps under /apps the user may open, with a suite's apps laid out by the suit
 A component adds a suite with a screen-extend of this screen (screen-extend/webroot/screen/webroot/apps/AppList.xml in the
 component) whose actions-extend appends an entry to appSuites:
 
-    <screen-extend><actions-extend when="append"><script><![CDATA[
+    <screen-extend><actions-extend when="after"><script><![CDATA[
         appSuites.push({name: 'MySuite', title: 'My Suite', component: 'my-component', order: 10,
             templates: {html: 'component://my-component/template/AppList.html.fancy',
                 qvt: 'component://my-component/template/AppList.qvt.fancy', tui: 'component://my-component/template/AppList.tui.fancy'}})
@@ -32,13 +32,14 @@ component) whose actions-extend appends an entry to appSuites:
   of WebrootVue.qvt.css, the data-app-tile attributes of moqui-html.css); a tui template renders a JSON array of nodes.
 - A render mode with no template, or a template that fails (logged), shows the suite as a titled group of tiles.
 -->
+<!-- hemp: webroot:outline/ApplicationList -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
-        require-authentication="true" default-menu-include="false" default-menu-title="App List">
+        require-authentication="true" default-menu-include="false" default-menu-title="App List" menu-image="sym_o_apps" menu-image-type="icon">
 
     <actions>
         <script><![CDATA[
-            appItems = (sri.getMenuItems('/apps') || []).filter((item) => !item.hasParameters)
+            appItems = (sri.getMenuItems('/apps') || []).filter((item) => !item.hasRequiredParameters)
             appSuites = []
             // the user interfaces, by the render mode each is; the current one is the mode of this render
             uiModes = [{id: 'standard', label: 'Standard', renderMode: 'html', url: sri.buildUrl('/apps').url},

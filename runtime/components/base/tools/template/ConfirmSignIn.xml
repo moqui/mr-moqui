@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a 
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The terminal's "Confirm it is you" (docs/security/Recent-Auth.md): a browser asks as a form with recent-auth is sent, a
+    terminal has no such dialog, so a screen with an operation that asks for a recent sign-in includes this transition and
+    section. The section is there only in a terminal whose sign-in is not recent; the form passes the screen's parameters on. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <transition name="confirmSignIn" method="post" begin-transaction="false" authz-action="update">
+        <actions>
+            <service-call name="org.moqui.sso.RecentAuthServices.reauthenticate#User" in-map="{password:context.password, code:context.code}"
+                    out-map="reauthOut" transaction="force-new"/>
+            <check-errors/>
+            <if condition="reauthOut.codeNeeded"><message type="warning">${reauthOut.codeText}</message></if>
+        </actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <widgets>
+        <!-- the actions tell a terminal, not a condition: sri is the server's, which a screen the browser draws (server-static) has not -->
+        <section name="ConfirmSignIn"><actions>
+            <set field="signInCheck" from="null"/>
+            <if condition="sri.getRenderMode() === 'tui'">
+                <service-call name="org.moqui.sso.RecentAuthServices.check#RecentAuth" out-map="signInCheck"/>
+            </if>
+        </actions><widgets>
+            <section name="ConfirmSignInAsked" condition="signInCheck &amp;&amp; !signInCheck.recent"><widgets>
+                <label condition="signInCheck.method !== 'password'" type="p" style="m-muted"
+                        text="Confirm it is you: your account signs in through its provider, so do this in a browser."/>
+                <container-dialog id="ConfirmSignInDialog" button-text="Confirm it is you" condition="signInCheck.method === 'password'">
+                    <label type="p" text="What this page does needs a sign-in of the last five minutes."/>
+                    <form-single name="ConfirmSignIn" transition="confirmSignIn" pass-through-parameters="true">
+                        <field name="password"><default-field title="Your password"><password size="30"/></default-field></field>
+                        <field name="code"><default-field title="Authentication code" tooltip="Only for an account with a second factor">
+                            <text-line size="10"/></default-field></field>
+                        <field name="submitButton"><default-field title="Confirm"><submit/></default-field></field>
+                    </form-single>
+                </container-dialog>
+            </widgets></section>
+        </widgets></section>
+    </widgets>
+</screen>

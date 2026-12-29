@@ -368,6 +368,38 @@ async fn accept(
     freed.port_freed();
 }
 
+/// The answer to a call on the HTTPS listener that its head checks refused with `refusal`: the matching gRPC status,
+/// with the refusal's `Retry-After`, overload marker and `Connection: close` (which closes the connection).
+pub(crate) fn refused(refusal: &axum::response::Response) -> axum::response::Response {
+    let code = match refusal.status().as_u16() {
+        403 | 421 => tonic::Code::PermissionDenied,
+        404 | 405 => tonic::Code::Unimplemented,
+        429 => tonic::Code::ResourceExhausted,
+        503 => tonic::Code::Unavailable,
+        _ => tonic::Code::InvalidArgument,
+    };
+    let message = refusal.status().canonical_reason().unwrap_or("refused");
+    let mut response = tonic::Status::new(code, message).into_http::<axum::body::Body>();
+    for name in ["retry-after", crate::shed::OVERLOAD_HEADER, "connection"] {
+        if let Some(value) = refusal.headers().get(name) {
+            response.headers_mut().insert(name, value.clone());
+        }
+    }
+    response
+}
+
+/// The answer of `call`, a call on the HTTPS listener, which waits for it at most [`CALL_TIMEOUT`] as one on this
+/// listener does; the answer's own stream is not timed.
+pub(crate) async fn within_call_timeout(
+    call: impl std::future::Future<Output = Result<http::Response<tonic::body::Body>, std::convert::Infallible>>,
+) -> axum::response::Response {
+    match tokio::time::timeout(CALL_TIMEOUT, call).await {
+        Ok(Ok(response)) => response.map(axum::body::Body::new),
+        Ok(Err(never)) => match never {},
+        Err(_) => tonic::Status::deadline_exceeded("the call took too long").into_http(),
+    }
+}
+
 trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
@@ -546,8 +578,8 @@ where
         let flight = request
             .extensions()
             .get::<Caller>()
-            .and_then(|caller| caller.activity.clone())
-            .map(InFlight::new);
+            .and_then(|caller| caller.activity.as_ref())
+            .map(crate::http::Activity::started);
         let answer = self.inner.call(request);
         Box::pin(async move {
             let response = answer.await?;
@@ -559,26 +591,10 @@ where
     }
 }
 
-/// A call in flight, counted until dropped.
-struct InFlight(Arc<crate::http::Activity>);
-
-impl InFlight {
-    fn new(activity: Arc<crate::http::Activity>) -> Self {
-        activity.started();
-        Self(activity)
-    }
-}
-
-impl Drop for InFlight {
-    fn drop(&mut self) {
-        self.0.ended();
-    }
-}
-
 /// An answer's body, holding its call in flight until it ends.
 struct Tracked {
     body: tonic::body::Body,
-    _flight: InFlight,
+    _flight: crate::http::InFlight,
 }
 
 impl hyper::body::Body for Tracked {

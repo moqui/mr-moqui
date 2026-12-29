@@ -21,6 +21,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::process::{is_sound, is_video, process, variant_preset, File, Ops, PEAK_COUNT};
+use super::turns::Turns;
 use crate::media::{JobError, PeaksResult, ProbeResult, StoredMedia, Transcoded};
 
 #[derive(Default)]
@@ -66,6 +67,9 @@ impl Fake {
 impl Ops for Fake {
     fn read(&self, location: &str) -> Option<Vec<u8>> {
         self.files.borrow().get(location).cloned()
+    }
+    fn size(&self, location: &str) -> Option<u64> {
+        self.files.borrow().get(location).map(|bytes| bytes.len() as u64)
     }
     fn write(&self, location: &str, bytes: &[u8]) -> Result<(), String> {
         self.files.borrow_mut().insert(location.to_string(), bytes.to_vec());
@@ -329,4 +333,151 @@ fn a_recording_longer_than_a_voice_note_is_kept_as_an_ordinary_sound() {
     assert_eq!(fake.jobs.borrow()[0], "probe");
     assert!(!fake.jobs.borrow().contains(&"voice-ogg".to_string()));
     assert!(media.peaks.is_some(), "its waveform from the helper, as any sound's");
+}
+
+/// Where the jobs that wait go: a list of what the service workers would run next.
+type Given =
+    std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<(super::turns::Ticket, (&'static str, usize))>>>;
+
+fn turn(who: &str, key: usize) -> super::turns::Asked<usize> {
+    super::turns::Asked {
+        server: 1,
+        who: who.to_string(),
+        key,
+    }
+}
+
+fn give(given: &Given) -> impl Fn(super::turns::Ticket, (&'static str, usize)) {
+    let given = std::sync::Arc::clone(given);
+    move |ticket, job| given.lock().unwrap().push_back((ticket, job))
+}
+
+/// A few of a user's files hold a thread, a part of the threads those of all users, and the others none. Each is made
+/// once, given on its own when one before it ends, and a user with none running goes before one with many waiting.
+#[test]
+fn a_few_files_hold_a_thread_and_each_is_made() {
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+    let turns: Arc<Turns<usize, (&'static str, usize)>> = Arc::new(Turns::new());
+    let most = super::turns::Most { each: 2, all: 3 };
+    let given = Given::default();
+    let (started, starts) = mpsc::channel();
+    let running: Vec<_> = [("ann", 0), ("ann", 1), ("bob", 2)]
+        .into_iter()
+        .map(|(who, key)| {
+            let (turns, started, hand_on) = (Arc::clone(&turns), started.clone(), give(&given));
+            let (open, gate) = mpsc::channel::<()>();
+            let thread = std::thread::spawn(move || {
+                let work = || {
+                    started.send(()).unwrap();
+                    let _ = gate.recv_timeout(Duration::from_secs(20));
+                    key
+                };
+                turns.run(turn(who, key), most, || Ok(Some((who, key))), work, hand_on)
+            });
+            starts.recv_timeout(Duration::from_secs(20)).unwrap();
+            (open, thread)
+        })
+        .collect();
+    // asked for twice, on this thread, which waits for none; the third user finds all the threads for files taken
+    let wait = |who: &'static str, key: usize| {
+        let ran = turns.run(turn(who, key), most, || Ok(Some((who, key))), || key, give(&given));
+        assert_eq!(ran, None);
+    };
+    for key in (10..20).chain(10..20) {
+        wait("ann", key);
+    }
+    wait("cid", 30);
+    // one that cannot be held is not made past the bounds
+    let ran = turns.run(turn("cid", 31), most, || Err(()), || 31, give(&given));
+    assert_eq!(ran, None);
+    for (key, (open, thread)) in running.into_iter().enumerate() {
+        open.send(()).unwrap();
+        assert_eq!(thread.join().unwrap(), Some(key), "the answer is the job's own");
+    }
+    let first = given.lock().unwrap().front().map(|(_, job)| *job);
+    assert_eq!(first, Some(("cid", 30)), "who has none running goes first");
+    assert_eq!(given.lock().unwrap().len(), 3, "as many as there is room for");
+    let mut made = Vec::new();
+    loop {
+        let Some((ticket, (who, key))) = given.lock().unwrap().pop_front() else {
+            break;
+        };
+        made.extend(turns.run(turn(who, key), most, || Ok(Some((who, key))), || key, give(&given)));
+        assert_eq!(turns.over(ticket, false, give(&given)), None);
+    }
+    made.sort_unstable();
+    assert_eq!(made, (10..20).chain([30]).collect::<Vec<_>>());
+    assert_eq!(turns.forget(1), 0);
+}
+
+/// A file whose job panics is the only one that ends: its place is free again and the next is given.
+#[test]
+fn a_file_that_fails_ends_no_other() {
+    let turns: Turns<usize, (&'static str, usize)> = Turns::new();
+    let most = super::turns::Most { each: 1, all: 1 };
+    let given = Given::default();
+    let run =
+        |key: usize, work: &dyn Fn()| turns.run(turn("ann", key), most, || Ok(Some(("ann", key))), work, give(&given));
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run(1, &|| {
+            assert_eq!((run(2, &|| ()), run(3, &|| ())), (None, None));
+            panic!("the file's own");
+        })
+    }));
+    assert!(failed.is_err());
+    let (ticket, job) = given.lock().unwrap().pop_front().unwrap();
+    assert_eq!(job, ("ann", 2));
+    // that one is stored for later: its place goes to the one after it
+    assert_eq!(turns.over(ticket, false, give(&given)), None);
+    assert_eq!(given.lock().unwrap().front().map(|(_, job)| *job), Some(("ann", 3)));
+    assert_eq!(run(3, &|| ()), Some(()));
+}
+
+/// A user whose files are refused when their turn comes holds up nobody: their other files are forgotten, and those of
+/// another user go on, also when what is given is over at once.
+#[test]
+fn a_user_who_is_refused_holds_up_no_other() {
+    let turns: Turns<usize, (&'static str, usize)> = Turns::new();
+    let most = super::turns::Most { each: 1, all: 1 };
+    let given = Given::default();
+    let run = |who: &'static str, key: usize, work: &dyn Fn()| {
+        turns.run(turn(who, key), most, || Ok(Some((who, key))), work, give(&given))
+    };
+    let first = run("bob", 0, &|| {
+        for key in 1..=50 {
+            assert_eq!(run("ann", key, &|| ()), None);
+        }
+        for key in 51..=53 {
+            assert_eq!(run("bob", key, &|| ()), None);
+        }
+    });
+    assert_eq!(first, Some(()));
+    let (ticket, job) = given.lock().unwrap().pop_front().unwrap();
+    assert_eq!(job, ("ann", 1));
+    assert_eq!(turns.over(ticket, true, give(&given)), Some(("ann".to_string(), 49)));
+    let mut made = Vec::new();
+    loop {
+        let Some((ticket, (who, key))) = given.lock().unwrap().pop_front() else {
+            break;
+        };
+        assert_eq!(run(who, key, &|| ()), Some(()));
+        turns.over(ticket, false, give(&given));
+        made.push(key);
+    }
+    assert_eq!(made, [51, 52, 53]);
+    // each is over while it is given: the giving goes on, as far as there may be files at once
+    let most = super::turns::Most { each: 1, all: 2 };
+    let hold = |key: usize| turns.run(turn("ann", key), most, || Ok(Some(("ann", key))), || (), |_, _| ());
+    let blocked = turns.run(
+        turn("ann", 60),
+        most,
+        || Ok(None),
+        || (61..=65).map(hold).collect::<Vec<_>>(),
+        |ticket, _| {
+            turns.over(ticket, false, |_, _| panic!("the one that gives goes on"));
+        },
+    );
+    assert_eq!(blocked.unwrap(), vec![None; 5]);
+    assert_eq!(turns.forget(1), 3, "the others are for the next tick");
 }

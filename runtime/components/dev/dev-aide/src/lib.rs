@@ -40,6 +40,7 @@ pub mod git;
 mod hemp;
 mod hosted;
 mod hosting;
+mod identity;
 mod libraries;
 mod local_run;
 mod notify;
@@ -98,6 +99,7 @@ fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
     worktree::register(registry)?;
     local_run::register(registry)?;
     container_run::register(registry)?;
+    agent::clean_build::register(registry)?;
     rebuild::register(registry)?;
     overview::register(registry)?;
     tasks::register(registry)

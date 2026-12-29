@@ -492,7 +492,9 @@ impl GitProvider {
         if self.reachable(repo, id)? {
             return Ok(true);
         }
-        if !super::server::permitted(&repo.definition.id, "update") || !self.leftovers_readable(&repo.definition.id)? {
+        if !super::server::permitted_unrecorded(&repo.definition.id, "update")
+            || !self.leftovers_readable(&repo.definition.id)?
+        {
             return Ok(false);
         }
         Ok(matches!(repo.store.find(id)?, Some((Kind::Commit, _))))

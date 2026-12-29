@@ -37,12 +37,21 @@ pub struct OidcConfig {
     pub client_id: String,
     pub secret: String,
     pub discovery_uri: String,
+    /// Who the provider must be: the `issuer` of its discovery document and the `iss` of its ID tokens. Empty: the
+    /// address of the discovery document without its `/.well-known/openid-configuration`.
+    pub issuer: String,
     /// Keycloak: with `base_uri`, the discovery URI when `discovery_uri` is empty.
     pub realm: String,
     pub base_uri: String,
     /// The `optionValue` of `preferredJwsAlgorithmEnumId`, such as `RS256`.
     pub preferred_jws_algorithm: String,
     pub use_nonce: bool,
+    /// The ID token's `acr` must be one of these, separated by spaces; empty is not checked.
+    pub required_acr: String,
+    /// The ID token's `amr` must have one of these, separated by spaces; empty is not checked.
+    pub required_amr: String,
+    /// How many minutes ago the user may have signed in at the provider (`auth_time`); none is not checked.
+    pub max_sign_in_minutes: Option<i64>,
     /// Apple: the client secret is a JWT signed with the private key in `secret`.
     pub apple_team_id: String,
     pub apple_key_id: String,
@@ -71,6 +80,7 @@ impl fmt::Debug for OidcConfig {
             .field("client_id", &self.client_id)
             .field("secret", &redacted(&self.secret))
             .field("discovery_uri", &self.discovery_uri)
+            .field("issuer", &self.issuer)
             .field("realm", &self.realm)
             .field("base_uri", &self.base_uri)
             .field("preferred_jws_algorithm", &self.preferred_jws_algorithm)

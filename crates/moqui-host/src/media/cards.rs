@@ -23,7 +23,8 @@
 //! The glyphs are Atkinson Hyperlegible Next (SIL OFL-1.1, `fonts/OFL.txt`), the qvt shell's text font, its latin and
 //! latin-ext subsets as TrueType (the shell's WOFF2 files decoded), drawn with `ab_glyph`; a character neither subset
 //! has is left out (a name in another script shows its initials' card without the text it lacks). An avatar is
-//! decoded by `image` within [`AVATAR_LIMITS`]; one that is not an image, or too large, is passed over for initials.
+//! decoded as the server decodes every picture, up to [`AVATAR_SIDE`]; one that is not an image, or too large, is passed
+//! over for initials.
 
 use std::io::Cursor;
 use std::sync::OnceLock;
@@ -38,9 +39,9 @@ pub(crate) const LABEL_MAX_WIDTH: u32 = 720;
 /// The size of a card (16:9, a camera tile's shape; the helper fits it to the tile).
 pub(crate) const CARD_WIDTH: u32 = 640;
 pub(crate) const CARD_HEIGHT: u32 = 360;
-/// The most bytes and pixels of an avatar decoded.
+/// The most bytes, and the longest side, of an avatar decoded.
 pub(crate) const AVATAR_MAX_BYTES: usize = 2 * 1024 * 1024;
-const AVATAR_LIMITS: (u32, u32) = (4096, 4096);
+const AVATAR_SIDE: u32 = 4096;
 /// The weight of the text (the font's `wght` axis runs 200 to 800).
 const WEIGHT: f32 = 600.0;
 
@@ -225,13 +226,8 @@ fn decode_avatar(bytes: &[u8]) -> Option<RgbaImage> {
     if bytes.is_empty() || bytes.len() > AVATAR_MAX_BYTES {
         return None;
     }
-    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(AVATAR_LIMITS.0);
-    limits.max_image_height = Some(AVATAR_LIMITS.1);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().ok().map(|image| image.to_rgba8())
+    let (width, height, rgba) = moqui_core::service::model_image::rgba(bytes, AVATAR_SIDE).ok()??;
+    RgbaImage::from_raw(width, height, rgba)
 }
 
 /// What a tile shows where the person has no picture, [`CARD_WIDTH`] by [`CARD_HEIGHT`], as a PNG: a colour of their

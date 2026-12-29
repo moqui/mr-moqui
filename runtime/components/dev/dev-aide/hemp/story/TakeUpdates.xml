@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer takes the updates of the components the site extends"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What a site does when its upstream components move on (docs/tools/Dev-AIDE.md, The Workspace with
+        git).</description>
+    <activity id="ataz2" actors="SoftwareDeveloper">
+        <action>reviews how far each repository is behind its source</action>
+    </activity>
+    <activity id="avrfb" actors="SoftwareDeveloper">
+        <action>pulls one repository or all of them</action>
+    </activity>
+    <activity id="aafp4" actors="SoftwareDeveloper">
+        <action>reviews the extensions, and the links of the designs, that the update broke</action>
+    </activity>
+    <activity id="afb6i" actors="SoftwareDeveloper SiteExtender">
+        <action>change each broken extension to fit the new version</action>
+    </activity>
+    <activity id="aq0fw" actors="SoftwareDeveloper">
+        <action>reviews what the update changed on the running instance</action>
+    </activity>
+</process-story>

@@ -32,16 +32,13 @@ fn call(verb_noun: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    moqui_core::service::call::sync_checked(
-        &format!("{SERVICES}.{verb_noun}"),
-        &parameters,
-        // the Tools screens grant the services by inheritance; called alone, each checks the Tools app and
-        // DATABASE_ADMIN itself
-        &moqui_core::service::call::CallOptions {
-            disable_authz: true,
-            ..moqui_core::service::call::CallOptions::default()
-        },
-    )
+    common::through_screen("component://tools/screen/Tools.xml", || {
+        moqui_core::service::call::sync_checked(
+            &format!("{SERVICES}.{verb_noun}"),
+            &parameters,
+            &moqui_core::service::call::CallOptions::default(),
+        )
+    })
     .unwrap_or_else(|err| panic!("{verb_noun}: {err}"))
 }
 
@@ -170,8 +167,8 @@ fn a_concurrent_index_job_runs_is_cancelled_through_the_backend_and_runs_again()
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
-    // Reuse the isolated catalog. Only key columns participate in uniqueness, and an
-    // expression or predicate must not look like a plain index on the remaining columns.
+    // Reuse the isolated catalog. Only key columns participate in uniqueness, so an included column is marked as one, and
+    // an expression or predicate must not look like a plain index on the remaining columns.
     sql(&facade, "CREATE TABLE compare_keys (a int, b text)");
     sql(
         &facade,
@@ -193,7 +190,7 @@ fn a_concurrent_index_job_runs_is_cancelled_through_the_backend_and_runs_again()
         .iter()
         .map(|row| to_plain_string(&row[1]))
         .collect();
-    assert_eq!(keys, ["a,<expression>", "a", "a,<partial>"]);
+    assert_eq!(keys, ["a,<expression>", "a,<include b>", "a,<partial>"]);
 
     let indexes = indexes_of(&facade, "enumeration");
     assert!(indexes.len() >= 2, "{indexes:?}");

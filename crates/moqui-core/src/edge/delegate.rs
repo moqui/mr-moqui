@@ -104,6 +104,41 @@ pub(crate) fn listed(name: &str) -> Option<Delegated> {
     Some(Delegated { entry, node })
 }
 
+/// Whether `name`, a service that a paired node's message named, may be called for that node: only one this node's conf
+/// delegates, which then runs on that node ([`sync_delegated`]). A name from another server is never reason enough to
+/// run a service here.
+pub fn delegates_name(factory: &ExecutionContextFactory, name: &str) -> bool {
+    super::settings(factory).delegates(&crate::service::call::canonical(name))
+}
+
+/// [`crate::service::sync`] of a service that a paired node's message named, inside that node's [`super::owner::with`]
+/// scope: it runs on that node. A call of a service that is not delegated would run here (see [`listed`]), so it is an
+/// error.
+///
+/// # Errors
+/// The service is not delegated, or its call failed.
+pub fn sync_delegated(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
+    if listed(&crate::service::call::canonical(name)).is_none() {
+        return Err(Error::new(format!(
+            "{name} is not a delegated service of this node, so it is not called for a paired node"
+        )));
+    }
+    crate::service::sync(name, parameters)
+}
+
+/// [`crate::service::sync`] of a service that an engine calls about an item, inside the [`super::owner::with`] scope of
+/// the item's owner: for a paired node's item only a delegated service, which runs on that node ([`sync_delegated`]), as
+/// its ids are that node's; for the server's own item as any call.
+///
+/// # Errors
+/// The item is a paired node's and the service is not delegated, or its call failed.
+pub fn sync_for_owner(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
+    match super::owner::scoped() {
+        Some(super::owner::Owner::Paired(_)) => sync_delegated(name, parameters),
+        Some(super::owner::Owner::Own) | None => crate::service::sync(name, parameters),
+    }
+}
+
 /// Send a delegated call of `name` to the node of `delegated` and wait for its answer: its result, or its errors added
 /// to this context's messages. The caller's transaction, if any, stays open while it waits (at most the link's answer
 /// timeout, 60 s).

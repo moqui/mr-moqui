@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<services>
+    <service verb="create" noun="Order">
+        <in-parameters>
+            <parameter name="storeId"/>
+            <parameter name="kind" required="true" default-value="sale"/>
+            <parameter name="items" type="List" required="true">
+                <parameter name="item" type="Map"><parameter name="quantity" type="BigDecimal"/></parameter>
+            </parameter>
+        </in-parameters>
+        <out-parameters><parameter name="orderId"/></out-parameters>
+        <actions><set field="orderId" value="1"/></actions>
+    </service>
+    <service verb="update" noun="Order" authenticate="anonymous-view">
+        <in-parameters><auto-parameters entity-name="surface.order.SurfaceOrder" include="nonpk"/><parameter name="orderId" required="true"/></in-parameters>
+        <actions><return/></actions>
+    </service>
+</services>

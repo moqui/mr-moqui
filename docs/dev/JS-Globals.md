@@ -66,7 +66,8 @@ The engine is quickjs-oxide. It has the ECMAScript built-ins: `Object`, `Array`,
 `Iterator`, the typed arrays, `ArrayBuffer`, `DataView`, the error classes, `encodeURIComponent` and the rest, and
 explicit resource management (`using`, `DisposableStack`, `AsyncDisposableStack`, `SuppressedError`,
 `Symbol.dispose`). Strings have `normalize(form)` (`"NFC"` by default, `"NFD"`, `"NFKC"`, `"NFKD"`), and a regular
-expression with the `u` flag has the Unicode properties (`\p{L}`, `\p{M}`, `\p{Nd}`). The framework adds these (`script/oxide/builtins.rs`), which a script may replace as it may any
+expression with the `u` flag has the Unicode properties (`\p{L}`, `\p{M}`, `\p{Nd}`). One match takes 200 million steps at most, about a
+second, and then throws an `InternalError`; a pattern somebody else wrote belongs in `StringUtilities.regexTest`. The framework adds these (`script/oxide/builtins.rs`), which a script may replace as it may any
 built-in:
 
 | Built-in | |
@@ -285,6 +286,8 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `textOrNull(v)` | Trimmed text, null when blank: for a field to write or a parameter to leave out |
 | `dec(v)` | A decimal, 0 for null and `""`; other text that is not a number throws. Not for checking input |
 | `yes(v)` | `true`, `"true"` or `"Y"`, and nothing else (not `basicConvert`'s rule, where `1` and `"y"` are true) |
+| `maskedAddress(v)` | An email address or phone number as shown before its owner signed in: `a•••@example.com`, `•••23` |
+| `maskedAddresses(list)` | Each of the addresses a choice is made of, masked and told apart: a little more of those that read the same (`ann•••@example.com`), then a number |
 | `likeText(v)` | A `like` pattern that finds the text anywhere, its `\`, `%` and `_` escaped. A new search uses the `contains` operator ([JS-Core-API, Conditions](JS-Core-API.md#conditions)) |
 | `unique(list)` | The distinct values in their first order, without null and `""` |
 | `quantityText(v)` | `#,##0.###` in the session's locale; `""` for null and `""` |
@@ -295,9 +298,12 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `dayKey(v)` | A time's day, `yyyy-MM-dd` in the session's zone, to compare and key; `""` for none |
 | `dayText(v)` | A time's day to read, `d MMM yyyy` in the session's zone; `""` for none. Timestamps only |
 | `calendarDateText(v)` | A `date` field's own day (midnight UTC), `yyyy-MM-dd`, in any session zone; `""` for null; not a time throws |
+| `calendarDayText(v)` | A `date` field's own day to read, `d MMM yyyy`, in any session zone; `""` for null; not a time throws |
 | `dayNumber(day)` | The day count since 1970-01-01 of a `yyyy-MM-dd`; null for anything else |
 | `active(row, date)` | Whether a dated row is in effect at a time (now for none): `[fromDate, thruDate)`. A date given that is not a time throws, so it never counts as in effect |
 | `rowInEffect(rows, date, rank)` | The row in effect with the highest rank, then the latest start; null for none |
+| `checkedFind(entity, map)`, `checkedOne(entity, map)`, `checkedRows(entity, map)` | A find under the current authorization and entity filters, its row, its rows |
+| `checkedOneWith(entity, key, match)`, `checkedRowsIn(entity, field, values, map)` | A checked key lookup with additional values verified on the row, or a checked set lookup that returns no rows for an empty set |
 | `find(entity, map)`, `one(entity, map)`, `rows(entity, map)` | A find with artifact authorization off, its row, its rows |
 | `oneWith(entity, key, match)` | The row of a whole primary key when it also has `match`'s values (a missing value matches none) |
 | `rowsIn(entity, field, values, map)` | The rows whose field is one of the values; none for none |
@@ -307,12 +313,16 @@ Keep `const L = text => ec.l10n.localize(text)` in each file: a table of `L("...
 | `refusal(code, reason, extra)` | A refusal as an answer: `{applied: false, reasonCode, reason, ...extra}`. Not Refusals.js's `refused`, an error to throw |
 | `denied(text)` | Refusals.js's: **returns** an error, which the caller throws (`throw denied("PERMISSION_DENIED: ...")`), a 403. Mantle's `EntityLib.denied(reason, message)` throws by itself: a call written for one does nothing, or the wrong thing, with the other |
 | `reasonCode(error)`, `check(test)` | A refusal's code (`error.reason`, else the `CODE:` of its text); whether a check passes, `{allowed, reasonCode}` |
-| `call(name, parameters)`, `probe(name, parameters)`, `errorsError()` | A service called with authorization off, its errors thrown; the same in its own transaction and error frame, for an expected failure; the errors left as an error to throw |
+| `call(name, parameters)`, `checkedCall(name, parameters)` | Call with service authorization, throwing any errors recorded in the message facade |
+| `probe(name, parameters)`, `checkedProbe(name, parameters)` | The same call in its own transaction and error frame, restoring the caller's errors even on a refusal |
+| `uncheckedCall(name, parameters)`, `uncheckedProbe(name, parameters)` | The two calls with authorization off for that one call, the user kept: for a write the service has checked itself, which the entity filters of the user's grant need not admit |
+| `errorsError()` | The errors left on the message facade as an error to throw |
 
-**The reads and calls turn authorization off**: the script checks its own permission first. A read or call that must
-keep authorization on calls `ec.entity.find` or `ec.service` itself, in a function of another name. `moqui lint --scripts` refuses a new local copy of one of these
+Use the checked reads for new work. The older `find`, `one`, `rows`, `oneWith` and `rowsIn` turn authorization off and
+need a separate check of the caller's access to the records. Service calls and probes keep the
+[nested service checks](JS-Service-Scripts.md#authorization). `moqui lint --scripts` refuses a new local copy of one of these
 functions ([JS-Types-Tooling](JS-Types-Tooling.md), `script-lib-copy`); the copies there were are being replaced where
-they are proved to answer the same (`plans/big-reviews1/scan/libeq.mjs`). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
+they are proved to answer the same (`node scripts/script-lib-copies.mjs` compares each with the library's). Mantle's `EntityLib.js` keeps its own (`money`, `amount`,
 `dateText`, `partyName`, the posting operations) beside the ones it shares.
 
 ## Helper objects
@@ -333,8 +343,10 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | `cleanHtml(text)` | The HTML cleaned as an `allow-html="safe"` parameter is |
 | `cleanChatHtml(text)` | The HTML cleaned for a chat message: the safe set, with an image only when its `src` is this server's `/richTextImage/<id>` |
 | `cleanMarkdown(text)` | Markdown whose rendered HTML holds nothing the safe set removes comes back as written; otherwise each piece of raw HTML that holds something it removes is cleaned to it (a block whole, an inline tag in its context), the markdown around it as it was. What `update#WikiPage` saves for an `md` page of a space without `allowAnyHtml`; `render#WikiPage` cleans again when it shows the page |
-| `regexTest(pattern, text, ignoreCase)` | Whether the text has a match of the pattern, matched in time linear in the text by the Rust `regex` syntax (no back-references or look-around), so a pattern a user writes cannot backtrack for as long as the request lasts (a forum's content rule). A pattern over 1000 characters or one that does not compile throws |
+| `regexTest(pattern, text, ignoreCase)` | Whether the text has a match of the pattern, matched in time linear in the text by the Rust `regex` syntax (no back-references or look-around), so a pattern a user writes cannot backtrack for as long as the request lasts (a forum's content rule). `\<` and `\>` are the characters, as in a `RegExp`. A pattern over 1000 characters or one that does not compile throws |
 | `regexMask(pattern, text, mask, ignoreCase)` | The text with each character of each match replaced by the first character of `mask` (`*` by default), matched as `regexTest` matches |
+| `stripTags(text, replacement)` | The text with each `<...>` replaced (by nothing by default), as `text.replace(/<[^>]*>/g, replacement)` gives, but in time linear in the text whatever it holds. Use it, not the pattern, on text a user or another system wrote, after cutting it to the length you keep. The result is text to show or search, never cleaned HTML (`cleanHtml`) |
+| `stripStyleScript(text, replacement)` | The text with each closed `<style>` and `<script>` element replaced, its content too, in linear time; before `stripTags` for the text of a mail |
 | `encodeForXmlAttribute(text, addZeroWidthSpaces)` | Text escaped for an XML attribute, characters above ASCII as character references |
 | `decodeFromXml(text)` | `&lt;`, `&gt;`, `&quot;`, `&apos;` and `&amp;` put back. Null for null |
 | `urlEncodeIfNeeded(text)` | URL-encoded unless it is already safe. A space is `+` |
@@ -389,15 +401,17 @@ helper functions above are also on the class Java has them on. Sources: `script/
 | Member | |
 |---|---|
 | `encodeHtml(text)` | HTML-escaped text: `& < > " '` and `{`, which is `&#123;` so that `{{ }}` in the text is not an expression of a qvt page (a Vue template); it reads as `{` in HTML text and attributes. Null is `""` |
-| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs |
+| `encodeHtmlJsSafe(text)` | HTML escapes (`{` among them) plus those a single-quoted JavaScript string needs: for text in the script of an attribute, such as `@click="$root.setUrl('...')"`, where the HTML escapes are read back before the script is |
 | `fieldValuesEncodeHtmlJsSafe(map)` | The map as a JavaScript object literal with its values escaped that way; `"null"` for what is not a map |
 | `ipMatches(patterns, address)` | The address matches one of the patterns. No patterns matches every address |
 | `isSafeSinglePathSegment(text)` | The text is one path segment of URL-safe characters |
 | `isSameOriginRedirect(url, configuredHost)` | The URL is a path on this server, or an `http(s)` URL whose host is `configuredHost` (else the webapp's `http-host`). The request's `Host` header does not count |
 | `lastPathSegment(path)` | The part after the last `/` or `\`. Null for null |
 | `reportSaveLocationProblem(location)` | Why a scheduled report may not be saved at the location (outside the conf's `report` `save-roots`, through `..`, in a component, the conf or a `.env` file), or null when it may |
+| `urlParts(text)` | `{scheme, host, port, path, query, userInfo}` of an absolute URL, read by the parser an outbound call uses, so a check of the host and the call agree; null for other text. The scheme and host are in lower case, an IPv6 host has no brackets, a number standing for an address is the address, and `port` is the scheme's default when none is written; `host`, `port`, `query` and `userInfo` are null when the URL has none. Use it, not a regular expression, to decide where a URL goes |
 | `isRestrictedGenericEntity(entityName)` | The entity, or a view over it, is one the generic tools (auto screens, data edit, data import) do not take from a request |
-| `isGenericWriteRefused(entityName, fieldName?)` | `isRestrictedGenericEntity`, or an entity only its own services write (the entity audit log, Monitor's recovery rows, drains, ingest keys, scrape targets and synthetic checks, the mail OAuth providers): a generic tool's write refuses it. With `fieldName`, also true when no generic write takes that field: a password field of the entity (`UserAccount`'s `currentPassword`, `passwordSalt` and the rest, by name or through a view), and an identity field of `UserAccount` (`username`, `emailAddress`, `externalUserId`, `publicKey`, `disabled`, `ipAllowed`, `requirePasswordChange` and the rest) |
+| `isGenericWriteRefused(entityName, fieldName?)` | `isRestrictedGenericEntity`, or an entity only its own services write (one whose definition says `generic-access="read"`, the entity audit log, Monitor's recovery rows, drains, ingest keys, scrape targets and synthetic checks, the mail OAuth providers): a generic tool's write refuses it. With `fieldName`, also true when no generic write takes that field: a password field of the entity (`UserAccount`'s `currentPassword`, `passwordSalt` and the rest, by name or through a view), and an identity field of `UserAccount` (`username`, `emailAddress`, `externalUserId`, `publicKey`, `disabled`, `ipAllowed`, `requirePasswordChange` and the rest) |
+| `genericRecord(plainValueMap)` | What an entity value's `getPlainValueMap` gives, as a generic tool shows it, each record in it by its `_entity`: without the password fields, `<field>IsSet` for an encrypted one, of `customFields` the ones the user sees, and without the records of an entity `isRestrictedGenericEntity` refuses. Null for null |
 | `simpleHttpStringRequest(location, body, contentType)` | The response text of a `POST` of the body, or of a `GET` with no body |
 | `simpleHttpMapRequest(location, parameters)` | The response text of a `POST` of the parameters as a form |
 
@@ -416,14 +430,20 @@ throws, so the write fails.
 | `assertDocumentCondition(condition)` | Throws for a data document link condition that is not empty unless the user has `DATABASE_ADMIN` |
 | `assertStoredTemplate(text, what)` | Throws for stored text that is a template (it has `${`) unless the user has `DATABASE_ADMIN`: an email template's sender or subject, an attachment's file name, a message remote's send URL, a subscreen row's menu title. `what` names the field in the message |
 | `assertTranslation(original, localized)` | Throws for a translation that adds a `${}` expression to its original, or a message key's template that holds one, unless the user has `DATABASE_ADMIN` |
-| `assertStoredExpression(text, what)` | Throws for a stored expression that is not empty unless the user has `DATABASE_ADMIN`: a filter map, an apply or attachment condition, an identity mapping's expression |
+| `assertStoredExpression(text, what)` | Throws for a stored expression that is not empty unless the user has `DATABASE_ADMIN`: a filter map, an apply or attachment condition, an identity mapping's expression, a database form's condition |
+| `assertFormAttribute(attributeName, value)` | Throws for a database form field's attribute that is not data (a text that is shown, a number, a flag, a date type or format) unless the user has `DATABASE_ADMIN` ([Db-Forms](../ui/Db-Forms.md#text-and-expressions)) |
+| `assertJobChange(jobName, serviceName, parameterName, parameterValue)` | Throws when the signed-in user has no recent sign-in and the job asks at its start, as it is stored or with the service or the parameter given: one that imports or exports a data snapshot or backs up the database, or whose service a component names in its conf's `recent-auth-job` ([Recent-Auth](../security/Recent-Auth.md)) |
+| `jobAsksRecentAuth(jobName)` | Whether starting the job, or any change of it, asks a person for a recent sign-in: the jobs of `assertJobChange`. What another job runs, its service and parameters, asks by the entity's rule (`JobRecentAuth.js`) |
+| `assertRecentAuth()` | Throws, and sets the header a browser asks by, when the signed-in user has no sign-in of the last five minutes, for a service that gives access, takes a copy of everything or the like. A caller with authorization disabled passes: call it in the service's own script, as a nested service call has authorization on again ([Recent-Auth](../security/Recent-Auth.md)) |
+| `recentAuthAnswered(fn)` | `fn()`, in which `assertRecentAuth` asks nobody, and what it returned: for a grant of access that a rule gives (a hire's groups, an accepted invitation's), or the rows of work whose person was asked as it began. Only in a service's own code, or with authorization disabled |
+| `assertOwnPreference(userId, preferenceKey, preferenceValue)` | Throws for a value of a preference that only its user sets (`own-preference` in a component's conf), but for those the conf lets others set, unless it is that user who is at work here. The rule `UserPreferenceOwn` asks it at each write of a `UserPreference` |
 | `privilegedGroups()` | The effective privileged group ids, sorted |
 | `sealedPermissions()` | The effective sealed permission ids, sorted |
-| `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. It checks no authority: the caller does |
+| `endUserSessions(userId, visitIds)` | Ends the web sessions of the user for the visits named, or all of them with none; the number ended. With none, in a transaction, those begun until it commits end then too. It checks no authority: the caller does |
 | `seedLoadRunning()` | Whether a seed or install load runs here (an entity data load of a location that does not restrict sensitive entities: the CLI's, a deploy's, a component's data files), not a Tools load, an entity sync or a load of a request's text. The endpoint-change rule (`admin/EndpointSecrets.js`) lets only such a load keep a stored secret beside a new address |
 | `assertUsernameFree(username, userId)` | The `UserAccountCanonicalUsername` rule's check of a write of a username: its canonical form (NFKC, trimmed, case folded; [Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md)) to store, or null for a name that collides with another account's during a seed or install load (no account of that form then keeps one). Throws when another account has the form outside such a load |
 | `assertCanonicalForm(username, canonicalUsername)` | The same rule's check of a write that gives `canonicalUsername` without the username (the framework's fill or clear of it): it must be the username's canonical form, or null. Throws otherwise |
-| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access` and `privileged_member`; another kind throws |
+| `noteSecurityEvent(event, detail)` | Record a security event for the alert to a channel outside the server ([Incident-Response](../security/Incident-Response.md)): the `moqui.security.events` counter and a warning on the `moqui::security::event` log target. A script records only `revoke_all_access`, `privileged_member` and `factor_recovery`; another kind throws |
 
 ## MNode
 
@@ -471,7 +491,7 @@ A node kept in the context keeps its methods. The form, service and entity defin
 
 | Global | |
 |---|---|
-| `System.getProperty(name)` | A system property or environment value, null when it is not set or empty, null for a conf attribute's environment name (`moqui_conf__...`: read the conf with `ec.factory.getConfValue`, [JS-Core-API](JS-Core-API.md)), and null for a name of a password, secret, token, credential or key (`_key`, `_pass`, `_pw`, `crypt`), so the crypt pass, the session key and passwords given in the environment never reach a script; a credential a script sends to another server (`pass@client-secret`) is named to `RestClient.addPropertyHeader` ([JS-Core-API](JS-Core-API.md)), which sends it without returning it |
+| `System.getProperty(name)` | A system property or environment value, null when it is not set or empty, null for a conf attribute's environment name (`moqui_conf__...`: read the conf with `ec.factory.getConfValue`, [JS-Core-API](JS-Core-API.md)), and null for a name of a password, secret, token, credential or key (`_key`, `_pass`, `_pw`, `crypt`), so the crypt pass, the session key and passwords given in the environment never reach a script; a credential a script sends to another server (`pass@client-secret`) is named to `RestClient.addPropertyHeader` or, for a key in the URL, `addPropertyParameter` ([JS-Core-API](JS-Core-API.md)), which send it without returning it |
 | `System.isPropertySet(name)` | Whether a property, a secret one too, has a value other than the `CHANGEME` placeholder; the value is not returned |
 | `System.propertyMatches(name, given)` | Whether `given` is the property's value, compared by digest in constant time on the server; a value written `sha256:<hex>` is the secret's SHA-256 digest, which `given` is hashed and compared with (a PASS authority's client secret, kept so the server does not hold it); false when either is empty or the value is the `CHANGEME` placeholder (or ends with it). For a client secret a caller presents |
 | `System.secretEquals(given, expected)` | Whether two texts are equal, compared in constant time by digest; false when either is null or empty. Use it, never `===`, to check a secret, a MAC, a digest or a token a script holds (a SIP digest response), since `===` stops at the first byte that differs ([Sealed-Secrets §3.6](../../plans/archive/Sealed-Secrets.md#36-sign-in-core)) |

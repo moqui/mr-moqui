@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Security Administrator looks after accounts and how people sign in"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>System, Security and Visits. How a person signs in is in the framework's story
+        (framework:story/SignIn).</description>
+    <activity id="a39uu" actors="framework:SecurityAdministrator">
+        <condition>When someone needs access of their own</condition>
+        <action>creates an account</action>
+    </activity>
+    <activity id="a9sne" actors="framework:SecurityAdministrator">
+        <action>changes an account's details, groups, preferences and notifications</action>
+    </activity>
+    <activity id="aa31m" actors="framework:SecurityAdministrator">
+        <condition>If someone cannot sign in</condition>
+        <action>sets a new password or has one sent to them by mail</action>
+    </activity>
+    <activity id="ak8td" actors="framework:SecurityAdministrator">
+        <action>adds second factors to an account and ends them</action>
+    </activity>
+    <activity id="apj2i" actors="framework:SecurityAdministrator">
+        <condition>When an account is not to be used</condition>
+        <action>disables it, and enables it again</action>
+    </activity>
+    <activity id="az6hv" actors="framework:SecurityAdministrator">
+        <condition>If they have to see what a user sees</condition>
+        <action>signs in as that user</action>
+    </activity>
+    <activity id="a179t" actors="framework:SecurityAdministrator">
+        <action>reviews an account's sign-ins, changes and the limits it ran into, and lifts a limit</action>
+    </activity>
+    <break/>
+    <activity id="aecd0" actors="framework:SecurityAdministrator">
+        <action>reviews the rules people sign in by, and changes what a group's members need</action>
+    </activity>
+    <activity id="a955t" actors="framework:SecurityAdministrator">
+        <condition>If people sign in with their organization's identity provider</condition>
+        <action>records the provider, and which accounts and groups its users get</action>
+    </activity>
+    <activity id="a6ent" actors="framework:SecurityAdministrator">
+        <action>tests the provider and puts it in use, or takes it out</action>
+    </activity>
+    <break/>
+    <activity id="azr0z" actors="framework:SecurityAdministrator">
+        <action>reviews who is signed in, from where, and what they visited</action>
+    </activity>
+    <activity id="av4jy" actors="framework:SecurityAdministrator">
+        <condition>If a session is not to go on</condition>
+        <action>ends it</action>
+    </activity>
+    <activity id="azg0w" actors="framework:SecurityAdministrator">
+        <action>reviews the server's keys and their age, and replaces one</action>
+    </activity>
+    <activity id="a5ayw" actors="framework:Operator">
+        <condition>If a client is kept out by mistake</condition>
+        <action>reviews who is kept out and by which rule, and lets the client in again</action>
+    </activity>
+</process-story>

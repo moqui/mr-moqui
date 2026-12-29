@@ -141,7 +141,7 @@ fn send_bridge_typing(
                 continue;
             }
         };
-        if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+        if super::is_stopped(&factory, facade, &row) {
             continue;
         }
         let info = bridge_info(&row);
@@ -276,7 +276,7 @@ fn send_bridge_read(
                 continue;
             }
         };
-        if text_of(&row, "statusId").as_deref() == Some("CbsDisabled") {
+        if super::is_stopped(&factory, facade, &row) {
             continue;
         }
         let info = bridge_info(&row);
@@ -322,7 +322,7 @@ pub fn sweep_contents(factory: &ExecutionContextFactory, facade: &EntityFacade, 
     let before = now - CONTENT_SWEEP_AGE_MILLIS;
     let rows = facade.find(DELIVERY).and_then(|find| {
         find.condition(Condition::is_not_null("providerContentId"))
-            .condition(Condition::not_equals("statusEnumId", Value::string("CdsPending")))
+            .condition(Condition::not_equals("statusId", Value::string("CdsPending")))
             .condition(Condition::less("lastAttemptDate", stamp(before)))
             .condition(Condition::or(vec![
                 Condition::is_null("leaseExpireDate"),

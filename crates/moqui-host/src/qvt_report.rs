@@ -13,55 +13,17 @@
  */
 
 //! `moqui lint --screens --qvt-static`: the compatibility report of `plans/archive/QvtServerStatic.md` for every screen file below the
-//! framework and the components. It needs the entity model (forms take their fields from it) and no database, so the entity facade
-//! here has a driver that has no connection. A screen is checked as if it were marked `server-static="qvt"`: eligibility, the
+//! framework and the components. It needs the entity model (forms take their fields from it) and no database
+//! ([`crate::devtools_cmd::model_only_in`]). A screen is checked as if it were marked `server-static="qvt"`: eligibility, the
 //! expressions its static macros write (the `oxc_parser` walk), the work the macros could not write, and the `always-actions` and
 //! `pre-actions` that repeat on the form request. The full check, which renders with real actions, is
 //! `moqui_core::screen::statics::static_report` with `full` and a database.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
-use moqui_core::context::ExecutionContextFactory;
-use moqui_core::driver::{DbConnection, DbDriver};
 use moqui_core::screen::statics::{static_reports_for_files, FileReport};
-use moqui_core::transaction::PoolConfig;
 use moqui_lib::error::Error;
 use moqui_lib::node::MNode;
-
-use crate::db::entity_facade::{attach, open_entity_facade};
-
-/// A driver for a run that reads the model and never the data.
-pub(crate) struct ModelOnly;
-
-impl DbDriver for ModelOnly {
-    fn connect(&self) -> Result<Box<dyn DbConnection>, Error> {
-        Err(Error::new("this run reads the entity model only and has no database"))
-    }
-}
-
-/// A factory booted as for a server, with an entity facade over [`ModelOnly`]: the model loads and no data is read. The facade is
-/// model-only, so every table counts as absent and a find returns nothing; without that each `SubscreensItem` read fails, no
-/// screen definition stays cached, and each `//` link search loads every screen again.
-///
-/// # Errors
-///
-/// Returns an error when the factory or the entity model does not load.
-pub(crate) fn model_only_factory(runtime: &Path, framework: &Path) -> Result<Arc<ExecutionContextFactory>, Error> {
-    let factory =
-        ExecutionContextFactory::boot_with_framework(runtime, framework).map_err(|err| Error::new(err.to_string()))?;
-    let pool = PoolConfig {
-        min: 0,
-        max: 1,
-        reserve: 0,
-        acquire_timeout: std::time::Duration::from_millis(10),
-        ..Default::default()
-    };
-    let facade = open_entity_facade(framework, Arc::new(ModelOnly), pool)?;
-    facade.set_model_only();
-    attach(&factory, facade);
-    Ok(factory)
-}
 
 /// Component directories whose screens are scanned: each component set's directory (`context::layout`), but of the
 /// dev set each component but a template, whose names are placeholders (the dev set's `template`). The framework
@@ -93,29 +55,24 @@ fn scanned_component(dir: &Path) -> bool {
 
 /// Screen files below `roots`: `*.xml` in a `screen` directory whose root element is `screen`.
 pub(crate) fn screen_files(roots: &[PathBuf]) -> Vec<PathBuf> {
+    let enters = |name: &str| !name.starts_with('.') && !matches!(name, "node_modules" | "build" | "libs");
     let mut found = Vec::new();
-    let mut stack: Vec<(PathBuf, bool)> = roots.iter().map(|root| (root.clone(), false)).collect();
-    while let Some((dir, in_screen)) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
+    for root in roots {
+        let takes = |path: &Path| {
+            let in_screen = path
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::parent)
+                .is_some_and(|dirs| dirs.iter().any(|dir| dir == "screen"));
+            in_screen
+                && path.extension().is_some_and(|ext| ext == "xml")
+                && std::fs::read_to_string(path).is_ok_and(|text| {
+                    MNode::parse_root_only(&path.to_string_lossy(), &text).is_ok_and(|root| root.has_name("screen"))
+                })
         };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
-                if name.starts_with('.') || name == "node_modules" || name == "build" || name == "libs" {
-                    continue;
-                }
-                stack.push((path, in_screen || name == "screen"));
-            } else if in_screen && name.ends_with(".xml") {
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    if MNode::parse_root_only(&path.to_string_lossy(), &text).is_ok_and(|root| root.has_name("screen"))
-                    {
-                        found.push(path);
-                    }
-                }
-            }
-        }
+        // a root that cannot be read has no screens
+        found
+            .extend(moqui_devkit::walk::project_files(std::slice::from_ref(root), &enters, &takes).unwrap_or_default());
     }
     found.sort();
     found.dedup();
@@ -128,7 +85,11 @@ pub(crate) fn screen_files(roots: &[PathBuf]) -> Vec<PathBuf> {
 ///
 /// Returns an error when the factory or the entity model does not load.
 pub fn qvt_static_reports(runtime: &Path, framework: &Path) -> Result<Vec<FileReport>, Error> {
-    let factory = model_only_factory(runtime, framework)?;
+    let factory = crate::devtools_cmd::model_only_in(&moqui_devkit::project::ModelDirs {
+        runtime: runtime.to_path_buf(),
+        framework: framework.to_path_buf(),
+        framework_component: None,
+    })?;
     let roots = component_roots(runtime, framework);
     let mut files: Vec<String> = screen_files(&roots)
         .into_iter()

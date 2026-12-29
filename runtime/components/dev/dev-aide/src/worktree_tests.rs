@@ -15,8 +15,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    default_branch, ending, in_worktrees, kept_submodules, redirects, removal_refusal, session_refusal, tag_of,
-    worktree_dir, Ending,
+    default_branch, ending, in_worktrees, kept_submodules, may_discard, redirects, removal_refusal, session_refusal,
+    tag_of, worktree_dir, Ending,
 };
 use crate::git::{parse_status, Git};
 use crate::roots::{Root, RootKind};
@@ -35,12 +35,15 @@ fn rooted(id: &str, path: &str, worktree_of: Option<&str>, conversation: Option<
         upstream: false,
         read_only: false,
         developed: false,
+        developed_set: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,
         worktree_of: worktree_of.map(str::to_string),
         conversation_id: conversation.map(str::to_string),
         worktree_user_id: worktree_of.and(user).map(str::to_string),
+        discovered: false,
+        instructions_trusted: None,
         hosted_branch: None,
     }
 }
@@ -225,4 +228,86 @@ fn a_worktree_of_an_ended_session_goes_only_when_clean() {
     assert_eq!(ending(None, true), Ending::Remove);
     assert_eq!(ending(Some("changes"), false), Ending::Keep { tell: true });
     assert_eq!(ending(Some("changes"), true), Ending::Keep { tell: false });
+}
+
+/// A worker's worktree begins at its manager's commit by its whole hash, and at nothing git would read as a name or an option.
+#[test]
+fn a_start_point_is_a_whole_commit_hash_for_a_new_branch() {
+    let sha1 = "0123456789abcdef0123456789abcdef01234567";
+    let sha256 = "a".repeat(64);
+    assert_eq!(super::start_point("", false).unwrap(), None);
+    assert_eq!(super::start_point(&format!(" {sha1} "), false).unwrap(), Some(sha1));
+    assert_eq!(super::start_point(&sha256, false).unwrap(), Some(sha256.as_str()));
+    for bad in [
+        "HEAD",
+        "main",
+        "--orphan",
+        "0123456",
+        &format!("{sha1}0"),
+        &sha1.replace('0', "g"),
+    ] {
+        assert!(super::start_point(bad, false).is_err(), "{bad}");
+    }
+    assert!(
+        super::start_point(sha1, true).is_err(),
+        "an existing branch is where it is"
+    );
+}
+
+/// The rows kept of a gone conversation, a removed worktree's and the AGENTS.md files it was told of, are swept, each
+/// entity by itself; a conversation that is there keeps its own; where the rows cannot be read the sweep only logs.
+#[test]
+fn the_rows_of_a_gone_conversation_are_swept() {
+    let (_ec, context) = crate::workspace::Context::of_roots(Vec::new());
+    let facade = &context.facade;
+    let row = |entity: &str, fields: &[(&str, &str)]| {
+        let mut row = facade.make_value(entity).unwrap();
+        for (field, value) in fields {
+            row.set(*field, moqui_lib::object::Value::string(*value));
+        }
+        row.create(facade).unwrap();
+    };
+    row(super::CONVERSATION, &[("conversationId", "kept")]);
+    for (id, conversation) in [("G1", "gone"), ("G2", "kept")] {
+        row(super::GONE, &[("worktreeGoneId", id), ("conversationId", conversation)]);
+    }
+    for (id, conversation) in [("N1", "gone"), ("N2", "gone"), ("N3", "kept")] {
+        row(
+            "moqui.dev.DevAideAgentsFileNamed",
+            &[
+                ("namedId", id),
+                ("conversationId", conversation),
+                ("fileName", "a:b/AGENTS.md"),
+            ],
+        );
+    }
+    super::sweep_gone(&context);
+    let left = |entity: &str| -> Vec<String> {
+        facade
+            .find(entity)
+            .unwrap()
+            .list()
+            .unwrap()
+            .iter()
+            .map(|row| moqui_lib::object::to_plain_string(row.get("conversationId").unwrap()))
+            .collect()
+    };
+    assert_eq!(left(super::GONE), ["kept"]);
+    assert_eq!(left("moqui.dev.DevAideAgentsFileNamed"), ["kept"]);
+    // a database with neither entity: logged, and nothing stops
+    let (_ec, mut bare) = crate::workspace::Context::of_roots(Vec::new());
+    bare.facade = moqui_core::testing::open();
+    super::sweep_gone(&bare);
+}
+
+/// The changes in a worktree are thrown away by who made it; those of a tree that is no worktree by whoever may write there.
+#[test]
+fn a_worktrees_changes_are_its_makers_to_discard() {
+    let ec = moqui_core::context::ExecutionContextFactory::test_context();
+    let _entered = ec.enter();
+    assert!(may_discard(&root("main", None, None)).is_ok());
+    let why = may_discard(&root("main-1", Some("main"), Some("C1")))
+        .unwrap_err()
+        .to_string();
+    assert!(why.contains("main-1 is another person's worktree"), "{why}");
 }

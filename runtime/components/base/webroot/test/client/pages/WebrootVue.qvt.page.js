@@ -1,6 +1,5 @@
 // The qvt components, in the page. Was js/WebrootVue.qvt.test.js.
 // WebrootVue.qvt.js starts the Vue app only when the page has #moqui-config plus Vue and Quasar. This page has none of those.
-// MoquiQzComponent.js is fetched inside its test, after qz is set. Loaded earlier, the file returns without the component.
 const compiler = globalThis.VueCompilerDOM;
 const qvt = moqui.qvt;
 
@@ -287,10 +286,10 @@ test("the shell mounts: links, dark mode, and the latest page address", async ()
 
 });
 
-test("theme footer columns have a full-width row as their immediate parent", () => {
-    // Quasar's .row > .col-md-6 selector needs a DOM parent, not display:contents.
-    assert.match(qvt.components["m-qapps-root"].template,
-        /<div v-html="shell.footerHtml" class="row full-width"><\/div>/);
+test("the version link follows Logout in the account menu and takes no page space", () => {
+    const shell = qvt.components["m-qapps-root"].template;
+    assert.match(shell, /shell\.logoutUrl[\s\S]*?<q-separator><\/q-separator>\s*<a [^>]*id="m-built-on"[^>]*>{{shell\.builtOn}}<\/a>\s*<\/q-list><\/q-menu>/);
+    assert.equal(shell.includes("<q-footer"), false);
 });
 
 test("the router stand-in resolves what Quasar asks and pushes through setUrl", async () => {
@@ -355,6 +354,22 @@ test("loadComponent picks the handler from X-Moqui-Qvt and caches by Cache-Contr
     const stat = await load({ path: "/apps/E" });
     assert.equal(stat.template, "static:<p/>");
     moqui.request = original;
+});
+
+// v5.0.0-4.2.5
+test("loadComponent sends a query longer than the server takes in an address as the body", async () => {
+    const original = moqui.request, asked = [];
+    moqui.request = (url, options) => { asked.push([url, options.method, options.params]); return answer("<p/>", { "X-Moqui-Qvt": "merged-fragment", "Cache-Control": "no-store" }); };
+    const load = (info) => new Promise((resolve) => moqui.loadComponent(info, resolve, "id1"));
+    const long = "ids=" + "1".repeat(moqui.maxUriLength());
+    try {
+        await load({ path: "/apps/Long", search: "a=1" });
+        await load({ path: "/apps/Long", search: long });
+        await load({ path: "/apps/Long", search: long, bodyParameters: { b: "2 3" } });
+    } finally { moqui.request = original; }
+    assert.deepEqual(asked[0], ["/apps/Long.qvt?a=1", undefined, undefined]);
+    assert.deepEqual(asked[1], ["/apps/Long.qvt", "POST", long]);
+    assert.deepEqual(asked[2], ["/apps/Long.qvt", "POST", long + "&b=2%203"]);
 });
 
 test("a qvt answer that begins with define( is a template, never a script; only a qjs answer is run", async () => {
@@ -434,6 +449,67 @@ test("a qvt answer goes where its JSON says only when it is application/json, an
     }
 });
 
+test("a screen the server refuses says why in its place, in words without the code, and any other failure stays a notice", async () => {
+    const original = moqui.request;
+    const originalError = moqui.handleAjaxError;
+    const failures = [];
+    moqui.handleAjaxError = (err) => failures.push(err.status);
+    const answers = {
+        "/apps/Closed.qvt": { status: 403, text: '<div class="alert m-screen-errors" role="alert"><div>Error: ORGANIZATION_DENIED: Not this &lt;b&gt;organization&lt;/b&gt;</div><div>Note: ask for it</div></div>' },
+        "/apps/Hidden.qvt": { status: 403, text: "", json: { errors: 'View not permitted for path ["apps", "Hidden"]' } },
+        "/apps/Gone.qvt": { status: 404, text: "" }, "/apps/Broken.qvt": { status: 500, text: "" } };
+    moqui.request = (url) => Promise.reject(answers[url]);
+    const shown = async (path) => {
+        const comp = await new Promise((resolve) => moqui.loadComponent({ path }, resolve));
+        const drawn = comp.render();
+        assert.equal(drawn.props.role, "alert");
+        return drawn.children.map((line) => line.children);
+    };
+    // the page has no Vue: a render function asks it only for h
+    const originalVue = window.Vue;
+    window.Vue = { h: (tag, props, children) => Array.isArray(props) || typeof props === "string" ? { tag, props: {}, children: props } : { tag, props, children } };
+    try {
+        assert.deepEqual(await shown("/apps/Closed"), ["Not this <b>organization</b>", "Note: ask for it"]);
+        assert.deepEqual(await shown("/apps/Hidden"), ["You may not open this page"]);
+        assert.deepEqual(await shown("/apps/Gone"), ["There is no page at this address"]);
+        assert.deepEqual(failures, []);
+        moqui.loadComponent({ path: "/apps/Broken" }, () => assert.fail("a server error gives no component"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.deepEqual(failures, [500]);
+    } finally {
+        moqui.request = original;
+        moqui.handleAjaxError = originalError;
+        if (originalVue === undefined) delete window.Vue;
+        else window.Vue = originalVue;
+    }
+});
+
+test("an m-form sends the values of its number inputs as the server reads them in the user's locale", async () => {
+    const formOptions = qvt.components["m-form"];
+    const originalFetch = globalThis.fetch;
+    const el = document.createElement("form");
+    el.innerHTML = '<input type="number" step="any" name="weight"><input type="number" step="any" name="amount"><input name="total">';
+    const form = Object.assign(formOptions.data.call({ fieldsInitial: { weight: "1.234", amount: "65000.5", total: "1.234" } }), formOptions.methods, {
+        method: "POST", action: "/save", $refs: { qForm: { $el: el } }, $emit() {},
+        $root: { loading: 0, appRootPath: "", moquiSessionToken: "t", getCsrfToken() {} }
+    });
+    let sent;
+    try {
+        moqui.setNumberSeparators("de-DE");
+        await new Promise((resolve) => {
+            globalThis.fetch = (url, init) => { sent = init.body; return Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } })); };
+            form.handleResponse = resolve;
+            form.submitGo();
+        });
+    } finally {
+        moqui.setNumberSeparators("en-US");
+        globalThis.fetch = originalFetch;
+    }
+    assert.deepEqual(["weight", "amount", "total"].map((name) => sent.get(name)), ["1.2340", "65000.5", "1.234"]);
+    // what the form shows stays as it was typed
+    assert.equal(form.fields.weight, "1.234");
+});
+
 test("an m-form answer is read as JSON only when it is application/json, and its redirect followed only when it is a followable link", async () => {
     const formOptions = qvt.components["m-form"];
     const originalFetch = globalThis.fetch;
@@ -492,6 +568,8 @@ test("a message info with a link notifies with a button that follows it: an app 
             { message: "Mail sent", link: "https://mail.example.org/m/1" }, "plain", { message: "no link", type: "info" }]), true);
         assert.deepEqual(seen.map((o) => [o.message, o.type, o.actions ? o.actions[0].label : null]),
             [["Task created", "positive", "Open task"], ["Mail sent", "info", "Open"], ["plain", "info", null], ["no link", "info", null]]);
+        // the button has the notification's own text color, dark on a light one
+        assert.equal(seen[0].actions[0].color, undefined);
         seen[0].actions[0].handler();
         seen[1].actions[0].handler();
         assert.deepEqual(went, ["/qapps/Hub/Task/T1"]);
@@ -508,22 +586,11 @@ test("a message info with a link notifies with a button that follows it: an app 
         assert.deepEqual(opened.length, 1, JSON.stringify(opened));
         assert.deepEqual(went.length, 3, JSON.stringify(went));
         assert.equal(moqui.followableLink("tel:+15551234"), "tel:+15551234");
-        assert.equal(moqui.followableLink("java\nscript:alert(1)"), null);
+        for (const link of ["java\nscript:alert(1)", "/apps\t/x", "/apps/x\n", "https://example.com/\u0085"]) assert.equal(moqui.followableLink(link), null);
     } finally {
         delete moqui.webrootVue;
         globalThis.open = savedOpen;
     }
-});
-
-test("the QZ Tray component compiles and defines the print functions", async () => {
-    globalThis.qz = { websocket: { isActive: () => false }, security: {}, printers: {}, api: {}, configs: {}, print() {} };
-    // The file returns without the component when qz is missing, so it is evaluated here, after qz is set.
-    eval(await (await fetch("/js/MoquiQzComponent.js")).text());
-    const errors = [];
-    compiler.compile(moqui.qzComponent.template, { mode: "function", onError: (err) => errors.push(err.message) });
-    assert.deepEqual(errors, []);
-    ["printUrlMain", "printUrlLabel", "printUrlFile", "getQzConfig", "isQzActive"].forEach((name) => assert.equal(typeof moqui[name], "function", name));
-    delete globalThis.qz;
 });
 
 test("an m-form keeps its own field errors and leaves the rest to notify", () => {
@@ -855,7 +922,7 @@ test("the tray refreshes a tab's screen in place when it has shellRefresh, and l
     assert.deepEqual(calls.slice(3), ["logged"]);
     // the tray's reload of a tab goes through it
     const tray = qvt.components["m-shell-tray"].methods;
-    tray.reload.call({ containers: { chat: { shellRefresh: () => calls.push("tray"), reload: () => calls.push("tray reload") } } }, "chat");
+    tray.reload.call({ idOf: (key) => key + " 1", containers: { "chat 1": { shellRefresh: () => calls.push("tray"), reload: () => calls.push("tray reload") } } }, "chat");
     assert.equal(calls[4], "tray");
 });
 

@@ -42,12 +42,16 @@ spec({
             // mr-boss plan/impl-projects.md), which the merge decides as the reviewer, with authorization on
             const make = (entity, fields) => { const row = ec.entity.makeValue(entity); row.setFields(fields, true, null, null); row.create() }
             make("moqui.security.UserGroup", { userGroupId: "SPEC_GIT_" + RUN, description: "Spec git pushers" })
-            make("moqui.security.UserGroupMember", { userGroupId: "SPEC_GIT_" + RUN, userId: "gitReviewer", fromDate: new Date(Date.now() - 60000) })
-            make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_GIT_" + RUN, description: "Spec repository" })
-            make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_GIT_" + RUN, artifactName: REPO, artifactTypeEnumId: "AT_GIT_REPOSITORY",
-                nameIsPattern: "N", inheritAuthz: "N" })
-            make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_GIT_" + RUN, userGroupId: "SPEC_GIT_" + RUN, artifactGroupId: "SPEC_GIT_" + RUN,
-                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            // The author administers the branch rules. Both principals need authority on this repository.
+            for (const userId of ["gitAuthor", "gitReviewer"])
+                make("moqui.security.UserGroupMember", { userGroupId: "SPEC_GIT_" + RUN, userId, fromDate: new Date(Date.now() - 60000) })
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", { artifactGroupId: "SPEC_GIT_" + RUN, description: "Spec repository" })
+                make("moqui.security.ArtifactGroupMember", { artifactGroupId: "SPEC_GIT_" + RUN, artifactName: REPO, artifactTypeEnumId: "AT_GIT_REPOSITORY",
+                    nameIsPattern: "N", inheritAuthz: "N" })
+                make("moqui.security.ArtifactAuthz", { artifactAuthzId: "SPEC_GIT_" + RUN, userGroupId: "SPEC_GIT_" + RUN, artifactGroupId: "SPEC_GIT_" + RUN,
+                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL" })
+            })
         } finally {
             ec.artifactExecution.enableAuthz()
         }
@@ -94,7 +98,11 @@ feature("a merge request waits for its review and check, then merges", {
         ec.user.internalLoginUser("gitReviewer")
         const waiting = review("find#MergeRequests", { waitingForUserId: "gitReviewer" }).mergeRequestList
             .filter((row) => row.repositoryId === REPO)
-        review("submit#MergeRequestReview", { mergeRequestId, decision: "approve", note: "Fine" })
+        // an approval names the head its reviewer read: one of another commit is not recorded
+        const shown = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one().headCommitId
+        const ofAnother = errorsOf("submit#MergeRequestReview", REVIEW, { mergeRequestId, decision: "approve", expectedHeadCommitId: first })
+        const beforeReview = review("get#MergeRequest", { mergeRequestId }).approvalCount
+        review("submit#MergeRequestReview", { mergeRequestId, decision: "approve", note: "Fine", expectedHeadCommitId: shown })
         ec.user.internalLoginUser("gitAuthor")
         const waitingCheck = errorsOf("merge#MergeRequest", REVIEW, { mergeRequestId })
         const head = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one().headCommitId
@@ -113,13 +121,15 @@ feature("a merge request waits for its review and check, then merges", {
         }
         const row = ec.entity.find("moqui.resource.GitMergeRequest").condition("mergeRequestId", mergeRequestId).one()
         const after = git("get#GitCompare", { repositoryId: REPO, base: "release", head: "main" })
-        return { created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }
+        return { created, waitingApproval, direct, waiting, ofAnother, beforeReview, waitingCheck, detail, moved, merged, mergeError, row, after }
     },
-    then({ created, waitingApproval, direct, waiting, waitingCheck, detail, moved, merged, mergeError, row, after }) {
+    then({ created, waitingApproval, direct, waiting, ofAnother, beforeReview, waitingCheck, detail, moved, merged, mergeError, row, after }) {
         created.mergeRequestNum == 1
         waitingApproval.includes("0 of 1 approvals")
         direct.includes("protected branch")
         waiting.length == 1
+        ofAnother.includes("GitStaleRef")
+        beforeReview == 0
         waitingCheck.includes("checks not passed: ci/build")
         detail.canMerge == true
         moved.aheadBy == 0

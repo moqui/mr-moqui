@@ -49,6 +49,8 @@ pub struct LocalModelRow {
     /// A catalog model's own files location, resolved: the directory its files are read from in place of its directory
     /// in the store.
     pub files_location: Option<String>,
+    /// Use in place: never write to or remove files in the supplied directory.
+    pub files_in_place: bool,
     /// Whether the files location was a mount point (another disk's) when it was set: it is refused while nothing is
     /// mounted on it. `None` for a row set some other way (a data load): the engine finds out at its first take.
     pub files_mounted: Option<bool>,
@@ -94,6 +96,7 @@ impl LocalModelRow {
             description: text_of(row, "description"),
             location: text_of(row, "location"),
             files_location: text_of(row, "filesLocation"),
+            files_in_place: text_of(row, "filesInPlace").as_deref() == Some("Y"),
             files_mounted: match text_of(row, "filesMounted").as_deref() {
                 Some("Y") => Some(true),
                 Some("N") => Some(false),
@@ -138,7 +141,7 @@ impl LocalModelRow {
         format!(
             "{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}\u{1}{:?}",
             self.location,
-            self.files_location,
+            (&self.files_location, self.files_in_place),
             self.files_mounted,
             self.mode,
             self.script_location,

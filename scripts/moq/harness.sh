@@ -3,10 +3,11 @@
 
 # ========== agent harness setups ==========
 
-# A setup makes this checkout's agent instructions, AGENTS.md and .agents/skills (the repositories keep no harness's
-# own files), visible to one agent harness: name|description. Each is a task (group Harness), listed on one line of
-# the task list, with a task_<name> function and a help_<name> text below. What a setup makes goes where git ignores
-# it (.claude/ is in .gitignore, target/ is the build's).
+# A setup makes this checkout's agent instructions, AGENTS.md and .agents/skills, visible to one agent harness:
+# name|description. The repositories keep no harness's own files but Claude Code's .claude/settings.json and its hook, which
+# lock the approved journeys. Each setup is a task (group Harness), listed on one line of the task list, with a task_<name>
+# function and a help_<name> text below. What a setup makes goes where git ignores it (all else of .claude/ is in
+# .gitignore, target/ is the build's).
 HARNESSES='claude-code|Link the skills of .agents/skills into .claude/skills for Claude Code (CLI, and the desktop Code tab)
 claude-desktop|Zip each skill of .agents/skills into target/claude-desktop to upload in the Claude Desktop app
 codex-cli|Show how to use this checkout with Codex CLI

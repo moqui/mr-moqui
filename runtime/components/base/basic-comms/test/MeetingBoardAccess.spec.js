@@ -72,6 +72,67 @@ feature("a meeting board grant follows the board, the leg, the room membership a
     }
 })
 
+feature("a room member with no grant of the chat services opens the room's board in its meeting; one who left the room does not", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const calls = "org.moqui.call.CallServices."
+        const service = (name, params) => {
+            const result = grantCall(name, params)
+            if (result.error) throw Error(name + ": " + result.error)
+            return result
+        }
+        const member = "BOARD_ROOM_MEMBER"
+        service("create#moqui.security.UserAccount", {userId: member, username: "board.room.member", userFullName: "Room member"})
+        service(calls + "register#MediaNode", {instanceId:"board-room-spec", mediaAddress:"127.0.0.1:20104"})
+        const {chatRoomId} = service("org.moqui.chat.ChatServices.create#Room", {roomName:"Room drawing", roomTypeEnumId:"CrtPrivate",
+            memberUserIdList:[member]})
+        // the calls' screen alone, with nothing for what it calls
+        const screen = "component://basic-comms/screen/BasicComms/Calls.xml"
+        const group = "BOARD_ROOM_SCREEN"
+        service("create#moqui.security.UserGroup", {userGroupId:group, description:"Board room members"})
+        service("create#moqui.security.UserGroupMember", {userGroupId:group, userId:member, fromDate:0})
+        service("create#moqui.security.ArtifactGroup", {artifactGroupId:group, description:"The calls' screen"})
+        service("create#moqui.security.ArtifactGroupMember", {artifactGroupId:group, artifactName:screen, artifactTypeEnumId:"AT_XML_SCREEN",
+            nameIsPattern:"N", inheritAuthz:"N"})
+        service("create#moqui.security.ArtifactAuthz", {artifactAuthzId:group, userGroupId:group, artifactGroupId:group,
+            authzTypeEnumId:"AUTHZT_ALLOW", authzActionEnumId:"AUTHZA_ALL"})
+        ec.user.internalLoginUser("board.room.member")
+        try {
+            const {callSessionId, callLegId} = service(calls + "start#Call", {chatRoomId})
+            const {wikiPageId} = service(calls + "create#MeetingBoard", {callSessionId, pageName:"Member's board"})
+            const {generation} = service(calls + "bind#Connection", {callSessionId, callLegId})
+            // as the browser puts a board on the meeting's stage: a call of the spec's own would lend its nested calls the
+            // spec's authorization, which a request's have not, so it is made in a frame of the user's
+            const stage = action => ec.artifactExecution.runAsUser(screen,
+                () => grantCall("org.moqui.call.StageServices.change#CallStage",
+                    {callSessionId, callLegId, generation, action, kind:"board", wikiPageId}))
+            const opened = stage("ask")
+            const grant = service("org.moqui.call.MeetingBoardServices.get#MeetingBoardGrant",
+                {wikiPageId, callSessionId, callLegId, userId:member})
+            let refused = ""
+            try {
+                ec.service.sync().name("org.moqui.chat.ChatServices.get#RoomAccess").parameters({chatRoomId}).call()
+            } catch (e) { refused = String(e.message) }
+            ec.message.clearErrors()
+            stage("stop")
+            const was = ec.artifactExecution.disableAuthz()
+            try {
+                const row = find("moqui.chat.ChatRoomMember", {chatRoomId, userId:member}).one()
+                row.set("leftDate", ec.user.nowTimestamp)
+                row.update()
+            } finally { if (!was) ec.artifactExecution.enableAuthz() }
+            return {opened, grant, refused, afterLeaving:stage("ask")}
+        } finally { ec.message.clearErrors(); ec.user.internalLoginUser("john.doe") }
+    },
+    then({opened, grant, refused, afterLeaving}) {
+        opened.error === "" && opened.stage?.kind === "board"
+        grant.canView === true && grant.canEdit === true
+        // the user has no grant of the service itself, which the wiki's check asks for them
+        refused.includes("not authorized")
+        afterLeaving.stage?.kind !== "board"
+    }
+})
+
 feature("the owner opens a recurring board after early arrivals and revocation ends guest image access", {
     when() {
         ec.user.internalLoginUser("john.doe")

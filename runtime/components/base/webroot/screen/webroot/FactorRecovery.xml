@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Two pages of a lost second factor's recovery (docs/security/Factor-Recovery.md). With cancelToken, a notice's
+    link: a button that cancels it, with no sign-in (a link alone changes nothing, as mail scanners follow links). Else, for
+    the session that gave the password and the recovery's code, and for no other: the new authenticator's key and its first
+    code; a session that may not is told why at the sign-in. PASS sites have pages of their own. -->
+<!-- hemp: webroot:outline/SignInPage -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-include="false" require-authentication="anonymous-all" history="false">
+
+    <transition name="cancelRecovery" method="post">
+        <parameter name="token"/>
+        <actions>
+            <service-call name="org.moqui.impl.FactorRecoveryServices.cancel#ByLink" in-map="{token:token}" out-map="cancelOut"/>
+            <if condition="cancelOut.cancelled"><then>
+                <message type="success" public="true">The replacement is cancelled. Change your password now if you did not ask for it.</message>
+            </then><else><message type="danger" public="true">That link no longer works: the replacement was cancelled, used or has ended.</message></else></if>
+        </actions>
+        <default-response url="/Login"/>
+    </transition>
+    <transition name="confirmFactor" method="post">
+        <parameter name="code"/>
+        <actions>
+            <service-call name="org.moqui.impl.FactorRecoveryServices.confirm#Enrolment" in-map="{code:code}" out-map="confirmOut"/>
+            <if condition="confirmOut.confirmed"><then>
+                <message type="success" public="true">Your new authenticator app is your second factor now. The earlier ones no longer work.</message>
+            </then><else-if condition="confirmOut.signInAgain">
+                <message type="warning" public="true">A new authenticator app was not set up here: the thirty minutes for it are over, the recovery code was entered again somewhere else, or the replacement has ended. Sign in with your password and enter the recovery code again. If it is no longer taken, ask for another.</message>
+            </else-if><else>
+                <message type="danger" public="true">Authentication code not valid</message>
+            </else></if>
+        </actions>
+        <conditional-response url="/"><condition><expression>confirmOut?.signedIn === true</expression></condition></conditional-response>
+        <conditional-response url="/Login"><condition><expression>confirmOut?.confirmed === true || confirmOut?.signInAgain === true</expression></condition></conditional-response>
+        <default-response url="."/>
+    </transition>
+
+    <parameter name="cancelToken"/>
+    <pre-actions>
+        <if condition="!cancelToken">
+            <service-call name="org.moqui.impl.FactorRecoveryServices.get#Enrolment" out-map="enrolment"/>
+            <if condition="!enrolment?.open">
+                <message type="warning" public="true">A new authenticator app was not set up here: the thirty minutes for it are over, the recovery code was entered again somewhere else, or the replacement has ended. Sign in with your password and enter the recovery code again. If it is no longer taken, ask for another.</message>
+                <script>sri.sendRedirectAndStopRender('/Login')</script>
+            </if>
+        </if>
+    </pre-actions>
+
+    <widgets>
+        <container id="content" style="Login"><container style="inner">
+            <render-mode><text type="html" location="component://webroot/screen/includes/Messages.html.fancy"/></render-mode>
+            <section name="CancelRecovery" condition="cancelToken"><widgets>
+                <render-mode><text type="html"><![CDATA[
+<p class="strong center">${ec.l10n.localize("Cancel the replacement of your second factor")}</p>
+<p>${ec.l10n.localize("Your present second factor stays as it is, and the code to replace it does not work.")}</p>
+<form method="post" action="${sri.buildUrl("cancelRecovery").url}" class="form-signin">
+<input name="moquiSessionToken" type="hidden" value="${ec.web.sessionToken}">
+<input name="token" type="hidden" value="${WebUtilities.encodeHtml(cancelToken)}">
+<button data-btn="primary" data-size="lg" type="submit">${ec.l10n.localize("Cancel the replacement")}</button>
+</form>
+                ]]></text></render-mode>
+            </widgets></section>
+            <!-- the key of the second factor: whoever reads it signs in with it, so no model does -->
+            <section name="NewFactor" condition="!cancelToken" ai-opt-out="true"><widgets>
+                <render-mode><text type="html"><![CDATA[
+<p class="strong center">${ec.l10n.localize("Set up a new authenticator app")}</p>
+<p>${ec.l10n.localize("Scan this with the app, or enter the key by hand. Then enter the code that the app shows.")}</p>
+<div class="center">${ec.resource.barcodeSvg("QR", enrolment.qrUri, {})}</div>
+<p>${ec.l10n.localize("Account")}: ${WebUtilities.encodeHtml(enrolment.username)}<br>${ec.l10n.localize("Key")}: <code id="FactorRecoveryKey">${enrolment.qrSecret}</code></p>
+<form method="post" action="${sri.buildUrl("confirmFactor").url}" class="form-signin">
+<input name="moquiSessionToken" type="hidden" value="${ec.web.sessionToken}">
+<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required placeholder="${ec.l10n.localize("Authentication Code")}" aria-label="${ec.l10n.localize("Authentication Code")}">
+<button data-btn="primary" data-size="lg" type="submit">${ec.l10n.localize("Verify Code")}</button>
+</form>
+<p>${ec.l10n.localize("The earlier second factors and printed codes of your account end now, and its other sessions are signed out.")}</p>
+                ]]></text></render-mode>
+            </widgets></section>
+        </container></container>
+    </widgets>
+</screen>

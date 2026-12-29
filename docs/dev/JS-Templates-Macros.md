@@ -54,10 +54,10 @@ A screen limits its modes with `render-modes`. Each screen must work in `qvt` an
 ([Practices-App-Dev](Practices-App-Dev.md#languages-and-render-modes)).
 
 **Which module a render uses.** The last `<macro-template type="..." location="..."/>` of a screen on the render's
-path, else the conf's `macro-template-location`. The modules in `framework/template/screen/` are compiled into the
-binary (`include_str!` in `generate.rs`): a location that is the built-in path uses the embedded copy, so **a change
-to a built-in module needs `./moq build`**. A location that is another path and names a file that exists is read
-from that file, which is how a theme or component overrides a mode. `TemplateSupport.js` and `ScreenSupport.js` are
+path, else the conf's `macro-template-location`. The modules in `framework/template/screen/` are built into the
+binary (`crates/moqui-embedded-data`, read through `moqui_core::built_in`): a location that is the built-in path uses
+the embedded copy, so **a change to a built-in module needs `./moq build`** (a few seconds: only the binary is linked
+again). A location that is another path and names a file that exists is read from that file, which is how a theme or component overrides a mode. `TemplateSupport.js` and `ScreenSupport.js` are
 always the embedded ones.
 
 ## JavaScript module patterns
@@ -144,7 +144,7 @@ rendered, and `html` and `qvt` write a placeholder, `xml` a comment, the other m
 | `include-screen` | `sri.renderIncludeScreen(location, shareScope)` |
 | `render-mode`, `text` | The text for this mode ([below](#per-mode-text-and-files)). `S.anyMacros(mode, fieldValue)` with a `fieldValue(node)` (csv and text pass one) writes a field's value for a `render-mode` in a field with no text for the mode |
 | `render-dynamic-form` | `sri.renderDynamicForm(name)` |
-| `form-list-user-columns` | The form with the user's columns, else the form as defined |
+| `form-for-user` | The form with the user's custom fields and columns, else the form as defined |
 | `subscreens-menu` | Nothing |
 
 Helpers a macro uses from `S`:
@@ -157,6 +157,7 @@ Helpers a macro uses from `S`:
 | `write(expression)` | `sri.write(expression);` |
 | `expandExpr(text)`, `expandNoL10nExpr(text)` | `ec.resource.expand(...)` and `expandNoL10n(...)` of an attribute's text, evaluated when the unit runs |
 | `attrText(node, name, dflt)`, `attrFlag(node, name, dflt)` | An attribute every renderer reads alike: its text, or a boolean (with `dflt` true, true unless `false`), as a literal, or expanded when the unit runs when it holds `${}`. An attribute of a `-expandable` type in the XSDs is read so; `moqui check` warns of a `${}` in one whose type only lists values (`schema.static-expression`) |
+| `formDefaults()`, `formDefaultsSource()`, `columnAlign(field)` | The form defaults Big-Reviews1 4.3 changes, one rule each (`skipForm`, `headerDialog`, `serverSearch`, `minLength`, `allowEmpty`, `align`), as `moqui_lib::form_defaults` has them for the Rust readers: an object for the macros, and its source for a mode's runtime (`$F`). Which answers are in force is that crate's `FORM_DEFAULTS_V2` (the new ones, which the XSD documents), passed as `options.formDefaultsV2`; `moqui lint --report-defaults` lists the sites they change. `columnAlign` is a form-list column's alignment, for its head and cells |
 | `fieldChain(field, emit)` | The code of a field: the first `conditional-field` whose condition holds, else the `default-field` |
 | `hideGuard(field, code)` | The code under the field's `hide` condition |
 | `setCode(sub)`, `widgetsSource(sub)`, `widgetless(sub)` | The `set` elements of a field sub-node, its widgets' code, and whether it shows nothing |
@@ -164,7 +165,7 @@ Helpers a macro uses from `S`:
 | `formListColumns(node)`, `headerSub(field)` | The columns of a form-list and a field's header sub-node |
 | `displayValueExpr(widget)`, `linkTextExpr(node)`, `labelTextExpr(node)`, `dateTimeFormat(node)` | The text of a `display`, a `link`, a `label`, and a `date-time`'s pattern |
 | `renderTextCode(node)` | The statements of a `text` element |
-| `statusChipExpr(node)`, `statusChipCode(node, body)`, `statusChipInField(node)` | A `status-chip`'s `{text, color, statusId}` (`statusChipFn`: the text localized, with a `status-id` and no text the StatusItem's description, with no color `get#StatusColors`, a color that is no color name `grey-7`; null with no text), the statements `body` that read it as `$chip` under its condition, and whether it is in a field (csv, xml and xlsx write it only there) |
+| `statusChipExpr(node)`, `statusChipCode(node, body)`, `statusChipInField(node)`, `statusChipFilled(node)` | A `status-chip`'s `{text, color, statusId}` (`statusChipFn`: the text localized, with a `status-id` and no text the StatusItem's description, with no color `get#StatusColors`, a color that is no color name `grey-7`; null with no text), the statements `body` that read it as `$chip` under its condition, whether it is in a field (csv, xml and xlsx write it only there), and whether it is the grey chip of a record's key (`look="filled"`), whose color is not read |
 | `heldCode(expr, what)` | A condition that logs and gives false when it throws, so one bad condition leaves its part out |
 
 Literals are hoisted: each distinct `nodeLit` is made once when the unit is compiled, as `$lits[i]`, and frozen.
@@ -178,7 +179,8 @@ is put in as written and reads bare names from the context.
 1. **The tree.** A section's `widgets` (or `fail-widgets`) is the tree; the root section's is wrapped in a `screen`
    element. Before the walk, each `form-single` and `form-list` is replaced by its assembled form (`screen/form.rs`).
    A dynamic form, or one with database extensions, becomes a `render-dynamic-form` call, assembled when it renders.
-   A form-list whose columns or saved finds the user may choose is wrapped in `form-list-user-columns`.
+   A form-list whose columns or saved finds the user may choose, and a form with `auto-fields-custom`, is wrapped in
+   `form-for-user`.
 2. **The walk.** The tree goes to the generator as JSON. The generator is a script runtime of its own on each thread,
    with no `ec` and no host, a 64 MiB heap and the thread's script deadline; the modules are loaded on it once and
    kept. The walker calls the macros in post-order. A stamped element's code is wrapped in `sri.stamp(src)` calls.
@@ -220,8 +222,11 @@ Writing and the render:
 | `encodeHtml(value)` | The value HTML-encoded as `WebUtilities.encodeHtml` encodes it, `{` as `&#123;` too; `null` and `undefined` are empty text |
 | `getRenderMode()` | The mode's name, `html-print` for `xsl-fo` |
 | `isAgentRender()` | Whether the render is an agent's (an Assist screen session, the data tool, the canvas read proxy, `agent-apps`) or runs inside one; the `tui` macros then write a placeholder for an `ai-opt-out` field, section or screen ([Assist, AI opt-out](../ai/Assist.md#ai-opt-out)) |
+| `watchRecord(entityName, id, viewers)` | The screen is about this record, for Entity Watch ([Entity-Watch](../logic/Entity-Watch.md)): those who have it open see each other, unless `viewers` is false. The `context` element's macro calls it |
 | `isOverlaid()` | Whether the screen rendering now stands at a preview's proposed text (an overlay: a dev-aide change set or a `screen-xml` canvas, its file or a screen-extend of it); the macros then write a placeholder for its render-mode text, qvt and templates, so model-written client code does not run in the application's origin (plans/archive/Security-Review-Medium.md SEC-AI-82) |
 | `doBoundaryComments()` | Whether the screen facade's `boundary-comments` is on |
+| `getListRows()` | `{formId, view}` in a request for the rows of one view of a form-list alone ([Qvt-Client.md](../ui/Qvt-Client.md#the-rows-of-a-view)); null in any other render |
+| `startListRows()`, `endListRows()` | What is written between them is the answer to such a request, with the text their widgets hold for the end of the page. The render ends there |
 | `once(key)` | True the first time this render sees the key, for output a page needs once |
 | `stamp(src)` | Sets the source stamp of the next element written, in a render that writes stamps; `null` clears it |
 | `sendRedirectAndStopRender(url)` | Sends a redirect and stops the render |
@@ -249,7 +254,7 @@ Screens, sections and text:
 | `writeInlineText(body)` | The same, written as it renders, so a screen it renders keeps its place |
 | `takeTemplateWrite()` | Asked by a trusted template as it starts: whether it writes its output as it goes. Not for macros |
 | `renderDynamicForm(name)` | Assembles a `dynamic="true"` form from the context, generates its code (once for each different result) and runs it |
-| `renderUserColumnsForm(name)` | Renders a form-list with the columns the user chose. Returns false, rendering nothing, when the user has none |
+| `renderFormForUser(name)` | Renders a form with the custom fields the user sees ([Custom-Fields.md](../data/Custom-Fields.md#on-screens)) and a form-list with the columns the user chose. Returns false, rendering nothing, when the user has neither |
 | `getActiveScreenDef()` | The screen being rendered: `location`, `screenName`, `getLocation()`, `getScreenName()`, `getDefaultMenuName()` |
 | `getScreenUrlInfo()` | The request's target: `targetScreen` and `parentScreen` (as `getActiveScreenDef` gives), the path name lists (`fullPathNameList`, `minimalPathNameList`, `preTransitionPathNameList`, `extraPathNameList`) and `density` |
 | `holdNodeLits(literals)` | Converts and freezes a unit's element literals once. Generated code calls it; a macro does not |
@@ -269,15 +274,17 @@ Fields:
 |---|---|
 | `getFieldValue(field, defaultValue)` | The field's value |
 | `getFieldValueString(widgetOrField, defaultValue, format, type)` | The value as text, formatted |
-| `getFieldValuePlainString(field, defaultValue)` | The value as plain text, not formatted for display |
+| `getFieldValuePlainString(field, defaultValue, sent)` | The value as plain text, not formatted for display. For a hidden input pass `sent` as true: a number is then text the request reads as the same number in the user's locale (`1.2340` for 1.234 in German, where `1.234` is 1,234) |
 | `getFieldValueClass(field)` | The Java class name of the field's value: `String`, `BigDecimal`, `Timestamp`, ... |
 | `getFieldValueTexts(widget, withString)` | `[value string, plain string, value class]` of a display widget's field in one call |
 | `getNamedValuePlain(fieldName, form)` | A value by name as plain text: from a form-single's map, else from the context |
 | `getFieldEntityValue(widget)` | The text of the entity value a `display-entity` field's value points at |
+| `hasCustomFields(entityName, record, screenPath, mayChange)` | Whether the user sees a custom field of the record that the expression `record` gives, on this screen or the one at `screenPath`; with `mayChange`, whether they may change one |
+| `customFieldText(entityName, key, value)` | The value of a custom list or yes/no field as people read it: the labels of its options, joined with commas |
 | `getFieldOptions(widget)` | A `Map` of key to text, in order: the options of a drop-down, check or radio |
-| `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value |
+| `getFieldTransitionValue(transition, element, term, labelField, alwaysGet)` | The label a transition gives for a value, which it gets as `term` and as `selected`: that of the option whose value it is, never another's (a `display` takes the first option), else null |
 | `getFieldValidation(sub)` | `{classes, regexp?, message?}` for a field sub-node |
-| `getFieldValidationJsRules(sub)` | `[{expr, message}]`: the checks a browser runs |
+| `getFieldValidationJsRules(sub, numberInput)` | `[{expr, message}]`: the checks a browser runs. With `numberInput` they read the plain number of an `<input type="number">`, else one as the user's locale writes it |
 | `getFieldValidationRules(sub)` | The same checks as data, `[{kind, ..., message}]`, for a client that runs no JavaScript |
 
 Forms and lists:
@@ -290,6 +297,7 @@ Forms and lists:
 | `openFormList(name, streamed)` | The list's handle `{id, count}`. With `streamed` true the rows are read as they are written and `count` is null |
 | `startFormListRow(info, index)` | Pushes a frame holding the row and `_formMap`. False, with no frame, past the last row, which ends a streamed loop |
 | `endFormListRow()` | Pops the row's context |
+| `formListKeyFields(info)` | The names of the key fields of the entity whose values the rows are, by which a client knows a row's record again. Empty for rows a script made, and for groups |
 | `formListSubRowCount(info, index)` | The sub-rows of a row of an aggregated list |
 | `startFormListSubRow(info, index, subIndex)`, `endFormListSubRow()` | A sub-row's context |
 | `safeCloseList(info)` | Closes the list and its cursor |
@@ -297,7 +305,7 @@ Forms and lists:
 | `getSavedFindFullLocation(formName)` | The location a saved find is kept under: the screen and form, plus `#entity` or `#service` for a dynamic form |
 | `getUserFormListFinds(formName)` | The saved finds of the user and the user's groups for the form |
 | `getUserDefaultFormListFindId()` | The user's default saved find of the screen, or null |
-| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null |
+| `getFormListFindScreenScheduled(formListFindId)` | The user's schedule of a saved find, or null; under an app root with page parameters, the one for the page's values |
 
 URLs (`host/urls.rs`):
 
@@ -314,7 +322,8 @@ URLs (`host/urls.rs`):
 A URL object has `path`, `url`, `pathWithParams` and `readOnly`, and the methods of Java's `UrlInstance`: `getPath()`,
 `getUrl()`, `getPathWithParams()`, `getUrlWithParams(extension)`, `getScreenOnlyPath()`, `getScreenPathUrl()`,
 `getMinimalPathUrl()`, `isReadOnly()`, `isScreenUrl()`, `isTransition()`, `getTransitionMethod()`,
-`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, and
+`getDisableLink()`, `cloneUrlInstance()`, `getParameterMap()`, `getPassThroughParameterMap()`, `getPageParameterMap()` (those of its parameters that are page
+parameters of its app root, [Qvt-Client](../ui/Qvt-Client.md#page-parameters), which a form or a link to the URL has to have), and
 `addParameter(name, value)`, `addParameters(map)` and `removeParameter(name)`, which change the URL and return it.
 
 Theme, menus and the shell:
@@ -328,7 +337,7 @@ Theme, menus and the shell:
 | `getMenuData(pathNames)` | The data of the `menuData` transition, or null after an error was sent |
 | `getExtItems(pathNames)` | The declared actions and panels of the screen at the path, or null after an error was sent |
 | `getShellData()` | The data of the `shellData` transition |
-| `getShellProviders(kind)` | The `shell-providers` of the apps the user may open, only `kind` when given |
+| `getShellProviders(kind, everySuite)` | The `shell-providers` of the apps the user may open, only `kind` when given; those of the page's [suite](../ui/Qvt-Client.md#suites) and of none, or with `everySuite` true of all |
 | `getShellSearch(text, groups, limit)` | The palette groups of the `shellSearch` transition |
 
 Server-static screens and xlsx:
@@ -336,6 +345,7 @@ Server-static screens and xlsx:
 | Method | |
 |---|---|
 | `staticUrl(text, urlType)` | A static link's target (`path`, `exists`, `isTransition`, `isScreen`, `readOnly`, `method`) and its parameter definitions |
+| `staticShownWords(expression, text)` | An expression of a text with the words it shows localized, as `ec.resource.expand` runs it |
 | `staticDisableKey(element)` | The key in the request package of a static control's availability |
 | `staticCheck(json)` | Records the expressions a static macro wrote, `[{expr, element, attr}]`, for a compatibility report |
 | `staticNote(kind, element, detail)` | Records server-only work a static macro could not write into the template |
@@ -497,5 +507,5 @@ feature("a dialog button shows its label", { expect() {
 ```
 
 Such a spec reads the module from the component's files, so it runs a changed module without a build; a screen
-render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`, and
-`./moq test-framework` before a commit ([Build-Test](../Build-Test.md#the-two-suites)).
+render uses the copy in the binary. Run the spec with `./moq test framework --spec ScreenHtml`; `./moq test-framework` is
+for [the full run](../Build-Test.md#the-full-run).

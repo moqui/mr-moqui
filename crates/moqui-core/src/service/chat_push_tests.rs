@@ -311,8 +311,13 @@ fn device(facade: &EntityFacade, id: &str, user: &str, provider: &str, keyed: bo
 /// Room Team of alice's with: bob (All; an FCM phone and a browser), carol (Mentions; an FCM phone that gave no keys),
 /// dave (All; a UnifiedPush phone), erin (All but muted; an FCM phone), frank (Nothing; an FCM phone).
 fn bed() -> Bed {
+    bed_on("")
+}
+
+/// [`bed`] on a server with `conf`.
+fn bed_on(conf: &str) -> Bed {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         crate::service::ServicePools::idle(),
         crate::context::framework_dir(),
     );
@@ -770,7 +775,7 @@ fn do_not_disturb_holds_the_pushes_and_sends_one_summary() {
     for device in ["BOB-PHONE", "BOB-WEB"] {
         let held = outbox(&bed.facade, device);
         assert_eq!(held.len(), 1, "{device}");
-        assert_eq!(field(&held[0], "statusEnumId"), "PosHeld");
+        assert_eq!(field(&held[0], "statusId"), "PosHeld");
         assert_eq!(count_of(&held[0], "messageCount"), 3);
     }
     run(bed.now + 60_000);
@@ -996,7 +1001,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
         OUTBOX,
         &[("pushOutboxId", &first)],
         &[
-            ("statusEnumId", text("PosSent")),
+            ("statusId", text("PosSent")),
             ("leaseOwner", Value::Null),
             ("leaseExpireDate", Value::Null),
         ],
@@ -1005,7 +1010,7 @@ fn a_push_behind_a_leased_push_of_the_room_waits_for_it() {
     let posts = phone(&bed.net);
     assert_eq!(posts.len(), 1);
     assert_eq!(payload(&posts[0])["snippet"], "two");
-    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusEnumId"), "PosSent");
+    assert_eq!(field(&outbox(&bed.facade, "BOB-PHONE")[1], "statusId"), "PosSent");
 }
 
 /// FCM 429 and 5xx wait with backoff and jitter, or the Retry-After FCM gave, and the push fails after its tries; the
@@ -1034,7 +1039,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     let push = outbox(&bed.facade, "BOB-PHONE").remove(0);
     let next = millis_of(&push, "nextAttemptDate").unwrap() - bed.now;
     assert!((8_000..=12_000).contains(&next), "{next}");
-    assert_eq!(field(&push, "statusEnumId"), "PosPending");
+    assert_eq!(field(&push, "statusId"), "PosPending");
     // the one field set of a retried row (M7): the try's time and error, the lease given back
     assert_eq!(millis_of(&push, "lastAttemptDate"), Some(bed.now));
     assert!(field(&push, "lastError").contains("503"), "{push:?}");
@@ -1053,7 +1058,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     run(second + 120_000);
     assert_eq!(devices(&bed.net.take()), set(["BOB-PHONE"]));
     let push = outbox(&bed.facade, "BOB-PHONE").remove(0);
-    assert_eq!(field(&push, "statusEnumId"), "PosSent");
+    assert_eq!(field(&push, "statusId"), "PosSent");
     assert_eq!(count_of(&push, "attemptCount"), 3);
     let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "sentCount"), 1);
@@ -1075,7 +1080,7 @@ fn a_push_not_taken_is_sent_again_with_backoff() {
     }
     let pushes = outbox(&bed.facade, "BOB-PHONE");
     let last = pushes.last().unwrap();
-    assert_eq!(field(last, "statusEnumId"), "PosFailed");
+    assert_eq!(field(last, "statusId"), "PosFailed");
     assert_eq!(field(last, "reasonCode"), "attempts");
     let phone = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "BOB-PHONE")]).remove(0);
     assert_eq!(count_of(&phone, "failedCount"), 1);
@@ -1272,7 +1277,7 @@ fn a_user_whose_budget_is_spent_waits_and_the_others_are_pushed() {
         first.iter().any(|device| device == "DAVE-UP"),
         "dave is pushed in the same round: {first:?}"
     );
-    let put_off = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("statusEnumId", PENDING)]);
+    let put_off = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("statusId", PENDING)]);
     assert_eq!(put_off.len(), 1);
     assert!(put_off
         .iter()
@@ -1334,6 +1339,87 @@ fn a_message_has_its_ttl_collapse_key_and_priority() {
     let erin = rows(&bed.facade, DEVICE, &[("webPushSubscriptionId", "ERIN-PHONE")]).remove(0);
     assert_eq!(count_of(&erin, "failedCount"), 1);
     assert!(outbox(&bed.facade, "ERIN-PHONE").is_empty());
+}
+
+/// On a server with two Comms apps the push of one message leads each user into the one they may open: bob, of the house, into the
+/// house's, dave, of the work, into the work's, and who may open none into the one the conf names.
+#[test]
+fn a_message_opens_in_the_comms_app_of_each_who_gets_it() {
+    let dir = std::env::temp_dir().join(format!("moqui-push-comms-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for app in ["HouseComms", "WorkComms"] {
+        std::fs::create_dir_all(dir.join("Root/apps").join(app)).unwrap();
+    }
+    let write = |path: &str, text: &str| std::fs::write(dir.join(path), text).unwrap();
+    let frame =
+        r#"<screen require-authentication="false"><subscreens/><widgets><subscreens-active/></widgets></screen>"#;
+    write("Root.xml", frame);
+    write("Root/apps.xml", frame);
+    for app in ["HouseComms", "WorkComms"] {
+        write(
+            &format!("Root/apps/{app}.xml"),
+            r#"<screen require-authentication="true"><subscreens/><shell-providers comms="true"/><widgets><subscreens-active/></widgets></screen>"#,
+        );
+        write(
+            &format!("Root/apps/{app}/Chat.xml"),
+            r#"<screen><widgets><label text="page"/></widgets></screen>"#,
+        );
+    }
+    let at = |path: &str| dir.join(path).to_string_lossy().into_owned();
+    let bed = bed_on(&format!(
+        r#"<moqui-conf><webapp-list><webapp name="webroot"><root-screen host=".*" location="{}"/></webapp></webapp-list>
+            <artifact-execution-facade><artifact-execution type="AT_XML_SCREEN" authz-enabled="true"/></artifact-execution-facade>
+            <comms app-root="/qapps/WorkComms"/></moqui-conf>"#,
+        at("Root.xml")
+    ));
+    let _entered = bed.ctx.enter();
+    for (app, user) in [("HouseComms", "bob"), ("WorkComms", "dave")] {
+        let location = at(&format!("Root/apps/{app}.xml"));
+        let grant = [
+            ("artifactAuthzId", text(app)),
+            ("userGroupId", text(app)),
+            ("artifactGroupId", text(app)),
+            ("authzTypeEnumId", text("AUTHZT_ALWAYS")),
+            ("authzActionEnumId", text("AUTHZA_VIEW")),
+        ];
+        row(&bed.facade, "moqui.security.ArtifactAuthz", &grant);
+        let screen = [
+            ("artifactGroupId", text(app)),
+            ("artifactName", text(&location)),
+            ("artifactTypeEnumId", text("AT_XML_SCREEN")),
+            ("inheritAuthz", text("Y")),
+        ];
+        row(&bed.facade, "moqui.security.ArtifactGroupMember", &screen);
+        let member = [
+            ("userId", text(user)),
+            ("userGroupId", text(app)),
+            ("fromDate", Value::I64(0)),
+        ];
+        row(&bed.facade, "moqui.security.UserGroupMember", &member);
+    }
+    login("alice");
+    send(&bed.room, &format!("<p>Hello {}</p>", mention("erin")), &[]);
+    run(bed.now);
+    let links: BTreeSet<(String, String)> = bed
+        .net
+        .take()
+        .iter()
+        .map(|post| {
+            let link = payload(post)["link"].as_str().unwrap_or_default().to_string();
+            (post.device.clone(), link)
+        })
+        .collect();
+    let to = |device: &str, app: &str| (device.to_string(), format!("/qapps/{app}/Chat?chatRoomId={}", bed.room));
+    assert_eq!(
+        links,
+        BTreeSet::from([
+            to("BOB-PHONE", "HouseComms"),
+            to("BOB-WEB", "HouseComms"),
+            to("DAVE-UP", "WorkComms"),
+            to("ERIN-PHONE", "WorkComms"),
+        ])
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Rule 5: the payload is encrypted to each device: the push service sees no text; a plain room's has the snippet
@@ -1494,7 +1580,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
         let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
         Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
             .unwrap()
-            .payload(true, 1, false)
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)
     };
     outside("XU1", "Gina", "https://i.example.com/gina.jpeg");
     let said = pushed("XU1");
@@ -1539,7 +1625,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
     let content = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", &long(MAX_SNIPPET))).unwrap();
     for count in [1, 2] {
-        let mut payload = content.payload(true, count, false);
+        let mut payload = content.payload("/qapps/BasicComms/Chat?chatRoomId=R", true, count, false);
         assert!(
             payload.to_string().len() <= MAX_PAYLOAD_BYTES,
             "{}",
@@ -1571,7 +1657,7 @@ fn a_push_carries_the_senders_avatar_as_a_link_within_the_size() {
     let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
     let said = Content::of(&bed.facade, &room, &outside_event(&bed, "XU8", "Hi"))
         .unwrap()
-        .payload(true, 1, false);
+        .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false);
     assert_eq!(said["senderAvatarUrl"], url.as_str());
 }
 
@@ -1602,7 +1688,7 @@ fn a_push_carries_an_outside_senders_number() {
         let room = rows(&bed.facade, ROOM, &[("chatRoomId", &bed.room)]).remove(0);
         Content::of(&bed.facade, &room, &outside_event(&bed, actor, "Hi"))
             .unwrap()
-            .payload(true, 1, false)
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)
     };
     outside("XN1", "+1 801 555 0142", "+18015550142");
     assert_eq!(pushed("XN1")["senderAddress"], "+18015550142");
@@ -1625,6 +1711,72 @@ fn a_push_carries_an_outside_senders_number() {
         (&said["senderName"], &said["senderAddress"]),
         (&"+18015550199".into(), &"+18015550199".into())
     );
+}
+
+/// A push of a conversation with someone on another XMPP server names them as its user named the contact; with no name
+/// given, or in another room, by the person's own row.
+#[test]
+fn a_push_of_a_federated_conversation_names_the_contact_as_its_user_did() {
+    let bed = bed();
+    let _entered = bed.ctx.enter();
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let jid = "gina@chat.example.org";
+    row(
+        &bed.facade,
+        "moqui.chat.ChatExternalUser",
+        &[
+            ("chatExternalUserId", text("XF1")),
+            ("chatBridgeId", text("XMPP_FEDERATION")),
+            ("externalUserId", text(jid)),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatActor",
+        &[("chatActorId", text("XF1")), ("chatExternalUserId", text("XF1"))],
+    );
+    row(
+        &bed.facade,
+        ROOM,
+        &[("chatRoomId", text("FED")), ("roomTypeEnumId", text("CrtExternal"))],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomMember",
+        &[
+            ("chatRoomId", text("FED")),
+            ("chatActorId", text("BOB")),
+            ("userId", text("bob")),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoomBridge",
+        &[
+            ("chatRoomBridgeId", text("FED")),
+            ("chatRoomId", text("FED")),
+            ("chatBridgeId", text("XMPP_FEDERATION")),
+            ("externalRoomId", text(&format!("bob/{jid}"))),
+        ],
+    );
+    let named = |room_id: &str| {
+        let room = rows(&bed.facade, ROOM, &[("chatRoomId", room_id)]).remove(0);
+        let mut event = outside_event(&bed, "XF1", "Hi");
+        event.set("chatRoomId", text(room_id));
+        Content::of(&bed.facade, &room, &event)
+            .unwrap()
+            .payload("/qapps/BasicComms/Chat?chatRoomId=R", true, 1, false)["senderName"]
+            .clone()
+    };
+    assert_eq!(named("FED"), jid);
+    row(
+        &bed.facade,
+        "moqui.xmpp.XmppRosterItem",
+        &[("userId", text("bob")), ("jid", text(jid)), ("name", text("Gina G"))],
+    );
+    assert_eq!(named("FED"), "Gina G");
+    assert_eq!(named(&bed.room), jid, "bob's name for her is his conversation's");
+    assert_eq!(errors(), "");
 }
 
 /// A disappearing message (plans/archive/Comms-Messaging.md §18.3 phase 16): its push has the room and sender only, as an
@@ -2395,7 +2547,7 @@ fn a_reminder_pushes_though_read_and_is_held_by_do_not_disturb() {
     bed.net.take();
     let reminders = rows(&bed.facade, OUTBOX, &[("userId", "bob"), ("kindEnumId", KIND_REMINDER)]);
     assert_eq!(reminders.len(), 2);
-    assert!(reminders.iter().all(|row| field(row, "statusEnumId") == SENT));
+    assert!(reminders.iter().all(|row| field(row, "statusId") == SENT));
 
     // do not disturb and previews off: held, then sent, with no text
     row(

@@ -7,7 +7,7 @@ const COLLAB = 'org.moqui.resource.CollabServices.'
 const {denied, refused} = ec.resource.script('component://framework/service/org/moqui/Refusals.js')
 const {board, fileText, short, given, idOf} = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardDraw.js')
 const call = (name, parameters) => ec.service.sync().name(name).parameters(parameters).disableAuthz().call() || {}
-const find = (name, fields) => ec.entity.find(name).condition(fields).disableAuthz()
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const failed = () => { if (ec.message.hasError()) { const why = ec.message.errorsString; ec.message.clearErrors(); throw refused(why) } }
 const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
 const named = (id, text) => text ? `"${short(text, 40)}"` : idOf(id)
@@ -134,7 +134,7 @@ const describe = (text, {frame, ids}) => board(text ? JSON.parse(text) : {elemen
 function create({wikiSpaceId, pageName}) {
     const made = call('org.moqui.resource.WikiServices.create#WikiBoard', {wikiSpaceId: wikiSpaceId || null, pageName})
     failed()
-    const root = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms').replace(/\/+$/, '').replace(/^\/qapps\//, '/apps/')
+    const root = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot().replace(/^\/qapps\//, '/apps/')
     return {wikiPageId: made.wikiPageId, screen: `${root}/Boards/Board?wikiPageId=${encodeURIComponent(made.wikiPageId)}`}
 }
 

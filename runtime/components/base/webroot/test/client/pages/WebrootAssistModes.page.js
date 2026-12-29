@@ -10,6 +10,10 @@ const s = assist.state;
 // the calls made, each answered by the test's own answers (a function of its parameters), else {}
 let calls = [];
 let answers = {};
+// dialogs, menus and the drawer open and close at once, and what the page shows is told soon
+[Quasar.QDialog, Quasar.QMenu].forEach((one) => { one.props.transitionDuration.default = 0; });
+document.head.appendChild(document.createElement("style")).textContent = ".q-drawer, .q-header, .q-page-container { transition: none !important; }";
+assist.stateWait = 20;
 assist.call = (name, params) => {
     calls.push(Object.assign({ name }, params));
     return Promise.resolve().then(() => (answers[name] ? answers[name](params) : {}));
@@ -32,9 +36,7 @@ assist.focusComposer = () => {};
 s.off = { prompts: true };
 s.available = true;
 
-const settle = async () => {
-    for (let i = 0; i < 5; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled(5);
 const $ = (selector) => document.querySelector(selector);
 const input = () => $("#m-assist-composer textarea");
 const tab = (el, init) => {
@@ -44,8 +46,18 @@ const tab = (el, init) => {
 };
 const DEV = { agentId: "dev", name: "Dev Assist", startPath: "/apps/dev", modes: ["manual", "plan"] };
 const ASSIST = { agentId: "assist", name: "Assist", startPath: "/apps", modes: ["manual", "plan"] };
+// the drawer is in its place a frame after it opens
+const inPlace = async () => {
+    for (let i = 0; i < 200; i++) {
+        const box = $("#m-assist-drawer").getBoundingClientRect();
+        if (box.width > 0 && box.right <= innerWidth + 1) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+};
 // a fresh drawer with `agents`, the first picked
 const open = async (...agents) => {
+    // Each fixture reuses C1. A delayed refresh from the previous conversation would replace this one's snapshot.
+    clearTimeout(assist.refreshTimer);
     calls = [];
     answers = {};
     s.bootstrap = { agents, features: {} };
@@ -55,6 +67,7 @@ const open = async (...agents) => {
     assist.newConversation();
     assist.openDrawer();
     await settle();
+    await inPlace();
 };
 const CARD = { title: "Order dates", summary: "Each order has a due date.", steps: ["Add the field `dueDate`", "Show it on the order", "Test it"], artifactId: "A1",
     text: "# Order dates\n\nThe whole plan.", file: "component://my-site/plans/assist/Order-Dates.md", next: ["manual"] };
@@ -400,7 +413,7 @@ const AUTO = Object.assign({}, DEV, { modes: ["manual", "plan", "auto"] });
 const dialog = () => document.querySelector(".q-dialog");
 const dialogButton = (label) => Array.from(dialog().querySelectorAll(".q-btn")).find((one) => one.textContent.trim() === label);
 // the dialog's transition takes it out of the page a moment after
-const gone = async () => { for (let i = 0; i < 100 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 20)); };
+const gone = async () => { for (let i = 0; i < 200 && dialog(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); };
 
 test("Auto-approve says what it is before its first use: not turned on, the keys go on past it; turned on, it is not asked again", async () => {
     localStorage.removeItem("moqui.assist.autoSeen");
@@ -483,7 +496,7 @@ test("a message says the mode its page shows, that the user wrote it and what th
     answers.turn = () => Promise.reject({ status: 409, json: { code: "mode_changed", errors: "in manual mode now" }, errors: "in manual mode now" });
     paste("a\nb that is long enough");
     await assist.send("Do a\nb that is long enough", true);
-    for (let i = 0; i < 50 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let i = 0; i < 100 && !made("conversation").length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
     assert.ok(made("conversation").length > 0, "the conversation is read again");
     const failed = s.convo.items.find((item) => item.local === "failed");
     await assist.resend(failed.clientMessageId);
@@ -631,6 +644,23 @@ test("a screen's tool says in words what it would change; what the words say is 
     } finally { assist.pageNow = pageNow; }
 });
 
+test("a screen write's card says what the page's address gives beside what changes, and has the form's other values under Details", async () => {
+    const row = (field, proposed, origin, more) => ({ field, label: field, current: "", proposed, origin, folded: origin !== "address" && origin !== "password", more });
+    const asked = { approvalId: "P7", runId: "R1", toolCallId: "T1", targetKind: "screen", summary: "updateThing on Thing", status: "pending", canPreview: false, arguments: {},
+        changes: [{ field: "status", label: "Status", current: "Open", proposed: "Closed" }, row("newPassword", "set", "password"), row("kind", "K1", "hidden", true), row("thingId", "T-100", "address"), row("note", "As before", "asItWas")] };
+    await open(ASSIST);
+    read("assist", { mode: "manual", steps: [step("T1", "screen")], approvals: [asked] });
+    await settle();
+    const details = card("P7").querySelector("[data-assist-details]"), text = (name) => card("P7").querySelector(`[data-field="${name}"]`).textContent;
+    const folded = Array.from(details.querySelectorAll("[data-field]")).map((one) => one.dataset.field);
+    assert.deepEqual(folded, ["kind", "note"]);
+    assert.ok(!details.open);
+    assert.equal(details.querySelector("summary").textContent, "Details, more than is said above: kind");
+    assert.equal(text("status"), "StatusOpen → Closed");
+    assert.equal(text("thingId"), "thingId (from the page's address)T-100");
+    assert.equal(text("newPassword"), "newPassword (a password)set");
+});
+
 test("an approval's rows stay in the card, however long a name is: a file's path is above what it changes", async () => {
     const host = document.createElement("div");
     host.style.width = "376px";
@@ -663,17 +693,151 @@ test("what a component shows is told by itself while the agent works, by the tab
     app.mount(at);
     const told = async (unsaved) => {
         calls = [];
+        const before = assist.stateTimer;
         shown.unsaved = unsaved;
-        await Vue.nextTick();
-        await new Promise((resolve) => setTimeout(resolve, 600));
+        await settle();
+        // Only a change queued by the component has a debounce to wait through.
+        if (assist.stateTimer !== before) await new Promise((resolve) => setTimeout(resolve, assist.stateWait + 60));
         return made("context").map((one) => [one.stateOnly, one.contextVersion]);
     };
     Object.assign(s.convo, { conversationId: "C1", activeRunId: null, contextVersion: 4, follow: { clientId: "tab-a", contextVersion: 4, following: true } });
     assert.deepEqual(await told("1"), [], "no agent works: the next message says it");
     s.convo.activeRunId = "R1";
+    // the answer says which version of the page the agent has now, and which tab it follows
+    answers.context = () => ({ follow: { clientId: "tab-a", contextVersion: 6 } });
     assert.deepEqual(await told("2"), [[true, 4]]);
-    s.convo.follow.clientId = "tab-b";
-    assert.deepEqual(await told("3"), []);
+    answers.context = () => ({ follow: { clientId: "tab-b", contextVersion: 7 } });
+    assert.deepEqual(await told("3"), [[true, 6]]);
+    assert.deepEqual([s.convo.follow.clientId, s.convo.follow.following], ["tab-b", false]);
+    assert.deepEqual(await told("4"), []);
     app.unmount();
     at.remove();
+});
+
+// Private conversations (js/WebrootAssistPrivate.js, docs/ai/Assist.md "Private conversations")
+const lock = async () => {
+    $("#m-assist-private").click();
+    await settle();
+    const said = $("#m-assist-private-menu").textContent;
+    $("#m-assist-private-choose").click();
+    await settle();
+    return said;
+};
+
+test("the lock says what private does; chosen before the first message it goes with that and the place its user was told of", async () => {
+    await open(Object.assign({}, ASSIST, { private: { days: 7, goesTo: { model: "Big", endpoint: "far", told: "far 0" } } }));
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "off");
+    assert.equal($("#m-assist-private-line"), null);
+    assert.equal(assist.besidePrivate(), null);
+    const said = await lock();
+    assert.match(said, /deleted 7 days after its last message/);
+    assert.match(said, /goes to Big at far, which is not on this server/);
+    assert.deepEqual(made("private"), [], "no conversation to tell yet");
+    assert.match($("#m-assist-private-line").textContent, /^lockPrivate, deleted .*goes to Big/);
+    assert.deepEqual(assist.besidePrivate(), { private: true, privateTold: "far 0" });
+    answers.turn = () => ({ conversationId: "C1", runId: "R1", state: "TASK_STATE_WORKING" });
+    await assist.send("My salary");
+    const turn = made("turn")[0];
+    assert.deepEqual([turn.private, turn.privateTold], [true, "far 0"]);
+    assert.equal(s.convo.privacy.on, true);
+    assert.deepEqual(assist.besidePrivate(), { conversationId: "C1" });
+    await assist.send("And more");
+    assert.equal(made("turn")[1].private, undefined, "the conversation is private already");
+    // a new one is not
+    assist.newConversation();
+    await settle();
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "off");
+});
+
+test("in a conversation the server hears of private at once; a refusal, another tab's choice and a worker's thread", async () => {
+    const state = (on) => ({ on, offered: true, days: 7, since: 1, deleteAfter: on ? 1790000000000 : null, goesTo: null });
+    await open(Object.assign({}, ASSIST, { private: { days: 7, goesTo: null } }));
+    read("assist", { mode: "manual", run: null });
+    s.convo.privacy = state(false);
+    await settle();
+    answers.private = (params) => ({ conversationId: "C1", private: state(params.private) });
+    assert.match(await lock(), /already sent to a model elsewhere stays there/);
+    assert.deepEqual(made("private").map((call) => [call.conversationId, call.private]), [["C1", true]]);
+    assert.equal($("#m-assist-private").dataset.assistPrivate, "on");
+    assert.match($("#m-assist-private-line").textContent, /2026/);
+    const kept = assist.privacy.facts(Object.assign(state(true), { keeps: { memories: 2, lessons: 0 } }), true).join(" ");
+    assert.match(kept, /stays in Memory, where you can forget it: 2\./);
+    assert.doesNotMatch(kept, /approved stay for everyone/);
+    assist.onSignal({ conversationId: "C1", event: "private.changed", private: state(false) });
+    await settle();
+    assert.equal($("#m-assist-private-line"), null);
+    assist.call = ((call) => (name, params, method) => (name === "private" ? Promise.reject({ status: 500, errors: "busy" }) : call(name, params, method)))(assist.call);
+    await lock();
+    assert.deepEqual([s.error, s.convo.privacy.on, s.convo.privatePosting], ["busy", false, false]);
+    s.convo.privacy = Object.assign(state(false), { offered: false });
+    await settle();
+    assert.equal($("#m-assist-private"), null, "a worker's goes by its manager's");
+});
+
+test("openAt: a page's button opens an agent the picker does not show, its text after what was typed, its state with the first turn alone, and sends nothing", async () => {
+    const HELPER = { agentId: "helper", name: "Helper", listed: false, modes: [] };
+    await open(ASSIST, HELPER);
+    assert.equal($(".m-assist-agent"), null, "one agent to pick is no choice");
+    assist.closeDrawer();
+    s.draft = "My own words";
+    s.attachments = [{ key: "f1", attachmentId: "F1", name: "count.txt", status: "ready" }];
+    // not offered to this user, or Assist off: nothing changes, and no other agent takes its place
+    assert.equal(assist.openAt("missing", { text: "Hello" }), false);
+    s.available = false;
+    assert.equal(assist.openAt("helper", { text: "Hello" }), false);
+    s.available = true;
+    assert.deepEqual([s.agentId, s.draft, s.open], ["assist", "My own words", false]);
+
+    assert.equal(assist.openAt("helper", { text: "What waits here?", state: { station: "Dock 3" } }), true);
+    await settle();
+    assert.ok($(".m-assist-agent"), "while it is the current one it is in the picker");
+    assert.deepEqual([s.agentId, s.draft, s.open], ["helper", "My own words What waits here?", true]);
+    assert.deepEqual(s.attachments.map((file) => file.attachmentId), ["F1"], "the file of the question not sent yet stays with it");
+    assert.equal(made("turn").length, 0, "the user sends it");
+    // again, in the empty conversation of that agent: the same one, with the new state
+    const key = s.convo.key;
+    s.draft = "";
+    assert.equal(assist.openAt("helper", { text: "And there?", state: { station: "Dock 4", password: "x" } }), true);
+    assert.equal(s.convo.key, key);
+    assert.equal(s.draft, "And there?");
+
+    answers.turn = () => ({ conversationId: "C9", runId: "R9", state: "TASK_STATE_WORKING" });
+    await assist.send(s.draft, true);
+    assert.equal(assist.currentPageState().state, undefined, "a page the user goes to meanwhile is told of without it");
+    await assist.send("Go on", true);
+    const turns = made("turn");
+    assert.equal(turns[0].agentId, "helper");
+    assert.deepEqual(turns[0].state.state, { station: "Dock 4" });
+    assert.deepEqual(turns[0].attachments, ["F1"]);
+    assert.equal(turns[1].state.state, undefined, "the page says its own from then on");
+    // a conversation with something in it is left as it is: a new one begins
+    s.draft = "";
+    s.attachments = [{ key: "f2", attachmentId: "F2", name: "other.txt", status: "ready" }];
+    assert.equal(assist.openAt("helper"), true);
+    assert.equal(s.convo.conversationId, null);
+    assert.equal(s.draft, "");
+    assert.equal(s.attachments.length, 0, "a file of a conversation that goes on is not this one's");
+    assist.newConversation();
+});
+
+test("with only agents that a page opens, a message is not sent to one the user is not offered: that is said, and it is kept", async () => {
+    await open({ agentId: "helper", name: "Helper", listed: false, modes: [] });
+    s.agentId = null;
+    s.draft = "What waits?";
+    await settle();
+    const button = $("#m-assist-composer textarea");
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await settle();
+    assert.equal(made("turn").length, 0);
+    assert.deepEqual([s.draft, s.error], ["What waits?", assist.labels.noAgentHere]);
+    assert.equal(assist.openAt("helper"), true);
+    assert.deepEqual([s.agentId, s.draft, s.error], ["helper", "What waits?", ""]);
+    assist.newConversation();
+});
+
+test("an agent reached by its name only is no agent a tab starts with, whatever page it is on", () => {
+    const agents = [{ agentId: "a", listed: false, startPath: "/apps/dev" }, { agentId: "b", startPath: "/apps" }];
+    assert.equal(assist.firstAgent(agents).agentId, "b");
+    assert.equal(assist.firstAgent(agents.slice(0, 1)), null);
+    assert.equal(assist.agentForPath(agents, "/qapps/dev/Workspace"), null);
 });

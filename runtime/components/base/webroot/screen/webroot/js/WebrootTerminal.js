@@ -27,13 +27,15 @@
  * replays when it is shown again.
  *
  * A link a session writes (OSC 8) opens in a new tab when it is a web link or a path of this site. Text it copies (a
- * mouse drag, OSC 52) goes to the clipboard, or to a dialog to copy by hand where the browser refuses. xterm.js and its
+ * mouse drag, OSC 52) goes to the clipboard, or to a dialog to copy by hand where the browser refuses; not in a window
+ * that watches, nor from what a window is shown again as it attaches. xterm.js and its
  * addons load on the first session. The keys of the terminal's own actions (Ctrl+Shift chords, moqui.keymap) are
  * passed over by xterm.js, so the shell's keymap gets them.
  *
  * Loaded after MoquiLib.js and before WebrootVue.qvt.js (qapps.xml) for a signed-in user when the server serves the
  * socket; its components go in moqui.qvtComponents.
  */
+// hemp: webroot:outline/TerminalPage
 (function (root) {
     "use strict";
     const moqui = (root.moqui = root.moqui || {});
@@ -77,6 +79,8 @@
         '"DejaVu Sans Mono", monospace', "Menlo, monospace", "Consolas, monospace"];
     // The page acknowledges what it drew each this many bytes (§5.4).
     const ACK_EVERY = 100000;
+    // A finger held on the screen this long is a long press (tests set it).
+    const PRESS = 550;
     // Live xterm.js instances kept; past it the one shown longest ago is let go (§9.2).
     const MAX_LIVE = 12;
     // A dropped connection is tried again after these waits, then each last one.
@@ -142,14 +146,19 @@
 
     // Only web links and paths of this site open, in a new tab.
     function openLink(event, uri) {
-        if (/^(https?:\/\/|\/(?!\/))/i.test(uri)) root.open(uri, "_blank", "noopener");
+        if (!/^(https?:\/\/|\/(?!\/))/i.test(uri)) return;
+        const open = () => root.open(uri, "_blank", "noopener");
+        if (root.moqui && root.moqui.askOutside) root.moqui.askOutside(uri, open);
+        else open();
     }
 
     // A copy from the session (a drag selects text, OSC 52 "c;<base64>"): to the clipboard, which a browser allows shortly
-    // after the mouse release that ended the drag, on a secure page or localhost; else the dialog to copy by hand.
-    function onCopy(data) {
+    // after the mouse release that ended the drag, on a secure page or localhost; else the dialog to copy by hand. It is
+    // for the window that types: one that watches keeps its user's clipboard, and what is drawn again as a window attaches
+    // was copied when it was new. No control character but a line's end and a tab goes with the text.
+    function onCopy(session, data) {
         const at = data.indexOf(";");
-        if (at < 0) return true;
+        if (at < 0 || session.viewer || session.replaying) return true;
         let text;
         try {
             const bytes = Uint8Array.from(atob(data.slice(at + 1)), (ch) => ch.charCodeAt(0));
@@ -157,7 +166,7 @@
         } catch (e) {
             return true;
         }
-        copyText(text);
+        copyText(text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/g, ""));
         return true;
     }
 
@@ -181,9 +190,7 @@
         const shell = shellVm();
         const scheme = root.location.protocol === "https:" ? "wss://" : "ws://";
         const host = shell.appHost || root.location.host;
-        const ticket = currentTicket();
-        return scheme + host + (shell.appRootPath || "") + "/termws?session=" + encodeURIComponent(key) + (ticket ? "&ticket=" + ticket : "") +
-            (observe ? "&observe=1" : "");
+        return scheme + host + (shell.appRootPath || "") + "/termws?session=" + encodeURIComponent(key) + (observe ? "&observe=1" : "");
     }
 
     // A session shared with this user that does not let them type: its windows only watch (§4.4).
@@ -272,8 +279,11 @@
         return moqui.reauth && moqui.reauth.retry ? moqui.reauth.retry(fn) : fn();
     }
 
+    // The server closes a socket on a message over 1 MiB (termws.rs MAX_MESSAGE), so a long paste goes in pieces.
+    const MAX_SEND = 256 * 1024;
     function send(session, bytes) {
-        if (session.socket && session.socket.readyState === 1 && session.attached) session.socket.send(bytes);
+        if (!session.socket || session.socket.readyState !== 1 || !session.attached) return;
+        for (let from = 0; from < bytes.length; from += MAX_SEND) session.socket.send(bytes.subarray(from, from + MAX_SEND));
     }
 
     function control(session, message) {
@@ -284,7 +294,10 @@
     function attach(session) {
         if (!session.opened || session.attachSent || !session.socket || session.socket.readyState !== 1) return;
         session.attachSent = true;
-        control(session, { type: "attach", cols: session.term.cols, rows: session.term.rows, have: session.everAttached ? session.received : null });
+        control(session, {
+            type: "attach", cols: session.term.cols, rows: session.term.rows, have: session.everAttached ? session.received : null,
+            ticket: currentTicket() || undefined,
+        });
     }
 
     function fit(session) {
@@ -312,11 +325,18 @@
         if (vm.$q && vm.$q.notify) vm.$q.notify({ type: "negative", message: (err && err.errors) || String(err) });
     }
 
+    // What an attached window is shown again comes between the server's `attached` and its first `state` (or `ended`): over
+    // once the terminal has drawn it.
+    function replayed(session) {
+        if (session.replaying) session.term.write("", () => { session.replaying = false; });
+    }
+
     function onControl(session, message) {
         const info = state.sessions[session.key];
         if (message.type === "attached") {
             session.attached = true;
             session.everAttached = true;
+            session.replaying = true;
             session.viewer = !!message.viewer;
             Object.assign(view(session.key), { watching: session.viewer, takenAway: false, owner: message.owner || "" });
             if (message.reset) {
@@ -335,11 +355,14 @@
             // a thread terminal started again: its history comes first, then the new program
             if (info) Object.assign(info, { state: "running", exitStatus: null, reason: "" });
         } else if (message.type === "role") {
-            // another window took the typing (D7): this one watches on, and offers Take it back
+            // another window took the typing (D7): this one watches on, and offers Take it back; one whose share is to
+            // watch now has nothing to take
             session.viewer = !!message.viewer;
-            Object.assign(view(session.key), { watching: session.viewer, takenAway: session.viewer });
+            Object.assign(view(session.key), { watching: session.viewer,
+                takenAway: session.viewer && message.reason !== "shared to watch" });
             if (!session.viewer) fit(session);
         } else if (message.type === "state") {
+            replayed(session);
             sizeToSession(session, message.cols, message.rows);
             if (info && Array.isArray(message.viewers)) info.viewers = message.viewers;
             if (info && message.recording !== undefined) info.recording = !!message.recording;
@@ -352,6 +375,7 @@
                 if (message.unseen !== undefined) info.unseen = message.unseen;
             }
         } else if (message.type === "ended") {
+            replayed(session);
             if (info) Object.assign(info, { state: "ended", exitStatus: message.status, reason: message.reason });
         }
     }
@@ -527,7 +551,7 @@
                     const line = session.term.buffer.active.viewportY + Math.max(0, Math.min(session.term.rows - 1, row));
                     session.term.selectLines(line, line);
                     el.dispatchEvent(new root.CustomEvent(LONG_PRESS, { bubbles: true, detail: { clientX: touch.clientX, clientY: touch.clientY } }));
-                }, 550);
+                }, terminal.PRESS);
             }
         }, { passive: true });
         el.addEventListener("touchmove", (event) => {
@@ -651,6 +675,7 @@
         PALETTE_NAMES,
         FONTS,
         ACK_EVERY,
+        PRESS,
         MAX_LIVE,
         request,
 
@@ -833,7 +858,7 @@
                 session.search = new root.SearchAddon.SearchAddon();
                 term.loadAddon(session.search);
             }
-            term.parser.registerOscHandler(52, onCopy);
+            term.parser.registerOscHandler(52, (data) => onCopy(session, data));
             term.attachCustomKeyEventHandler((event) => {
                 // copy and paste (§9.5): Ctrl+Shift+C copies a selection, Ctrl+Shift+V pastes; the program gets neither
                 if (event.type === "keydown" && event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey) {
@@ -1147,8 +1172,8 @@
         },
 
         // Take a user's share of the session back: their windows on it are let go.
-        revoke(key, username) {
-            return request("revoke", { sessionId: key, username })
+        revoke(key, userId) {
+            return request("revoke", { sessionId: key, userId })
                 .then((out) => {
                     if (out.session && state.sessions[key]) Object.assign(state.sessions[key], { shares: out.session.shares || [] });
                 })
@@ -1614,8 +1639,8 @@
             }
         },
         methods: {
-            revoke(username) {
-                terminal.revoke(this.node.session, username);
+            revoke(userId) {
+                terminal.revoke(this.node.session, userId);
             },
             settings() {
                 terminal.openSettings(this.node.session);
@@ -1650,9 +1675,9 @@
             ':aria-label="labels.watchers" @click.stop><q-tooltip>{{labels.watchers}}</q-tooltip><q-menu><q-list dense style="min-width: 200px">' +
             '<q-item v-for="(name, at) in watchers" :key="\'w\' + at"><q-item-section>{{name}}</q-item-section></q-item>' +
             '<q-separator v-if="watchers.length && shares.length"></q-separator>' +
-            '<q-item v-for="share in shares" :key="share.username"><q-item-section>{{share.username}}' +
+            '<q-item v-for="share in shares" :key="share.userId"><q-item-section>{{share.username}}' +
             '<q-item-label caption>{{share.write ? labels.mayType : labels.mayWatch}}</q-item-label></q-item-section>' +
-            '<q-item-section side><q-btn flat dense no-caps size="sm" color="negative" :label="labels.revoke" @click="revoke(share.username)"></q-btn></q-item-section></q-item>' +
+            '<q-item-section side><q-btn flat dense no-caps size="sm" color="negative" :label="labels.revoke" @click="revoke(share.userId)"></q-btn></q-item-section></q-item>' +
             "</q-list></q-menu></q-btn>" +
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_vertical_split" :aria-label="labels.splitRight" @click.stop="workspace.splitPane(node.id, \'row\')"><q-tooltip>{{labels.splitRight}}</q-tooltip></q-btn>' +
             '<q-btn v-if="!workspace.narrow" flat dense round size="sm" icon="sym_o_horizontal_split" :aria-label="labels.splitDown" @click.stop="workspace.splitPane(node.id, \'column\')"><q-tooltip>{{labels.splitDown}}</q-tooltip></q-btn>' +

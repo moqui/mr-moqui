@@ -38,6 +38,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="types"/>
             <parameter name="components"/>
             <parameter name="onlyCreate" type="Boolean" default="false"/>
+            <parameter name="confirmDemoData" type="Boolean" default="false"><description>On a production instance: load demo
+                data, whose accounts have published passwords, after all. Data › Load has it confirmed before it starts
+                the job; without it the load fails and says which accounts.</description></parameter>
             <parameter name="zipFilename"/>
             <parameter name="dummyFks" type="Boolean" default="false"/>
             <parameter name="useTryInsert" type="Boolean" default="false"/>
@@ -67,6 +70,9 @@ along with this software (see the LICENSE.md file). If not, see
             } else if (!ec.user.hasPermission('DATABASE_ADMIN')) {
                 // the ADMIN grant of this service is not enough to drop keys: the caller needs DATABASE_ADMIN, before anything runs
                 ec.message.addError('A load with the foreign keys dropped needs the DATABASE_ADMIN permission')
+            } else if (loadKind == 'snapshot' && !ec.service.sync().name('org.moqui.sso.RecentAuthServices.require#RecentAuth').call()?.recent) {
+                // whoever calls it to import a snapshot confirms who they are, before a key is dropped; a run of its job carries
+                // the answer of the person who started it (service/recent_auth.rs check_job_start)
             } else {
             // a ServiceJob runs with authorization off: a data load is the user's, authorized as from the Tools app for all
             // actions (the Data › Load transition), so entity authorization and the security checks of what it writes apply;
@@ -81,7 +87,7 @@ along with this software (see the LICENSE.md file). If not, see
             recordsLoaded = 0
             loadError = null
             // the files or locations that failed while the others loaded, as "[location] reason" (TOOL-UI-006)
-            let failedFiles = []
+            let failedFiles = [], leftOut = []
 
             const dropped = runJob(dropJobId)
             dropStatusId = dropped.statusId || null
@@ -93,16 +99,17 @@ along with this software (see the LICENSE.md file). If not, see
                         // ImportEntityDataSnapshot job runs it: with authorization off, past this service's own
                         // DATABASE_ADMIN check, so the security-check rules a load's disableEntityEca keeps (privileged
                         // memberships, sealed grants) pass for the rows of the snapshot, which they would refuse a
-                        // restorer outside those groups, rolling back the whole file (plans/archive/Security-Review-Medium.md SEC-DAT-83)
+                        // restorer outside those groups (plans/archive/Security-Review-Medium.md SEC-DAT-83)
                         const out = ec.service.sync().name('org.moqui.impl.EntityServices.import#EntityDataSnapshot').parameters({zipFilename,
                             dummyFks, useTryInsert, disableEntityEca, disableAuditLog, disableFkCreate, disableDataFeed,
                             transactionTimeout: transactionTimeout || 3600}).disableAuthz().call() || {}
                         recordsLoaded = Number(out.recordsLoaded || 0)
-                        // a file that failed while others loaded reads as in a data load: the records loaded, and the
-                        // failed files named (TOOL-UI-008); with nothing loaded the import's errors say why
+                        // a file or record that failed while others loaded reads as in a data load: the records loaded, and
+                        // what failed named (TOOL-UI-008); with nothing loaded the import's errors say why
+                        leftOut = Array.from(out.skipped || []).map(left => `${left.entityName} (${left.records})`)
                         const failures = Array.from(out.failures || [])
                         if (recordsLoaded > 0 && failures.length) {
-                            failedFiles = failures.map(failure => `[${failure.location}] ${failure.reason}`)
+                            failedFiles = failures.map(failure => failure.records ? String(failure.reason) : `[${failure.location}] ${failure.reason}`)
                             ec.message.clearErrors()
                         }
                     } else {
@@ -129,6 +136,7 @@ along with this software (see the LICENSE.md file). If not, see
                         // identity fields (SEC-TLS-81)
                         edl.restrictSensitiveEntities(true)
                         edl.protectUserAccounts(true)
+                        if (confirmDemoData) edl.confirmDemoData(true)
                         const failures = []
                         recordsLoaded = edl.load([], failures)
                         failedFiles = failures.map(failure => `[${failure.location}] ${failure.reason}`)
@@ -146,9 +154,12 @@ along with this software (see the LICENSE.md file). If not, see
             const restored = runJob(restoreJobId)
             restoreStatusId = restored.statusId || null
             restoreFailedCount = Number(restored.failedCount || 0)
+            // what may be long comes last, a line each: the record of a job run cuts a long text at a line
             outcome = (loaded ? 'Loaded ' + recordsLoaded + (recordsLoaded == 1 ? ' record' : ' records') : (loadError || 'Not loaded'))
-                + (failedFiles.length ? '; could not load ' + failedFiles.join('; ') : '') + '. Restoring the foreign keys (database job '
-                + restoreJobId + ') ended ' + (restoreStatusId || 'with an error') + (restoreFailedCount ? ', ' + restoreFailedCount + ' failed' : '') + '.'
+                + '. Restoring the foreign keys (database job ' + restoreJobId + ') ended ' + (restoreStatusId || 'with an error')
+                + (restoreFailedCount ? ', ' + restoreFailedCount + ' failed' : '') + '.'
+                + (leftOut.length ? '\nLeft out, as a snapshot does not bring them: ' + leftOut.join(', ') : '')
+                + failedFiles.map(failed => '\ncould not load ' + failed).join('')
             // a run with a failed file is not clean: the notification names the files to repair
             const clean = loaded && !failedFiles.length && restoreStatusId == 'DbjsDone'
             if (clean) ec.logger.info('Load wrap: ' + outcome)

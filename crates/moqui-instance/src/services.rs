@@ -37,12 +37,12 @@ use crate::kinds;
 use crate::plan::{self, environment_of, instance};
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
-    moqui_core::rust_service!(map, store_instance_environment)?;
     moqui_core::rust_service!(map, store_instance_cluster)?;
     moqui_core::rust_service!(map, store_instance_host)?;
     moqui_core::rust_service!(map, store_instance_image)?;
     moqui_core::rust_service!(map, store_database_host)?;
     moqui_core::rust_service!(map, create_app_instance)?;
+    moqui_core::rust_service!(map, deposit_ml_helper_recovery)?;
     moqui_core::rust_service!(map, preview_app_instance_provision)?;
     moqui_core::rust_service!(map, request_instance_action)?;
     moqui_core::rust_service!(map, provision_app_instance)?;
@@ -91,18 +91,41 @@ fn flag(params: &Params, name: &str) -> bool {
 
 // ----- configuration rows -----
 
-/// Stores a row of `entity` from the parameters: its id (`key`, made from `fallback` when not given), and each of
-/// `fields` given; an empty parameter clears its field. Its id.
-fn store(
+/// A row a `store#` service is given: as it is stored, as it would be, and the fields that differ.
+pub(crate) struct Given {
+    pub(crate) id: String,
+    pub(crate) existing: Option<EntityValue>,
+    pub(crate) row: EntityValue,
+    pub(crate) changed: Vec<&'static str>,
+}
+
+impl Given {
+    /// What `name` becomes: none for a field of a stored row that stays as it is, which a check leaves alone.
+    pub(crate) fn new_value(&self, name: &str) -> Option<String> {
+        (self.existing.is_none() || self.changed.contains(&name)).then(|| field(&self.row, name))
+    }
+
+    /// Writes the row, when anything of it changes.
+    pub(crate) fn write(&self, facade: &EntityFacade) -> Result<(), LibError> {
+        if self.existing.is_none() {
+            self.row.create(facade)?;
+        } else if !self.changed.is_empty() {
+            self.row.update(facade)?;
+        }
+        Ok(())
+    }
+}
+
+/// The row of `entity` whose id (`key`) the parameters give, with each of `fields` given; an empty parameter clears its
+/// field. INSTANCE_ADMIN.
+pub(crate) fn prepare(
     facade: &EntityFacade,
     params: &Params,
     entity: &str,
     key: &str,
-    fields: &[&str],
-    check: &dyn Fn(&EntityValue) -> Result<(), LibError>,
-) -> Result<String, LibError> {
+    fields: &[&'static str],
+) -> Result<Given, LibError> {
     require_instance_admin()?;
-    let _authz = authz_off();
     let id = required(params, key)?;
     if !valid_name(&id) {
         return Err(fail(format!(
@@ -118,34 +141,89 @@ fn store(
             row
         }
     };
-    for name in fields {
-        if params.contains_key(*name) {
-            let given = text(params, name);
-            row.set(
-                *name,
-                if given.is_empty() {
-                    Value::Null
-                } else {
-                    Value::string(given)
-                },
-            );
+    let mut changed = Vec::new();
+    for name in fields.iter().copied().filter(|name| params.contains_key(*name)) {
+        let given = text(params, name);
+        if given == field(&row, name) {
+            continue;
         }
+        changed.push(name);
+        row.set(
+            name,
+            if given.is_empty() {
+                Value::Null
+            } else {
+                Value::string(given)
+            },
+        );
     }
-    check(&row)?;
-    if existing.is_some() {
-        row.update(facade)?;
-    } else {
-        row.create(facade)?;
-    }
-    Ok(id)
+    Ok(Given {
+        id,
+        existing,
+        row,
+        changed,
+    })
 }
 
-/// A vault a row names is an operational vault.
-fn check_vault(facade: &EntityFacade, row: &EntityValue) -> Result<(), LibError> {
-    let vault_id = field(row, "vaultId");
-    if vault_id.is_empty() {
-        return Ok(());
+/// The caller may change a row that these environments use: a member of each one's approver group, where it names one
+/// ([`crate::actions::check_caller`]). An environment that is not there is no reason to refuse.
+fn check_environments(
+    facade: &EntityFacade,
+    environment_ids: impl IntoIterator<Item = String>,
+) -> Result<(), LibError> {
+    let ids: std::collections::BTreeSet<String> = environment_ids.into_iter().collect();
+    for id in ids {
+        if let Some(environment) = one(facade, ENVIRONMENT, "environmentId", &id)? {
+            crate::actions::check_caller(&environment)?;
+        }
     }
+    Ok(())
+}
+
+/// The environments of the instances whose `key` is `id` (their host, or their image).
+fn environments_of(facade: &EntityFacade, key: &str, id: &str) -> Result<Vec<String>, LibError> {
+    Ok(rows(facade, crate::common::APP_INSTANCE, key, id)?
+        .iter()
+        .map(|row| field(row, "environmentId"))
+        .collect())
+}
+
+/// Stores a row of `entity` ([`prepare`]) once the caller may change it in each environment that uses it, which `used_by`
+/// lists for a stored row, and `check` takes what is new of it, or changes what goes with it. Its id.
+fn store(
+    facade: &EntityFacade,
+    params: &Params,
+    entity: &str,
+    key: &str,
+    fields: &[&'static str],
+    used_by: &dyn Fn(&str) -> Result<Vec<String>, LibError>,
+    check: &dyn Fn(&mut Given) -> Result<(), LibError>,
+) -> Result<String, LibError> {
+    let mut given = prepare(facade, params, entity, key, fields)?;
+    if given.existing.is_some() && given.changed.is_empty() {
+        return Ok(given.id);
+    }
+    // the environment the row names, as stored and as given
+    let mut environments = Vec::new();
+    if fields.contains(&"environmentId") {
+        environments.push(field(&given.row, "environmentId"));
+        environments.extend(given.existing.iter().map(|row| field(row, "environmentId")));
+    }
+    if given.existing.is_some() {
+        environments.extend(used_by(&given.id)?);
+    }
+    check_environments(facade, environments)?;
+    let _authz = authz_off();
+    check(&mut given)?;
+    given.write(facade)?;
+    Ok(given.id)
+}
+
+/// A vault a row is given is an operational vault.
+pub(crate) fn check_vault(facade: &EntityFacade, given: &Given) -> Result<(), LibError> {
+    let Some(vault_id) = given.new_value("vaultId").filter(|id| !id.is_empty()) else {
+        return Ok(());
+    };
     let vault = one(facade, "moqui.security.vault.Vault", "vaultId", &vault_id)?
         .ok_or_else(|| fail(format!("No vault {vault_id}")))?;
     if field(&vault, "vaultKindEnumId") != "VkOperational" {
@@ -154,46 +232,11 @@ fn check_vault(facade: &EntityFacade, row: &EntityValue) -> Result<(), LibError>
     Ok(())
 }
 
-fn check_indicator(row: &EntityValue, name: &str) -> Result<(), LibError> {
-    match field(row, name).as_str() {
+pub(crate) fn check_indicator(given: &Given, name: &str) -> Result<(), LibError> {
+    match given.new_value(name).unwrap_or_default().as_str() {
         "" | "Y" | "N" => Ok(()),
         other => Err(fail(format!("{name} is Y or N, not {other}"))),
     }
-}
-
-/// `store#InstanceEnvironment`.
-fn store_instance_environment(params: &Params, facade: &EntityFacade) -> Out {
-    let id = store(
-        facade,
-        params,
-        ENVIRONMENT,
-        "environmentId",
-        &[
-            "environmentName",
-            "environmentTypeEnumId",
-            "vaultId",
-            "approverUserGroupId",
-            "requiredPipeline",
-            "machineAccess",
-            "unsealPolicyEnumId",
-            "unsealMethod",
-            "transportEnumId",
-            "leaseLimitMinutes",
-            "singlePersonDeploy",
-            "automaticRecovery",
-        ],
-        &|row| {
-            // a CI environment's machine access is named git-ci-<id> (crates/moqui-git): no InstanceEnvironment takes it
-            if field(row, "environmentId").starts_with("git-ci-") {
-                return Err(fail("An InstanceEnvironment id does not start with git-ci-, which CI environments' machine access names"));
-            }
-            check_vault(facade, row)?;
-            check_indicator(row, "singlePersonDeploy")?;
-            check_indicator(row, "machineAccess")?;
-            check_indicator(row, "automaticRecovery")
-        },
-    )?;
-    Ok(out([("environmentId", Value::string(id))]))
 }
 
 /// `store#InstanceCluster`.
@@ -204,10 +247,12 @@ fn store_instance_cluster(params: &Params, facade: &EntityFacade) -> Out {
         "moqui.server.instance.InstanceCluster",
         "clusterId",
         &["environmentId", "clusterName"],
-        &|row| {
-            let environment = field(row, "environmentId");
-            if one(facade, ENVIRONMENT, "environmentId", &environment)?.is_none() {
-                return Err(fail(format!("No InstanceEnvironment {environment}")));
+        &|_| Ok(Vec::new()),
+        &|given| {
+            if let Some(environment) = given.new_value("environmentId") {
+                if one(facade, ENVIRONMENT, "environmentId", &environment)?.is_none() {
+                    return Err(fail(format!("No InstanceEnvironment {environment}")));
+                }
             }
             Ok(())
         },
@@ -232,20 +277,24 @@ fn store_instance_host(params: &Params, facade: &EntityFacade) -> Out {
             "vaultId",
             "environmentId",
         ],
-        &|row| {
-            let host_type = field(row, "hostTypeId");
-            if one(facade, HOST_TYPE, "hostTypeId", &host_type)?.is_none() {
-                return Err(fail(format!("No InstanceHostType {host_type}")));
+        &|id| environments_of(facade, "instanceHostId", id),
+        &|given| {
+            if let Some(host_type) = given.new_value("hostTypeId") {
+                if one(facade, HOST_TYPE, "hostTypeId", &host_type)?.is_none() {
+                    return Err(fail(format!("No InstanceHostType {host_type}")));
+                }
             }
-            match field(row, "hostProtocol").to_ascii_lowercase().as_str() {
-                "unix" | "http" | "https" => {}
-                other => return Err(fail(format!("hostProtocol {other} is not unix, http or https"))),
+            if let Some(protocol) = given.new_value("hostProtocol") {
+                if !matches!(protocol.to_ascii_lowercase().as_str(), "unix" | "http" | "https") {
+                    return Err(fail(format!("hostProtocol {protocol} is not unix, http or https")));
+                }
             }
-            let environment = field(row, "environmentId");
-            if !environment.is_empty() && one(facade, ENVIRONMENT, "environmentId", &environment)?.is_none() {
-                return Err(fail(format!("No InstanceEnvironment {environment}")));
+            if let Some(environment) = given.new_value("environmentId").filter(|id| !id.is_empty()) {
+                if one(facade, ENVIRONMENT, "environmentId", &environment)?.is_none() {
+                    return Err(fail(format!("No InstanceEnvironment {environment}")));
+                }
             }
-            check_vault(facade, row)
+            check_vault(facade, given)
         },
     )?;
     Ok(out([("instanceHostId", Value::string(id))]))
@@ -264,20 +313,25 @@ fn store_instance_image(params: &Params, facade: &EntityFacade) -> Out {
             "registryLocation",
             "registryLogin",
             "vaultId",
-            "sourceRepositoryId",
-            "sourceRevision",
         ],
-        &|row| {
-            let kind = field(row, "instanceKindId");
-            if one(facade, KIND, "instanceKindId", &kind)?.is_none() {
-                return Err(fail(format!("No InstanceKind {kind}")));
+        &|id| environments_of(facade, "instanceImageId", id),
+        &|given| {
+            if let Some(kind) = given.new_value("instanceKindId") {
+                if one(facade, KIND, "instanceKindId", &kind)?.is_none() {
+                    return Err(fail(format!("No InstanceKind {kind}")));
+                }
             }
-            let image = field(row, "imageName");
-            if image.is_empty() || image.contains(char::is_whitespace) {
-                return Err(fail(format!("{image:?} is not an image")));
+            if let Some(image) = given.new_value("imageName") {
+                if image.is_empty() || image.contains(char::is_whitespace) {
+                    return Err(fail(format!("{image:?} is not an image")));
+                }
+                // what the image it named before was built from says nothing of this one: a deploy of it waits for its own
+                for name in ["sourceRepositoryId", "sourceRevision"] {
+                    given.row.set(name, Value::Null);
+                }
             }
-            check_indicator(row, "registryLogin")?;
-            check_vault(facade, row)
+            check_indicator(given, "registryLogin")?;
+            check_vault(facade, given)
         },
     )?;
     Ok(out([("instanceImageId", Value::string(id))]))
@@ -297,14 +351,26 @@ fn store_database_host(params: &Params, facade: &EntityFacade) -> Out {
             "instanceAddress",
             "vaultId",
         ],
-        &|row| {
-            let kind = field(row, "instanceKindId");
-            let kind_row =
-                one(facade, KIND, "instanceKindId", &kind)?.ok_or_else(|| fail(format!("No InstanceKind {kind}")))?;
-            if field(&kind_row, "confName").is_empty() {
-                return Err(fail(format!("InstanceKind {kind} is not a database kind")));
+        &|id| {
+            let mut environments = Vec::new();
+            for dependency in rows(facade, INSTANCE_DEPENDENCY, "databaseHostId", id)? {
+                environments.extend(environments_of(
+                    facade,
+                    "appInstanceId",
+                    &field(&dependency, "appInstanceId"),
+                )?);
             }
-            check_vault(facade, row)
+            Ok(environments)
+        },
+        &|given| {
+            if let Some(kind) = given.new_value("instanceKindId") {
+                let kind_row = one(facade, KIND, "instanceKindId", &kind)?
+                    .ok_or_else(|| fail(format!("No InstanceKind {kind}")))?;
+                if field(&kind_row, "confName").is_empty() {
+                    return Err(fail(format!("InstanceKind {kind} is not a database kind")));
+                }
+            }
+            check_vault(facade, given)
         },
     )?;
     Ok(out([("databaseHostId", Value::string(id))]))
@@ -323,6 +389,8 @@ pub struct NewInstance {
     pub instance_name: String,
     pub host_name: String,
     pub host_port: String,
+    pub helper_gpu: String,
+    pub helper_model_store: String,
     pub database_instance_id: String,
     pub database_host_id: String,
     pub search_instance_id: String,
@@ -335,6 +403,31 @@ fn plain(name: &str) -> String {
     name.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
+}
+
+/// The network of an environment's instances: the one they have; for the first, `moqui-<id>`, its id lowered and each
+/// character a network's name does not take `_`, with a hash of the id after it when that is the network of another
+/// environment's instances.
+fn network_of(facade: &EntityFacade, environment_id: &str) -> Result<String, LibError> {
+    use sha2::Digest as _;
+    let shared = |name: &str| -> Result<bool, LibError> {
+        Ok(rows(facade, crate::common::APP_INSTANCE, "networkName", name)?
+            .iter()
+            .any(|row| field(row, "environmentId") != environment_id))
+    };
+    for row in rows(facade, crate::common::APP_INSTANCE, "environmentId", environment_id)? {
+        let own = field(&row, "networkName");
+        if !own.is_empty() && !shared(&own)? {
+            return Ok(own);
+        }
+    }
+    let name = format!("moqui-{}", plain(environment_id).to_ascii_lowercase());
+    Ok(if shared(&name)? {
+        let hash = moqui_vault::text::hex(&sha2::Sha256::digest(environment_id.as_bytes()));
+        format!("{name}-{}", hash.get(..12).unwrap_or(&hash))
+    } else {
+        name
+    })
 }
 
 /// Whether `kind` takes a dependency of `role` served by `served_by`.
@@ -382,6 +475,33 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
     }
     if !given.host_port.is_empty() && given.host_port.parse::<u16>().ok().filter(|port| *port > 0).is_none() {
         return Err(fail(format!("hostPort {} is not a port", given.host_port)));
+    }
+    if kind_id == "ml-helper" {
+        if name.len() > 32
+            || name == "local"
+            || name.ends_with('-')
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
+            return Err(fail(
+                "Use a helper name of 1–32 lowercase letters, digits and internal hyphens. The name local is reserved.",
+            ));
+        }
+        kinds::helper_gpu(&given.helper_gpu)?;
+        match given.helper_model_store.as_str() {
+            "" | "host" | "volume" => {}
+            // this server's own store, read by its local helper in a container: only on this machine
+            "server" if given.instance_host_id == "LocalDocker" && !given.host_port.is_empty() => {}
+            "server" => {
+                return Err(fail(
+                    "The server's model store needs the host LocalDocker and a host port",
+                ))
+            }
+            _ => return Err(fail("The helper model store must be host, volume or server")),
+        }
+    } else if !given.helper_gpu.is_empty() || !given.helper_model_store.is_empty() {
+        return Err(fail("GPU and model storage settings require an ML helper image"));
     }
     let mut values: BTreeMap<&str, String> = BTreeMap::new();
     values.insert("appInstanceId", id.clone());
@@ -470,7 +590,7 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         values.insert("searchUrl", format!("https://{}:{port}", field(&other, "instanceName")));
         dependencies.push(("search", given.search_instance_id.clone(), String::new()));
     }
-    let network = format!("moqui-{}", plain(&given.environment_id).to_ascii_lowercase());
+    let network = network_of(facade, &given.environment_id)?;
     let mut row = facade.make_value(crate::common::APP_INSTANCE)?;
     let set = |row: &mut EntityValue, name: &str, value: &str| {
         if !value.is_empty() {
@@ -518,6 +638,10 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         env.create(facade)?;
     }
     for template in rows(facade, KIND_VOLUME, "instanceKindId", &kind_id)? {
+        if matches!(given.helper_model_store.as_str(), "host" | "server") && field(&template, "mountPoint") == "/models"
+        {
+            continue;
+        }
         let volume_name = kinds::expand(&field(&template, "volumeName"), &values)?;
         if !valid_name(&volume_name) {
             return Err(fail(format!("The volume name {volume_name:?} is not a name")));
@@ -533,6 +657,16 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
         config.set("appInstanceId", Value::string(&id));
         config.set("hostConfigName", Value::string(field(&template, "hostConfigName")));
         config.set("hostConfigValue", Value::string(field(&template, "hostConfigValue")));
+        config.create(facade)?;
+    }
+    for (name, value) in [("Gpu", &given.helper_gpu), ("ModelStore", &given.helper_model_store)] {
+        if value.is_empty() {
+            continue;
+        }
+        let mut config = facade.make_value(INSTANCE_HOST_CONFIG)?;
+        config.set("appInstanceId", Value::string(&id));
+        config.set("hostConfigName", Value::string(name));
+        config.set("hostConfigValue", Value::string(value));
         config.create(facade)?;
     }
     let roles: Vec<&str> = dependencies.iter().map(|(role, _, _)| *role).collect();
@@ -565,6 +699,7 @@ pub fn create_instance(facade: &EntityFacade, given: &NewInstance) -> Result<Str
 /// `create#AppInstance`.
 fn create_app_instance(params: &Params, facade: &EntityFacade) -> Out {
     require_instance_admin()?;
+    check_environments(facade, [text(params, "environmentId")])?;
     let _authz = authz_off();
     let given = NewInstance {
         app_instance_id: text(params, "appInstanceId"),
@@ -575,6 +710,8 @@ fn create_app_instance(params: &Params, facade: &EntityFacade) -> Out {
         instance_name: required(params, "instanceName")?,
         host_name: text(params, "hostName"),
         host_port: text(params, "hostPort"),
+        helper_gpu: text(params, "helperGpu"),
+        helper_model_store: text(params, "helperModelStore"),
         database_instance_id: text(params, "databaseInstanceId"),
         database_host_id: text(params, "databaseHostId"),
         search_instance_id: text(params, "searchInstanceId"),
@@ -587,6 +724,45 @@ fn create_app_instance(params: &Params, facade: &EntityFacade) -> Out {
 
 // ----- the preview and the actions -----
 
+/// Internal part of helper registration. The caller has checked the instance and environment
+/// permissions before disabling authorization. No service parameters or results contain keys.
+pub(crate) fn deposit_ml_helper_recovery(params: &Params, facade: &EntityFacade) -> Out {
+    if !ExecutionContext::with_current(ExecutionContext::authz_disabled).unwrap_or(false) {
+        return Err(fail("Only an internal pairing operation may deposit ML helper keys"));
+    }
+    let id = required(params, "helperId")?;
+    let helper = one(facade, "moqui.llm.LlmHelper", "helperId", &id)?
+        .filter(|row| field(row, "state") == "pairing")
+        .ok_or_else(|| fail("The helper is not awaiting pairing"))?;
+    let app = field(&helper, "appInstanceId");
+    let env = field(&helper, "environmentId");
+    if app != text(params, "appInstanceId") {
+        return Err(fail("The instance does not match the pending helper"));
+    }
+    let environment = if app.is_empty() {
+        one(facade, ENVIRONMENT, "environmentId", &env)?.ok_or_else(|| fail("Missing helper environment"))?
+    } else {
+        let instance = instance(facade, &app)?;
+        if field(&instance, "instanceKindId") != "ml-helper" {
+            return Err(fail("Only an ML helper instance may deposit helper credentials"));
+        }
+        environment_of(facade, &instance)?
+    };
+    let environment_id = field(&environment, "environmentId");
+    let requested = text(params, "environmentId");
+    if (!env.is_empty() && env != environment_id) || (!requested.is_empty() && requested != environment_id) {
+        return Err(fail("The environment does not match the pending helper"));
+    }
+    let vault = field(&environment, "vaultId");
+    let base = field(&helper, "baseUrl");
+    if vault.is_empty() || base.is_empty() {
+        return Err(fail("Missing helper URL or operational vault"));
+    }
+    let keeper = factory()?.seal_keeper().ok_or_else(|| fail("Missing server seal"))?;
+    let bindings = crate::provision::deposit_helper_keys(facade, &keeper, &vault, &id, &base)?;
+    Ok(out([("recoveryBindings", Value::List(bindings))]))
+}
+
 /// `preview#AppInstanceProvision`: what a provision will make and the lease it needs (§4.3, step 2).
 fn preview_app_instance_provision(params: &Params, facade: &EntityFacade) -> Out {
     require_instance_admin()?;
@@ -598,9 +774,7 @@ fn preview_app_instance_provision(params: &Params, facade: &EntityFacade) -> Out
 /// `request#InstanceAction`: from a screen; runs now, or asks for its lease and runs once it opens.
 pub(crate) fn request_instance_action(params: &Params, facade: &EntityFacade) -> Out {
     let id = required(params, "appInstanceId")?;
-    // the caller's own authorization: INSTANCE_ADMIN and the environment's group, before it is turned off
-    crate::actions::check_instance_caller(facade, &id)?;
-    let _authz = authz_off();
+    // actions::request checks the caller before delegating work to a lease worker.
     let verb = crate::actions::verb(&required(params, "actionEnumId")?)?;
     let requested = crate::actions::request(
         &factory()?,
@@ -612,7 +786,7 @@ pub(crate) fn request_instance_action(params: &Params, facade: &EntityFacade) ->
     )?;
     Ok(out([
         ("instanceActionId", Value::string(requested.action_id)),
-        ("statusEnumId", Value::string(requested.status)),
+        ("statusId", Value::string(requested.status)),
         ("leaseId", requested.lease_id.map_or(Value::Null, Value::string)),
     ]))
 }
@@ -626,8 +800,6 @@ fn action_out(outcome: &crate::provision::Outcome) -> BTreeMap<String, Value> {
 
 pub(crate) fn act(params: &Params, facade: &EntityFacade, verb: &str) -> Out {
     let id = required(params, "appInstanceId")?;
-    crate::actions::check_instance_caller(facade, &id)?;
-    let _authz = authz_off();
     let lease = text(params, "leaseId");
     let outcome = crate::actions::run(
         facade,
@@ -667,9 +839,9 @@ fn remove_app_instance(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `check#AppInstance`: the host type's check of the container, when its host needs no key from a lease.
 fn check_app_instance(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
-    let _authz = authz_off();
     let id = required(params, "appInstanceId")?;
+    crate::actions::check_instance_caller(facade, &id)?;
+    let _authz = authz_off();
     if !crate::lifecycle::host_bindings(facade, &id)?.is_empty() && moqui_vault_server::lease::current_lease().is_none()
     {
         return Err(fail(format!(
@@ -702,11 +874,9 @@ fn container_out(info: Option<moqui_lib::docker::ContainerInfo>) -> Out {
 
 /// `init#InstanceContainer`: the provision of the instance, under the lease the thread runs under.
 fn init_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
-    let _authz = authz_off();
     let id = required(params, "appInstanceId")?;
     let lease = moqui_vault_server::lease::current_lease();
-    let outcome = crate::provision::provision(facade, &*registry()?, &id, lease.as_deref())?;
+    let outcome = crate::actions::run(facade, &*registry()?, &id, "provision", lease.as_deref(), false)?;
     let row = instance(facade, &id)?;
     Ok(out([
         ("instanceCreated", Value::Bool(true)),
@@ -715,11 +885,12 @@ fn init_instance_container(params: &Params, facade: &EntityFacade) -> Out {
     ]))
 }
 
-/// `start#InstanceContainer`.
+/// `start#InstanceContainer`: an action's step, or a member's own call, checked as the action's is.
 fn start_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
+    let id = required(params, "appInstanceId")?;
+    crate::actions::check_instance_caller(facade, &id)?;
     let _authz = authz_off();
-    let info = crate::lifecycle::start_container(facade, &required(params, "appInstanceId")?)?;
+    let info = crate::lifecycle::start_container(facade, &id)?;
     let running = info.is_some_and(|info| info.running);
     Ok(out([
         ("instanceStarted", Value::Bool(running)),
@@ -729,9 +900,10 @@ fn start_instance_container(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `stop#InstanceContainer`.
 fn stop_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
+    let id = required(params, "appInstanceId")?;
+    crate::actions::check_instance_caller(facade, &id)?;
     let _authz = authz_off();
-    let info = crate::lifecycle::stop_container(facade, &required(params, "appInstanceId")?)?;
+    let info = crate::lifecycle::stop_container(facade, &id)?;
     let running = info.is_some_and(|info| info.running);
     Ok(out([
         ("instanceStopped", Value::Bool(!running)),
@@ -741,13 +913,10 @@ fn stop_instance_container(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `remove#InstanceContainer`.
 fn remove_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
+    let id = required(params, "appInstanceId")?;
+    crate::actions::check_instance_caller(facade, &id)?;
     let _authz = authz_off();
-    crate::lifecycle::remove_container(
-        facade,
-        &required(params, "appInstanceId")?,
-        flag(params, "removeVolumes"),
-    )?;
+    crate::lifecycle::remove_container(facade, &id, flag(params, "removeVolumes"))?;
     Ok(out([
         ("instanceRemoved", Value::Bool(true)),
         ("instanceExists", Value::Bool(false)),
@@ -756,12 +925,10 @@ fn remove_instance_container(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `check#InstanceContainer`.
 fn check_instance_container(params: &Params, facade: &EntityFacade) -> Out {
-    require_instance_admin()?;
+    let id = required(params, "appInstanceId")?;
+    crate::actions::check_instance_caller(facade, &id)?;
     let _authz = authz_off();
-    container_out(crate::lifecycle::check_container(
-        facade,
-        &required(params, "appInstanceId")?,
-    )?)
+    container_out(crate::lifecycle::check_container(facade, &id)?)
 }
 
 // ----- create#Database and check#Database -----
@@ -1026,7 +1193,7 @@ fn request_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     )?;
     Ok(out([
         ("instanceActionId", Value::string(requested.action_id)),
-        ("statusEnumId", Value::string(requested.status)),
+        ("statusId", Value::string(requested.status)),
         ("leaseId", requested.lease_id.map_or(Value::Null, Value::string)),
     ]))
 }
@@ -1035,7 +1202,7 @@ fn request_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
 /// gate, and the lease of what the deploy opens, held on this member.
 fn prepare_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
     let deployment_id = required(params, "deploymentId")?;
-    deployment_step(facade, &deployment_id, "waiting-pipeline", None)?;
+    deployment_step(facade, &deployment_id, "GdpWaitingPipeline", None)?;
     check_deploy_caller(&deployment_environment(facade, &deployment_id)?, facade)?;
     let _authz = authz_off();
     let prepared = crate::deploy::prepare_git(facade, &*registry()?, &required(params, "deploymentId")?)?;
@@ -1053,7 +1220,7 @@ fn prepare_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
 /// environment's machine access.
 fn deploy_git_deployment(params: &Params, facade: &EntityFacade) -> Out {
     let deployment_id = required(params, "deploymentId")?;
-    deployment_step(facade, &deployment_id, "deploying", Some(&text(params, "leaseId")))?;
+    deployment_step(facade, &deployment_id, "GdpDeploying", Some(&text(params, "leaseId")))?;
     check_deploy_caller(&deployment_environment(facade, &deployment_id)?, facade)?;
     let _authz = authz_off();
     let component = crate::deploy::Component {
@@ -1136,6 +1303,7 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
             conf_name: &conf_name,
             host: &server,
             port: &port,
+            certificate: &field(&row, "tlsCertificate"),
         },
         &admin,
         database.as_deref(),
@@ -1145,7 +1313,7 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
     let (code, lines) = crate::provision::run_one_shot(
         &host_row,
         &field(&row, "networkName"),
-        &field(&image, "imageName"),
+        &crate::plan::server_image(&row, &image).reference,
         &id,
         shot,
     )?;
@@ -1160,8 +1328,8 @@ fn backup_database_instance(params: &Params, facade: &EntityFacade) -> Out {
 
 /// `approve#InstanceDeploy`: a deploy by hand that waits for another member of its environment's approver group (it
 /// opens no vault item, or the environment has machine access, and is not single-person): by INSTANCE_ADMIN and a
-/// member of the group, checked as the caller, never the one who asked; the deploy as it was asked then runs, and the
-/// waiting action names how it ended.
+/// member of the group, checked as the caller, never the one who asked; the deploy as it was asked, and as the action says
+/// what it does, then runs once, and the waiting action names how it ended.
 fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     let action_id = required(params, "instanceActionId")?;
     let action = one(facade, crate::common::ACTION, "instanceActionId", &action_id)?
@@ -1169,7 +1337,7 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     let row = instance(facade, &field(&action, "appInstanceId"))?;
     check_deploy_caller(&field(&row, "environmentId"), facade)?;
     let stored = field(&action, "deployRequest");
-    if field(&action, "statusEnumId") != crate::actions::WAITING
+    if field(&action, "statusId") != crate::actions::WAITING
         || !field(&action, "leaseId").is_empty()
         || stored.is_empty()
     {
@@ -1190,7 +1358,16 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
     };
     let asked: Params = asked.into_iter().collect();
     let request = deploy_request(&asked, facade)?;
-    let ran = crate::deploy::run(facade, &*registry()?, &crate::deploy::ServiceLink, &request, None);
+    // one approval runs it: another at once finds it taken
+    if !crate::actions::start_waiting(facade, &action_id, &format!("approved by {approver}: running"))? {
+        return Err(fail(format!(
+            "InstanceAction {action_id} is not waiting for an approval any more"
+        )));
+    }
+    let ran = registry().and_then(|registry| {
+        let link = crate::deploy::ServiceLink;
+        crate::deploy::run_approved(facade, &registry, &link, &request, &field(&action, "deployPlan"))
+    });
     let (status, report) = match &ran {
         Ok(outcome) => (
             crate::actions::DONE,
@@ -1211,7 +1388,7 @@ fn approve_instance_deploy(params: &Params, facade: &EntityFacade) -> Out {
             "instanceActionId",
             Value::string(outcome.action_ids.last().cloned().unwrap_or_default()),
         ),
-        ("statusEnumId", Value::string(crate::actions::DONE)),
+        ("statusId", Value::string(crate::actions::DONE)),
     ]))
 }
 

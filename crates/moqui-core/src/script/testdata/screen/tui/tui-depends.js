@@ -1,7 +1,7 @@
 sri.pushSingleFormMapContext(fieldValues);
 try {
     const $hidden = [];
-    const $hiddenMap = sri.getFormHiddenParameters({"name":"form-single","attrs":{"name":"Find","transition":"search"},"children":[{"name":"field","attrs":{"name":"countryGeoId"},"children":[{"name":"default-field","attrs":{"title":"Country"},"children":[{"name":"drop-down","attrs":{},"children":[{"name":"option","attrs":{"key":"US","text":"United States"}}]}]}]},{"name":"field","attrs":{"name":"stateGeoId"},"children":[{"name":"default-field","attrs":{"title":"State"},"children":[{"name":"drop-down","attrs":{},"children":[{"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}]}]}]}]}],"parent":{"name":"widgets","attrs":{}}}) || {};
+    const $hiddenMap = sri.getFormHiddenParameters({"name":"form-single","attrs":{"name":"Find","transition":"search"},"children":[{"name":"field","attrs":{"name":"countryGeoId"},"children":[{"name":"default-field","attrs":{"title":"Country"},"children":[{"name":"drop-down","attrs":{},"children":[{"name":"option","attrs":{"key":"US","text":"United States"}}]}]}]},{"name":"field","attrs":{"name":"stateGeoId"},"children":[{"name":"default-field","attrs":{"title":"State"},"children":[{"name":"drop-down","attrs":{},"children":[{"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName","server-search":"false"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}]}]}]}]}],"parent":{"name":"widgets","attrs":{}}}) || {};
     const $hiddenKeys = Object.keys($hiddenMap);
     for (let $hi = 0; $hi < $hiddenKeys.length; $hi++) {
         const $key = $hiddenKeys[$hi];
@@ -32,8 +32,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    $openChildren({t:"form",id:$uid("Find"),name:"Find",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Find" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:""});
-    $emit((() => {
+    // for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("Find", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("Find"),name:"Find",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("Find" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:"",backgroundReloadId:"",backgroundHideId:"",...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"Country"},"parent":{"name":"field","attrs":{"name":"countryGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}});
@@ -58,8 +62,12 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             
             
             return $field;
-        })());
-$emit((() => {
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["countryGeoId", "choice"]);
+}
+{
+    const $node = (() => {
             let $required = false;
             const $max = 0;
             const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}});
@@ -74,10 +82,10 @@ $emit((() => {
             const $value = String(sri.getFieldValueString({"name":"drop-down","attrs":{},"parent":{"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}}}) || "" || "");
             let $label = $value;
             if ($value) {
-                const $found = sri.getFieldTransitionValue("getGeoCountryStates", {"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}],"parent":{"name":"drop-down","attrs":{},"parent":{"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}}}}, $value, "geoName", false);
+                const $found = sri.getFieldTransitionValue("getGeoCountryStates", {"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName","server-search":"false"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}],"parent":{"name":"drop-down","attrs":{},"parent":{"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}}}}, $value, "geoName", false);
                 if ($found) $label = String($found);
             }
-            const $w = $withRemote({kind:"dropDown",value:$value,options:$value ? [{value:$value,label:$label}] : []}, $remote(sri.makeUrlByType("getGeoCountryStates", "transition", {"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}],"parent":{"name":"drop-down","attrs":{},"parent":{"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}}}}, "false"), {"countryGeoId":"countryGeoId"}), "optionsUrl", "optionsParameters");
+            const $w = $withRemote({kind:"dropDown",value:$value,options:$value ? [{value:$value,label:$label}] : []}, $remote(sri.makeUrlByType("getGeoCountryStates", "transition", {"name":"dynamic-options","attrs":{"transition":"getGeoCountryStates","value-field":"geoId","label-field":"geoName","server-search":"false"},"children":[{"name":"depends-on","attrs":{"field":"countryGeoId"}}],"parent":{"name":"drop-down","attrs":{},"parent":{"name":"default-field","attrs":{"title":"State"},"parent":{"name":"field","attrs":{"name":"stateGeoId"},"parent":{"name":"form-single","attrs":{"name":"Find","transition":"search"},"parent":{"name":"widgets","attrs":{}}}}}}}, "false"), {"countryGeoId":"countryGeoId"}), "optionsUrl", "optionsParameters");
             $w.optionsParameters = Object.assign({}, $w.optionsParameters || {}, {"_valueField":"geoId","_labelField":"geoName"});
             return $w;
         })()};
@@ -87,8 +95,13 @@ $emit((() => {
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["stateGeoId", "choice"]);
+}
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

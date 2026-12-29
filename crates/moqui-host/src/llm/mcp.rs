@@ -23,6 +23,7 @@
 //! endpoints `/oauth/mcp/register` and `/oauth/mcp/token` (a small body, no cookie read, served on a request worker).
 //! The consent page `/oauth/mcp/authorize` is the webroot's screen `oauth/mcp`.
 
+// hemp: framework:interface/McpServer
 use std::net::SocketAddr;
 use std::sync::Arc;
 

@@ -124,7 +124,7 @@ impl ResolvesServerCert for ServerCert {
 struct Inbox(mpsc::UnboundedSender<Element>);
 
 impl Router for Inbox {
-    fn route(&self, _domain: &str, stanza: Element) {
+    fn route(&self, _domain: &str, stanza: Element, _place: moqui_xmpp::Place) {
         let _ = self.0.send(stanza);
     }
 }

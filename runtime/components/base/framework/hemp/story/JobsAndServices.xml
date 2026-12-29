@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator looks after the work that runs on its own"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Services, scheduled jobs and their runs (docs/logic/Services.md).</description>
+    <activity id="a60ga" actors="Administrator">
+        <action>reviews the jobs, when each runs next and how it went</action>
+    </activity>
+    <activity id="a9us9" actors="Administrator">
+        <action>changes when a job runs and with what values, or pauses it</action>
+    </activity>
+    <activity id="auu33" actors="Administrator">
+        <action>runs a job now</action>
+    </activity>
+    <activity id="aj5a6" actors="User">
+        <condition>When what they asked for takes long</condition>
+        <action>goes on with other work and hears when it is done</action>
+    </activity>
+    <activity id="alppi" actors="Administrator">
+        <condition>If a run failed</condition>
+        <action>reviews its error and the items it failed on</action>
+    </activity>
+    <activity id="aan56" actors="Administrator">
+        <condition>When the cause is put right</condition>
+        <action>runs the job again</action>
+    </activity>
+</process-story>

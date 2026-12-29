@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations of the HEMP files other than stories (plans/Dev-HEMP.md §3, §5): the Actor Definitions (add, edit,
-//! delete refused while an activity names the actor, as in Coarchy; rename is [`super::rename`]), the Requirement
+//! The operations of the HEMP files other than stories (plans/archive/Dev-HEMP.md §3, §5): the Actor Definitions (add,
+//! edit, delete refused while an activity names the actor, as in Coarchy; rename is [`super::rename`]), the Requirement
 //! Statements and Ideas to Incorporate (an idea's status), the Business Case (its narratives, and its objectives,
 //! general with detailed ones under them, each with a priority of its own), the Experience Stories and their
 //! paragraphs, and the delete (a tombstone, §3.2) and restore of any item. A file that is not there yet is made by the
@@ -31,7 +31,7 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::read::{activities_naming, actors_of, Catalog};
-use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, set_of, Set};
+use super::{apply, at_path, attr, child, esc, find_id, given, outline_of, read_file, says_already, set_of, Set};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -91,7 +91,7 @@ pub(crate) fn new_file_text(root: &str, attributes: &[(&str, &str)]) -> String {
 }
 
 /// `text` with the element at `path`'s child `name` set to `value`: its text set, added (first, or last with
-/// `first` false) or removed for an empty value.
+/// `first` false) or removed for an empty value. What it says already is left as it is written ([`says_already`]).
 pub(crate) fn set_child_text(
     text: &str,
     path: &[usize],
@@ -107,6 +107,7 @@ pub(crate) fn set_child_text(
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
         (Some(element), false) => Op::SetText {
             at: Locator::Path(element.path.clone()),
             text: value.to_string(),
@@ -313,6 +314,44 @@ pub(crate) fn actor_node<'a>(outline: &'a OutlineNode, id: &str) -> Result<&'a O
         .ok_or_else(|| LibError::new(format!("there is no actor {id}")))
 }
 
+/// Refuse `name` as the name a user gives an actor of `outline` (an `actors.xml`, none when it is not there yet): an
+/// empty one, "System", which is no actor (`hemp.story.system-actor`), and one that differs from another actor's by
+/// capitals and spaces only, a tombstone's too, which the message names. `own` is the id of the actor renamed, whose
+/// own name may change so.
+///
+/// # Errors
+///
+/// Returns an error saying why the name is refused.
+pub(crate) fn check_actor_name(outline: Option<&OutlineNode>, name: &str, own: Option<&str>) -> Result<(), LibError> {
+    let id = hemp::actor_id(name);
+    if id.is_empty() {
+        return Err(LibError::new("an actor has a name"));
+    }
+    if id.eq_ignore_ascii_case("system") {
+        return Err(LibError::new(
+            "System is not an actor: a story does not name the system being built; what happens automatically is the \
+             company's (\"Company automatically ...\"), and another system goes by its own name",
+        ));
+    }
+    let id = id.to_lowercase();
+    let other = outline.into_iter().flat_map(|outline| &outline.children).find(|node| {
+        let other = node.attr("name").map(hemp::actor_id).unwrap_or_default();
+        node.name == "actor" && Some(other.as_str()) != own && other.to_lowercase() == id
+    });
+    match other {
+        Some(other) => Err(LibError::new(format!(
+            "the actor \"{}\" is there already{}: the names of two actors differ by more than capitals and spaces",
+            other.attr("name").unwrap_or_default().trim(),
+            if other.attr("removed") == Some("true") {
+                ", removed, and can be restored"
+            } else {
+                ""
+            }
+        ))),
+        None => Ok(()),
+    }
+}
+
 /// An actor's XML.
 fn actor_xml(name: &str, nature: &str, description: &str) -> String {
     let nature = if nature.is_empty() || nature == "person" {
@@ -331,7 +370,8 @@ fn actor_xml(name: &str, nature: &str, description: &str) -> String {
     }
 }
 
-/// `text` (an `actors.xml`, or a new one for `None`) with the actor `name` added.
+/// `text` (an `actors.xml`, or a new one for `None`) with the actor `name` added; a name that a user gives is checked
+/// by [`check_actor_name`] too.
 ///
 /// # Errors
 ///
@@ -474,6 +514,18 @@ impl Edit {
         changes::commit(context, vec![change])
     }
 
+    /// [`Self::save`] of a text in which only the place of an item changed: each line keeps its line end.
+    pub(crate) fn save_moved(&self, context: &Context, text: String) -> Result<Parameters, LibError> {
+        let Some(loaded) = &self.loaded else {
+            return self.save(context, text);
+        };
+        let relative = self.set.relative(&self.path);
+        changes::commit(
+            context,
+            vec![FileChange::moved_in(&self.set.root_id, &relative, &loaded.hash, text)],
+        )
+    }
+
     /// A new id of the letter `prefix`, free in the file.
     pub(crate) fn new_id(&self, context: &Context, prefix: char) -> Result<String, LibError> {
         let taken = match self.text() {
@@ -490,7 +542,7 @@ pub(crate) fn opt(parameters: &Parameters, name: &str) -> Option<String> {
 }
 
 /// `create#HempActor`: an Actor Definition (name, nature, description) in the component's `actors.xml`, which is made
-/// when it is not there.
+/// when it is not there; its name checked by [`check_actor_name`].
 fn create_actor(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -500,6 +552,7 @@ fn create_actor(
     let _authz = ec.disable_authz();
     let edit = Edit::of(&context, parameters, "actors.xml")?;
     let name = text(parameters, "name");
+    check_actor_name(edit.text().map(outline_of).transpose()?.as_ref(), &name, None)?;
     let new = add_actor_text(
         edit.text(),
         &name,
@@ -541,13 +594,19 @@ fn delete_actor(
     let edit = Edit::of(&context, parameters, "actors.xml")?;
     let id = text(parameters, "actorId");
     let catalog = Catalog::new(&context, &edit.set);
-    let naming = activities_naming(&catalog, &edit.set.component, &id);
-    refuse_used(&id, &naming)?;
+    refuse_used(&id, &naming(&catalog, &edit.set.component, &id))?;
     let new = tombstone_text(edit.require()?, &id)?;
     edit.save(&context, new)
 }
 
-/// The refusal of deleting the actor `id` while `naming` (the activities naming it) is not empty.
+/// The activities and the steps of deployment plans in scope that name the actor `id` of `component`.
+fn naming(catalog: &Catalog<'_>, component: &str, id: &str) -> Vec<serde_json::Value> {
+    let mut found = activities_naming(catalog, component, id);
+    found.extend(super::deployment::steps_naming(catalog, component, id));
+    found
+}
+
+/// The refusal of deleting the actor `id` while `naming` (the activities and steps naming it) is not empty.
 pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), LibError> {
     if naming.is_empty() {
         return Ok(());
@@ -559,9 +618,15 @@ pub(crate) fn refuse_used(id: &str, naming: &[serde_json::Value]) -> Result<(), 
         .collect();
     stories.dedup();
     Err(LibError::new(format!(
-        "actor {id} is not deleted: {} {} name it, in {}",
+        "actor {id} is not deleted: {} {} it, in {}",
         naming.len(),
-        if naming.len() == 1 { "activity" } else { "activities" },
+        match naming.iter().filter(|row| row["step"].as_bool() == Some(true)).count() {
+            0 if naming.len() == 1 => "activity names",
+            0 => "activities name",
+            1 if naming.len() == 1 => "step of a deployment plan names",
+            steps if steps == naming.len() => "steps of a deployment plan name",
+            _ => "activities and steps of a deployment plan name",
+        },
         stories.join(", ")
     )))
 }
@@ -990,7 +1055,7 @@ fn delete_item(
     let id = id.ok_or_else(|| LibError::new("name the item by its reference with its id"))?;
     if path == "actors.xml" {
         let catalog = Catalog::new(&context, &set);
-        refuse_used(&id, &activities_naming(&catalog, &set.component, &id))?;
+        refuse_used(&id, &naming(&catalog, &set.component, &id))?;
     }
     let loaded = item_file(&context, parameters, &set, &path)?;
     let new = tombstone_text(&loaded.text, &id)?;

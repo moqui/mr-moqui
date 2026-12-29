@@ -1,8 +1,9 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The HEMP book in book/ (plans/Dev-HEMP.md §9) for the Book screen and its spec: the chapters in the book's order, a
-// chapter's text and the section a heading's anchor names, the headings of a text with the ids markdown-view gives them,
-// the search of the chapters' text, and where a figure is. It reads the component's own files and writes nothing.
+// The HEMP book in book/ (plans/archive/Dev-HEMP.md §9) for the Book screen and its spec: the chapters in the book's
+// order, a chapter's text and the section a heading's anchor names, the headings of a text with the ids markdown-view
+// gives them, the search of the chapters' text, and where a figure is. It reads the component's own files and writes
+// nothing.
 
 const BOOK = "component://dev-aide/book/"
 
@@ -178,8 +179,8 @@ function aligned(found) {
 }
 
 // The section of a chapter a link's anchor names (business-case or md-business-case), from its heading to the next heading
-// of the same or a higher level, as markdown: the help of a HEMP screen (plans/Dev-HEMP.md §9). The whole chapter with
-// no anchor; null for a file that is no chapter or an anchor that is no heading of it.
+// of the same or a higher level, as markdown: the help of a HEMP screen (plans/archive/Dev-HEMP.md §9). The whole
+// chapter with no anchor; null for a file that is no chapter or an anchor that is no heading of it.
 function section(file, anchor) {
     const found = chapter(file)
     if (!found) return null

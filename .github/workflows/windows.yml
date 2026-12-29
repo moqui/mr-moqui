@@ -19,7 +19,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: never
-  CARGO_BUILD_JOBS: "4"
   CARGO_PROFILE_DEV_SPLIT_DEBUGINFO: packed
 
 jobs:
@@ -40,6 +39,9 @@ jobs:
       - name: Postgres archive
         shell: bash
         run: scripts/pg-payload.sh strip
+      # fails when Cargo.lock does not name every dependency of the manifests, as ci.xml's jobs do
+      - name: Dependencies as locked
+        run: cargo fetch --locked
       - name: cargo lint
         run: cargo lint
       - name: test_cmd
@@ -49,3 +51,15 @@ jobs:
       # status, log and blame parsed, and its credential fill answered by the dev-aide's helper.
       - name: dev-aide confine and git
         run: 'cargo test -p dev-aide --lib -- confine:: vcs:: git::'
+
+  # The desktop app's print adapter is a PowerShell script no Rust test runs: it lists printers and sends a PDF, a PNG and
+  # a ZPL II job to queues whose port is a file. No Rust build.
+  desktop-print:
+    name: desktop printing
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Print to files
+        shell: powershell
+        run: ./scripts/check-windows-print.ps1

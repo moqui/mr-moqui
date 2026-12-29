@@ -33,14 +33,71 @@ along with this software (see the LICENSE.md file). If not, see
             The counts service takes userId and answers counts, a map the shell reads by key: today, chat, email (external
             mail unread), messages (internal messages and the mailbox posts delivered to the Inbox), notifications (unviewed
             in the NinNotifications inbox and approvals waiting), approvals and updates (unviewed in NinUpdates, which no
-            header badge shows), each a number or a map with a total; the framework sends it as it is.</description>
+            header badge shows), each a number or a map with a total; the framework sends it as it is. In a push, which is of no
+            page, byPage may name counts that depend on what a page is opened for: the page keeps those it has and asks for its own.
+
+            suites has the counts of each suite with a shell and a counts service of its own (mr-xml-screen.xsd shell-suite) that the
+            user has, by its name; empty without any. Each service runs as for a page of its suite.</description>
         <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
-        <out-parameters><parameter name="counts" type="Map"/></out-parameters>
+        <out-parameters><parameter name="counts" type="Map"/><parameter name="suites" type="Map"/></out-parameters>
+    </service>
+    <service verb="get" noun="OtherSuiteTopics" type="rust" location="moqui_core::service::shell::get_other_suite_topics"
+            allow-remote="false" transaction="ignore">
+        <description>The notification topics that a user finds in the shell of another suite than the page's, so this page neither
+            lists nor counts them: those only apps of the other shell register, of the apps the user may open. A topic no app
+            registers, or one of no suite, is in every shell. Empty with no page (a job) and for a user with one shell. Another user's
+            only with authorization disabled.</description>
+        <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
+        <out-parameters><parameter name="topicList" type="List"/></out-parameters>
+    </service>
+    <service verb="get" noun="OtherSuiteApps" type="rust" location="moqui_core::service::shell::get_other_suite_apps"
+            allow-remote="false" transaction="ignore">
+        <description>The names under the apps root of the current user's apps that are of another suite than the page's, which a list
+            over all apps leaves out here. Empty with no page and on a page of no suite.</description>
+        <out-parameters><parameter name="appNameList" type="List"/></out-parameters>
+    </service>
+    <!-- The Comms apps of a server (mr-xml-screen.xsd, shell-providers comms; docs/tools/Comms.md, "Links to Comms"). A script takes these
+        through CommsLinks.js beside this file. -->
+    <service verb="get" noun="CommsRoot" type="rust" location="moqui_core::service::shell::get_comms_root"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>The Comms app that the links a user follows go to: of the page's suite, else one of no suite, else any the user may
+            open; comms@app-root goes first where no suite decides, and is the answer for who may open none.</description>
+        <in-parameters>
+            <parameter name="userId"><description>Default the current user. Another's only with authorization disabled, and of no
+                page.</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="appRoot"><description>The app's link path, /qapps/BasicComms</description></parameter>
+            <parameter name="appRootList" type="List"><description>For the current user, all they may open in that order, empty
+                for none: {path, suite}</description></parameter>
+        </out-parameters>
+    </service>
+    <service verb="get" noun="CommsLinks" type="rust" location="moqui_core::service::shell::get_comms_links"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>A link to a page of Comms for others: the same path under each Comms app, for link([...]) of a notification and the
+            linkList of send#WebPush, which give each recipient the first they may open.</description>
+        <in-parameters>
+            <parameter name="path" required="true"><description>The page and its parameters below the app's root:
+                /Chat?chatRoomId=100000</description></parameter>
+            <parameter name="chatRoomId"><description>The room it is about: the app of its suite goes first, where
+                comms@room-suite-service knows it</description></parameter>
+            <parameter name="userIdList" type="List"><description>Only the links that every one of these users may open, for a text
+                they all read</description></parameter>
+        </in-parameters>
+        <out-parameters><parameter name="linkList" type="List"/></out-parameters>
+    </service>
+    <service verb="enter" noun="ProviderContext" type="interface">
+        <description>The contract of a shell-providers context-service (mr-xml-screen.xsd): set in ec.user.context what the
+            providers of the app root are of. Beside appName it gets each page parameter the root declares that the page the request
+            is of names; that is the caller's word, so it is checked as the root's always-actions check it. What it sets is gone after
+            the provider. It says available false when the app has nothing for the user now.</description>
+        <in-parameters><parameter name="appName"><description>The app root's name under the apps root</description></parameter></in-parameters>
+        <out-parameters><parameter name="available" type="Boolean"/></out-parameters>
     </service>
     <service verb="publish" noun="ShellCounts" type="rust" location="moqui_core::service::shell::publish_shell_counts"
             authenticate="false" transaction="ignore">
         <description>Send each user their shell counts (get#ShellCounts) as a NotificationMessage on the topic shellCounts:
-            not persisted, showAlert false, the counts as its message. Coalesced per user: at most one send every 2 seconds,
+            not persisted, showAlert false, the counts as its message, with those of each suite under suites. Coalesced per user: at most one send every 2 seconds,
             and the requests inside that window fold into one send at its end. Inside a transaction the request waits for the
             commit (a rollback sends nothing), and the sends are made on a thread of the server, so the caller never waits
             for the counts. The EECAs and SECAs on the records the counts read call this.</description>
@@ -59,7 +116,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="get" noun="Providers" type="rust" location="moqui_core::service::shell::get_providers" transaction="ignore">
         <description>The providers of hook declared in the shell-providers of the app roots the current user may open, in
-            sequence order, then those a component's conf registers (screen-facade shell-providers, sms-consent and shell-indicator only):
+            sequence order, then those a component's conf registers (screen-facade shell-providers, its three hooks only):
             sourceId (the provider's name), app (null for a conf's) and service. A screen offers a feature that needs a provider
             (the Internal account, filing on a record) only when there is one.</description>
         <in-parameters><parameter name="hook" required="true"/></in-parameters>
@@ -174,19 +231,33 @@ along with this software (see the LICENSE.md file). If not, see
             caller's transaction and stops at the first failure, which is an error. results holds each provider's answer
             with its sourceId, in order; each source pages itself, and pages are never joined into one. unavailable is true
             when no app the user may open declares the hook and no conf registers it, which is not the same as providers
-            that answer nothing. A provider a component's conf registers (screen-facade shell-providers, sms-consent and shell-indicator only)
+            that answer nothing. A provider a component's conf registers (screen-facade shell-providers, its three hooks only)
             is asked after the apps' for every caller, the system with no user included, with authorization disabled, as
-            the conf that names it is trusted; it is asked even when an app's provider has the same name.</description>
+            the conf that names it is trusted; it is asked even when an app's provider has the same name. A world-source and a
+            world-act run as the screen that guards them. A world-source is refused as a mutation; a world-act is refused
+            unless it is one and sourceId names it, and when its service is not authorized as a change.
+
+            On a page of a suite (docs/ui/Qvt-Client.md, "Suites") only the providers of its apps and of the apps of no suite are
+            asked, but for sms-consent, of which all are, and with everySuite. Of chat-target and call-target refusedUserIdList is whom the providers
+            refuse together, of the userIdList in parameters: on a page of a suite that has a provider, whom its own refuse; else
+            only whom every suite with one refuses. A provider that fails refuses them all in its suite. An app of no suite, and
+            a conf's provider, refuse in every one. allowedUserIdList is whom a provider names as somebody the user may reach.</description>
         <in-parameters>
             <parameter name="hook" required="true"/>
             <parameter name="parameters" type="Map"/>
             <parameter name="sourceId"/>
+            <parameter name="everySuite" type="Boolean" default="false"><description>Ask the providers of every suite of the user's
+                apps, for what is of no suite itself. It counts for no hook that refuses users (chat-target, call-target), and not
+                with mutation</description></parameter>
             <parameter name="mutation" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="results" type="List"/>
             <parameter name="failedParts" type="List"/>
             <parameter name="unavailable" type="Boolean"/>
+            <parameter name="refusedUserIdList" type="List"><description>Of chat-target and call-target alone</description></parameter>
+            <parameter name="allowedUserIdList" type="List"><description>Of the same: whom a provider names as somebody who may be reached,
+                and its suite does not refuse, for a guarded account they share no room with (get#RefusedUsers)</description></parameter>
         </out-parameters>
     </service>
     <!-- The appearance of the /qapps shell: crates/moqui-core/src/screen/sri/appearance.rs, docs/ui/Qvt-Client.md, Appearance -->
@@ -250,5 +321,72 @@ along with this software (see the LICENSE.md file). If not, see
                 foregroundValue, backgroundValue, ratio (1 to 21, two decimals), minimum and passes</description></parameter>
             <parameter name="passes" type="Boolean"><description>True when every check passes</description></parameter>
         </out-parameters>
+    </service>
+
+    <!-- A screen's help pages for an agent (mr-moqui plans/archive/Big-Reviews1.md B-13): the ScreenDocument rows people read from a
+        screen's help, as text the agent reads for context -->
+    <service verb="get" noun="ScreenHelp" transaction="ignore">
+        <description>The help pages of a screen the user may open, by its path (/qapps/Accounting/Banking/Reconciliations, a
+            query left out): the screen's ScreenDocument rows of the user's locale, its language or none, in their order, each
+            with its title and its text as people read it from the screen's help (a component's markdown as written). Each page
+            is first rendered through the screen's own screenDoc transition as the user, fenced as an agent's render, so a
+            screen the user may not open answers no help (found false) and nothing is written. The text is this server's own documentation, at most 40,000 characters
+            in all (truncated says when it was cut). For an agent's screen_help tool, Assist and MCP.</description>
+        <in-parameters>
+            <parameter name="screenPath" required="true"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="found" type="Boolean"/>
+            <parameter name="screenPath"/>
+            <parameter name="helpList" type="List"><parameter name="help" type="Map">
+                <parameter name="title"/><parameter name="text"/></parameter></parameter>
+            <parameter name="truncated" type="Boolean"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            found = false
+            truncated = false
+            helpList = []
+            const MAX = 40000
+            const path = String(screenPath || '').split('?')[0].split('#')[0].trim().replace(/^\/+/, '').replace(/\/+$/, '')
+            screenPath = '/' + path
+            if (!path || !ec.user.userId || path.split('/').some((name) => !name || name === '.' || name === '..')) return
+            let location = null
+            try { location = ec.screen.pathLocation('', path) } catch (e) { location = null }
+            if (!location) return
+            const locale = String(ec.user.locale || '')
+            const language = locale.split(/[_-]/)[0]
+            const rows = Array.from(ec.entity.find('moqui.screen.ScreenDocument').condition('screenLocation', location)
+                    .useCache(true).disableAuthz().list())
+                .filter((row) => !row.locale || row.locale === locale || row.locale === language)
+                .sort((a, b) => (Number(a.docIndex) || 0) - (Number(b.docIndex) || 0))
+            const seen = new Set()
+            let size = 0
+            for (const row of rows) {
+                if (seen.has(row.docLocation)) continue
+                seen.add(row.docLocation)
+                // the screen's own help transition, as the user and fenced: a screen the user may not open renders nothing
+                let out = null
+                try {
+                    out = ec.screen.render({screenPath: path + '/screenDoc', renderMode: 'text', fenced: true,
+                        parameters: {docIndex: String(row.docIndex)}})
+                } catch (e) {
+                    ec.logger.warn(`Help ${row.docIndex} of ${location} not rendered for an agent: ${e}`)
+                    continue
+                }
+                if (!out || Number(out.status) !== 200 || !out.text) continue
+                // a component's markdown as it is written, which reads better to a model than its HTML; else the HTML's text
+                const docLocation = String(row.docLocation || '')
+                let text = docLocation.startsWith('component://') && /\.md$/i.test(docLocation)
+                    ? String(ec.resource.getLocationText(docLocation) || '')
+                    : StringUtilities.stripTags(StringUtilities.stripStyleScript(String(out.text)), ' ').replace(/[ \t]+/g, ' ')
+                if (!text.trim()) continue
+                if (size + text.length > MAX) { text = text.slice(0, Math.max(0, MAX - size)); truncated = true }
+                const file = String(row.docLocation || '').split('/').pop()
+                helpList.push({title: row.docTitle || file.split('.')[0], text: text})
+                size += text.length
+                if (truncated) break
+            }
+            found = helpList.length > 0
+        ]]></script></actions>
     </service>
 </services>

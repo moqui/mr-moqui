@@ -201,7 +201,7 @@ fn create_user(username: &str) -> String {
     text(&created, "userId")
 }
 
-const PASSWORD: &str = "Cascade-77-pass!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 
 /// john.doe starts a call to these users, its media put on `origin`, and each answers: the call and its legs (john's
 /// first).
@@ -282,12 +282,16 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
     let origin = moqui_core::cluster::instance_id(&factory).unwrap();
     assert_ne!(origin, leg_node.node);
 
-    let (call_id, legs) = {
+    let ((call_id, legs), (other_id, other_legs)) = {
         let context = factory.new_context();
         let _entered = context.enter();
         wait_for_nodes(&[&origin, &leg_node.node]);
         let callee = create_user("cascade.callee");
-        start_call(&origin, &[&callee])
+        let near = create_user("cascade.near");
+        let far = create_user("cascade.far");
+        // of the other call these two alone have media
+        let other = start_call(&origin, &[&near, &far]);
+        (start_call(&origin, &[&callee]), other)
     };
     let (caller_leg, callee_leg) = (legs[0].clone(), legs[1].clone());
 
@@ -298,6 +302,12 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
     let mut john = Peer::new(open_socket(http, &john_cookie), &call_id, &caller_leg);
     let mut callee = Peer::new(open_socket(leg_node.http, &callee_cookie), &call_id, &callee_leg);
     john.join_with_video();
+    // john's media connects at the origin before the callee joins, so before the leg node links the room
+    let connected = run_until(&mut [&mut john], Duration::from_secs(10), |p| {
+        p[0].frame("connected").is_some()
+    });
+    assert!(connected, "john connects at the origin: {:?}", john.frames);
+    john.send(json!({"rtc": "hand", "id": 4, "raised": true}));
     callee.join();
     // the layer the leg node sends depends on its estimate of the callee's link (mid or high on a busy loopback)
     let layered = |len: Option<usize>| len.is_some_and(|n| n == VIDEO_LAYER_BYTES[1] || n == VIDEO_LAYER_BYTES[2]);
@@ -330,14 +340,48 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
             origin
         );
     }
-    // john's track is named to the callee by the leg node, john's connection by the origin across the link
+    // john's track is named to the callee by the leg node
     assert!(callee
         .frames
         .iter()
         .any(|f| f["rtc"] == json!("track") && f["callLegId"] == json!(caller_leg) && f["kind"] == json!("video")));
-    assert!(callee.frames.iter().any(|f| f["rtc"] == json!("participant")
-        && f["callLegId"] == json!(caller_leg)
-        && f["connected"] == json!(true)));
+    // the room's frames cross the link both ways. The callee's connection is told by the leg node to the origin: the
+    // leg node links as the callee joins, before it connects. john's connection came before the link, so the leg node
+    // asks the origin for the legs connected there as the callee joins, and is told of his hand, raised before.
+    let participant = |frames: &[serde_json::Value], leg: &str| {
+        frames
+            .iter()
+            .any(|f| f["rtc"] == json!("participant") && f["callLegId"] == json!(leg) && f["connected"] == json!(true))
+    };
+    let told = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
+        participant(&p[0].frames, &callee_leg) && participant(&p[1].frames, &caller_leg)
+    });
+    assert!(
+        told,
+        "each connection told to the other node: {:?} {:?}",
+        john.frames, callee.frames
+    );
+    // the callee's hand is the second, on the page at the origin and on the callee's own at the leg node: the origin alone
+    // numbers the hands
+    let hand = |frames: &[serde_json::Value], from: serde_json::Value, order: u64| {
+        frames.iter().any(|f| {
+            f["rtc"] == json!("hand")
+                && f["from"] == from
+                && f["raised"] == json!(true)
+                && f["handOrder"] == json!(order)
+        })
+    };
+    callee.send(json!({"rtc": "hand", "id": 6, "raised": true}));
+    let raised = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
+        hand(&p[1].frames, json!(caller_leg), 1)
+            && hand(&p[1].frames, json!(null), 2)
+            && hand(&p[0].frames, json!(callee_leg), 2)
+    });
+    assert!(
+        raised,
+        "the hands in one order: john {:?}; callee {:?}",
+        john.frames, callee.frames
+    );
 
     // a layer change at the leg node: the callee asks for john's low layer
     callee.send(json!({"rtc": "subscribe", "id": 5, "publisher": caller_leg, "layer": "low"}));
@@ -354,6 +398,30 @@ fn a_call_on_two_nodes_carries_media_both_ways_and_changes_a_layer_at_the_leg_no
         .frames
         .iter()
         .any(|f| f["rtc"] == json!("layer") && f["publisher"] == json!(caller_leg) && f["layer"] == json!("low")));
+
+    // another call on the same two nodes, while the first goes on: its link is one of its own
+    let near_cookie = crate::common::sign_in(http, "cascade.near", PASSWORD);
+    let far_cookie = crate::common::sign_in(leg_node.http, "cascade.far", PASSWORD);
+    factory.flush_sessions().unwrap();
+    let mut near = Peer::new(open_socket(http, &near_cookie), &other_id, &other_legs[1]);
+    let mut far = Peer::new(open_socket(leg_node.http, &far_cookie), &other_id, &other_legs[2]);
+    near.join();
+    far.join();
+    let before = [john.received, callee.received];
+    let flowed = run_until(
+        &mut [&mut near, &mut far, &mut john, &mut callee],
+        Duration::from_secs(10),
+        |p| {
+            let first_goes_on = p[2].received >= before[0] + 20 && p[3].received >= before[1] + 20;
+            p[0].received >= 20 && p[1].received >= 20 && first_goes_on
+        },
+    );
+    assert!(
+        flowed,
+        "both calls over the same two nodes: {} {}; frames {:?} {:?}",
+        near.received, far.received, near.frames, far.frames
+    );
+    drop((near, far));
     drop(callee);
     drop(john);
     drop(leg_node);

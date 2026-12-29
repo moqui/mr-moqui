@@ -33,13 +33,14 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, mpsc};
 
 use self::screenshot::UserView;
-use super::axtree;
 use super::overlay;
 use super::protocol::Policy;
 use super::proxy::{self, Decision, Proxy};
 use crate::chromium::cdp::Connection;
 use crate::chromium::process::{self, ChromiumProcess};
 
+#[path = "reading.rs"]
+mod reading;
 #[path = "screenshot.rs"]
 pub(super) mod screenshot;
 
@@ -563,20 +564,7 @@ impl Session {
             }
             BrowserCommand::Back => self.history(-1).await,
             BrowserCommand::Forward => self.history(1).await,
-            BrowserCommand::Find { text } => {
-                let context = self.world().await?;
-                let found = self
-                    .page_call(
-                        "Runtime.evaluate",
-                        json!({ "expression": overlay::find_expression(text), "contextId": context, "returnByValue": true }),
-                    )
-                    .await
-                    .map_err(failed)?;
-                match found.pointer("/result/value").and_then(Value::as_str) {
-                    Some(around) => self.answer(format!("found and scrolled to: {around}")).await,
-                    None => Err(refused(format!("{text} is not on this page"))),
-                }
-            }
+            BrowserCommand::Find { text } => self.find(text).await,
             BrowserCommand::Size { size } => {
                 self.apply_size(*size).await.map_err(failed)?;
                 self.answer(format!("size {}x{} at scale {}", size.width, size.height, size.scale))
@@ -619,20 +607,6 @@ impl Session {
         }
         wait_for(&mut events, "Page.loadEventFired", LOAD_WAIT).await;
         Ok(())
-    }
-
-    async fn read(&self, max_chars: Option<usize>) -> Answer {
-        let tree = self
-            .page_call("Accessibility.getFullAXTree", json!({}))
-            .await
-            .map_err(failed)?;
-        let (url, title) = self.location().await;
-        let budget = max_chars
-            .unwrap_or(axtree::DEFAULT_MAX_CHARS)
-            .clamp(500, axtree::MAX_CHARS);
-        let rendered = axtree::render(&tree, &url, &title, budget);
-        *lock(&self.refs) = rendered.refs;
-        Ok(json!({ "text": rendered.text, "url": url, "title": title, "internal": self.internal(&url) }))
     }
 
     async fn act(&self, reference: &str, kind: &str, value: Option<&str>) -> Answer {

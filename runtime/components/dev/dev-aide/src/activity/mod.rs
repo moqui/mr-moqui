@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The activities a commit delivers (plans/Dev-HEMP.md H21, §3.5): `VcsServices.get#PublishActivities`, the activities
-//! Publish offers from what changed in a root's site components ([`offer`]), which `publish#Site` writes as
+//! The activities a commit delivers (plans/archive/Dev-HEMP.md H21, §3.5): `VcsServices.get#PublishActivities`, the
+//! activities Publish offers from what changed in a root's site components ([`offer`]), which `publish#Site` writes as
 //! `Activity:` trailers ([`crate::git::with_trailers`]); and `VcsServices.get#ActivityCommits`, the commits of every
 //! root's history that name a story's activities, for the story editor's rows ([`commits`]). Nothing is kept outside
 //! git, and a commit never changes an activity's state.

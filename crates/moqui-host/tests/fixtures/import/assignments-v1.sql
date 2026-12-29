@@ -26,8 +26,8 @@ INSERT INTO work_effort_asset_assign (work_effort_id,asset_id,from_date,last_upd
 INSERT INTO asset_party_assignment (asset_id,party_id,role_type_id,from_date,last_updated_stamp)
     VALUES ('PROOF_ASSET','PROOF_PARTY','Custodian','2024-01-01','2024-05-01');
 
-INSERT INTO asset_meter (asset_id,reading_date,meter_value,last_updated_stamp)
-    VALUES ('PROOF_ASSET','2024-01-01',2,'2024-05-01');
+INSERT INTO asset_meter (asset_id,reading_date,meter_value,product_meter_id,last_updated_stamp)
+    VALUES ('PROOF_ASSET','2024-01-01',2,'PROOF_METER','2024-05-01');
 
 INSERT INTO asset_pool_party (asset_pool_id,party_id,last_updated_stamp)
     VALUES ('PROOF_POOL','PROOF_PARTY','2024-05-01');

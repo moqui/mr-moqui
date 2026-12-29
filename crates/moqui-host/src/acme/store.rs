@@ -523,7 +523,14 @@ pub(crate) fn sync_files(factory: &ExecutionContextFactory) -> Result<(), Error>
         if !set_up.contains(&host) {
             continue;
         }
-        if let Err(err) = write_files(&dir, &host, &text(row, "certificatePem"), &text(row, "privateKeyPem")) {
+        let written = row
+            .secret_text("privateKeyPem")
+            .map_err(|err| err.to_string())
+            .and_then(|key| {
+                write_files(&dir, &host, &text(row, "certificatePem"), &key.unwrap_or_default())
+                    .map_err(|err| err.to_string())
+            });
+        if let Err(err) = written {
             tracing::error!("The ACME certificate of {host} could not be written: {err}");
         }
     }

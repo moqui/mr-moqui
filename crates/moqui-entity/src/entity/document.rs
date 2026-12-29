@@ -28,6 +28,7 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 use jiff::Timestamp;
+use moqui_db::json_field::{self, JsonKey};
 use moqui_db::model::FieldAlias;
 use moqui_db::sql::{Condition, FieldRef, LimitOffset, OrderBy};
 use moqui_lib::error::Error;
@@ -78,6 +79,8 @@ pub struct FieldNode {
     pub member_alias: String,
     pub fields: Vec<DocField>,
     pub relationships: Vec<RelNode>,
+    /// Whether it reads the audit log of one field that is no custom field, as an order's changes of status.
+    pub audits_column: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -208,6 +211,20 @@ pub fn documents_in_index(facade: &EntityFacade, index_name: &str) -> Result<Vec
         .collect())
 }
 
+/// The ids of the documents that have an `indexName`, in order: every document type the search store may hold.
+///
+/// # Errors
+///
+/// Returns an error when the `DataDocument` table cannot be read.
+pub fn indexed_documents(facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let rows = facade.find(DOCUMENT)?.order_by("dataDocumentId", false).list()?;
+    Ok(rows
+        .iter()
+        .filter(|row| text(row.get("indexName")).is_some_and(|name| !name.trim().is_empty()))
+        .filter_map(|row| text(row.get("dataDocumentId")))
+        .collect())
+}
+
 /// `getDataDocuments`. `condition` names document field aliases. `from` and `thru` keep documents
 /// where any member's `lastUpdatedStamp` is in `[from, thru)` or null.
 ///
@@ -241,10 +258,52 @@ pub fn documents_json(
     thru: Option<Timestamp>,
     pretty: bool,
 ) -> Result<(String, usize), Error> {
+    json_of(facade, data_document_ids, condition, from, thru, pretty, false)
+}
+
+/// [`documents_json`] for the user in place: of the rows of each document's view, those a find of theirs reads, under the
+/// entity filters of the artifact running it.
+///
+/// # Errors
+///
+/// As [`documents_json`]; also when the user may not view a document's view.
+pub fn user_documents_json(
+    facade: &EntityFacade,
+    data_document_ids: &[String],
+    condition: Option<Condition>,
+    from: Option<Timestamp>,
+    thru: Option<Timestamp>,
+    pretty: bool,
+) -> Result<(String, usize), Error> {
+    json_of(facade, data_document_ids, condition, from, thru, pretty, true)
+}
+
+/// `condition` with the entity filters of a find of the document's view, whose members have the entity aliases of the
+/// document's query.
+fn user_condition(facade: &EntityFacade, id: &str, condition: Option<Condition>) -> Result<Option<Condition>, Error> {
+    let view = format!("DataDocument.{id}");
+    let _artifact = super::value::EntityArtifact::push(facade, &view, "view", "list")?;
+    Ok((crate::hooks::get().entity_filters)(&view, condition))
+}
+
+fn json_of(
+    facade: &EntityFacade,
+    data_document_ids: &[String],
+    condition: Option<Condition>,
+    from: Option<Timestamp>,
+    thru: Option<Timestamp>,
+    pretty: bool,
+    for_user: bool,
+) -> Result<(String, usize), Error> {
     let mut out = String::new();
     let mut written = 0_usize;
     for id in data_document_ids {
-        for document in data_documents(facade, id, condition.clone(), from, thru)? {
+        let condition = if for_user {
+            user_condition(facade, id, condition.clone())?
+        } else {
+            condition.clone()
+        };
+        for document in data_documents(facade, id, condition, from, thru)? {
             if written > 0 {
                 out.push_str(",\n");
             }
@@ -647,6 +706,7 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
         member_alias: PRIMARY_ALIAS.to_string(),
         fields: Vec::new(),
         relationships: Vec::new(),
+        audits_column: false,
     };
     let mut member_count = 0usize;
     let mut has_expression = false;
@@ -671,7 +731,7 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
             )?;
         }
         let is_expression = last.starts_with('(');
-        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| last.clone());
+        let alias = text(row.get("fieldNameAlias")).unwrap_or_else(|| last_name(last).to_string());
         if is_expression && text(row.get("fieldNameAlias")).is_none() {
             return Err(Error::new(format!(
                 "DataDocument {data_document_id} expression field {path} needs a fieldNameAlias"
@@ -682,6 +742,9 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
         } else {
             let entity_name = node.entity.clone();
             let (field_type, encrypted) = facade.with_entity(&entity_name, |entity, _, _| {
+                if let Some(key) = entity.json_key(last)? {
+                    return Ok((key.type_name().to_string(), false));
+                }
                 entity
                     .field(last)
                     .map(|field| (field.field_type.clone(), field.encrypt))
@@ -691,6 +754,15 @@ fn load_info(facade: &EntityFacade, data_document_id: &str) -> Result<DocumentIn
                         ))
                     })
             })?;
+            // a custom field limited to groups is not put in a document, as every reader of the document sees all of it
+            if !node.audits_column && super::custom_fields::is_limited(facade, &entity_name, last)? {
+                omitted.push(format!("{alias} ({entity_name})"));
+                tracing::warn!(
+                    "DataDocument {data_document_id} field {path} is a custom field limited to groups and is left out of the \
+                     document, which any reader of it would see"
+                );
+                continue;
+            }
             // an encrypted field or a password field is not put in a document, whose rows are read with
             // authorization off, decrypted, and indexed (plans/archive/Security-Review-Medium.md SEC-DAT-02)
             if encrypted || super::sensitive::USER_ACCOUNT_SECRET_FIELDS.contains(&last.as_str()) {
@@ -764,7 +836,7 @@ fn child_node<'a>(
         return Ok(&mut node.relationships[index].node);
     }
     let parent = node.entity.clone();
-    let (related, type_one, short_alias) = facade.with_entity(&parent, |entity, _, _| {
+    let (related, type_one, short_alias, key_values) = facade.with_entity(&parent, |entity, _, _| {
         let rel = entity.relationship(rel_name).ok_or_else(|| {
             Error::new(format!(
                 "Could not find relationship [{rel_name}] for entity [{parent}] in DataDocument [{data_document_id}]"
@@ -774,6 +846,7 @@ fn child_node<'a>(
             rel.related.clone(),
             rel.relationship_type.starts_with("one"),
             rel.short_alias.clone(),
+            rel.key_values.clone(),
         ))
     })?;
     let related = facade.with_entity(&related, |entity, _, _| Ok(entity.full_name.clone()))?;
@@ -789,6 +862,7 @@ fn child_node<'a>(
         document_alias,
         type_one,
         node: FieldNode {
+            audits_column: super::custom_fields::audits_a_column(&related, &key_values),
             entity: related,
             member_alias,
             fields: Vec::new(),
@@ -799,11 +873,41 @@ fn child_node<'a>(
     Ok(&mut node.relationships[last].node)
 }
 
+/// The name a document's field with no `fieldNameAlias` has, from its field path: the field, or of a key of a json field
+/// the key, `weight` of `parts:customFields.weight:number-decimal`.
+pub fn default_field_name(path: &str) -> String {
+    field_path_to_list(path)
+        .last()
+        .map(|last| last_name(last).to_string())
+        .unwrap_or_default()
+}
+
+/// [`default_field_name`] of the last part of a path.
+fn last_name(last: &str) -> &str {
+    match JsonKey::split(last) {
+        Some((_, key)) if !last.starts_with('(') => key.split(':').next().unwrap_or(key),
+        _ => last,
+    }
+}
+
 /// `Rel:Rel:field`. An expression keeps its colons: `issuances:(a ? b : c)` is `issuances` and the
 /// expression.
+///
+/// The last part may be a key of a json field with its type, `customFields.weight:number-decimal`.
 pub fn field_path_to_list(path: &str) -> Vec<String> {
     match path.find('(') {
-        None => path.split(':').map(str::to_string).collect(),
+        None => {
+            let mut out: Vec<String> = path.split(':').map(str::to_string).collect();
+            // a relationship's name has no lower-case part after its last point
+            let typed = |name: &String| JsonKey::split(name).is_some_and(|(_, key)| json_field::is_key(key));
+            if out.len() > 1 && typed(&out[out.len() - 2]) {
+                if let (Some(type_name), Some(key)) = (out.pop(), out.last_mut()) {
+                    key.push(':');
+                    key.push_str(&type_name);
+                }
+            }
+            out
+        }
         Some(0) => vec![path.to_string()],
         Some(open) => {
             let (relationships, expression) = path.split_at(open);
@@ -1268,7 +1372,10 @@ fn post_process(facade: &EntityFacade, info: &DocumentInfo, docs: Vec<Document>)
     let mut out = Vec::with_capacity(docs.len());
     for mut doc in docs {
         if let Some(service) = &info.manual_data_service {
-            doc = manual_data(service, info, doc);
+            match manual_data(service, info, doc) {
+                Some(kept) => doc = kept,
+                None => continue,
+            }
         }
         if info.has_expression {
             run_expressions(facade, &info.root, &mut doc, None);
@@ -1280,7 +1387,9 @@ fn post_process(facade: &EntityFacade, info: &DocumentInfo, docs: Vec<Document>)
     Ok(out)
 }
 
-fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
+/// `doc` as manual data service `service` makes it; `None` when the service says its source is gone (`deleted`): it is
+/// left out, so a feed takes it out of the index as a record that no longer assembles.
+fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Option<Document> {
     let mut params = BTreeMap::new();
     params.insert("dataDocumentId".to_string(), Value::string(&info.data_document_id));
     params.insert("document".to_string(), Value::Map(doc.clone()));
@@ -1293,11 +1402,19 @@ fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
                     service,
                     "Error calling manual data service, document may be missing data: {errors}"
                 );
-                return doc;
+                return Some(doc);
+            }
+            if matches!(result.get("deleted"), Some(Value::Bool(true))) {
+                tracing::debug!(
+                    document = %info.data_document_id,
+                    id = %doc.get("_id").map(moqui_lib::object::to_plain_string).unwrap_or_default(),
+                    "the document's source is gone: it is left out of the index"
+                );
+                return None;
             }
             match result.get("document") {
-                Some(Value::Map(out)) if !out.is_empty() => out.clone(),
-                _ => doc,
+                Some(Value::Map(out)) if !out.is_empty() => Some(out.clone()),
+                _ => Some(doc),
             }
         }
         Err(err) => {
@@ -1307,7 +1424,7 @@ fn manual_data(service: &str, info: &DocumentInfo, doc: Document) -> Document {
                 error = %err,
                 "Error calling manual data service, document may be missing data"
             );
-            doc
+            Some(doc)
         }
     }
 }

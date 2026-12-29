@@ -33,6 +33,10 @@ pub const DOCUMENT_ATTRIBUTE: &str = "moqui.vault.document";
 /// and its WebAssembly. Nothing else of the site's directive is changed.
 const REQUIRED: [(&str, &[&str]); 2] = [("worker-src", &["blob:"]), ("script-src", &["'wasm-unsafe-eval'"])];
 
+/// The words that let a page run code it was not served as a script: a directive the site has keeps one only where the
+/// vault screens' own directive names it, so the site's pages with inline scripts do not open the vault's to them.
+const UNSAFE: [&str; 2] = ["'unsafe-inline'", "'unsafe-eval'"];
+
 /// Directives that do not fall back to `default-src`.
 const NOT_FETCH: [&str; 5] = [
     "base-uri",
@@ -107,7 +111,7 @@ fn directives(policy: &str) -> Vec<(String, Vec<String>)> {
 
 /// The vault screens' policy: the site's `screen-render` policy `site` with each directive of `vault` it does not
 /// have, and in each it has, only the sources the worker needs ([`REQUIRED`]), so an operator's directive is never
-/// loosened. A fetch directive the site leaves to its `default-src` starts from that `default-src`.
+/// loosened, less the [`UNSAFE`] words the vault's does not name. A fetch directive the site leaves to its `default-src` starts from that `default-src`.
 #[must_use]
 pub fn merged_policy(site: &str, vault: &str) -> String {
     let mut merged = directives(site);
@@ -129,6 +133,7 @@ pub fn merged_policy(site: &str, vault: &str) -> String {
             }
         };
         if let Some((_, kept)) = merged.iter_mut().find(|(have, _)| *have == name) {
+            kept.retain(|source| !UNSAFE.contains(&source.as_str()) || sources.contains(source));
             add_required(kept);
             continue;
         }

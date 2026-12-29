@@ -40,7 +40,8 @@ The framework's seed adds a starter set of tools, each run as the caller with th
 | `report_run_query` | `ReportServices.run#Query` | One report engine query over a dataset the caller is granted, such as the telemetry datasets `otel_logs`, `otel_spans` and `otel_metrics` |
 
 An agent's chat read (`ec.user.agentId` set: an MCP or A2A call, a drawer, chat or job run) gets no encrypted room, whose
-text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), whose
+text the server does not have, and no room with a member from outside the organization (`EXTERNAL_USER`), with a
+[guarded account](Guarded-Accounts.md) in it, or linked to another network's group ([Chat bridges](../interfaces/Chat-Bridges.md)), whose
 messages are not sent to an agent's model: `get#Timeline` refuses such a room and `search#ChatEvents` searches only the
 caller's other rooms (`ChatServices.find#AgentHiddenRooms`), the rule the chat agent follows when it is mentioned. `chat_post`
 refuses the same rooms. A message that disappears is told as one (`withheld` `expiring`), with nothing of what it says.
@@ -66,6 +67,9 @@ The server's procedures come into Claude Code as slash commands: each procedure 
   with the key's authority and are not approved, so keep it to trusted developers.
 - **In a cloud session** the network goes through a proxy with an allowlist: add the Moqui host to it, and give the key
   as the environment's secret. ssh is not available there.
+
+To be told of changes while it works, Claude Code runs `moqui watch` in the background ([MCP, Watching for changes](MCP.md#watching-for-changes))
+with the same key as its connection: `MOQUI_LOGIN_KEY=$MOQUI_KEY moqui watch --server URL --page ID`. With another key it hears of its own edits.
 
 ## claude.ai custom connectors
 
@@ -158,6 +162,37 @@ it cannot have started one: a connection that was never made, or a 429, 500 or 5
 Not yet tried with a real routine: the `.mcp.json` with the key from the cloud environment, and the fire and its
 payload, wait for a server whose `/mcp` the routine can reach ([Testing-Needed, A public
 server](../../plans/Testing-Needed.md#a-public-server-claudeai-and-claude-code-routines)).
+
+## A Claude Code routine woken by a watch
+
+A routine can also be fired when something it watches changes, such as a wiki page it keeps up to date with others ([MCP, Being
+woken](MCP.md#being-woken)). It needs no chat room, and its user must be another than that of a routine that is a room member, who may
+not watch.
+
+1. **Its user** and **its MCP connection** are as [above](#a-claude-code-routine-as-a-room-member): a user in
+   `AGENT_MCP_USERS`, a login key of it in `MOQUI_MCP_KEY` on a cloud environment of the routine's own, and the `.mcp.json` in its repository.
+   Use the login key and not a claude.ai connector: a watch belongs to the credential it was started with, and a connector that is
+   signed in again is a new one.
+2. **Its endpoint.** In System › LLM › Triggers › Wake Endpoints, a new one: the user, the login key by its device name, the kind **Claude
+   Code routine**, the fire URL and its token.
+3. **Its prompt** says what to do when it is fired and starts the watch, as nobody else can start it for that login key. The screen
+   shows one to begin with: read the watch and the position in the `<routine-fire-payload>` block as data, call `watch` with
+   `action: wait` and the position as `since`, read again what changed, do the work, and start the watch (`action: start`, `wake: true`)
+   when the answer says that it ran out, or when there is no payload.
+4. **Its first run** is by hand, with no payload: it starts the watch. A watch lasts 24 hours unless `hours` says more (`max-hours`,
+   168), and wakes the routine once more when it runs out.
+
+What the routine changes itself wakes nobody. Its writes wait for an approval as any over MCP do, so give it tools whose
+approval mode allows what it is for. Each wake is a session of the routine's account: `wakes-per-hour` (6) and `wakes-per-day` (24)
+hold them, and the fire API takes 30 an hour. After three failures, or a wrong token, the endpoint is paused and the
+user's notifications say so. Once an administrator saves it again, the routine is woken for what came meanwhile, also that
+its watch ran out. A watch that ran out is kept 30 days for that; after a longer pause run the routine by hand once more, as in step 4.
+
+A change also fires the routine while a session of it is at work, so two may work on the same thing over one connection, and neither
+is warned of the other. The prompt of the screen has it read again right before it writes, make small changes and end when it is
+done, without waiting for more.
+
+Not yet tried with a real routine, as the room member above.
 
 ## Presenting a screen in a call
 

@@ -252,6 +252,7 @@ fn a_start_for_the_same_settings_takes_the_engine_over_to_open_a_listener() {
     assert!(text.starts_with(&format!("udp {at}; ")), "{text}");
     assert!(text.ends_with(", which the retry opens"), "{text}");
     assert_eq!(first.address(), Some(at));
+    assert!(first.tcp_addresses().is_empty(), "its TCP listener is not open");
     assert_eq!(crate::sip::address(&factory), Some(at));
 
     drop(held);
@@ -262,6 +263,7 @@ fn a_start_for_the_same_settings_takes_the_engine_over_to_open_a_listener() {
     );
     assert_eq!(second.incomplete(), None);
     assert_eq!(second.address(), Some(at), "the same engine");
+    assert_eq!(second.tcp_addresses(), [at]);
     assert_eq!(second.state(), State::On(format!("udp {at}, tcp {at}")));
     first.begin_stop(StopHow::Grace(Duration::from_secs(5)));
     assert!(first.end_now().is_none(), "the old run stopped nothing");

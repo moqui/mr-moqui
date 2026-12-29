@@ -187,6 +187,32 @@ pub enum ReasoningReplay {
     All,
 }
 
+/// How long an Anthropic model's prompt cache keeps a call's prefix (`cache-ttl`): an hour, the default, or five
+/// minutes. A 1-hour write costs twice the input price, a 5-minute one 1.25 times; a read costs the same and starts the
+/// time again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CacheTtl {
+    #[default]
+    Hour,
+    FiveMinutes,
+}
+
+impl CacheTtl {
+    /// `1h` or `5m`.
+    pub fn parse(text: &str) -> Option<CacheTtl> {
+        match text {
+            "1h" => Some(CacheTtl::Hour),
+            "5m" => Some(CacheTtl::FiveMinutes),
+            _ => None,
+        }
+    }
+}
+
+/// OpenAI's `prompt_cache_options.ttl` as `text` gives it: `30m` or `12h`.
+pub fn prompt_cache_ttl(text: &str) -> Option<String> {
+    matches!(text, "30m" | "12h").then(|| text.to_string())
+}
+
 /// A secret that does not show in `Debug` output.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Secret(pub String);
@@ -210,6 +236,10 @@ pub fn mask_secret(secret: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EndpointConf {
+    pub(crate) helper_id: Option<String>,
+    pub(crate) helper_queue: Option<u32>,
+    pub(crate) helper_certificate: Option<String>,
+    pub(crate) members: Vec<crate::helpers::pool::Member>,
     pub id: String,
     pub protocol: ProtocolId,
     pub url: String,
@@ -222,7 +252,7 @@ pub struct EndpointConf {
     pub auth_header: Option<String>,
     pub auth_scheme: Option<String>,
     pub headers: Vec<(String, String)>,
-    /// Seconds.
+    /// Seconds a connection to the endpoint has to open, within a call's whole time ([`Self::connect_duration`]).
     pub connect_timeout: u64,
     /// Seconds without a byte of the response before a call fails as retryable.
     pub idle_timeout: u64,
@@ -230,6 +260,9 @@ pub struct EndpointConf {
     pub allow_private_network: bool,
     pub local: bool,
     pub disabled: bool,
+    /// Never set by the conf or a row: this call uses no proxy and reaches no link-local address, as its target was
+    /// accepted for where its address is ([`crate::provider::inside_only`]), and a proxy would look the name up itself.
+    pub(crate) direct: bool,
 }
 
 impl EndpointConf {
@@ -237,6 +270,10 @@ impl EndpointConf {
         Self {
             id: id.into(),
             protocol,
+            helper_id: None,
+            helper_queue: None,
+            helper_certificate: None,
+            members: Vec::new(),
             url: url.into(),
             path: None,
             api_key: None,
@@ -250,7 +287,13 @@ impl EndpointConf {
             allow_private_network: false,
             local: false,
             disabled: false,
+            direct: false,
         }
+    }
+
+    /// How long a connection to the endpoint may take to open: `connect_timeout`, at least a second.
+    pub fn connect_duration(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(self.connect_timeout.max(1))
     }
 
     /// The URL of a request: the base URL and the path (the protocol's own when none is given), with one `/` between.
@@ -369,6 +412,11 @@ pub struct ModelBehavior {
     /// prompt cache by (a `moqui-ml-helper serve`, OpenAI); `None` is the protocol's own: Responses sends it, Chat
     /// Completions does not (some servers of it refuse a field they do not know).
     pub prompt_cache_key: Option<bool>,
+    /// `cache-ttl`: how long the prompt cache of an Anthropic model keeps a call's prefix, an hour unless 5m is set.
+    pub cache_ttl: CacheTtl,
+    /// `prompt-cache-ttl`: OpenAI's `prompt_cache_options.ttl`, `30m` or `12h`, sent by Chat Completions and Responses;
+    /// `None` sends none (a model that does not take it refuses the call).
+    pub prompt_cache_ttl: Option<String>,
     /// `image-max-side`: the long side of an image as sent, in pixels; `None` is 1568 ([`crate::images::DEFAULT_SIDE`]),
     /// and 2576 the most ([`crate::images::STORED_SIDE`]).
     pub image_max_side: Option<u32>,
@@ -433,9 +481,12 @@ pub struct BindConf {
 /// `transcribe` (dictation in the drawer, voicemail, voice notes) and `text-action` (the inline text actions) are bound
 /// only by a site that wants them: a text action falls back to the fast tier, dictation to the browser's speech API when
 /// the admin allows it. `transcribe-live` is speech to text for captions and the call worker, which falls back to
-/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2). `auto-approve` judges the
+/// `transcribe` when unbound; `speak` is text to speech (plans/archive/Machine-Learning.md §2.2), `image` makes images
+/// ([`crate::imagine`]) and `image-edit` changes them, by `image`'s model when unbound; `video`
+/// makes videos ([`crate::video`]). `auto-approve` judges the
 /// writes of an agent in Auto-approve ([`crate::approval::auto::judge`]), by the agent's own model when unbound.
-pub const FEATURES: [&str; 11] = [
+/// `outside-answer` answers accounts from outside from published articles ([`crate::outside`]), by no model when unbound.
+pub const FEATURES: [&str; 15] = [
     "assist",
     "title",
     "summarize",
@@ -445,8 +496,12 @@ pub const FEATURES: [&str; 11] = [
     "transcribe",
     "transcribe-live",
     "speak",
+    "image",
+    "image-edit",
+    "video",
     "text-action",
     "auto-approve",
+    "outside-answer",
 ];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -516,6 +571,8 @@ pub struct AutoApproveConf {
     /// Denials in all that end it; 0 is none.
     pub max_denials: u32,
     pub timeout_seconds: u32,
+    /// How long a judgment waits for the model to load first, where it is a built-in one.
+    pub load_timeout_seconds: u32,
     pub environment: Option<String>,
 }
 
@@ -526,6 +583,7 @@ impl Default for AutoApproveConf {
             max_denials_in_row: 3,
             max_denials: 10,
             timeout_seconds: 20,
+            load_timeout_seconds: 120,
             environment: None,
         }
     }
@@ -575,16 +633,20 @@ impl Default for AssistConf {
             max_attachments: 5,
             attachment_types: [
                 "text/*",
-                "application/json",
-                "application/xml",
-                "application/pdf",
+                "application/x-yaml",
+                "application/x-zip-compressed",
+                "application/x-gzip",
+                "application/csv",
                 "image/png",
                 "image/jpeg",
                 "image/gif",
                 "image/webp",
             ]
-            .iter()
-            .map(|kind| (*kind).to_string())
+            .into_iter()
+            .chain(moqui_core::document::media_types().into_values())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .map(str::to_string)
             .collect(),
             max_audio_bytes: 10 * 1024 * 1024,
             browser_dictation: false,
@@ -875,12 +937,23 @@ impl LlmConf {
                     local_only: flag(&element, "local-only", false),
                 });
             }
-            for model in &models {
-                if !endpoints.iter().any(|endpoint| endpoint.id == model.endpoint) {
+            for model in &mut models {
+                let Some(endpoint) = endpoints.iter().find(|endpoint| endpoint.id == model.endpoint) else {
                     problems.push(format!(
                         "llm-facade model {} names endpoint {}, which the conf does not have (a LlmEndpoint row may)",
                         model.id, model.endpoint
                     ));
+                    continue;
+                };
+                if endpoint.protocol == ProtocolId::ChatCompletions
+                    && model.behavior.prompt_cache_ttl.as_deref() == Some("12h")
+                {
+                    problems.push(format!(
+                        "llm-facade model {} prompt-cache-ttl 12h is for Responses: Chat Completions takes 30m; none is \
+                         sent",
+                        model.id
+                    ));
+                    model.behavior.prompt_cache_ttl = None;
                 }
             }
         }
@@ -917,6 +990,7 @@ impl LlmConf {
                 max_denials_in_row: number(&auto, "max-denials-in-row").unwrap_or(base.max_denials_in_row),
                 max_denials: number(&auto, "max-denials").unwrap_or(base.max_denials),
                 timeout_seconds: number(&auto, "timeout-seconds").unwrap_or(base.timeout_seconds),
+                load_timeout_seconds: number(&auto, "load-timeout-seconds").unwrap_or(base.load_timeout_seconds),
                 environment: attr(&auto, "environment"),
             }
         });
@@ -1308,6 +1382,23 @@ fn model_from(element: &MNode, problems: &mut Vec<String>) -> Result<ModelConf, 
             None
         }
     };
+    match attr(element, "cache-ttl") {
+        None => {}
+        Some(text) => match CacheTtl::parse(&text) {
+            Some(ttl) => behavior.cache_ttl = ttl,
+            None => problems.push(format!(
+                "llm-facade model {id} cache-ttl {text} is not 1h or 5m; 1h is used"
+            )),
+        },
+    }
+    if let Some(text) = attr(element, "prompt-cache-ttl") {
+        match prompt_cache_ttl(&text) {
+            Some(ttl) => behavior.prompt_cache_ttl = Some(ttl),
+            None => problems.push(format!(
+                "llm-facade model {id} prompt-cache-ttl {text} is not 30m or 12h; none is sent"
+            )),
+        }
+    }
     behavior.image_max_side = number(element, "image-max-side");
     model.chars_per_token = number(element, "chars-per-token");
     model.disabled = flag(element, "disabled", false);

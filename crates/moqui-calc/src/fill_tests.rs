@@ -62,6 +62,15 @@ fn workbook() -> Model<'static> {
     model
 }
 
+/// A new document over data has a sheet to type in beside its data sheet, named apart from it.
+#[test]
+fn a_new_document_has_a_sheet_beside_its_data() {
+    for (data, own) in [("Orders", "Sheet1"), ("sheet1", "Sheet2")] {
+        let model = new_document(data).unwrap();
+        assert_eq!(model.workbook.get_worksheet_names(), [data, own]);
+    }
+}
+
 #[test]
 fn a_data_sheet_is_a_typed_table_a_formula_names_by_column() {
     let model = workbook();

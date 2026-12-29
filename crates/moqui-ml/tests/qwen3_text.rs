@@ -652,15 +652,37 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         assert!(ml_dir().join(name).is_file(), "{}: no script {name}", entry.id);
         let repository = entry.repository.as_deref().expect("repository");
         let revision = entry.revision.as_deref().expect("revision");
+        // Concise is published under a quant-specific directory. Keep the local
+        // file name flat so an existing single-file download works unchanged.
+        let subdir = match entry.id.as_str() {
+            "nemochonk-nano-95b-a7b-concise-v2-q3_k" => "Q3_K/",
+            _ => "",
+        };
         for file in &entry.files {
+            // an image or a video model's text encoder and decoder are other repositories' files, each at its own pinned revision
+            let pinned = format!("https://huggingface.co/{repository}/resolve/{revision}/");
+            if matches!(entry.mode, Mode::Image | Mode::Video) && !file.url.starts_with(&pinned) {
+                let (_, rest) = file.url.split_once("/resolve/").expect("a repository's file");
+                let (at, path) = rest.split_once('/').expect("a revision");
+                assert!(
+                    at.len() == 40 && at.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "{}",
+                    file.url
+                );
+                assert_eq!(path, file.path, "{}", file.url);
+                continue;
+            }
             assert_eq!(
                 file.url,
-                format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
+                format!(
+                    "https://huggingface.co/{repository}/resolve/{revision}/{subdir}{}",
+                    file.path
+                )
             );
         }
-        // a chat model is its publisher's GGUF, the others safetensors (one file, or shards with their index: the 1.7B
+        // a chat, image or video model is a GGUF, the others safetensors (one file, or shards with their index: the 1.7B
         // speech to text)
-        let weights = if entry.mode == Mode::Chat {
+        let weights = if matches!(entry.mode, Mode::Chat | Mode::Image | Mode::Video) {
             ".gguf"
         } else {
             ".safetensors"
@@ -668,7 +690,15 @@ fn the_framework_catalog_parses_and_its_scripts_exist() {
         assert!(entry.files.iter().any(|f| f.path.ends_with(weights)), "{}", entry.id);
         assert_eq!(
             (entry.licence.code.as_str(), entry.licence.weights.as_str()),
-            ("Apache-2.0", "Apache-2.0")
+            match entry.id.as_str() {
+                "nemochonk-nano-95b-a7b-preview-mxfp4_moe" | "nemochonk-nano-95b-a7b-concise-v2-q3_k" => {
+                    ("CC0-1.0", "Mistral 5 Ecosystem Open-Weight License")
+                }
+                "fastwan2.2-5b-q6_k" | "fastwan2.2-5b-q8_0" => ("Apache-2.0", "Apache-2.0, MIT"),
+                _ => ("Apache-2.0", "Apache-2.0"),
+            },
+            "{}",
+            entry.id
         );
     }
     let embed = catalog.get("qwen3-embedding-0.6b").expect("embedder");

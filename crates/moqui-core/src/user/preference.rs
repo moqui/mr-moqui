@@ -25,6 +25,7 @@ use moqui_db::sql::Condition;
 use moqui_lib::object::{to_plain_string, Value};
 
 use super::login::{entity_facade, now_effective_value, now_value};
+use super::models::{models_refused, ModelUse};
 use super::session;
 use crate::context::{Error, ExecutionContext};
 use crate::entity::EntityValue;
@@ -32,8 +33,8 @@ use crate::transaction::TransactionAttribute;
 
 const USER_PREFERENCE: &str = "moqui.security.UserPreference";
 const GROUP_PREFERENCE: &str = "moqui.security.UserGroupPreference";
-const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
-const GROUP_PERMISSION: &str = "moqui.security.UserGroupPermission";
+pub(super) const GROUP_MEMBER: &str = "moqui.security.UserGroupMember";
+pub(super) const GROUP_PERMISSION: &str = "moqui.security.UserGroupPermission";
 const ALL_USERS: &str = "ALL_USERS";
 
 /// The preference for the logged-in user, or the defaults when nobody is logged in.
@@ -53,6 +54,45 @@ pub fn get_preference(key: &str) -> Result<Option<String>, Error> {
 ///
 /// Returns an error when the preference rows cannot be read.
 pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<String>, Error> {
+    read_preference(key, user_id, None)
+}
+
+/// [`get_preference`] through the entity cache, for a preference that is read many times more than it is written (a
+/// telemetry level, on every batch and event). A write of the row, or of a group's, takes the cached one away: at once on
+/// this server, and on the others of a cluster with the entity cache's own invalidation.
+///
+/// # Errors
+///
+/// Returns an error when the preference rows cannot be read.
+pub fn get_preference_cached(key: &str) -> Result<Option<String>, Error> {
+    let user_id = session::current_user_id()?;
+    read_preference(key, user_id.as_deref(), Some(true))
+}
+
+/// The logged-in user's own `UserPreference` of `key`, never a group's or a process property's; `None` with no row, with
+/// an empty value or with nobody logged in. Read through the entity cache as [`get_preference_cached`] is.
+///
+/// # Errors
+///
+/// Returns an error when the preference row cannot be read.
+pub fn get_own_preference(key: &str) -> Result<Option<String>, Error> {
+    let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let _authz = without_authz();
+    let row = entity_facade()?
+        .find(USER_PREFERENCE)?
+        .use_cache(true)
+        .eq("userId", Value::string(user_id))
+        .eq("preferenceKey", Value::string(key))
+        .one()?;
+    Ok(row
+        .and_then(|row| text(&row, "preferenceValue"))
+        .filter(|value| !value.is_empty()))
+}
+
+/// [`get_preference_for`], with `cache` given to the finds of the preference rows (`None`: as the entities say).
+fn read_preference(key: &str, user_id: Option<&str>, cache: Option<bool>) -> Result<Option<String>, Error> {
     if key.is_empty() {
         return Ok(None);
     }
@@ -61,9 +101,14 @@ pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<Str
     }
     let _authz = without_authz();
     let facade = entity_facade()?;
+    let find = |entity: &str| {
+        facade.find(entity).map(|find| match cache {
+            Some(flag) => find.use_cache(flag),
+            None => find,
+        })
+    };
     if let Some(user_id) = user_id.filter(|id| !id.is_empty()) {
-        let row = facade
-            .find(USER_PREFERENCE)?
+        let row = find(USER_PREFERENCE)?
             .eq("userId", Value::string(user_id))
             .eq("preferenceKey", Value::string(key))
             .one()?;
@@ -72,8 +117,7 @@ pub fn get_preference_for(key: &str, user_id: Option<&str>) -> Result<Option<Str
         }
     }
     let groups = group_values(user_id)?;
-    let rows = facade
-        .find(GROUP_PREFERENCE)?
+    let rows = find(GROUP_PREFERENCE)?
         .condition(Condition::is_in("userGroupId", groups))
         .eq("preferenceKey", Value::string(key))
         .order_by("groupPriority", false)
@@ -122,12 +166,15 @@ pub fn get_preferences() -> Result<BTreeMap<String, String>, Error> {
 
 /// Create or update the logged-in user's `UserPreference`.
 ///
-/// A failed write is rolled back and logged, and is not the caller's error, as in Java.
+/// A failed write is rolled back and logged, and is not the caller's error, as in Java. A check for changes
+/// (watch/check.rs) sets none: what a page remembers of its user as it is made, such as what they opened last, is of
+/// the page they opened.
 ///
 /// # Errors
 ///
-/// Returns an error when nobody is logged in, or when `key` is an appearance preference the user's Quasar theme does
-/// not let the user change (`STRT_APPEARANCE_POLICY`, docs/ui/Qvt-Client.md).
+/// Returns an error when nobody is logged in, when `key` is an appearance preference the user's Quasar theme does
+/// not let the user change (`STRT_APPEARANCE_POLICY`, docs/ui/Qvt-Client.md), or when it is one that only the user sets
+/// and somebody or something else is at work ([`is_themselves`]).
 pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
     let Some(user_id) = session::current_user_id()?.filter(|id| !id.is_empty()) else {
         return Err(Error::new(format!(
@@ -139,6 +186,10 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         if let Some(reason) = policy.denial(key) {
             return Err(Error::new(format!("Cannot set preference {key}: {reason}")));
         }
+    }
+    assert_own_preference(&user_id, key, value)?;
+    if crate::watch::check::checking() {
+        return Ok(());
     }
     let _authz = without_authz();
     let facade = entity_facade()?;
@@ -154,6 +205,31 @@ pub fn set_preference(key: &str, value: Option<&str>) -> Result<(), Error> {
         Ok(_) => crate::web::note_changed_preference(key, value),
     }
     Ok(())
+}
+
+/// Refuse a value of a preference that only its user sets (`own-preference` of the conf), but for those the conf lets others
+/// set, where the user `user_id` is not at work here themselves ([`is_themselves`]). [`set_preference`] asks it, and the rule
+/// `UserPreferenceOwn` of each write of the entity, whoever makes it.
+///
+/// # Errors
+///
+/// Returns an error for a value that is refused.
+pub fn assert_own_preference(user_id: &str, key: &str, value: Option<&str>) -> Result<(), Error> {
+    let open = ExecutionContext::with_current(|ec| ec.factory().own_preference(key)).flatten();
+    let is_refused = open.is_some_and(|open| !open.iter().any(|one| Some(one.as_str()) == value));
+    if is_refused && !(session::current_user_id()?.as_deref() == Some(user_id) && is_themselves()) {
+        return Err(Error::new(format!(
+            "Cannot set preference {key}: only the user can choose it, on a page of their own"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether the user is at work here themselves: no agent for them, no credential made for less than all they may do, and
+/// nobody in their name.
+fn is_themselves() -> bool {
+    use super::withhold;
+    withhold::agent_at_work().is_none() && !withhold::acts_by_narrow_credential() && session::is_own()
 }
 
 /// `ALL_USERS` and each group `user_id` has an open membership in now, by the clock, as Java's `getUserGroupIdSet`
@@ -235,24 +311,26 @@ pub fn user_has_permission(user_id: &str, user_permission_id: &str) -> Result<bo
     if !user_granted(user_id, user_permission_id, &now_effective_value())? {
         return Ok(false);
     }
-    // an external user never holds the agent permissions, whatever group grants them
-    Ok(!EXTERNAL_WITHHELD.contains(&user_permission_id) || !is_external_user(user_id))
+    // nor does an external user or a guarded account ever hold the agent permissions, whatever group grants them
+    Ok(!AGENT_PERMISSIONS.contains(&user_permission_id) || !models_refused(user_id, ModelUse::Agent))
 }
 
 /// The framework permission of a user from outside the organization that runs the server: a client contact, a vendor's
 /// or partner's user. Such a user reaches no room bound to a record (`org.moqui.chat.ChatServices`: not as a member
 /// either, and `check#RecordVisible` answers false for them whatever the app's hook says), no public room but as a
 /// member, no record folder of a records drive (`FileServices.get#DriveAccess`, over the screens, WebDAV and SFTP),
-/// sees no other user's presence, and never holds the agent permissions ([`EXTERNAL_WITHHELD`]: no Assist, chat agents,
-/// AI tasks, A2A, MCP or the LLM gateway). The framework grants it to no group; an app grants it to its group of outside
-/// users (IronStone BOSS: `BOSS_PROJECT_CLIENT`).
+/// is an outside account ([`is_outside_account`]: no other user's presence, no Constitution, no terminal), and never
+/// holds the agent permissions ([`AGENT_PERMISSIONS`]: no Assist, chat agents, AI tasks, A2A, MCP or the LLM gateway).
+/// The framework grants it to no group; an app grants it to its group of outside users (IronStone BOSS:
+/// `BOSS_PROJECT_CLIENT`).
 pub const EXTERNAL_USER: &str = "EXTERNAL_USER";
 
-/// The permissions a user with [`EXTERNAL_USER`] never holds.
-pub const EXTERNAL_WITHHELD: &[&str] = &[
+/// The permissions a user the models are refused to ([`models_refused`]: an external user, a guarded account) never holds.
+pub const AGENT_PERMISSIONS: &[&str] = &[
     "AgentUse",
     "AgentAdmin",
     "AgentAudit",
+    "AgentWatchAll",
     "LlmGatewayUse",
     "A2aServerUse",
     "McpServerUse",
@@ -287,10 +365,50 @@ pub fn current_user_external() -> bool {
     }
 }
 
+/// Whether the account `user_id` is one from outside: it holds [`EXTERNAL_USER`], or is in no group besides `ALL_USERS`
+/// (nobody gave it anything, such as a customer who registered). Any other group makes it an insider's, `ADMIN` too. An
+/// empty id is no account: false. A failure to read the rows counts as outside (logged). What an outside account is
+/// refused: others' presence, the Constitution, the terminal. The rules of records, rooms and models ask
+/// [`is_external_user`].
+pub fn is_outside_account(user_id: &str) -> bool {
+    outside_account(user_id).unwrap_or_else(|err| {
+        tracing::error!("Could not read whether the account {user_id} is one from outside, treating it as one: {err}");
+        true
+    })
+}
+
+/// [`is_outside_account`], for a check of something already open, which a failed read does not end.
+///
+/// # Errors
+///
+/// Returns an error when the rows cannot be read.
+pub fn outside_account(user_id: &str) -> Result<bool, Error> {
+    if user_id.is_empty() {
+        return Ok(false);
+    }
+    // on the clock, as is_external_user
+    let now = now_value();
+    if groups_at(user_id, &now)?.iter().all(|group| group == ALL_USERS) {
+        return Ok(true);
+    }
+    user_granted(user_id, EXTERNAL_USER, &now)
+}
+
+/// Whether the logged-in user's account is one from outside ([`is_outside_account`]); false without a user (system work).
+pub fn current_user_outside() -> bool {
+    match session::current_user_id() {
+        Ok(user_id) => is_outside_account(user_id.as_deref().unwrap_or_default()),
+        Err(err) => {
+            tracing::error!("Could not read the current user, treating their account as one from outside: {err}");
+            true
+        }
+    }
+}
+
 /// Whether a group `user_id` is in grants `user_permission_id`, both rows in date at `now`: the effective time for
 /// `hasPermission`, as Java's `hasPermissionById` with `nowTimestamp` (found while fixing SEC-BOS-97: this read the
-/// clock), and the clock for [`EXTERNAL_USER`].
-fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<bool, Error> {
+/// clock), and the clock for [`EXTERNAL_USER`] and [`super::GUARDED_ACCOUNT`].
+pub(super) fn user_granted(user_id: &str, user_permission_id: &str, now: &Value) -> Result<bool, Error> {
     let _authz = without_authz();
     let facade = entity_facade()?;
     let members = facade.find(GROUP_MEMBER)?.eq("userId", Value::string(user_id)).list()?;
@@ -314,7 +432,15 @@ fn group_values(user_id: Option<&str>) -> Result<Vec<Value>, Error> {
     Ok(user_group_ids(user_id)?.into_iter().map(Value::String).collect())
 }
 
+/// The process property or environment value (`.env` included) of `key`, never one that holds a secret: a preference is
+/// read by any screen or script, also one an agent proposed, so a key named as a password, token, API key or conf
+/// attribute is read from the preference rows alone ([`crate::context::identity::script_refused_property`], as for
+/// `System.getProperty` in a script).
 fn property(key: &str) -> Option<String> {
+    // nor any to proposed code, which has no environment ([`crate::context::proposed`])
+    if crate::context::identity::script_refused_property(key) || moqui_lib::proposal::current().is_some() {
+        return None;
+    }
     let value = moqui_lib::env::get_prop_or_env(key);
     if !value.is_empty() {
         return Some(value);
@@ -326,7 +452,7 @@ fn property(key: &str) -> Option<String> {
     Some(moqui_lib::env::get_prop_or_env(&underscore)).filter(|value| !value.is_empty())
 }
 
-fn text(row: &EntityValue, field: &str) -> Option<String> {
+pub(super) fn text(row: &EntityValue, field: &str) -> Option<String> {
     match row.get(field) {
         None | Some(Value::Null) => None,
         Some(value) => Some(to_plain_string(value)),

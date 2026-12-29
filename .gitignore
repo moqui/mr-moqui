@@ -20,8 +20,12 @@ node_modules/
 /runtime/opensearch*
 /runtime/chromium*
 /runtime/save
+# what terminals showed (history, recordings), and the repositories the server keeps on disk
+/runtime/terminal
+/runtime/git
 # built-in ML models (plans/archive/Machine-Learning.md §2.3): fetched, never committed
 /runtime/models
+/runtime/ml-kernels
 # exports a user names: a drive's zip (FileServices.export#Drive), a repository (GitServices.export#GitRepository)
 /runtime/drive-export
 /runtime/git-export
@@ -96,7 +100,9 @@ nb-configuration.xml
 # Local agent workspaces
 .opencode/
 opencode.json
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/hooks/
 .pi/
 .codex/
 .cursor/

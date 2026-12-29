@@ -22,6 +22,22 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("completeSession", input || {})</script>
     </actions>
   </service>
+  <service verb="send" noun="SessionCode" authenticate="anonymous-all" allow-remote="false">
+    <description>A code for the sign-in (or password change) that this session waits to finish, or for a form of a signed-in
+      account that asks for a code, to the address or phone of input.factorId, one of the sendableFactors that start#Session
+      or manage#Account (action factors) answered. The answer is the same when nothing waits or
+      the factor is not offered; only a limit is told (kind Tarpit).</description>
+    <in-parameters>
+      <parameter name="input" type="Map"/>
+    </in-parameters>
+    <out-parameters>
+      <parameter name="result" type="Map"/>
+    </out-parameters>
+    <actions>
+      <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("sendSessionCode", input || {})</script>
+    </actions>
+  </service>
+  <!-- hemp: framework:process/AccountRecovery -->
   <service verb="begin" noun="Registration" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>
@@ -31,6 +47,18 @@
     </out-parameters>
     <actions>
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("beginRegistration", input || {})</script>
+    </actions>
+  </service>
+  <service verb="end" noun="OpenRegistration" authenticate="false" allow-remote="false">
+    <description>An account enabled or disabled by hand is no longer a registration waiting for its first verification: its open
+      new-account challenges end, and a later registration of its address makes no new one. The UserAccountIssuedAccess rule
+      calls it for a change of UserAccount.disabled, and enable#UserAccount and disable#UserAccount for an account that was so
+      already.</description>
+    <in-parameters>
+      <parameter name="userId" required="true"/>
+    </in-parameters>
+    <actions>
+      <script>ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("endOpenRegistration", {userId})</script>
     </actions>
   </service>
   <service verb="send" noun="RegistrationVerification" authenticate="false" allow-remote="false">
@@ -43,6 +71,7 @@
       <script>ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("sendVerification", {challengeId})</script>
     </actions>
   </service>
+  <!-- hemp: framework:process/AccountRecovery -->
   <service verb="verify" noun="Registration" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>
@@ -54,6 +83,7 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("verifyRegistration", input || {})</script>
     </actions>
   </service>
+  <!-- hemp: framework:process/AccountRecovery -->
   <service verb="request" noun="Recovery" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>
@@ -65,6 +95,7 @@
       <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("requestRecovery", input || {})</script>
     </actions>
   </service>
+  <!-- hemp: framework:process/SignInUser -->
   <service verb="issue" noun="Delegation" authenticate="anonymous-all" allow-remote="false">
     <in-parameters>
       <parameter name="input" type="Map"/>
@@ -96,6 +127,21 @@
     </out-parameters>
     <actions>
       <script>result=ec.resource.script('component://framework/service/org/moqui/public/Account.js').execute('manageAccount',input || {})</script>
+    </actions>
+  </service>
+  <!-- hemp: framework:process/AccountRecovery -->
+  <service verb="manage" noun="FactorRecovery" authenticate="anonymous-all" allow-remote="false">
+    <description>The recovery of a lost second factor on a PASS site, by input.action: request (the link, for the sign-in
+      whose password was right), start and cancel (input.token, of a mail's link), use (input.code, beside the password),
+      enrolment and confirm (the new authenticator). The caller, not the visitor, gives input.siteId and input.pageUrl.</description>
+    <in-parameters>
+      <parameter name="input" type="Map"/>
+    </in-parameters>
+    <out-parameters>
+      <parameter name="result" type="Map"/>
+    </out-parameters>
+    <actions>
+      <script>result = ec.resource.script("component://framework/service/org/moqui/public/Account.js").execute("manageFactorRecovery", input || {})</script>
     </actions>
   </service>
   <service verb="prepare" noun="Sso" authenticate="anonymous-all" allow-remote="false">

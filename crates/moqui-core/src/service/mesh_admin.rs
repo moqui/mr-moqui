@@ -72,6 +72,7 @@ pub(in crate::service) fn register(
     rust_service!(map, disable_address_admin)?;
     rust_service!(map, lock_all_addresses)?;
     rust_service!(map, create_command_key)?;
+    rust_service!(map, end_device_command_key)?;
     rust_service!(map, find_mesh_admins)?;
     rust_service!(map, grant_admin_trust)?;
     rust_service!(map, end_admin_trust)?;
@@ -93,6 +94,8 @@ pub const BACKOFF_FIRST_SECONDS: i64 = 30;
 pub const BACKOFF_MAX_SECONDS: i64 = 3600;
 /// How long a line's hash is kept to drop it when seen again.
 const SEEN_KEEP_MILLIS: i64 = 24 * 3_600_000;
+/// How long that of a line known by its packet's id is kept: no order of time drops it later.
+const PACKET_KEEP_MILLIS: i64 = 30 * 24 * 3_600_000;
 /// What the command MAC is over, before the counter and the text.
 pub const MAC_LABEL: &[u8] = b"moqui-mesh-cmd";
 
@@ -103,6 +106,8 @@ const LINE: &str = "moqui.chat.MeshAdminLine";
 const CONFIRM: &str = "moqui.chat.MeshAdminConfirm";
 const RUN_MARK: &str = "moqui.chat.MeshAdminRun";
 const ACCOUNT: &str = "moqui.security.UserAccount";
+/// The notice of a radio's admin session, and of admin turned off from one.
+const UNLOCK_TOPIC: &str = "MeshAdminUnlock";
 
 // ---- the instance's switch ----
 
@@ -349,13 +354,58 @@ pub fn backoff_seconds(failures: i64) -> i64 {
         .min(BACKOFF_MAX_SECONDS)
 }
 
-/// The hash a line is seen once by: its address, its sender timestamp and its text as it came.
+/// What a line's own packet carries that tells it from its sender's other lines, never made from when it was heard but
+/// where it carries nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sent {
+    /// The sender's own timestamp, in seconds, which gives the order of its lines too (MeshCore).
+    At(i64),
+    /// The sender's id for the packet, which says nothing of the order (Meshtastic).
+    Packet(i64),
+    /// Nothing: when it was heard, in seconds.
+    Heard(i64),
+}
+
+impl Sent {
+    /// From the parameters `senderStamp` and `packetId`, of which the adapter gives what the message carries.
+    fn of(parameters: &Parameters, now: i64) -> Self {
+        let number = |name: &str| param(parameters, name).and_then(|text| text.parse::<i64>().ok());
+        match (number("senderStamp"), number("packetId")) {
+            (Some(stamp), _) => Sent::At(stamp),
+            (None, Some(id)) => Sent::Packet(id),
+            (None, None) => Sent::Heard(now / 1000),
+        }
+    }
+
+    /// The sender's own time, when the line carries one.
+    fn stamp(self) -> Option<i64> {
+        match self {
+            Sent::At(stamp) => Some(stamp),
+            Sent::Packet(_) | Sent::Heard(_) => None,
+        }
+    }
+
+    /// How long the line's hash is kept.
+    fn keep_millis(self) -> i64 {
+        match self {
+            Sent::Packet(_) => PACKET_KEEP_MILLIS,
+            Sent::At(_) | Sent::Heard(_) => SEEN_KEEP_MILLIS,
+        }
+    }
+}
+
+/// The hash a line is seen once by: its address, its sender timestamp (else its packet's id) and its text as it came.
 #[must_use]
-pub fn line_hash(address_id: &str, sender_stamp: i64, raw: &str) -> String {
+pub fn line_hash(address_id: &str, sent: Sent, raw: &str) -> String {
+    let mark = match sent {
+        Sent::At(stamp) => stamp.to_string(),
+        Sent::Packet(id) => format!("p{id:08x}"),
+        Sent::Heard(at) => format!("h{at}"),
+    };
     let mut digest = sha2::Sha256::new();
     digest.update(address_id.as_bytes());
     digest.update(b"\n");
-    digest.update(sender_stamp.to_string().as_bytes());
+    digest.update(mark.as_bytes());
     digest.update(b"\n");
     digest.update(raw.as_bytes());
     digest.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
@@ -592,6 +642,10 @@ fn notify(topic: &str, user_id: Option<&str>, title: &str) {
     if let Some(user_id) = user_id {
         message.user_id(user_id);
     }
+    // where one's own radios are turned on and off
+    if let (UNLOCK_TOPIC, Some(factory)) = (topic, factory_now()) {
+        message.links(crate::screen::comms_roots::links(&factory, "/Settings/Chat", ""));
+    }
     if let Err(error) = message.send() {
         tracing::error!("mesh admin: the notice '{title}' was not sent: {error}");
     }
@@ -797,13 +851,33 @@ pub enum Accepted {
     /// The sender's timestamp is past the server's clock by more than [`CLOCK_SKEW_SECONDS`]: refused, never kept as
     /// the last (which would drop the radio's own later lines), and the radio told its clock is ahead.
     ClockAhead,
+    /// A line that changes what the radio follows, dropped as older than its last one, with a timestamp more than
+    /// [`CLOCK_BEHIND_SECONDS`] before the server's clock: the radio told its clock is behind, at most once a day.
+    ClockBehind,
+    /// A command whose packet carried neither a time nor an id, from an address with no command key: nothing tells it
+    /// from the same one heard again, so it is not taken, and the radio told.
+    NoMark,
 }
+
+/// What the node answers a command it could not tell from one heard before ([`Accepted::NoMark`]).
+pub const NO_MARK: &str = "Your radio's message came without its id, so commands are not taken from it.";
+
+/// What the node answers `unlock` with no code where the messages carry no time of the sender's, and no command key
+/// gives their order.
+pub const UNLOCK_NEEDS_CODE: &str =
+    "Your radio's messages carry no time, so unlock needs a code (unlock 123456), or a command key for this radio.";
 
 /// How far past the server's clock a sender's timestamp may be: a radio set by hand, or one whose clock ran ahead.
 pub const CLOCK_SKEW_SECONDS: i64 = 600;
 
 /// What the node answers a radio whose clock is ahead ([`Accepted::ClockAhead`]).
 pub const CLOCK_AHEAD: &str = "Your radio's clock is ahead of the server's: set it, then send again.";
+
+/// How far before the server's clock a sender's timestamp is of a clock set wrong, not of a line late on its way.
+pub const CLOCK_BEHIND_SECONDS: i64 = 3600;
+
+/// What the node answers a radio whose clock is behind ([`Accepted::ClockBehind`]).
+pub const CLOCK_BEHIND: &str = "Your radio's clock is behind the server's: set it, then send again.";
 
 /// How [`accept`] reads a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -818,7 +892,9 @@ pub enum Mode {
 /// The replay checks of a line from `address` (§4.6 item 6) heard through `bridge_id`, and the app's MAC: from a radio
 /// whose link is trusted (§4.6 item 7, the bridge's `sender_verified`); not while it waits after failures; a line seen
 /// before (its hash) dropped; with a command key, the ` ~<counter>.<mac>` suffix good (a key that does not read refuses
-/// every line), and a counter not past the last dropped; a sender timestamp earlier than the last accepted dropped. A
+/// every line), and a counter not past the last dropped; a sender timestamp earlier than the last accepted dropped. On a
+/// network whose messages carry no time, the hash is over the packet's id and kept longer, and only the counter gives an
+/// order; a command to be posted with neither a time, an id nor a key is not taken ([`Accepted::NoMark`]). A
 /// bad or missing MAC is a failure ([`fail`]). An accepted line is kept (`MeshAdminLine`, with the bridge it came
 /// through) under `event_id`, the id it is posted as, when it is to be posted.
 ///
@@ -830,7 +906,7 @@ pub fn accept(
     facade: &EntityFacade,
     address: &Address,
     bridge_id: &str,
-    sender_stamp: i64,
+    sent: Sent,
     raw: &str,
     event_id: Option<&str>,
     mode: Mode,
@@ -850,8 +926,8 @@ pub fn accept(
         audit(facade, address, "mesh-command", "refused: waiting after failures", 2);
         return Ok(Accepted::Refused("waiting after failures"));
     }
-    let hash = line_hash(&address.chat_address_id, sender_stamp, raw);
-    forget_seen(facade, address, now)?;
+    let hash = line_hash(&address.chat_address_id, sent, raw);
+    forget_seen(facade, &address.chat_address_id, address.last_stamp, now)?;
     let seen = facade
         .find(LINE)?
         .eq("lineHash", Value::string(&hash))
@@ -866,7 +942,9 @@ pub fn accept(
     }
     // a radio whose clock is ahead: its command refused and the radio told; a lock taken, since it only takes access
     // away; neither kept as the last timestamp
-    let ahead = sender_stamp > now / 1000 + CLOCK_SKEW_SECONDS;
+    let ahead = sent
+        .stamp()
+        .is_some_and(|stamp| stamp > now / 1000 + CLOCK_SKEW_SECONDS);
     if ahead && mode == Mode::Command {
         audit(
             facade,
@@ -876,6 +954,17 @@ pub fn accept(
             2,
         );
         return Ok(Accepted::ClockAhead);
+    }
+    let unmarked = matches!(sent, Sent::Heard(_)) && matches!(address.key, Key::None);
+    if unmarked && event_id.is_some() && mode == Mode::Command {
+        audit(
+            facade,
+            address,
+            "mesh-command",
+            "refused: a message with no time and no packet id",
+            2,
+        );
+        return Ok(Accepted::NoMark);
     }
     let (text, counter) = match (&address.key, mode) {
         (_, Mode::Lock) | (Key::None, _) => (split_mac(raw).0.trim().to_string(), None),
@@ -906,7 +995,7 @@ pub fn accept(
             }
         },
     };
-    if address.last_stamp.is_some_and(|last| sender_stamp < last) {
+    if matches!((sent.stamp(), address.last_stamp), (Some(stamp), Some(last)) if stamp < last) {
         return drop("an earlier sender timestamp");
     }
     let mut row = facade.make_value(LINE)?;
@@ -916,16 +1005,18 @@ pub fn accept(
     if let Some(event_id) = event_id {
         row.set("externalEventId", Value::string(event_id));
     }
-    row.set("senderStamp", Value::I64(sender_stamp));
+    if let Some(stamp) = sent.stamp() {
+        row.set("senderStamp", Value::I64(stamp));
+    }
     if let Some(counter) = counter {
         row.set("commandCounter", Value::I64(i64::from(counter)));
     }
     row.set("acceptedDate", stamp(now));
-    row.set("expireDate", stamp(now + SEEN_KEEP_MILLIS));
+    row.set("expireDate", stamp(now + sent.keep_millis()));
     row.create(facade)?;
     let mut fields = Vec::new();
-    if !ahead {
-        fields.push(("lastSenderStamp", Value::I64(sender_stamp)));
+    if let Some(stamp) = sent.stamp().filter(|_| !ahead) {
+        fields.push(("lastSenderStamp", Value::I64(stamp)));
     }
     if let Some(counter) = counter {
         fields.push(("lastCounter", Value::I64(i64::from(counter))));
@@ -936,17 +1027,123 @@ pub fn accept(
     Ok(Accepted::Line { line_hash: hash, text })
 }
 
-/// The seen hashes of `address` past their time go, but for those at its last accepted timestamp: a line sent again
+/// The replay checks of a line that only changes what a radio follows (`follow`, `unfollow`, `quiet`), from the
+/// registered `address` of `key`, or from a key linked to no one that is in rooms: a line seen before, or older than the
+/// last of its sender, dropped, which the log says; a clock ahead of the server's told, and one far behind once a day. A
+/// timestamp ahead of the server's clock is nobody's last. Nothing a command needs besides: no trusted link, no
+/// MAC and no wait after failures. An address's last timestamp, which its commands go by, moves on only by a trusted
+/// link.
+fn accept_follow(
+    facade: &EntityFacade,
+    address: Option<&Address>,
+    key: &str,
+    bridge_id: &str,
+    sent: Sent,
+    raw: &str,
+    now: i64,
+) -> Result<Accepted, LibError> {
+    // an address by its id, a key by its first 39 digits (an id's length)
+    let holder = address.map_or_else(
+        || format!("x{}", key.chars().take(39).collect::<String>()),
+        |address| address.chat_address_id.clone(),
+    );
+    let kept = facade
+        .find(LINE)?
+        .eq("chatAddressId", Value::string(&holder))
+        .disable_authz()
+        .list()?;
+    let latest = now / 1000 + CLOCK_SKEW_SECONDS;
+    let last = kept
+        .values()
+        .iter()
+        .filter_map(|row| int_of(row, "senderStamp"))
+        .chain(address.and_then(|address| address.last_stamp))
+        .filter(|stamp| *stamp <= latest)
+        .max();
+    forget_seen(facade, &holder, last, now)?;
+    let hash = line_hash(&holder, sent, raw);
+    let seen = facade
+        .find(LINE)?
+        .eq("lineHash", Value::string(&hash))
+        .disable_authz()
+        .one()?;
+    let drop = |why: &'static str| {
+        tracing::info!("mesh: a line of {holder} that changes what it follows, dropped: {why}");
+        Accepted::Dropped(why)
+    };
+    if seen.is_some() {
+        return Ok(drop("a line seen before"));
+    }
+    if sent.stamp().is_some_and(|stamp| stamp > latest) {
+        return Ok(Accepted::ClockAhead);
+    }
+    if let (Some(sent_at), Some(last)) = (sent.stamp(), last) {
+        if sent_at < last {
+            let dropped = drop("an earlier sender timestamp");
+            let is_behind = sent_at < now / 1000 - CLOCK_BEHIND_SECONDS;
+            if is_behind && told_today(facade, &holder, bridge_id, now)? {
+                return Ok(Accepted::ClockBehind);
+            }
+            return Ok(dropped);
+        }
+    }
+    let mut row = facade.make_value(LINE)?;
+    row.set("lineHash", Value::string(&hash));
+    row.set("chatAddressId", Value::string(&holder));
+    row.set("chatBridgeId", Value::string(bridge_id));
+    if let Some(stamp) = sent.stamp() {
+        row.set("senderStamp", Value::I64(stamp));
+    }
+    row.set("acceptedDate", stamp(now));
+    row.set("expireDate", stamp(now + sent.keep_millis()));
+    row.create(facade)?;
+    if let (Some(address), Some(stamp)) = (address, sent.stamp()) {
+        if link_trusted(facade, bridge_id) {
+            update_address(
+                facade,
+                &address.chat_address_id,
+                vec![("lastSenderStamp", Value::I64(stamp))],
+            )?;
+        }
+    }
+    Ok(Accepted::Line {
+        line_hash: hash,
+        text: raw.trim().to_string(),
+    })
+}
+
+/// Whether `holder` may be told now that its clock is behind, noted for a day (a row beside its lines, with no timestamp).
+fn told_today(facade: &EntityFacade, holder: &str, bridge_id: &str, now: i64) -> Result<bool, LibError> {
+    let hash = format!("clock-behind:{holder}");
+    let noted = facade
+        .find(LINE)?
+        .eq("lineHash", Value::string(&hash))
+        .disable_authz()
+        .one()?;
+    if noted.is_some() {
+        return Ok(false);
+    }
+    let mut row = facade.make_value(LINE)?;
+    row.set("lineHash", Value::string(&hash));
+    row.set("chatAddressId", Value::string(holder));
+    row.set("chatBridgeId", Value::string(bridge_id));
+    row.set("acceptedDate", stamp(now));
+    row.set("expireDate", stamp(now + 86_400_000));
+    row.create(facade)?;
+    Ok(true)
+}
+
+/// The seen hashes of `address_id` past their time go, but for those at its last accepted timestamp: a line sent again
 /// with that timestamp is still seen, however late (the timestamp rule lets an equal one through).
-fn forget_seen(facade: &EntityFacade, address: &Address, now: i64) -> Result<(), LibError> {
+fn forget_seen(facade: &EntityFacade, address_id: &str, last_stamp: Option<i64>, now: i64) -> Result<(), LibError> {
     let expired = facade
         .find(LINE)?
-        .eq("chatAddressId", Value::string(&address.chat_address_id))
+        .eq("chatAddressId", Value::string(address_id))
         .condition(Condition::less("expireDate", stamp(now)))
         .disable_authz()
         .list()?;
     for row in expired.values() {
-        if int_of(row, "senderStamp") == address.last_stamp {
+        if last_stamp.is_some() && int_of(row, "senderStamp") == last_stamp {
             continue;
         }
         facade
@@ -1005,6 +1202,22 @@ pub fn line_of(
         line_hash: text_of(row, "lineHash").unwrap_or_default(),
         address,
     }))
+}
+
+/// The message of `room_id` an accepted line (its `MeshAdminLine`) was posted as.
+fn event_of_line(facade: &EntityFacade, line: &EntityValue, room_id: &str) -> Result<Option<i64>, LibError> {
+    let (Some(bridge_id), Some(event_id)) = (text_of(line, "chatBridgeId"), text_of(line, "externalEventId")) else {
+        return Ok(None);
+    };
+    let rows = facade
+        .find("moqui.chat.ChatEventExternal")?
+        .eq("chatBridgeId", Value::string(bridge_id))
+        .eq("externalEventId", Value::string(event_id))
+        .eq("chatRoomId", Value::string(room_id))
+        .limit(1)
+        .disable_authz()
+        .list()?;
+    Ok(rows.values().first().and_then(|row| int_of(row, "eventSeq")))
 }
 
 /// Keep the `assist` run a line started, so its approvals come back to the address as confirmations.
@@ -1131,9 +1344,11 @@ fn waiting(facade: &EntityFacade, address_id: &str) -> Result<Vec<EntityValue>, 
     Ok(rows.values().to_vec())
 }
 
-fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) {
+/// Settle a confirmation that waits: true when this call did, false when another had (or it failed, which is logged).
+fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) -> bool {
     let settled = facade.find(CONFIRM).and_then(|find| {
         find.eq("meshAdminConfirmId", Value::string(confirm_id))
+            .condition(Condition::is_null("settledDate"))
             .disable_authz()
             .update_all(vec![
                 ("settledDate".to_string(), stamp(now)),
@@ -1141,9 +1356,9 @@ fn settle(facade: &EntityFacade, confirm_id: &str, outcome: &str, now: i64) {
                 ("lineText".to_string(), Value::Null),
             ])
     });
-    if let Err(error) = settled {
-        tracing::error!("mesh admin: confirmation {confirm_id} was not settled: {error}");
-    }
+    settled
+        .inspect_err(|error| tracing::error!("mesh admin: confirmation {confirm_id} was not settled: {error}"))
+        .is_ok_and(|count| count > 0)
 }
 
 fn settle_confirms(facade: &EntityFacade, address_id: &str, outcome: &str, now: i64) {
@@ -1226,9 +1441,10 @@ pub fn take_confirm(
     }))
 }
 
-/// Settle a confirmation taken ([`take_confirm`]) with `outcome` (ran, approved, denied, refused).
-pub fn settle_confirm(facade: &EntityFacade, confirm_id: &str, outcome: &str) {
-    settle(facade, confirm_id, outcome, now_millis());
+/// Settle a confirmation taken ([`take_confirm`]) with `outcome` (ran, approved, denied, refused). True when it still
+/// waited: of two answers to it at once, as one heard by two radios, only one gets true, and only that one runs it.
+pub fn settle_confirm(facade: &EntityFacade, confirm_id: &str, outcome: &str) -> bool {
+    settle(facade, confirm_id, outcome, now_millis())
 }
 
 /// A failure of the line's address (a wrong confirmation number), as the replay checks count one.
@@ -1283,7 +1499,9 @@ pub fn approval_requested(
             Some(approval_id),
             now,
         )?;
-        super::chat_command::post_node_line(room_id, &format!("confirm {number}: {shown}")).map_err(LibError::new)?;
+        let asked_by = event_of_line(facade, line, room_id)?;
+        super::chat_command::post_node_line(room_id, &format!("confirm {number}: {shown}"), asked_by)
+            .map_err(LibError::new)?;
         Ok(true)
     })();
     asked.unwrap_or_else(|error| {
@@ -1297,13 +1515,15 @@ pub fn approval_requested(
 /// `unlock <code>` or `unlock` alone from `address`: a session of that address alone, for
 /// `chat/mesh@admin-session-minutes`, when the instance is `admin`, the user holds `MESH_ADMIN`, admin is on for the
 /// address, and the code is one of the user's second factor's (`validate#UserAuthcFactorCode`, which takes it: a
-/// single-use code ends, a TOTP step is used) or, with no code, the user has the trusted mark. A wrong code is a
+/// single-use code ends, a TOTP step is used) or, with no code, the user has the trusted mark and the line's order is
+/// known (`ordered`: the sender's own time, or a command key's counter). A wrong code is a
 /// failure. Told to the user's devices and the administrators. The answer to send.
 fn unlock(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
     address: &Address,
     code: Option<&str>,
+    ordered: bool,
     now: i64,
 ) -> String {
     let refuse = |why: &str| {
@@ -1344,6 +1564,12 @@ fn unlock(
                 return REFUSED.to_string();
             }
             "code"
+        }
+        // told to whoever may unlock at all, whether marked trusted or not
+        None if !ordered => {
+            end_sessions(facade, address, "refused", now);
+            let _ = refuse("unlock with no code, on a network whose messages carry no time");
+            return UNLOCK_NEEDS_CODE.to_string();
         }
         None => match trust_of(facade, &address.user_id, now) {
             Ok(Some(_)) => "trusted",
@@ -1386,7 +1612,7 @@ fn unlock(
     }
     audit(facade, address, "mesh-session", &format!("unlock ({method})"), 0);
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&address.user_id),
         &format!(
             "Admin commands were unlocked for {username} from radio {}, for {minutes} minutes",
@@ -1425,9 +1651,10 @@ fn factory_now() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 }
 
 /// `accept#Line` (the adapter): the replay checks of a line (`text`, as it came, with its sender timestamp
-/// `senderStamp` in seconds) from the registered address of key `externalKey`; with `externalEventId`, the accepted line
-/// is kept under the event id it is then posted as. Out: outcome (accepted with `text`, the suffix taken off;
-/// duplicate; refused), chatAddressId.
+/// `senderStamp` in seconds, else its packet's id `packetId`) from the registered address of key `externalKey`; with
+/// `externalEventId`, the accepted line is kept under the event id it is then posted as. With `followOnly` the checks of
+/// a line that changes what the radio follows ([`accept_follow`]), from a key linked to no one too. Out: outcome (accepted with
+/// `text`, the suffix taken off; dropped; refused; clockAhead, clockBehind or noMark with the answer), chatAddressId.
 fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(raw)) = (
         param(parameters, "externalKey"),
@@ -1436,30 +1663,37 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("accept#Line needs externalKey and text");
         return Ok(BTreeMap::new());
     };
-    let sender_stamp = param(parameters, "senderStamp")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(0);
-    let Some(address) = address_of_key(facade, &key, &param(parameters, "chatBridgeId").unwrap_or_default())? else {
-        return Ok(out([("outcome", Value::string("refused"))]));
-    };
+    let now = now_millis();
     let bridge_id = param(parameters, "chatBridgeId").unwrap_or_default();
-    let event_id = param(parameters, "externalEventId");
-    let accepted = accept(
-        facade,
-        &address,
-        &bridge_id,
-        sender_stamp,
-        &raw,
-        event_id.as_deref(),
-        Mode::Command,
-        now_millis(),
-    )?;
+    let address = address_of_key(facade, &key, &bridge_id)?;
+    let sent = Sent::of(parameters, now);
+    let is_follow = matches!(parameters.get("followOnly"), Some(Value::Bool(true)));
+    let accepted = match &address {
+        address if is_follow => accept_follow(facade, address.as_ref(), &key, &bridge_id, sent, &raw, now)?,
+        Some(address) => {
+            let event_id = param(parameters, "externalEventId");
+            accept(
+                facade,
+                address,
+                &bridge_id,
+                sent,
+                &raw,
+                event_id.as_deref(),
+                Mode::Command,
+                now,
+            )?
+        }
+        None => return Ok(out([("outcome", Value::string("refused"))])),
+    };
     Ok(match accepted {
         Accepted::Line { line_hash, text } => out([
             ("outcome", Value::string("accepted")),
             ("text", Value::string(text)),
             ("lineHash", Value::string(line_hash)),
-            ("chatAddressId", Value::string(&address.chat_address_id)),
+            (
+                "chatAddressId",
+                address.map_or(Value::Null, |address| Value::string(&address.chat_address_id)),
+            ),
         ]),
         Accepted::Dropped(_) => out([("outcome", Value::string("dropped"))]),
         Accepted::Refused(_) => out([("outcome", Value::string("refused"))]),
@@ -1467,11 +1701,16 @@ fn accept_line(parameters: &Parameters, facade: &EntityFacade) -> Out {
             ("outcome", Value::string("clockAhead")),
             ("text", Value::string(CLOCK_AHEAD)),
         ]),
+        Accepted::ClockBehind => out([
+            ("outcome", Value::string("clockBehind")),
+            ("text", Value::string(CLOCK_BEHIND)),
+        ]),
+        Accepted::NoMark => out([("outcome", Value::string("noMark")), ("text", Value::string(NO_MARK))]),
     })
 }
 
-/// `unlock#Session` (the adapter): `unlock [code]` from the address of key `externalKey`, its line accepted first.
-/// Out: `text`, the answer.
+/// `unlock#Session` (the adapter): `unlock [code]` from the address of key `externalKey`, its line accepted first,
+/// with the sender timestamp `senderStamp` when its message carried one. Out: `text`, the answer.
 fn unlock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let (Some(key), Some(factory)) = (param(parameters, "externalKey"), factory_now()) else {
         return Ok(out([("text", Value::string(REFUSED))]));
@@ -1491,7 +1730,9 @@ fn unlock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return Ok(out([("text", Value::string(REFUSED))]));
     }
     let code = param(parameters, "code");
-    let text = unlock(&factory, facade, &address, code.as_deref(), now_millis());
+    // the order of the address's lines: the sender's time, or the counter of the command key the line was accepted by
+    let ordered = param(parameters, "senderStamp").is_some() || matches!(address.key, Key::Good(_));
+    let text = unlock(&factory, facade, &address, code.as_deref(), ordered, now_millis());
     Ok(out([("text", Value::string(text))]))
 }
 
@@ -1509,20 +1750,20 @@ fn lock_session(parameters: &Parameters, facade: &EntityFacade) -> Out {
     // a trusted link, a line not seen before and not older than the last; else dropped with no answer, never counted
     let bridge_id = param(parameters, "chatBridgeId").unwrap_or_default();
     let raw = parameters.get("text").map(to_plain_string).unwrap_or_default();
-    let sender_stamp = param(parameters, "senderStamp")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(0);
-    match accept(facade, &address, &bridge_id, sender_stamp, &raw, None, Mode::Lock, now)? {
+    let sent = Sent::of(parameters, now);
+    match accept(facade, &address, &bridge_id, sent, &raw, None, Mode::Lock, now)? {
         Accepted::Line { .. } => {}
         Accepted::ClockAhead => return Ok(out([("text", Value::string(CLOCK_AHEAD))])),
-        Accepted::Dropped(_) | Accepted::Refused(_) => return Ok(out([("text", Value::string(""))])),
+        Accepted::Dropped(_) | Accepted::Refused(_) | Accepted::ClockBehind | Accepted::NoMark => {
+            return Ok(out([("text", Value::string(""))]))
+        }
     }
     let all =
         matches!(parameters.get("all"), Some(Value::Bool(true))) || param(parameters, "all").as_deref() == Some("true");
     if all {
         let count = lock_all(facade, &address.user_id, "the user's radio", now)?;
         notify(
-            "MeshAdminUnlock",
+            UNLOCK_TOPIC,
             Some(&address.user_id),
             &format!(
                 "lock all from radio {} of {}: admin over the mesh is off for {count} radio(s)",
@@ -1597,10 +1838,10 @@ pub fn mesh_origin() -> Option<String> {
 /// templates' settings, ETL mappings, report definitions, the agents and their triggers, tools and policies, the jobs'
 /// and listeners' settings), and the entities of [`GUARDED_ENTITIES`], by name, of any other use (credentials,
 /// sessions, authorization and access grants, the mesh admin's own rows, work that runs later, code and script
-/// holders). The entity layer refuses them under [`mesh_origin`], but for the framework's own bookkeeping of the
-/// entities it names ([`FrameworkWrites`]). Ordinary business data (an order's status, a party) is written as the user
-/// may; within an unlocked session the command line otherwise has the user's full authority, for emergency
-/// administration.
+/// holders), or that its definition closes to generic access. The entity layer refuses them under [`mesh_origin`], but
+/// for the framework's own bookkeeping of the entities it names ([`FrameworkWrites`]). Ordinary business data (an
+/// order's status, a party) is written as the user may; within an unlocked session the command line otherwise has the
+/// user's full authority, for emergency administration.
 #[must_use]
 pub fn guarded_write(entity_name: &str) -> bool {
     let simple = entity_name.rsplit('.').next().unwrap_or(entity_name);
@@ -1615,10 +1856,54 @@ pub fn guarded_write(entity_name: &str) -> bool {
     facade
         .and_then(|facade| {
             facade
-                .with_entity(entity_name, |entity, _, _| Ok(entity.entity_use.clone()))
+                .with_entity(entity_name, |entity, _, _| {
+                    Ok(entity.entity_use == "configuration"
+                        || entity.generic_access == Some(moqui_db::model::GenericUse::Closed))
+                })
                 .ok()
         })
-        .is_none_or(|entity_use| entity_use == "configuration")
+        .unwrap_or(true)
+}
+
+/// The entities of [`GUARDED_ENTITIES`] whose rows let someone in, an invitation, a link, a share or a grant: a command
+/// over a mesh ends one ([`only_ends`]), as when a relationship ends and the contact's access with it.
+const LET_IN: &[&str] = &[
+    "ChatInviteLink",
+    "CallLink",
+    "UserInvitation",
+    "HouseholdInvitation",
+    "PublicSiteInvitation",
+    "ExternalAccessContact",
+    "ResourceDriveMember",
+    "ResourceShare",
+    "TerminalSessionShare",
+    "CalendarShare",
+    "ContactBookShare",
+];
+
+/// Whether an update of `entity_name` may be one that only ends a row ([`only_ends`]).
+pub(crate) fn ends_by_update(entity_name: &str) -> bool {
+    LET_IN.contains(&entity_name.rsplit('.').next().unwrap_or(entity_name))
+}
+
+/// Whether an update that makes `changes` only ends or revokes an invitation, a link, a share or a grant: its end is set
+/// or comes sooner, it is marked as revoked, or it goes to the trash with its file (`ResourceShare.trashId`) or comes back
+/// from there. One that changes anything else, an end put later or taken off among it, is
+/// refused as any other write of the entity ([`guarded_write`]).
+pub(crate) fn only_ends(entity_name: &str, changes: &[moqui_entity::hooks::FieldChange<'_>]) -> bool {
+    let millis = crate::user::value_millis;
+    ends_by_update(entity_name)
+        && changes
+            .iter()
+            .any(|(field, ..)| matches!(*field, "thruDate" | "expireDate" | "revokedDate" | "trashId"))
+        && changes.iter().all(|(field, old, new)| match *field {
+            "thruDate" | "expireDate" => millis(new).is_some_and(|end| old.is_null() || millis(old) > Some(end)),
+            "revokedDate" => old.is_null() && !new.is_null(),
+            "revokedByUserId" => old.is_null(),
+            "trashId" => old.is_null() != new.is_null(),
+            "statusId" => to_plain_string(new).ends_with("Revoked"),
+            _ => false,
+        })
 }
 
 /// The entities of [`guarded_write`] by name, of any use but `configuration` (refused by their use):
@@ -1632,6 +1917,11 @@ pub fn guarded_write(entity_name: &str) -> bool {
 ///   verifier, and the chat devices and keys that read a user's end-to-end encrypted rooms;
 /// - who holds what: groups and their members and permissions, permissions, capability bundles, artifact groups,
 ///   grants and filters, entity filters, the terminal's OS accounts, and the sign-in providers and their role maps;
+/// - who is let in: chat invite and call links, the applications' invitations of staff and of outside contacts and the
+///   contacts' grants, a household's invitations, its people and what each may do there, a terminal session's, a calendar's
+///   and a contact book's shares, an edge node's and a managed instance's pairing, and the leave for an outside pipeline
+///   run. An update that only ends an invitation, a link, a share or a grant goes, and one that moves a share to the
+///   trash or back with its file ([`only_ends`]);
 /// - the keyring and sealed values, and a vault's members, machine access and keys;
 /// - work that runs later as its user: service jobs, their parameters and users, the tx rules' outbox, a scheduled chat
 ///   message (refused, so none starts a run unmarked) (the framework's own queueing writes the job rows with the mark
@@ -1639,10 +1929,16 @@ pub fn guarded_write(entity_name: &str) -> bool {
 /// - what holds code or scripts: a wiki space (`allowScriptPages`), the database resources (files written only through
 ///   the resource facade, which checks their names), instance preferences (Agent Code's policies among them), git
 ///   branch rules, pipeline schedules and webhooks, report definition versions, email rules and system message hooks;
-/// - the nontransactional entities that grant access or run later: drives, their members and shares, wiki space users,
+/// - the nontransactional entities that grant access or run later: drives, their members, shares and declined shares, wiki space users,
 ///   git repositories and their mirrors and leases, CI environments, runner pools, runners and secrets, deployments,
 ///   external data sources (credentials), a managed instance's actions and its recovery and sealed shares, and a
 ///   deployed component's attestation and history.
+///
+/// This is every write, a service's own among them, so it is not every entity the generic tools leave to its services
+/// (`sensitive::is_write_refused`, which those tools ask over a mesh too): an agent's run and its approvals, a chat
+/// room's members, a log, and the link or grant that an order, an invoice or a closed case makes are written as the
+/// user's work goes on. Left out on purpose, as ordinary work writes them: `AgentApproval`, `ExternalAccessCapability`,
+/// `PublicAccessGrant`, `LocationShare`, `VerifiedAddress` and `StoreDownloadGrant`.
 pub const GUARDED_ENTITIES: &[&str] = &[
     // the mesh
     "ChatAddress",
@@ -1658,6 +1954,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     // sign-in and credentials
     "UserAccount",
     "UserAuthcFactor",
+    "FactorRecovery",
     "UserLoginKey",
     // a device key's use (D4), guarded with its key
     "UserLoginKeyUse",
@@ -1665,6 +1962,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "UserAppCode",
     "UserSshKey",
     "UserPasswordHistory",
+    "UserResetPassword",
     "DeviceCredential",
     "ClientPairingCode",
     "EdgePairingCode",
@@ -1679,6 +1977,7 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ChatCrossSigningKey",
     "ChatKeyBackup",
     "LlmApiClient",
+    "LlmApiClientAgent",
     "AgentMcpOAuthClient",
     "AgentMcpOAuthGrant",
     // links and shares that let someone in, and the bridges that carry chat out (agent-code's AgentGuestShare returns
@@ -1686,15 +1985,39 @@ pub const GUARDED_ENTITIES: &[&str] = &[
     "ChatInviteLink",
     "CallLink",
     "ChatBridge",
+    // an invitation of the applications and what it gives (mr-mantle's): an account's groups, a site's portal
+    "UserInvitation",
+    "UserInvitationGroup",
+    "PublicSiteInvitation",
+    // a household's invitations, its people, their apps and what each may do there (mr-mantle's)
+    "HouseholdInvitation",
+    "HouseholdInvitationShare",
+    "HouseholdMember",
+    "HouseholdMemberApp",
+    "OrganizationPermission",
+    "ExternalAccessContact",
+    // a terminal session, a calendar and a contact book shared (mr-mantle's the last two), and the pairing of an edge
+    // node and of a managed instance
+    "TerminalSessionShare",
+    "CalendarShare",
+    "ContactBookShare",
+    "EdgeClient",
+    "AppInstancePairing",
+    // the leave for an outside pipeline run
+    "SmithyRunApproval",
     // nontransactional, granting access or running later
     "ResourceDrive",
     "ResourceDriveMember",
     "ResourceShare",
+    "ResourceShareDecline",
     "WikiSpaceUser",
     "GitRepository",
     // its state (D4), guarded with it: what pushes, fetches and collections leave
     "GitRepositoryState",
     "GitRepositoryMirror",
+    // what it lists is fetched from other servers, onto this one's disk
+    "GitMirrorSet",
+    "GitMirrorSetRepository",
     "NamedLock",
     "GitCiEnvironment",
     "GitRunnerPool",
@@ -2213,10 +2536,89 @@ fn create_command_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
     update_address(
         facade,
         &address.chat_address_id,
-        vec![("commandKey", Value::string(&key)), ("lastCounter", Value::I64(0))],
+        vec![
+            ("commandKey", Value::string(&key)),
+            (
+                "commandLoginKey",
+                crate::user::session::device_key().map_or(Value::Null, Value::string),
+            ),
+            ("lastCounter", Value::I64(0)),
+        ],
     )?;
     audit(facade, &address, "mesh-session", "command key made over IP", 0);
     Ok(out([("commandKey", Value::string(key))]))
+}
+
+/// End the command keys the device key `hashed` (its stored hash) made, as it is revoked or signs out: the key goes, the
+/// address's open sessions end, and admin is off for it until its user turns it on again, since a line of it would need
+/// no MAC now. The radio stays linked. In a transaction of its own; a failure is logged and the rest go on.
+pub(crate) fn forget_device_key(facade: &EntityFacade, hashed: &str) {
+    if hashed.is_empty() || !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return;
+    }
+    let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+    let rows = facade
+        .find(ADDRESS)
+        .and_then(|find| find.eq("commandLoginKey", Value::string(hashed)).disable_authz().list());
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::error!("mesh admin: the command keys of a revoked device key were not read: {error}");
+            return;
+        }
+    };
+    for row in rows.values() {
+        let address = Address::of(row);
+        end_sessions(facade, &address, "device revoked", now_millis());
+        let ended = super::chat_bridge::force_new(facade, ADDRESS, || {
+            update_address(
+                facade,
+                &address.chat_address_id,
+                vec![
+                    ("commandKey", Value::Null),
+                    ("commandLoginKey", Value::Null),
+                    ("adminEnabled", Value::string("N")),
+                ],
+            )
+        });
+        match ended {
+            Ok(()) => audit(
+                facade,
+                &address,
+                "mesh-session",
+                "command key ended with its device, admin off",
+                0,
+            ),
+            Err(error) => tracing::error!(
+                "mesh admin: the command key of address {} was not ended with its device: {error}",
+                address.chat_address_id
+            ),
+        }
+    }
+}
+
+/// Move the command keys the device key `old_key` made to its renewal `new_key` (both stored hashes), so they end with
+/// it. In the renewal's transaction.
+///
+/// # Errors
+///
+/// Returns an error when a row cannot be read or written; the renewal then fails.
+pub(crate) fn move_device_key(facade: &EntityFacade, old_key: &str, new_key: &str) -> Result<(), LibError> {
+    if !crate::entity::info::is_entity_defined(facade, ADDRESS) {
+        return Ok(());
+    }
+    facade
+        .find(ADDRESS)?
+        .eq("commandLoginKey", Value::string(old_key))
+        .disable_authz()
+        .update_all([("commandLoginKey".to_string(), Value::string(new_key))])?;
+    Ok(())
+}
+
+/// `end#DeviceCommandKey` (internal): [`forget_device_key`] for an administrator's end of a device key (Identity.js).
+fn end_device_command_key(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    forget_device_key(facade, &param(parameters, "userLoginKeyId").unwrap_or_default());
+    Ok(BTreeMap::new())
 }
 
 /// `find#MeshAdmins` (`MESH_ADMIN_TRUST`): the trusted marks in force (trustList: meshAdminTrustId, userId, userName,
@@ -2359,7 +2761,7 @@ fn grant_admin_trust(parameters: &Parameters, facade: &EntityFacade) -> Out {
         &format!("user {user_id}"),
     );
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&user_id),
         &format!(
             "{by} marked {} trusted to unlock admin commands from a radio without a second factor",
@@ -2417,7 +2819,7 @@ fn end_admin_trust(parameters: &Parameters, facade: &EntityFacade) -> Out {
         &format!("user {user_id}"),
     );
     notify(
-        "MeshAdminUnlock",
+        UNLOCK_TOPIC,
         Some(&user_id),
         &format!(
             "{by} ended the trusted mark of {}: their radios unlock with a code again",

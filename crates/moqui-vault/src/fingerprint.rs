@@ -20,6 +20,7 @@
 
 use sha2::{Digest as _, Sha256};
 
+use crate::keyversion::Anchor;
 use crate::names::refs;
 use crate::personal::{PersonalKey, PersonalPublic};
 use crate::sign::{Statement, VerifyingKey};
@@ -161,8 +162,8 @@ impl KeyCheck {
     /// is about to rely on. A check is for one key: a changed key is checked again (§3.5).
     /// A lease-key check never covers a personal key.
     pub fn covers_personal(&self, checker: &VerifyingKey, public: &PersonalPublic) -> Result<(), Error> {
-        checker.verify(Statement::KeyCheck, &refs(&self.signed_parts()), &self.signature)?;
-        if self.checked_key_id == "lease-key" {
+        self.signed_by(checker)?;
+        if self.is_lease_key() {
             return Err(Error::Refused("a lease-key check covers no personal key"));
         }
         if self.checked_encrypt != public.encrypt.as_bytes() || self.checked_verify != public.verify.as_bytes() {
@@ -173,18 +174,45 @@ impl KeyCheck {
 
     /// As [`KeyCheck::covers_personal`], for the lease key.
     pub fn covers_lease_key(&self, checker: &VerifyingKey, lease_key: &VerifyingKey) -> Result<(), Error> {
-        checker.verify(Statement::KeyCheck, &refs(&self.signed_parts()), &self.signature)?;
-        if self.checked_key_id != "lease-key" || self.checked_verify != lease_key.as_bytes() {
+        self.signed_by(checker)?;
+        if !self.is_lease_key() || self.checked_verify != lease_key.as_bytes() {
             return Err(Error::Refused("the lease key changed since it was checked"));
         }
         Ok(())
     }
 
-    /// The signing key a row checked by `checker` names (a personal key's Ed25519 half, or the lease key): a trust
-    /// anchor for a member-list chain ([`crate::keyversion::Chain::verify`]).
-    pub fn checked_verify_key(&self, checker: &VerifyingKey) -> Result<VerifyingKey, Error> {
-        checker.verify(Statement::KeyCheck, &refs(&self.signed_parts()), &self.signature)?;
-        VerifyingKey::from_bytes(&self.checked_verify)
+    /// The lease key `checker` checked with this row, none when it is a check of a person's key.
+    pub fn lease_key(&self, checker: &VerifyingKey) -> Result<Option<VerifyingKey>, Error> {
+        self.signed_by(checker)?;
+        if !self.is_lease_key() {
+            return Ok(None);
+        }
+        VerifyingKey::from_bytes(&self.checked_verify).map(Some)
+    }
+
+    /// Whether `checker` signed this row, a check of a personal key or of the lease key.
+    pub fn signed_by(&self, checker: &VerifyingKey) -> Result<(), Error> {
+        checker.verify(Statement::KeyCheck, &refs(&self.signed_parts()), &self.signature)
+    }
+
+    /// Whether the row is a check of the server's lease key, not of a person's key.
+    pub fn is_lease_key(&self) -> bool {
+        self.checked_key_id == "lease-key"
+    }
+
+    /// The key `checker` checked, with the person it was compared with: a trust anchor for a member-list chain
+    /// ([`crate::keyversion::Chain::verify`]). The lease key is the server's, which signs no member list, so a check of
+    /// it is refused here.
+    pub fn anchor(&self, checker: &VerifyingKey) -> Result<Anchor, Error> {
+        self.signed_by(checker)?;
+        if self.is_lease_key() || self.checked_user_id.is_empty() {
+            return Err(Error::Refused("only a check of a person's key anchors a member list"));
+        }
+        Ok(Anchor {
+            user_id: self.checked_user_id.clone(),
+            key_id: self.checked_key_id.clone(),
+            public: PersonalPublic::from_bytes(&[self.checked_encrypt.as_slice(), &self.checked_verify].concat())?,
+        })
     }
 }
 

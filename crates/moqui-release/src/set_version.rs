@@ -160,10 +160,11 @@ pub fn set_addons(text: &str, component: &str, version: &str) -> Result<(String,
 /// One edit of a file's text: the new text and what changed, or why it cannot be made.
 type Edit<'a> = dyn FnMut(&str) -> Result<(String, Vec<String>), String> + 'a;
 
-/// The changes that set the version: with no component names the framework and every component that is a repository
-/// of its own, in step; with names only those components. Each component's depends-on and addons.xml line follow.
+/// The changes that set the version: with no component names the framework and every component of the release
+/// (`versions::in_release`) that is a repository of its own, in step; with names only those components. Each
+/// component's depends-on, in the components of the release, and addons.xml line follow.
 pub fn plan(root: &Path, version: &str, names: &[String]) -> Result<Vec<FileChange>, String> {
-    let parsed = versions::parse(version)?;
+    versions::parse(version)?;
     let (components, errors) = versions::components(root);
     if !errors.is_empty() {
         return Err(errors.join("; "));
@@ -201,11 +202,6 @@ pub fn plan(root: &Path, version: &str, names: &[String]) -> Result<Vec<FileChan
     let note = |what: &str, old: &str| format!("{what}: {old} -> {version}");
 
     if lockstep {
-        if !parsed.pre.is_empty() && root.join("crates/moqui-mobile/Cargo.toml").exists() {
-            return Err(format!(
-                "{version} is a prerelease: the Android app's versionCode has no place for one"
-            ));
-        }
         edit(root.join("Cargo.toml"), &mut |t| {
             set_cargo(t, "workspace.package", version)
                 .map(|(o, old)| (o, vec![note("[workspace.package] version", &old)]))
@@ -229,18 +225,18 @@ pub fn plan(root: &Path, version: &str, names: &[String]) -> Result<Vec<FileChan
         }
     }
 
+    let listed = versions::listed_addons(root);
+    let released = |c: &Component| versions::in_release(c, listed.as_deref());
     let chosen: Vec<&Component> = components
         .iter()
-        .filter(|c| c.own_repo && !c.name.contains('@') && (lockstep || names.contains(&c.name)))
+        .filter(|c| c.own_repo && !c.name.contains('@') && if lockstep { released(c) } else { names.contains(&c.name) })
         .collect();
     let addons_path = root.join("addons.xml");
-    let addons_text = std::fs::read_to_string(&addons_path).unwrap_or_default();
-    let listed = versions::addons(&addons_text);
     for c in &chosen {
         edit(root.join(&c.file), &mut |t| {
             set_component(t, version).map(|(o, old)| (o, vec![note("version", &old)]))
         })?;
-        for other in &components {
+        for other in components.iter().filter(|o| released(o) || names.contains(&o.name)) {
             if other.depends.iter().any(|(on, v)| on == &c.name && v.is_some()) {
                 edit(root.join(&other.file), &mut |t| {
                     let (out, n) = set_depends_on(t, &c.name, version);
@@ -255,7 +251,7 @@ pub fn plan(root: &Path, version: &str, names: &[String]) -> Result<Vec<FileChan
                 })?;
             }
         }
-        if listed.iter().any(|a| a.component() == c.name) {
+        if listed.iter().flatten().any(|a| a.component() == c.name) {
             edit(addons_path.clone(), &mut |t| {
                 set_addons(t, &c.name, version).map(|(o, old)| (o, vec![note(&format!("{} version", c.name), &old)]))
             })?;
@@ -265,8 +261,8 @@ pub fn plan(root: &Path, version: &str, names: &[String]) -> Result<Vec<FileChan
 }
 
 /// Writes the changes, then lets cargo bring the locks' own path versions up to date (`cargo metadata`, offline):
-/// the workspace's Cargo.lock and each app crate's own, those that exist. A lock that cargo cannot update is named, not
-/// fatal.
+/// the workspace's Cargo.lock, and each app crate's and helper's own, those that exist. A lock that cargo cannot update
+/// is named, not fatal.
 pub fn apply(root: &Path, changes: &[FileChange]) -> Result<Vec<String>, String> {
     for change in changes {
         std::fs::write(&change.path, &change.after).map_err(|e| format!("{}: {e}", change.rel))?;
@@ -276,10 +272,12 @@ pub fn apply(root: &Path, changes: &[FileChange]) -> Result<Vec<String>, String>
         return Ok(notes);
     }
     let mut dirs = vec![root.to_path_buf()];
-    if let Ok(entries) = std::fs::read_dir(root.join("crates")) {
-        let mut crates: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-        crates.sort();
-        dirs.extend(crates);
+    for parent in ["crates", "helpers"] {
+        if let Ok(entries) = std::fs::read_dir(root.join(parent)) {
+            let mut crates: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+            crates.sort();
+            dirs.extend(crates);
+        }
     }
     // only the locks that are there: a crate without its own lock takes the workspace's when it is built
     for dir in dirs.into_iter().filter(|d| d.join("Cargo.lock").exists()) {

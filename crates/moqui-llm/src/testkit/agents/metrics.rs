@@ -422,8 +422,10 @@ pub fn regressions(summary: &Summary, baseline: &Json) -> Vec<String> {
     let mut found = Vec::new();
     let check = |name: &str, success: f64, tokens: u64, base: &Json, found: &mut Vec<String>| {
         if let Some(was) = base.get("passAt1").and_then(Json::as_f64) {
-            if success + 1e-6 < was {
-                found.push(format!("{name}: success {success:.2}, the baseline's {was:.2}"));
+            // Compare at the precision stored by baseline(), including rates such as 2/3.
+            let (success, was) = (round(success), round(was));
+            if success < was {
+                found.push(format!("{name}: success {success:.3}, the baseline's {was:.3}"));
             }
         }
         if let Some(was) = base.get("tokens").and_then(Json::as_u64).filter(|was| *was > 0) {

@@ -122,6 +122,12 @@ fn insert(text: &mut String, cursor: &mut usize, ch: char, limits: &Limits) -> E
     Edited::Changed
 }
 
+/// Whether `text` fills all of `mask`.
+pub fn is_whole(text: &str, mask: &str) -> bool {
+    let fills = |(slot, ch): (char, char)| if is_slot(slot) { fits(slot, ch) } else { slot == ch };
+    text.chars().count() == mask.chars().count() && mask.chars().zip(text.chars()).all(fills)
+}
+
 fn is_slot(ch: char) -> bool {
     matches!(ch, '9' | 'a' | '*')
 }

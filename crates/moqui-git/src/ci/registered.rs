@@ -19,10 +19,10 @@
 
 use moqui_lib::object::Value;
 
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 use moqui_core::entity::{EntityFacade, EntityValue};
 
-use super::{field, long, opt, token, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
+use super::{field, long, opt, status_value, token, word_of, JOB_RUN, PIPELINE_RUN, RUNNER, RUNNER_POOL};
 
 /// How a new pool token is made.
 #[derive(Clone, Debug, Default)]
@@ -72,7 +72,7 @@ pub fn new_pool_token(
         let runners = entity
             .find(RUNNER)?
             .eq("runnerPoolId", Value::string(runner_pool_id))
-            .eq("statusId", Value::string("active"))
+            .eq("statusCode", Value::string("active"))
             .list()?;
         for runner in runners.iter() {
             if let Some(id) = field(runner, "runnerId") {
@@ -158,7 +158,7 @@ pub fn register_in(
     let active = entity
         .find(RUNNER)?
         .eq("runnerPoolId", Value::string(pool_id))
-        .eq("statusId", Value::string("active"))
+        .eq("statusCode", Value::string("active"))
         .count()?;
     if active >= max {
         tracing::warn!(
@@ -178,7 +178,7 @@ pub fn register_in(
         opt(platform.map(|platform| platform.chars().take(100).collect())),
     );
     row.set("tokenHash", Value::string(hashed));
-    row.set("statusId", Value::string("active"));
+    row.set("statusCode", Value::string("active"));
     row.set("registeredDate", moqui_core::user::now_value());
     row.set("lastContactDate", moqui_core::user::now_value());
     row.set(
@@ -359,15 +359,18 @@ pub fn claim_for(
     // a registered runner keeps its machine from one job to the next, so on a server with tenants (a run check) its
     // pool is one owner's: one stored before that rule, or with its owner taken off, gets no job
     if pool_owner.is_none() && !super::setting("run-check-service").is_empty() {
-        return Err(Error::new(format!(
-            "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
-             runners serves one owner, since a runner is not cleaned between jobs"
-        )));
+        return Err(Error::of_kind(
+            ErrorKind::Conflict,
+            format!(
+                "runner pool {pool_id} has no ownerId: on a server with git-ci run-check-service a pool of registered \
+                 runners serves one owner, since a runner is not cleaned between jobs"
+            ),
+        ));
     }
     // a runner runs one job at a time
     let busy = entity
         .find(JOB_RUN)?
-        .eq("statusId", Value::string("running"))
+        .eq("statusId", status_value(JOB_RUN, "running"))
         .eq("runnerId", Value::string(&runner_id))
         .count()?;
     if busy > 0 {
@@ -378,13 +381,7 @@ pub fn claim_for(
         return Ok(None);
     }
     let pool_name = field(&pool, "poolName").unwrap_or_else(|| "default".to_string());
-    let queued = entity
-        .find(JOB_RUN)?
-        .eq("statusId", Value::string("queued"))
-        .order_by("queuedDate", false)
-        .order_by("gitJobRunId", false)
-        .limit(200)
-        .list()?;
+    let queued = super::engine::queued_jobs(entity, 200)?;
     // nothing queued: no lease taken (a runner asks every few seconds)
     if queued.is_empty() {
         return Ok(None);
@@ -398,6 +395,9 @@ pub fn claim_for(
     if super::engine::running_in(entity, &pool_id)? >= long(&pool, "maxConcurrent").unwrap_or(1).max(1) {
         return Ok(None);
     }
+    // whether the pool runs its most of runs without an owner: one answer for the poll, which changes only as this claim
+    // takes a job and ends
+    let mut unowned_full = None;
     for job in queued.iter() {
         // the pool the application named, else the pool's name
         let named = match field(job, "runnerPoolId") {
@@ -415,7 +415,7 @@ pub fn claim_for(
             continue;
         };
         // a run that ended (cancelled as this claim read its jobs) gives none
-        if field(&run, "statusId").is_some_and(|status| super::ENDED.contains(&status.as_str())) {
+        if word_of(&run).is_some_and(|status| super::ENDED.contains(&status.as_str())) {
             continue;
         }
         if super::is_yes(&run, "trusted") != trusted
@@ -432,6 +432,15 @@ pub fn claim_for(
                 if field(&chosen, "ownerId").is_some() {
                     continue;
                 }
+            }
+        }
+        if field(&run, "ownerId").is_none() {
+            let full = match unowned_full {
+                Some(full) => full,
+                None => *unowned_full.insert(super::engine::unowned_full(entity, &run, &pool)?),
+            };
+            if full {
+                continue;
             }
         }
         let job_run_id = field(job, "gitJobRunId").unwrap_or_default();
@@ -508,7 +517,7 @@ fn free_stale_job(entity: &EntityFacade, runner_id: &str) -> Result<(), Error> {
         return Ok(());
     };
     let running_here = super::one(entity, JOB_RUN, "gitJobRunId", &current)?.is_some_and(|job| {
-        field(&job, "statusId").as_deref() == Some("running") && field(&job, "runnerId").as_deref() == Some(runner_id)
+        word_of(&job).as_deref() == Some("running") && field(&job, "runnerId").as_deref() == Some(runner_id)
     });
     if !running_here {
         release_runner(entity, runner_id, &current);

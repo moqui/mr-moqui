@@ -137,6 +137,29 @@ pub enum Check {
     Not(Vec<Check>),
 }
 
+impl Check {
+    /// The check's element name (`matches`, `number-range`, `val-or`): the rule of a `moqui.form.validation` event.
+    #[must_use]
+    pub fn rule(&self) -> &'static str {
+        match self {
+            Self::Matches { .. } => "matches",
+            Self::NumberRange { .. } => "number-range",
+            Self::NumberInteger => "number-integer",
+            Self::NumberDecimal => "number-decimal",
+            Self::TextLength { .. } => "text-length",
+            Self::TextEmail => "text-email",
+            Self::TextUrl => "text-url",
+            Self::TextLetters => "text-letters",
+            Self::TextDigits => "text-digits",
+            Self::TimeRange { .. } => "time-range",
+            Self::CreditCard { .. } => "credit-card",
+            Self::And(_) => "val-and",
+            Self::Or(_) => "val-or",
+            Self::Not(_) => "val-not",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ParamDef {
     pub name: String,
@@ -235,6 +258,8 @@ pub struct ServiceDef {
     pub service_type: String,
     /// `no-remember-parameters`: the hit does not keep the parameters. An implemented service passes it on.
     pub no_remember_parameters: bool,
+    /// `internal`: only the body of another service calls it, which has checked what this one does not.
+    pub internal: bool,
     pub location: String,
     /// The registered function when `kind` is [`ServiceKind::Rust`].
     pub rust_fn: Option<super::rust_services::RustServiceFn>,
@@ -290,6 +315,7 @@ impl ServiceDef {
             kind: ServiceKind::EntityAuto,
             service_type: "entity-implicit".to_string(),
             no_remember_parameters: false,
+            internal: false,
             location: String::new(),
             rust_fn: None,
             native_fn: None,
@@ -302,7 +328,7 @@ impl ServiceDef {
             authenticate: Authenticate::Off,
             authz_action: None,
             // As Java's `runImplicitEntityAuto`, the parameters go to the entity-auto runner as they came: it reads the
-            // entity's fields and the records nested under a relationship name, and nothing else.
+            // entity's fields and the records nested under a relationship it may write, and nothing else.
             validate_input: false,
             transaction: TransactionAttribute::UseOrBegin,
             transaction_declared: false,
@@ -459,11 +485,20 @@ pub enum ClientRule {
 
 impl ClientRule {
     /// The rule as qvt checks it. The helpers are called as `$mq`, the name the server-static qvt scope has and the
-    /// name the merged qvt mode's browser global has, so one rule text works in both modes.
-    pub(crate) fn js(&self) -> String {
+    /// name the merged qvt mode's browser global has, so one rule text works in both modes. They read a number as the
+    /// user's locale writes it; the value of a `number_input` (`<input type="number">`) is `65000.5` in every locale, so
+    /// its rules read that.
+    pub(crate) fn js(&self, number_input: bool) -> String {
+        let parse = if number_input {
+            "Number(value)"
+        } else {
+            "$mq.parseNumber(value)"
+        };
         match self {
             Self::Required => "!!value".to_string(),
+            Self::Number if number_input => r"!value || /^-?(\d+\.?\d*|\.\d+)$/.test(value)".to_string(),
             Self::Number => "!value || $mq.isStringNumber(value)".to_string(),
+            Self::Integer if number_input => r"!value || /^-?\d+$/.test(value)".to_string(),
             Self::Integer => "!value || $mq.isStringInteger(value)".to_string(),
             Self::Pattern(pattern) => format!("!value || /{pattern}/.test(value)"),
             Self::Range {
@@ -474,18 +509,12 @@ impl ClientRule {
             } => {
                 let mut compare = String::new();
                 if let Some(min) = min {
-                    compare.push_str(&format!(
-                        " && $mq.parseNumber(value) {} {min}",
-                        if *min_eq { ">=" } else { ">" }
-                    ));
+                    compare.push_str(&format!(" && {parse} {} {min}", if *min_eq { ">=" } else { ">" }));
                 }
                 if let Some(max) = max {
-                    compare.push_str(&format!(
-                        " && $mq.parseNumber(value) {} {max}",
-                        if *max_eq { "<=" } else { "<" }
-                    ));
+                    compare.push_str(&format!(" && {parse} {} {max}", if *max_eq { "<=" } else { "<" }));
                 }
-                format!("!value || (!Number.isNaN($mq.parseNumber(value)){compare})")
+                format!("!value || (!Number.isNaN({parse}){compare})")
             }
         }
     }
@@ -1008,23 +1037,35 @@ pub fn lint(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
 }
 
 /// Registration failures for `paths`, or the configured service files when `paths` is empty,
-/// without changing the services that are registered. This is what `moqui lint` runs.
+/// without changing the services that are registered.
 ///
 /// # Errors
 ///
 /// Returns an error when a file cannot be read.
 pub fn check(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
+    Ok(check_with_notes(paths)?.0)
+}
+
+/// [`check`], and what is worth a line but is no failure: the services whose Rust function was not found here
+/// ([`functions_not_found`]). This is what `moqui lint` runs.
+///
+/// # Errors
+///
+/// Returns an error when a file cannot be read.
+pub fn check_with_notes(paths: &[PathBuf]) -> Result<(Vec<String>, Vec<String>), Error> {
     if paths.is_empty() {
         let registry = build(&configured_paths()?)?;
+        let notes = functions_not_found(&registry);
         let mut failures = registry.failures;
         failures.extend(comment_failures(&registry.loaded.files));
-        return Ok(failures);
+        return Ok((failures, notes));
     }
     // The files given, then the files of the services they implement, found by name as a server finds them (an
     // interface of another file, such as the framework's EmailServices.xml): only the failures of the given files'
     // services, and of the files themselves, are theirs to report.
     let mut registry = build(paths)?;
     let own = registry.failures.clone();
+    let notes = functions_not_found(&registry);
     let comments = comment_failures(&registry.loaded.files);
     let names: Vec<String> = registry
         .loaded
@@ -1034,14 +1075,46 @@ pub fn check(paths: &[PathBuf]) -> Result<Vec<String>, Error> {
         .chain(registry.loaded.includes.iter().map(|included| included.local.clone()))
         .collect();
     registry.merge_implemented();
-    Ok(registry
+    let failures = registry
         .failures
         .into_iter()
         .filter(|failure| {
             own.contains(failure) || names.iter().any(|name| failure.contains(&format!("service {name} ")))
         })
         .chain(comments)
-        .collect())
+        .collect();
+    Ok((failures, notes))
+}
+
+/// The services of `registry` whose Rust function is not there, which a boot for the artifacts alone reads as any other
+/// ([`load_service`]): each by name when its crate is linked here, so the name is likely wrong, and one line for all of a
+/// crate that is not.
+fn functions_not_found(registry: &Registry) -> Vec<String> {
+    let mut notes = Vec::new();
+    let mut unlinked: BTreeMap<&str, usize> = BTreeMap::new();
+    for def in registry.services.values() {
+        let missing = def.kind == ServiceKind::Rust
+            && def.rust_fn.is_none()
+            && super::rust_services::missing_feature(&def.location).is_none();
+        if !missing {
+            continue;
+        }
+        let of_crate = def.location.split("::").next().unwrap_or_default();
+        if super::rust_services::has_crate(of_crate) {
+            notes.push(format!(
+                "note: service {} rust location {}: its function was not found here",
+                def.name, def.location
+            ));
+        } else {
+            *unlinked.entry(of_crate).or_default() += 1;
+        }
+    }
+    notes.extend(unlinked.iter().map(|(name, count)| {
+        format!(
+            "note: the crate {name} is not linked here, so the functions of its {count} service(s) were not looked up"
+        )
+    }));
+    notes
 }
 
 /// The comments of `files` that hold `--`, which this reader takes and other XML parsers refuse the file for
@@ -1609,6 +1682,11 @@ fn load_file(
     Ok(())
 }
 
+/// Whether the entered context's factory was booted for its artifacts only.
+fn only_reads_artifacts() -> bool {
+    ExecutionContext::with_current(|ec| ec.factory().resource().artifacts_only()).unwrap_or(false)
+}
+
 fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Option<ServiceDef> {
     let Some(verb) = node.attribute("verb") else {
         failures.push(format!("service in {prefix} is missing verb"));
@@ -1693,6 +1771,9 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
             Some(run) => Some(run),
             // Loads; a call says the feature is not built in (call.rs).
             None if super::rust_services::missing_feature(&location).is_some() => None,
+            // A boot that only reads a project starts no tool factory, which may bind the function, and the project's own
+            // crates need not be linked. The definition is read as any other; a call finds no function.
+            None if !location.starts_with("moqui_") && only_reads_artifacts() => None,
             None => {
                 failures.push(format!("service {name} rust location {location} is not registered"));
                 return None;
@@ -1746,6 +1827,7 @@ fn load_service(prefix: &str, node: &MNode, failures: &mut Vec<String>) -> Optio
         kind,
         service_type: type_name,
         no_remember_parameters: bool_attr(node, "no-remember-parameters", false),
+        internal: bool_attr(node, "internal", false),
         location,
         rust_fn,
         native_fn,

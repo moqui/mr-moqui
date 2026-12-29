@@ -47,6 +47,7 @@ fn limits(idle_ms: u64, deadline_ms: Option<u64>) -> Limits {
         deadline: deadline_ms.map(|ms| Instant::now() + Duration::from_millis(ms)),
         idle: Duration::from_millis(idle_ms),
         wait: Duration::from_millis(20),
+        sent: Sent::default(),
     }
 }
 

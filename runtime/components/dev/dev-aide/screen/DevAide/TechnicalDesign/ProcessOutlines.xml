@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Process Outlines (plans/Dev-HEMP.md 7.4): a component's automated processes, hemp/process/(Name).xml
+<!-- Process Outlines (plans/archive/Dev-HEMP.md 7.4): a component's automated processes, hemp/process/(Name).xml
     (get#HempProcessOutlines): the list with each one's trigger, steps, activities and what it became; New process outline;
     and an outline's trigger and steps in pseudo code, each edited in its row, added below the last, moved up or down,
     deleted (a tombstone) and restored; the activities it designs in the Activities dialog (ProcessOutlines/Links.xml)
@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="outline"/>
 
-    <transition name="createOutline">
+    <transition name="createOutline" method="post">
         <actions><script><![CDATA[
             const made = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempProcessOutline', {component, rootId, title: title || '', name: name || '', trigger: trigger || '', description: description || ''})
@@ -36,7 +36,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="updateOutline">
+    <transition name="updateOutline" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempProcessOutline', {component, rootId, hash: hash || '', outline, title: title || '', trigger: trigger || '', description: description || ''})
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createStep">
+    <transition name="createStep" method="post">
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the step, in pseudo code')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -54,7 +54,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/ProcessOutlines#ebub1 -->
-    <transition name="updateStep">
+    <transition name="updateStep" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempProcessStep', {component, rootId, hash: hash || '', outline, stepId, text: text || ''})
@@ -62,7 +62,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveStep">
+    <transition name="moveStep" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempProcessStep', {component, rootId, hash: hash || '', outline, stepId, direction})
@@ -70,14 +70,23 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <!-- a row dragged to another place in its list: the item goes after previousSiblingId, first when that is empty -->
+    <transition name="placeItem" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('process', outline, {component, rootId, hash, itemId: stepId, parentId: '', previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
@@ -98,6 +107,7 @@ along with this software (see the LICENSE.md file). If not, see
             outlineRows = (found.files || []).map(row => Object.assign({}, row, {
                 activitiesText: row.activitiesText || 'none yet', implementsText: row.implementsText || 'not built yet',
                 stepsText: row.itemCount == 1 ? '1 step' : (row.itemCount || 0) + ' steps'}))
+            anyChanged = outlineRows.some(row => row.changed)
             outlineHash = shown.hash || ''
             stepRows = (found.items || []).map(item => Object.assign({}, item, {stepId: item.id, briefText: lib.brief(item.text),
                 domId: String(item.id || '').replace(/[^A-Za-z0-9]/g, '_')}))
@@ -109,7 +119,7 @@ along with this software (see the LICENSE.md file). If not, see
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
 
         <section name="OutlineList" condition="!hasOutline"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ProcessOutlinesHead">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ProcessOutlinesHead">
                 <label text="Process Outlines of ${hempHead.component}" type="h5" style="q-my-none"/>
                 <container style="col"/>
                 <container-dialog id="NewOutlineDialog" button-text="New process outline" type="primary" disable-condition="!mayWrite"
@@ -135,22 +145,30 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="trigger"><default-field title="Trigger"><display/></default-field></field>
                 <field name="stepsText"><default-field title="Steps"><display/></default-field></field>
                 <field name="activitiesText"><default-field title="Activities"><display/></default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${String(name).replace(/[^A-Za-z0-9]/g, '_')}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
+                            parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="implementsText"><default-field title="Built as"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="title"/><field-ref name="trigger"/></column>
+                    <column><field-ref name="title"/><field-ref name="trigger"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stepsText"/><field-ref name="implementsText"/></column>
                 </columns>
             </form-list>
         </widgets></section>
 
         <section name="OutlineShown" condition="hasOutline"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ProcessOutlineHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ProcessOutlineHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${shown.title}" type="h5" style="q-my-none"/>
                     <label text="Process Outline · ${shown.reference}" style="text-caption m-muted"/>
                 </container>
                 <dynamic-dialog id="OutlineLinks" button-text="Activities" title="The activities this process designs" transition="Links"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, linkType: 'designs'}"/>
+                <dynamic-dialog id="OutlineChanged" button-text="Changed since (${shown.changed})" icon="sym_o_history" type="warning" condition="shown.changed"
+                        title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
+                        parameter-map="Object.assign({reference: shown.reference}, pageParams)"/>
                 <dynamic-dialog id="OutlineBuilt" button-text="Built as" title="The service or ECA rule this process became" transition="Built"
                         parameter-map="{component: pageParams.component, rootId: pageParams.rootId, outline: outlineName, reference: shown.reference, builtHash: outlineHash}"/>
                 <container-dialog id="EditOutlineDialog" button-text="Edit" type="default" disable-condition="!mayWrite"
@@ -173,13 +191,15 @@ along with this software (see the LICENSE.md file). If not, see
             <label type="p" text="Activities: ${shown.activitiesText || 'none yet'}" style="text-caption"/>
             <label type="p" text="Built as: ${shown.implementsText || 'not built yet'}" style="text-caption"/>
             <!-- hemp: dev-aide:outline/ProcessOutlines#ebub1 -->
-            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false">
+            <form-list name="StepRows" list="stepRows" transition="updateStep" paginate="false" views="tree">
                 <hidden-parameters><parameter name="component" from="pageParams.component"/><parameter name="rootId" from="pageParams.rootId"/>
                     <parameter name="outline" from="outlineName"/><parameter name="hash" from="outlineHash"/></hidden-parameters>
+                <!-- the rows in the look of a list, dragged to another place -->
+                <view-tree key-fields="stepId" parent-field="parentKey" max-level="1" transition="placeItem" move-condition="mayWrite"/>
                 <field name="stepId"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
                 <field name="text">
-                    <conditional-field condition="mayWrite" title="Step"><text-area rows="2" cols="70"/></conditional-field>
+                    <conditional-field condition="mayWrite" title="Step"><text-area rows="1" cols="70" autogrow="true"/></conditional-field>
                     <default-field title="Step"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="mayWrite" title="Save"><submit/></conditional-field>

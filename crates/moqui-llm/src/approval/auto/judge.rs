@@ -17,7 +17,7 @@
 //! for want of an answer.
 
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_core::context::ExecutionContextFactory;
@@ -27,7 +27,7 @@ use moqui_lib::object::Value;
 use serde_json::{json, Value as Json};
 
 use super::shown::{self, Shown};
-use super::{act_of, Act};
+use super::{act_of, ready, Act};
 use crate::approval::ApprovalRequest;
 use crate::conf::ReasoningLevel;
 use crate::provider::classify::ErrorClass;
@@ -125,7 +125,7 @@ impl Verdict {
 /// when the run was stopped meanwhile.
 pub(crate) fn judge(
     ctx: &mut TurnContext<'_>,
-    factory: &ExecutionContextFactory,
+    factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     request: &ApprovalRequest,
 ) -> Option<Verdict> {
@@ -143,7 +143,7 @@ pub(crate) fn judge(
 
 fn classify(
     ctx: &mut TurnContext<'_>,
-    factory: &ExecutionContextFactory,
+    factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     request: &ApprovalRequest,
 ) -> Result<Verdict, String> {
@@ -176,12 +176,16 @@ fn classify(
         tracing::error!("{error}");
         "its policy is not there".to_string()
     })?;
+    let calls = quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id, &[], shown::CALLS));
+    let calls = calls.map_err(unread)?;
     let shown = Shown {
-        place: shown::place(ctx, conf.auto_approve.environment.as_deref()),
-        messages: quietly(|| shown::messages(facade, &run, keys)).map_err(unread)?,
-        calls: quietly(|| shown::earlier_calls(facade, &run, &ctx.call.tool_call_id, &[], shown::CALLS))
-            .map(|calls| shown::calls_shown(&calls, keys))
-            .map_err(unread)?,
+        place: shown::place(
+            &run.conversation_id,
+            &ctx.user.user_id,
+            conf.auto_approve.environment.as_deref(),
+        ),
+        messages: quietly(|| shown::messages(facade, &run, &calls, keys)).map_err(unread)?,
+        calls: shown::calls_shown(&calls, keys),
         action: shown::action(&tool, request, keys),
     };
     let Some(mut asked) = shown.request(&policy, reasoning) else {
@@ -191,8 +195,10 @@ fn classify(
             "it is too long to be judged whole",
         ));
     };
-    asked.cache_key = Some(format!("{FEATURE}:{}", run.conversation_id));
+    asked.cache_key = Some(cache_key(&run.conversation_id));
     fit(facade, &target, &mut asked);
+    let opening = ready::Opening::of(factory, &run, &ctx.user.user_id, reasoning);
+    ready::wait(ctx, &target, opening, conf.auto_approve.load_timeout_seconds)?;
     let reply = {
         let mut options = CallOptions::new(CallSource::Agent);
         options.user_id = Some(run.user_id.clone());
@@ -215,6 +221,11 @@ fn classify(
     verdict.model_id = Some(target.model.id.clone());
     verdict.llm_call_id = reply.call_ids.last().cloned();
     Ok(verdict)
+}
+
+/// What the judgments of a conversation are kept by in the provider's cache, apart from the conversation's own calls.
+pub(super) fn cache_key(conversation_id: &str) -> String {
+    format!("{FEATURE}:{conversation_id}")
 }
 
 /// `asked` as the model of `target` takes it: one known not to take a schema is told its form by the policy alone.
@@ -292,7 +303,13 @@ pub(crate) fn target(
         .manager
         .as_ref()
         .map_or((run, agent), |manager| (&manager.run, &manager.agent));
-    resolve(registry, its_agent, top.tier, local)
+    let found = resolve(registry, its_agent, top.tier, local)?;
+    // what a private conversation would do is told to no endpoint but a local one and the one its user knows of
+    let privacy = quietly(|| crate::private::of_run(facade, &run.run_id)).map_err(|error| error.to_string())?;
+    if privacy.is_some_and(|privacy| !privacy.may_go(&found.0)) {
+        return Err("the conversation is private, and the model that judges is not on this server".to_string());
+    }
+    Ok(found)
 }
 
 /// The model that judges for a conversation of `agent` at the `tier` its user picked, and its reasoning level.

@@ -28,6 +28,8 @@ own `/qapps`), never both:
   Current WebViews use AndroidX site-data deletion. Older WebViews use a native-served document to clear Local
   Storage, IndexedDB, Cache Storage and service worker registrations. The app records the storage owner after cleanup
   so it can retry an interrupted switch at startup.
+- **The shell's header** is the desktop's, with its counts: Chat, one button for mail and messages, and Notifications
+  ([Desktop-Client](Desktop-Client.md#bundled-screens-and-app-windows)).
 - **The bundled comms screens** (Chat, Mail, Compose, Calls, My devices) are the shell's, as on the desktop; an encrypted
   room in a server page offers Open in Chat, which shows it in the shell (`open_in_shell`). The app's crypto device is
   made when Chat opens; on a new phone an encrypted room says Set up this device until the key backup is restored with
@@ -44,11 +46,10 @@ own `/qapps`), never both:
   window does, the terminal's `/termws` with its binary frames among them (in base64 between the page and the host).
   The device key never reaches a page. The Terminal on a phone has a key bar above the keyboard, fits above the
   keyboard as it opens, and takes a pinch for its font size ([Terminal](Terminal.md#the-desktop-and-mobile-apps-and-phones)).
-- **Only the main frame has the IPC.** wry 0.57.1 on Android gave every frame Tauri's initialization scripts (the invoke
-  key among them) and its IPC object, so a cross-origin iframe of a server page could have called the app's commands as
-  the page. The app patches wry (`crates/moqui-mobile/patches`, through `[patch.crates-io]`, so it survives `cargo tauri
-  android init`): the scripts run in the app's two origins only, and the IPC is a web message listener for those
-  origins that drops any message not from the main frame. The bridge defines nothing in a frame either. On the desktop
+- **Only the main frame can invoke commands.** A cross-origin iframe of a server page gets neither the invoke key
+  nor access to the app's commands. The app patches wry through `[patch.crates-io]` in `crates/moqui-mobile` so
+  the changes survive `cargo tauri android init`. The scripts run only on the app's two origins, and the web message
+  listener for those origins drops messages from subframes. The bridge defines nothing in a frame either. On the desktop
   CEF already runs Tauri's scripts in the main frame only and tags each IPC message with its frame's URL.
   `scripts/android-frames.py` (run by `scripts/android-smoke.sh`) checks it on the device. `./moq android dev` and
   `build` stop when the app's wry is not the patched copy. A WebView with no web message listeners (an old Android
@@ -63,7 +64,7 @@ own `/qapps`), never both:
   `notify` is titled after its server too (`commands.rs` `notification_title`); only the shell's, which carries its
   nonce, shows as the app's (SEC-CLI-119).
 - **A camera capture stays in the app.** A page's file input with `capture` (Chat's camera input) has the camera app
-  write the photo or video to `captures/` in the app's cache, the FileProvider's one path, never to shared storage or
+  write the photo or video to `captures/` in the app's cache, a path of the FileProvider's, never to shared storage or
   the camera app's own place; a cancelled capture's file goes at once, the rest when the next webview starts (wry's
   patch, SEC-CLI-89, SEC-CLI-110).
 - **A server page's storage scope** (MoquiLib `scopedKey`) and the scopes it is to clear are asked of the host as the
@@ -86,6 +87,59 @@ own `/qapps`), never both:
   its `Location`.
 - **The shell's files** are embedded in the app (Tauri's assets of `target/mobile-shell`, which `./moq android` stages
   as the desktop bundle's) and served under the same CSP.
+
+## Downloads
+
+The WebView saves nothing by itself, so the host saves what a page downloads in the phone's Downloads (`src/download.rs`,
+the Kotlin `Downloads`):
+
+- **A document that is an attachment**, or that the WebView cannot show (a PDF, a CSV, an archive): the page is answered
+  204 and stays as it is, its call and its sockets with it (`PageState::stayed`).
+- **A link with `download`** to a path on the page's server: the bridge hands it to the host (`download_url`), which asks
+  the account's server for it with the account's key, as a fetch of the page's. A link to another site is not taken.
+- **A file the page made** (a blob or `data:` link, `moqui.saveBlob`): the bridge sends it in parts (`download_blob`).
+
+**Whose download it is** (`src/download_ask.rs`). A tap, or Enter, Space or a pad's press, allows one download with no
+question, for ten seconds, so a page may fetch what it saves first. The activity sees the tap
+(`MainActivity.dispatchTouchEvent`), not the page, whose script can call the commands itself. Any other download is asked
+about in the app's own dialog (`DownloadQuestion`), with the server's name and the file's as it will be saved, the ending
+of the server's type with it: one question at a time, the page's others waiting for its answer. A no, or no answer in a
+minute, refuses the page's downloads that follow no tap until another page loads. A page of the same server that loads with
+no tap since the no, as one that loads itself again does, is not asked about either: its downloads are refused until the
+person taps. The question goes with its page and with its activity, as a no (`AppQuestion`, the vault's and the location
+share's too). With the app not in front the file is refused, without a question. A tap by an accessibility service
+(TalkBack) does not reach the activity, so there the question is asked. The shell's own page needs none for the files it
+makes and links.
+
+A tap counts for an attachment that the page goes to only when the request's `Referer` is of the page's origin, or when
+the host opened it (a link in the shell): a frame of another origin can take the whole page to a file with a tap in the
+frame. So a link with `rel="noreferrer"`, or on a page whose policy is `no-referrer`, is asked about.
+
+**Frames.** An attachment is saved for the page's main frame and for a frame of the same origin that is not sandboxed;
+another frame's is refused and logged. The WebView does not say which frame asked, so two things are checked: the
+request's `Referer` is of the page's origin (a sandboxed document, a `data:` one and another site's have none of it), and
+the page says it has the frame (`frame_script`). While the page has a sandboxed frame or another site's, it vouches only
+for a frame whose `src` is the file's address. A blob link in a frame saves nothing.
+
+The body is written as it comes, never held whole. The file is pending in MediaStore, which no other app sees, until it
+is whole; one that is refused, cut or finds no space is deleted, and one left by an ended process goes at the next
+start. The server's name for a file (else the link's) is made a plain one: no directory, leading dot, control character
+or character that reorders the name, a run of white space made one, at most 200 bytes with its extension kept. MediaStore
+numbers a name it has already, up to 31; the next file of the name has the time in it (`DownloadRules.keep`). Up to 16 run
+at once.
+
+When an account is removed from the app its downloads stop, no file of them is left, and the person is told. Files saved
+before stay in the phone's Downloads: they are the person's, and the app does not delete them.
+
+A message on the screen and a notification say that the file is in Downloads, or why it was not saved. The
+notification's tap opens the file with an app the person picks, and Share hands it on; nothing opens by itself, and a file the
+phone could install or run (`DownloadRules.runnable`) has its tap show the system's Downloads instead. Each file's tap and
+Share are intents of its own (`DownloadRules.codes`). Android 8 and 9
+have no Downloads an app may write without a permission: there the file is in the app's own Download folder, opened and
+shared through the FileProvider.
+
+A download has the proxy's ten minutes. It goes on while the app is in the background as long as Android lets the
+process run; there is no resume and no cancel.
 
 ## Keys, store, conf and sign-in
 
@@ -111,12 +165,13 @@ own `/qapps`), never both:
   would not come along anyway.
 - **The store** of each account is under the app's data directory (`client/data/`), as on the desktop.
 - **`<client-conf>`** is the build's `client-conf.xml`, read at build time; a build for a company's shared phones sets
-  `device-mode="shared"`.
+  `device-mode="shared"`, and one for a company's own server may pin its key
+  ([Desktop-Client](Desktop-Client.md#a-pin-of-the-servers-key)).
 - **Sign-in** by password as on the desktop. **SSO** opens the system browser (an Android `VIEW` intent) and comes back
   as `org.moqui.mobile:/sso`, an intent filter of the activity, which the server allows by default
   (`webapp-list/webapp[webroot]@app-redirect-uris`).
 - **Requests** are moqui-client's, in Rust, with TLS checked by Android's trust manager (rustls-platform-verifier). They
-  do not go through Android's network security config: plain `http://` is refused but to this device
+  do not go through Android's network security config (nor would a pin there reach them): plain `http://` is refused but to this device
   (`account::base_url`), so the debug app reaches `http://localhost:8080` through `adb reverse tcp:8080 tcp:8080`. Start the server with the loopback HTTP settings in [Build-Test](../Build-Test.md#android-app). When the verifier cannot start the app makes no request, answers from the store, and the
   commands that need the server say so.
 
@@ -130,6 +185,23 @@ ones. The connection is moqui-client's own, so Android's network security config
 which Android filters while no app holds a `WifiManager.MulticastLock`: the app takes one (`LanMulticast.kt`, through
 `moqui_client::lan::set_multicast_hold`) for each browse of a second and a half and gives it back after, as holding it
 costs battery (`CHANGE_WIFI_MULTICAST_STATE`, granted at install). Not yet tried on a phone.
+
+**Android 17's permission.** Android 17 closes the local network to an app built for it (`targetSdk` 37) until the
+person allows it (`ACCESS_LOCAL_NETWORK`, [Android's guide](https://developer.android.com/privacy-and-security/local-network-permission)):
+a connection to a local address then runs into its timeout, and DNS-SD finds nothing. The app asks when it first needs
+it, never at its start, with its own dialog that says why before Android's (`LocalNetwork.kt`; Rust says when,
+`moqui_client::local_network`):
+
+- a sign-in to a server on the local network (a local address or name, or a name that gives a local address), and a Wi-Fi
+  mesh radio when it is added: each time, and "Not now" ends it with what to allow in Android's settings;
+- an account's server on the local network: once while the app runs;
+- the search above, for a server whose name is out of reach: once, without holding up the requests, so a later search has
+  the answer. Without the permission nothing is searched.
+
+It is of the Nearby devices group, so Android does not ask again once Bluetooth was allowed for a mesh radio. The
+WebView has the app's permission too: without it a call's media does not go directly between two devices on one
+network, and takes the server's relay where there is one; a call does not ask for it. Written against Android's guide,
+not yet compiled or run on an Android 17 phone.
 
 ## The mesh radio
 
@@ -155,7 +227,7 @@ Bluetooth and Wi-Fi.
 - **Bluetooth LE.** The Nordic UART service of a MeshCore companion (`6E400001-B5A3-F393-E0A9-E50E24DCCA9E`; the app
   writes RX, `…0002`, with response, and the radio notifies on TX, `…0003`). Look for radios scans six seconds for the
   service (and lists radios paired already, which do not advertise while another app holds them); the setting's `path`
-  is the radio's address. The radio must be bonded (paired with its PIN) before its link counts: one not bonded is
+  is the radio's address. The radio must be bonded (paired in Android) before its link counts: one not bonded is
   paired first, Android asking for the PIN (the one the radio shows, or its default 123456; the device query returns
   it too, and the app never logs it) while the app is in front, and in the background refused with "pair it with its
   PIN"; a bond removed in Android's settings is caught when the notifications are turned on. Opening it connects, asks
@@ -281,6 +353,45 @@ device. In memory they take less than their files, as their linear weights are h
 tables at bf16: on the emulator about 2.4 GB resident at a dictation's peak and 2.2 GB at a reading's, so both run on a
 6 GB phone ([Built-In-Models, On Android](../ai/Built-In-Models.md#on-android)).
 
+## A page that asks for a sign-in
+
+A server page whose session ended, or that has something for a signed-in user alone, calls
+`moquiDesktop.requireSignIn({ reason, returnPath })` (`client_require_sign_in`,
+`crates/moqui-client-tauri/src/sign_in_ask.rs`; the desktop's app windows have it too,
+[Desktop-Client](Desktop-Client.md#a-page-that-asks-for-a-sign-in)). The app shows the shell's sign-in in the page's
+place.
+
+- **Whose.** The account the page was opened for, at the server the app has for it: both are filled in, and the
+  sign-in says which server asks ("erp.example.com asks you to sign in."), by the address the person once entered. The
+  page gives no address, no name and no words: `reason` is `session_expired`, `account_required` or `unauthorized`
+  (also for any other), and the sign-in has the words. The page learns nothing of the sign-in or of other accounts.
+- **What it answers.** `{ status }`: `signin` (the sign-in shows, and the page goes), `waiting` (it shows already) or
+  `later` (nothing was shown). It rejects a `returnPath` that is not a path, query or hash on the page's own origin,
+  and a page whose account is not the current one.
+- **Afterwards.** Signed in as that account, the person is back at `returnPath`, by default the page as it was.
+  Another account's sign-in opens its own shell and forgets the path. Cancel, or Android's back, opens the page again
+  with nothing changed, and gives up a single sign-on still open in the browser; an account whose key the server no
+  longer takes is signed out, so there is no Cancel for it.
+- **The key before.** Signed in again while its key was still good, the account has the new key alone: the app has the
+  server end the old one (kept until the server answers, as at a sign-out without a network), and with it what was made
+  for that key. Push is registered again by itself. A live location share stops, the contacts sync is turned on again in
+  the phone check, and a mesh radio is linked again for its server commands.
+- **Not again and again.** One sign-in shows at a time, and for half a minute after it ended (signed in or closed) the
+  account's pages are answered `later`. A page then says so itself, with a button that asks once more. A call answered
+  or a notification opened while the sign-in shows, or still loads, ends the ask and opens in the shell, in its place;
+  an account that is signed out signs in first.
+- **What was typed.** The page is loaded again, so it keeps an unsent text itself. What it put in
+  `moquiDesktop.drafts` stays in any case. Its browser storage stays while the key was still good, and is cleared when
+  the server had ended the key, as at every sign-out.
+
+## The release check
+
+At its start and when it comes back to the front, the app checks the release repository's latest `v*` tag once a day
+(`moqui_client_tauri::release::check_if_due`, the desktop's check: [Desktop-Client](Desktop-Client.md#the-release-check),
+[Privacy](../Privacy.md)). A release newer than the app is notified once, when the app may notify; the account menu's
+Updates (`moquiDesktop.release`, `client_release`) shows the version, the latest release and the last check, with the
+daily switch, Check now and Open the release page. A Play install would be updated by Play; the check stays the same.
+
 ## Back
 
 Android's back (the gesture or the button) asks the page first (`MainActivity.kt`'s back callback, added after
@@ -320,9 +431,16 @@ and at the start screen Back leaves the app.
   every configuration change itself (`configChanges`: orientation, size, density, font scale and weight, locale,
   layout direction, colour mode, keyboard, navigation, touchscreen, mcc and mnc), and one made again keeps the client.
 - **The renderer gone** (a crash, or Android ending it for memory): the patched WebView client makes the activity again
-  with a new WebView, the client kept as for a configuration change, and the shell loads again; the page's calls end
-  here as at any new document (the other party's server hears of it when the page's socket goes). A second within a
-  minute ends the activity. Unhandled, the WebView ended the app's whole process.
+  with a new WebView, the client kept as for a configuration change, and the shell loads again, from a server's page too
+  (`PageState::webview_made`); the page's calls end
+  here as at any new document, and the host leaves them for the page that could not (`calls::Legs`: the leg of each
+  call, held ones too, as the page's `joined` said it; one `leaveCall` each, by the leg's id), so the others hear it at
+  once. The leave has five seconds, and a person who comes back is not put out by it: a leave not sent yet is dropped as
+  they join again, the join waits for one on its way (`native::await_leave`), and it names the lost page's connection
+  (`generation`, from the socket's `joined`), so the server refuses one that comes after the next page's. A second
+  within a minute ends the activity, after the same. When Android ends the app's whole process nothing is left to say
+  so: the others wait for the server's timeout ([WebRTC](../interfaces/WebRTC.md)). Unhandled, the WebView ended the
+  app's whole process.
 - **A page's request with a body** (`scheme_fetch`) is made on Tauri's blocking pool: reqwest's blocking client
   panics on an async runtime's thread, so until MT2 every such POST from the shell answered 500.
 - **Notifications:** the page bridge's `notify` shows a native notification (tauri-plugin-notification). Its `tag` (a
@@ -351,8 +469,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   ringing with the ringtone, and a full-screen intent to `IncomingCallActivity`, the ring on the screen over the lock
   screen. Where Android 14+ does not let the app use full-screen intents (`canUseFullScreenIntent`), or the service
   cannot start, the ring is a notification of its own. It rings for `ringSeconds` from its arrival (the server's time
-  left, not the phone's clock), until the server's `ringEnded` (one that comes first is remembered for two minutes),
-  or the user's Answer or Decline.
+  left, not the phone's clock), at most five minutes, until the server's `ringEnded` (one that comes first is
+  remembered for two minutes, one that says the call is over for half an hour), or the user's Answer or Decline. A push
+  that comes more than ten minutes after the ring's end is not rung but shown as a missed call: past it both by the
+  phone's clock and by the server's, which the phone knows from the `Date` of the server's last answer to a request of
+  the app, in front or not (`Account::clock_offset_ms`). So a phone with a wrong clock rings, as does one that knows no server time yet
+  (`CallRules.expiresAt`).
 - **Answer** opens the app over the lock screen (`MainActivity` with `setShowWhenLocked` and `setTurnScreenOn`) with
   `org.moqui.mobile:/call?callSessionId=...&nonce=...`. The activity is exported, so any app could send a call link:
   the nonce is one Rust made for this Answer (`Native.callLink`), and Rust takes the link once, within two minutes,
@@ -361,6 +483,14 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   joins through WebrootCall.js only when the host hands it the answer, once (`moquiDesktop.takeAnswer`,
   `call_take_answer`), so a link to a call screen on the web or in a page never answers. A process that was dead
   starts the activity cold: the link waits for the host, the shell starts signed in from the store and then joins.
+- **An Answer that has to ask first** (`IncomingCallActivity`, `CallRules.afterAsked`) is one press: when the person has
+  answered Android's question for the camera or the microphone, the call is answered by itself. Without the camera a
+  video call is answered with sound alone. Without the microphone the page joins, to hear and see the others, and says
+  that they do not hear it. What was refused at the Answer is not asked again to join (`MainActivity.requestPermissions`).
+  When the ring ended while the question was open, the ring screen stays to say so (ended, or answered or declined on
+  another device). When another call rings by then the screen shows that one, and its Answer and Decline are that call's
+  (`CallRules.ringShown`). Each time the screen changes from one call to another the two buttons rest for a second,
+  disabled (`CallRules.ringPressFrom`), so a press meant for the call before does not answer or decline the next.
 - **A network change in a call.** `MainActivity`'s `NetworkWatch` (a `ConnectivityManager` default-network callback,
   `ACCESS_NETWORK_STATE`) tells the call's page when the phone's network changes during a call (Wi-Fi to mobile data
   and back): `moqui.call.networkChanged()` through the WebView, and the page restarts ICE on the same connection, with no
@@ -369,11 +499,12 @@ answered (plans/archive/Mobile-Desktop.md MD6, MT2; a Rust native audio client i
   On WebView 124, starting the app without a default network can leave calls without ICE candidates after the network returns.
   If a call stays at Reconnecting, restore Wi-Fi or mobile data. Force stop MR Moqui in Android Settings, reopen it, and rejoin.
 - **The call in the app.** WebrootCall.js tells the host what the call does (`moquiDesktop.callState`, the shell's
-  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up, `left` when it is
+  `call_state` command, then `CallManager.pageCallState` through JNI): `joined` once its media is up (with the page's leg), `left` when it is
   left or could not be joined (an encrypted call this WebView cannot take, offline, not ringing for this account),
   `screen` and `offScreen` as its call screen shows and goes, and `held` when call waiting puts it on hold (the native
   code keeps its call; mapping it to Telecom's hold is the Android part of plans/archive/Comms-Messaging.md phase 4). The Telecom call and the foreground service last while
-  the page has the call; one the page has not joined in 30 seconds is given up, and a `ringEnded` (timed out,
+  the page has the call; one the page has not joined in 30 seconds is given up (while the page's own question for the
+  camera or the microphone is open, as on a locked phone until its unlock, in two minutes), and a `ringEnded` (timed out,
   declined, canceled) ends one not yet joined. Over the lock screen the app shows only the call screen of a call
   answered on the ring screen: leaving it (another screen, a server page) shows the lock screen, which asks for the
   unlock, and the app stops showing over it when no such call is left. The ongoing call's Hang up, and a headset's or
@@ -540,7 +671,8 @@ plans/archive/Comms-Whiteboard.md §3.6, the spike's numbers in plans/archive/MM
   never reach the page's own connection. The commands are the shell's (`moquiDesktop.screenStart` and the rest of
   `src/bridge.js`).
 - **The end.** Stop (in the call or the notification), a take over or a host's Stop, the page leaving the call, its
-  hold, or its socket gone end the share: the page sends the leg's `leave` and stops the app's capture, and the server
+  hold, or its socket gone end the share, also one whose system dialog is still up (a consent given after that starts
+  nothing, `ScreenRules.Asks`): the page sends the leg's `leave` and stops the app's capture, and the server
   ends a screen leg with its page leg in any case (the WebView is paused while the app is in the background, so the
   page cannot be relied on then). The app's leg ends by itself when its connection is lost for 10 s, and tells the page
   (`moqui.call.nativeScreen`).
@@ -586,7 +718,7 @@ and `contact_names`.
   fraud limits and the emergency path. The Dialer is the current account's when it can call (or none can: it says
   why), the one account that can otherwise (made current); when several can and the current one cannot, the Dialer
   asks which (`call_dial_choice`, the user's pick `call_dial_from`, for two minutes and for the account it was shown
-  on), and the app never switches accounts for a number on its own. A leading `*67` or `#31#` is Hide my number: the
+  on), and the app then switches to none of them on its own. A leading `*67` or `#31#` is Hide my number: the
   Dialer takes it off and sets Hide my number. The call then is the page's, as any call the page joins. Numbers
   Android treats as emergency numbers never come here: Telecom places them on the SIM.
 - **Contacts** (`READ_CONTACTS`), read on the phone only, for the shell's page; nothing goes to the server. A phone
@@ -626,6 +758,13 @@ and `contact_names`.
   sync adapter in batches of 100: clean where `VERSION` is unchanged, groups, deletes, cards, photos last through
   `RawContacts.DisplayPhoto`. Read-only books' raw contacts are `RAW_CONTACT_IS_READ_ONLY`; the server wins a conflict.
   No `CONTACTS_STRUCTURE`: the account is Android's writable fallback type.
+- **Many deletions** of one book in a sync (more than 5 and over a fifth of its cards, or more than 50: `plan::too_many`)
+  are not sent by themselves, as any app the person let write the contacts can delete them; those sent over the last
+  day count with them (`deletesSent`). The rest of the sync goes on, the phone check counts them as not synced, and the
+  next time the app is in front it asks (`ContactsSync.askHeld`): Delete on the server (the day's count then begins
+  again), or Bring them back. Left
+  unanswered it asks again; turning the sync off and on brings them back too. Edits have no such limit: however many
+  contacts an app changed on the phone, the changes go to the server.
 - **Changes:** a `contactsChanged` push (FCM in `Push.onMessage` before the chat's hand-off, UnifiedPush in
   `Push.onOpened`) asks an expedited sync; the app coming to the front syncs an account last tried over 15 minutes ago.
 - **Names and photos:** a ring's sealed `callerNumber` and a chat push's `senderAddress` are looked up with
@@ -718,7 +857,7 @@ The chat's pushes are shown by Kotlin with no WebView, also when the push starte
   (`org.moqui.mobile:/room?account=...&chatRoomId=...&eventSeq=...&sig=...`): the activity is exported, so the link is
   signed by Rust (`Native.roomLink`, an HMAC with the app's own link key) and another app's opens nothing.
 - **A room's invite link** (plans/archive/Comms-Messaging.md §18.3 phase 17). A link or QR code opens the room's join page in
-  the phone's browser; on Android the page's "Open in the MR Moqui app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
+  the phone's browser; on Android the page's "Open in the app" is `org.moqui.mobile:/join?host=<host>&token=<token>`
   (a `BROWSABLE` intent filter, `src/join.rs`). A web page makes it, so it is not signed, and it only opens a page: the
   app opens `/join/<token>` in the current account when it is on that host, where the person presses Join. It never
   switches the account (`join_action`, SEC-CLI-99): with another account here on that host the page shown says the
@@ -779,6 +918,15 @@ A chat event's Add to calendar (plans/archive/Comms-Messaging.md §18.3 phase 19
 there, so the app needs no calendar permission. It answers whether a calendar app took it; when none does (or in an APK
 before it), Chat downloads the event's `.ics` file instead.
 
+## A sign-in to a web site
+
+`moquiDesktop.siteSignIn(site)` (`site_sign_in`, `SiteSignIn.kt`) signs the user in to a web site the app knows
+(`spotify`), for a server page whose server reads the user's data there. The app's own screen first says which server
+gets the session and what it can do with it; after Continue the site's own page opens in a WebView with its own cookies
+(a WebView profile, where Android's WebView has them), and the page gets the site's one session cookie, or none when the
+user closes the screen. The site's cookies on the phone are removed before each sign-in and after it, and once as the app
+starts, from the app's own cookies too where the sign-in has a profile.
+
 ## Location and maps
 
 A chat location's Use my current location (plans/archive/Comms-Messaging.md §18.3 phase 20) is the WebView's
@@ -801,8 +949,8 @@ which panics in a debug build and blocks a runtime worker in release when run on
 for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tests](#tests)).
 
 - **Started by the person's Send in the app's own dialog.** A server page has `moquiDesktop.location` (`allow`, `start`,
-  `stop`, `status`; the host commands `location_allow`, `location_share_start`, `location_share_stop`,
-  `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
+  `extended`, `stop`, `status`; the host commands `location_allow`, `location_share_start`,
+  `location_share_extended`, `location_share_stop`, `location_share_status`, each for the page's account while it is the current one). Browse's Share asks `allow` first:
   without the location permission the app shows a dialog that says why (to send where you are to the people you chose,
   until the time you chose, with a notification and Stop while it does), then Android's question: for an exact share
   precise and approximate (the person may give either; given approximate only it sends the phone's approximate fixes;
@@ -826,9 +974,15 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   refuses a report of another version, or of none from a share sent from a device, with 409 `AUDIENCE_CHANGED` before it
   writes or pushes anything. On that 409 the phone pauses the share, and a notification asks the person to open the app
   (at once when it is in front), where the same dialog asks again with the server's words (Send sends it to that
-  version; Not now stops the share on the server; a share not read for want of a network stays paused for the next
-  time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
-  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). It does
+  version; Not now stops the share on the server; a share not answered, or not read for want of a network, stays paused
+  for the next time). So no position the phone sends reaches an audience the person did not confirm, and a person added sees only
+  what the server received after the audience reached them ([the reach rule](../tools/Maps.md#who-sees-what)). The end is
+  the one the person said Send for. Extended in a page of this app after a tap (`extended`), the share goes on to its
+  new end with no question. Extended elsewhere, the person is asked in the same dialog when the phone first hears of it
+  (the app in front, else a notice asks to open it), and the share is sent to the end they agreed to meanwhile: Send
+  takes the later end, Not now stops the share on the server at the agreed one, and with no answer it is paused there
+  and asked about again (`LocationRules.asksAhead`, `asksAtEnd`). The paused shares, the later end and the Not now are
+  kept on the phone, so the questions and that stop come also after Android ended the app. An ongoing share, confirmed with no end, goes on. It does
   not guard what the server does with the reports it gets, nor the shares a browser or another device sends. Nor does it
   guard a page in front: with the location permission given, a server page the app shows gets the WebView's geolocation
   with no prompt (`RustWebChromeClient` answers for the app's own origins), as any browser page with the permission
@@ -837,9 +991,12 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   type `location` (`FOREGROUND_SERVICE_LOCATION`), only while the app is in front (`LocationShare.foreground`), with the
   permission and notifications allowed (`LocationRules.mayStart`); `start` answers `started`, `declined` (Not now: a
   share just made is stopped, and the page sends nothing) or `unavailable` (the page sends while it is open, as a
-  browser does). So the app has no `ACCESS_BACKGROUND_LOCATION`: Android lets a foreground service started from the app
-  in front keep reading the location once the app goes to the background. The service is not sticky: a process Android
-  ended does not start it again, and the share goes stale until its end or a Stop.
+  browser does). Once sharing starts, the app explains optional `ACCESS_BACKGROUND_LOCATION` and the
+  battery optimization exemption. A sticky service can restore confirmed shares after process death. After reboot
+  or an app update, background permission and notifications allow automatic resumption. Otherwise the app offers
+  Resume or Stop on its next open. A deliberate native hold (`consentHeld`) can authorize one matching start within
+  a minute, including from the background. It binds the account, share, audience and version, precision, trail and
+  duration. A page cannot grant this consent. Stop and sign-out cancel it.
 - **The notification** (channel Location sharing, low importance, ongoing) lasts as long as the service sends: "Sharing
   your location with Sam and 2 others until 15:30" (several shares: the first's audience and the latest end), with
   Stop and a tap that opens the app. One the person dismisses (Android 14+ lets them) is posted again by its delete
@@ -861,12 +1018,14 @@ for there. The emulator walk `scripts/android-location-share.sh` drives it ([Tes
   else GPS for an exact share and the network's for an approximate one, else whichever is on, never GPS without the
   precise permission (a provider the permission does not reach waits, as with none); on Android 12+ a
   `LocationRequest` of high accuracy while an exact share is sent, else balanced. The interval is the shortest of the
-  shares': 5 seconds while the phone moves, 30 while it is still (a speed of 0.8 m/s, or 25 m from the last fix), never
-  under a share's own interval (`location@min-interval-seconds`), and an approximate share's own
-  (`location@approximate-interval-seconds`). Each fix goes to Rust on the location service's own thread (never the
-  native code's, which pushes, a call's hang-up and chat replies use), at most one report a share under way and one
-  fix waiting behind it (`LocationRules.queueFix`): `Native.reportLocation`, the host command `report_location`. A
-  `Reporter` a share keeps only the newest point not yet sent and posts it to `/qapps/reportClientLocation` through the
+  shares' intervals, at least 10 seconds for moving exact shares and five minutes after two minutes still.
+  Approximate shares use their own interval. A configured native filter runs before storage and drops a point
+  if the filter fails, produces an invalid position or changes its time. Approximate points are reduced to a cell
+  and minute. The encrypted queue keeps only the latest unsent point unless a trail was chosen, then at most
+  100,000 points for seven days. Stop, expiry or sign-out clears saved shares and their queues. A renewable share
+  keeps retrying Stop even past its old end time. On reconnection, batches of up to 500 go in order to
+  `/qapps/reportClientLocations`. Acknowledged points leave the queue. Older servers get one point at a time
+  at `/qapps/reportClientLocation`. Both use the
   client's proxy with the account's device key, so the share's device binding (`LocationShare.userLoginKeyId`) takes
   it, within 15 seconds (`moqui_client::location::POST_TIMEOUT`, not the proxy's ten minutes for a page's request: a
   half-open connection gives up and the point waits). A 429 waits `retryAfterSeconds`, a stale point or another 400 is
@@ -915,6 +1074,36 @@ setting, SEC-CLI-115). An APK before this change shows the message without the b
 desktop app's (`bridge.rs` `secure_screen`) keeps the window out of screenshots and screen recording on macOS and
 Windows, and a Linux desktop has no such member, where the viewer says a screenshot cannot be stopped (SEC-CLI-117). The app's store deletes
 disappearing messages at their time as the desktop's does ([Desktop-Client](Desktop-Client.md)).
+
+## Telemetry
+
+The shell's own telemetry is `Measure.kt` (docs/tools/Monitoring.md, Client events). It collects at the level the
+current account's server gives, never above it: `Native.telemetrySettings` reads `clientTelemetry.level` of the kept
+client config (`/qapps/clientConfig`, from get#BrowserSettings) after the first frame, off the main thread, and again
+each time the app comes to the front; the SDK itself starts and stops on the main thread, as its ANR instrumentation needs.
+Nothing starts with the level `off` or without an ingest key in the build. Another level, or an account of another
+server, stops the SDK and builds it again, at that moment and not before: until the app next comes to the front it
+goes on as it was.
+
+- **What it sends.** opentelemetry-android 1.9.0 with its crash, ANR and slow rendering instrumentations only, no
+  session id, no screen attributes and no device model. On native views: rage and dead taps. (`Measure` has members for
+  attempts and undo too; no native screen calls them yet.)
+  Text fields, sliders, lists, the WebView and `FLAG_SECURE` windows are not measured; the WebView's pages measure
+  themselves with `WebrootRum.js`.
+- **Where.** OTLP/HTTP to the current account's server (`/v1/logs`, `/v1/traces`), or to
+  `MOQUI_ANDROID_TELEMETRY_ENDPOINT` (an https receiver such as a local node), with the ingest key of the app's
+  source in `MOQUI_ANDROID_TELEMETRY_KEY`. Both are read at build time; without the key nothing is sent. Whoever has the
+  APK can read the key: make it one for **Client events only** (Monitor › Sources), which sends nothing else, and take what
+  comes with it as any client's word. The requests are the exporter's own (OkHttp), not the native client's: they carry no
+  device key, and a build's pin of the server's key does not cover them.
+- **Off.** When the app comes to the front and the level is `off`, the exporters stop sending, what the SDK still holds is dropped, and the SDK
+  is shut down, which uninstalls its instrumentations.
+- **Deletion.** The records carry a random `moqui.deletion.id`, one for each account and server, kept in the app's own
+  preferences. When the account's user chose `off` themselves (`clientTelemetry.optedOut`; not when an administrator lowered
+  it), the app asks the server that got the records to delete those of the token, each time it comes to the front until the
+  server took it, and later records have a new token. Off and on again between two visits to the app deletes nothing of the app's.
+- **Tests.** `MeasureRulesTest` (JVM): the levels, when the SDK is built again, the rage and dead tap thresholds, the exclusions, an attempt's
+  counts and the deletion request. `native_tests.rs`: the level and the user's own `off` read from the kept client config.
 
 ## Web requests and media of a server page
 
@@ -993,7 +1182,13 @@ system bars hidden, and Back leaves it first (the patched wry `RustWebChromeClie
   site Rust's rules give, else the app's label) and, after the unlock, updates a matching item's password or saves a
   new sign-in in an open vault (`Native.autofillSave`: `host_set_password`, `host_new_login`). A browser's sign-in
   is saved for its site (a known browser only), an app's for `androidapp://<package>#sha256=<fingerprint>` of its
-  current signer (`AutofillFields.certificates` puts it first). The password goes to Rust once, as its own UTF-8
+  current signer (`AutofillFields.certificates` puts it first). A form that is a web page in an app that is not a known
+  browser is neither: the app is not added to a sign-in and the sign-in is not saved, since the app may show any
+  site (`Request::not_the_apps`), and both screens say so, before a pick: the picker to check the page's address, or to
+  use the vault when it has nothing to offer, the save screen to use the vault; the save screen then
+  offers no new sign-in. The picker names the site or the app, and marks a sign-in kept for an http address "not secure
+  (http)" on a page over http; where the browser does not say how the page came, the picker says that instead. The
+  password goes to Rust once, as its own UTF-8
   bytes, and is cleared in Kotlin and in Rust.
 - **The vault in the autofill's and the provider's processes.** A process the OS started for them alone gets the
   device memory keys and the vault's sweep, as the app's start sets them. Each of the app's processes locks every
@@ -1043,7 +1238,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 - UnifiedPush is not checked with a distributor: the emulator has none, and its opening (the account's keys) is the
   Rust tests'. A real distributor (ntfy) delivering to a phone is not tried yet. A local sender's notification shows initials
   only: the server keeps no user image (above, The sender's face).
-- Downloads and attachments a server page opens are not saved by the host, and an event stream is answered 503.
+- An event stream is answered 503.
+- A download has no resume and no cancel, and nothing keeps the process for it in the background ([Downloads](#downloads)).
+  Its Android 8 and 9 path (the app's own folder) has not been run on one.
 - A form posted by navigation is refused with 405 (above), not sent without its body; the bridge's `fetch` covers the
   webroot's requests.
 - SSO is checked to the hand-back's intent and its refusal of an unknown sign-in; a sign-in through a provider waits
@@ -1059,7 +1256,9 @@ What fills each gap of MT1 and MT2 is MT3's record ([Mobile-Desktop](../../plans
 `crates/tauri-plugin-sim-dialer` ([Comms-Messaging2 §3](../../plans/archive/Comms-Messaging2.md)): `SimInCallService` (managed
 calls only, Telecom rings) and `SimCallActivity` (native, over the lock screen, a CallStyle ring; a dual-SIM call set to
 ask every time offers the SIMs, `phoneAccountSelected`; after Merge it shows Telecom's conference, the parent call with
-its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities); `SimCalls.place` checks `isEmergencyNumber` first and places an
+its parts listed, and End, hold and mute act on it, Merge and Swap shown by its own capabilities; a caller is named
+by the phone's contacts, else by the number with the name the network gives beside it, marked as the network's);
+`SimCalls.place` checks `isEmergencyNumber` first and places an
 emergency number with no account handle. Every number the Dialer hands over reaches it, whatever line was picked (one
 that does not parse is no SIM), and the keypad asks on the main thread, never behind the library. When Android refuses
 the emergency call (the role not held, so no `CALL_PHONE`), the phone's own dialer opens with the number (`ACTION_DIAL`
@@ -1092,7 +1291,8 @@ installed, a row (and a notice at the first start) says to remove it, so notific
 sign-out while MR Moqui is still the texting or phone app says so, with Change (Android's default apps settings). As
 the default texting app (`sim-sms`), the app lists the phone's SIM threads from Android's message store; a text
 arrives with a notification (Reply, Mark read; a one-time code hidden on the lock screen, with Copy code), and a text
-from a number on a Blocked list is kept but not notified, its thread under Spam and blocked. A block or unblock made
+from a number on a Blocked list is kept but not notified, its thread under Spam and blocked; a picture message from one
+is not fetched by itself and waits for Download. A block or unblock made
 on the phone fetches the Blocked list's copy again at once (`sim_state` `refreshScreening`). Taking the role first
 warns that RCS chats on this SIM fall back to SMS and MMS. With Texts on the server on, each thread syncs as a room, and
 a text written on the desktop goes out through the phone (a `simSend` push, or the 15-minute job). A read on the
@@ -1110,7 +1310,10 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   sealed key store, the schemes' redirect and `fetch` handling, the build's conf, the bridge's split by origin, live
   location's ask from the page and its reports through a stand-in poster (`location_tests.rs`), and the web request's
   and the media relay's checks (`web_tests.rs`, `media_tests.rs`, with no network).
-- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network.
+- `cd crates/moqui-client-tauri && cargo test`: the schemes' answer, with no network, and a page's ask for a sign-in
+  (`sign_in_ask_tests.rs`: whose it is, one at a time, the pause, the way back).
+- `node --test crates/moqui-mobile/test/bridge-signin.test.mjs`: both apps' `requireSignIn` and the sign-in it shows
+  (`./moq verify-js` runs it too).
 - `cd crates/moqui-mobile && cargo test --workspace --features moqui-mobile/phone,moqui-mobile/speech`: the phone
   APK's host (`sim.rs`, `screening.rs`) and the plugin crates, and speech on the device (`speech_tests.rs`: the model
   scripts staged from the app's files once and again when they change, a fake script's dictation from them only while
@@ -1127,7 +1330,8 @@ Designs: [Comms-Messaging2 §2 and §3](../../plans/archive/Comms-Messaging2.md)
   again (its build script marked changed) when they still name a SIM plugin, so the default APK never merges the
   plugins.
 - `./gradlew :app:testUniversalDebugUnitTest` in `gen/android` (`ANDROID_HOME` set): the Kotlin rules' JVM tests
-  (`PackageDownloadRules`: the map download's constraints and its resume; `CallRules`: the ring's time, the audio route,
+  (`PackageDownloadRules`: the map download's constraints and its resume; `DownloadRules`: a saved file's type, number and
+  what is not opened; `CallRules`: the ring's time, an Answer that asked for the camera first, the audio route,
   the screen at the ear, picture-in-picture, the service's types, the calling account's state, a contact's number, the
   contacts' question once; `ChatRules`: channels, tags, links, mute; `LocationRules`: live location's interval moving,
   still and approximate, its stop rules, its start only from the app in front, the provider and the notification's

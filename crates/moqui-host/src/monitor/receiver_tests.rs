@@ -135,7 +135,7 @@ fn a_receiver_with_no_store_answers_503() {
             message: String::new(),
         })
     };
-    let refused = super::enqueue(factory, "test", |_| decoded()).unwrap_err();
+    let refused = super::enqueue(factory, "test", false, |_| decoded()).unwrap_err();
     assert_eq!(refused.status, 503);
     assert!(
         refused.message.contains("search is not installed"),
@@ -143,7 +143,7 @@ fn a_receiver_with_no_store_answers_503() {
         refused.message
     );
     moqui_core::telemetry::for_factory(factory).set_exporter(std::sync::Arc::new(Kept));
-    assert!(super::enqueue(factory, "test", |_| decoded()).is_ok());
+    assert!(super::enqueue(factory, "test", false, |_| decoded()).is_ok());
 }
 
 /// A key in the active shed set is rejected immediately before taking a concurrency permit or calling the database,
@@ -171,7 +171,7 @@ fn receiver_sheds_surging_key_before_permit_and_sets_retry_after() {
         super::tick(factory, now + std::time::Duration::from_secs(step), Some(0.95));
     }
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let Err(err) = runtime.block_on(super::authorize(factory, "tok_surger".to_string(), 4096)) else {
+    let Err(err) = runtime.block_on(super::authorize(factory, "tok_surger".to_string(), 4096, None)) else {
         panic!("surger should be shed before permit or auth");
     };
     assert_eq!(err.status, 503);

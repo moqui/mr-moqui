@@ -20,6 +20,7 @@ along with this software (see the LICENSE.md file). If not, see
 
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: agent-code:data-statement/Thread#d4oym -->
     <entity entity-name="AgentConversationUser" package="moqui.agent.code" use="transactional" cache="never">
         <description>Per-user sidebar state of a thread (pin, settle, snooze, read). Settle, pin and snooze are per user (01 section 2.1).</description>
         <field name="conversationId" type="id" is-pk="true"/>
@@ -34,8 +35,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="markedUnread" type="text-indicator"/>
         <field name="lastReturnDate" type="date-time"/>
         <field name="notifyEnumId" type="id"><description>AgcnDefault, AgcnAll, AgcnNone</description></field>
+        <relationship type="one" title="Notify" related="moqui.basic.Enumeration">
+            <key-map field-name="notifyEnumId" related="enumId"/></relationship>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#drcb8 -->
     <entity entity-name="AgentCodeCommand" package="moqui.agent.code" use="transactional" cache="never">
         <description>Receipt per commandId (T3 CommandReceiptStore). Kept 7 days.</description>
         <field name="commandId" type="id" is-pk="true"/>
@@ -48,8 +52,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="errorText" type="text-long"/>
         <field name="commandHash" type="text-medium"><description>SHA-256 of the canonical command. A reused commandId
             with another hash is refused (plan 14 §2.2 rule 3).</description></field>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#du35v -->
     <entity entity-name="AgentCodeChange" package="moqui.agent.code" use="transactional" cache="never">
         <description>Shell stream cursor (T3 subscribeShell sequence). Kept 1 day.</description>
         <field name="changeSeq" type="number-integer" is-pk="true"/>
@@ -59,6 +66,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"><description>null = all</description></field>
         <field name="payloadJson" type="text-very-long"/>
         <field name="changeDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <entity entity-name="AgentCodeFeed" package="moqui.agent.code" use="configuration" cache="never">
@@ -166,8 +175,9 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="AGT_BUDGET_SCOPE"><index-field name="scopeType"/><index-field name="scopeId"/></index>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#d7p59 -->
     <entity entity-name="AgentCodeEffect" package="moqui.agent.code" use="transactional" cache="never">
-        <description>Effects after commit (T3 effect outbox). Done rows kept 7 days. Failed rows kept.</description>
+        <description>Effects after commit (T3 effect outbox). Done rows kept 7 days, failed rows 30.</description>
         <field name="effectId" type="id" is-pk="true"/>
         <field name="conversationId" type="id"/>
         <field name="effectType" type="text-medium"/>
@@ -181,6 +191,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastError" type="text-long"/>
         <field name="createdDate" type="date-time"/>
         <field name="doneDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.agent.AgentConversation"/>
+        <relationship type="one-nofk" related="moqui.basic.StatusItem"/>
     </entity>
 
     <entity entity-name="AgentProject" package="moqui.agent.code" use="transactional" cache="never">
@@ -434,11 +446,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="consumedDate" type="date-time"/>
     </entity>
 
+    <!-- hemp: agent-code:data-statement/Thread#dte1i -->
     <entity entity-name="AgentConversationTag" package="moqui.agent.code" use="transactional" cache="never">
         <field name="conversationId" type="id" is-pk="true"/>
         <field name="tag" type="text-medium" is-pk="true"/>
         <field name="taggedDate" type="date-time"/>
         <field name="userId" type="id"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <entity entity-name="AgentConversationLink" package="moqui.agent.code" use="transactional" cache="never">
@@ -1557,5 +1571,43 @@ along with this software (see the LICENSE.md file). If not, see
             starts of one scope run one at a time.</description>
         <field name="durableScope" type="text-medium" is-pk="true"/>
         <field name="epochFloor" type="text-short"/>
+    </entity>
+    <!-- hemp: agent-code:data-statement/RecordedRun#dfrku -->
+    <entity entity-name="AgentRunRecord" package="moqui.agent.code" use="transactional" cache="never">
+        <description>Canonical distilled record of one agent or evaluation run, stored once for long-term audit history.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="conversationId" type="id"/>
+        <field name="parentRunId" type="id"/>
+        <field name="projectId" type="id"/>
+        <field name="userId" type="id"/>
+        <field name="purpose" type="text-long"/>
+        <field name="repoUri" type="text-medium"/>
+        <field name="branchName" type="text-medium"/>
+        <field name="commitSha" type="text-short"/>
+        <field name="reproCommand" type="text-long"/>
+        <field name="statusId" type="id"/>
+        <field name="metricsJson" type="text-very-long"/>
+        <field name="createdDate" type="date-time"/>
+        <field name="settledDate" type="date-time"/>
+        <index name="AgentRunRecordUser"><index-field name="userId"/><index-field name="createdDate"/></index>
+        <index name="AgentRunRecordConv"><index-field name="conversationId"/></index>
+        <index name="AgentRunRecordProj"><index-field name="projectId"/><index-field name="createdDate"/></index>
+    </entity>
+
+    <!-- hemp: agent-code:data-statement/RecordedRun#dm5bp -->
+    <entity entity-name="AgentRunOutput" package="moqui.agent.code" use="transactional" cache="never">
+        <description>One direct output, patch, manifest, or final deliverable attached to an AgentRunRecord. Heavy build caches are rejected.</description>
+        <field name="runId" type="id" is-pk="true"/>
+        <field name="outputSeq" type="number-integer" is-pk="true"/>
+        <field name="outputKind" type="text-short"><description>direct-output, deliverable, patch, manifest</description></field>
+        <field name="relativePath" type="text-long"/>
+        <field name="contentType" type="text-medium"/>
+        <field name="sha256" type="text-medium"/>
+        <field name="byteSize" type="number-integer"/>
+        <field name="contentText" type="text-very-long"/>
+        <field name="contentLocation" type="text-medium"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="one" related="moqui.agent.code.AgentRunRecord"/>
+        <index name="AgentRunOutputSha"><index-field name="sha256"/></index>
     </entity>
 </entities>

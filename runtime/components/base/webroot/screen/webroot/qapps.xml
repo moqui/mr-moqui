@@ -12,6 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: webroot:outline/Shell -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" screen-theme-type-enum-id="STT_INTERNAL_QUASAR" default-menu-title="Applications" allow-extra-path="true">
     <!-- NOTE: require-authentication=false so no permission required but in pre-actions if no user logged in goes to login screen -->
@@ -24,6 +25,8 @@ along with this software (see the LICENSE.md file). If not, see
         - A path that ends in a transition (a download, a file, a PDF opened in a new tab; /qapps/<screen>/<transition>):
           the shell answered in place of the transition. sri.buildUrl of the path under /apps says whether it is one; a
           screen's path stays here and opens in the shell.
+        - A path that names a file no app has (/qapps/none.css): the shell answered it with its page and a 200, which a
+          browser or a cache takes for the file. It is a 404 (OWASP ASVS 14.2.5; includes/ShellPath.js, which menuData uses too).
         Only a GET or HEAD: a redirect would turn a POST into a GET. The location is this request's own path under /apps,
         never one the request names. In always-actions, as a lastStandalone render runs no pre-actions of this screen. The
         answer is a 302 for the browser (sri.sendRedirectAndStopRender answers a standalone mode with the client router's
@@ -37,12 +40,19 @@ along with this software (see the LICENSE.md file). If not, see
             const tail = qappsMatch[1] || ''
             const documentMode = qappsMode && !['html', 'qvt', 'qvue', 'qjs', 'tui'].includes(qappsMode)
             let transition = false
-            if (!documentMode && tail.length > 1) {
+            // only a path of plain names, and of what a file's name may hold, can be a transition's
+            if (!documentMode && tail.length > 1 && /^[\w./%~+=:@!'()*,;-]+$/.test(tail)) {
                 try {
                     transition = sri.buildUrl('/apps' + tail).isTransition()
                 } catch (err) {
                     transition = false
                 }
+            }
+            const names = Array.from(sri.getScreenUrlInfo()?.extraPathNameList || [])
+            if (!documentMode && !transition && ec.resource.script('component://webroot/screen/includes/ShellPath.js').isMissingFile(sri, names)) {
+                const missing = new Error('Not found')
+                missing.moquiErrorKind = 'NotFound'
+                throw missing
             }
             if (documentMode || transition) {
                 const query = String(qappsRequest.queryString || '')
@@ -56,7 +66,9 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- The settings of the qvt client for the desktop client's bundled shell (plans/archive/Mobile-Desktop.md, MD3), which signs
         in by key and has no /qapps page to carry them: what this page writes (QvtConfig.js), under this screen's theme
         type, with no session token or page trace, for the runtime build of Vue, and server: {name, moquiVersion,
-        clientApi}. clientApi is the version of what the desktop client reads here and of the endpoints it calls (2 added
+        clientApi, oldestClient}. oldestClient is the oldest version of the apps this server takes (client-pages@oldest-client),
+        absent when it takes every one: an older app says to update and does not sync, and the server refuses it
+        (moqui-host src/oldest_client.rs). clientApi is the version of what the desktop client reads here and of the endpoints it calls (2 added
         renewClientDevice, 3 the clientRef of Compose's saveDraft, upload and send, 4: chatChanges (afterSeq, limit, heads,
         headsSince) → {changes, lastSeq, more, reset, heads, headsSince}: the user's feed (membership as state, room, settings,
         read, retention); roomChanges (chatRoomId, afterSeq, limit): a room's message changes; changeSeq on chatUser: room/read
@@ -69,9 +81,10 @@ along with this software (see the LICENSE.md file). If not, see
         inbox-source provider's operation features answers, merged in: internalSendRef, mailChangesUncovered; and placeRef
         (Maps' savePlace keeps a place once by its clientRef, so the apps may queue one saved offline: plans/archive/Maps-Offline.md
         §2.5); and webHosts and mediaHosts, the conf's client-pages lists (what a server page may reach through the mobile
-        app's web request and media relay); and lan {pin, addresses} (get#ClientLan), what an app pins to reach this
+        app's web request and media relay); and lan {pins, pin, addresses} (get#ClientLan), what an app pins to reach this
         server on a local address when its public name cannot be reached (plans/archive/Chat-Mesh.md §4.8), for a request signed in
-        by a device's key (the apps') alone, absent otherwise; {} to the apps when the server has no LAN path; and mesh
+        by a device's key (the apps') alone, absent otherwise and while nothing is known of it; {} to the apps when the
+        server's LAN path is off; and mesh
         (MeshServices.get#ClientMesh, plans/archive/Chat-Mesh.md §4.7), to a device key's request alone and only where the server
         has a mesh radio or the user an address: the server's radios' keys, the user's addresses, their follows' tags and
         the registered keys of the people of the user's direct rooms, for an app's own radio. A transition runs none of
@@ -82,17 +95,21 @@ along with this software (see the LICENSE.md file). If not, see
         the gateway's own authenticate checks), require-client itself, and llm-facade/assist@browser-dictation, which the
         apps' moqui.speech reads after the device's own model (plans/archive/Machine-Learning.md §2.10), so a key the
         gateway would refuse is never tried. 401 without a user. -->
-    <transition name="clientConfig" read-only="true" begin-transaction="false">
+    <transition name="clientConfig" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) {
                 ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             } else {
                 const qvtLib = ec.resource.script('component://webroot/screen/includes/QvtConfig.js')
                 const localeTag = String(ec.user.locale || 'en_US').replace('_', '-')
-                const rumSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null
-                const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings })
+                const browserSettings = ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call() || {}
+                const rumSettings = browserSettings.settings || null
+                // the client telemetry level an app reads here, as a page reads it from its config (docs/tools/Monitoring.md, Client events)
+                const config = qvtLib.build(ec, sri, { staticOnly: true, localeTag: localeTag, quasarLang: qvtLib.quasarLangOf(localeTag), rumSettings: rumSettings,
+                    clientLevel: browserSettings.level || 'off', optedOut: browserSettings.optedOut, reportsOffered: browserSettings.offered,
+                    privatePaths: browserSettings.privatePaths })
                 config.pageTraceId = ''
-                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: ec.factory.moquiVersion, clientApi: 4 }
+                config.server = { name: config.shell.title || ec.web.getHostName(false), moquiVersion: config.moquiVersion, clientApi: 4 }
                 const push = ec.service.sync().name('org.moqui.ui.NotificationServices.get#PushDeviceStatus').disableAuthz().call() || {}
                 config.server.features = { nativePush: { providers: ['fcm', 'unifiedpush'], fcmConfigured: push.fcmConfigured === true,
                     registered: push.registered === true, encrypted: true, ack: true }, placeRef: true }
@@ -114,8 +131,11 @@ along with this software (see the LICENSE.md file). If not, see
                 if (ec.message.hasError()) { ec.logger.warn(`Client config features: ${ec.message.errorsString}`); ec.message.clearErrors() }
                 // what the server's pages may reach through the app (client-pages): the conf's, never a provider's
                 const hostList = (name) => String(ec.factory.getConfValue('client-pages@' + name) || '').split(/[\s,]+/).filter((host) => host)
+                features.windowLayouts = true
                 features.webHosts = hostList('web-hosts')
                 features.mediaHosts = hostList('media-hosts')
+                const oldestClient = String(ec.factory.getConfValue('client-pages@oldest-client') || '').trim()
+                if (oldestClient) config.server.oldestClient = oldestClient
                 // the server's speech for the apps' moqui.speech (plans/archive/Machine-Learning.md §2.10), after the device's own model:
                 // the gateway's audio routes (aliases transcribe and speak), and whether the browser's speech API may stand in
                 const confOn = (name) => String(ec.factory.getConfValue(name) || '').trim().toLowerCase() === 'true'
@@ -131,12 +151,16 @@ along with this software (see the LICENSE.md file). If not, see
                         && (!clients[0].userId || String(clients[0].userId) === String(ec.user.userId))
                 }
                 features.speech = { gateway, requireClient, browserDictation: confOn('llm-facade/assist@browser-dictation') }
-                // the LAN path's pin and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
+                // the LAN path's pins and local addresses (plans/archive/Chat-Mesh.md §4.8): an app learns them here, over the public
                 // name, and never uses a local address without them; the service answers a device key's request alone
                 const lan = ec.service.sync().name('org.moqui.edge.ClientSyncServices.get#ClientLan').disableAuthz().call() || {}
-                if (lan.pin) features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
-                // an app's own request to a server with the path off: said so, and the app drops its pins
-                else if (ec.user.loginKeyKind === 'device') features.lan = {}
+                if (ec.message.hasError()) { ec.logger.warn(`Client config LAN path: ${ec.message.errorsString}`); ec.message.clearErrors() }
+                else if (lan.pin) {
+                    features.lan = { pin: String(lan.pin), addresses: Array.from(lan.addresses || []).map(String) }
+                    if (lan.pins) features.lan.pins = Array.from(lan.pins).map(String)
+                }
+                // the server's own word that the path is off: the app drops its pins. Anything else says nothing of them
+                else if (lan.off) features.lan = {}
                 // an app's own radio (plans/archive/Chat-Mesh.md §4.7): to the apps alone, as the LAN path's
                 if (ec.user.loginKeyKind === 'device') {
                     const mesh = ec.service.sync().name('org.moqui.chat.MeshServices.get#ClientMesh').disableAuthz().call()?.mesh
@@ -161,13 +185,30 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
 
     <!-- The user's apps and devices signed in by a key of their own, for the desktop client's Devices (get#UserDeviceKeys:
-        current is the device of this request's key), and one signed out (revoke#UserDeviceKey). The services act on the
-        current user's own keys only, so they run without authorization, as the shell's own services do. 401 without a
-        user. -->
-    <transition name="clientDevices" read-only="true" begin-transaction="false">
+        current is the device of this request's key), each with the offline map packages it downloaded (packageList,
+        get#DevicePackages: the user's own downloads by that device's key; empty when they cannot be read, the devices
+        listed all the same), and one signed out (revoke#UserDeviceKey: madeKeyList names the keys made on it that go on).
+        The services act on the current user's own keys
+        and rows only, so they run without authorization, as the shell's own services do. 401 without a user. -->
+    <transition name="clientDevices" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
-            else ec.web.sendJsonResponse({deviceList: ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call().deviceList ?? []})
+            else {
+                const deviceList = Array.from(ec.service.sync().name('org.moqui.impl.UserServices.get#UserDeviceKeys').disableAuthz().call().deviceList ?? [])
+                const held = new Map()
+                ec.message.pushErrors()
+                try {
+                    const found = ec.service.sync().name('org.moqui.maps.MapSourceServices.get#DevicePackages').disableAuthz().call() || {}
+                    if (ec.message.hasError()) ec.logger.error('The devices\' offline maps were not read: ' + ec.message.errorsString)
+                    else for (const entry of Array.from(found.devicePackageList || [])) held.set(String(entry.loginKey), Array.from(entry.packageList || []))
+                } catch (err) {
+                    ec.logger.error('The devices\' offline maps were not read: ' + (err?.message ?? err))
+                } finally {
+                    ec.message.clearErrors()
+                    ec.message.popErrors()
+                }
+                ec.web.sendJsonResponse({deviceList: deviceList.map((device) => Object.assign({}, device, {packageList: held.get(String(device.loginKey)) || []}))})
+            }
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
@@ -176,9 +217,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
             else {
-                ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey, grantId: grantId}).disableAuthz().call()
+                const out = ec.service.sync().name('org.moqui.impl.UserServices.revoke#UserDeviceKey').parameters({loginKey: loginKey, grantId: grantId}).disableAuthz().call()
                 if (ec.message.hasError()) ec.web.sendJsonError(400, ec.message.errorsString)
-                else ec.web.sendJsonResponse({revoked: true})
+                else ec.web.sendJsonResponse({revoked: true, madeKeyList: out?.madeKeyList || []})
             }
             ]]></script></actions>
         <default-response type="none"/>
@@ -372,7 +413,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- An app's own mesh radio (plans/archive/Chat-Mesh.md §4.7, docs/interfaces/Chat-Mesh.md#an-apps-radio): a link code its
-        radio sends to the server's (create#LinkCode); a command key for one of the user's addresses (create#CommandKey,
+        radio sends to the server's (create#LinkCode), after a sign-in in the last five minutes (this transition's own
+        check#RecentAuth, as contactsAppPassword's: else reasonCode reauthRequired, answered 200 so the app reads it); a command key for one of the user's addresses (create#CommandKey,
         with a strong sign-in in the last hour: else reasonCode reauthRequired, answered 200 so the app reads it; to a device
         key's request alone, else 403); and the
         messages two apps carried with no server, filed (file#DirectMessages, messagesJson a JSON array). The services
@@ -380,7 +422,10 @@ along with this software (see the LICENSE.md file). If not, see
     <transition name="meshLinkCode" method="post">
         <actions><script><![CDATA[
             if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
-            else {
+            else if (ec.service.sync().name('org.moqui.sso.RecentAuthServices.check#RecentAuth').disableAuthz().call()?.recent !== true) {
+                ec.message.clearErrors()
+                ec.web.sendJsonResponse({reasonCode: 'reauthRequired'})
+            } else {
                 const out = ec.service.sync().name('org.moqui.chat.MeshServices.create#LinkCode').disableAuthz().call() || {}
                 if (ec.message.hasError()) { const reason = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonResponse({reasonCode: out.reasonCode || 'refused', reason}) }
                 else ec.web.sendJsonResponse({linkCode: out.linkCode, codeExpireDate: out.codeExpireDate})
@@ -497,6 +542,7 @@ along with this software (see the LICENSE.md file). If not, see
                     const out = ec.service.sync().name('org.moqui.maps.LocationServices.report#Position').requireNewTransaction(true)
                         .parameters({shareId: value('shareId') || '', latitude: value('latitude'), longitude: value('longitude'),
                             accuracy: value('accuracy'), heading: value('heading'), speed: value('speed'), audienceVersion: value('audienceVersion'),
+                            batteryLevel: value('batteryLevel'),
                             observedDate: value('observedDate') && Number.isFinite(observed) ? new Date(observed) : null}).call() || {}
                     // the errors' status (MD5-5): a fault 500, tried again; 401 or 403 a sign-in; a refusal 400, passed over
                     answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
@@ -506,6 +552,32 @@ along with this software (see the LICENSE.md file). If not, see
                         reason: ec.message.hasError() ? ec.message.errorsString : null}
                 } catch (err) {
                     // the failure's text may hold what was posted: it is not logged or answered
+                    answer = {statusCode: 500, reasonCode: 'FAILED'}
+                } finally { ec.message.clearErrors(); ec.message.popErrors() }
+                ec.web.sendJsonResponse(answer)
+            }
+            ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
+    <!-- The positions the app kept with no network, in one batch (report#Positions: positions, a JSON list): its outcome
+        as reportClientLocation's, with taken, duplicates, dropped and throughDate. Nothing posted is logged or answered. -->
+    <transition name="reportClientLocations" method="post">
+        <actions><script><![CDATA[
+            if (!ec.user.userId) ec.web.sendJsonError(401, ec.l10n.localize('Authentication required'))
+            else {
+                const p = ec.web.parameters
+                const value = (name) => (p[name] == null ? null : String(p[name]).trim() || null)
+                const number = (v) => (v == null ? null : Number(v))
+                let answer = {statusCode: 500, reasonCode: 'FAILED'}
+                ec.message.pushErrors()
+                try {
+                    const out = ec.service.sync().name('org.moqui.maps.LocationServices.report#Positions').requireNewTransaction(true)
+                        .parameters({shareId: value('shareId') || '', positions: value('positions'), audienceVersion: value('audienceVersion')}).call() || {}
+                    answer = {statusCode: Number(out.statusCode) || ec.message.errorStatus(), reasonCode: out.reasonCode || null,
+                        retryAfterSeconds: number(out.retryAfterSeconds), taken: number(out.taken), duplicates: number(out.duplicates),
+                        dropped: number(out.dropped), throughDate: number(out.throughDate), thruDate: number(out.thruDate),
+                        reason: ec.message.hasError() ? ec.message.errorsString : null}
+                } catch (err) {
                     answer = {statusCode: 500, reasonCode: 'FAILED'}
                 } finally { ec.message.clearErrors(); ec.message.popErrors() }
                 ec.web.sendJsonResponse(answer)
@@ -598,10 +670,15 @@ along with this software (see the LICENSE.md file). If not, see
         if (sri.getThemeValues('STRT_STYLESHEET').some((sheet) => String(sheet).includes('/libs/material-symbols/')))
             footer_scripts.add('/libs/quasar/icon-set/material-symbols-outlined.umd.prod.js')
         footer_scripts.add('/js/MoquiLib.js')
-        // Real-user monitoring (telemetry/browser): only for a signed-in user, and right after MoquiLib, so it sees the
-        // page's errors and requests from the start
-        const rumSettings = ec.user.userId ? ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call().settings || null : null
-        if (rumSettings) footer_scripts.add('/js/WebrootRum.js')
+        // Real-user monitoring (telemetry/browser) and client events (telemetry/client): only for a signed-in user, with RUM
+        // on or the session's client level at error or above (the page has no crash events of its own), and right after
+        // MoquiLib, so it sees the page's errors and requests from the start. With both off nothing is loaded, and nothing
+        // on a page of vaults, where even how much is typed says something.
+        const browserSettings = ec.user.userId ? ec.service.sync().name('org.moqui.monitor.MonitorServices.get#BrowserSettings').disableAuthz().call() || {} : {}
+        const rumSettings = browserSettings.settings || null
+        const clientLevel = String(browserSettings.level || 'off')
+        const vaultPage = !!(ec.web.request && ec.web.request.getAttribute('moqui.vault.document') === true)
+        if (!vaultPage && (rumSettings || clientLevel === 'error' || clientLevel === 'interaction')) footer_scripts.add('/js/WebrootRum.js')
         footer_scripts.add('/js/MoquiL10n.js')
         // the chat store and the account menu's status (moqui.chat), before the client, which registers its components
         footer_scripts.add('/js/WebrootChat.js')
@@ -613,6 +690,10 @@ along with this software (see the LICENSE.md file). If not, see
         // plans/archive/Terminal-Fancy.md §10), before the client, which registers its components, and before Assist,
         // which floats
         footer_scripts.add('/js/WebrootFloats.js')
+        footer_scripts.add('/js/WebrootLayouts.js')
+        // changes made elsewhere to what the page shows (moqui.watch, docs/logic/Entity-Watch.md)
+        if (ec.user.userId) footer_scripts.add('/js/WebrootWatch.js')
+        if (ec.user.userId) footer_scripts.add('/js/WebrootTogether.js')
         // speech in the page (moqui.speech): Assist's dictation is sent to the server as a 16 kHz WAV made here
         footer_scripts.add('/js/WebrootSpeech.js')
         // Assist: the drawer, its store, transport and follow (moqui.assist), before the client, which registers its components
@@ -623,6 +704,8 @@ along with this software (see the LICENSE.md file). If not, see
         footer_scripts.add('/js/WebrootAssistAuto.js')
         // and its workers: their card, their answers to send, their threads (moqui.assist.workers)
         footer_scripts.add('/js/WebrootAssistWorkers.js')
+        // and its private conversations: the lock, the line under the header (moqui.assist.privacy)
+        footer_scripts.add('/js/WebrootAssistPrivate.js')
         // the page as the agent reads and points at it (moqui.assist.page)
         footer_scripts.add('/js/WebrootAssistPage.js')
         // what covers a page while a picture of it is taken (window.moquiPicture)
@@ -652,22 +735,25 @@ along with this software (see the LICENSE.md file). If not, see
         if (ec.user.userId) footer_scripts.add('/js/WebrootCrypto.js')
         // end-to-end encrypted calls (moqui.callKeys): the call-key protocol; its SFrame worker loads only in such a call
         if (ec.user.userId) footer_scripts.add('/js/WebrootCallKeys.js')
-        // the browser terminal's store and views (moqui.terminal), when this server serves its socket
-        if (ec.user.userId && System.getProperty('webapp_terminal_endpoint')) footer_scripts.add('/js/WebrootTerminal.js')
+        // the browser terminal's store and views (moqui.terminal), when this server serves its socket, which is not open to an
+        // account from outside
+        if (ec.user.userId && System.getProperty('webapp_terminal_endpoint') && !ec.user.isOutsideAccount()) footer_scripts.add('/js/WebrootTerminal.js')
+        // the find by meaning (moqui.find, Ctrl+F), where an embedding model is set up; a page attaches it to its text
+        if (qvtLib.findByMeaning(ec)) footer_scripts.add('/js/MoquiFind.js')
         // the render functions of the components, precompiled from their templates; WebrootVue.qvt.js applies them when it starts
         footer_scripts.add('/js/WebrootVue.qvt.render.js')
         footer_scripts.add('/js/WebrootVue.qvt.js')
 
         // The settings of the client: one JSON block in the shell, WebrootVue.qvt.html.fancy; built in QvtConfig.js, which the
         // desktop client's clientConfig (above) shares, with this page's session token added.
-        qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings })
+        qvtConfig = qvtLib.build(ec, sri, { staticOnly: staticOnly, localeTag: localeTag, quasarLang: quasarLang, rumSettings: rumSettings,
+            clientLevel: clientLevel, reportsOffered: browserSettings.offered, privatePaths: browserSettings.privatePaths })
         qvtConfig.sessionToken = ec.web.sessionToken
         // the vault screens' names (vault@screen-names): this page loads a vault screen as a new page, which the
         // server serves with the vault screens' policy (docs/security/Vaults.md, "The vault screens' policy")
         qvtConfig.vaultScreens = String(ec.factory.getConfValue('vault@screen-names') || '').split(',').map((name) => name.trim()).filter((name) => name.length > 0)
         // whether this page was served as a vault screen's, with that policy (the server resolved its path to one)
         qvtConfig.vaultDocument = !!(ec.web.request && ec.web.request.getAttribute('moqui.vault.document') === true)
-        // conditional QZ Tray scripts, only for a user who turned printing on; the client loads them
     ]]></script></pre-actions>
 
     <widgets>

@@ -26,6 +26,8 @@ const make = (entityName, fields) => {
 }
 function as(userId, action) {
     ec.user.internalLoginUser(userId.toLowerCase().replace(/_/g, "."))
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()
@@ -281,7 +283,7 @@ feature(
             const record = out.records[0]
             assert(
                 record.userId === users.full &&
-                    record.state === "exported" &&
+                    record.statusId === "TbsExported" &&
                     Number(record.rowCount) === 2 &&
                     record.fileHash.length === 64
             )

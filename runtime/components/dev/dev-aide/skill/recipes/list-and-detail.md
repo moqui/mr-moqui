@@ -5,7 +5,7 @@ description: Use when the user wants new screens to find, list, view and edit th
 kind: procedure
 screens: [/apps/dev]
 requires: [screen-xml, moqui-dev]
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer]
 aliases: [new screen, crud, list screen, detail screen]
 risk: confirm

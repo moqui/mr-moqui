@@ -265,7 +265,8 @@ impl tower::Service<http::Request<tonic::body::Body>> for H2 {
 }
 
 /// The HTTPS listener takes OTLP/gRPC over HTTP/2 as the gRPC listener does, with the same ingest key check, so a
-/// sender can use the HTTPS port instead of 4317 (docs/Run-Deploy.md, HTTP/2).
+/// sender can use the HTTPS port instead of 4317 (docs/Run-Deploy.md, HTTP/2). A call passes web protection as any
+/// other request does: a path rule for a service's path answers its calls, and the others go on.
 #[test]
 fn otlp_over_grpc_on_the_https_port() {
     if !common::own_process() {
@@ -280,7 +281,7 @@ fn otlp_over_grpc_on_the_https_port() {
     let gate = common::start_with_conf_files(
         "monitor-grpc-https",
         None,
-        r#"<telemetry sample-ratio="0"><receiver grpc-enabled="true"/></telemetry><webapp-list><webapp name="webroot" grpc-listen-enabled="false"/></webapp-list>"#,
+        r#"<telemetry sample-ratio="0"><receiver grpc-enabled="true"/></telemetry><webapp-list><webapp name="webroot" grpc-listen-enabled="false"><web-protection enabled="true"><client-rule name="loopback" enabled="false"/><path-rule name="no-logs" action="deny" path="/opentelemetry.proto.collector.logs.v1.LogsService/**"/></web-protection></webapp></webapp-list>"#,
         &[
             ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port", "0"),
             ("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled", "true"),
@@ -333,6 +334,15 @@ fn otlp_over_grpc_on_the_https_port() {
             .await
             .unwrap();
         tokio::spawn(connection);
+        let mut logs = LogsServiceClient::with_origin(H2(send.clone()), "https://localhost".parse().unwrap());
+        let denied = logs
+            .export(authorized(ExportLogsServiceRequest::default(), &token))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            (denied.code(), denied.message()),
+            (tonic::Code::Unimplemented, "Not Found")
+        );
         let mut client = TraceServiceClient::with_origin(H2(send), "https://localhost".parse().unwrap());
         let refused = client
             .export(tonic::Request::new(traces(vec![span("grpc-https-span", now)])))

@@ -118,8 +118,14 @@ fn bed(name: &str) -> Bed {
     } else {
         ""
     };
+    let video = if name == "video" {
+        r#"<endpoint id="local" protocol="local" url="" local="true"/><model id="v" endpoint="local" name="fake:video"/>
+            <bind feature="video" model="v"/>"#
+    } else {
+        ""
+    };
     let conf = format!(
-        r#"<moqui-conf>{authz}<llm-facade>
+        r#"<moqui-conf>{authz}<llm-facade>{video}
             <endpoint id="{endpoint}" protocol="fake"/>
             <model id="{endpoint}" endpoint="{endpoint}" name="fake-1" context-window="32768"/>
             <bind feature="assist" model="{endpoint}" reasoning="none"/>
@@ -334,14 +340,22 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     assert_eq!(
         classes,
         [
+            ("cancel_video", Classification::Write),
+            ("document_info", Classification::Read),
+            ("document_read", Classification::Read),
+            ("document_search", Classification::Read),
             ("enum_delete", Classification::Destructive),
             ("enum_find", Classification::Read),
             ("enum_sneaky", Classification::Read),
             ("enum_update", Classification::Write),
-            // the framework's own add-on tools: a rule of the Constitution (AS32), Save as skill (phase 13.14)
+            // the framework's own add-on tools: an image and a video model's, a rule of the Constitution (AS32), Save as skill
+            // (phase 13.14)
+            ("make_image", Classification::Read),
+            ("make_video", Classification::Write),
             ("rule", Classification::Read),
             ("save_skill", Classification::Read),
             ("test_lazy", Classification::Read),
+            ("watch", Classification::Read),
         ],
         "a reserved name and a service that is not defined are left out"
     );
@@ -364,7 +378,7 @@ fn the_catalog_holds_exposed_services_and_unpinned_add_on_tools_never_the_tool_l
     assert!(
         !plain
             .iter()
-            .any(|name| name.starts_with("enum_") || name == "test_lazy"),
+            .any(|name| name.starts_with("enum_") || name.starts_with("document_") || name == "test_lazy"),
         "{plain:?}"
     );
     for variant in [PromptVariant::Standard, PromptVariant::Small] {
@@ -604,6 +618,87 @@ fn a_write_waits_for_its_approval_and_runs_with_its_arguments() {
     assert_eq!(done.status, ApprovalStatus::Executed);
     let text = results(&bed).pop().unwrap();
     assert!(text.starts_with("The user approved enum_update, and it ran."), "{text}");
+}
+
+/// `make_video` asks for what it would make, whole, and nothing is asked of the model before the user approves.
+#[test]
+fn a_video_is_asked_about_when_it_can_be_made() {
+    let bed = bed("video");
+    let _entered = bed.ctx.enter();
+    let videos = || bed.facade.find("moqui.llm.LlmVideo").unwrap().list().unwrap();
+    let make = |parameters: Json| json!({"name": "make_video", "parameters": parameters});
+    let refused = |parameters: Json| {
+        let step = tool_step("r0", "run_tool", make(parameters));
+        let run_id = start(&bed, USER, vec![step, fake::Reply::text("No.")]);
+        assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+        results(&bed).pop().unwrap()
+    };
+    // without the permission, and of a size its model does not make: no card
+    let why = refused(json!({"prompt": "A fox runs"}));
+    assert!(why.contains("VideoGenerate"), "{why}");
+    let from = moqui_core::user::now_value();
+    row(
+        &bed.facade,
+        "moqui.security.UserGroup",
+        &[("userGroupId", "LAZY_VIDEO")],
+    );
+    for (entity, name, value) in [
+        ("moqui.security.UserGroupMember", "userId", USER),
+        (
+            "moqui.security.UserGroupPermission",
+            "userPermissionId",
+            "VideoGenerate",
+        ),
+    ] {
+        let mut given = bed.facade.make_value(entity).unwrap();
+        given.set("userGroupId", Value::string("LAZY_VIDEO"));
+        given.set(name, Value::string(value));
+        given.set("fromDate", from.clone());
+        given.create(&bed.facade).unwrap();
+    }
+    let why = refused(json!({"prompt": "A fox runs", "size": "1280x704"}));
+    assert!(why.contains("832 by 480"), "{why}");
+
+    let (run_id, approval_id) = paused(&bed, make(json!({"prompt": "A fox runs", "seconds": 2})));
+    let pending = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    assert_eq!(pending.classification, Classification::Write);
+    assert_eq!(
+        pending.args,
+        json!({"prompt": "A fox runs", "size": "832x480", "seconds": "2"})
+    );
+    assert!(videos().is_empty(), "nothing is asked for before the decision");
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let owners: Vec<_> = videos()
+        .iter()
+        .map(|video| crate::text_of(video, "userId").unwrap_or_default())
+        .collect();
+    assert_eq!(owners, [USER]);
+    let done = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    assert_eq!(done.status, ApprovalStatus::Executed);
+    // no word of a page its user, who is no administrator, cannot open
+    let said = results(&bed).pop().unwrap();
+    assert!(said.contains("Videos folder") && !said.contains("System"), "{said}");
+
+    // the one under way is canceled, once the user approves; another's is not theirs to see
+    let state = || crate::text_of(videos().iter().next().unwrap(), "statusId").unwrap_or_default();
+    let cancel = |parameters: Json| json!({"name": "cancel_video", "parameters": parameters});
+    let (run_id, approval_id) = paused(&bed, cancel(json!({})));
+    let pending = approval::load(&bed.facade, &approval_id).unwrap().unwrap();
+    let id = crate::text_of(videos().iter().next().unwrap(), "llmVideoId").unwrap();
+    assert_eq!(pending.args, json!({ "llmVideoId": id }));
+    assert_ne!(state(), "LvdCanceled");
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    assert_eq!(state(), "LvdCanceled");
+    // and there is none to cancel after it
+    for parameters in [json!({}), json!({ "llmVideoId": id })] {
+        let step = tool_step("r1", "run_tool", cancel(parameters));
+        let run_id = start(&bed, USER, vec![step, fake::Reply::text("No.")]);
+        assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+        let why = results(&bed).pop().unwrap();
+        assert!(why.contains("no such video"), "{why}");
+    }
 }
 
 #[test]
@@ -1109,6 +1204,139 @@ fn a_refused_entity_tool_does_not_reveal_whether_its_key_exists() {
     assert_eq!(approvals(&bed), 0);
 }
 
+/// A custom field limited to a group the user is not in reaches neither the model nor a card nor what is kept of one, by a
+/// service's result, a write's record, a conflict or a refusal; and no write of it is asked for or runs.
+#[test]
+fn a_tool_keeps_the_custom_fields_the_user_does_not_see() {
+    use moqui_core::testing::json_fields::{join, limited_record, ADMINISTRATORS, OPEN_VALUE, SHUT_VALUE};
+    let bed = bed("limited");
+    let _entered = bed.ctx.enter();
+    limited_record(&bed.facade);
+    let exposure = [
+        ("toolName", "custom_update"),
+        ("serviceName", "update#moqui.test.TestCustom"),
+        ("title", "Change a thing"),
+        ("description", "Change a thing"),
+        ("lockVersion", "1"),
+    ];
+    row(&bed.facade, catalog::EXPOSURE, &exposure);
+
+    // a service that answers a record, as a value of the entity or a map in a list
+    let record =
+        moqui_core::script::eval_value("ec.entity.find('moqui.test.TestCustom').condition('testId', 'LIMITED').one()")
+            .unwrap();
+    let plain = moqui_lib::json::from_json(&json!([{"customFields": {"shut": SHUT_VALUE}, "id": "1"}]));
+    let answered = BTreeMap::from([
+        ("record".to_string(), record),
+        ("list".to_string(), plain),
+        // another system's, which is no map
+        ("customFields".to_string(), Value::List(vec![Value::string("kept")])),
+    ]);
+    let read = super::lazy::result_json(&answered);
+    assert_eq!(read["record"]["testId"], "LIMITED", "{read}");
+    assert_eq!(read["customFields"], json!(["kept"]));
+    assert!(!read.to_string().contains(SHUT_VALUE), "{read}");
+    assert_eq!(read["list"], json!([{"id": "1"}]));
+
+    // of a record's encrypted field the model reads whether it is set, and what undoes a call keeps the value
+    let made = moqui_core::script::eval_value(
+        "(() => { const made = ec.entity.makeValue('moqui.test.TestSecret'); made.fooId = 'S1'; made.secretText = 'value-made'; return made })()",
+    )
+    .unwrap();
+    let shown = json!({"fooId": "S1", "secretTextIsSet": true});
+    assert_eq!(super::lazy::shown_json(&made), shown);
+    let answered = BTreeMap::from([("rows".to_string(), Value::List(vec![made.clone()]))]);
+    assert_eq!(super::lazy::result_json(&answered)["rows"], json!([shown]));
+    assert_eq!(super::lazy::plain_json(&made)["secretText"], "value-made");
+
+    let update = |fields: Json| {
+        json!({"name": "custom_update", "parameters":
+            {"testId": "LIMITED", "testMedium": "new", "customFields": fields}})
+    };
+    let run_id = start(
+        &bed,
+        USER,
+        vec![
+            tool_step("r1", "run_tool", update(json!({"shut": "x"}))),
+            tool_step("r2", "run_tool", update(json!({"open": "y", "other": "x"}))),
+            fake::Reply::text("Done."),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    for refused in results(&bed) {
+        assert!(
+            refused.contains("not_allowed") && refused.contains("that you may change"),
+            "{refused}"
+        );
+    }
+    assert_eq!(approvals(&bed), 0, "no card was asked for");
+
+    let kept = |approval_id: &str| {
+        let find = bed.facade.find(approval::APPROVAL).unwrap();
+        let row = find.eq("agentApprovalId", Value::string(approval_id)).one().unwrap();
+        format!("{:?}", row.unwrap().fields())
+    };
+    let (run_id, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let card = kept(&approval_id);
+    assert!(card.contains(OPEN_VALUE) && !card.contains(SHUT_VALUE), "{card}");
+    // the record changes while the card waits
+    let mut record = bed
+        .facade
+        .find("moqui.test.TestCustom")
+        .unwrap()
+        .eq("testId", Value::string("LIMITED"))
+        .one()
+        .unwrap()
+        .unwrap();
+    record.set("testMedium", Value::string("meanwhile"));
+    std::thread::sleep(Duration::from_millis(5));
+    record.update(&bed.facade).unwrap();
+    decide(&bed, &approval_id, &Decision::Approve { arguments: None });
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let told = results(&bed).pop().unwrap();
+    assert!(told.contains("changed after custom_update was proposed"), "{told}");
+    assert!(told.contains(OPEN_VALUE) && !told.contains(SHUT_VALUE), "{told}");
+    assert!(!kept(&approval_id).contains(SHUT_VALUE), "{}", kept(&approval_id));
+
+    // nor by an edit of the arguments
+    let (run_id, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let edited = json!({"testId": "LIMITED", "customFields": {"shut": "x"}});
+    decide(
+        &bed,
+        &approval_id,
+        &Decision::Approve {
+            arguments: Some(edited),
+        },
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let told = results(&bed).pop().unwrap();
+    assert!(told.contains("that you may change"), "{told}");
+    assert_ne!(
+        approval::load(&bed.facade, &approval_id).unwrap().unwrap().status,
+        ApprovalStatus::Executed
+    );
+
+    // an administrator of the custom fields sees it on the card, and changes it no more than before
+    {
+        let _authz = bed.ctx.disable_authz();
+        join(&bed.facade, USER, ADMINISTRATORS);
+    }
+    let run_id = start(
+        &bed,
+        USER,
+        vec![
+            tool_step("r3", "run_tool", update(json!({"shut": "x"}))),
+            fake::Reply::text("Done."),
+        ],
+    );
+    assert_eq!(run::wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Completed);
+    let refused = results(&bed).pop().unwrap();
+    assert!(refused.contains("that you may change"), "{refused}");
+    let (_, approval_id) = paused(&bed, update(json!({"open": "y"})));
+    let card = kept(&approval_id);
+    assert!(card.contains(OPEN_VALUE) && card.contains(SHUT_VALUE), "{card}");
+}
+
 #[test]
 fn a_key_pattern_or_a_missing_record_is_refused_and_an_edit_may_not_change_the_record() {
     let bed = bed("keys");
@@ -1426,6 +1654,94 @@ fn a_user_with_too_many_open_runs_is_refused_a_new_one() {
     }
     fake::script(&bed.endpoint, vec![fake::Reply::text("Done.")]);
     run::start_run(&bed.factory, &request).unwrap();
+}
+
+/// A trigger's run may be of an agent's own account, which is in no group: the tool that its prompt's Constitution names
+/// answers from the run's document all the same, though such an account reads no Constitution by itself.
+#[test]
+fn a_run_of_an_account_in_no_group_reads_the_references_of_its_constitution() {
+    const LONE: &str = "lone.tester";
+    let bed = bed("references");
+    let _entered = bed.ctx.enter();
+    {
+        let _authz = bed.ctx.disable_authz();
+        row(
+            &bed.facade,
+            "moqui.security.UserAccount",
+            &[("userId", LONE), ("username", LONE), ("userFullName", "Lone Tester")],
+        );
+        let mut agent = bed
+            .facade
+            .find("moqui.agent.AgentDefinition")
+            .unwrap()
+            .eq("agentId", Value::string("assist"))
+            .one()
+            .unwrap()
+            .unwrap();
+        agent.set("runAsUserId", Value::string(LONE));
+        agent.update(&bed.facade).unwrap();
+        row(
+            &bed.facade,
+            catalog::EXPOSURE,
+            &[
+                ("toolName", "constitution_references"),
+                (
+                    "serviceName",
+                    "org.moqui.admin.ConstitutionServices.get#ConstitutionReferences",
+                ),
+                ("title", "Constitution references"),
+                ("description", "Constitution references"),
+                ("lockVersion", "1"),
+            ],
+        );
+    }
+    assert!(moqui_core::user::is_outside_account(LONE));
+    fake::script(
+        &bed.endpoint,
+        vec![
+            tool_step(
+                "r1",
+                "run_tool",
+                json!({"name": "constitution_references", "parameters": {"ruleIds": "C03"}}),
+            ),
+            fake::Reply::text("Done."),
+        ],
+    );
+    let request = StartRequest {
+        user_id: LONE.to_string(),
+        text: "Do it".to_string(),
+        extra_caps: vec![TEST_CAP.to_string()],
+        by_trigger: true,
+        defer_submit: true,
+        ..StartRequest::default()
+    };
+    let started = run::start_run(&bed.factory, &request).unwrap();
+    // as trigger.rs marks and submits it
+    let mut own = bed
+        .facade
+        .find(run::RUN)
+        .unwrap()
+        .eq("agentRunId", Value::string(&started.run_id))
+        .disable_authz()
+        .one()
+        .unwrap()
+        .unwrap();
+    own.set("triggerId", Value::string("LONE_TRIGGER"));
+    {
+        let _authz = bed.ctx.disable_authz();
+        own.update(&bed.facade).unwrap();
+    }
+    run::submit_started(&bed.factory, &started).unwrap();
+    assert_eq!(
+        run::wait_for(&bed.factory, &started.run_id, WAIT).unwrap(),
+        RunState::Completed
+    );
+    let results = results(&bed);
+    assert!(
+        results[0].contains("\"ok\":true") && results[0].contains("\"C03-R01\""),
+        "{}",
+        results[0]
+    );
 }
 
 /// The parameters within a list or a map are given under it, as many as fit in an answer, and the rest counted.

@@ -19,8 +19,9 @@
 //! - this module: the requests, on the crate's blocking client with Basic auth (the account's app password, scope
 //!   `carddav`): PROPFIND Depth 1 of the home (`displayname`, `getctag`, `resourcetype`, `current-user-privilege-set`,
 //!   no `write` being a read-only book) and of a book (`getetag`), `addressbook-multiget` of at most
-//!   [`plan::MULTIGET`] hrefs, PUT with `If-Match` or `If-None-Match: *`, DELETE with `If-Match`. https only, http
-//!   only to a loopback host (the tests). A multistatus is read with `moqui_lib::node` by local names.
+//!   [`plan::MULTIGET`] hrefs, PUT with `If-Match` or `If-None-Match: *`, DELETE with `If-Match`. https only; a
+//!   debug build also takes http to a loopback host (a development server, the tests), as
+//!   [`crate::account::base_url`] does. A multistatus is read with `moqui_lib::node` by local names.
 //! - [`plan`]: the algorithm, pure; [`rows`]: a card to Android's data rows and back.
 //!
 //! The app password is kept in the app's key store as `<account>.carddav` ([`Credentials`]), never in Android's
@@ -123,7 +124,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error when the URL does not parse or is not https (http only to a loopback host).
+    /// Returns an error when the URL does not parse or is not https (in a debug build, http to a loopback host).
     pub fn new(credentials: &Credentials) -> Result<Self, Error> {
         let mut home = url::Url::parse(credentials.address_books_url.trim())
             .map_err(|err| Error::new(format!("the address books URL: {err}")))?;
@@ -133,7 +134,7 @@ impl Client {
             Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
             None => false,
         };
-        if home.scheme() != "https" && !(home.scheme() == "http" && loopback) {
+        if home.scheme() != "https" && !(cfg!(debug_assertions) && home.scheme() == "http" && loopback) {
             return Err(Error::new("the address books URL is not https"));
         }
         if !home.path().ends_with('/') {
@@ -257,6 +258,16 @@ impl Dav for Client {
             }
         }
         Ok(listing)
+    }
+
+    fn has_book(&self, book: &str) -> Result<bool, DavError> {
+        let headers = [("Depth", "0"), ("Content-Type", "application/xml; charset=utf-8")];
+        let response = self.send("PROPFIND", book, &headers, Some(PROPFIND_BOOK.to_string()))?;
+        match response.status().as_u16() {
+            207 => Ok(true),
+            404 | 410 => Ok(false),
+            status => Err(DavError::Failed(format!("PROPFIND {book}: {status}"))),
+        }
     }
 
     fn multiget(&self, book: &str, hrefs: &[String]) -> Result<Vec<Fetched>, DavError> {

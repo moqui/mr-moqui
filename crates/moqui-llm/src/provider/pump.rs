@@ -65,6 +65,23 @@ pub struct Limits {
     pub idle: Duration,
     /// How long one wait on the channel is.
     pub wait: Duration,
+    /// Told when a request under these limits goes out ([`Limits::telling`]).
+    pub sent: Sent,
+}
+
+/// Whether a request went out to its server: from its start, until its connection is known not to have been made. A call
+/// whose caller goes away while the connection is being made counts as sent. Clones share it.
+#[derive(Clone, Debug, Default)]
+pub struct Sent(Arc<AtomicBool>);
+
+impl Sent {
+    pub fn set(&self, sent: bool) {
+        self.0.store(sent, Ordering::SeqCst);
+    }
+
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 impl Limits {
@@ -73,6 +90,16 @@ impl Limits {
             deadline,
             idle,
             wait: WAIT,
+            sent: Sent::default(),
+        }
+    }
+
+    /// The same limits, `sent` told when the request goes out.
+    #[must_use]
+    pub fn telling(self, sent: &Sent) -> Self {
+        Self {
+            sent: sent.clone(),
+            ..self
         }
     }
 }

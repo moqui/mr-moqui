@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The helper's serve mode (plans/Candle-Vulkan.md §6, RH2; docs/interfaces/Ml-Helper.md, Serve mode):
+//! The helper's serve mode (plans/archive/Candle-Vulkan.md §6, RH2; docs/interfaces/Ml-Helper.md, Serve mode):
 //! `moqui-ml-helper serve`, an HTTP server speaking OpenAI's API from the helper's own engine, so a machine with a GPU
 //! serves a server or a desktop on another. The API is moqui-ml-api's, which the server's gateway speaks too.
 //!
@@ -34,6 +34,7 @@ use std::time::Duration;
 use moqui_ml::session::{Engine, EngineHooks, ModelSpec};
 use moqui_ml_proto::message::DeviceInfo;
 
+pub mod admin;
 mod calls;
 pub mod cli;
 pub mod config;
@@ -80,6 +81,8 @@ pub struct Limits {
     /// How long past an engine call's `call_timeout` (from when the call is sent) it waits to hand its answer's pieces
     /// to a client reading slowly before it is stopped.
     pub answer_grace: Duration,
+    /// How long a streamed chat says nothing before a comment tells its client that the model is at work.
+    pub keep_alive: Duration,
 }
 
 /// The bytes of a transcription form past its audio: its text fields and the parts' headers.
@@ -107,12 +110,15 @@ impl Default for Limits {
             handshake_timeout: Duration::from_secs(10),
             write_stall: Duration::from_secs(60),
             answer_grace: Duration::from_secs(5),
+            keep_alive: Duration::from_secs(15),
         }
     }
 }
 
 /// What a serve-mode helper runs with, all read and its listener bound before its sandbox holds.
 pub struct Setup {
+    /// Managed serve mode. Absent unless explicitly enabled with --admin-key.
+    pub admin: Option<admin::Admin>,
     pub config: Config,
     /// The bearer keys; `None` serves without one (the command line allows it only on loopback).
     pub keys: Option<Keys>,
@@ -149,15 +155,17 @@ struct ChatInfo {
 /// What every connection and call shares.
 struct State {
     engine: Engine,
-    models: Vec<Offered>,
+    models: Mutex<Vec<Arc<Offered>>>,
+    admin: Option<admin::Admin>,
+    hello: moqui_ml_proto::message::Hello,
     keys: Option<Keys>,
     limits: Limits,
     slots: std::sync::Arc<server::Slots>,
 }
 
 impl State {
-    fn model(&self, id: &str) -> Option<usize> {
-        self.models.iter().position(|model| model.spec.id == id)
+    fn model(&self, id: &str) -> Option<Arc<Offered>> {
+        lock(&self.models).iter().find(|model| model.spec.id == id).cloned()
     }
 }
 
@@ -196,10 +204,11 @@ fn confined(
     Ok(())
 }
 
-/// Serves `setup` until `shutdown` completes (the binary's never does: a signal ends it); the exit code.
+/// Serves `setup` until `shutdown` completes (the binary's does on a stop signal); the exit code.
 pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) -> i32 {
     let Setup {
-        config,
+        admin,
+        mut config,
         keys,
         tls,
         listener,
@@ -210,9 +219,15 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     } = setup;
     // the devices opened and probed before the sandbox holds, as the stdin mode's hello does: a GPU driver's files and
     // state are opened now
+    if let Some(kernels) = &config.configure.kernel_cache {
+        crate::hello::keep_cuda_kernels(kernels);
+    }
     let hello = crate::hello::hello(crate::VERSION, devices);
     for device in &hello.devices {
         tracing::info!(device = %device.name, free = ?device.free_bytes, total = ?device.total_bytes, "a device the engine computes on");
+    }
+    if let Some(admin) = &admin {
+        config.configure.spill = Some(admin.directory().to_path_buf());
     }
     if confine {
         let held = confined(strict, || {
@@ -232,16 +247,18 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
         );
     }
     moqui_ml::device::set_build_revision(crate::REVISION);
-    let engine = Engine::new(config.configure.engine.clone().into(), EngineHooks::default());
+    let engine = Engine::new(moqui_ml::wire::engine_config(&config.configure), EngineHooks::default());
     let mut reasoning = config.reasoning;
-    let models: Vec<Offered> = config
+    let models: Vec<Arc<Offered>> = config
         .models
         .into_iter()
-        .map(|spec| Offered {
-            reasoning: reasoning.remove(&spec.id),
-            sees: spec.sees(),
-            spec: spec.into(),
-            info: Mutex::new(None),
+        .map(|spec| {
+            Arc::new(Offered {
+                reasoning: reasoning.remove(&spec.id),
+                sees: spec.sees(),
+                spec: spec.into(),
+                info: Mutex::new(None),
+            })
         })
         .collect();
     tracing::info!(
@@ -252,7 +269,9 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     );
     let state = Arc::new(State {
         engine,
-        models,
+        hello,
+        admin,
+        models: Mutex::new(models),
         keys,
         slots: server::Slots::new(&limits),
         limits,
@@ -267,6 +286,8 @@ pub fn run(setup: Setup, shutdown: impl Future<Output = ()> + Send + 'static) ->
     let code = runtime.block_on(server::serve(listener, Arc::clone(&state), tls, shutdown));
     drop(runtime);
     state.engine.shutdown();
+    // the kernels built since the last write, for the next start
+    moqui_ml::device::save_kernel_caches();
     code
 }
 

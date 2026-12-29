@@ -338,7 +338,7 @@ pub(super) fn check(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> Opt
             return Some(refused.to_text());
         }
     }
-    if !planning(ctx) || request.plan_allows.is_some() {
+    if !planning(ctx) || request.plan_allows.is_some() || request.outside_read {
         return None;
     }
     ctx.approvals.plan_refused = true;
@@ -376,7 +376,7 @@ pub fn files_written(ctx: &TurnContext<'_>) -> Vec<Json> {
             .condition(moqui_db::sql::Condition::is_in("agentRunId", runs))
             .eq("targetKind", Value::string(super::TargetKind::File.as_str()))
             .eq("statusId", Value::string(super::ApprovalStatus::Executed.status_id()))
-            .order_by("createdDate", false)
+            .order_by("requestedDate", false)
             .disable_authz()
             .list()?
             .values()

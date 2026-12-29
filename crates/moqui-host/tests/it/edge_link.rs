@@ -363,6 +363,23 @@ fn pairing_links_both_ways_and_unpairing_cuts_the_link() {
     }
     let late = pair_config(&url, &to_plain_string(&expired["code"]), "local-a", &certs);
     assert!(rt.block_on(pair(&late)).unwrap_err().message().contains("expired"));
+    // a code that was not used is listed, and pairs nothing once it is cancelled
+    let open = call(&gate, "create#PairingCode", &[]).unwrap();
+    let id = to_plain_string(&open["pairingCodeId"]);
+    let listed = |id: &str| {
+        let Value::List(codes) = &call(&gate, "get#PairingCodes", &[]).unwrap()["codeList"] else {
+            panic!("no codeList");
+        };
+        codes
+            .iter()
+            .any(|code| matches!(code, Value::Map(code) if to_plain_string(&code["pairingCodeId"]) == id))
+    };
+    assert!(listed(&id) && !listed(&to_plain_string(&expired["pairingCodeId"])));
+    let cancel = || call(&gate, "cancel#PairingCode", &[("pairingCodeId", &id)]).unwrap()["cancelled"].clone();
+    assert_eq!((cancel(), cancel()), (Value::Bool(true), Value::Bool(false)));
+    assert!(!listed(&id));
+    let cancelled = pair_config(&url, &to_plain_string(&open["code"]), "local-a", &certs);
+    assert!(rt.block_on(pair(&cancelled)).unwrap_err().message().contains("expired"));
     assert_eq!(client(&gate, "local-a")["statusId"], "EdgeClientActive");
 
     // the local node has no listening port: it dials both connections; Hello goes both ways, and each carries a call

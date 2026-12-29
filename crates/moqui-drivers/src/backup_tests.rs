@@ -41,6 +41,14 @@ fn temp_dir() -> PathBuf {
     }
 }
 
+/// The archive `bytes`, which has the table `table`, grants nothing to the cluster's read-only role: its contents, not
+/// compressed, name each grant, which another server's restore would fail on.
+fn assert_names_no_role(bytes: &[u8], table: &str) {
+    let text = String::from_utf8_lossy(bytes);
+    assert!(text.contains(table));
+    assert!(!text.contains("moqui_sql_reader"));
+}
+
 fn request(mode: BackupMode, backup_dir: PathBuf, daily: u32) -> BackupRequest {
     BackupRequest {
         mode,
@@ -55,6 +63,8 @@ fn request(mode: BackupMode, backup_dir: PathBuf, daily: u32) -> BackupRequest {
         fast_checkpoint: true,
         timeout: Duration::from_secs(180),
         recipient: None,
+        // the defaults, so a dump round trip shows pg_dump takes them
+        exclude_table_data: moqui_core::backup::exclude_table_data(""),
     }
 }
 
@@ -67,8 +77,10 @@ fn a_backup_directory_inside_the_data_directory_is_refused() {
     let target = ToolTarget {
         prefix: "moqui".to_string(),
         bin_dir: base.join("bin"),
-        username: "postgres".to_string(),
+        username: "moqui_app".to_string(),
         password: "secret".to_string(),
+        replication_username: "moqui_replication".to_string(),
+        replication_password: "secret".to_string(),
         port: 5432,
         host: data.display().to_string(),
         database: "moqui".to_string(),
@@ -101,8 +113,10 @@ fn a_backup_while_another_holds_the_directory_fails_and_leaves_its_partial() {
     let target = ToolTarget {
         prefix: "moqui".to_string(),
         bin_dir: base.join("bin"),
-        username: "postgres".to_string(),
+        username: "moqui_app".to_string(),
         password: "secret".to_string(),
+        replication_username: "moqui_replication".to_string(),
+        replication_password: "secret".to_string(),
         port: 5432,
         host: data.display().to_string(),
         database: "moqui".to_string(),
@@ -141,6 +155,12 @@ fn dump_round_trip_rotates_the_same_week_and_incremental_when_the_tools_exist() 
     let mut conn = driver.connect_postgres().unwrap();
     conn.execute("CREATE TABLE backup_kept (n int)", &[]).unwrap();
     conn.execute("INSERT INTO backup_kept (n) VALUES (?)", &[Value::I32(7)])
+        .unwrap();
+    // a telemetry table: the dump keeps its definition and none of its rows
+    conn.execute("CREATE SCHEMA IF NOT EXISTS search", &[]).unwrap();
+    conn.execute("CREATE TABLE search.otel_spans (doc_id text)", &[])
+        .unwrap();
+    conn.execute("INSERT INTO search.otel_spans (doc_id) VALUES ('span')", &[])
         .unwrap();
     drop(conn);
 
@@ -181,6 +201,30 @@ fn dump_round_trip_rotates_the_same_week_and_incremental_when_the_tools_exist() 
     let mut conn = driver.connect_postgres().unwrap();
     let rows = conn.query_once("SELECT n FROM backup_kept", &[]).unwrap();
     assert_eq!(rows[0].get("n"), Some(&Value::I32(7)));
+    let spans = conn
+        .query_once("SELECT count(*)::int AS n FROM search.otel_spans", &[])
+        .unwrap();
+    assert_eq!(spans[0].get("n"), Some(&Value::I32(0)), "the table is restored empty");
+    drop(conn);
+
+    // Explicit opt-out includes the data, even on the same cluster with the default exclusions.
+    let mut conn = driver.connect_postgres().unwrap();
+    conn.execute("INSERT INTO search.otel_spans (doc_id) VALUES ('included')", &[])
+        .unwrap();
+    drop(conn);
+    let mut all = request(BackupMode::Dump, base.join("with-telemetry"), 1);
+    all.exclude_table_data = moqui_core::backup::exclude_table_data("none");
+    let full_dump = run(from_ref(&target), &base, &all).unwrap();
+    assert!(full_dump.errors.is_empty(), "{:?}", full_dump.errors);
+    cluster.load_save(&full_dump.archive_path).unwrap();
+    let mut conn = driver.connect_postgres().unwrap();
+    let spans = conn
+        .query_once(
+            "SELECT count(*)::int AS n FROM search.otel_spans WHERE doc_id = 'included'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(spans[0].get("n"), Some(&Value::I32(1)));
     drop(conn);
 
     let combine = tool_bin(&target.bin_dir, "pg_combinebackup");
@@ -287,6 +331,7 @@ fn another_database_of_the_cluster_is_archived_under_its_own_prefix() {
     assert_eq!(siblings[0].0, "moqui_content");
     let content_archive = siblings[0].1.clone();
     assert!(outcome.keep.iter().any(|kept| kept.name.starts_with("moqui_content-")));
+    assert_names_no_role(&std::fs::read(&content_archive).unwrap(), "content_kept");
 
     let mut conn = content.connect_postgres().unwrap();
     conn.execute("DROP TABLE content_kept", &[]).unwrap();
@@ -427,6 +472,7 @@ fn a_sealed_backup_holds_no_plain_dump_and_restores_with_its_key() {
         .read_to_end(&mut opened)
         .unwrap();
     assert!(opened.starts_with(b"PGDMP"));
+    assert_names_no_role(&opened, "sealed_kept");
     let plain = base.join("opened.dump");
     std::fs::write(&plain, &opened).unwrap();
     let mut conn = content.connect_postgres().unwrap();
@@ -439,4 +485,16 @@ fn a_sealed_backup_holds_no_plain_dump_and_restores_with_its_key() {
         rows[0].get("body"),
         Some(&Value::string("a row no plain file may hold"))
     );
+}
+
+#[test]
+fn excluded_tables_become_pg_dump_exclude_table_data_arguments() {
+    assert_eq!(
+        exclude_data_args(&["search.otel_spans*".to_string(), "search.otel_logs*".to_string()]),
+        [
+            "--exclude-table-data=search.otel_spans*",
+            "--exclude-table-data=search.otel_logs*"
+        ]
+    );
+    assert!(exclude_data_args(&[]).is_empty());
 }

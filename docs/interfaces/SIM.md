@@ -59,6 +59,9 @@ left by their owner, archived, unmapped, and their texts removed by retention wi
 `chat@sim-sync` false refuses the check-in and every post (`syncOff`), and the client config's `features.simSync` is
 false, so the phone offers nothing.
 
+While an administrator keeps a user's SIM bridge disabled (System, Chat Bridges), its phone's check-in and that of a new
+install of the user's answer `syncOff`, and the phone's posts `bridgeDisabled`.
+
 ## Which threads
 
 Every thread of the phone's SIMs, once the sync is on: the import posts them all, a thread whole before the next, and
@@ -87,7 +90,8 @@ Anything else is refused:
 - 401 without a user;
 - 403 for a request not signed in by a device key (`deviceKeyRequired`), or another user's or another install's
   (`notThisPhone`);
-- 200 with `reasonCode` `syncOff` or `bridgeDisabled`, which the phone reads;
+- 200 with `reasonCode` `syncOff` (also for a phone whose bridge an administrator disabled) or `bridgeDisabled`, which the
+  phone reads;
 - 400 with `reasonCode` for a post malformed as a whole (`simIn`: `items` not a list, `tooMany`); 404 for a delivery
   or file not the bridge's, or no longer pending.
 

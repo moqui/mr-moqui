@@ -39,16 +39,7 @@ const MAX_PROMPT_BYTES = 10 * 1024 * 1024
 const MAX_PROMPT_TEXT = 4000
 const DIGITS = /^[0-9*#]{1,10}$/
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, rows, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high)
 const intOr = (value, fallback) => (blank(value) || Number.isNaN(Number(value)) ? fallback : Math.round(Number(value)))
 
@@ -123,7 +114,7 @@ function checkTarget(type, id) {
   switch (type) {
     case 'CtgUser': {
       const account = one(ACCOUNT, { userId: id })
-      return account && account.disabled !== 'Y' ? null : refuse('notFound', 'User not found')
+      return account && ec.user.accountOpen(account.username) ? null : refuse('notFound', 'User not found')
     }
     case 'CtgGroup': return one(GROUP, { ringGroupId: id }) ? null : refuse('notFound', 'Ring group not found')
     case 'CtgQueue': return one(QUEUE, { callQueueId: id }) ? null : refuse('notFound', 'Queue not found')

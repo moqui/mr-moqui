@@ -49,7 +49,7 @@ const EDGE_TEST: &str = "edge_call::edge_node_process";
 /// How long the edge node's process may take to print its ready line.
 const EDGE_START: Duration = Duration::from_secs(40);
 const CALLEE: &str = "edge.callee";
-const PASSWORD: &str = "Edge-callee-77!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 /// Each node's own TURN secret: the local node must sign the edge node's TURN credentials with the edge node's.
 const LOCAL_SECRET: &str = "local-node-turn-secret";
 const EDGE_SECRET: &str = "edge-node-turn-secret";
@@ -479,6 +479,18 @@ fn an_outside_and_an_office_browser_call_through_the_edge_node_and_the_recording
                     .collect()
             })
             .unwrap_or_default();
+        // Check each snapshot while the queue is draining. A segment must already have
+        // its track metadata the first time it appears, including the mix without a leg.
+        for segment in &segments {
+            let leg = segment.get("callLegId").and_then(Value::as_str);
+            if let Some(leg) = leg {
+                assert!(leg == caller_leg || leg == callee_leg, "{segment:?}");
+                assert_eq!(text(segment, "trackKind"), "audio", "{segment:?}");
+                assert_eq!(text(segment, "source"), "microphone", "{segment:?}");
+            } else {
+                assert_eq!(text(segment, "trackKind"), "mix", "{segment:?}");
+            }
+        }
         if segments.len() >= 3 {
             break;
         }

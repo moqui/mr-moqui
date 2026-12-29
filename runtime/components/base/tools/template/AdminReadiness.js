@@ -37,7 +37,7 @@ const freshnessOf = row =>
 
 // Health: the checks the viewer may read, narrowed by the find's values and, for an app, a scope; each row with its
 // fix link, what "Check again" sends (its provider and its scope) and the scope a refresh of it is asked with.
-function health(findValues, scopeParameters) {
+function health(findValues, scopeParameters, expensiveOnly = false) {
     const state = mounts.state()
     const find = findValues || {}
     const called = calls.read(
@@ -47,6 +47,8 @@ function health(findValues, scopeParameters) {
             state: find.state || null,
             ownerApp: find.ownerApp || null,
             providerKey: find.providerKey || null,
+            expensiveOnly,
+            instanceOnly: find.instanceOnly || false,
             scopeParameters: scopeParameters || null
         },
         "The checks are not available to you."
@@ -78,6 +80,7 @@ function health(findValues, scopeParameters) {
     )
     return {
         checks,
+        hasExpensive: !expensiveOnly && !!found.hasExpensive,
         failure: called.failure,
         failedText: Array.from(found.failedProviders || []).join(", "),
         checkedText: found.checkedText || "",

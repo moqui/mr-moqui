@@ -180,6 +180,13 @@ impl Running<()> for SipRun {
         self.node.bound.udp.or(self.node.bound.tcp).or(self.node.bound.tls)
     }
 
+    fn tcp_addresses(&self) -> Vec<SocketAddr> {
+        [self.node.bound.tcp, self.node.bound.tls]
+            .into_iter()
+            .flatten()
+            .collect()
+    }
+
     /// A live stop (not the process's) lets the engine's trunk registrations go too.
     fn begin_stop(&mut self, how: StopHow) {
         self.node.begin_stop(super::grace_of(how), how != StopHow::Process);

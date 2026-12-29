@@ -49,9 +49,10 @@ A web answer sent with errors in `ec.message` (`ec.web.sendJsonResponse`, a tran
   `ec.message.errorMark()`, taken before the clear, which keeps their class); an entity-auto status change the status flow does not allow; a tool this package leaves out). A body
   that throws after it recorded refusals is refusing only when its throw restates them: each of them is a whole line
   of it, its whitespace collapsed, a validation error also as `errorsString` writes it (`if (ec.message.hasError())
-  throw new Error(ec.message.errorsString)`). A rollback-only transaction is a refusal only when the body recorded
-  refusals and no fault before it. The same request would be refused again, so a client does not retry it: a
-  chat send the outbox holds shows "Not sent" with Retry and Delete (`WebrootChat.js` and `moqui-client` `classify`).
+  throw new Error(ec.message.errorsString)`). This holds for a service's body and for a transition's own script. A
+  rollback-only transaction is a refusal only when the body recorded refusals and no fault before it. The same request
+  would be refused again, so a client does not retry it: a chat send the outbox holds shows "Not sent" with Retry and
+  Delete (`WebrootChat.js` and `moqui-client` `classify`).
 - **500, a fault.** Something failed: a service body that threw, a database error, a timeout, a commit that failed, a
   transaction marked rollback-only with no refusal recorded (the deadline, a statement error the body caught, a fault
   taken back), a throw after a refusal that does not restate it, a remote service's 5xx, 408, 429, 401 or 403 (this
@@ -83,6 +84,36 @@ Otherwise 401 and 403 are sign-in and authorization errors of their kind, as bef
 that wants another status says so (`ec.web.sendJsonError(409, ...)`, `ec.web.response.setStatus`). Java answers 500 for
 any error here, while its REST API answers 400; MR Moqui answers a refusal 400 in both.
 
+### A refusal's code in an answer
+
+A service writes a refusal as `CODE: words` (`STATUS_FLOW_MISSING: A request does not move from ...`). The code is for
+programs, the words are for people. So a page's transition, in the browser and in the terminal, answers the words, and
+a JSON answer has the codes in a field of its own, `reasonCodes`: a list with each code once
+(`web/refusal_codes.rs`).
+
+- **What is changed:** `errors` (also when the page's script wrote it), `validationErrors`, the `danger` ones of
+  `messageInfos` and `messages`, the answer for an error the transition threw, `sendJsonError`, `sendError`,
+  `sendTextResponse`'s errors, and what the next page shows after a redirect (`ec.web.savedErrors`). Each line of a text
+  is read by itself.
+- **`Error: ` in front of a line** is what a script's throw puts there, once for each script it went through. It comes off,
+  before a code or without one. Other names stay (`TypeError: ...`): those are faults of a program, and somebody has to
+  be able to report them.
+- **A thrown error is told once.** A service that stops on an error of a service it called throws the same text again, and
+  both are recorded. Of `errors` (its items too, when it is a list) and of the saved errors, a line goes when it says the
+  same as one before it and one of the two was thrown. Equal lines that nobody threw stay: they may be two rows of a list.
+  So do two refusals in the same words whose codes name different fields (`VALUE_INVALID[fromDate]`,
+  `VALUE_INVALID[thruDate]`). A validation error that a thrown `errorsString` has written out is told once too, and with its
+  field in `validationErrors`.
+- **What keeps the text as it is:** `ec.message`, what a script catches, the log, REST (`/rest`), an agent's screens and
+  tools, a page that shows a refusal in place of its content, and any other field a page's script writes.
+- **What is a code** (`service/optional.rs` `coded_line`): capitals, digits and underscores with an underscore among them, or
+  one of a short list of single words (`FAILED`, `FORBIDDEN`, `OVERDUE`), then a colon and words; also with the field it is about
+  (`VALUE_INVALID[title]: ...`). `USD: ...`, `SKU: ...` and a database's own codes are not. A new code has an underscore. A text that
+  starts with a record's id and a colon may be taken for one: begin it with a word (`Work item ${id}: ...`).
+
+A page's own code tests `reasonCodes`, never the words:
+`if ((json.reasonCodes || []).includes('ROOM_GONE')) this.openAgain()`.
+
 ## A probe call
 
 A call whose failure the caller expects and gets past (one item of many, a check the screen only shows, a refresh that
@@ -112,8 +143,8 @@ error, so a caller asks it in its own transaction, sees its own new work, and ha
 
 | Service | Answer |
 |---|---|
-| `mantle.party.CommunicationServices.get#RecordLinkInfo` with `checkOnly` | `recordVisible`, and `notVisibleReason` for a log |
-| `org.moqui.chat.ChatServices.check#RecordVisible` | `recordVisible` from the theme's `STRT_RECORD_VISIBLE_SERVICE` hook |
+| `mantle.party.CommunicationServices.get#RecordLinkInfo` with `checkOnly` | `recordVisible`, `recordTypeKnown` false for an entity with no `RecordLinkType` row, and `notVisibleReason` for a log |
+| `org.moqui.chat.ChatServices.check#RecordVisible` | `recordVisible` from the theme's `STRT_RECORD_VISIBLE_SERVICE` hook, and `recordTypeKnown` where the hook says it |
 | `org.moqui.resource.FileServices.get#DriveAccess`, `check#RecordPaths` | `level`; `visible` of each path |
 | `org.moqui.resource.WikiServices.get#WikiPageAccess` | `canView`, `canUpdate`, `canAdmin` |
 
@@ -122,6 +153,15 @@ either on the paths it takes (`get#RecordLinkInfo` with `checkOnly` calls `setup
 `get#UserMailboxAccess`, `check#CalendarAccess` with a list and no permission, and `get#WikiPageAccess`, none of which
 adds one there). A hook such as `STRT_RECORD_VISIBLE_SERVICE` is called in the caller's transaction for this reason: it
 must see records the caller made, so it must answer with `checkOnly` and not fail.
+
+## A service that only services call
+
+`internal="true"` on a service says that only the body of another service calls it: one that checks nothing its caller has
+to check, such as whether the user may change the record it is given. Any other call is refused with a 403, an
+administrator's too: a screen's or its transition's, a REST path's, Tools › Service Run's, a job's, and a script's outside a
+service. It is never an agent's or MCP tool. `org.moqui.impl.CustomFieldServices.store#CustomFieldValues`
+([Custom-Fields](../data/Custom-Fields.md#the-values-of-a-record)) is one. (`allow-remote="false"` refuses nothing: nothing
+reads it.)
 
 ## Reading a parameter's declaration
 
@@ -138,7 +178,7 @@ memory and sends them to the database at the commit, in one batch: each row's wr
 statements sent without waiting (an entity's creates joined into multi-row inserts on Postgres) and, on Postgres,
 the `COMMIT` sent behind them, one wait for it all (an update that must change a row is checked by the server, so it
 fails the transaction rather than holding the `COMMIT` back).
-While it holds them its finds see them, and a row it has read or written is not read from the database again. The
+While it holds them its finds see them, and ordinary reads reuse rows the transaction has already read. The
 design and the numbers are in [plans/archive/TX-Cache.md](../../plans/archive/TX-Cache.md); the code is `moqui-entity`
 `entity/cache/tx.rs`, `hold.rs` and `batch.rs`. The `transaction-facade@use-transaction-cache` property (default true; `-Dmoqui_conf__transaction_facade__use_transaction_cache=false`) turns it
 off everywhere, each `cache` service then running as `use` does.
@@ -150,17 +190,22 @@ that transaction, as Java's `initTransactionCache` does, so a shared inner servi
 `transaction` attribute on a `service-call` decides the cache for that call, as in Java: `force-new` (or `use`) there
 runs a `cache` service without it, so call one in a transaction of its own with `transaction="force-cache"`.
 
-**What reads see.** Within the transaction, the rows it holds and every row it has read, kept as first read: a row
-another transaction commits a change to after this one read it is not seen again until this one ends (between
-repeatable read and the database's read committed; usually what a service wants, and cheaper). A row it has not read
-yet is read as last committed. A find by the whole key of a row the transaction created, or a list of the children of
+**What reads see.** The transaction keeps rows by primary key, including missing keys, and lists without a limit
+or offset. Repeating a find can therefore return the earlier answer even after another transaction commits.
+A find by the whole key of a row the transaction created, or a list of the children of
 a row it created (a condition on a type-one relationship's key), reads nothing from the database. A find the shared
-entity cache answers is left to it. A service that must see another transaction's commit mid-way runs without the
-cache.
+entity cache answers is left to it. A service that needs every ordinary read to see the latest commits runs
+without the transaction cache.
 
-**Locks.** A `for-update` find always goes to the database and locks there, then sees the held writes. The locks that
-creates, updates and deletes take come at the commit, when the batch writes them, so they are held for the shortest
-time. A service that needs an interim lock from a write (an insert that makes another request wait, a counter row
+**Locks.** A `for-update` or `for-no-key-update` find goes to the database and locks there, then sees the held writes.
+Either kind of locking find drops the transaction's missing keys and cached lists across all entities, including
+lists of selected fields. A list with matches can still lack a newly created row. For example, two requests can
+both miss a case, lock the same party and look up the case again. At read committed, the second request can now
+see the case the first committed while it waited. The transaction keeps its pending writes and individual rows
+already found by key. To refresh an existing row, lock that row itself.
+
+Creates, updates and deletes take their locks at commit when the batch writes them, keeping the lock time short.
+A service that needs an interim lock from a write (an insert that makes another request wait, a counter row
 created so the next one waits on it) takes it with a `for-update` find of a row that is there, or makes that row in a
 `force-new` call first (as `ChatServices.record#UserChange` makes a user's `ChatUserState` with `ensure#UserStates`),
 or runs without the cache. A very large operation may want its locks as it goes, and runs without it too.
@@ -175,6 +220,16 @@ needs and inserts a child of the locked one (an `Invoice` of the organization). 
 transaction's insert of a child row that is in flight, as `FOR UPDATE` would. The two attributes cannot both be true.
 Taking `FOR UPDATE` on a row the same transaction already holds no-key upgrades the lock, and that waits for the other
 transactions holding `FOR KEY SHARE` on the row (their uncommitted child inserts).
+
+**A lock and a transaction of its own.** A transaction never waits for itself, but a `force-new` call waits for its own
+caller, which waits for it, until the lock times out. On every database that is a call that writes or locks a row the
+caller holds. MySQL and MariaDB have no `FOR NO KEY UPDATE`, so there it is also a call that writes a row with a foreign
+key to one the caller locked, even with `for-no-key-update` (an organization's `Party`, a `ContactList`); Postgres lets
+it pass, so the specs do not show it. So before a `force-new` call, take no lock on a row that its own rows refer to: make such a row in the caller's transaction and give a transaction of
+its own only to what must stand or fail alone (the mail, the gateway's call), call it before the lock or after the commit
+(`runOnCommit`), or give the row's entity a `one-nofk` relationship when it is a log or a queue
+([Practices-App-Dev](../dev/Practices-App-Dev.md)). An update the caller made is not in the database before its commit, as
+its writes are held (above), but is with `service-facade@tx-cache` false or in a transaction that a `force-new` call began.
 
 **Errors.** An update of a row the transaction deleted or read as missing fails at once; one of a row it knows nothing
 of fails at the commit if it changes no row, as a direct update does. A create of a row the database has fails at the
@@ -222,6 +277,42 @@ a separate text field. Entity-auto update and store check the transition in the 
 `Default` when that field is empty. The field must be `create-only`: the flow is set when the row is made, so
 neither the same edit nor an earlier one can move the row into a flow that allows the transition.
 Without this attribute the existing check accepts a permitted transition from any flow.
+
+### A component's status flows and the instance's own
+
+`StatusFlow.managedBy` names the component that keeps a flow, in its seed data or by its own services (a case workflow is
+mr-mantle's, a flow for projects mr-boss's). A seed load writes it, so give each `StatusFlow` row of a component its name. A flow
+without it is the instance's own.
+
+Tools › Status Flows shows any flow as its statuses in order with an arrow for each transition, and both as lists. The Default flow has
+statuses of every type, so it is shown for one type at a time. Who may change records in Tools' data grid can also:
+
+- **Copy** a flow, a component's or the instance's own, under a name and an ID of its own. The copy has the statuses, the transitions
+  and the type. What a component keeps beside its flow (the roles of a project's moves, what a case's move needs) is not copied.
+- Change the instance's own flow: rename it, add a status, mark it as a first one, and take one out; draw an arrow from a status to
+  another, choose an arrow to name or remove it, and set a transition's order and permission with its **Edit**, at the arrow or in the list.
+- Delete the instance's own flow, once no record names it.
+
+A component's flow does not change there, and the refusal names the component. Where the component has settings for it, it is changed in
+them: a projects' flow in Projects, a case workflow in Customer Service. A copy is a separate flow, which no application takes by itself:
+a project takes only the projects' own flows, and a case only a case workflow. It is for records that name it (`Request.statusFlowId`,
+`WorkEffort.statusFlowId`).
+
+- A change counts at once, for the next change of a record's status. A record in a status that the flow no longer leaves stays in it.
+- A transition of any flow counts for an entity with no `status-flow-field`, also for a record that names a flow. So one added to a flow
+  of the instance's own is open to those records too, and one taken out of it, or kept for a permission in it, stays open while another flow
+  has it. Only `mantle.request.Request` has a `status-flow-field`: a request is held to the flow it names, or else to Default.
+- mr-mantle is stricter for work efforts (`WorkRules.js`). A work item of a project is held to its own flow. Other work (a project, a run,
+  a milestone) makes the moves of the flows that a component keeps, but for the projects' own; a flow with no `managedBy` opens its moves
+  only to work that names it.
+- A transition that another flow keeps for a permission, and that Default does not have for everyone, is refused without that permission, and
+  a copy leaves it out and says so.
+- The mark of a first status (`StatusFlowItem.isInitial`) is for an application that asks. Projects alone reads it, for the flows its
+  projects take; nothing else keeps a new record from another status.
+- A status bar shows the statuses that have a `StatusFlowItem` as the flow's stages. A flow has them for all of its statuses, for some (a
+  payable invoice leaves out the supplier's) or for none. A status that a change brings in gets one where the flow has any.
+
+The services are in `moqui.tools.StatusFlowServices`. None is remote.
 
 An edit of an `optimistic-lock="true"` entity must include the original `lastUpdatedStamp`. The update
 compares that value in SQL and advances the stamp by at least one tick. A service body can issue an

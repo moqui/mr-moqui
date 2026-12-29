@@ -116,6 +116,16 @@ pub(crate) fn take(key: &str, hold_ms: i64) -> Result<Taken, Error> {
     Ok(taken)
 }
 
+/// Take `key`, the id of a proof that is good one time (a DPoP proof, a client's assertion), for `hold_ms`: whether this
+/// is its first use on any member.
+///
+/// # Errors
+///
+/// When the table cannot be read or written: the caller refuses the request.
+pub fn take_once(key: &str, hold_ms: i64) -> Result<bool, Error> {
+    Ok(take(key, hold_ms)? == Taken::New)
+}
+
 /// The request of `key` was worked (`true`: kept as done until its time) or not (`false`: given back, so a retry goes
 /// through). A failure is logged.
 pub(crate) fn finish(key: &str, worked: bool) {

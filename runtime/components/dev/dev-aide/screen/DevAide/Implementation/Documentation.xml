@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- End User Documentation (plans/archive/Dev-HEMP.md H38): the Markdown pages of a component's docs/ (get#HempDocumentation), each
+    with the stories, activities and outlines it documents and where a link or its tag is missing, opened in the
+    Workspace's editor; and the stories and outlines with no page, for each a page made from it, its steps or sections as
+    headings, or one that is there linked (Documentation/Page.xml). A link and its tag in the page are written, and taken
+    out, together (Documentation/Documents.xml). XML form-lists and dialogs, so the terminal has it too (H7). -->
+<!-- hemp: dev-aide:outline/Documentation -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="End User Documentation" default-menu-index="6">
+    <parameter name="component"/>
+    <parameter name="rootId"/>
+
+    <actions>
+        <script><![CDATA[
+            const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+            const pick = lib.picker(component, rootId)
+            found = lib.read('org.moqui.devaide.HempArtifactServices.get#HempDocumentation', {component: pick.component, rootId: pick.rootId})
+            hempHead = lib.head(pick, found, '', 'End User Documentation')
+            mayWrite = !found.error && !found.readOnly
+            pageRows = (found.pages || []).map(page => {
+                const untagged = page.documents.filter(row => row.linked && !row.tagged).length
+                const unlinked = page.documents.filter(row => row.tagged && !row.linked).length
+                const notes = [page.missing ? 'not there' : '', untagged ? 'no tag for ' + untagged : '', unlinked ? 'no link for ' + unlinked : '']
+                return Object.assign({}, page, {pageUrl: page.missing ? '' : lib.workspaceUrl(page.rootId, page.path),
+                    documentsText: page.documentsText || 'nothing yet', noteText: notes.filter(note => note).join(', '),
+                    domId: String(page.file).replace(/[^A-Za-z0-9]/g, '_')})
+            })
+            anyNote = pageRows.some(row => row.noteText)
+            withoutRows = (found.without || []).map(row => Object.assign({}, row, {kindText: row.kind == 'story' ? 'Story' : 'Outline',
+                openUrl: lib.referenceUrl(row.reference, hempHead.component, hempHead.rootId), domId: String(row.reference).replace(/[^A-Za-z0-9]/g, '_')}))
+            pageParams = {component: hempHead.component, rootId: hempHead.rootId}
+            ]]></script>
+    </actions>
+    <widgets>
+        <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
+
+        <container style="row items-center q-gutter-x-sm q-mb-xs" id="DocumentationHead">
+            <label text="End User Documentation of ${hempHead.component}" type="h5" style="q-my-none"/>
+        </container>
+        <label type="p" condition="!hempHead.error" id="DocumentationCovered"
+                text="${found.storyDocumented || 0} of ${found.storyCount || 0} stories and ${found.outlineDocumented || 0} of ${found.outlineCount || 0} outlines have a page."/>
+        <label type="p" style="m-muted" condition="!pageRows.length &amp;&amp; !hempHead.error" id="DocumentationEmpty"
+                text="No page yet. The pages are the Markdown files of the component's docs directory: how a user does the activities of a story with the system. Make one from a story below: its steps are the page's headings."/>
+        <section name="Pages" condition="pageRows.length"><widgets>
+            <!-- hemp: dev-aide:outline/Documentation#eaxk7 -->
+            <form-list name="PageRows" list="pageRows" skip-form="true" paginate="false">
+                <field name="title">
+                    <conditional-field condition="pageUrl" title="Page"><link url="${pageUrl}" url-type="plain" text="${title}" link-type="anchor"
+                            tooltip="Open the page in the Workspace"/></conditional-field>
+                    <default-field title="Page"><display/></default-field></field>
+                <field name="file"><default-field title="File"><display/></default-field></field>
+                <field name="documentsText"><default-field title="Documents"><display/></default-field></field>
+                <field name="noteText" hide="!anyNote"><default-field title="Note"><display style="text-warning"/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <dynamic-dialog id="Documents_${domId}" button-text="Documents" title="What the page documents" transition="Documents"
+                            parameter-map="Object.assign({file: file}, pageParams)"/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="file"/><field-ref name="documentsText"/></column>
+                    <column><field-ref name="noteText"/><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+
+        <section name="Without" condition="withoutRows.length"><widgets>
+            <container style="row items-center q-mx-sm q-mt-md" id="WithoutHead">
+                <label type="h6" text="Stories and outlines with no page" style="q-my-none"/>
+            </container>
+            <!-- hemp: dev-aide:outline/Documentation#e58p8 -->
+            <form-list name="WithoutRows" list="withoutRows" skip-form="true" paginate="false">
+                <field name="kindText"><default-field title="Kind"><display/></default-field></field>
+                <field name="title">
+                    <conditional-field condition="openUrl" title="Story or outline"><link url="${openUrl}" url-type="plain" text="${title || name}" link-type="anchor"/></conditional-field>
+                    <default-field title="Story or outline"><display text="${title || name}"/></default-field></field>
+                <field name="rowActions" align="right"><default-field title="">
+                    <dynamic-dialog id="Page_${domId}" button-text="Add page" title="A page for it" transition="Page" condition="mayWrite"
+                            parameter-map="Object.assign({reference: reference}, pageParams)"/></default-field></field>
+                <columns type="mobile">
+                    <column><field-ref name="title"/><field-ref name="kindText"/></column>
+                    <column><field-ref name="rowActions"/></column>
+                </columns>
+            </form-list>
+        </widgets></section>
+    </widgets>
+</screen>

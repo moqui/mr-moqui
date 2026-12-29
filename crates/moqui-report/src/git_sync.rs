@@ -308,7 +308,11 @@ pub fn push(factory: &Arc<ExecutionContextFactory>, sync: &Json) -> Result<Json,
 }
 
 /// Save each file of the sync's directory that differs from its definition, by its id, into the sync's folder.
-pub fn pull(factory: &Arc<ExecutionContextFactory>, sync: &Json) -> Result<Json, Error> {
+/// The SQL of a workbook pulled asks nobody by the repository's own event, whose files came by its push rules; `asks`: a person
+/// pulls, who is asked as for saving it.
+pub fn pull(factory: &Arc<ExecutionContextFactory>, sync: &Json, asks: bool) -> Result<Json, Error> {
+    let _sql = (!asks || moqui_core::service::OpenedTool::SqlRunner.needs_no_sign_in())
+        .then(moqui_core::service::SavedSql::enter);
     let sync_id = text(sync, "syncId", "");
     let result = as_sync_user(factory, sync, |ec| {
         let (repository, path, folder) = (
@@ -697,7 +701,7 @@ pub fn push_sync(ec: &ExecutionContext, _service: &ServiceInfo<'_>, params: &Par
 pub fn pull_sync(ec: &ExecutionContext, _service: &ServiceInfo<'_>, params: &Parameters) -> Result<Parameters, Error> {
     authorize()?;
     let sync = read_sync(ec, text(&input(params), "syncId", ""))?;
-    pull(ec.factory(), &sync).map(output)
+    pull(ec.factory(), &sync, true).map(output)
 }
 
 /// For the gitECA of a push or fetch: pull every enabled sync of the repository, when its default branch changed. A
@@ -726,7 +730,7 @@ pub fn pull_repository(
     };
     let mut pulled = 0;
     for sync in &syncs {
-        match pull(ec.factory(), sync) {
+        match pull(ec.factory(), sync, false) {
             Ok(_) => pulled += 1,
             Err(error) => {
                 tracing::error!(sync = ?sync["syncId"], %repository, %error, "git sync pull failed; pulling the other syncs")

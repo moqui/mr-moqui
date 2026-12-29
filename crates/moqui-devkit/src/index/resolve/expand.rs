@@ -37,6 +37,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use moqui_db::json_field::{JsonKey, CUSTOM_FIELDS, JSON_TYPE};
+
 use super::{entity_auto, AutoField, Method, Resolver, FIND_DEPTH};
 use crate::index::extract::{
     extended_form, extended_location, parameter_id, parse_parameter_id, short_of, split_marks, ArtifactRow, BindingRow,
@@ -766,6 +768,8 @@ impl Resolver {
         for alias in declared {
             let source = alias.entity_alias.as_deref().and_then(|member| {
                 let field = alias.field.as_deref().unwrap_or(&alias.name);
+                // an alias of a key of a json field is from the field
+                let field = JsonKey::split(field).map_or(field, |(field, _)| field);
                 let (entity, fields) = members.get(member)?;
                 let found = fields.iter().find(|known| known.name == field)?;
                 Some((format!("field:{entity}.{field}"), found))
@@ -801,7 +805,10 @@ impl Resolver {
                 continue;
             };
             for field in fields {
-                if field.name == "lastUpdatedStamp" || excludes.contains(&field.name.as_str()) {
+                if field.name == "lastUpdatedStamp"
+                    || field.name == CUSTOM_FIELDS
+                    || excludes.contains(&field.name.as_str())
+                {
                     continue;
                 }
                 let name = match prefix {
@@ -1267,7 +1274,7 @@ impl Resolver {
                     "nonpk" => !field.pk,
                     _ => true,
                 };
-                if !take || excludes.contains(&field.name.as_str()) {
+                if !take || field.name == CUSTOM_FIELDS || excludes.contains(&field.name.as_str()) {
                     continue;
                 }
                 let param = FullParam {
@@ -1365,7 +1372,11 @@ impl Resolver {
                     _ => true,
                 };
                 let name = format!("{parent}.{}", field.name);
-                if !take || excludes.contains(&field.name.as_str()) || declared.contains(&name.as_str()) {
+                if !take
+                    || field.name == CUSTOM_FIELDS
+                    || excludes.contains(&field.name.as_str())
+                    || declared.contains(&name.as_str())
+                {
                     continue;
                 }
                 let param = FullParam {
@@ -1466,6 +1477,10 @@ impl Resolver {
                         if !(if field.pk { pk } else { nonpk }) || excludes.contains(&field.name.as_str()) {
                             continue;
                         }
+                        // a json field has no widget
+                        if field.kind == JSON_TYPE {
+                            continue;
+                        }
                         if form_list && LONG_TEXT.contains(&field.kind.as_str()) {
                             continue;
                         }
@@ -1514,6 +1529,9 @@ impl Resolver {
                         }
                     } else if let Some(full) = entity_auto(service).and_then(|(_, noun)| self.entity(noun)) {
                         for field in self.ordered_fields(&full) {
+                            if field.kind == JSON_TYPE {
+                                continue;
+                            }
                             if form_list && LONG_TEXT.contains(&field.kind.as_str()) {
                                 continue;
                             }

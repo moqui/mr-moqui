@@ -9,6 +9,9 @@ const s = assist.state;
 
 let calls = [];
 let answers = {};
+// dialogs, menus and the drawer open and close at once
+[Quasar.QDialog, Quasar.QMenu].forEach((one) => { one.props.transitionDuration.default = 0; });
+document.head.appendChild(document.createElement("style")).textContent = ".q-drawer, .q-header, .q-page-container { transition: none !important; }";
 assist.call = (name, params) => {
     calls.push(Object.assign({ name }, params));
     return Promise.resolve().then(() => (answers[name] ? answers[name](params || {}) : {}));
@@ -32,7 +35,9 @@ s.available = true;
 s.bootstrap = { agents: [{ agentId: "dev", name: "Dev Assist" }], features: {} };
 s.agentId = "dev";
 
-const settle = async () => { for (let i = 0; i < 5; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); } };
+const settle = () => settled(5);
+// for what comes a moment later; the check after it says what is wrong when it does not come
+const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10)); await settle(); };
 const $ = (selector, el) => (el || document).querySelector(selector);
 const worker = (id) => $('[data-assist-worker="' + id + '"]');
 const button = (el, action) => $('[data-assist-action="' + action + '"]', el);
@@ -50,6 +55,14 @@ const conversation = (tasks, more) => Object.assign({ conversation: { conversati
     items: [{ messageId: "M1", seq: 1, role: "user", runId: "R1", parts: [{ kind: "text", text: "Plan it" }] }, { messageId: "M2", seq: 2, role: "assistant", runId: "R1", parts: [{ kind: "text", text: "They are at it." },
         { kind: "tool-call", toolCallId: "call1", name: "delegate_task", title: "delegate_task · explore: Task 1" }, { kind: "tool-call", toolCallId: "other", name: "search", title: "search · stores" }] }],
     tasks, pending: { questions: [QUESTION] } }, more);
+// the drawer is in its place a frame after it opens
+const inPlace = async () => {
+    for (let i = 0; i < 200; i++) {
+        const box = $("#m-assist-drawer").getBoundingClientRect();
+        if (box.width > 0 && box.right <= innerWidth + 1) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+};
 const open = async (tasks, more) => {
     calls = [];
     s.error = "";
@@ -57,6 +70,7 @@ const open = async (tasks, more) => {
     await assist.load("C0");
     assist.openDrawer();
     await settle();
+    await inPlace();
 };
 
 test("one card for the tasks of a run: each worker's state, line, time, spend and model; a question under its title; a finished one is one line", async () => {
@@ -150,8 +164,7 @@ test("an answer that waits is whole and plain text, says where it would go, and 
     answers.taskAnswer = () => Promise.reject({ status: 409, errors: "this was decided already" });
     answers.conversation = () => conversation([THREE[0], THREE[1], task("3", { state: "completed", delivery: "delivered", sentAs: "send" })]);
     button(box(), "worker-send").click();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    await settle();
+    await until(() => s.error && !box());
     assert.equal(s.error, "this was decided already");
     assert.ok(!box() && /You sent its answer/.test(said(worker("3"))));
     // asked again, with what was taken out; from a text of theirs; and with nowhere known to send it, it is only told as done
@@ -174,13 +187,12 @@ test("a worker's thread is read in place with a way back to its card, and a link
     const child = { conversation: { conversationId: "C3", title: "Task 3", agentId: "explore", openedFrom: { conversationId: "C0", title: "The move", taskId: "3", taskTitle: "Task 3" } }, items: [], tasks: [], pending: {} };
     answers.conversation = (params) => (params.conversationId === "C3" ? child : conversation(THREE));
     button(worker("3"), "worker-open").click();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await settle();
-    assert.ok(document.activeElement === button(document, "worker-back"));
+    const back = () => button(document, "worker-back");
+    await until(() => back() && document.activeElement === back());
+    assert.ok(document.activeElement === back());
     assert.ok(!$("#m-assist-composer") && said($("#m-assist-worker-bar")).startsWith("You read the thread of a worker: Task 3"));
     button(document, "worker-back").click();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await settle();
+    await until(() => worker("3") && document.activeElement === worker("3"));
     assert.ok($("#m-assist-composer") && document.activeElement === worker("3"));
     assert.deepEqual(assist.workers.linkOf("/qapps?assist=C0&assistTask=3"), { conversationId: "C0", taskId: "3" });
     assert.equal(assist.workers.linkOf("/qapps/tools?x=1"), null);
@@ -189,8 +201,7 @@ test("a worker's thread is read in place with a way back to its card, and a link
     assist.newConversation();
     calls = [];
     moqui.linkNotifyAction("/qapps?assist=C0&assistTask=3").handler();
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    await settle();
+    await until(() => s.convo.conversationId === "C0" && worker("3") && document.activeElement === worker("3"));
     assert.ok(!made("setUrl").length && s.convo.conversationId === "C0" && document.activeElement === worker("3"));
     moqui.openLink("/qapps/tools?assist=C0");
     assert.deepEqual(made("setUrl"), [{ name: "setUrl", url: "/qapps/tools?assist=C0" }]);
@@ -221,8 +232,36 @@ test("the header has room for the agent's name: the page's actions, and at a pho
     assert.deepEqual([await at(420), await at(360)], [true, false]);
     assert.ok(!$("[data-assist-page-action]", header));
     $("#m-assist-menu").click();
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    await settle();
+    await until(() => $(".q-menu #m-assist-history"));
     assert.deepEqual(Array.from(document.querySelectorAll(".q-menu [data-assist-page-action]")).map((item) => item.lastElementChild.textContent.trim()), ["Design this page", "Add to a dashboard"]);
     assert.ok($(".q-menu #m-assist-history"));
+    // The page header uses the margins for buttons below 700px so Assist stays whole.
+    const frame = document.createElement("iframe");
+    frame.style.border = "0";
+    document.body.appendChild(frame);
+    const inner = frame.contentDocument;
+    inner.body.innerHTML = '<div id="top"><div class="q-toolbar"><hr class="m-header-divider"></div></div>';
+    for (const href of ["/libs/quasar/quasar.prod.css", "/css/WebrootVue.qvt.css"]) {
+        await new Promise((resolve) => { const link = inner.createElement("link"); link.rel = "stylesheet"; link.href = href; link.onload = resolve; inner.head.appendChild(link); });
+    }
+    const looks = (width) => { frame.style.width = width + "px"; const of = (selector) => frame.contentWindow.getComputedStyle(inner.querySelector(selector)); return [of(".q-toolbar").paddingRight, of(".m-header-divider").display === "none"]; };
+    assert.deepEqual([looks(360), looks(500), looks(699), looks(700)], [["4px", true], ["4px", true], ["4px", true], ["12px", false]]);
+    frame.remove();
+});
+
+test("an approval says how many hidden characters are in it, and a plan is edited as it is and not with the marks", async () => {
+    const hidden = { count: 2, names: "U+202E right-to-left override, U+200B zero width space" };
+    const card = (more) => Object.assign({ approvalId: "A1", runId: "R1", status: "pending", summary: "Send <U+202E>it", hidden }, more);
+    const shown = () => $('[data-approval-id="A1"]');
+    await open([], { pending: { approvals: [card({ targetKind: "service", changes: [{ field: "text", label: "text", current: "", proposed: "a<U+200B>b" }] })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "2 hidden characters in this: " + hidden.names);
+    assert.ok(/Send <U\+202E>it/.test(said(shown())) && /a<U\+200B>b/.test(said(shown())));
+    await open([], { pending: { approvals: [card({ hidden: { count: 1, names: "x" } })] } });
+    assert.equal(said($("[data-assist-hidden]", shown())), "1 hidden character in this: x");
+    // the form gets the value as it is, and the card of the hand-off shows the marks
+    await open([], { pending: { handoffs: [{ handoffId: "H1", status: "watching", form: "F", hidden, values: [{ field: "a", label: "a", value: "b\u200bc", shown: "b<U+200B>c" }, { field: "d", label: "d", value: "e" }] }] } });
+    assert.ok(/a: b<U\+200B>c/.test(said($("#m-assist-handoff"))) && /d: e/.test(said($("#m-assist-handoff"))));
+    assert.ok(/^2 hidden/.test(said($("[data-assist-hidden]", $("#m-assist-handoff")))));
+    await open([], { pending: { approvals: [card({ hidden: null })] } });
+    assert.ok(!$("[data-assist-hidden]", shown()));
 });

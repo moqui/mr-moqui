@@ -15,7 +15,7 @@
 use moqui_lib::node::MNode;
 
 use super::{client_libraries, merge_extend, Extended, ScreenDef, SectionKind};
-use crate::context::ExecutionContextFactory;
+use crate::context::{ComponentInfo, ExecutionContextFactory};
 
 fn names_in(node: &MNode) -> Vec<String> {
     node.children()
@@ -59,6 +59,74 @@ fn a_screen_extend_adds_client_libraries_by_library_and_mode() {
         .unwrap();
         assert!(client_libraries(&screen, "test").is_err(), "{bad}");
     }
+}
+
+/// The file of a component's screen-extend of a screen: the full path, or the short one where only that is there, so what
+/// writes an extension writes the file the render reads.
+#[test]
+fn a_screen_extend_is_written_where_the_render_reads_it() {
+    let location = "component://up/screen/Things/Edit.xml";
+    let (full, short) = (
+        "screen-extend/up/screen/Things/Edit.xml",
+        "screen-extend/Things/Edit.xml",
+    );
+    let site = std::env::temp_dir().join(format!("moqui-screen-extend-path-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&site);
+    let write = |path: &str| {
+        std::fs::create_dir_all(site.join(path).parent().unwrap()).unwrap();
+        std::fs::write(site.join(path), "<screen-extend/>").unwrap();
+    };
+    let of = |location: &str| super::screen_extend_path(&site, location);
+    assert_eq!(of(location), full);
+    write(short);
+    assert_eq!(of(location), short);
+    // a screen that is in no component's screen directory has the full path only
+    assert_eq!(
+        of("component://up/template/Edit.xml"),
+        "screen-extend/up/template/Edit.xml"
+    );
+    write(full);
+    assert_eq!(of(location), full);
+    let _ = std::fs::remove_dir_all(&site);
+}
+
+/// The screens a screen-extend file extends: the one of its full path; at the short path, each component's screen there,
+/// but not one that is extended at the full path too, which is read instead.
+#[test]
+fn a_screen_extend_names_its_screen_by_the_full_path_or_the_screens_that_the_short_one_fits() {
+    let dir = std::env::temp_dir().join(format!("moqui-extended-screens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |path: &str| {
+        std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(path), "<screen/>").unwrap();
+    };
+    let components = ["up", "other", "site"].map(|name| ComponentInfo {
+        name: name.to_string(),
+        version: String::new(),
+        location: dir.join(name),
+        depends_on: Vec::new(),
+        purposes: Vec::new(),
+    });
+    let of = |path: &str| super::extended_screens(&components, &format!("component://site/screen-extend/{path}"));
+    write("up/screen/Things/Edit.xml");
+    assert_eq!(
+        of("up/screen/Things/Edit.xml"),
+        ["component://up/screen/Things/Edit.xml"]
+    );
+    assert_eq!(of("Things/Edit.xml"), ["component://up/screen/Things/Edit.xml"]);
+    assert!(of("Things/Gone.xml").is_empty() && of("up/screen/Things/Gone.xml").is_empty());
+    write("other/screen/Things/Edit.xml");
+    assert_eq!(
+        of("Things/Edit.xml"),
+        [
+            "component://up/screen/Things/Edit.xml",
+            "component://other/screen/Things/Edit.xml"
+        ]
+    );
+    write("site/screen-extend/other/screen/Things/Edit.xml");
+    assert_eq!(of("Things/Edit.xml"), ["component://up/screen/Things/Edit.xml"]);
+    assert!(super::extended_screens(&components, "component://up/screen/Things/Edit.xml").is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `widgets-extend where="prepend|append"` puts its widgets first or last inside the named element: a section's
@@ -131,6 +199,8 @@ fn shell_providers_merge_by_element_and_key() {
                 <keymap scope="app"><key keys="g i" label="Inbox" screen="Inbox"/></keymap>
                 <inbox-source name="framework.email" service="a.find#EmailThreads"/>
                 <page-action label="Customize" agent="dev"/>
+                <file-opener name="page" label="Make a page" screen="PageImport" extensions="docx"/>
+                <file-opener name="map" label="Open in Maps" screen="maps/Browse" extensions="gpx"/>
             </shell-providers></screen>"#,
     )
     .unwrap();
@@ -142,6 +212,7 @@ fn shell_providers_merge_by_element_and_key() {
                 <inbox-source name="boss.internal" service="b.find#InboxThreads" sequence="10"/>
                 <quick-create kind="task" label="Task" screen="Tasks/New"/>
                 <page-action label="Customize again" agent="dev"/>
+                <file-opener name="page" label="Import" screen="Other" extensions="docx,odt"/>
             </shell-providers></screen-extend>"#,
     )
     .unwrap();
@@ -186,6 +257,63 @@ fn shell_providers_merge_by_element_and_key() {
         "a page-action is keyed by screen and agent, not its label"
     );
     assert_eq!(providers.page_actions[0].label, "Customize again");
+    let openers: Vec<(&str, &str, &[String])> = providers
+        .file_openers
+        .iter()
+        .map(|link| (link.kind.as_str(), link.screen.as_str(), link.extensions.as_slice()))
+        .collect();
+    let extensions = ["docx".to_string(), "odt".to_string()];
+    assert_eq!(
+        openers,
+        [
+            ("page", "Other", &extensions[..]),
+            ("map", "maps/Browse", &["gpx".to_string()][..])
+        ]
+    );
+}
+
+/// The suite and the context service a screen-extend says are the screen's, and its `shell-suite` replaces the screen's whole; one that
+/// says none leaves them. A `shell-suite` with no suite is none.
+#[test]
+fn a_screen_extend_says_the_suite_of_the_providers() {
+    let parse = |text: &str| MNode::parse_text("s", text).unwrap();
+    let screen = parse(
+        r#"<screen><shell-providers suite="one" context-service="a.enter#One"><shell-suite tray-today="One/Today" mail-screen="One/Mail"/>
+        </shell-providers></screen>"#,
+    );
+    let of = |screen: &MNode| crate::screen::shell::ShellProviders::of(screen, "test").unwrap();
+    merge_extend(
+        &screen,
+        &parse(r#"<screen-extend><shell-providers><notification-topic topic="A"/></shell-providers></screen-extend>"#),
+        "test",
+        &mut Extended::default(),
+    );
+    let providers = of(&screen);
+    assert_eq!(
+        (providers.suite.as_str(), providers.context_service.as_str()),
+        ("one", "a.enter#One")
+    );
+    assert_eq!(providers.shell_suite.unwrap().screen("mailScreen"), Some("One/Mail"));
+    merge_extend(
+        &screen,
+        &parse(
+            r#"<screen-extend><shell-providers suite="two"><shell-suite tray-today="Two/Today"/></shell-providers></screen-extend>"#,
+        ),
+        "test",
+        &mut Extended::default(),
+    );
+    let providers = of(&screen);
+    assert_eq!(
+        (providers.suite.as_str(), providers.context_service.as_str()),
+        ("two", "a.enter#One")
+    );
+    let shell = providers.shell_suite.unwrap();
+    assert_eq!(
+        (shell.screen("trayToday"), shell.screen("mailScreen")),
+        (Some("Two/Today"), None)
+    );
+    let none = parse(r#"<screen><shell-providers><shell-suite tray-today="One/Today"/></shell-providers></screen>"#);
+    assert!(of(&none).shell_suite.is_none());
 }
 
 /// A screen with no `shell-providers` takes the extension's whole; `ext-action`s merge by name.

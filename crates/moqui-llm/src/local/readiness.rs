@@ -30,7 +30,7 @@ use moqui_core::llm_hooks::RustServiceFn;
 use moqui_core::rust_service;
 
 use super::{engine_for, is_fake, is_local, LocalError};
-use crate::registry::Registry;
+use crate::registry::{Registry, Source};
 
 /// The provider key and the check key of the summary.
 pub const PROVIDER: &str = "llm.localModels";
@@ -51,16 +51,114 @@ pub struct Check {
     pub reason: Option<&'static str>,
     pub message: String,
     pub subject: String,
+    pub fix_route: &'static str,
 }
 
-/// The checks of `registry`'s bindings: one per feature bound to a local model, or one saying none is.
+/// The checks of the local and managed bindings, without contacting any helper.
 pub fn checks(registry: &Registry) -> Vec<Check> {
+    check_bindings(registry, &BTreeMap::new())
+}
+
+struct Seen {
+    last: i64,
+    status: serde_json::Value,
+}
+
+fn context_problem(expected: Option<u32>, actual: Option<u64>) -> Option<String> {
+    let (expected, actual) = (expected?, actual?);
+    (u64::from(expected)>actual).then(||format!("The registered context is {expected} tokens but the model supports {actual}. Reduce the model's context window or increase the helper setting."))
+}
+
+fn check_bindings(registry: &Registry, helpers: &BTreeMap<String, Seen>) -> Vec<Check> {
     let engine = engine_state();
     let mut checks = Vec::new();
-    for feature in registry.bindings.keys() {
-        let Ok(target) = registry.resolve_feature(feature) else {
+    let now = jiff::Timestamp::now().as_millisecond();
+    for (feature, binding) in &registry.bindings {
+        // The stock conf binds features to an empty provider name until a site chooses a model.
+        // A missing model or a database override still needs attention.
+        if binding.source == Source::Conf
+            && binding.conf.model == "default"
+            && binding.conf.fallback.is_none()
+            && registry
+                .models
+                .get("default")
+                .is_some_and(|m| m.source == Source::Conf && m.conf.endpoint == "default" && m.conf.name.is_empty())
+        {
             continue;
+        }
+        let managed = registry
+            .models
+            .get(&binding.conf.model)
+            .is_some_and(|m| m.conf.endpoint == crate::helpers::pool::POOL);
+        let warning = |reason, message: String| Check {
+            key: format!("{PROVIDER}.{feature}"),
+            title: format!("Model for {feature}"),
+            state: "warning",
+            reason: Some(reason),
+            message,
+            subject: format!("Feature {feature}"),
+            fix_route: if managed { "llmHelpers" } else { "llmModels" },
         };
+        let target = match registry.resolve_feature(feature) {
+            Err(error) => {
+                checks.push(warning("UNRESOLVED_BINDING", error.to_string()));
+                continue;
+            }
+            Ok(target) => target,
+        };
+        if let Some(first) = &target.fell_back_from {
+            checks.push(warning("FALLBACK",format!("Feature {feature} uses {} because {first} is unavailable. Check its endpoint and Local Only eligibility.",target.model.id)));
+            continue;
+        }
+        if managed {
+            let mut problems = Vec::new();
+            let local_only = registry.local_only(Some(feature), false);
+            for member in registry
+                .pools
+                .get(&target.model.id)
+                .into_iter()
+                .flatten()
+                .filter(|member| !local_only || member.endpoint.local)
+            {
+                let Some(id) = member.endpoint.helper_id.as_ref() else {
+                    continue;
+                };
+                let Some(seen) = helpers.get(id) else { continue };
+                // A freshness hint for the operator only. Routing does not depend on this interval.
+                if seen.last < now - 86_400_000 {
+                    problems.push(format!("{id} has not been checked in 24 hours. Refresh it on Helpers."));
+                }
+                let model = seen.status["models"]
+                    .as_array()
+                    .and_then(|models| models.iter().find(|m| m["id"] == target.model.name));
+                if let Some(model) = model {
+                    if let Some(why) = model["mode"]
+                        .as_str()
+                        .and_then(|mode| super::admin::mode_problem(feature, mode))
+                        .or_else(|| context_problem(target.model.context_window, model["contextLength"].as_u64()))
+                    {
+                        problems.push(format!("{id}: {why}"));
+                    }
+                } else {
+                    problems.push(format!(
+                        "{id} no longer offers {}. Refresh the model list.",
+                        target.model.name
+                    ));
+                }
+            }
+            if problems.is_empty() {
+                let mut available = warning(
+                    "READY",
+                    format!("Feature {feature} has an eligible helper for {}", target.model.name),
+                );
+                available.state = "ready";
+                available.reason = None;
+                checks.push(available);
+            } else {
+                checks.push(warning("HELPER_BINDING", problems.join(" ")));
+            }
+            continue;
+        }
         if !is_local(&target) || is_fake(&target.model.name) {
             continue;
         }
@@ -95,11 +193,19 @@ pub fn checks(registry: &Registry) -> Vec<Check> {
                             "Feature {feature} is bound to {name}, which is in no model catalog (a component's ml/catalog.json)"
                         ),
                     )
+                } else if let Some(why) = local
+                    .mode(model)
+                    .and_then(|mode| super::admin::mode_problem(feature, &mode))
+                {
+                    ("warning", Some("MODE_MISMATCH"), why)
+                } else if let Some(why) = context_problem(model.context_window, local.known_context(model)) {
+                    ("warning", Some("CONTEXT_MISMATCH"), why)
                 } else if !status.downloaded {
                     (
                         "warning",
                         Some("NOT_DOWNLOADED"),
                         match (files_of(name), arrives) {
+                            (Files::InPlace,_)=>format!("Feature {feature} uses {name} in place. Supply the missing files in that read-only directory or detach it and download the model."),
                             (Files::Refused(why), _) => format!(
                                 "Feature {feature} is bound to {name}, which has no files to read until its files \
                                  location is put right or cleared: {why}"
@@ -142,6 +248,7 @@ pub fn checks(registry: &Registry) -> Vec<Check> {
             reason,
             message,
             subject: format!("Feature {feature}"),
+            fix_route: "llmBuiltIn",
         });
     }
     if checks.is_empty() {
@@ -152,6 +259,7 @@ pub fn checks(registry: &Registry) -> Vec<Check> {
             reason: None,
             message: "No feature is bound to a model on the built-in engine".to_string(),
             subject: "Instance".to_string(),
+            fix_route: "llmModels",
         });
     }
     checks
@@ -169,6 +277,7 @@ enum Arrives {
 /// Where a model's files are (a build without the engine has none).
 #[cfg_attr(not(feature = "ml"), allow(dead_code))]
 enum Files {
+    InPlace,
     /// Its directory in the store.
     Store(std::path::PathBuf),
     /// Its own files location.
@@ -184,6 +293,9 @@ fn files_of(name: &str) -> Files {
         let store = engine.store();
         if let Some(why) = store.files_refused(name) {
             return Files::Refused(why);
+        }
+        if store.is_in_place(name) {
+            return Files::InPlace;
         }
         if let Some(dir) = store.files_location(name) {
             return Files::Own(dir);
@@ -229,13 +341,32 @@ pub(crate) fn check_local_model_readiness(parameters: &Parameters, facade: &Enti
     let llm = ExecutionContext::with_current(|ec| crate::facade(ec.factory()))
         .ok_or_else(|| LibError::new("no execution context"))?;
     let registry = llm.registry(facade);
-    let list = checks(&registry)
+    let mut helpers = BTreeMap::new();
+    if !registry.pools.is_empty() {
+        let rows = facade
+            .find(crate::helpers::HELPER)?
+            .use_cache(true)
+            .disable_authz()
+            .list()?;
+        for h in rows.values() {
+            let Some(id) = crate::text_of(h, "helperId") else {
+                continue;
+            };
+            let last = h.get("lastSeen").and_then(crate::millis_of).unwrap_or_default();
+            let status = crate::text_of(h, "statusJson")
+                .and_then(|s| serde_json::from_str(&s).ok())
+                .unwrap_or_default();
+            helpers.insert(id, Seen { last, status });
+        }
+    }
+    let list = check_bindings(&registry, &helpers)
         .into_iter()
         .map(|check| {
             let mut map = ValueMap::default();
             map.insert("checkKey".to_string(), Value::string(check.key));
             map.insert("title".to_string(), Value::string(check.title));
             map.insert("state".to_string(), Value::string(check.state));
+            map.insert("fixRoute".to_string(), Value::string(check.fix_route));
             map.insert(
                 "reasonCode".to_string(),
                 check.reason.map_or(Value::Null, Value::string),

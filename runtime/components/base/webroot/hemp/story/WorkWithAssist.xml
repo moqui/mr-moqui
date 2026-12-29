@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Agent work on something together"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The Assist drawer (docs/ai/Assist.md). Runs, rights and approvals are in
+        framework:story/AgentWork.</description>
+    <activity id="aakbt" actors="framework:User">
+        <action>asks for something, in writing or by voice, with files if they like</action>
+    </activity>
+    <activity id="ab82z" actors="framework:User">
+        <action>decides how freely the Agent may work, or that it only plans</action>
+    </activity>
+    <activity id="afuj1" actors="framework:Agent">
+        <action>answers, and says what it looked at</action>
+    </activity>
+    <activity id="a20pi" actors="framework:Agent">
+        <condition>If something is not clear</condition>
+        <action>asks the user</action>
+    </activity>
+    <activity id="a93ok" actors="framework:User">
+        <action>follows on their own page what the Agent does</action>
+    </activity>
+    <activity id="acrlf" actors="framework:Agent">
+        <action>proposes a change</action>
+    </activity>
+    <activity id="a06yw" actors="framework:User">
+        <action>reviews the change as it would be made, and approves, corrects or refuses it</action>
+    </activity>
+    <activity id="a4i52" actors="framework:User">
+        <condition>If they would rather finish it themselves</condition>
+        <action>takes over the form the Agent has filled</action>
+    </activity>
+    <activity id="avmii" actors="framework:User">
+        <condition>If a change can be taken back</condition>
+        <action>takes it back</action>
+    </activity>
+    <activity id="anbuz" actors="framework:User">
+        <action>stops the Agent</action>
+    </activity>
+    <break/>
+    <activity id="avokr" actors="framework:User">
+        <action>finds an earlier conversation, and names, exports or archives it</action>
+    </activity>
+    <activity id="ai8d9" actors="framework:User">
+        <action>attaches a conversation to the record it is about</action>
+    </activity>
+    <activity id="afmph" actors="framework:User">
+        <action>reviews what waits for their word</action>
+    </activity>
+    <activity id="awion" actors="framework:User">
+        <action>reviews what the Agent remembers of them, and corrects it</action>
+    </activity>
+    <activity id="at4zy" actors="framework:User">
+        <condition>If the Agent did something they will want again</condition>
+        <action>saves how it was done as a skill, and shares it for review</action>
+    </activity>
+    <activity id="ai6pk" actors="framework:User">
+        <action>says whether an answer was of use</action>
+    </activity>
+    <break/>
+    <activity id="a3prh" actors="framework:Agent">
+        <condition>If an answer is better seen than read</condition>
+        <action>draws a page of figures, lists or forms for it</action>
+    </activity>
+    <activity id="arf7x" actors="framework:User">
+        <action>works with that page and changes it</action>
+    </activity>
+</process-story>

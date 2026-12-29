@@ -88,6 +88,8 @@ pub struct RenderOptions {
     /// the gate open a transition runs fenced rather than held: an agent's lookups (a drop-down's options, a value, a
     /// dialog's body) render so, and one whose actions write fails at the fence.
     pub write_fence: bool,
+    /// What the render reads is noted for its caller ([`crate::watch::noted`]), as a tab's own render is for the tab.
+    pub noted: bool,
 }
 
 /// A transition the gate held: what the approval card shows and what its hash covers.

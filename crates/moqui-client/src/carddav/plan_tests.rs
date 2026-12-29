@@ -40,6 +40,8 @@ struct Fake {
     tick: RefCell<u32>,
     /// The id a PUT's photo is kept under (`X-MOQUI-ID`), as Mantle gives a new photo one.
     photo_id: RefCell<Option<String>>,
+    /// Books that are there though the home does not list them.
+    unlisted: RefCell<Vec<String>>,
     /// A PUT answers no `ETag`, as a server does when it stored the card otherwise than sent.
     no_etag: RefCell<bool>,
 }
@@ -114,6 +116,12 @@ impl Dav for Fake {
                 .map(|(href, (etag, _))| (href.clone(), etag.clone()))
                 .collect(),
         })
+    }
+
+    fn has_book(&self, book: &str) -> Result<bool, DavError> {
+        self.asked.borrow_mut().push(format!("has {book}"));
+        Ok(self.books.borrow().iter().any(|known| known.href == book)
+            || self.unlisted.borrow().iter().any(|known| known == book))
     }
 
     fn multiget(&self, book: &str, hrefs: &[String]) -> Result<Vec<Fetched>, DavError> {
@@ -235,7 +243,11 @@ fn synced(fake: &Fake) -> LocalState {
             ..LocalContact::default()
         })
         .collect();
-    LocalState { groups, contacts }
+    LocalState {
+        groups,
+        contacts,
+        ..LocalState::default()
+    }
 }
 
 fn contact_mut<'a>(local: &'a mut LocalState, href: &str) -> &'a mut LocalContact {
@@ -556,6 +568,52 @@ fn a_gone_book_takes_its_group_and_contacts_and_a_401_stops_the_sync() {
 }
 
 #[test]
+fn a_book_left_out_of_the_list_but_still_there_keeps_its_contacts_and_edits() {
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    fake.card(&format!("{MINE}b.vcf"), "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Ann Edited");
+    fake.books.borrow_mut().retain(|book| book.href != MINE);
+    fake.unlisted.borrow_mut().push(MINE.to_string());
+    let plan = super::plan(&fake, &local).unwrap();
+    assert!(plan.deletes.is_empty() && plan.groups_remove.is_empty() && plan.clean.is_empty());
+    assert!(fake.puts.borrow().is_empty());
+    assert_eq!(plan.stats.failed, 1);
+    // listed again: the edit goes up
+    fake.add_book(MINE, "Contacts", "c1", false);
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!((plan.stats.uploaded, plan.stats.failed), (1, 0));
+    assert_eq!(plan.clean[0].source_id, format!("{MINE}a.vcf"));
+}
+
+#[test]
+fn an_edit_not_sent_when_its_book_went_goes_up_to_the_default_book() {
+    const OLD: &str = "/dav/addressbooks/joe/OLD/";
+    let fake = Fake::new();
+    fake.add_book(OLD, "Old", "o1", false);
+    fake.card(&format!("{OLD}a.vcf"), "\"1\"", "Ann");
+    fake.card(&format!("{OLD}b.vcf"), "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{OLD}a.vcf"));
+    ann.dirty = true;
+    ann.rows = name_rows("Ann Edited");
+    let (ann, bob) = (local.contacts[0].id, local.contacts[1].id);
+    fake.books.borrow_mut().retain(|book| book.href != OLD);
+    fake.cards.borrow_mut().clear();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.groups_remove, vec![3]);
+    assert_eq!(plan.deletes, vec![bob]);
+    assert_eq!((plan.clean[0].id, plan.clean[0].book.as_str()), (ann, MINE));
+    assert!(fake.puts.borrow()[0].1.contains("Ann Edited"));
+    let card = written(&plan, &plan.clean[0].source_id);
+    assert_eq!((card.id, card.version), (Some(ann), Some(1)));
+    assert!(card.rows.iter().any(|row| rows::column(row, "group_sourceid") == MINE));
+}
+
+#[test]
 fn a_failed_upload_is_counted_and_the_rest_go_on() {
     let fake = Fake::new();
     fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
@@ -771,4 +829,109 @@ fn hrefs_uids_and_the_plan_json() {
         assert!(plan_json.get(key).is_some(), "{key} in {plan_json}");
     }
     assert!(plan_json["groupsAdd"][0].get("sourceId").is_some());
+}
+
+/// A few deletions go to the server at once. Many of one book wait: nothing of them is sent and the phone gets their
+/// ids to ask about, while other changes go on; what the person then said is done, the deletions sent or the cards
+/// brought back.
+#[test]
+fn many_deletions_at_once_wait_for_the_persons_word() {
+    let fake = Fake::new();
+    for n in 0..20 {
+        fake.card(&format!("{MINE}c{n:02}.vcf"), "\"1\"", &format!("Name {n}"));
+    }
+    let mut local = synced(&fake);
+    for n in 0..4 {
+        contact_mut(&mut local, &format!("{MINE}c{n:02}.vcf")).deleted = true;
+    }
+    let few = super::plan(&fake, &local).unwrap();
+    assert_eq!((few.stats.deleted_on_server, few.held.len()), (4, 0));
+    assert_eq!(few.deletes_sent.get(MINE), Some(&4));
+    // a few more the same day are asked about, as with the first ones they are many
+    let mut more = synced(&fake);
+    let next = contact_mut(&mut more, &format!("{MINE}c04.vcf"));
+    next.deleted = true;
+    let next = next.id;
+    more.deletes_sent = [(MINE.to_string(), 5)].into();
+    let plan = super::plan(&fake, &more).unwrap();
+    assert_eq!((plan.stats.deleted_on_server, plan.held), (0, vec![next]));
+
+    let mut local = synced(&fake);
+    let ids: Vec<i64> = (4..12)
+        .map(|n| {
+            let contact = contact_mut(&mut local, &format!("{MINE}c{n:02}.vcf"));
+            contact.deleted = true;
+            contact.id
+        })
+        .collect();
+    let edited = contact_mut(&mut local, &format!("{MINE}c15.vcf"));
+    edited.dirty = true;
+    edited.rows = name_rows("Edited");
+    fake.bump(MINE);
+    let before = fake.cards.borrow().len();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!(plan.held, ids);
+    assert_eq!((plan.stats.deleted_on_server, plan.stats.uploaded), (0, 1));
+    assert!(
+        plan.deletes.is_empty(),
+        "they stay deleted on the phone meanwhile: {plan:#?}"
+    );
+    assert!(plan
+        .cards
+        .iter()
+        .all(|card| card.id.is_none_or(|id| !ids.contains(&id))));
+    assert_eq!(fake.cards.borrow().len(), before);
+
+    // two brought back, the others deleted on the server too
+    local.deletes_undone = ids[..2].to_vec();
+    local.deletes_approved = ids[2..].to_vec();
+    let plan = super::plan(&fake, &local).unwrap();
+    assert!(plan.held.is_empty());
+    assert_eq!(plan.stats.deleted_on_server, 6);
+    assert_eq!(fake.cards.borrow().len(), before - 6);
+    for n in 4..6 {
+        assert_eq!(written(&plan, &format!("{MINE}c{n:02}.vcf")).id, None, "written anew");
+    }
+}
+
+#[test]
+fn how_many_deletions_are_asked_about() {
+    for (deletes, cards, asked) in [
+        (1, 1, false),
+        (5, 5, false),
+        (6, 6, true),
+        (6, 30, false),
+        (7, 30, true),
+        (50, 1_000, false),
+        (51, 1_000, true),
+    ] {
+        assert_eq!(too_many(deletes, cards), asked, "{deletes} of {cards}");
+    }
+}
+
+/// A raw contact goes only to a card right in its own book.
+#[test]
+fn a_raw_contact_is_sent_only_to_a_card_of_its_book() {
+    assert!(in_book(&format!("{MINE}a.vcf"), MINE));
+    assert!(in_book(&format!("{MINE}a%20b.c.vcf"), MINE));
+    for href in [
+        format!("{SHARED}a.vcf"),
+        format!("{MINE}x/a.vcf"),
+        format!("{MINE}%2E%2e"),
+        format!("{MINE}..%2fa.vcf"),
+        MINE.to_string(),
+    ] {
+        assert!(!in_book(&href, MINE), "{href}");
+    }
+    let fake = Fake::new();
+    fake.card(&format!("{MINE}a.vcf"), "\"1\"", "Ann");
+    fake.add_book("/dav/addressbooks/joe/OTHER/", "Other", "o1", false);
+    fake.card("/dav/addressbooks/joe/OTHER/b.vcf", "\"1\"", "Bob");
+    let mut local = synced(&fake);
+    let ann = contact_mut(&mut local, &format!("{MINE}a.vcf"));
+    ann.source_id = Some("/dav/addressbooks/joe/OTHER/b.vcf".to_string());
+    ann.deleted = true;
+    let plan = super::plan(&fake, &local).unwrap();
+    assert_eq!((plan.stats.deleted_on_server, plan.stats.failed), (0, 1));
+    assert_eq!(fake.cards.borrow().len(), 2);
 }

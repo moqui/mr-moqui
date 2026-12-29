@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Security Administrator decides who has access to what"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <activity id="aeg0e" actors="SecurityAdministrator">
+        <action>reviews what each group may do and who is in it, now or at an earlier date</action>
+    </activity>
+    <activity id="ai2cl" actors="SecurityAdministrator">
+        <action>creates a group and changes its members</action>
+    </activity>
+    <activity id="a3ajb" actors="SecurityAdministrator">
+        <action>reviews what a grant would change and for whom, and makes it</action>
+    </activity>
+    <activity id="a8uzh" actors="SecurityAdministrator">
+        <condition>If a group may see only some of the records</condition>
+        <action>records which</action>
+    </activity>
+    <activity id="arjtp" actors="SecurityAdministrator">
+        <action>reviews the keys, passwords and devices of an account</action>
+    </activity>
+    <activity id="a1t32" actors="SecurityAdministrator">
+        <condition>When someone leaves or an account is in doubt</condition>
+        <action>ends all of an account's access at once</action>
+    </activity>
+    <activity id="abxcc" actors="SecurityAdministrator">
+        <action>registers a shared device, with the screens it is for, and ends it</action>
+    </activity>
+    <activity id="acd4f" actors="SecurityAdministrator">
+        <action>reviews who changed which record, and who read a secret</action>
+    </activity>
+    <activity id="a68lj" actors="Operator">
+        <condition>If an address tries again and again</condition>
+        <action>reviews the addresses kept out and lets one in again</action>
+    </activity>
+</process-story>

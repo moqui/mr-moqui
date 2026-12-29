@@ -385,23 +385,24 @@ impl SftpClient {
     /// A client for a `SystemMessageRemote`: to `host` (`host` or `host:port`) as `username`, with the remote's
     /// `privateKey` (and `publicKey`) when it has one, else its `password`, and the host key pinned to its
     /// `sshHostKeyHash` when set, and kept off internal addresses as its `allowPrivateNetwork` says
-    /// (`outbound::deny_private_network`). The SFTP sync, the backup mirror, and a git push mirror connect so.
+    /// (`outbound::deny_private_network`) and, whatever that says, to the hosts of the deployer's list. The SFTP sync, the backup mirror, and a git push mirror connect so.
     ///
     /// # Errors
     ///
-    /// A bad port in `host`.
+    /// A bad port in `host`, a host that is not on the list, or a key or password that could not be decrypted.
     pub fn for_remote(remote: &crate::entity::EntityValue, host: &str, username: &str) -> Result<Self, Error> {
         let field = |name: &str| match remote.get(name) {
             None | Some(moqui_lib::object::Value::Null) => String::new(),
             Some(value) => moqui_lib::object::to_plain_string(value),
         };
         let mut client = Self::new(host, username, None)?;
-        let private_key = field("privateKey");
-        if private_key.is_empty() {
-            client.password(&field("password"));
-        } else {
-            client.public_key_pkcs8(&private_key, Some(&field("publicKey")));
+        if let Some(refusal) = moqui_lib::net::outbound_refusal(&client.config.host, client.config.port, None) {
+            return Err(Error::new(refusal));
         }
+        match remote.secret_text("privateKey")? {
+            Some(private_key) => client.public_key_pkcs8(&private_key, Some(&field("publicKey"))),
+            None => client.password(&remote.secret_text("password")?.unwrap_or_default()),
+        };
         client.host_key_fingerprint(&field("sshHostKeyHash"));
         client.config.deny_internal = crate::outbound::deny_private_network(&field("allowPrivateNetwork"));
         Ok(client)

@@ -107,7 +107,7 @@ fn the_setup_secret_is_this_servers_and_no_other() {
     let ctx = crate::context::ExecutionContextFactory::test_context();
     let _entered = ctx.enter();
     let expected = secret(ctx.factory()).0.clone();
-    assert_eq!(expected.len(), 24);
+    assert_eq!(expected.len(), 34);
     assert!(initial_admin_local());
     assert!(super::super::with_client_ip("127.0.0.1", initial_admin_local));
     super::super::with_client_ip("203.0.113.5", || {
@@ -117,6 +117,20 @@ fn the_setup_secret_is_this_servers_and_no_other() {
         assert!(!initial_admin_allowed(""));
         assert!(!initial_admin_allowed("abcd-efgh-jkmn-pqrs-tuvw"));
     });
+}
+
+/// A client whose connection came through an edge node gives the setup secret; the work after it is this machine's again.
+#[test]
+fn a_client_through_an_edge_node_sets_up_with_the_secret() {
+    let ctx = crate::context::ExecutionContextFactory::test_context();
+    let _entered = ctx.enter();
+    let expected = secret(ctx.factory()).0.clone();
+    super::super::with_edge_client_ip("203.0.113.5", || {
+        assert!(!initial_admin_local());
+        assert!(initial_admin_allowed(&expected));
+    });
+    assert!(initial_admin_local());
+    assert!(super::super::with_client_ip("127.0.0.1", initial_admin_local));
 }
 
 /// SEC-CLI-101: a setup secret the starter set (the Desktop app for its sidecar, through the environment name of

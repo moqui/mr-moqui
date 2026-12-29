@@ -3,7 +3,28 @@
 `[patch.crates-io]` in `../Cargo.toml` replaces these crates for the desktop app only (its own workspace). Each is the
 crate's published source, less its tests, with the changes below marked `MR Moqui patch` in the code.
 
-## tauri-runtime-cef 3.0.0-alpha.7
+## download-cef 3.0.1
+
+The build script of `cef-dll-sys` gets the CEF distribution with it. The published crate takes the one CEF build the `cef`
+crate names, and only as `.tar.bz2`; Chromium's security fixes come as newer builds of the same line, which no release of
+the crate may name, and which are `.tar.xz` since 156.0.34.
+
+- `src/lib.rs`: `NEWER_BUILDS`, the build to take for the one the crate names (156.0.35, Chromium 156.0.8078.149, for
+  156.0.30), and `.tar.xz` archives. `Cargo.toml`: `liblzma` for them. The tests are left out.
+
+For a newer build of the line: check in the CEF index (<https://cef-builds.spotifycdn.com/index.html>) that it is of the
+stable channel, compare `CEF_API_HASH_*` of the two builds' `include/cef_api_versions.h`, change `NEWER_BUILDS`, put the
+archives' SHA-256 in `../cef-archives.sha256`, and run `./moq desktop build`. A new milestone needs a release of the
+`cef` crate and of tauri-runtime-cef.
+
+## tauri-runtime-cef 3.0.0-alpha.8
+
+The version the app and the profile's `Last Version` file give is that of the distribution built against, not the `cef`
+crate's constant (`build.rs`, `src/downgrade.rs`, `src/lib.rs` `chromium_version`).
+
+`sandbox_enabled` reports the sandbox setting and command line after CEF starts. The app uses it to decide whether
+to offer web tabs. On Linux the runtime checks whether this AppImage can use a user namespace, including when it
+has an AppArmor exception. On Windows the runtime lacks a sandbox broker.
 
 On Linux under X11 (seen with KDE's KWin), GTK can leave the keyboard focus on its one-pixel focus proxy when a window
 opens or is activated again, so what the person types reaches no page (the installed AppImage on KDE X11,
@@ -12,6 +33,13 @@ from the toplevel; any other focus (another window, a GTK control, one view of s
 
 - `src/platform/linux/window.rs`: `AppWindow::focus_browser_from_proxy`.
 - `src/runtime.rs` (a window's `Focused(true)`) and `src/webview.rs` (a browser added to a window): its calls.
+
+On Linux the event loop never slept and took a whole CPU (CEF 156, 2026-12-19). With CEF's external message pump nothing
+runs Chromium's own GLib pump, whose work source then asks GLib for a wait of 0 at every pass and has nothing to dispatch.
+
+- `src/external_message_pump/linux.rs`: `remove_idle_chromium_source`, for the sources `cef::initialize` added, and only
+  one that does just that.
+- `src/runtime.rs`: its call after `cef::initialize`.
 
 On macOS every webview is CEF's Alloy style, which has no screen picker and refuses desktop capture
 (docs/ui/Desktop-Client.md "Screen share"). The app shows its own list of displays and windows (`src/capture.rs`), and
@@ -52,6 +80,19 @@ and for an open-ended range it was told no length.
 - `src/cef_impl/request_handler.rs`: `skip` acknowledges the offset the response's `Content-Range` starts at (any other
   fails, as CEF's contract asks), and a 206 response gives its `Content-Length` as the response length.
 
+A page may send a header the `http` crate does not take, or an address over its longest; the app goes on with either.
+
+- `src/cef_impl/request_handler.rs`: `append_header` keeps a header's bytes as CEF gives them and leaves out one that is none, and a
+  request whose address is not taken is answered 414.
+
+A page may use the native vault only from a window whose own document is a vault screen's
+(`moqui_client_tauri::vault`). Chromium sends a custom scheme no `Sec-Fetch-Dest`, so the app's protocol handler could not
+tell that document's request from a frame's.
+
+- `src/cef_impl/request_handler.rs`: `process_request` marks the request of a window's main-frame document
+  (`x-moqui-main-frame`, from the request's resource type) and takes off a copy a page sent. The wry patch of the phone
+  app sets the same mark.
+
 Web tabs show content nobody chose to trust ([Autofill-Tools §3.2](../../../plans/archive/Autofill-Tools.md#32-isolation-of-a-web-tab),
 SEC-CLI-131). The published runtime gives every webview Tauri's initialization scripts (the invoke key among them),
 an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI schemes and the drag-drop bridge.
@@ -59,7 +100,8 @@ an IPC handler, `window.ipc` in every V8 context of every frame, the app's URI s
 - `src/webview.rs`, `src/tauri_ext.rs`: `WebviewBuilderCefExt::web_content()` marks a webview as web content: its
   initialization scripts, URI scheme handlers, IPC handler and drag-drop bridge are dropped before its browser is made,
   and the browser's `extra_info` says so (`mr-moqui:web-content`). `request_filter(f)` puts every request of the
-  webview's frames past `f` first.
+  webview's frames past `f` first, by its address as it is written, and with `src/cef_impl/request_context.rs` those of
+  its profile that no browser makes (a service worker's).
 - `src/cef_impl/web_content.rs` (new), `src/cef_impl/ipc.rs`: the render process keeps the browsers whose `extra_info`
   says web content and installs no `window.ipc` in their contexts (the top document, its frames, isolated worlds). The
   browser process drops their IPC messages anyway, as their client has no IPC handler. That render process is the app's
@@ -91,6 +133,14 @@ answer at once, and no HTTP authentication callback.
   application takes them back with `reset_permissions` when the user forgets the answer.
 - `src/cef_impl/request_handler.rs`: `auth_credentials` hands the auth hook the ask; with none it cancels, as
   published.
+
+A web tab opens a new window, or hands a `mailto:` or `tel:` link to the app, by what the person did in the page. CEF says
+whether a navigation or a new window comes of a gesture; Tauri's handlers of both are told the address alone.
+
+- `src/web_hooks.rs`: `by_user_gesture()` is CEF's word for the navigation or new window the application's handler is
+  deciding, held on that thread while it decides, `false` outside it.
+- `src/cef_impl/request_handler.rs` (`on_before_browse`), `src/cef_impl/client/life_span.rs` (`on_before_popup`): both
+  handlers run within it.
 
 On Linux the runtime is on X11 (XWayland under a Wayland session), where GDK scales by a whole number only, so on a
 desktop at 125% the published runtime's scale factor was GDK's 1 while Chromium's device scale was 1.25 (it folds the

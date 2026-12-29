@@ -26,19 +26,20 @@ queue, the pairings and the host names are rows the members share. A clustered a
 
 - **Every edge member, the same** (the first member's, copied before each other one's first start):
   the transactional datasource's `host`, `port`, `database`, `user`
-  and `password` (`moqui_conf__entity_facade__datasource__TRANSACTIONAL__host` and the rest); the secrets the first
-  start generates, `webapp-list/webapp[webroot]/session-config@cookie-key`, `cluster-member@tls-cert`, `cluster-member@tls-key`, `moqui_conf__entity_facade__crypt_pass`,
-  `edge@link-key` (the one link key local nodes pin), `media-server/turn-server@auth-secret`, `acme@account-key` and, once made,
-  `mail-delivery/dkim@key`; `webapp-list/webapp[webroot]@http-host`, `edge@public-addresses` (every member's addresses), `mail-delivery@bounce-domain`,
+  and `password` (`moqui_conf__entity_facade__datasource__TRANSACTIONAL__host` and the rest); `webapp-list/webapp[webroot]@http-host`, `edge@public-addresses` (every member's addresses), `mail-delivery@bounce-domain`,
   `moqui_conf__smtp_server__enabled=true` (the conf writes port 25), `smtp-server@listen-host`, `moqui_conf__sip_server__enabled=true`,
   `sip-server@port`, `sip-server@tls-port`, `sip-server@host`, `sip-server/registrar@enabled`,
   `edge@xmpp-port`, `edge@xmpp-tls-port`, `edge@xmpp-host`, `edge@ssh-tunnel-port`, `pass@backend-web-url`. A WebPKI
   certificate in `cert/` for the names local nodes pair at; the links present the pinned link key, not it.
+- **Not in `.env`: the secrets the first start makes**, which every member needs the same: `webapp-list/webapp[webroot]/session-config@cookie-key`,
+  `cluster-member@tls-cert`, `cluster-member@tls-key`, `moqui_conf__entity_facade__crypt_pass`, `edge@link-key` (the one link key
+  local nodes pin), `media-server/turn-server@auth-secret`, `acme@account-key` and, once made, `mail-delivery/dkim@key`. Another member
+  gets them by starting from the first one's recovery bundle ([Run-Deploy, Cluster](../../../docs/Run-Deploy.md#cluster), Steps).
 - **Each edge member, its own**: `moqui_conf__cluster_member__base_url=https://<private address>:8444`, `moqui_conf__edge__link_url=https://<its own
   public name>`, `smtp-server@hostname` (its MX name), `media-server@public-address`, `media-server/turn-server@public-host`, `sip-server@public-address`. Never
   copy `runtime/db`: each member keeps its own instance id there.
-- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@key`, `edge/node@pin`,
-  `edge/node@id` and `edge/node@pairing`; the list of edge members is kept in `runtime/db/edge_members`.
+- **A local node**: as with one edge node. Pairing writes `edge/node@url`, `edge/node@pin`, `edge/node@id` and
+  `edge/node@pairing`, and keeps `edge/node@key` as a secret in the database; the list of edge members is kept in `runtime/db/edge_members`.
 
 ## DNS
 
@@ -54,9 +55,12 @@ SIP (`_sip._udp`, `_sip._tcp`, `_sips._tcp`) and XMPP (`_xmpp-client._tcp`, `_xm
 ./moq archive --release --no-data --conf conf/edge-cluster/MoquiEdgeConf.xml   # Maximal; or --enterprise
 ```
 
-1. Start the first member once with the shared database settings in `.env`, so it generates its secrets.
+1. Start the first member with the shared database settings in `.env`. It waits sealed for `moqui operator init --method ...`,
+   which makes its secrets and prints the recovery shares once: keep them, each other member needs them
+   ([Run-Deploy, Sealed start](../../../docs/Run-Deploy.md#sealed-start)). Once it serves, write its recovery bundle:
+   `moqui operator export-seal FILE`.
 2. Copy that `.env` to each other member, add its own lines, set `edge@link-url` on the first one too, and start
-   them. Open 8444 between the members only.
+   them from the bundle, as in [Run-Deploy, Cluster](../../../docs/Run-Deploy.md#cluster), Steps. Open 8444 between the members only.
 3. Check System › Edge Clients › Edge cluster on any member: every member live, each with its link address.
 4. Pair each local node as with one edge node (System › Edge Clients › Clients for the code, System › Edge Node on the
    local node). Its System › Edge Node then lists a link to each edge member, and which one carries its work up.

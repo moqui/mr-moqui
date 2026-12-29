@@ -22,10 +22,18 @@ use moqui_lib::object::{to_plain_string, Value};
 use yrs::types::xml::{XmlElementPrelim, XmlFragment, XmlTextPrelim};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, GetString, ReadTxn, StateVector, Transact, Update};
 
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::EntityFacade;
+use moqui_core::watch::{record_key, Credential, Live, Part, TabKey};
+
+#[path = "page_tests.rs"]
+mod page;
+#[path = "page_save_tests.rs"]
+mod page_save;
+#[path = "random_tests.rs"]
+mod random;
 
 fn setup() -> (ExecutionContext, EntityFacade) {
     setup_with_conf("")
@@ -50,6 +58,12 @@ fn user(facade: &EntityFacade, user_id: &str) {
     row.set("username", Value::string(user_id));
     row.set("userFullName", Value::string(format!("{user_id} Example")));
     row.create(facade).unwrap();
+    // of the organization: an account in no group is one from outside, which an open wiki space is not open to
+    let mut member = facade.make_value("moqui.security.UserGroupMember").unwrap();
+    member.set("userGroupId", Value::string("STAFF"));
+    member.set("userId", Value::string(user_id));
+    member.set("fromDate", Value::I64(0));
+    member.create(facade).unwrap();
 }
 
 fn login(user_id: &str) {
@@ -111,7 +125,7 @@ fn type_paragraph(doc: &Doc, words: &str) -> Vec<u8> {
 const BOARD_CONF: &str = r#"<moqui-conf><board max-document-bytes="20971520" max-images="200" max-image-bytes="10485760" max-update-bytes="1048576"/></moqui-conf>"#;
 
 /// The rooms and their events are the process's: these tests take turns with every other test that uses them.
-fn serial() -> std::sync::MutexGuard<'static, ()> {
+fn serial() -> moqui_lib::sync::MutexGuard<'static, ()> {
     crate::test_serial()
 }
 
@@ -145,9 +159,9 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
     // alice and bob join; each client gets the page as the editor's structure
     let alice = super::join(&key, "alice", &[]).unwrap();
     assert!(alice.can_edit);
-    assert_eq!(alice.user_name, "alice Example");
+    assert_eq!(alice.user_name, "alice", "the name anyone may see");
     let alice_doc = client(&alice);
-    assert_eq!(super::markdown::render(&alice_doc), "# Plan\n\nFirst draft.\n");
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), "# Plan\n\nFirst draft.\n");
     let bob_vector = Doc::new().transact().state_vector().encode_v1();
     let bob = super::join(&key, "bob", &bob_vector).unwrap();
     let bob_doc = client(&bob);
@@ -166,12 +180,21 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
         .apply_update(Update::decode_v1(&from_alice).unwrap())
         .unwrap();
     let server = super::snapshot(&key).unwrap();
-    assert_eq!(super::markdown::render(&alice_doc), server);
-    assert_eq!(super::markdown::render(&bob_doc), server);
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), server);
+    assert_eq!(super::markdown::render(&bob_doc).unwrap(), server);
     assert!(
         server.contains("Alice's line.") && server.contains("Bob's line."),
         "{server}"
     );
+    // who joined before these and was not yet told of others' updates gets both; one who has them, nothing
+    let late = client(&alice);
+    let missed = super::written_since(&key, &alice.state_vector).unwrap();
+    late.transact_mut()
+        .apply_update(Update::decode_v1(&missed).unwrap())
+        .unwrap();
+    assert_eq!(super::markdown::render(&late).unwrap(), server);
+    let current = late.transact().state_vector().encode_v1();
+    assert_eq!(super::written_since(&key, &current), None);
     // nothing is written to the page until a save
     assert_eq!(page_text("TEAM", "Plan"), "# Plan\n\nFirst draft.\n");
 
@@ -228,17 +251,14 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
     );
     let again = super::join(&key, "bob", &[]).unwrap();
     assert_eq!(
-        super::markdown::render(&client(&again)),
+        super::markdown::render(&client(&again)).unwrap(),
         "# Plan\n\nRewritten in the text editor.\n"
     );
-    // the client's state vector gets only what it lacks
+    // the client's state vector gets only what it lacks: no block (the first byte counts them), though what is deleted is
+    // told each time
     let caught_up = client(&again).transact().state_vector().encode_v1();
     let nothing = super::join(&key, "bob", &caught_up).unwrap();
-    assert!(
-        Update::decode_v1(&nothing.update).unwrap().is_empty() || nothing.update.len() <= 2,
-        "{:?}",
-        nothing.update
-    );
+    assert_eq!(nothing.update[0], 0, "{:?}", nothing.update);
     let _ = StateVector::decode_v1(&nothing.state_vector).unwrap();
     super::leave(&key);
     super::leave(&key);
@@ -266,6 +286,13 @@ fn a_page_is_edited_together_saved_as_one_version_and_read_again_after_a_change_
 /// Another server's editor types `words` into its room, which it stores (a flush), and the update it relays here is
 /// lost on the way.
 fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
+    another_server_stores(facade, key, |doc| {
+        type_paragraph(doc, words);
+    });
+}
+
+/// Another server stores the document as `change` makes it there, and the update it relays here is lost on the way.
+fn another_server_stores(facade: &EntityFacade, key: &str, change: impl FnOnce(&Doc)) {
     // a stamp of its own, as another server's write has
     std::thread::sleep(std::time::Duration::from_millis(5));
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
@@ -280,7 +307,7 @@ fn another_server_types(facade: &EntityFacade, key: &str, words: &str) {
     doc.transact_mut()
         .apply_update(Update::decode_v1(&super::bytes_of(&row, "stateData")).unwrap())
         .unwrap();
-    type_paragraph(&doc, words);
+    change(&doc);
     let state = doc.transact().encode_state_as_update_v1(&StateVector::default());
     row.set("stateData", Value::Bytes(state));
     row.update(facade).unwrap();
@@ -295,6 +322,72 @@ fn updates_for(key: &str) -> Vec<Vec<u8>> {
             _ => None,
         })
         .collect()
+}
+
+/// yrs may take a part of an update and stop at what does not fit. The update is refused, and the part is the room's: its
+/// clients are told, and its writer is among those whose changes the next version has.
+#[test]
+fn the_part_of_a_refused_update_that_went_in_is_told_and_its_writers() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "dora");
+    login("dora");
+    let space = [
+        ("wikiSpaceId", Value::string("PART")),
+        ("description", Value::string("Part")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("PART")),
+            ("pageName", Value::string("Plan")),
+            ("pageText", Value::string("First.\n\nLast.\n")),
+        ],
+    );
+    let key = format!("WikiPage:{}", to_plain_string(page.get("wikiPageId").unwrap()));
+    let joined = super::join(&key, "dora", &[]).unwrap();
+    let copy = Doc::with_client_id(77);
+    copy.transact_mut()
+        .apply_update(Update::decode_v1(&joined.update).unwrap())
+        .unwrap();
+    let state = copy.transact().state_vector();
+    let fragment = copy.get_or_insert_xml_fragment(super::markdown::FRAGMENT);
+    let write = |at: u32, words: &str| {
+        let mut txn = copy.transact_mut();
+        let paragraph = fragment.insert(&mut txn, at, XmlElementPrelim::empty("paragraph"));
+        paragraph.push_back(&mut txn, XmlTextPrelim::new(words));
+    };
+    // a paragraph, its text and the 14 characters are 0, 1 and 2 to 15; the next paragraph's are 16, 17 and 18 on
+    write(0, "Written first.");
+    let end = fragment.len(&copy.transact());
+    write(end, "Written last.");
+    let mut update = copy.transact().encode_state_as_update_v1(&state);
+    // the last characters are put under one of the first's, which holds nothing
+    let within = |clock: u8| [0, 77, clock];
+    let at = update.windows(3).position(|part| part == within(17)).unwrap();
+    update[at..at + 3].copy_from_slice(&within(5));
+    let _ = super::take_events();
+
+    let refused = super::apply(&key, "dora", &update).unwrap_err();
+    assert_eq!(refused.code, 400, "{}", refused.message);
+    let told = updates_for(&key);
+    assert_eq!(told.len(), 1, "{}", refused.message);
+    let room = super::room_of(&key).unwrap();
+    assert!(super::lock(&room).unsaved.contains("dora"));
+    // one who had the document before shows with what was told what one who joins now does
+    let held = |doc: &Doc| {
+        doc.get_or_insert_xml_fragment(super::markdown::FRAGMENT)
+            .get_string(&doc.transact())
+    };
+    let before = client(&joined);
+    before
+        .transact_mut()
+        .apply_update(Update::decode_v1(&told[0]).unwrap())
+        .unwrap();
+    assert!(held(&before).contains("Written first."), "{}", held(&before));
+    assert_eq!(held(&before), held(&client(&super::join(&key, "dora", &[]).unwrap())));
 }
 
 /// HL-018: an update relayed from another server that has the document open is lost, and that server stored it. The
@@ -336,8 +429,13 @@ fn an_update_lost_between_servers_is_merged_from_the_stored_state_and_saved() {
         .transact_mut()
         .apply_update(Update::decode_v1(&updates[0]).unwrap())
         .unwrap();
-    assert!(super::markdown::render(&carol_doc).contains("From the other server."));
-    assert_eq!(super::snapshot(&key).unwrap(), super::markdown::render(&carol_doc));
+    assert!(super::markdown::render(&carol_doc)
+        .unwrap()
+        .contains("From the other server."));
+    assert_eq!(
+        super::snapshot(&key).unwrap(),
+        super::markdown::render(&carol_doc).unwrap()
+    );
     super::tick();
     assert!(updates_for(&key).is_empty(), "a row read once is not merged again");
 
@@ -355,7 +453,7 @@ fn an_update_lost_between_servers_is_merged_from_the_stored_state_and_saved() {
         .transact_mut()
         .apply_update(Update::decode_v1(&updates[0]).unwrap())
         .unwrap();
-    assert_eq!(super::markdown::render(&carol_doc), written);
+    assert_eq!(super::markdown::render(&carol_doc).unwrap(), written);
     super::leave(&key);
     super::tick();
     let _ = super::take_events();
@@ -526,6 +624,7 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
     past.extend_from_slice(&plain[at + marker.len()..]);
     // a quarter of a release worker's stack: yrs, built optimized and not incremental as a dependency from git, takes
     // about 2 KiB a level to read its 128 levels, so 256 KiB is not enough; 100,000 levels would need far more
+    let sent = plain.clone();
     let applied = {
         let key = key.clone();
         std::thread::Builder::new()
@@ -541,7 +640,8 @@ fn an_update_nested_far_past_the_decode_limit_is_refused_on_a_small_stack() {
             .join()
             .expect("no stack overflow")
     };
-    assert_eq!(applied, (Err(400), Err(400), Ok(())));
+    assert_eq!((applied.0, applied.1), (Err(400), Err(400)));
+    assert_eq!(applied.2.as_deref(), Ok(&sent[..]), "all of it was new");
     // the room is written and closed, as each test leaves the shared rooms
     super::leave(&key);
     super::tick();
@@ -963,6 +1063,21 @@ fn a_meeting_grant_is_answered_in_memory_and_asked_again_when_the_call_changes()
     let document = client(&joined);
     assert!(super::meeting_allows(&key, &actor, false));
     assert!(super::meeting_allows(&key, &actor, true));
+    // answered, and a member's leave taken, while the room is held over an update
+    let room = super::room_of(&key).unwrap();
+    let held = super::lock(&room);
+    let (tell, told) = std::sync::mpsc::channel();
+    let (doc, who) = (key.clone(), actor.clone());
+    std::thread::spawn(move || {
+        let allows = super::meeting_allows(&doc, &who, true);
+        super::follows(&doc, true);
+        super::follows(&doc, false);
+        super::leave_as(&doc, Some("nobody"));
+        let _ = tell.send(allows);
+    });
+    assert_eq!(told.recv_timeout(std::time::Duration::from_secs(5)), Ok(true));
+    super::lock(&held.present).members += 1;
+    drop(held);
     assert!(
         !super::meeting_allows(&key, "\0meeting/OTHER/LEG1", false),
         "no grant, no frames"
@@ -1083,6 +1198,170 @@ fn a_board_holds_its_update_and_document_limits_and_survives_a_malformed_update(
     );
     super::leave_as(&key, Some("limiter"));
     super::tick();
+    let _ = super::take_events();
+}
+
+/// Board updates that each wait for one the server never got show nothing, and are kept for when it comes: they count
+/// against board@max-document-bytes too, are written with the board, and their editor is among its writers.
+#[test]
+fn board_updates_that_wait_for_another_count_against_the_documents_limit() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "waiter");
+    login("waiter");
+    let key = board_page("WAITING", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "waiter", &[]).unwrap());
+    let mut drawn = (0..12).map(|n| {
+        // each value of one setting takes the place of the one before it, so it waits for that
+        let background = format!("{}{n}", "x".repeat(1000));
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let _never_sent = drawn.next();
+    let before = room_render(&key);
+    let setting = moqui_core::context::conf_env::env_name_of("board@max-document-bytes");
+    moqui_lib::env::set_property(&setting, "8192");
+    let codes: Vec<u16> = drawn
+        .map(|update| super::apply(&key, "waiter", &update).map_or_else(|refusal| refusal.code, |_| 200))
+        .collect();
+    moqui_lib::env::clear_property(&setting);
+    assert_eq!((codes[0], codes[codes.len() - 1]), (200, 413), "{codes:?}");
+    assert_eq!(room_render(&key), before, "nothing of them shows");
+    let room = super::room_of(&key).unwrap();
+    {
+        let room = super::lock(&room);
+        assert!(room.dirty.is_some() && room.unsaved.contains("waiter"));
+    }
+    super::leave_as(&key, Some("waiter"));
+    super::tick();
+    let _ = super::take_events();
+}
+
+/// A client that joins again and sends all it has, which the document holds, changes nothing: no byte more is counted, the
+/// room is not to be written for it, and it makes no one a writer of the next version.
+#[test]
+fn an_update_the_board_holds_already_counts_for_nothing() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "again");
+    login("again");
+    let key = board_page("AGAIN", &json!({"type":"excalidraw","elements":[],"files":{}}));
+    let document = client(&super::join(&key, "again", &[]).unwrap());
+    let scene =
+        json!({"type":"excalidraw","elements":[{"id":"a","type":"text","text":"Once","index":"a0","version":1}]});
+    assert!(!super::apply(&key, "again", &board_edit(&document, &scene))
+        .unwrap()
+        .is_empty());
+    let room = super::room_of(&key).unwrap();
+    let counted = {
+        let mut room = super::lock(&room);
+        room.unsaved.clear();
+        room.dirty = None;
+        room.state_bytes
+    };
+    let whole = document.transact().encode_state_as_update_v1(&StateVector::default());
+    assert!(super::apply(&key, "again", &whole).unwrap().is_empty());
+    {
+        let room = super::lock(&room);
+        assert!(room.unsaved.is_empty() && room.dirty.is_none());
+        assert_eq!(room.state_bytes, counted);
+    }
+    // the same of one that waits for another: it counts once, and one more that waits counts too
+    let drawn = ["one", "two", "six"].map(|background| {
+        let scene = json!({"type":"excalidraw","elements":[],"appState":{"viewBackgroundColor":background}});
+        board_edit(&document, &scene)
+    });
+    let counts = |update: &[u8]| {
+        assert!(super::apply(&key, "again", update).unwrap().is_empty());
+        let mut room = super::lock(&room);
+        let marked = (
+            room.dirty.take().is_some(),
+            !std::mem::take(&mut room.unsaved).is_empty(),
+        );
+        assert_eq!(marked.0, marked.1);
+        marked.0
+    };
+    assert_eq!(
+        [1, 1, 2, 2, 1].map(|at| counts(&drawn[at])),
+        [true, false, true, false, false]
+    );
+    super::lock(&room).touched();
+    super::leave_as(&key, Some("again"));
+    super::tick();
+    let _ = super::take_events();
+}
+
+/// A service that writes a board (an old version restored) is refused while the board is open or has changes in no version yet,
+/// as the open one would write over it; one that writes what is there already is not, nor the save of the board itself.
+#[test]
+fn a_board_is_not_written_by_another_while_it_is_open() {
+    use serde_json::json;
+    let _serial = serial();
+    let (context, facade) = setup_with_conf(BOARD_CONF);
+    let _entered = context.enter();
+    user(&facade, "restorer");
+    login("restorer");
+    let scene = |text: &str, version: i64| json!({"type":"excalidraw","elements":[{"id":"a","type":"text","text":text,"index":"a0","version":version}],"files":{}});
+    let key = board_page("RESTORE", &scene("Old", 1));
+    let page_id = key.strip_prefix("WikiPage:").unwrap();
+    let first = page_text("RESTORE", "Board");
+    let write = |text: &str| {
+        let parameters = [
+            ("wikiSpaceId", "RESTORE"),
+            ("wikiPageId", page_id),
+            ("pageName", "Board"),
+            ("pageText", text),
+        ];
+        let parameters = parameters
+            .map(|(name, value)| (name.to_string(), Value::string(value)))
+            .into();
+        let options = moqui_core::service::call::CallOptions {
+            disable_authz: true,
+            ..Default::default()
+        };
+        let name = "org.moqui.resource.WikiServices.update#WikiPage";
+        let out = moqui_core::service::call::sync_with(name, &parameters, &options).unwrap();
+        ExecutionContext::with_current(|ec| {
+            let said = ec.message().errors().join("; ");
+            ec.message().clear_errors();
+            (
+                said,
+                out.get("conflict")
+                    .is_some_and(|conflict| to_plain_string(conflict) == "true"),
+            )
+        })
+        .unwrap()
+    };
+    let written = (String::new(), false);
+    let refused = |(said, conflict): (String, bool)| said.contains("whiteboard is open") && conflict;
+    // nobody can close it: it is to be opened and saved
+    let left = |(said, conflict): (String, bool)| said.contains("Open it and save it") && conflict;
+
+    let document = client(&super::join(&key, "restorer", &[]).unwrap());
+    assert!(
+        refused(write(&scene("Restored", 9).to_string())),
+        "nothing drawn, but open"
+    );
+    assert_eq!(write(&first), written, "what is there already");
+    super::apply(&key, "restorer", &board_edit(&document, &scene("New", 2))).unwrap();
+    assert!(super::save(&key, None).unwrap().is_some(), "its own save");
+    assert!(page_text("RESTORE", "Board").contains("New"));
+    // drawn on again, and left on a server that has not made its version yet
+    super::apply(&key, "restorer", &board_edit(&document, &scene("Newer", 3))).unwrap();
+    super::flush(&key, &super::room_of(&key).unwrap()).unwrap();
+    let room = super::lock(super::rooms()).remove(&key).unwrap();
+    assert!(left(write(&first)));
+    super::lock(super::rooms()).insert(key.clone(), room);
+    super::leave_as(&key, Some("restorer"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+    assert!(page_text("RESTORE", "Board").contains("Newer"));
+    assert_eq!(write(&first), written);
+    assert_eq!(page_text("RESTORE", "Board"), first);
     let _ = super::take_events();
 }
 
@@ -1408,6 +1687,139 @@ fn a_tool_s_edits_of_a_closed_board_are_one_version_that_names_assist() {
     let _ = super::take_events();
 }
 
+/// The version is made when the last who edits leaves, and those who show the page are told whose save it was.
+#[test]
+fn what_was_written_is_saved_when_the_last_who_edits_leaves_though_others_still_follow() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    user(&facade, "alice");
+    login("alice");
+    call("org.moqui.resource.WikiServices.ensure#UserNotesSpace", &[]);
+    let page = call(
+        "org.moqui.resource.WikiServices.update#WikiPage",
+        &[
+            ("wikiSpaceId", Value::string("NOTES_alice")),
+            ("pageName", Value::string("Followed")),
+            ("pageText", Value::string("Before.\n")),
+        ],
+    );
+    let key = format!("WikiPage:{}", to_plain_string(page.get("wikiPageId").unwrap()));
+    let editor = client(&super::join(&key, "alice", &[]).unwrap());
+    super::join(&key, "alice", &[]).unwrap();
+    super::follows(&key, true);
+    super::apply(&key, "alice", &type_paragraph(&editor, "Written.")).unwrap();
+    super::tick();
+    assert!(!page_text("NOTES_alice", "Followed").contains("Written."));
+    let watches = facade.watches();
+    let id = [("wikiPageId".into(), page.get("wikiPageId").unwrap().clone())].into();
+    let record = record_key(&facade, "moqui.resource.wiki.WikiPage", &id)
+        .unwrap()
+        .unwrap();
+    let tab = TabKey {
+        user: "alice".into(),
+        tab: "tab".into(),
+    };
+    let part = Part {
+        key: tab.clone(),
+        credential: Credential::Session("s".into()),
+        scope: "page".into(),
+        load: 1,
+    };
+    assert!(watches.register(part, watches.seen_now(vec![(record, 1)], Vec::new())));
+    let live = Live {
+        visible: true,
+        scopes: vec![("page".into(), 1)],
+        up_to: 1,
+        ..Live::default()
+    };
+    watches.show(tab, Credential::Session("s".into()), 1, live);
+    super::leave_as(&key, Some("alice"));
+    super::tick();
+    assert!(page_text("NOTES_alice", "Followed").contains("Written."));
+    let news = watches.take_news();
+    let part = &news[0].scopes[0];
+    assert!(!part.changed && !part.own, "{part:?}");
+    assert_eq!(part.documents, [std::sync::Arc::from(key.as_str())]);
+    let saves = || {
+        let saved = |event: &super::Event| matches!(event, super::Event::Saved { .. });
+        super::take_events().iter().filter(|event| saved(event)).count()
+    };
+    assert_eq!(saves(), 1);
+    super::tick();
+    assert_eq!(saves(), 0, "once");
+    assert!(super::room_of(&key).is_some(), "it is open for the one who follows");
+    super::follows(&key, false);
+    super::leave_as(&key, Some("alice"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+}
+
+/// A page edited on two servers of a cluster: no version is made while someone edits it on either, and the one after is of
+/// both and names both.
+#[test]
+fn a_page_edited_on_two_servers_is_one_version_made_when_the_last_has_left() {
+    let _serial = serial();
+    let (context, facade) = setup();
+    let _entered = context.enter();
+    for id in ["alice", "bob"] {
+        user(&facade, id);
+    }
+    login("alice");
+    let space = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("description", Value::string("Pair")),
+    ];
+    call("org.moqui.resource.WikiServices.create#WikiSpace", &space);
+    let page = [
+        ("wikiSpaceId", Value::string("PAIR")),
+        ("pageName", Value::string("Two")),
+        ("pageText", Value::string("Before.\n")),
+    ];
+    let page = call("org.moqui.resource.WikiServices.update#WikiPage", &page);
+    let page_id = page.get("wikiPageId").unwrap().clone();
+    let key = format!("WikiPage:{}", to_plain_string(&page_id));
+    let elsewhere = [key.clone()].into();
+    let write = |user_id: &str, words: &str| {
+        let editor = client(&super::join(&key, user_id, &[]).unwrap());
+        super::apply(&key, user_id, &type_paragraph(&editor, words)).unwrap();
+    };
+
+    // alice's server: bob edits on the other one, whether she only looks on or has left
+    write("alice", "From alice.");
+    super::follows(&key, true);
+    super::tick_beside(&elsewhere);
+    super::follows(&key, false);
+    super::leave_as(&key, Some("alice"));
+    super::tick_beside(&elsewhere);
+    assert_eq!(page_text("PAIR", "Two"), "Before.\n");
+    let room = super::room_of(&key).expect("open until bob has left too");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap(), ["alice".to_string()].into());
+
+    // bob's, which does not know of her
+    super::lock(&room).unsaved.clear();
+    write("bob", "From bob.");
+    super::flush(&key, &room).unwrap();
+    assert_eq!(super::stored_editors(&key).unwrap().len(), 2, "hers is kept");
+    super::leave_as(&key, Some("bob"));
+    super::tick();
+    assert!(super::room_of(&key).is_none());
+    let text = page_text("PAIR", "Two");
+    assert!(text.contains("From alice.") && text.contains("From bob."), "{text}");
+    assert!(super::stored_editors(&key).unwrap().is_empty());
+    let versions = facade
+        .find("moqui.resource.wiki.WikiPageHistory")
+        .unwrap()
+        .eq("wikiPageId", page_id)
+        .order_by("historySeqId", true)
+        .list()
+        .unwrap();
+    assert_eq!(versions.values().len(), 2, "the page made, and one of what both wrote");
+    let note = versions.values()[0].get("versionNote").map(to_plain_string);
+    assert_eq!(note.as_deref(), Some("Edited together by alice Example, bob Example"));
+}
+
 /// plans/archive/Autofill-Tools.md §3.10: a capture appended to a page open in the co-editor goes into the document, reaches
 /// its clients and the next save, and so is not written over; a page not open here is left to the caller; a user who
 /// may not change the page is refused.
@@ -1451,7 +1863,7 @@ fn a_capture_appended_to_an_open_page_reaches_its_editors_and_the_next_save() {
         .apply_update(Update::decode_v1(&sent[0]).unwrap())
         .unwrap();
     let server = super::snapshot(&key).unwrap();
-    assert_eq!(super::markdown::render(&alice_doc), server);
+    assert_eq!(super::markdown::render(&alice_doc).unwrap(), server);
     assert!(
         server.contains("Typed before.") && server.contains("Its **point**."),
         "{server}"

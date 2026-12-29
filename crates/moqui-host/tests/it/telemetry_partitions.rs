@@ -165,6 +165,24 @@ fn day_partitions_take_rows_drop_expired_days_and_move_an_unpartitioned_table() 
         .unwrap();
     assert_eq!(page.hits.len(), 3, "searches read every partition");
 
+    // Identical ids in separate partitions: even if both match, each pass may remove only one.
+    for at in [old, far] {
+        let mut record = span("part-repeat", at);
+        record.insert("name".into(), Value::string("limited-delete"));
+        facade.index_entries("otel_spans", vec![record]).unwrap();
+    }
+    for expected in [1, 1, 0] {
+        let removed = facade
+            .delete_matching_in_batches(
+                &search::Target::Index("otel_spans".into()),
+                &search::Query::eq("name", Value::string("limited-delete")),
+                1,
+                std::time::Duration::ZERO,
+            )
+            .unwrap();
+        assert_eq!(removed, expected);
+    }
+
     // Metrics: each granularity is its own list partition, split by day. The seeded database may already have the
     // table, made unpartitioned before this server's conf; then it is moved first.
     facade

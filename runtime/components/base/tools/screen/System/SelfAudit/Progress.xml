@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The live progress of a self audit: Progress.qvue, which the audit loads while it runs. It listens for the topic
+    SelfAuditProgress, sent to who started it, and has the page read again when the audit ends or goes to its next step. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Progress" default-menu-include="false" render-modes="vue,qvue,tui" server-static="vue,qvue">
+    <widgets>
+        <render-mode><text type="qvue" location="component://tools/screen/System/SelfAudit/Progress.qvue" template="false"/><text type="tui" template="false">[]</text></render-mode>
+    </widgets>
+</screen>

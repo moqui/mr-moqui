@@ -125,7 +125,7 @@ async function main() {
         const itemId = "i-walk-" + Date.now().toString(36);
         const body = JSON.stringify({ v: 1, type: "login", name: "Walk site", fields: { username: ${JSON.stringify(SIGN_IN.username)},
             password: ${JSON.stringify(SIGN_IN.password)}, totp: ${JSON.stringify(SEED)} }, uris: [{ uri: ${JSON.stringify(A)}, match: "origin" }] });
-        const sealed = await c.itemSeal({ vault_id: id, item_id: itemId, key_version: 1, body });
+        const sealed = await c.itemSeal({ vault_id: id, item_id: itemId, key_version: 1, revision: 1, body });
         await api("POST", "/vaults/" + id + "/items", { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key, bodyCipher: sealed.sealed_body });
         // an identity and a card, for a details form and a card form (§3.8)
         const more = { identityId: { v: 1, type: "identity", name: "Me", fields: { fullName: "Walk Er", email: "walker@example.com",
@@ -135,7 +135,7 @@ async function main() {
         const ids = {};
         for (const [key, body] of Object.entries(more)) {
             const one = "i-walk-" + key + "-" + Date.now().toString(36);
-            const s2 = await c.itemSeal({ vault_id: id, item_id: one, key_version: 1, body: JSON.stringify(body) });
+            const s2 = await c.itemSeal({ vault_id: id, item_id: one, key_version: 1, revision: 1, body: JSON.stringify(body) });
             await api("POST", "/vaults/" + id + "/items", { vaultItemId: one, keyVersion: 1, wrappedItemKey: s2.wrapped_item_key, bodyCipher: s2.sealed_body });
             ids[key] = one;
         }

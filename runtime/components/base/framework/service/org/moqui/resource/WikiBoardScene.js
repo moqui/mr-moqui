@@ -14,11 +14,14 @@ function parseScene(text) {
     return scene
 }
 
-// Closed color and geometry vocabularies keep board data out of SVG markup and external URLs.
-function preview(scene, attachments) {
+// Closed color and geometry vocabularies keep board data out of SVG markup and external URLs. The picture and what of the board it
+// does not show: pages and links with the addresses of the pages embedded and of the links, and how many pictures and others
+// (elements of a type not known here) are empty rectangles in it.
+function draw(scene, attachments) {
     const num = value => Number.isFinite(value) ? value : 0
     const color = (value, fallback) => /^#[0-9a-f]{3,8}$/i.test(value) ? value : fallback
     const shapes = []
+    const leftOut = {pages: [], links: [], pictures: 0, others: 0}
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity
     let imageBudget = Number(ec.factory.getConfValue('board@max-image-bytes')) * 0.7
     for (const el of scene.elements) {
@@ -30,9 +33,19 @@ function preview(scene, attachments) {
         top = Math.min(top, cy-halfH)
         right = Math.max(right, cx+halfW)
         bottom = Math.max(bottom, cy+halfH)
+        // as faint as on the board, or it would cover what can be read there
+        const opacity = Number.isFinite(el.opacity) ? Math.min(1, Math.max(0, el.opacity / 100)) : 1
+        const isPage = ['embeddable', 'iframe'].includes(el.type)
+        if (isPage) leftOut.pages.push(String(el.link || ''))
+        else if (el.link) leftOut.links.push(String(el.link))
         const stroke = color(el.strokeColor, '#242424'), fill = color(el.backgroundColor, 'none')
         let body = `<rect width="${w}" height="${h}"/>`
-        if (el.type === 'ellipse') {
+        if (['frame', 'magicframe'].includes(el.type)) {
+            if (el.name) {
+                top = Math.min(top, cy-halfH-24)
+                body += `<text stroke="none" fill="${stroke}" font-family="sans-serif" font-size="14" y="-6">${WebUtilities.encodeHtml(String(el.name))}</text>`
+            }
+        } else if (el.type === 'ellipse') {
             body = `<ellipse cx="${w/2}" cy="${h/2}" rx="${w/2}" ry="${h/2}"/>`
         } else if (el.type === 'diamond') {
             body = `<polygon points="${w/2},0 ${w},${h/2} ${w/2},${h} 0,${h/2}"/>`
@@ -48,6 +61,7 @@ function preview(scene, attachments) {
                 body += `<path d="M -9 -4 L 0 0 L -9 4" fill="none" transform="translate(${x2} ${y2}) rotate(${Math.atan2(y2-y1, x2-x1)*180/Math.PI})"/>`
             }
         } else if (el.type === 'image') {
+            leftOut.pictures++
             const file = scene.files?.[el.fileId]
             const name = file?.attachmentName
             if (typeof name === 'string' && /^[\w.-]+\.(?:png|jpe?g|webp|gif)$/i.test(name) &&
@@ -59,14 +73,17 @@ function preview(scene, attachments) {
                     const stream = ref.openStream()
                     try {
                         body = `<image width="${w}" height="${h}" href="data:${file.mimeType};base64,${StringUtilities.base64Encode(stream.readAllBytes())}"/>`
+                        leftOut.pictures--
                     } finally { stream.close() }
                 }
             }
-        }
-        shapes.push(`<g transform="translate(${x} ${y}) rotate(${angle*180/Math.PI} ${w/2} ${h/2})" stroke="${stroke}" stroke-width="${num(el.strokeWidth)||1}" fill="${fill}">${body}</g>`)
+        } else if (el.type !== 'rectangle' && !isPage) leftOut.others++
+        shapes.push(`<g transform="translate(${x} ${y}) rotate(${angle*180/Math.PI} ${w/2} ${h/2})" stroke="${stroke}" stroke-width="${num(el.strokeWidth)||1}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}>${body}</g>`)
     }
     const box = shapes.length ? [left-8, top-8, right-left+16, bottom-top+16] : [0,0,320,180]
     const background = color(scene.appState?.viewBackgroundColor, '#ffffff')
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}"><rect x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}" fill="${background}"/>${shapes.join('')}</svg>`
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${box.join(' ')}"><rect x="${box[0]}" y="${box[1]}" width="${box[2]}" height="${box[3]}" fill="${background}"/>${shapes.join('')}</svg>`
+    return {svg, leftOut}
 }
-;({parseScene, preview})
+const preview = (scene, attachments) => draw(scene, attachments).svg
+;({parseScene, draw, preview})

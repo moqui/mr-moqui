@@ -27,7 +27,7 @@
 //! comment directly before an added field, which the extension would not carry)
 //! makes the whole edit not mechanical, and only the `upstream.edit` diagnostic is given. The site component is the
 //! first of the conf's `dev-aide@site-component` on the model-only boot, as the rename's upstream lock reads it; with
-//! none there, or `dev-aide@allow-upstream-edits` on, there is nothing upstream and nothing is offered.
+//! none there, or no lock on (`dev-aide@developed-default` not false, the default, or `dev-aide@allow-upstream-edits`), there is nothing upstream and nothing is offered.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -78,10 +78,10 @@ pub(crate) fn upstream_of(factory: &ExecutionContextFactory, path: &Path) -> Opt
 }
 
 /// The site components of the conf's `dev-aide@site-component` while the upstream lock is on, the first the default
-/// target of an extension; None when `dev-aide@allow-upstream-edits` turns the lock off. The model-only boot reads the
+/// target of an extension; None while nothing is locked (`upstream_locked`: the default). The model-only boot reads the
 /// conf, not the database's Settings. The rename's upstream lock (`lsp_rename.rs`) reads it too.
 pub(crate) fn locked_sites(factory: &ExecutionContextFactory) -> Option<Vec<String>> {
-    if factory.conf_setting("dev-aide", "allow-upstream-edits") == "true" {
+    if !moqui_devkit::hemp::check::upstream_locked(factory) {
         return None;
     }
     Some(
@@ -380,11 +380,10 @@ fn screen_changes(new: &OutlineNode, old: &OutlineNode, text: &str, upstream: &U
     if keyed(new)? != keyed(old)? {
         return None;
     }
-    let after_scheme = upstream
-        .location
-        .strip_prefix("component://")
-        .unwrap_or(&upstream.location);
-    let file = upstream.site_location.join("screen-extend").join(after_scheme);
+    let file = upstream.site_location.join(moqui_core::screen::screen_extend_path(
+        &upstream.site_location,
+        &upstream.location,
+    ));
     let mut new_forms = Vec::new();
     forms_of(new, &mut new_forms);
     let mut old_forms = Vec::new();

@@ -28,12 +28,12 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use moqui_lib::node::MNode;
-use moqui_lib::sync::{lock, read, write};
+use moqui_lib::sync::{lock, read, write, MutexGuard};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use sha2::Digest as _;
@@ -48,16 +48,18 @@ pub mod file;
 pub mod keyring;
 pub mod memory;
 pub mod methods;
+mod origin;
 mod recovery;
 pub mod report;
 pub mod rotate;
 pub mod secrets;
+pub mod settle;
 pub mod terminal;
 pub mod v2_only;
 
 pub use file::SealFile;
 pub use methods::{Method, MethodKind};
-pub use rotate::{Rekey, RekeyAuth, RotateRoot};
+pub use rotate::{Rekey, RekeyAuth, RotateRoot, SharesAuth};
 
 /// The settings of the `seal` conf element (plans/archive/Sealed-Secrets.md §3.3), read at the gate from the merged conf.
 #[derive(Clone, Debug)]
@@ -139,12 +141,12 @@ impl SealConf {
     }
 
     /// The settings from the merged conf of a boot, the environment names it applied and the conf `files` it merged. The
-    /// settings that place the
-    /// socket, pace the unseal attempts, name the program the `tpm` method runs, and say where the `kms` and `transit`
-    /// methods send the root key and whose credential they send come only from the conf files (the server's user can
-    /// write `runtime/.env`, and its children set the environment): one an environment name or `runtime/.env` set is
-    /// ignored, with an error logged, and its default is used. The purpose is the conf files' when one of those would
-    /// lower it ([`seal_purpose`]), also with an error logged.
+    /// settings that place the socket, pace the unseal attempts, say how many shares are made and how many open, name
+    /// the program the `tpm` method runs, and say where the `kms` and `transit` methods send the root key and whose
+    /// credential they send come only from the conf files (the server's user can write `runtime/.env`, and its children
+    /// set the environment): one an environment name or `runtime/.env` set is ignored, with an error logged, and what
+    /// the files say is used. The purpose is the conf files' when one of those would lower it ([`seal_purpose`]), also
+    /// with an error logged.
     ///
     /// # Errors
     ///
@@ -160,9 +162,10 @@ impl SealConf {
             if set_outside {
                 tracing::error!(
                     "{selector} is set by an environment name or runtime/.env, which the server's own user can write: \
-                     it is ignored and its default used; set it in a conf file (plans/archive/Sealed-Secrets.md §3.3)"
+                     it is ignored and the conf files' value used; set it in a conf file \
+                     (plans/archive/Sealed-Secrets.md §3.3)"
                 );
-                return String::new();
+                return files_attribute(files, selector);
             }
             conf_attribute(conf, selector)
         };
@@ -173,9 +176,8 @@ impl SealConf {
             text.parse()
                 .map_err(|_| Error::new(format!("{selector} is {text:?}, not a whole number")))
         };
-        let shares = u8::try_from(number("seal@shares", 5, conf_attribute(conf, "seal@shares"))?).unwrap_or(u8::MAX);
-        let threshold =
-            u8::try_from(number("seal@threshold", 3, conf_attribute(conf, "seal@threshold"))?).unwrap_or(u8::MAX);
+        let shares = u8::try_from(number("seal@shares", 5, protected("seal@shares"))?).unwrap_or(u8::MAX);
+        let threshold = u8::try_from(number("seal@threshold", 3, protected("seal@threshold"))?).unwrap_or(u8::MAX);
         if threshold < 2 || threshold > shares {
             return Err(Error::new(format!(
                 "seal@threshold {threshold} must be at least 2 and at most seal@shares {shares}"
@@ -517,6 +519,10 @@ pub struct Keeper {
     next_watch: AtomicU64,
     /// The SecretValue rows opened so far (S4, [`secrets`]), dropped at `seal`.
     secret_values: Mutex<secrets::Cache>,
+    /// Whether [`settle::start`] runs for this seal.
+    settling: AtomicBool,
+    /// The wrap of the root key this process last looked up in the database ([`origin::beat`]).
+    told_wrap: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -584,7 +590,7 @@ static KEEPERS: LazyLock<Mutex<HashMap<PathBuf, Arc<Keeper>>>> = LazyLock::new(M
 ///
 /// An existing `seal.json` that cannot be read.
 pub fn keeper_for(runtime_dir: &Path, conf: SealConf) -> Result<Arc<Keeper>, Error> {
-    memory::close_production(conf.production());
+    memory::before_seal(conf.production());
     let mut keepers = lock(&KEEPERS);
     if let Some(keeper) = keepers.get(runtime_dir) {
         *write(&keeper.conf) = conf;
@@ -614,13 +620,20 @@ pub fn seal_purpose(conf: &MNode, overrides: &[Override], files: &[crate::contex
     if !outside || merged == "production" {
         return merged;
     }
+    Some(files_attribute(files, PURPOSE))
+        .filter(|purpose| !purpose.is_empty())
+        .unwrap_or_else(|| "production".to_string())
+}
+
+/// What the conf `files` themselves say of the attribute `selector`: the last that sets it, empty when none does.
+fn files_attribute(files: &[crate::context::ConfFile], selector: &str) -> String {
     files
         .iter()
         .rev()
         .filter_map(|file| MNode::parse_file(&file.path).ok())
-        .map(|node| conf_attribute(&node, PURPOSE))
-        .find(|purpose| !purpose.is_empty())
-        .unwrap_or_else(|| "production".to_string())
+        .map(|node| conf_attribute(&node, selector))
+        .find(|value| !value.is_empty())
+        .unwrap_or_default()
 }
 
 /// The keeper of `runtime_dir` for a process that works on its seal with no server and no boot (`moqui operator` on the
@@ -765,6 +778,8 @@ impl Keeper {
             watchers: Mutex::new(Vec::new()),
             next_watch: AtomicU64::new(1),
             secret_values: Mutex::default(),
+            settling: AtomicBool::new(false),
+            told_wrap: Mutex::default(),
         };
         drop(keeper.inner());
         Ok(keeper)
@@ -781,6 +796,14 @@ impl Keeper {
     /// The marker of a seal an operator closed: present, a start waits for `unseal` whatever the method.
     fn marker(&self) -> PathBuf {
         marker_of(&self.path)
+    }
+
+    fn told_wrap(&self) -> Option<String> {
+        lock(&self.told_wrap).clone()
+    }
+
+    fn tell_wrap(&self, wrap: String) {
+        *lock(&self.told_wrap) = Some(wrap);
     }
 
     /// Where the seal file is.
@@ -1121,9 +1144,6 @@ impl Keeper {
         kind: MethodKind,
         passphrase: Option<Zeroizing<String>>,
     ) -> Result<Issued, Error> {
-        if kind == MethodKind::Dev && conf.production() {
-            return Err(dev_refused());
-        }
         let root = RootKey::random()?;
         let (method, mut issued) = self.wrap_method(&root, kind, passphrase.as_deref().map(String::as_str), conf)?;
         // recovery shares for every method (§3.3); the dev seal keeps its key in the file, so has nothing to recover
@@ -1151,8 +1171,10 @@ impl Keeper {
                 1,
                 &moqui_vault::keys::Key32::random(&mut moqui_vault::rng::OsRng),
             )),
+            secret_generations: std::collections::BTreeMap::new(),
             // made with the seal too, so the bundle exported at init opens the keyring's rows (S1)
             keyring: Some(keyring::initial(&root)),
+            previous: Vec::new(),
             v2_only: std::collections::BTreeSet::new(),
             // fixed here: an outer node never takes another zone's seal (S6)
             zone: Some(conf.zone.name().to_string()),
@@ -1181,21 +1203,27 @@ impl Keeper {
     }
 
     /// Under the seal file's lock: take the file on disk as this keeper's, refusing one whose root key or generation
-    /// another process changed (a rekey or rotate-root there), so no write here undoes one there.
+    /// another process changed (a rekey or rotate-root there), so no write here undoes one there. While the root key is
+    /// open the file's MAC is checked too, as at an unseal: a write here signs what was read, and must not sign another
+    /// writer's change. A write by another process that holds the root key (an operator command) carries its MAC.
     fn refresh(&self, inner: &mut Inner, _held: &file::FileLock) -> Result<(), Error> {
         let disk = file::load(&self.path)?.ok_or_else(|| Error::new("this runtime has no seal yet"))?;
         if let Some(held) = inner.file.as_ref() {
             if held.root_id != disk.root_id || held.generation != disk.generation {
-                return Err(Error::new(
+                return Err(refusal(
                     "seal.json was changed by another process (a rekey or rotate-root there): restart this server",
                 ));
             }
+        }
+        if let Some(root) = inner.root.as_ref() {
+            check_mac(&disk, root)?;
         }
         inner.file = Some(disk);
         Ok(())
     }
 
-    /// The method's metadata for `root`, with `kind` in it, and the shares a method issues.
+    /// The method's metadata for `root`, with `kind` in it, and the shares a method issues. Every seal is wrapped here,
+    /// so this is where a production instance refuses the `dev` seal.
     fn wrap_method(
         &self,
         root: &RootKey,
@@ -1204,6 +1232,7 @@ impl Keeper {
         conf: &SealConf,
     ) -> Result<(Map<String, Value>, Issued), Error> {
         let (mut metadata, issued) = match kind {
+            MethodKind::Dev if conf.production() => return Err(dev_refused()),
             MethodKind::Passphrase => {
                 let passphrase = passphrase
                     .filter(|text| text.chars().count() >= 12)
@@ -1398,13 +1427,7 @@ impl Keeper {
             )
         } else {
             let (salt, hashes) = methods::shamir::hashes(&file.method)?;
-            let threshold = file
-                .method
-                .get("threshold")
-                .and_then(Value::as_u64)
-                .and_then(|threshold| usize::try_from(threshold).ok())
-                .ok_or_else(|| Error::new("seal.json's shamir method has no threshold"))?;
-            (salt, hashes, threshold)
+            (salt, hashes, methods::shamir::threshold(&file.method)?)
         };
         if inner.entering != Some(kind) {
             // shares of the other kind entered before are dropped: the two do not combine
@@ -1491,7 +1514,8 @@ impl Keeper {
             if inner.held_shares.take().is_some() {
                 tracing::error!(
                     "Sealed with the recovery shares of this server's first start still unread: they are dropped with \
-                     every other key, and no copy is left; make new ones with rekey or rotate-root once unsealed"
+                     every other key, and no copy is left; once unsealed make new ones as root with `moqui operator \
+                     recovery-shares`"
                 );
             }
             self.unsealed.store(false, Ordering::SeqCst);
@@ -1508,6 +1532,7 @@ impl Keeper {
         }
         // the opened secrets after the state lock is let go: a reader takes the state (the data key) before the cache
         lock(&self.secret_values).clear();
+        keyring::forget_cached(self);
         if was_ephemeral {
             secrets::clear_ephemeral();
         }
@@ -1579,7 +1604,9 @@ impl Keeper {
         ))
     }
 
-    /// Keep a prepared set of recovery shares in place of the old one: the old shares no longer open the seal.
+    /// Keep a prepared set of recovery shares in place of the old one: the old shares no longer open the seal, and
+    /// still open a recovery bundle made before. Held ones of an automatic first start ([`Self::held_shares`]) are
+    /// dropped. The method, the root key and every key under it stay.
     ///
     /// # Errors
     ///
@@ -1601,6 +1628,7 @@ impl Keeper {
         seal.generation += 1;
         self.write(&inner, &mut seal)?;
         inner.file = Some(seal);
+        inner.held_shares = None;
         tracing::warn!("Kept a new set of recovery shares: the old ones no longer open this seal");
         Ok(())
     }
@@ -1660,6 +1688,29 @@ fn marker_of(path: &Path) -> PathBuf {
     path.with_file_name("sealed-by-operator")
 }
 
+/// The mark of an error by which the seal or its keyring refuses the keys ([`refusal`]).
+#[derive(Debug)]
+struct Refusal;
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the seal refuses its keys")
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// An error that refuses the keys: the seal or the keyring's rows say so themselves, so no key read before is used
+/// either. Any other error of the keyring (a database that does not answer) says nothing of the keys held.
+fn refusal(message: impl Into<String>) -> Error {
+    Error::new(message).with_source(Refusal)
+}
+
+/// Whether `err` is a [`refusal`].
+fn is_refusal(err: &Error) -> bool {
+    std::error::Error::source(err).is_some_and(|source| source.is::<Refusal>())
+}
+
 /// How a root key was unwrapped, for [`check_root`]: by the seal's method, or by its recovery shares.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OpenedBy {
@@ -1675,6 +1726,14 @@ fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error
     if !bool::from(root.id().as_bytes().ct_eq(file.root_id.as_bytes())) {
         return Err(Error::new("the unwrapped key is not this seal's root key"));
     }
+    if file.mac.is_none() && by == OpenedBy::Recovery {
+        return Ok(());
+    }
+    check_mac(file, root)
+}
+
+/// Check that `file`'s MAC matches under the open `root`. Only the dev seal may have none.
+fn check_mac(file: &SealFile, root: &RootKey) -> Result<(), Error> {
     match &file.mac {
         Some(mac) if file.mac_matches(mac, root)? => Ok(()),
         Some(_) => {
@@ -1686,7 +1745,7 @@ fn check_root(file: &SealFile, root: &RootKey, by: OpenedBy) -> Result<(), Error
                  wrote, or restore the recovery bundle",
             ))
         }
-        None if by == OpenedBy::Recovery || file.method_kind() == MethodKind::Dev.name() => Ok(()),
+        None if file.method_kind() == MethodKind::Dev.name() => Ok(()),
         None => Err(Error::new(
             "seal.json has no MAC, written before it: open it once with its recovery shares (`moqui operator unseal \
              --recovery`), which writes it",

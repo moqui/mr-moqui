@@ -26,8 +26,8 @@
 //!
 //! Two things of a scheme's HTML answers need handling on CEF, and do no harm elsewhere: the runtime puts the app's
 //! initialization scripts into every `text/html` answer, so HTML a page fetches is handed on as text
-//! ([`document_request`]); and it adds those scripts' hashes to a page's CSP, so a server's CSP with no script policy
-//! is not passed on ([`has_script_policy`]). A server's page itself gets its media for its own origin only and its loads
+//! ([`document_request`]); and it adds those scripts' hashes to a page's CSP, so a server's CSP they would
+//! change is put in the page's head instead ([`header_policy`]). A server's page itself gets its media for its own origin only and its loads
 //! of other hosts over https ([`PAGE_PERMISSIONS_POLICY`], [`upgraded_page`]), as a browser would give it over https.
 
 use std::sync::atomic::Ordering;
@@ -119,6 +119,13 @@ pub fn run(job: Job) {
     }
 }
 
+/// The header the runtime itself sets on the request of a window's own document (its main frame's), and only there:
+/// wry's binding from the WebView's `isForMainFrame` (`crates/moqui-mobile/patches/wry`), the CEF runtime from the
+/// request's resource type (`crates/moqui-desktop/patches/tauri-runtime-cef`). Both take off a copy a page sent,
+/// neither browser tells a custom scheme by `Sec-Fetch-Dest`, and the server never gets it (`moqui_client::proxy`
+/// passes the headers it names).
+pub const MAIN_FRAME_HEADER: &str = "x-moqui-main-frame";
+
 /// Whether a request is for a document (a window's or a frame's page), not a page's fetch: `Sec-Fetch-Dest` when the
 /// browser sends it, else an `Accept` that names XHTML, as a navigation's does and `fetch` does not.
 pub fn document_request(headers: &HeaderMap) -> bool {
@@ -136,16 +143,31 @@ pub fn document_request(headers: &HeaderMap) -> bool {
     }
 }
 
-/// Whether a server's CSP says what scripts may run (`script-src` or `default-src`). Chromium adds the hashes of the
-/// app's initialization scripts to a page's CSP, and to one with no script policy it adds `script-src 'self'` with them,
-/// which the server never set: its compiler build's eval and its pages' inline scripts would stop. So the host passes
-/// on a server's page's CSP only when it has a script policy; without one the page's scripts run as they do on the web
-/// (the rest of that policy, such as `frame-ancestors`, is about a browser's tabs, not an app window).
-pub fn has_script_policy(csp: &str) -> bool {
-    csp.split(';').any(|directive| {
-        let name = directive.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
-        name == "script-src" || name == "script-src-elem" || name == "default-src"
-    })
+/// Whether a server's page keeps this CSP as the header it came in. Chromium (the CEF runtime) adds the hashes of the
+/// app's initialization scripts to the `script-src` of a page's CSP header, and to one with none it adds
+/// `script-src 'self'` with them. Either stops scripts the server let run: with no script policy its compiler build's
+/// eval and its pages' inline scripts, and with `'unsafe-inline'` its inline scripts, since a browser reads that word as
+/// nothing beside a hash. Such a policy goes into the page as a meta tag instead ([`page_policies`]), which the runtime
+/// does not rewrite and which comes after the app's own scripts. A policy that sandboxes the page stays a header, since
+/// a meta tag takes no `sandbox`.
+pub fn header_policy(csp: &str) -> bool {
+    let directives: Vec<(String, bool)> = csp
+        .split(';')
+        .filter_map(|directive| {
+            let mut words = directive.split_whitespace();
+            let name = words.next()?.to_ascii_lowercase();
+            Some((name, words.any(|word| word.eq_ignore_ascii_case("'unsafe-inline'"))))
+        })
+        .collect();
+    let named = |wanted: &str| directives.iter().find(|(name, _)| name == wanted);
+    if named("sandbox").is_some() {
+        return true;
+    }
+    let scripts = [named("script-src"), named("script-src-elem")];
+    if scripts.iter().any(Option::is_some) {
+        return scripts.iter().flatten().all(|(_, inline)| !inline);
+    }
+    named("default-src").is_some_and(|(_, inline)| !inline)
 }
 
 /// The camera, microphone and location for a server's page in an app window: its own origin only. The runtimes ask the
@@ -158,8 +180,7 @@ pub const PAGE_PERMISSIONS_POLICY: &str = "camera=(self), microphone=(self), geo
 const META_IGNORED: [&str; 4] = ["frame-ancestors", "report-uri", "report-to", "sandbox"];
 
 /// The policies a server's page gets in meta tags, each its own: first each CSP of the server's that its header could
-/// not carry (one with no script policy, to which the CEF runtime would add `script-src` with its scripts' hashes:
-/// [`has_script_policy`]), less what a meta tag ignores, so the page keeps the server's `form-action` and the like
+/// not carry (one the CEF runtime's hashes of its own scripts would change the meaning of: [`header_policy`]), less what a meta tag ignores, so the page keeps the server's `form-action` and the like
 /// (SEC-CLI-04); then `upgrade-insecure-requests`, so its `http://` loads of other hosts go over https, as when the page
 /// is served over https on the web (SEC-CLI-105). The app's origins are `http://*.localhost`, which Chromium neither
 /// treats as mixed content nor upgrades (nor loopback), so the page's own loads stay as they are. Meta tags, not a
@@ -248,8 +269,39 @@ pub fn answered(
     })
 }
 
-/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages').
+/// The answer to a request of the page `label` on `origin` (the shell's or the server's pages'). The shell's for the
+/// account's settings says in `X-Moqui-Outdated` the oldest version of this app the server takes, when this one is older
+/// ([`moqui_client::outdated`]), whether the server refused the request or answered it, and in
+/// `X-Moqui-Wrong-Key` that the server's key is not one this app was built for ([`moqui_client::pins`]).
 pub fn answer(
+    state: &ClientState,
+    label: &str,
+    request: tauri::http::Request<Vec<u8>>,
+    origin: &str,
+    hooks: &dyn SchemeHooks,
+) -> Response<Vec<u8>> {
+    let settings = origin == SHELL_ORIGIN && request.uri().path() == "/qapps/clientConfig";
+    let mut response = answer_by_path(state, label, request, origin, hooks);
+    if let (true, Some((account, _))) = (settings, state.account_of(label)) {
+        let oldest = state.core.outdated(&account.id);
+        say_refused(&mut response, oldest.as_deref(), state.core.wrong_key(&account.id));
+    }
+    response
+}
+
+/// Why the account's server is refused or refuses, on the answer the shell gets.
+fn say_refused(response: &mut Response<Vec<u8>>, oldest: Option<&str>, wrong_key: bool) {
+    let headers = response.headers_mut();
+    if let Some(oldest) = oldest.and_then(|oldest| tauri::http::HeaderValue::from_str(oldest).ok()) {
+        headers.insert("X-Moqui-Outdated", oldest);
+    }
+    if wrong_key {
+        headers.insert("X-Moqui-Wrong-Key", tauri::http::HeaderValue::from_static("1"));
+    }
+}
+
+/// [`answer`] by the path.
+fn answer_by_path(
     state: &ClientState,
     label: &str,
     request: tauri::http::Request<Vec<u8>>,
@@ -424,7 +476,7 @@ pub fn answer(
     let mut response = Response::builder().status(status);
     let mut dropped: Vec<&str> = Vec::new();
     for (name, value) in &headers {
-        if html && name.eq_ignore_ascii_case("content-security-policy") && !has_script_policy(value) {
+        if html && name.eq_ignore_ascii_case("content-security-policy") && !header_policy(value) {
             dropped.push(value);
             continue;
         }
@@ -516,19 +568,25 @@ pub fn check_key(app: &AppHandle, account: &Account) {
         let Ok(state) = crate::state(&app) else {
             return;
         };
-        let still = state.core.keys().get(&account.id).map(|key| {
-            std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
-                .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
-        });
-        state.checking.store(false, Ordering::SeqCst);
-        if let Some(Ok(None)) = still {
-            tracing::info!(
-                "The device key of {} no longer signs in; signing it out here",
-                account.id
-            );
-            crate::commands::signed_out(&app, &account.id);
-        }
+        check_key_in(&state, &account);
     }));
+}
+
+/// [`check_key`]'s check and what follows, on the client's state. Only the server's 401 to the check signs the account
+/// out: another refusal, or no answer, says nothing of the key.
+pub(crate) fn check_key_in(state: &ClientState, account: &Account) {
+    let still = state.core.keys().get(&account.id).map(|key| {
+        std::panic::catch_unwind(|| moqui_client::login::client_config(&account.server, &key))
+            .unwrap_or_else(|_| Err(moqui_client::Error::new("the check panicked")))
+    });
+    state.checking.store(false, Ordering::SeqCst);
+    if let Some(Ok(None)) = still {
+        tracing::info!(
+            "The device key of {} no longer signs in; signing it out here",
+            account.id
+        );
+        crate::commands::signed_out_in(state, &account.id, false);
+    }
 }
 
 /// The `deviceId` of a `/ChatKeys/storeKey` request's JSON body.

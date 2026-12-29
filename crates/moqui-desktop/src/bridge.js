@@ -33,6 +33,145 @@
         if (!ipc || !ipc.invoke) return Promise.reject(new Error("Not in the MR Moqui app"));
         return ipc.invoke(cmd, args).catch((err) => { throw new Error(String((err && err.message) || err)); });
     };
+    // The sign-in for this page's account at its server (moqui_client_tauri::sign_in_ask): the app shows its own sign-in,
+    // which names the server, and comes back to returnPath (by default this page; a path, query or hash of this origin)
+    // once the person signed in or closed it. reason: session_expired, account_required or unauthorized (any other).
+    // Answers {status}: signin (it shows, in the main window), waiting (it shows already) or later (nothing was shown: one
+    // ended less than half a minute ago, this window is not in front, or the main window is in a call); rejects a
+    // returnPath elsewhere.
+    const signInAsk = (send) => (options) => {
+        const given = options && typeof options === "object" ? options : {};
+        const path = given.returnPath === undefined || given.returnPath === null ? "" : given.returnPath;
+        let url = null;
+        if (typeof path === "string" && !/[\u0000-\u001f\u007f\\]/.test(path) && (path === "" || /^([/?#]|https?:)/i.test(path))) {
+            try { url = new URL(path || location.href, location.href); } catch (err) { url = null; }
+        }
+        if (!url || url.origin !== location.origin || url.pathname.startsWith("//"))
+            return Promise.reject(new Error("Invalid returnPath: must be a path on this server"));
+        // the shell has no path of a server's to come back to unless it names one
+        const returnPath = shell && !path.startsWith("/") ? null : url.pathname + url.search + url.hash;
+        return send("client_require_sign_in", { reason: String(given.reason || ""), returnPath });
+    };
+    // The host resolves the active account, authorizes settings in a native prompt and fetches
+    // shipment files. The page sends a constrained document reference only.
+    const printer = (action, data = {}) => ask("desktop_print", { action, data }).catch((err) => {
+        if (err.message.startsWith("Uncertain: ")) err.uncertain = true;
+        throw err;
+    });
+    const printText = (text) => window.moqui?.t?.(text) || text;
+    const printForm = (title, build) => new Promise((resolve) => {
+        const dialog = document.createElement("dialog");
+        dialog.style.cssText = "max-width:min(94vw,28rem);padding:1.3rem;border:1px solid #888;border-radius:.6rem;color-scheme:light dark";
+        dialog.setAttribute("aria-label", printText(title));
+        const form = document.createElement("form");
+        dialog.append(form);
+        const add = (tag, text, parent = form) => {
+            const el = document.createElement(tag);
+            if (text) el.textContent = printText(text);
+            parent.append(el);
+            return el;
+        };
+        add("strong", title);
+        const field = (name, control) => {
+            const row = add("label", name);
+            row.style.cssText = "display:flex;flex-wrap:wrap;gap:.6rem;justify-content:space-between;align-items:center;margin:.85rem 0";
+            row.append(control);
+            control.style.cssText = "max-width:100%;padding:.25rem";
+            return control;
+        };
+        const message = document.createElement("p");
+        message.setAttribute("role", "status");
+        const run = async (work) => {
+            if (form.ariaBusy === "true") return;
+            form.ariaBusy = "true";
+            message.textContent = "";
+            try { await work(); }
+            catch (err) { message.textContent = err.message || String(err); }
+            finally { form.ariaBusy = "false"; }
+        };
+        const finish = build({add, field, run, message});
+        form.append(message);
+        const buttons = add("div");
+        buttons.style.cssText = "display:flex;justify-content:flex-end;gap:.7rem";
+        const cancel = add("button", "Cancel", buttons);
+        cancel.type = "button";
+        cancel.onclick = () => dialog.close();
+        add("button", finish.title, buttons).type = "submit";
+        let answer = finish.cancel;
+        form.onsubmit = (event) => {
+            event.preventDefault();
+            run(async () => {
+                answer = await finish.submit();
+                dialog.close();
+            });
+        };
+        dialog.onclose = () => { dialog.remove(); resolve(answer); };
+        document.body.append(dialog);
+        dialog.showModal();
+    });
+    const configurePrinters = async () => {
+        const { printers, settings } = await printer("choices");
+        return printForm("Desktop printers", ({add, field, run, message}) => {
+            const select = (name, options, value) => {
+                const el = field(name, document.createElement("select"));
+                for (const [key, label] of options) el.add(new Option(label, key));
+                if (value && !options.some(([key]) => key === value))
+                    el.add(new Option(value + " (" + printText("Unavailable") + ")", value));
+                el.value = value || "";
+                return el;
+            };
+            const toggle = (name, checked) => {
+                const el = field(name, document.createElement("input"));
+                el.type = "checkbox";
+                el.checked = checked;
+                return el;
+            };
+            const queues = [["", printText("None")], ...printers.map((name) => [name, name])];
+            const test = (role) => {
+                const button = add("button", role === "main" ? "Test Main" : "Test Label");
+                button.type = "button";
+                button.onclick = () => run(async () => {
+                    const result = await printer("test", { ...values(), role });
+                    message.textContent = printText("Submitted to the print queue") + (result.jobId ? " " + result.jobId : "");
+                });
+            };
+            const main = select("Main", queues, settings.main);
+            test("main");
+            const label = select("Label", queues, settings.label);
+            test("label");
+            const zpl = toggle("Label printer accepts ZPL II", settings.zpl);
+            const automatic = toggle("Allow automatic shipment printing", settings.automatic);
+            const destinations = [["", printText("Use account default")], ["none", printText("No printing")], ["desktop", printText("Desktop")]];
+            if (settings.destination.startsWith("network:")) destinations.push([settings.destination, settings.destination]);
+            const dest = select("Purchase destination", destinations, settings.destination);
+            add("p", "Choose a network printer when buying labels. Test Label uses 4 × 6 inch stock or ZPL II.");
+            label.onchange = () => { zpl.checked = automatic.checked = false; };
+            main.onchange = () => { automatic.checked = false; };
+            const values = () => ({ main: main.value || null, label: label.value || null, zpl: zpl.checked,
+                automatic: automatic.checked, destination: dest.value });
+            return { title: "Save", cancel: settings, submit: () => printer("configure", values()) };
+        });
+    };
+    const printing = Object.freeze({
+        settings: () => printer("settings"),
+        setDestination: (destination) => printer("destination", { destination }),
+        configure: configurePrinters,
+        submit: async ({itemId, role, format, url, copies, widthMm, heightMm, automatic}) => {
+            const job = {itemId, role, format, url, copies, widthMm, heightMm, automatic};
+            try { return await printer("submit", job); }
+            catch (err) {
+                if (err.message !== "PNG requires width and height in mm") throw err;
+                const size = await printForm("PNG label size", ({field}) => {
+                    const number = (name) => Object.assign(field(name, document.createElement("input")),
+                        {type: "number", min: 1, max: 1500, step: "any", required: true});
+                    const width = number("Width (mm)"), height = number("Height (mm)");
+                    return { title: "Print", submit: () => ({widthMm: width.valueAsNumber, heightMm: height.valueAsNumber}) };
+                });
+                if (!size) throw err;
+                return printer("submit", { ...job, ...size });
+            }
+        }
+    });
     // The shell's commands carry the nonce of the shell's current load, which the host hands this document once it has
     // loaded (client/windows.rs shell_window, SEC-CLI-07); they wait for it. A document that came in the shell's place
     // never gets it.
@@ -220,7 +359,7 @@
     if (node) {
         // in process the node's sockets are the host's too, which has the window's cookies (moqui.openSocket); the
         // Comms app the OS's links open is the node's conf's, which the host reads, never a page's (SEC-CLI-05)
-        const own = {};
+        const own = { printing };
         if (inProcess) own.socket = (url) => new HostSocket(url);
         window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands, own));
         // A sidecar asks every caller for its first administrator's setup secret, its window too (any account of the
@@ -337,8 +476,8 @@
         }
         // a server's page: its sockets, the storage scope of its account (MoquiLib scopedKey), and a comms screen of the
         // main window shown there (an encrypted room: the shell owns the chat crypto device, window.__moquiCryptoInShell)
-        window.moquiDesktop = Object.freeze(Object.assign({ socket, outbox, drafts, vault, storageScope: String(window.__moquiStorageScope || ""),
-            openInShell: (path) => ask("open_in_shell", { path: String(path || "") }) }, capture));
+        window.moquiDesktop = Object.freeze(Object.assign({ printing, socket, outbox, drafts, vault, storageScope: String(window.__moquiStorageScope || ""),
+            openInShell: (path) => ask("open_in_shell", { path: String(path || "") }), requireSignIn: signInAsk(ask) }, capture));
         return;
     }
     window.moquiDesktop = Object.freeze(Object.assign({}, pageCommands, {
@@ -369,7 +508,12 @@
         // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
         // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
         lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
+        // the account menu's Updates (moqui_client_tauri::release): status, check, on or off
+        release: (action) => shellAsk("client_release", { action: String(action || "status") }),
         addAccount: () => shellAsk("client_add_account"),
+        requireSignIn: signInAsk(shellAsk),
+        // the person closed the sign-in a page asked for (state's signInAsked): the shell and the page's window again
+        signInClosed: () => shellAsk("client_sign_in_closed"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
         // the comms screen the host keeps for the shell to show (an OS mailto:, a notification), once

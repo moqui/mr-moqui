@@ -18,7 +18,9 @@ use moqui_lib::docker::fake::FakeEngine;
 
 use super::{
     any_moqui, now, read, record_file, sweep, take, with_moqui, write, Owner, Record, Slot, Stamps, KEPT_UNUSED,
+    LABEL_RUNTIME_DIR,
 };
+use crate::container_run::clean;
 use crate::container_run::tests::local;
 use crate::container_run::tree::tests::Scratch;
 
@@ -216,10 +218,9 @@ fn the_sweep_empties_what_is_too_large_old_or_unknown() {
     assert!(record_file(runtime, &good).exists());
 }
 
-/// The slots of a server whose runtime was deleted, as a test's or a checkout's is, go with the sweep of any other; those of one
-/// that is there stay.
+/// The sweep of one server leaves the volumes of every other, a clean build's too, whether the other's runtime is there or not.
 #[test]
-fn the_slots_of_a_deleted_runtime_are_emptied_by_another_server() {
+fn the_sweep_leaves_what_is_another_servers() {
     let (here, there, gone) = (
         Scratch::new("slots-here"),
         Scratch::new("slots-there"),
@@ -227,11 +228,19 @@ fn the_slots_of_a_deleted_runtime_are_emptied_by_another_server() {
     );
     let engine = FakeEngine::docker();
     let stays = used(&engine, &there.0, "EX_ANN", 10, None);
-    let goes = used(&engine, &gone.0, "EX_ANN", 10, None);
+    let stays_too = used(&engine, &gone.0, "EX_ANN", 10, None);
+    let mut labels = crate::container_run::labels(&gone.0, "clean", "EX_ANN");
+    labels.push((clean::LABEL_CLEAN.to_string(), "true".to_string()));
+    labels.push((LABEL_RUNTIME_DIR.to_string(), gone.0.display().to_string()));
+    engine.host().create_volume("moqui-clean-build-other", &labels).unwrap();
+    let own = used(&engine, &here.0, "EX_ANN", KEPT_UNUSED.as_secs() + 60, None);
     drop(gone);
-    sweep(&[local(&engine, Engine::Docker)], &here.0, 2, GB);
-    assert_eq!(engine.volumes().into_keys().collect::<Vec<_>>(), [stays.as_str()]);
-    assert_ne!(goes, stays);
+    sweep(&[local(&engine, Engine::Docker)], &here.0, 0, 0);
+    clean::sweep(&[local(&engine, Engine::Docker)], &here.0);
+    let mut expected = vec!["moqui-clean-build-other".to_string(), stays, stays_too];
+    expected.sort();
+    assert_eq!(engine.volumes().into_keys().collect::<Vec<_>>(), expected);
+    assert!(!expected.contains(&own));
 }
 
 /// A build whose end the server does not see leaves its slot with no known tree; one that took too much has its slot emptied.

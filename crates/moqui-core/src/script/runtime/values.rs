@@ -58,6 +58,65 @@ pub fn value_map(value: &Value) -> Option<moqui_lib::object::ValueMap> {
     }
 }
 
+/// Reads the entity values of one answer that leaves the server (Service REST, `sendJsonResponse`, an agent tool's
+/// result), as [`value_map`] with what generic access hides of a record left out: a password field and a custom field the
+/// user may not see, and an encrypted field replaced by `<field>IsSet`, as entity REST answers it. Nothing is decrypted
+/// for it, and an entity that hides nothing costs one lookup a record.
+///
+/// Only an entity value still says of which entity it is: what a script put in a map of its own is answered as it is.
+#[derive(Default)]
+pub struct AnswerReader {
+    /// By entity, of those that hide a field.
+    access: std::collections::HashMap<String, crate::entity::sensitive::GenericAccess>,
+    limits_custom_fields: bool,
+}
+
+impl AnswerReader {
+    /// A reader for a caller that keeps the `customFields` map of a record, which has only the ones the current user sees.
+    /// An answer needs no such limit, as it leaves every map out.
+    #[must_use]
+    pub fn with_custom_fields() -> Self {
+        Self {
+            limits_custom_fields: true,
+            ..Self::default()
+        }
+    }
+
+    /// The fields of a map or an entity value, for the answer.
+    pub fn map(&mut self, value: &Value) -> Option<moqui_lib::object::ValueMap> {
+        self.concealed(value).or_else(|| value_map(value))
+    }
+
+    /// The fields of an entity value whose entity hides one; `None` for any other value.
+    fn concealed(&mut self, value: &Value) -> Option<moqui_lib::object::ValueMap> {
+        use crate::entity::{query_rest, sensitive};
+        let Value::Object(object) = value else {
+            return None;
+        };
+        let cell = object.downcast::<EntityCell>()?;
+        let facade = entity_facade()?;
+        let guard = lock(&cell);
+        if !self.limits_custom_fields
+            && !sensitive::hides_fields(&facade, guard.entity_name())
+            && guard.custom_field_keys().next().is_none()
+        {
+            return None;
+        }
+        // read with the value unlocked, as in `value_map`
+        let copy = guard.clone();
+        drop(guard);
+        let access = self
+            .access
+            .entry(copy.entity_name().to_string())
+            .or_insert_with(|| sensitive::generic_access(&facade, copy.entity_name()));
+        Some(
+            query_rest::concealed_fields(&facade, &copy, access)
+                .into_iter()
+                .collect(),
+        )
+    }
+}
+
 /// One field of a map or entity value, an entity value's localized field in the user's locale or `pq-expression`
 /// alias. None when the field is not there.
 pub(crate) fn value_field(value: &Value, field: &str) -> Option<Value> {

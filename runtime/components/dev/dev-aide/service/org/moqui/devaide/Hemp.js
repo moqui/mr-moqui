@@ -1,16 +1,15 @@
 /* This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. */
 
-// The HEMP process as Dev AIDE's menu (plans/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
+// The HEMP process as Dev AIDE's menu (plans/archive/Dev-HEMP.md §4, §6): its phases in the book's order, each with the
 // high-level activity chapter 2 gives it, who does it (in words, and the roles the Overview's phase panels badge), its
 // chapter of the book and its artifacts; and the Overview's groups, the artifact diagram's in the process's order, with
 // the map's counts (overview); and the help link of an artifact's screen (help). An artifact's path is its screen under
-// /qapps/dev, empty while Dev AIDE has none; an artifact the diagram does not draw is left off the Overview. It holds
-// no state and writes nothing.
+// /qapps/dev; an artifact the diagram does not draw is left off the Overview. It holds no state and writes nothing.
 
 const DEV = "/qapps/dev/"
 const BOOK = DEV + "Book/"
 
-// An artifact is [name, role that makes it, what it is, its path under /qapps/dev or "", whether the Overview lists it].
+// An artifact is [name, role that makes it, what it is, its path under /qapps/dev, whether the Overview lists it].
 const PHASES = [
     {
         key: "Requirements",
@@ -123,7 +122,7 @@ const PHASES = [
                 "Graphic Design",
                 "UI Designer",
                 "The look of the screens: colours, type, images and the style they follow.",
-                "",
+                "UiDesign/GraphicDesign",
                 true
             ]
         ]
@@ -254,33 +253,34 @@ const PHASES = [
     }
 ]
 
-// The colour name of each derived activity state (src/hemp/state.rs, plans/Dev-HEMP.md §3.6) by what it means (the
-// style guide's status colours): Overlaps and Gaps' state chips and the Overview's state bars, so a state looks the
-// same on both.
+// The colour name of each derived activity state (src/hemp/state.rs, plans/archive/Dev-HEMP.md §3.6) by what it means
+// (the style guide's status colours): Overlaps and Gaps' state chips and the Overview's state bars, so a state looks
+// the same on both.
 const STATE_COLORS = {
     unknown: "grey", "not-analysed": "grey", "overlap-broken": "negative", "not-supported": "negative", gap: "warning",
     "partial-overlap": "warning", designed: "info", implemented: "primary", overlap: "positive",
     "no-system-interaction": "positive", "not-applicable": "positive", supported: "positive", accepted: "positive"
 }
 
-// The diagram's Business Implementation group, which no phase of the menu has.
+// The diagram's Business Implementation group. No phase of the menu has its name: its screens are in the Implementation
+// menu, and that phase's page and panel list its artifacts after the phase's own (phase).
 const BUSINESS_IMPLEMENTATION = {
     key: "",
     title: "Business Implementation",
     book: "Implementation.md#business-implementation",
     artifacts: [
-        ["End User Documentation", "UI Designer", "How the users of the system do their activities with it.", "", true],
+        ["End User Documentation", "UI Designer", "How the users of the system do their activities with it.", "Implementation/Documentation", true],
         [
             "Deployment and Migration Plan",
             "System Architect",
             "How the system goes into use: the deployment, and the data moved from the systems it replaces.",
-            "",
+            "Implementation/Deployment",
             true
         ]
     ]
 }
 
-// The book's section about each artifact, for its About (plans/Dev-HEMP.md 9, "Help on the screens").
+// The book's section about each artifact, for its About (plans/archive/Dev-HEMP.md 9, "Help on the screens").
 const ABOUT = {
     "Process Story": "Gathering-Requirements.md#business-process-story",
     "Actor Definition": "Gathering-Requirements.md#actor-definition-and-experience-story",
@@ -314,8 +314,8 @@ const ABOUT = {
     Board: "User-Interface-Design.md#wireframe-and-prototype"
 }
 
-// The help link of an artifact's screen, named for the artifact (plans/Dev-HEMP.md 9, "Help on the screens"): its title
-// ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
+// The help link of an artifact's screen, named for the artifact (plans/archive/Dev-HEMP.md 9, "Help on the screens"):
+// its title ("About Process Stories"), the Book's url at its section, and the section's markdown for a dialog.
 const HELP_TITLES = {
     "Process Story": "About Process Stories",
     "Actor Definition": "About Actor Definitions",
@@ -326,12 +326,15 @@ const HELP_TITLES = {
     Board: "About Boards",
     "Screen Outline": "About Screen Outlines",
     "Screen Flow Diagram": "About the Screen Flow Diagram",
+    "Graphic Design": "About Graphic Designs",
     "Data Statement": "About Data Statements",
     "Data Mapping": "About Data Mapping",
     "Process Outline": "About Process Outlines",
     "System Interface": "About System Interfaces",
     "Implementation Review": "About the Implementation Review",
-    "High Level Test Scenario": "About Test Scenarios"
+    "High Level Test Scenario": "About Test Scenarios",
+    "End User Documentation": "About End User Documentation",
+    "Deployment and Migration Plan": "About Deployment and Migration Plans"
 }
 function help(name) {
     const about = ABOUT[name]
@@ -343,16 +346,16 @@ function help(name) {
     return {title: HELP_TITLES[name] || "About " + name, url: BOOK + about, text: text || ""}
 }
 
-// An artifact as a row: its screen's url, or none with "no screen yet" for the list to say so, and its About.
+// An artifact as a row: its screen's url and its About.
 function rowOf([name, role, text, path]) {
-    return {name, role, text, url: path ? DEV + path : "", screenNote: path ? "" : "no screen yet", bookUrl: BOOK + ABOUT[name]}
+    return {name, role, text, url: DEV + path, bookUrl: BOOK + ABOUT[name]}
 }
 
 // Artifact rows with each one's counts from get#HempOverview (src/overview.rs), its cards by the artifact's name: a row
-// gains count, countText, coverageText, splitText (the count by component, for a site) and dimmed, and its screen's url
-// carries the component counted, so the screen opens on it. An artifact the answer has no card for keeps empty counts;
-// an Idea to Incorporate has none of its own, and its count is the Requirement Statement's line of ideas not yet
-// incorporated.
+// gains count, countText, coverageText, changedText (its links that are changed since, "" for none), splitText (the count by
+// component, for a site), and its screen's url carries the component counted, so the screen opens on it. An artifact the
+// answer has no card for keeps empty counts; an Idea to Incorporate has none of its own, and its count is the Requirement
+// Statement's line of ideas not yet incorporated.
 function withCounts(rows, hemp) {
     const cards = {}
     for (const card of (hemp && hemp.cards) || []) cards[card.name] = card
@@ -366,8 +369,8 @@ function withCounts(rows, hemp) {
             count: card.count == null ? "" : String(card.count),
             countText: card.countText || ideas,
             coverageText: card.coverageText || "",
-            splitText: card.splitText || "",
-            dimmed: !!card.dimmed
+            changedText: card.changedText || "",
+            splitText: card.splitText || ""
         })
     })
 }
@@ -379,10 +382,12 @@ function componentUrl(url, component) {
 }
 
 // A phase by its key (Requirements, ExistingSystem, ...), with its artifacts as rows and its links; null for another key.
-// Given get#HempOverview's answer, each artifact has its counts (plans/Dev-HEMP.md 4: "its artifacts with counts").
+// Given get#HempOverview's answer, each artifact has its counts (plans/archive/Dev-HEMP.md 4: "its artifacts with
+// counts").
 function phase(key, hemp) {
     const found = PHASES.find(item => item.key === key)
     if (!found) return null
+    const artifacts = key === "Implementation" ? found.artifacts.concat(BUSINESS_IMPLEMENTATION.artifacts) : found.artifacts
     return {
         key: found.key,
         title: found.title,
@@ -392,7 +397,7 @@ function phase(key, hemp) {
         book: found.book,
         bookUrl: BOOK + found.book,
         url: DEV + found.key,
-        artifacts: withCounts(found.artifacts.map(rowOf), hemp)
+        artifacts: withCounts(artifacts.map(rowOf), hemp)
     }
 }
 

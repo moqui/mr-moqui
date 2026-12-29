@@ -23,7 +23,8 @@
 //! length and content type are the slot's. A second PUT of a slot while one is coming on this node is 409 at once. The
 //! body is spooled as it arrives (under `runtime/tmp/upload`, so no request worker, database connection or memory is
 //! held while a slow client sends), never more than the slot's size (a longer body is 413, a shorter one 400), within
-//! `xmpp-server/upload@seconds` (300; past it 408). Then it is stored with the slot's row locked for update, in the
+//! `xmpp-server/upload@seconds` (300; past it 408). Then, when a malware scanner is set, it is scanned (422 when refused,
+//! 503 while the scanner does not answer), and it is stored with the slot's row locked for update, in the
 //! transaction that marks it done, so of PUTs on two nodes one writes and the other finds it done (409). A PUT that
 //! fails leaves no file and the slot open.
 
@@ -40,6 +41,7 @@ use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
+use moqui_core::resource::malware;
 use moqui_lib::object::{to_plain_string, Value};
 
 use crate::http::HttpState;
@@ -129,6 +131,8 @@ struct Slot {
     id: String,
     location: String,
     size: u64,
+    file_name: String,
+    user_id: String,
 }
 
 pub(crate) async fn handle(
@@ -281,6 +285,8 @@ async fn put(
             id: field(&row, "xmppUploadId"),
             location: field(&row, "location"),
             size,
+            file_name: field(&row, "fileName"),
+            user_id: field(&row, "userId"),
         }))
     })
     .await;
@@ -304,8 +310,27 @@ async fn put(
         Err(cut) => return cut.response(),
     };
 
-    // 4. stored, with the slot's row locked in the transaction that marks it done
-    let written = crate::worker::on_pool(factory, move |factory| Ok(store(factory, &slot, &spool))).await;
+    // 4. scanned for malware, when a scanner is set, with no worker or row held meanwhile
+    let owner = slot.user_id.clone();
+    let scanned = crate::scan::scanned(&owner, (slot, spool, None), |(slot, spool, refusal), round| {
+        *refusal = spool.scan(slot, round);
+    });
+    let (slot, spool, refusal) = match scanned.await {
+        Ok(scanned) => scanned,
+        Err(err) => {
+            tracing::warn!("XMPP upload failed: {err}");
+            return status(StatusCode::INTERNAL_SERVER_ERROR, "failed");
+        }
+    };
+
+    // 5. stored, with the slot's row locked in the transaction that marks it done
+    let written = crate::worker::on_pool(factory, move |factory| {
+        Ok(match refusal {
+            Some(refusal) => refused(&slot, &refusal),
+            None => store(factory, &slot, &spool),
+        })
+    })
+    .await;
     written.unwrap_or_else(|err| {
         tracing::warn!("XMPP upload failed: {}", err.message());
         status(StatusCode::SERVICE_UNAVAILABLE, "unavailable")
@@ -337,6 +362,36 @@ impl Drop for Claim {
 
 /// A body spooled to a file of its own, removed when dropped.
 struct Spooled(PathBuf);
+
+impl Spooled {
+    /// Why the malware scan refuses the file, if it does.
+    fn scan(&self, slot: &Slot, round: &mut malware::Round) -> Option<malware::Refusal> {
+        match std::fs::File::open(&self.0) {
+            Ok(mut content) => round.scan(&slot.file_name, slot.size, &mut content).err(),
+            Err(err) => Some(malware::Refusal::Unavailable(format!(
+                "the spooled upload could not be read: {err}"
+            ))),
+        }
+    }
+}
+
+/// The answer to a PUT the malware scan refused: nothing is stored and the slot stays open.
+fn refused(slot: &Slot, refusal: &malware::Refusal) -> Response {
+    let err = malware::refuse(
+        &malware::Incoming {
+            name: &slot.file_name,
+            place: "XMPP upload",
+            giver: malware::Giver::User(&slot.user_id),
+        },
+        refusal,
+    );
+    let code = if refusal.is_for_now() {
+        StatusCode::SERVICE_UNAVAILABLE
+    } else {
+        StatusCode::UNPROCESSABLE_ENTITY
+    };
+    cors((code, err.message().to_string()).into_response())
+}
 
 impl Drop for Spooled {
     fn drop(&mut self) {

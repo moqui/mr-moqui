@@ -20,7 +20,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
-use moqui_db::model::{EntityDefinition, EntityModel, Relationship};
+use moqui_db::model::{
+    EntityDefinition, EntityModel, FilterEmpty, FilterParent, FilterParents, FilterThrough, MemberEntity, Relationship,
+};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 use moqui_lib::sync::lock;
@@ -259,6 +261,50 @@ pub fn is_dependent(model: &EntityModel, entity: &EntityDefinition, relationship
     })
 }
 
+/// The records that hold the entity's (`relationship@filter-through`), each `{entityName, through, empty}`; null when a
+/// mark does not lead to one.
+fn filter_parents(entity: &EntityDefinition) -> Value {
+    let parents = match &entity.filter_parents {
+        FilterParents::None => &[][..],
+        FilterParents::Held(parents) => parents,
+        FilterParents::Invalid => return Value::Null,
+    };
+    let row = |parent: &FilterParent| {
+        let mut row = IndexMap::default();
+        row.insert("entityName".to_string(), text(&parent.entity_name));
+        let any = parent.through == FilterThrough::Any;
+        row.insert("through".to_string(), text(if any { "any" } else { "all" }));
+        let shared = parent.empty == FilterEmpty::Shared;
+        row.insert("empty".to_string(), text(if shared { "shared" } else { "nobody" }));
+        Value::Map(row)
+    };
+    Value::List(parents.iter().map(row).collect())
+}
+
+/// A member of a view: whether a row of the view may have none of it, whether an alias is computed over several, and
+/// which of its fields the view has an alias of (none with a function, which no filter compares).
+fn member_info(view: &EntityDefinition, member: &MemberEntity) -> Value {
+    let alias = member.entity_alias.as_str();
+    let mut row = IndexMap::default();
+    row.insert("entityAlias".to_string(), text(alias));
+    row.insert("entityName".to_string(), text(&member.entity_name));
+    row.insert("optional".to_string(), Value::Bool(view.may_be_missing(member)));
+    let of_member = || {
+        view.aliases
+            .iter()
+            .filter(|field| field.entity_alias.as_deref() == Some(alias))
+    };
+    row.insert(
+        "aggregated".to_string(),
+        Value::Bool(of_member().any(|field| field.aggregates())),
+    );
+    let names = of_member()
+        .filter(|field| field.function.is_none())
+        .map(|field| text(field.field.as_deref().unwrap_or(&field.name)));
+    row.insert("fieldNames".to_string(), Value::List(names.collect()));
+    Value::Map(row)
+}
+
 fn relationship_info(model: &EntityModel, entity: &EntityDefinition, relationship: &Relationship) -> Value {
     let related_short = model.entity_full(&relationship.related).map_or_else(
         || relationship.related_entity_name.clone(),
@@ -454,6 +500,14 @@ pub fn definition_info(facade: &EntityFacade, name: &str) -> Option<moqui_lib::o
                     .collect(),
             ),
         );
+        map.insert("filterParents".to_string(), filter_parents(entity));
+        if entity.is_view {
+            let members = entity.member_entities.iter();
+            map.insert(
+                "memberEntities".to_string(),
+                Value::List(members.map(|member| member_info(entity, member)).collect()),
+            );
+        }
         let (tree, descendants) = dependents(model, entity);
         map.insert("dependentsText".to_string(), Value::string(tree));
         map.insert(
@@ -879,7 +933,7 @@ pub fn run_sql(facade: &EntityFacade, group: &str, sql: &str, limit: usize) -> R
 /// A read-only run is a transaction of its own on a connection that is closed after it, not returned to the pool:
 /// a statement may change its session (`SET search_path`, `set_config(…, false)`, a temporary table, a prepared
 /// statement, an advisory lock), and no later borrower gets that session. Only a query runs read only, without the
-/// calls that reach past the tables, and on Postgres a superuser's run is the reader role's
+/// calls that reach past the tables, and on Postgres it is the reader role's where the connection may take that role
 /// ([`super::sql_read_only`], SEC-TLS-86): on MySQL and MariaDB DDL and a `CALL` that commits end the read-only
 /// transaction before they run, and on Postgres a superuser's `COPY … TO PROGRAM` runs in one.
 ///

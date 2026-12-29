@@ -39,12 +39,7 @@ const PREFIX_NOTE = "only the first part of the code is known here"
 const COUNTRIES_KEY = "_countries"
 
 const L = value => ec.l10n.localize(value)
-const text = value => (value == null ? "" : String(value).trim())
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
+const {text, find} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const cached = entity => (entity, conditions) => find(entity, conditions).useCache(true)
 const inDate = () => ec.entity.conditionFactory.makeCondition("thruDate", "greater-than", ec.user.nowTimestamp, true)
 

@@ -14,13 +14,16 @@
 
 //! Conf merge. Key rules follow `ExecutionContextFactoryImpl.mergeConfigNodes`.
 
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 use moqui_lib::node::MNode;
+use moqui_lib::sync::lock;
 
 use super::conf_env::{self, Override};
-use super::conf_schema::merge_keys as keys;
+use super::conf_schema::{merge_keys as keys, Key, Unit, CATALOG};
 use super::Error;
 
 const WEBAPP_LIST: &str = "webapp-list";
@@ -90,6 +93,7 @@ pub fn load_merged_conf_with(framework_dir: &Path, runtime_dir: &Path) -> Result
     if let Some(runtime_conf) = runtime_conf(runtime_dir)? {
         tracing::info!("Merging runtime conf {}", runtime_conf.display());
         let over = MNode::parse_file(&runtime_conf)?;
+        warn_given_again(&runtime_conf, &over);
         merge_conf(&base, &over);
     }
     let overrides = conf_env::apply_overrides(&base, Some(&runtime_dir.join(".env")));
@@ -268,12 +272,21 @@ pub fn merge_files_with(
     let Some((first, rest)) = files.split_first() else {
         return Err(Error::new("no conf files to merge"));
     };
+    // not of a text that is being edited, which is told of once it is saved
+    let check = |file: &ConfFile, conf: &MNode| {
+        if replace.is_none_or(|(path, _)| path != file.path) {
+            warn_given_again(&file.path, conf);
+        }
+    };
     let base = parse(first)?;
+    check(first, &base);
     for file in rest {
         if file.role.component().is_some() {
             tracing::info!("Merging component conf {}", file.path.display());
         }
-        merge_conf(&base, &parse(file)?);
+        let over = parse(file)?;
+        check(file, &over);
+        merge_conf(&base, &over);
     }
     let overrides = conf_env::apply_overrides(&base, env_file);
     Ok((base, overrides))
@@ -283,6 +296,73 @@ fn component_name(dir: &Path) -> String {
     dir.file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default()
+}
+
+/// An element of a conf file that is not read, as its parent has one of the name before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GivenAgain {
+    /// The names from below the root (`screen-facade`, `webapp-list/webapp/session-config`).
+    path: String,
+    line: u32,
+    /// The line of the one that is read.
+    first_line: u32,
+}
+
+/// The elements of a conf file that a conf has one of, and that the file gives again in the same parent. The merge takes the
+/// first of the name, for every such element ([`merge_conf`]), so a second `screen-facade` with the screens it mounts does
+/// nothing. An element with a key (a `webapp`, a `screen`) may be given again: each is merged. So may a component's own
+/// settings element, which the schema does not know ([`merge_component_elements`]).
+fn given_again(root: &MNode) -> Vec<GivenAgain> {
+    fn walk(node: &MNode, units: &'static [Unit], above: &str, found: &mut Vec<GivenAgain>) {
+        let mut first_lines: HashMap<String, u32> = HashMap::new();
+        for child in node.children() {
+            let name = child.name();
+            let Some(unit) = units.iter().find(|unit| unit.name == name) else {
+                continue;
+            };
+            let path = format!("{above}{name}");
+            // of the lists of components, whose entries are kept in order, the first is read too
+            let has_one = matches!(unit.key, Key::Single) || (above.is_empty() && name == "component-list");
+            match first_lines.get(&name) {
+                Some(first_line) if has_one => {
+                    found.push(GivenAgain {
+                        path,
+                        line: child.line(),
+                        first_line: *first_line,
+                    });
+                    continue;
+                }
+                Some(_) => {}
+                None => {
+                    first_lines.insert(name, child.line());
+                }
+            }
+            walk(&child, unit.children, &format!("{path}/"), found);
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, CATALOG, "", &mut found);
+    found
+}
+
+/// Log each of [`given_again`] of the conf file `path`, once in the process: a boot merges the runtime conf twice, and a
+/// reload and the pages that show the conf merge the files again.
+fn warn_given_again(path: &Path, conf: &MNode) {
+    static TOLD: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    for GivenAgain {
+        path: element,
+        line,
+        first_line,
+    } in given_again(conf)
+    {
+        let text = format!(
+            "The conf file {} gives {element} again on line {line}, which is not read: put what is in it into the one on line {first_line}",
+            path.display()
+        );
+        if lock(TOLD.get_or_init(Mutex::default)).insert(text.clone()) {
+            tracing::warn!("{text}");
+        }
+    }
 }
 
 /// Merge `over` into `base`. `component-list` children are appended.
@@ -368,6 +448,28 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
             keys(&["telemetry", "operations", "operation"]),
             None,
         );
+        // A component declares its client events, and its case entities, beside the framework's.
+        base_telemetry.merge_child_with_child_key(
+            &over_telemetry,
+            "client",
+            "event",
+            keys(&["telemetry", "client", "event"]),
+            None,
+        );
+        // and the parts of the site where no browser reports anything
+        base_telemetry.merge_children_by_keys(
+            &over_telemetry,
+            "private-path",
+            keys(&["telemetry", "private-path"]),
+            None,
+        );
+        base_telemetry.merge_child_with_child_key(
+            &over_telemetry,
+            "cases",
+            "case",
+            keys(&["telemetry", "cases", "case"]),
+            None,
+        );
     }
     merge_server_stats(base, over);
     merge_webapps(base, over);
@@ -430,12 +532,20 @@ fn merge_config_nodes(base: &MNode, over: &MNode) {
     );
     // call media, with its TURN server merged as one element
     base.merge_child_with_child_key(over, "media-server", "turn-server", &[], None);
-    // calls, their queue, recording, captions, transcript, assist and agent each merged as one element
+    // calls, their presenter, queue, recording, captions, transcript, assist and agent each merged as one element
     if let Some(over_calls) = over.first_named("calls") {
         match base.first_named("calls") {
             Some(base_calls) => {
                 base_calls.copy_attributes_from(&over_calls);
-                for child in ["queue", "recording", "captions", "transcript", "assist", "agent"] {
+                for child in [
+                    "presenter",
+                    "queue",
+                    "recording",
+                    "captions",
+                    "transcript",
+                    "assist",
+                    "agent",
+                ] {
                     base_calls.merge_single_child(&over_calls, child);
                 }
             }
@@ -706,15 +816,18 @@ fn merge_user_facade(base: &MNode, over: &MNode) {
         base.append_node(over_node.deep_copy());
         return;
     };
+    base_node.copy_attributes_from(&over_node);
     base_node.merge_single_child(&over_node, "password");
     base_node.merge_single_child(&over_node, "login-key");
     base_node.merge_single_child(&over_node, "login");
+    base_node.merge_single_child(&over_node, "factor-recovery");
+    base_node.merge_single_child(&over_node, "account-notices");
     merge_authz(&base_node, &over_node);
 }
 
-/// `authz`'s attributes replace the base's, as other settings elements do, but its `sealed-permission` and
-/// `privileged-group` children are added to the base's by `name`, never replacing them: each component adds its own
-/// to the lists and keeps the framework's.
+/// `authz`'s attributes replace the base's, as other settings elements do, but its `sealed-permission`,
+/// `privileged-group`, `recent-auth-job` and `own-preference` children are added to the base's by `name`, never
+/// replacing them: each component adds its own to the lists and keeps the framework's.
 fn merge_authz(base: &MNode, over: &MNode) {
     let Some(over_authz) = over.first_named("authz") else {
         return;
@@ -724,7 +837,12 @@ fn merge_authz(base: &MNode, over: &MNode) {
         return;
     };
     base_authz.copy_attributes_from(&over_authz);
-    for child in ["sealed-permission", "privileged-group"] {
+    for child in [
+        "sealed-permission",
+        "privileged-group",
+        "recent-auth-job",
+        "own-preference",
+    ] {
         base_authz.merge_children_by_keys(&over_authz, child, keys(&["user-facade", "authz", child]), None);
     }
 }
@@ -765,10 +883,16 @@ fn merge_resource_facade(base: &MNode, over: &MNode) {
         keys(&[RESOURCE, "script-runner"]),
         None,
     );
-    // the share link limits (SEC-BOS-83) and the rich-text image limits (SEC-CLI-92), one element each
+    base.merge_child_with_child_key(over, RESOURCE, "object-store", keys(&[RESOURCE, "object-store"]), None);
+    // the share link limits (SEC-BOS-83), the rich-text image limits (SEC-CLI-92), the malware scan, the limits of uploads
+    // and those of the document reader, and whether parsers run apart, one element each
     if let (Some(base_resource), Some(over_resource)) = (base.first_named(RESOURCE), over.first_named(RESOURCE)) {
         base_resource.merge_single_child(&over_resource, "drive-share");
         base_resource.merge_single_child(&over_resource, "rich-text-images");
+        base_resource.merge_single_child(&over_resource, "malware-scan");
+        base_resource.merge_single_child(&over_resource, "uploads");
+        base_resource.merge_single_child(&over_resource, "document-reader");
+        base_resource.merge_single_child(&over_resource, "parsers");
     }
 }
 
@@ -798,6 +922,12 @@ fn merge_screen_facade(base: &MNode, over: &MNode) {
     );
     if let (Some(base_node), Some(over_node)) = (base.first_named("screen-facade"), over.first_named("screen-facade")) {
         base_node.merge_single_child(&over_node, "pdf");
+        base_node.merge_children_by_keys(
+            &over_node,
+            "custom-field-record",
+            keys(&[SCREEN, "custom-field-record"]),
+            None,
+        );
         // a component's providers of the conf-answerable hooks, merged by hook and name
         for over_providers in over_node.children_named("shell-providers") {
             let base_providers = base_node.first_named("shell-providers").unwrap_or_else(|| {
@@ -910,6 +1040,9 @@ fn merge_llm_facade(base: &MNode, over: &MNode) {
         "auto-approve",
         "content-log",
         "retention",
+        "outside-answers",
+        "agent-watch",
+        "self-audit",
         "constitution",
         "screen-sessions",
         "mcp",
@@ -954,8 +1087,15 @@ fn merge_entity_facade(base: &MNode, over: &MNode) {
         Some(&mut merge_datasource),
     );
     base_node.merge_single_child(&over_node, "server-jndi");
+    base_node.merge_single_child(&over_node, "entity-watch");
     append_named(&base_node, &over_node, "load-entity");
     append_named(&base_node, &over_node, "load-data");
+    base_node.merge_node_with_child_key(
+        &over_node,
+        "embedding-profile",
+        keys(&["entity-facade", "embedding-profile"]),
+        None,
+    );
 }
 
 fn merge_database_list(base: &MNode, over: &MNode) {

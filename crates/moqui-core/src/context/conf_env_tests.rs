@@ -326,7 +326,7 @@ fn a_renamed_attribute_is_refused_naming_its_replacement_from_a_file_or_the_envi
     assert!(super::refuse_retired(&current).is_ok());
 }
 
-/// The times MR Moqui added that gave no unit name it now (plans/Big-Reviews1.md 4.1, with no alias): a conf that still
+/// The times MR Moqui added that gave no unit name it now (plans/archive/Big-Reviews1.md 4.1, with no alias): a conf that still
 /// sets an old name is refused at boot, naming the new one on the same element, a keyed one (each `ban`, each LLM
 /// `endpoint`) by its own key; a ban that uses the new names is not.
 #[test]
@@ -339,7 +339,7 @@ fn a_time_renamed_for_its_unit_is_refused_naming_the_new_name_on_the_same_elemen
             </web-protection></webapp></webapp-list>
             <llm-facade><endpoint id="openai" connect-timeout="5"/><a2a blocking-wait="9"><push timeout="3"/></a2a>
                 <mcp call-timeout="1" approval-wait="2"/><gateway timeout="4"/></llm-facade>
-            <dev-aide git-network-timeout="300"/></moqui-conf>"#,
+            <dev-aide git-network-timeout="300" git-read-timeout="15" git-write-timeout="120"/></moqui-conf>"#,
     )
     .unwrap();
     let err = super::refuse_retired(&conf).unwrap_err().to_string();
@@ -374,6 +374,14 @@ fn a_time_renamed_for_its_unit_is_refused_naming_the_new_name_on_the_same_elemen
         (
             "dev-aide@git-network-timeout".to_string(),
             "dev-aide@git-network-timeout-seconds".to_string(),
+        ),
+        (
+            "dev-aide@git-read-timeout".to_string(),
+            "dev-aide@git-read-timeout-seconds".to_string(),
+        ),
+        (
+            "dev-aide@git-write-timeout".to_string(),
+            "dev-aide@git-write-timeout-seconds".to_string(),
         ),
     ];
     for (old, new) in &renames {
@@ -594,4 +602,69 @@ fn an_empty_media_port_is_refused_and_an_empty_comms_transport_port_is_not() {
     )
     .unwrap();
     assert!(super::refuse_retired(&transports).is_ok());
+}
+
+/// A host app's default sets an attribute over the conf files, and `runtime/.env`, where a change on Services and ports
+/// is kept, wins over it.
+#[test]
+fn a_host_apps_default_is_under_every_other_name() {
+    use super::{candidates, conf_attribute, host_default_name};
+    use moqui_lib::env;
+    let conf = MNode::parse_text(
+        "test",
+        r#"<moqui-conf><ssh-server enabled="true" host=""/></moqui-conf>"#,
+    )
+    .unwrap();
+    let default = |path: &str| host_default_name(path);
+    assert_eq!(
+        default("moqui_conf__ssh_server__enabled"),
+        "moqui_conf_default__ssh_server__enabled"
+    );
+    let applied = apply_from(
+        &conf,
+        vec![
+            (
+                "moqui_conf__ssh_server__enabled".to_string(),
+                "true".to_string(),
+                Source::DotEnv,
+            ),
+            (
+                "moqui_conf__ssh_server__enabled".to_string(),
+                "false".to_string(),
+                Source::HostDefault,
+            ),
+            (
+                "moqui_conf__ssh_server__host".to_string(),
+                "127.0.0.1".to_string(),
+                Source::HostDefault,
+            ),
+        ],
+    );
+    assert_eq!(conf_attribute(&conf, "ssh-server@enabled"), "true");
+    assert_eq!(conf_attribute(&conf, "ssh-server@host"), "127.0.0.1");
+    assert!(matches!(
+        applied[1].outcome,
+        Outcome::Shadowed { same_source: false, .. }
+    ));
+
+    let dir = std::env::temp_dir().join(format!("moqui-host-default-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(".env");
+    std::fs::write(&file, "moqui_conf__smtp_server__host_default_test=kept\n").unwrap();
+    let name = "moqui_conf__smtp_server__host_default_test";
+    env::set_property(&default(name), "default");
+    let found: Vec<_> = candidates(Some(&file))
+        .into_iter()
+        .filter(|(given, ..)| given == name)
+        .map(|(_, value, source)| (value, source))
+        .collect();
+    env::clear_property(&default(name));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        found,
+        vec![
+            ("kept".to_string(), Source::DotEnv),
+            ("default".to_string(), Source::HostDefault)
+        ]
+    );
 }

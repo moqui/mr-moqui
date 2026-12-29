@@ -105,10 +105,20 @@ pub(crate) fn read_tree(store: &dyn GitStore, id: &ObjectId) -> Result<Tree, Err
 }
 
 pub(crate) fn read_commit(store: &dyn GitStore, id: &ObjectId) -> Result<CommitInfo, Error> {
-    parse_commit(id, &object(store, id, Kind::Commit)?)
+    commit_of(store, id, &object(store, id, Kind::Commit)?)
 }
 
-/// The commit `id` whose content is `data`.
+/// The commit `id` of `store` whose content is `data`, with no parents where the store's history was cut
+/// ([`GitStore::is_shallow`]): those are not there to be read.
+pub(crate) fn commit_of(store: &dyn GitStore, id: &ObjectId, data: &[u8]) -> Result<CommitInfo, Error> {
+    let mut commit = parse_commit(id, data)?;
+    if !commit.parents.is_empty() && store.is_shallow(id)? {
+        commit.parents.clear();
+    }
+    Ok(commit)
+}
+
+/// The commit `id` whose content is `data`, with the parents it names; [`commit_of`] knows which the store has not.
 pub(crate) fn parse_commit(id: &ObjectId, data: &[u8]) -> Result<CommitInfo, Error> {
     let commit =
         gix::objs::CommitRef::from_bytes(data, HASH).map_err(|err| Error::new(format!("git commit {id}: {err}")))?;
@@ -180,6 +190,9 @@ fn write_tree(store: &dyn GitStore, tree: &Tree) -> Result<ObjectId, Error> {
     store.write(Kind::Tree, &buf)
 }
 
+/// The most names in a path that is written.
+const MAX_PATH_DEPTH: usize = 255;
+
 /// Apply one edit below the tree `id` (`None`: no tree yet). The new tree's id, or `None` when it is left empty, as
 /// git does not keep empty directories.
 fn edit_tree(
@@ -233,6 +246,12 @@ fn edit_tree(
 pub(crate) fn apply_edits(store: &dyn GitStore, root: Option<&ObjectId>, edits: &[Edit]) -> Result<ObjectId, Error> {
     let mut current = root.copied();
     for edit in edits {
+        let (Edit::Put(path, ..) | Edit::Remove(path)) = edit;
+        if path.len() > MAX_PATH_DEPTH {
+            return Err(Error::new(format!(
+                "a git path has more than {MAX_PATH_DEPTH} directories"
+            )));
+        }
         current = match edit {
             Edit::Put(path, kind, id) => edit_tree(store, current.as_ref(), path, Some((*kind, *id)))?,
             Edit::Remove(path) => edit_tree(store, current.as_ref(), path, None)?,
@@ -413,7 +432,11 @@ pub(crate) fn commit_details(store: &dyn GitStore, id: &ObjectId) -> Result<Comm
     Ok(CommitDetails {
         id: *id,
         tree: commit.tree(),
-        parents: commit.parents().collect(),
+        parents: if store.is_shallow(id)? {
+            Vec::new()
+        } else {
+            commit.parents().collect()
+        },
         author: commit.author().map_or_else(|_| Signature::unknown(), Signature::of),
         committer: commit.committer().map_or_else(|_| Signature::unknown(), Signature::of),
         message: commit.message.to_str_lossy().into_owned(),
@@ -530,7 +553,7 @@ pub(crate) fn walk_steps(store: &dyn GitStore, start: ObjectId, steps: &[Step]) 
             let Some((Kind::Commit, data)) = store.find(&current)? else {
                 return Ok(None);
             };
-            match parse_commit(&current, &data)?.parents.get(index) {
+            match commit_of(store, &current, &data)?.parents.get(index) {
                 Some(parent) => current = *parent,
                 None => return Ok(None),
             }

@@ -480,6 +480,7 @@ fn send_frame(tap: &mut QueueTap, encoder: &mut OpusEncoder, speaker: &Arc<str>,
     let pcm = if loud { tone(i, 8_000.0) } else { vec![0; FRAME] };
     let data = encoder.encode(&pcm).unwrap().to_vec();
     tap.on_frame(&TapFrame {
+        at: Instant::now(),
         leg: speaker,
         kind: Kind::Audio,
         source: Source::Microphone,
@@ -970,5 +971,14 @@ fn a_cut_followed_by_silence_is_heard_without_more_speech() {
     assert_eq!(
         lock(&recorded.heard).clone(),
         vec![("A".to_string(), "chunk 1".to_string())]
+    );
+}
+
+/// A refusal keeps its code; one that is not known is a failure.
+#[test]
+fn a_refusal_says_it_is_one() {
+    assert_eq!(
+        ["refused", "notAllowed", "quota", "other"].map(speech_code),
+        ["refused", "notAllowed", "quota", "failed"]
     );
 }

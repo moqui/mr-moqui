@@ -2,20 +2,25 @@
 // PATCH email/servers, EmailServices.update#RelayServer), and the sign-in mail Admin's mail outcomes never send again
 // (OperationMail.js): one copy of each rule.
 //
-// - The sign-in mail (a reset password, a sign-in code, a factor added, the new-device notice, PASS's verification link)
+// - The sign-in mail (a reset password, a sign-in code, a factor added, the notices of a sign-in, PASS's verification link, a factor's recovery)
 //   signs an account in or takes it over, so the relay it goes through (SYSTEM, the framework's own, or one such a
 //   template names) is changed and tested only by a holder of the sealed ADMIN_ACCESS_MANAGE after a recent sign-in
 //   (plans/archive/Security-Review-Medium.md SEC-ADM-82).
 // - A relay's link base URL (the start of every link in the mail it sends) is on one of the instance's own names
 //   (ConfigurationServices.get#OwnHostNames; SEC-ADM-83).
-const text = value => String(value ?? "").trim()
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const SIGN_IN_TEMPLATES = [
     "PASSWORD_RESET",
     "SINGLE_USE_CODE",
     "ADDED_EMAIL_AUTHC_FACTOR",
     "EMAIL_AUTHC_FACTOR_SENT",
-    "ACCOUNT_SIGN_IN"
+    "ACCOUNT_SIGN_IN",
+    "ACCOUNT_NOTICE",
+    "FACTOR_RECOVERY_LINK",
+    "FACTOR_RECOVERY_NOTICE",
+    "FACTOR_RECOVERY_CODE",
+    "FACTOR_RECOVERY_DONE"
 ]
 // with the conf's PASS verification template, when there is one
 const signInTemplates = () =>
@@ -37,8 +42,8 @@ const signInRelay = emailServerId =>
 
 // The host of a URL as get#OwnHostNames gives names: lower case, no port or trailing dot, an IPv6 address in brackets.
 function hostOf(url) {
-    const parts = /^[a-z][a-z0-9+.-]*:\/\/(?:[^\/?#@]*@)?(\[[^\]]+\]|[^\/?#:]+)/i.exec(text(url))
-    return parts ? parts[1].toLowerCase().replace(/\.$/, "") : ""
+    const host = WebUtilities.urlParts(text(url))?.host || ""
+    return host.includes(":") ? "[" + host + "]" : host.replace(/\.$/, "")
 }
 const ownHosts = () =>
     Array.from(ec.service.sync().name("org.moqui.admin.ConfigurationServices.get#OwnHostNames").disableAuthz().call()?.hostNameList || [])

@@ -19,20 +19,21 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use moqui_helper::process::{Ended, Framing, Handshake, HangPolicy, Layer, Link, NoAnswerCount, SendError};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout};
 use moqui_ml_proto::frame::{write_frame, Frame, FrameDecoder};
 use moqui_ml_proto::message::{
-    discard, read_hello, refusal, says_ready_status, Body, Configure, Envelope, Hello, LogLevel, Status,
+    discard, paces_chunks, read_hello, refusal, says_ready_status, Body, Configure, Envelope, Hello, LogLevel, Status,
+    CHUNKS_AHEAD, CHUNK_BYTES_AHEAD,
 };
 
 use super::{HEARTBEAT, HEARTBEATS_MISSED};
 
-/// This server's version, which a helper's hello is compared with (with its revision, moqui-core's `GIT_REVISION`).
+/// This server's version, which a helper's hello is compared with (with its revision, moqui-core's `git_revision`).
 pub(super) const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Why the helper of `hello` is not of this server's build (its `version` and source `revision`): a warning that names
@@ -99,6 +100,54 @@ impl NotReady {
     }
 }
 
+/// The chunks of one call that may wait for its caller: what a helper that paces them sends ahead, twice over for those
+/// under way as a call is canceled; and a helper from before [`moqui_ml_proto::PACES_CHUNKS`], about 5 min of speech. A
+/// helper past it is out of step, and the call fails rather than fill the server's memory.
+const CHUNKS_KEPT: u64 = 4 * CHUNKS_AHEAD;
+const CHUNKS_KEPT_UNPACED: u64 = 4096;
+/// The bytes of samples in them.
+const CHUNK_BYTES_KEPT: u64 = 16 * CHUNK_BYTES_AHEAD;
+
+/// The chunks of a call that wait for its caller, and their bytes.
+#[derive(Default)]
+struct Waiting {
+    chunks: AtomicU64,
+    bytes: AtomicU64,
+}
+
+/// A call's way to its caller.
+struct Pending {
+    reply: Sender<Reply>,
+    waiting: Arc<Waiting>,
+}
+
+/// A call's answers, for its caller.
+pub(super) struct Answers {
+    replies: Receiver<Reply>,
+    waiting: Arc<Waiting>,
+}
+
+/// The bytes of a chunk's samples; `None` for another message.
+fn chunk_bytes(message: &Envelope) -> Option<u64> {
+    match &message.body {
+        Body::Chunk(chunk) => Some(chunk.payload_bytes()),
+        _ => None,
+    }
+}
+
+impl Answers {
+    pub(super) fn recv_timeout(&self, wait: Duration) -> Result<Reply, RecvTimeoutError> {
+        let reply = self.replies.recv_timeout(wait)?;
+        if let Reply::Message(message) = &reply {
+            if let Some(bytes) = chunk_bytes(message) {
+                self.waiting.chunks.fetch_sub(1, Ordering::SeqCst);
+                self.waiting.bytes.fetch_sub(bytes, Ordering::SeqCst);
+            }
+        }
+        Ok(reply)
+    }
+}
+
 #[derive(Default)]
 struct State {
     decoder: FrameDecoder,
@@ -116,7 +165,9 @@ struct State {
     /// Why the stream is out of step, once it is: the helper is killed.
     broken: Option<String>,
     /// The calls waiting for their answers.
-    pending: HashMap<u64, Sender<Reply>>,
+    pending: HashMap<u64, Pending>,
+    /// Whether the helper that runs sends a call's chunks as its caller takes them.
+    paced: bool,
     /// The heartbeat's call and when it was sent, while it waits.
     heartbeat: Option<(u64, Instant)>,
     /// When the last heartbeat was sent.
@@ -239,11 +290,7 @@ impl Wire {
                     tail(&self.link.log_tail())
                 )));
             }
-            state = self
-                .changed
-                .wait_timeout(state, (until - now).min(Duration::from_millis(25)))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            state = wait_timeout(&self.changed, state, (until - now).min(Duration::from_millis(25))).0;
         }
     }
 
@@ -331,25 +378,26 @@ impl Wire {
 
     /// Sends a call to the ready helper (with `generation`, only to that run), its answers on the channel given back
     /// with the generation it went to.
-    pub(super) fn request(
-        &self,
-        message: &Envelope,
-        generation: Option<u64>,
-    ) -> Result<(u64, Receiver<Reply>), String> {
+    pub(super) fn request(&self, message: &Envelope, generation: Option<u64>) -> Result<(u64, Answers), String> {
         let call = message.call.expect("a request has its call");
-        let (reply, answers) = mpsc::channel();
+        let (reply, replies) = mpsc::channel();
+        let waiting = Arc::new(Waiting::default());
+        let pending = Pending {
+            reply,
+            waiting: Arc::clone(&waiting),
+        };
         let mut sent_to = 0;
         let sent = self.send_checked(message, |state| {
             self.check_ready(state, generation)?;
             sent_to = self.generation();
-            state.pending.insert(call, reply);
+            state.pending.insert(call, pending);
             Ok(())
         });
         if let Err(why) = sent {
             lock(&self.state).pending.remove(&call);
             return Err(why);
         }
-        Ok((sent_to, answers))
+        Ok((sent_to, Answers { replies, waiting }))
     }
 
     /// A cancel of `call` (asked to stop, with `ask`); nothing when it is not in flight (answered, or of a run that
@@ -394,17 +442,42 @@ impl Wire {
                 );
                 return None;
             }
-            state = self
-                .changed
-                .wait_timeout(state, Duration::from_millis(50))
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .0;
+            state = wait_timeout(&self.changed, state, Duration::from_millis(50)).0;
         }
     }
 
-    /// No one waits for `call` any more.
+    /// No one waits for `call` any more: what the helper still sends of it is dropped, and is not held back.
     pub(super) fn forget(&self, call: u64) {
+        let known = lock(&self.state).pending.remove(&call).is_some();
+        if known {
+            self.taken(call, u64::MAX, None);
+        }
+    }
+
+    /// Tells a helper that paces its chunks that the caller of `call` (sent to the run `generation`) has taken `chunks`
+    /// of them.
+    pub(super) fn taken(&self, call: u64, chunks: u64, generation: Option<u64>) {
+        let _ = self.send_checked(&Envelope::of_call(call, Body::Taken { chunks }), |state| {
+            self.check_ready(state, generation)?;
+            if state.paced {
+                Ok(())
+            } else {
+                Err(String::new())
+            }
+        });
+    }
+
+    /// Fails `call`, `chunks` of whose chunks wait for its caller: the helper sends without regard to it.
+    fn give_up(&self, call: u64, reply: &Sender<Reply>, chunks: u64) {
+        tracing::error!(
+            "{}: a call is stopped: {chunks} chunks of its answer wait for its caller",
+            self.link.label()
+        );
         lock(&self.state).pending.remove(&call);
+        let _ = self.send_ready(&Envelope::of_call(call, Body::Cancel { ask: false }), None);
+        let _ = reply.send(Reply::Lost(
+            "the ML helper sent its answer faster than it was taken".to_string(),
+        ));
     }
 
     /// A message of the helper, routed.
@@ -446,11 +519,23 @@ impl Wire {
         let reply = if last {
             state.pending.remove(&call)
         } else {
-            state.pending.get(&call).cloned()
+            state.pending.get(&call).map(|pending| Pending {
+                reply: pending.reply.clone(),
+                waiting: Arc::clone(&pending.waiting),
+            })
         };
+        let most = if state.paced { CHUNKS_KEPT } else { CHUNKS_KEPT_UNPACED };
         drop(state);
         match reply {
-            Some(reply) => {
+            Some(Pending { reply, waiting }) => {
+                if let Some(bytes) = chunk_bytes(&message) {
+                    let chunks = waiting.chunks.fetch_add(1, Ordering::SeqCst);
+                    let before = waiting.bytes.fetch_add(bytes, Ordering::SeqCst);
+                    if chunks >= most || (chunks > 0 && before.saturating_add(bytes) > CHUNK_BYTES_KEPT) {
+                        self.give_up(call, &reply, chunks);
+                        return;
+                    }
+                }
                 if let Err(mpsc::SendError(Reply::Message(unsent))) = reply.send(Reply::Message(Box::new(message))) {
                     if let (Body::Opened, Some(session)) = (&unsent.body, unsent.session) {
                         // its caller went: the session is let go at once
@@ -469,7 +554,7 @@ impl Wire {
 }
 
 /// `hello`'s devices with what the helper's ready `status` says of each that its hello did not: an integrated GPU's probe
-/// against the CPU (plans/Candle-Vulkan.md VK4), which `ml@device` `auto` takes it by.
+/// against the CPU (plans/archive/Candle-Vulkan.md VK4), which `ml@device` `auto` takes it by.
 pub(super) fn take_weighed(hello: &mut Hello, status: &Status) {
     for device in &mut hello.devices {
         if let Some(said) = status.devices.iter().find(|said| said.kind == device.kind) {
@@ -554,7 +639,9 @@ impl Layer for Wire {
                     if let Some(call) = error.call() {
                         let reply = lock(&self.state).pending.remove(&call);
                         if let Some(reply) = reply {
-                            let _ = reply.send(Reply::Lost(format!("its answer did not read: {error}")));
+                            let _ = reply
+                                .reply
+                                .send(Reply::Lost(format!("its answer did not read: {error}")));
                         }
                     }
                 }
@@ -573,11 +660,7 @@ impl Layer for Wire {
                 if self.link.is_ended() || self.link.is_stopping() || Instant::now() >= until {
                     return Handshake::NoAnswer;
                 }
-                state = self
-                    .changed
-                    .wait_timeout(state, Duration::from_millis(50))
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .0;
+                state = wait_timeout(&self.changed, state, Duration::from_millis(50)).0;
             }
         };
         let (mut hello, agreed) = match read_hello(&frame) {
@@ -616,13 +699,14 @@ impl Layer for Wire {
             hello.built_with.join(", "),
             devices.join(", ")
         );
-        if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::GIT_REVISION) {
+        if let Some(difference) = build_difference(&hello, SERVER_VERSION, moqui_core::build_info::git_revision()) {
             warn_build_once(self.link.label(), &hello, &difference);
         }
         let mut state = lock(&self.state);
         state.hello = Some(hello);
         state.ready = true;
         state.ready_this_run = true;
+        state.paced = paces_chunks(agreed);
         state.unavailable = None;
         drop(state);
         self.changed.notify_all();
@@ -663,10 +747,10 @@ impl Layer for Wire {
         state.ready = false;
         state.hello_frame = None;
         state.owed.clear();
-        let pending: Vec<Sender<Reply>> = state.pending.drain().map(|(_, reply)| reply).collect();
+        let pending: Vec<Pending> = state.pending.drain().map(|(_, pending)| pending).collect();
         drop(state);
-        for reply in pending {
-            let _ = reply.send(Reply::Lost(why.clone()));
+        for pending in pending {
+            let _ = pending.reply.send(Reply::Lost(why.clone()));
         }
         self.changed.notify_all();
     }
@@ -697,3 +781,7 @@ impl Layer for Wire {
         self.changed.notify_all();
     }
 }
+
+#[cfg(test)]
+#[path = "link_tests.rs"]
+mod tests;

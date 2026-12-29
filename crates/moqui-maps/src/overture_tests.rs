@@ -371,3 +371,22 @@ fn neighboring_columns_share_ranges_without_reading_extra_bytes() {
         assert_eq!(meter.fetched.get() as u64, total);
     }
 }
+
+/// A run counts the rows of a bounded number of dataset and license pairs by name, and the rest together.
+#[test]
+fn the_licenses_past_the_bound_are_counted_together() {
+    let mut counts = Counts::default();
+    for number in 0..MAX_LICENSES + 5 {
+        counts.licensed((&format!("dataset {number}"), "CC0-1.0"), 2);
+    }
+    counts.licensed(("dataset 1", "CC0-1.0"), 1);
+    assert_eq!(counts.licenses.len(), MAX_LICENSES + 1);
+    let rows = |dataset: &str, license: &str| {
+        counts
+            .licenses
+            .get(&(dataset.to_string(), license.to_string()))
+            .copied()
+    };
+    assert_eq!(rows("dataset 1", "CC0-1.0"), Some(3));
+    assert_eq!(rows(OTHER_LICENSES.0, OTHER_LICENSES.1), Some(10));
+}

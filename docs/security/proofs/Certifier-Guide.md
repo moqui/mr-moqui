@@ -1,13 +1,13 @@
 # Certifying a deployment
 
 How to use mr-moqui's security proofs to check an application built on it against the OWASP Application Security
-Verification Standard (ASVS) 5.0.0 at levels 1 and 2. For a builder preparing a deployment, and for a certifier or
+Verification Standard (ASVS) 5.0.0 at levels 1 to 3. For a builder preparing a deployment, and for a certifier or
 auditor checking one. What the statuses mean is in the [index](README.md); how the proofs run is in
 [JS-Test-Client](../../dev/JS-Test-Client.md#security-proofs).
 
 ## What you get
 
-- **The matrix.** Each ASVS requirement at levels 1 and 2 with mr-moqui's status: *Framework* (met by default),
+- **The matrix.** Each ASVS requirement at levels 1 to 3 with mr-moqui's status: *Framework* (met by default),
   *Configuration* (met when the deployment sets something, named in the row), *Application* (the builder's to meet,
   with the framework's tool for it), *Gap* (not met today, with its entry in the security review's
   [register](../../../plans/archive/Security-Review.md)), *N/A*. The framework's is in this directory, one file a chapter;
@@ -53,8 +53,8 @@ needs the project's fixture data skips and says what it needs. The parameters a 
 | `authorityUrl`, `clientId` | PASS | the PASS authority and a registered client (`MOQUI_TEST_CLIENT_SECRET` for its secret) |
 | `mfa` | PASS 6.3.3 | `required` when the deployment requires a second factor |
 
-The opt-in proofs change the client's standing: a burst or a run of failed sign-ins gets the client rate-limited for a
-minute, and twenty failed sign-ins in ten minutes ban it for fifteen. Run each alone, once, after the rest:
+The opt-in proofs change the client's standing: a burst or a run of failed sign-ins gets the client rate-limited,
+and many failed sign-ins ban it for a while. Run each alone, once, after the rest:
 `--spec V6Authentication --feature v5.0.0-6.3.1 --param bruteForce=yes`. Proof 6.3.2 tries the demo data's well-known
 account once; a deployment without the demo data refuses it, which is the proof.
 
@@ -77,23 +77,49 @@ proofs of it and a result. Attach them as evidence.
 
 ## The settings a deployment makes
 
-The Configuration rows, and what each asks of you. The row in the matrix names the exact setting.
+The Configuration rows, and what each asks of you. The row in the matrix names the exact setting. An attribute with no
+element before it is of `webapp-list/webapp[webroot]`.
 
 | Requirement | What to set |
 | --- | --- |
-| 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `webapp-list/webapp[webroot]@https-enabled`, and no published plain-http port but a redirect |
+| **Connections and hosts** | |
+| 4.4.1, 12.2.1 | the HTTPS listener (a certificate in `runtime/cert`, or ACME) or a TLS proxy, `@https-enabled`, and no published plain-http port but a redirect |
 | 12.2.2 | a publicly trusted certificate: ACME on System › Certificates, or the operator's own |
-| 13.4.1 | deploy from `./moq archive` or the binary, not a checkout |
-| 2.4.1, 6.3.1, 13.4.4 | `webapp-list/webapp[webroot]/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits, bans and the methods list; add the WebDAV methods to that list if `/dav` is used (SEC-WEB-89) |
-| 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render` under the webroot webapp) |
-| 3.5.4 | a host per application: a `root-screen` per `host` with `framework-routes="refuse"` |
-| 4.1.3, 15.3.4 | behind a proxy, `@client-ip-header` with `@trusted-proxies`; a proxy that sets, not appends, the forwarding headers (SEC-WEB-91) |
-| 6.2.10 | `user-facade/password@change-weeks` 0 |
-| 6.3.3 | `requireAuthcFactor` Y on the groups that must use a second factor (`ALL_USERS` for everyone) |
 | 12.3.1 to 12.3.3 | TLS on every link: `mail-delivery@mx-require-tls` or MTA-STS, datasource `sslmode` `verify-full`, an https search URL, the cluster's TLS port |
-| 13.2.4, 13.2.5 | an egress firewall: the framework refuses internal addresses on production but keeps no allowlist of its own |
+| 3.7.4 | the domain sent to the browsers' preload list, with `preload` in the `Strict-Transport-Security` header |
+| 4.1.3, 15.3.4 | behind a proxy, `@client-ip-header` with `@trusted-proxies`; a proxy that sets, not appends, the forwarding headers (SEC-WEB-91) |
+| 1.3.6, 13.2.4, 13.2.5 | `resource-facade@outbound-hosts`, the hosts an address from a user may name, and an egress firewall: internal addresses are refused on production, no other is |
+| 11.4.1 | with SIP on, `sip-server@md5-digest` false, where every phone and trunk knows SHA-256 |
+| 11.7.1 | a host that encrypts memory, a confidential virtual machine or the firmware's setting ([Run-Deploy](../../Run-Deploy.md#memory-encryption)); no proof reads it |
+| 13.4.1 | deploy from `./moq archive` or the binary, not a checkout |
+| 13.4.6 | `@show-version` false |
 | 15.2.3 | a production build (`./moq build --enterprise` or without `devtools`) and `instance@purpose` production |
 | 16.2.2, 16.4.2, 16.4.3 | a synchronized clock; log files left at their defaults (0600 in a 0700 directory); `telemetry@otlp-endpoint` to ship logs |
+| 16.2.5 | `logging@personal-data` false, and `logging@client-address` false where the addresses of clients are personal data to the deployer |
+| **Requests and pages** | |
+| 2.4.1, 6.3.1, 15.2.2 | `/web-protection@enabled` (or `@trusted-proxies`): per-client rate limits and bans |
+| 3.4.5 | a `Referrer-Policy` response header (`response-header` of type `screen-render`) |
+| 3.4.7 | `@csp-append` with `report-uri`, the address browsers report violations to |
+| 3.5.4 | a host per application: a `root-screen` per `host` with `framework-routes="refuse"` |
+| 3.7.3 | `@leave-notice` true: a link to another site asks first |
+| **Sign-in and sessions** | |
+| 6.2.10 | `user-facade/password@change-weeks` 0 |
+| 6.3.3, 6.3.4 | `requireAuthcFactor` Y on the groups that must use a second factor (`ALL_USERS` for everyone) |
+| 6.3.6 | `user-facade/login@email-codes` false, with `user-facade/password@admin-reset-only` true and `user-facade/factor-recovery@customer-enabled` false |
+| 6.4.6 | `user-facade/password@admin-reset-only` true: an administrator has a reset mailed and chooses no password |
+| 10.3.5, 10.4.14 | with the MCP server's OAuth on, `llm-facade/mcp@oauth-require-dpop` true, where every MCP client can bind its tokens to a key |
+| 10.4.16 | `llm-facade/mcp@oauth-require-client-key` true, where every MCP client can sign its token requests |
+| 6.5.5 | `user-facade/login@authenticator-drift-steps` 0, where the phones' clocks are right |
+| 6.3.4, 6.8.4 | on each OpenID provider, "Sign-in level required" or "Sign-in method required", and "Minutes since the sign-in" |
+| 7.3.2, 7.6.1 | `session-config@absolute-hours`: a session ends that long after its sign-in, used or not |
+| **Files and data** | |
+| 5.4.3 | `resource-facade/malware-scan@address`, a ClamAV `clamd` you run |
+| 5.2.4 | `resource-facade/uploads@personal-drive-max-bytes` and `@personal-drive-max-files`, and a drive's own quota |
+| 5.2.5 | `resource-facade/uploads@refuse-archive-links` true |
+| 5.2.6 | `resource-facade/uploads@image-max-pixels`, such as `64000000` |
+| 14.2.7 | the jobs `purge_AccessRecords_daily`, `purge_EventRecords_daily`, `purge_OldContent_daily`, `purge_Visit_daily` and `purge_EntityAuditLog_daily` turned on, each with the days the deployer decided |
+| 14.2.8 | `resource-facade/uploads@remove-image-metadata` true |
+| 1.2.10 | `entity-facade@csv-formula-guard` true, where people open the entities' CSV in a spreadsheet |
 
 The [production checklist](../../Run-Deploy.md#production-checklist) covers these and the rest of a deployment.
 
@@ -122,7 +148,7 @@ Gaps today, each naming the part not met and its register entry; a certifier of 
 
 ## What this does not cover
 
-- **Level 3.** The matrix covers levels 1 and 2.
+- **Level 3.** The matrix grades it (2026-12-23), and most of its rows are gaps or have no proof yet.
 - **Your application's own code.** The Application rows are yours to meet and prove; the framework's tool for each is
   named in its row. A proof of the framework's sign-in page proves nothing of an application's own.
 - **The Gaps.** A Gap row is a known shortcoming, with its register entry; check whether a later version closes it.

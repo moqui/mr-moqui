@@ -9,7 +9,7 @@ const compiler = globalThis.VueCompilerDOM;
 // a known viewport: 1200 by 850 with a 50 px header, so the area the windows keep to is 1200 by 800 from y 50
 const view = { w: 1200, h: 850, top: 50 };
 floats.viewport = () => Object.assign({}, view);
-try { localStorage.removeItem("moqui.floats"); } catch (err) { /* no storage */ }
+try { sessionStorage.removeItem("moqui.floats"); localStorage.removeItem("moqui.floats"); } catch (err) { /* no storage */ }
 floats.load(true);
 floats.measure();
 
@@ -41,9 +41,7 @@ app.component("m-test-note", {
 });
 const vm = app.mount(host);
 
-const settle = async () => {
-    for (let i = 0; i < 4; i++) { await Vue.nextTick(); await new Promise((resolve) => setTimeout(resolve, 0)); }
-};
+const settle = () => settled();
 const $ = (selector) => document.querySelector(selector);
 const win = (id) => document.getElementById(floats.domId(id));
 const pointer = (el, type, x, y, extra) => el.dispatchEvent(new PointerEvent(type, Object.assign({ pointerId: 7, pointerType: "mouse", button: 0, buttons: 1,
@@ -64,15 +62,28 @@ const reset = async () => {
     await settle();
 };
 
-test("the components compile, and the layer draws nothing until a window opens", () => {
+test("the components compile, and the handles are available before a window opens", () => {
     Object.keys(floats.components).forEach((name) => {
         const errors = [];
         compiler.compile(floats.components[name].template, { mode: "function", onError: (err) => errors.push(err.message) });
         assert.deepEqual(errors, [], name);
     });
-    assert.equal($("[data-float-layer]"), null);
+    assert.ok($("[data-layout-edge=top]") && $("[data-layout-edge=bottom]"));
     assert.equal(floats.canFloat(), true);
     assert.equal(floats.target("note", "a"), null);
+});
+
+test("a kind for the bottom right corner opens there, clear of what is at the top right, and a second one a step up and in", async () => {
+    floats.register("corner", { title: "Corner", icon: "sym_o_note", defaultSize: { w: 320, h: 170 }, place: "bottom-right", opensItself: true, dock: () => {} });
+    const ids = ["one", "two"].map((key) => floats.open("corner", key));
+    await settle();
+    const [one, two] = ids.map((id) => rect(floats.get(id)));
+    assert.deepEqual(one, { x: 1200 - 320 - 8, y: 850 - 170 - 8, w: 320, h: 170 });
+    assert.ok(two.x < one.x && two.y < one.y);
+    // one that opens by itself is no dialog, to a screen reader or to who looks for the page's own
+    assert.equal(win(ids[0]).getAttribute("role"), "region");
+    assert.equal(win(ids[0]).hasAttribute("aria-modal"), false);
+    await reset();
 });
 
 test("a kind's content moves into its window and back with its draft; Close docks it closed and Dock shown", async () => {
@@ -154,6 +165,80 @@ test("the title bar drags with pointer events, a click raises, a window stays in
     bar.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await settle();
     assert.equal(floats.shown(floats.get(a)), true);
+    await reset();
+});
+
+test("free windows near the bottom follow a taller viewport with their gap intact", async () => {
+    floats.setEdge("bottom", 260);
+    const a = floats.open("note", "a", {rect: {x: 10, y: 534, w: 440, h: 300}});
+    const b = floats.open("note", "b", {rect: {x: 480, y: 533, w: 300, h: 300}});
+    const c = floats.open("note", "c", {rect: {x: 800, y: 550, w: 400, h: 300}});
+    view.h = 1050;
+    window.dispatchEvent(new Event("resize"));
+    await Vue.nextTick();
+    assert.equal(win(a).style.top, "734px", "the frame moves during a live resize");
+    assert.deepEqual(rect(floats.get(a)), {x: 10, y: 734, w: 440, h: 300}, "16 px stay below it");
+    assert.equal(floats.get(b).y, 533, "17 px away is free");
+    assert.equal(floats.get(c).y, 750, "flush with the edge");
+    window.dispatchEvent(new Event("pagehide"));
+    const stored = JSON.parse(sessionStorage.getItem(moqui.scopedKey("moqui.floats")));
+    assert.equal(stored.floats.find(f => f.key === "a").y, 734, "a reload during the resize keeps the new position");
+    view.top = 40;
+    floats.onViewport();
+    assert.equal(floats.get(a).y, 734, "a shorter header did not lower the viewport edge");
+    view.top = 50;
+    view.h = 800;
+    floats.onViewport();
+    assert.equal(floats.get(a).y, 500, "the window still fits a shorter viewport");
+    floats.snapTo(c, "bottom-right");
+    view.h = 900;
+    floats.onViewport();
+    assert.deepEqual(rect(floats.get(c)), {x: 600, y: 640, w: 600, h: 260});
+    assert.equal(floats.get(a).y, 600);
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("pointer grips align to center, thirds and open boundaries without tiling or changing the opposite corner", async () => {
+    const a = floats.open("note", "a", {rect: {x: 10, y: 60, w: 300, h: 160}});
+    const b = floats.open("note", "b", {rect: {x: 730, y: 520, w: 460, h: 320}});
+    await settle();
+    const grip = (id, side) => win(id).querySelector("[data-float-grip=" + side + "]");
+    drag(grip(b, "w"), [730, 600], [616, 600]);
+    assert.deepEqual(rect(floats.get(b)), {x: 600, y: 520, w: 590, h: 320});
+    drag(grip(b, "w"), [600, 600], [617, 600]);
+    assert.equal(floats.get(b).x, 617, "past 16 px it is free again");
+    floats.setEdge("top", 220);
+    floats.setEdge("bottom", 220);
+    drag(grip(a, "se"), [310, 220], [385, 286]);
+    assert.deepEqual(rect(floats.get(a)), {x: 10, y: 60, w: 390, h: 210});
+    drag(grip(b, "nw"), [617, 520], [812, 615]);
+    assert.deepEqual(rect(floats.get(b)), {x: 800, y: 630, w: 390, h: 210});
+    assert.ok(!floats.get(a).snap && !floats.get(b).snap);
+    view.w = 1201;
+    floats.onViewport();
+    drag(grip(b, "w"), [800, 690], [607, 690]);
+    assert.equal(floats.get(b).x, floats.edgeRect("bottom-right").x, "both grips share the same seam as the snapped halves");
+    floats.keyMove(a, {key: "ArrowRight", shiftKey: true});
+    assert.equal(floats.get(a).w, 406, "the keyboard can resize by one step");
+    drag(grip(a, "s"), [200, 270], [200, 253]);
+    drag(grip(b, "n"), [850, 630], [850, 647]);
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    assert.ok(floats.shown(floats.get(a)) && floats.shown(floats.get(b)));
+    assert.equal(floats.get(b).y, 647, "moving the edges away leaves both windows independent");
+    await reset();
+});
+
+test("a resize guide outside the permitted size is ignored, and moving stays free", async () => {
+    const id = floats.open("note", "a", {rect: {x: 409, y: 60, w: 300, h: 300}});
+    floats.setEdge("top", 150);
+    await settle();
+    drag(win(id).querySelector("[data-float-grip=se]"), [709, 360], [614, 216]);
+    assert.deepEqual(rect(floats.get(id)), {x: 409, y: 60, w: 205, h: 156}, "both targets are below the minimum");
+    drag(win(id).querySelector("[data-float-bar]"), [509, 70], [694, 220]);
+    assert.equal(floats.get(id).x, 594, "a move near the center does not align the side");
+    floats.setEdge("top", 0);
     await reset();
 });
 
@@ -296,12 +381,12 @@ test("tile, cascade, column at the right and minimize all; a chip shows its wind
     await reset();
 });
 
-test("places, sizes, order and minimized are kept in localStorage; a kind that asks at the next load floats again as it was", async () => {
+test("places, sizes, order and minimized are kept in sessionStorage; a kind that asks at the next load floats again as it was", async () => {
     const a = floats.open("note", "a", { rect: { x: 100, y: 120, w: 420, h: 320 } });
     const b = floats.open("note", "b", { rect: { x: 500, y: 200, w: 300, h: 260 } });
     floats.minimize(b);
     floats.raise(a);
-    const kept = JSON.parse(localStorage.getItem(moqui.scopedKey("moqui.floats")));
+    const kept = JSON.parse(sessionStorage.getItem(moqui.scopedKey("moqui.floats")));
     assert.deepEqual(kept.floats.map((f) => [f.kind, f.key, f.x, f.y, f.w, f.h, f.minimized]),
         [["note", "a", 100, 120, 420, 320, false], ["note", "b", 500, 200, 300, 260, true]]);
     const za = floats.get(a).z, zb = floats.get(b).z;
@@ -329,6 +414,299 @@ test("places, sizes, order and minimized are kept in localStorage; a kind that a
     Storage.prototype.setItem = () => { throw new Error("quota"); };
     try { floats.raise(b); } finally { Storage.prototype.setItem = setItem; }
     await reset();
+});
+
+test("top and bottom keep free windows independent, resize their snaps, and restore only what collapse minimized", async () => {
+    const top = $("[data-layout-edge=top]"), bottom = $("[data-layout-edge=bottom]");
+    drag(bottom, [600, 846], [600, 586]);
+    top.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}));
+    assert.deepEqual(floats.state.reserved, {top: 16, bottom: 260});
+    assert.ok(document.body.classList.contains("m-layout-open"));
+    assert.equal(document.body.style.getPropertyValue("--m-layout-height"), "524px");
+    const a = floats.open("note", "a"), b = floats.open("note", "b"), free = floats.open("note", "free");
+    const own = rect(floats.get(free));
+    await settle();
+    const bar = win(a).querySelector("[data-float-bar]");
+    pointer(bar, "pointerdown", 400, 310);
+    pointer(bar, "pointermove", 300, 720);
+    assert.deepEqual(floats.state.snap.rect, {x: 0, y: 590, w: 600, h: 260});
+    pointer(bar, "pointerup", 300, 720);
+    assert.equal(floats.snapTo(b, "bottom-right"), true);
+    assert.equal(floats.snapTo(free, "top"), false);
+    floats.setEdge("bottom", 280);
+    assert.deepEqual(rect(floats.get(b)), {x: 600, y: 570, w: 600, h: 280});
+    assert.deepEqual(rect(floats.get(free)), own);
+    floats.minimize(b);
+    bottom.dispatchEvent(new MouseEvent("dblclick"));
+    assert.equal(floats.get(a).collapsed, true);
+    assert.equal(floats.get(b).collapsed, false);
+    assert.equal(floats.state.reserved.top, 16);
+    bottom.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter"}));
+    assert.equal(floats.state.reserved.bottom, 280);
+    assert.ok(floats.shown(floats.get(a)));
+    assert.equal(floats.get(b).minimized, true);
+    const saved = floats.snapshot();
+    drag(bar, [305, 580], [600, 310]);
+    assert.equal(floats.get(a).snap, null);
+    floats.applyGeometry(saved);
+    assert.equal(floats.get(a).snap, "bottom-left");
+    view.h = 500;
+    floats.onViewport();
+    assert.equal(floats.get(a).collapsed, true);
+    view.h = 850;
+    floats.onViewport();
+    assert.ok(floats.shown(floats.get(a)));
+    assert.equal(floats.get(a).h, 280);
+    floats.maximize(a);
+    floats.setEdge("bottom", 320);
+    floats.maximize(a);
+    assert.equal(floats.get(a).h, 320);
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    assert.ok(!document.body.classList.contains("m-layout-open"));
+    await reset();
+});
+
+test("an open strip tiles a half around the middle of each side and the full width around its center; elsewhere a window stays free", async () => {
+    const id = floats.open("note", "a", {rect: {x: 400, y: 320, w: 400, h: 230}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    const own = {x: 400, y: 320, w: 400, h: 230};
+    // where a drag of the title bar from (600, 330) to (x, y) leaves the window
+    const drop = (x, y) => {
+        Object.assign(floats.get(id), own, {snap: null, restoreRect: null});
+        drag(bar, [600, 330], [x, y]);
+        return rect(floats.get(id));
+    };
+    // each strip: the top of a tile, and a height in the strip clear of its edges where the window does not rest on one
+    for (const [side, y, mid] of [["top", 50, 200], ["bottom", 590, 660]]) {
+        floats.setEdge(side === "top" ? "bottom" : "top", 0);
+        floats.setEdge(side, 260);
+        const half = {x: 0, y, w: 600, h: 260}, right = {...half, x: 600}, full = {...half, w: 1200};
+        // each landing zone is 150 of the 1200 px wide, around 300, 600 and 900
+        for (const [x, tile, snap] of [[226, half, side + "-left"], [374, half, side + "-left"], [526, full, side], [674, full, side],
+                [826, right, side + "-right"], [974, right, side + "-right"]]) {
+            assert.deepEqual(drop(x, mid), tile, side + " at " + x);
+            assert.equal(floats.get(id).snap, snap);
+        }
+        // between them and at both ends it keeps its size, where it was dragged
+        for (const x of [224, 376, 524, 676, 824, 976]) {
+            assert.deepEqual(drop(x, mid), {x: Math.min(800, x - 200), y: Math.min(620, mid - 10), w: 400, h: 230}, side + " free at " + x);
+            assert.equal(floats.get(id).snap, null);
+        }
+        // all the way to the outer edge and into the corners, also past them, in line with a landing zone or not
+        const at = side === "top" ? 50 : 620, past = side === "top" ? 40 : 860;
+        for (const [x, left] of [[300, 100], [600, 400], [900, 700], [3, 0], [1197, 800]]) {
+            assert.deepEqual(drop(x, past), {x: left, y: at, w: 400, h: 230}, side + " edge at " + x);
+        }
+    }
+    // a window lower than the strip rests on the bottom edge with its bar at a landing zone's height: it stays free there, and
+    // tiles once the pointer is pushed on
+    assert.deepEqual(drop(300, 640), {x: 100, y: 620, w: 400, h: 230});
+    assert.deepEqual(drop(300, 700), {x: 0, y: 590, w: 600, h: 260});
+    // a drag out of the tile takes its own size back, also along the edge it was tiled at
+    drag(bar, [300, 600], [320, 600]);
+    assert.deepEqual([floats.get(id).w, floats.get(id).h, floats.get(id).snap], [400, 230, null]);
+    // beside the page the left and right edges snap as ever
+    assert.deepEqual(drop(3, 450), {x: 0, y: 50, w: 600, h: 800});
+    // the closed strip keeps its edge and corners
+    assert.deepEqual(drop(600, 52), {x: 0, y: 50, w: 1200, h: 400});
+    assert.deepEqual(drop(3, 60), {x: 0, y: 50, w: 600, h: 400});
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("a window dragged from one tile into another keeps its own place inside the screen", async () => {
+    const id = floats.open("note", "a", {rect: {x: 200, y: 200, w: 760, h: 440}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    drag(bar, [500, 210], [3, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 0, y: 50, w: 600, h: 800}, {x: 200, y: 200, w: 760, h: 440}]);
+    // held at the middle of the narrower tile's bar
+    drag(bar, [300, 60], [1195, 450]);
+    assert.deepEqual([rect(floats.get(id)), rect(floats.get(id).restoreRect)], [{x: 600, y: 50, w: 600, h: 800}, {x: 0, y: 50, w: 760, h: 440}]);
+    await reset();
+});
+
+test("a home at the top or bottom edge is at that edge while its strip is closed; an open strip tiles in its middle", async () => {
+    floats.register("foot", {title: "Foot", defaultSize: {w: 400, h: 230}, dock: (shown) => docked.push(["foot", shown]),
+        home: () => ({edge: "top", rect: {x: 0, y: 50, w: 1200, h: 200}})});
+    const id = floats.open("foot", "", {rect: {x: 400, y: 320, w: 400, h: 230}});
+    await settle();
+    const bar = win(id).querySelector("[data-float-bar]");
+    floats.setEdge("top", 260);
+    drag(bar, [600, 330], [600, 200]);
+    assert.deepEqual([rect(floats.get(id)), floats.get(id).snap, docked], [{x: 0, y: 50, w: 1200, h: 260}, "top", []]);
+    floats.setEdge("top", 0);
+    await settle();
+    Object.assign(floats.get(id), {x: 400, y: 320, w: 400, h: 230, snap: null, restoreRect: null});
+    drag(bar, [600, 330], [600, 52]);
+    assert.deepEqual([floats.get(id), docked], [null, [["foot", true]]]);
+    await reset();
+});
+
+test("a thumb resizes only the windows at its starting boundary and keeps custom widths through collapse", async () => {
+    const bottom = $("[data-layout-edge=bottom]");
+    floats.setEdge("bottom", 300);
+    const note = (key, x, y) => floats.get(floats.open("note", key, {rect: {x, y, w: 365, h: 850 - y}}));
+    const a = note("a", 0, 550), b = note("b", 400, 566), other = note("other", 800, 567);
+    const manual = note("manual", 0, 550);
+    floats.minimize(manual.id);
+    await settle();
+    pointer(bottom, "pointerdown", 600, 544);
+    pointer(bottom, "pointermove", 600, 561);
+    pointer(bottom, "pointermove", 600, 627);
+    assert.equal(a.h, 217);
+    pointer(bottom, "pointermove", 600, 628);
+    assert.deepEqual(rect(a), {x: 0, y: 650, w: 365, h: 200});
+    assert.deepEqual(rect(b), {x: 400, y: 650, w: 365, h: 200});
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.equal(other.y, 567, "passing another edge does not pick it up");
+    pointer(bottom, "pointermove", 600, 660);
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.equal(floats.state.reserved.bottom, 200, "the thumb resists through 16 pixels below the minimum");
+    pointer(bottom, "pointermove", 600, 661);
+    assert.ok(a.collapsed && b.minimized);
+    assert.equal(floats.state.reserved.bottom, 0, "the next pixel closes the area completely");
+    pointer(bottom, "pointermove", 600, 504);
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.equal(a.h, 340);
+    pointer(bottom, "pointerup", 600, 661);
+    assert.ok(a.minimized && b.minimized && !other.minimized);
+    const saved = floats.snapshot();
+    floats.show(b.id);
+    assert.ok(floats.shown(b) && !b.snap);
+    drag(bottom, [600, 844], [600, 584]);
+    assert.deepEqual(rect(a), {x: 0, y: 590, w: 365, h: 260});
+    assert.ok(floats.shown(a) && !a.snap);
+    assert.equal(b.h, 340, "restoring a chip releases the window");
+    assert.ok(manual.minimized && !manual.collapsed && manual.h === 300);
+    view.h = 1920;
+    floats.onViewport();
+    floats.applyGeometry(saved);
+    drag(bottom, [600, 1914], [600, 1714]);
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.deepEqual(rect(b), {x: 400, y: 1720, w: 365, h: 200});
+    bottom.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}));
+    assert.equal(floats.state.reserved.bottom, 0);
+    view.h = 850;
+    floats.onViewport();
+    assert.ok(a.collapsed && b.collapsed, "a shorter viewport does not reopen an undersized area");
+    bottom.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowUp"}));
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.equal(a.y, 650);
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("the upper thumb holds the outer edge and rolls back canceled drags", async () => {
+    const top = $("[data-layout-edge=top]");
+    floats.setEdge("top", 300);
+    const a = floats.get(floats.open("note", "a", {rect: {x: 38, y: 60, w: 370, h: 290}}));
+    const before = rect(a);
+    const b = floats.get(floats.open("note", "b"));
+    floats.snapTo(b.id, "top-right");
+    await settle();
+    pointer(top, "pointerdown", 600, 356);
+    pointer(top, "pointermove", 600, 406);
+    assert.deepEqual(rect(a), {...before, h: 340});
+    pointer(top, "pointermove", 600, 250);
+    assert.equal(floats.state.reserved.top, 210, "the upper window keeps its ten-pixel margin");
+    assert.ok(floats.shown(a) && floats.shown(b));
+    pointer(top, "pointermove", 600, 249);
+    assert.ok(a.minimized && b.minimized);
+    assert.equal(floats.state.reserved.top, 0);
+    pointer(top, "pointercancel", 600, 255);
+    assert.deepEqual(rect(a), before);
+    assert.ok(floats.shown(a) && !a.snap && floats.shown(b));
+    assert.equal(floats.state.reserved.top, 300);
+    drag(top, [600, 356], [600, 249]);
+    assert.ok(a.minimized && b.minimized);
+    drag(top, [600, 56], [600, 386]);
+    assert.deepEqual(rect(a), {...before, h: 320});
+    assert.ok(floats.shown(a));
+    floats.setEdge("top", 0);
+    await reset();
+});
+
+test("double-click toggles the row together at the largest tool minimum and preserves gaps across a reload", async () => {
+    const bottom = $("[data-layout-edge=bottom]");
+    floats.register("tall", {minSize: {w: 320, h: 320}});
+    floats.setEdge("bottom", 350);
+    const a = floats.get(floats.open("tall", "a", {rect: {x: 0, y: 500, w: 450, h: 350}}));
+    const b = floats.get(floats.open("note", "b", {rect: {x: 450, y: 500, w: 390, h: 340}}));
+    drag(bottom, [600, 494], [600, 525]);
+    assert.ok(floats.shown(a) && floats.shown(b));
+    assert.equal(b.h, 310);
+    bottom.dispatchEvent(new MouseEvent("dblclick"));
+    assert.ok(a.collapsed && b.collapsed);
+    floats.state.floats.splice(0);
+    floats.load(true);
+    const restored = floats.get(floats.open("note", "b", {restore: true}));
+    const tall = floats.get(floats.open("tall", "a", {restore: true}));
+    bottom.dispatchEvent(new MouseEvent("dblclick"));
+    assert.deepEqual(rect(restored), {x: 450, y: 530, w: 390, h: 310});
+    assert.ok(floats.shown(restored) && floats.shown(tall));
+    assert.equal(tall.h, 320);
+    drag(bottom, [600, 524], [600, 541]);
+    assert.equal(floats.state.reserved.bottom, 0);
+    assert.ok(tall.minimized && restored.minimized);
+    bottom.dispatchEvent(new MouseEvent("dblclick"));
+    assert.ok(floats.snapTo(tall.id, "bottom-left"));
+    view.h = 670;
+    floats.onViewport();
+    assert.equal(floats.state.reserved.bottom, 260);
+    drag(bottom, [600, 404], [600, 394]);
+    assert.equal(floats.state.edges.bottom.height, 320, "pulling outward against the viewport limit never closes the row");
+    view.h = 850;
+    floats.onViewport();
+    assert.ok(floats.shown(tall));
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("resizing one of two constrained edges never reverses a key or moves the opposite boundary", async () => {
+    view.h = 1100;
+    floats.onViewport();
+    floats.setEdge("top", 300);
+    floats.setEdge("bottom", 300);
+    view.h = 810;
+    floats.onViewport();
+    assert.deepEqual(floats.state.reserved, {top: 200, bottom: 200});
+    floats.edgeKey("top", {key: "ArrowDown", preventDefault() {}});
+    assert.equal(floats.state.edges.top.height, 300);
+    assert.deepEqual(floats.state.reserved, {top: 200, bottom: 200});
+    floats.edgeKey("top", {key: "ArrowUp", preventDefault() {}});
+    assert.deepEqual(floats.state.reserved, {top: 184, bottom: 200});
+    floats.setEdge("top", 0);
+    floats.setEdge("bottom", 0);
+    await reset();
+});
+
+test("a collapsed snap survives a reload of this tab, scoped to the active account", async () => {
+    floats.bindAccount("one");
+    floats.setEdge("top", 300);
+    const a = floats.open("note", "a");
+    floats.snapTo(a, "top");
+    floats.toggleEdge("top");
+    window.dispatchEvent(new Event("resize"));
+    floats.bindAccount("two");
+    window.dispatchEvent(new Event("pagehide"));
+    assert.equal(sessionStorage.getItem(moqui.scopedKey("moqui.floats.two")), null, "the first account cannot write the second");
+    assert.ok(!floats.wasFloated("note", "a"));
+    assert.equal(floats.state.edges.top.height, 0);
+    floats.bindAccount("one");
+    assert.ok(floats.wasFloated("note", "a"));
+    floats.open("note", "a", {restore: true});
+    assert.ok(floats.get(a).collapsed);
+    floats.toggleEdge("top");
+    assert.deepEqual(rect(floats.get(a)), {x: 0, y: 50, w: 1200, h: 300});
+    assert.ok(floats.shown(floats.get(a)));
+    floats.toggleEdge("top");
+    floats.focus(a);
+    assert.ok(floats.shown(floats.get(a)) && !floats.get(a).snap);
+    await reset();
+    floats.bindAccount("");
 });
 
 test("nothing floats below 600 px or on a handheld screen: open refuses, and what floats docks closed", async () => {

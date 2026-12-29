@@ -5,6 +5,15 @@
 
 const pure = moqui.devAide.pure;
 
+test("the tree fits its tabs and the editor, retaining the preferred width when the frame stacks", () => {
+    const layout = pure.treeLayout(1100, 294.4, 280, false);
+    assert.deepEqual(layout, { min: 295, max: 620, width: 295, stacked: false });
+    assert.equal(pure.treeLayout(800, 294.4, 520, false).width, 320);
+    assert.ok(pure.treeLayout(740, 294.4, 520, false).stacked);
+    assert.ok(pure.treeLayout(1000, 294.4, 520, true).stacked);
+    assert.equal(pure.treeLayout(1100, 294.4, 520, false).width, 520);
+});
+
 test("tabs open once, and a close moves to the neighbour", () => {
     let state = pure.openTab([], { path: "a.xml" });
     state = pure.openTab(state.tabs, { path: "b.xml" });
@@ -113,8 +122,8 @@ test("the restart banner follows a rebuild and offers Rebuild only where it can 
     assert.equal(pure.rebuildNote({ needed: false }), "");
 });
 
-// The Overview's map (Overview.qvue, plans/Dev-HEMP.md 6): its fixed places hold together, and the check finds a map
-// that does not.
+// The Overview's map (Overview.qvue, plans/archive/Dev-HEMP.md 6): its fixed places hold together, and the check finds
+// a map that does not.
 test("the Overview's map: no card overlaps another, every arrow runs between cards, the legend names every role", () => {
     const map = pure.hempMap;
     assert.deepEqual(pure.hempMapProblems(map), []);
@@ -137,24 +146,25 @@ test("the Overview's map: no card overlaps another, every arrow runs between car
     assert.ok(problems.includes("Business Case and Process Story overlap"), problems.join("; "));
     assert.ok(problems.includes("Requirement Statement to Process Story does not end on Process Story"), problems.join("; "));
     assert.ok(problems.includes("the legend does not name Screen's role SD"), problems.join("; "));
-    // the counts join the cards by name; a card with no screen opens its book section
+    // the counts join the cards by name
     const cards = pure.hempCards(map, [
-        { name: "Process Story", url: "", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
-            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition" },
-        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" },
-        { name: "Graphic Design", dimmed: true, bookUrl: "/qapps/dev/Book/User-Interface-Design.md#graphic-design" }
+        { name: "Process Story", url: "/qapps/dev/Requirements/Stories", bookUrl: "/qapps/dev/Book/Gathering-Requirements.md#business-process-story",
+            countText: "2 stories, 11 activities", coverageText: "0 activities without an actor definition",
+            changedText: "1 activity changed since" },
+        { name: "Data Model", url: "/qapps/dev/TechnicalDesign/DataModel", bookUrl: "/qapps/dev/Book/Technical-Design.md#data-model" }
     ]);
     const story = cards.find((card) => card.name === "Process Story");
-    assert.equal(story.url, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
+    assert.equal(story.url, "/qapps/dev/Requirements/Stories");
+    assert.equal(story.bookUrl, "/qapps/dev/Book/Gathering-Requirements.md#business-process-story");
     assert.equal(story.roleName, "Business Analyst");
     assert.equal(story.countText, "2 stories, 11 activities");
+    assert.equal(story.changedText, "1 activity changed since");
     assert.equal(cards.find((card) => card.name === "Data Model").url, "/qapps/dev/TechnicalDesign/DataModel");
-    assert.equal(cards.find((card) => card.name === "Graphic Design").dimmed, true);
 });
 
-// The Overview's views (Overview.qvue, plans/Dev-HEMP.md 6): Relationships follows the book's arrows one hop, through
-// the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only Relationships a
-// focus.
+// The Overview's views (Overview.qvue, plans/archive/Dev-HEMP.md 6): Relationships follows the book's arrows one hop,
+// through the AND gate; Coverage asks one question a phase; every view's url keeps the component, and only
+// Relationships a focus.
 test("the Overview's views: one hop of the diagram, a measure a phase, and their urls", () => {
     const arrows = pure.hempMap.arrows;
     // the Screen Outline's two inputs reach it together, the Gap Description's arrow dashed

@@ -199,7 +199,7 @@ fn the_clean_manufacturing_lines_of_a_product_are_its_draft_bom_and_the_rest_are
     assert_eq!(first["productBomId"], bom_id);
     assert_eq!(first["productId"], Value::string("CMP1"));
     assert_eq!(first["roleEnumId"], Value::string("BmirConsume"));
-    assert_eq!(first["state"], Value::string("draft"));
+    assert_eq!(first["statusId"], Value::string("PbiDraft"));
     assert_eq!(first["quantity"], Value::Decimal(2.into()));
     assert_eq!(first["sequenceNum"], Value::Decimal(20.into()));
     assert_eq!(first["instruction"], Value::string("Mix"));

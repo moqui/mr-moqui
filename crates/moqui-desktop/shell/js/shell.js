@@ -61,7 +61,18 @@
             else home();
         }, (err) => { console.info("No link taken from the app", err); home(); });
     };
-    window.moquiShell = Object.freeze({ poke: () => takeOpen(false) });
+    // the account's state behind a sign-in that a page asked for (state.signInAsked), while that shows: a link or a call the
+    // host opens then (its poke) shows the account's shell, which takes it, in the sign-in's place; a poke that comes before
+    // anything shows is kept for the sign-in that was about to
+    let behindAsk = null;
+    let poked = false;
+    window.moquiShell = Object.freeze({
+        poke: () => {
+            if (behindAsk) openAccount(behindAsk, 0);
+            else if (rootVm) takeOpen(false);
+            else poked = true;
+        }
+    });
 
     // A Vue app of a bundled screen, with Quasar and the client's components, mounted on #shell (the one mounted before
     // is unmounted first).
@@ -71,10 +82,12 @@
         const root = typeof name === "string" ? moqui.bundledComponent(name) : name;
         if (!root) throw new Error("The shell screen " + name + " is not bundled");
         if (mounted) { mounted.unmount(); mounted = null; rootVm = null; }
+        behindAsk = null;
         showing = root;
         const app = window.Vue.createApp(root, props);
         const quasarOptions = {
-            config: Object.assign({ brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
+            // the user's own choice of light or dark, once their settings are here; the system's until then (sign-in)
+            config: Object.assign({ dark: config && config.darkMode != null && config.darkMode !== "auto" ? !!config.darkMode : "auto", brand: { info: "#1e7b8e" }, notify: { progress: true, closeBtn: "X", position: "top-right" } },
                 (config && config.quasar) || {}),
             plugins: qvt.quasarPlugins(window.Quasar)
         };
@@ -90,11 +103,17 @@
     };
 
     // The server's answer to path through the host: its JSON (null when it failed), its status, its text, and whether it
-    // came from the host's cache (the server not reached).
+    // came from the host's cache (the server not reached). outdated: the oldest version of this app the server takes, when
+    // this one is older, which the host says beside the settings (moqui_client::outdated).
+    const outdatedOf = (answer) => (answer && answer.headers && answer.headers.get && answer.headers.get("X-Moqui-Outdated")) || "";
+    // wrongKey: the server's key is not one this app was built for, so the host did not connect (moqui_client::pins)
+    const wrongKeyOf = (answer) => !!(answer && answer.headers && answer.headers.get && answer.headers.get("X-Moqui-Wrong-Key"));
     const fetchJson = (path) => moqui.request(path).then((result) => ({
-        json: result.json, status: result.status, text: "",
-        offline: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Offline"))
-    }), (err) => ({ json: null, status: (err && err.status) || 0, text: (err && moqui.isString(err.text) ? err.text : ""), offline: false }));
+        json: result.json, status: result.status, text: "", outdated: outdatedOf(result), wrongKey: wrongKeyOf(result),
+        offline: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Offline")),
+        lan: !!(result.headers && result.headers.get && result.headers.get("X-Moqui-Path") === "lan")
+    }), (err) => ({ json: null, status: (err && err.status) || 0, text: (err && moqui.isString(err.text) ? err.text : ""), offline: false,
+        outdated: outdatedOf(err), wrongKey: wrongKeyOf(err) }));
 
     // Why the shell could not open the account: what the server or the host answered.
     const why = (answer) => {
@@ -106,9 +125,14 @@
 
     // Each start's retries stop when another start, a sign-in or the shell's own mount takes over.
     let attempt = 0;
+    // state.signInAsked: a page of the account asked for its sign-in (moquiDesktop.requireSignIn), which the host keeps
     const signIn = (state, failed, asked, retryServer) => {
+        const behind = state.signInAsked && state.signedIn ? Object.assign({}, state, { signInAsked: null }) : null;
+        if (behind && poked) return openAccount(behind, 0);
         attempt++;
-        return mount("Shell/SignIn", { state, failed: failed || "", asked: !!asked, retryServer: retryServer || "" }, null);
+        const vm = mount("Shell/SignIn", { state, failed: failed || "", asked: !!asked, retryServer: retryServer || "" }, null);
+        behindAsk = behind;
+        return vm;
     };
 
     // The last settings and apps the server gave this account (MoquiLib scopedKey): a server that restarts or does not
@@ -151,6 +175,28 @@
         },
         methods: { t: (text) => moqui.t(text) }
     };
+    // The server takes no app this old (client-pages@oldest-client): the shell does not open, and what the account keeps here,
+    // its drafts and unsent work included, waits for the update. "Check again" asks the server once more (it may take this
+    // version again), and another account's server may take it still.
+    const Outdated = {
+        props: { server: String, oldest: String, onAgain: Function, onAccounts: Function },
+        render() {
+            const h = window.Vue.h, Q = window.Quasar;
+            return h("div", { class: "column flex-center q-pa-lg text-center m-shell-outdated", style: "min-height: 100vh", role: "alert" }, [
+                h(Q.QIcon, { name: "sym_o_system_update", size: "48px", color: "primary" }),
+                h("div", { class: "text-h6 q-mt-md" }, this.t("Update this app")),
+                this.server ? h("div", { class: "text-caption" }, this.server) : null,
+                h("div", { class: "q-mt-sm" }, String(this.t("This server takes version {oldest} of this app or newer. Update the app, then open it again."))
+                    .replace("{oldest}", () => this.oldest)),
+                h("div", { class: "q-mt-sm" }, this.t("Your messages, your drafts and what waits to be sent stay on this device.")),
+                h(Q.QBtn, { unelevated: true, noCaps: true, color: "primary", class: "q-mt-md m-shell-check-again", label: this.t("Check again"),
+                    onClick: () => this.onAgain() }),
+                h(Q.QBtn, { flat: true, noCaps: true, color: "primary", class: "q-mt-sm m-shell-other-account", label: this.t("Use another account"),
+                    onClick: () => this.onAccounts() })
+            ]);
+        },
+        methods: { t: (text) => moqui.t(text) }
+    };
     const accountServer = (state) => {
         const account = (state.accounts || []).find((item) => item.id === state.current);
         return (account && account.server) || "";
@@ -180,7 +226,7 @@
             }
             // what this page keeps in the browser's storage is the account's (MoquiLib scopedKey)
             moqui.storageScope = state.current || "";
-            if (!state.current || !state.signedIn || asked) {
+            if (!state.current || !state.signedIn || asked || state.signInAsked) {
                 signIn(state, failedBefore, asked, retryServer);
                 return null;
             }
@@ -191,13 +237,74 @@
         });
     };
 
+    // The server's settings asked for again while a shell stays open: once a day, and after its socket opened again after a
+    // break. The host reads from the answer what the server says of itself now (the keys it shows on the local network,
+    // taken over its public name alone); the open shell goes on with the settings it has, and the next start uses these.
+    // A failure is left to the next time.
+    const SETTINGS_AGE_MS = Number(window.moquiShellSettingsAgeMs) || 24 * 3600000;
+    // when the server last answered them over its public name (0: not yet)
+    let settingsHeard = 0;
+    const heardSettings = (answer) => {
+        if (moqui.isPlainObject(answer.json) && !answer.offline && !answer.lan) settingsHeard = Date.now();
+    };
+    // An open shell stays open when its server takes no app this old any more: what is typed in it is not lost, and it says
+    // to update; the next start shows the page. A server whose key is refused is one out of reach, and the shell says why.
+    const noteRefusal = (answer) => {
+        if (rootVm) rootVm.wrongKey = answer.wrongKey;
+        if (rootVm && (answer.outdated || (moqui.isPlainObject(answer.json) && !answer.offline))) rootVm.outdated = answer.outdated;
+    };
+    const askSettings = () => {
+        const mine = attempt;
+        fetchJson("/qapps/clientConfig").then((answer) => {
+            if (mine === attempt) noteRefusal(answer);
+            if (mine !== attempt || !moqui.isPlainObject(answer.json) || answer.offline) return;
+            heardSettings(answer);
+            keep(CONFIG_KEY, answer.json);
+        });
+    };
+    // after a break, within a minute and one ask at a time: a server that restarts is not asked by every app at once
+    const SETTINGS_WAIT_MS = typeof window.moquiShellSettingsWaitMs === "number" ? window.moquiShellSettingsWaitMs : 60000;
+    let settingsWait = null;
+    const askSettingsSoon = () => {
+        if (settingsWait) return;
+        settingsWait = setTimeout(() => { settingsWait = null; if (rootVm) askSettings(); }, Math.random() * SETTINGS_WAIT_MS);
+    };
+    // by the clock, looked at often: a timer of a day would wait out the time the computer or the phone sleeps
+    setInterval(() => {
+        if (rootVm && !settingsWait && Date.now() - settingsHeard >= SETTINGS_AGE_MS) askSettings();
+    }, Math.min(SETTINGS_AGE_MS, 15 * 60000));
+
+    // The account's language, number formats and texts, from its settings; at most three seconds for its catalog.
+    const localize = (config) => {
+        moqui.setNumberSeparators(config.locale);
+        if (!moqui.l10n) return Promise.resolve();
+        moqui.l10n.setLocale(config.locale);
+        moqui.l10n.setTimeZone(config.timeZone);
+        if (config.currencies) moqui.l10n.setCurrencies(config.currencies);
+        return Promise.race([
+            moqui.l10n.loadCatalog(config.locale, () => moqui.request("/apps/l10nCatalog?locale=" + encodeURIComponent((config.locale || "en").replace("-", "_")))
+                .then((result) => result.json)).catch((err) => console.warn("no locale catalog", err)),
+            new Promise((resolve) => setTimeout(resolve, 3000))
+        ]);
+    };
+
     // The account's shell: the server's settings and apps, else the kept ones (offline) while the shell asks again; a cold
     // start with nothing kept waits on Connecting. tries: the retries so far.
     const openAccount = (state, tries) => {
         const mine = ++attempt;
+        settingsHeard = 0;
         return Promise.all([fetchJson("/qapps/clientConfig"), fetchJson("/shellData")]).then(([configAnswer, shellAnswer]) => {
             if (mine !== attempt) return null;
+            heardSettings(configAnswer);
             let config = configAnswer.json;
+            if (configAnswer.outdated) {
+                console.info("The server takes this app from version", configAnswer.outdated);
+                const texts = moqui.isPlainObject(config) ? config : kept(CONFIG_KEY);
+                return (texts ? localize(texts) : Promise.resolve()).then(() => {
+                    if (mine === attempt) mount(Outdated, { server: accountServer(state), oldest: configAnswer.outdated,
+                        onAgain: () => openAccount(state, 0), onAccounts: () => signIn(state, "", true) }, null);
+                });
+            }
             let shellJson = shellAnswer.json;
             let offline = configAnswer.offline || shellAnswer.offline;
             if (moqui.isPlainObject(config)) {
@@ -214,6 +321,7 @@
                     // stays as it is, and Root loads the page again when its socket opens (socketState)
                     fetchJson("/qapps/clientConfig").then((answer) => {
                         if (mine !== attempt) return;
+                        noteRefusal(answer);
                         if (moqui.isPlainObject(answer.json) && !answer.offline) {
                             keep(CONFIG_KEY, answer.json);
                             if (!rootVm || !rootVm.view) openAccount(state, 0);
@@ -244,30 +352,21 @@
             // computer's own models (js/WebrootSpeech.js)
             if (moqui.speech) moqui.speech.configure(config.server && config.server.features && config.server.features.speech);
             nameBundled(config);
-            moqui.setNumberSeparators(config.locale);
+            // the shell has the screens of one comms app, where a server page goes by the suite it is in
+            if (moqui.call) moqui.call.appRoot = () => (config.calls && config.calls.appRoot) || "/qapps/BasicComms";
             // no apps (a server that did not answer them) is an empty list, not a shell that does not open
             const shellData = moqui.isPlainObject(shellJson) ? shellJson : { apps: [], counts: null };
-            if (moqui.l10n) {
-                moqui.l10n.setLocale(config.locale);
-                moqui.l10n.setTimeZone(config.timeZone);
-                if (config.currencies) moqui.l10n.setCurrencies(config.currencies);
-            }
-            const ready = moqui.l10n
-                ? Promise.race([
-                    moqui.l10n.loadCatalog(config.locale, () => moqui.request("/apps/l10nCatalog?locale=" + encodeURIComponent((config.locale || "en").replace("-", "_")))
-                        .then((result) => result.json)).catch((err) => console.warn("no locale catalog", err)),
-                    new Promise((resolve) => setTimeout(resolve, 3000))
-                ])
-                : Promise.resolve();
-            return ready.then(() => {
+            return localize(config).then(() => {
                 rootVm = mount("Shell/Root", {
                     state,
                     config,
                     shellData,
                     offline,
                     chatPath: commsApp(config) + "/Panel/Chat",
-                    commsPath: commsApp(config)
+                    commsPath: commsApp(config),
+                    onReconnected: askSettingsSoon
                 }, config);
+                noteRefusal(configAnswer);
                 // a link the host kept for the shell (opened while it signed in or loaded), else the start screen
                 takeOpen(true);
             });

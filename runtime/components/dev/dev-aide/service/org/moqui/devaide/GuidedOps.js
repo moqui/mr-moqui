@@ -84,18 +84,18 @@ function entityElements(outline) {
         package: attrOf(node, "package") || ""
     }))
 }
-// The element of `fullName` in an entities file: its definition, or an extend-entity of it.
-function findEntityElement(outline, fullName, kinds) {
+// The elements of `fullName` in an entities file: its definition and the extend-entity elements of it.
+function elementsOf(outline, fullName) {
     const short = shortName(fullName)
     const pkg = String(fullName || "").indexOf(".") > 0 ? String(fullName).slice(0, String(fullName).lastIndexOf(".")) : ""
-    return (
-        entityElements(outline).find(
-            entry =>
-                (!kinds || kinds.indexOf(entry.kind) >= 0) &&
-                (entry.entityName === fullName ||
-                    (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg)))
-        ) || null
+    return entityElements(outline).filter(
+        entry =>
+            entry.entityName === fullName || (entry.entityName === short && (!entry.package || !pkg || entry.package === pkg))
     )
+}
+// The first of them, or the first of one of `kinds`.
+function findEntityElement(outline, fullName, kinds) {
+    return elementsOf(outline, fullName).find(entry => !kinds || kinds.indexOf(entry.kind) >= 0) || null
 }
 function childNamed(node, name, key, value) {
     return children(node, [name]).find(child => attrOf(child, key || "name") === value) || null
@@ -150,6 +150,16 @@ function insertAmong(element, names, xml, afterName) {
     const first = children(element)[0]
     if (first) return [{op: "insert", at: first.path, position: "before", xml}]
     return [{op: "insert", at: element.path, position: "last", xml}]
+}
+// Whether `entity` (the server's, with its merged fields) has a field `name`, which Add field does not write twice:
+// in `file` ({rootId, path, outline}, where the edits go, as it is now) or in another, its own or an extension's
+// (`origins`: each field with the file it is written in). One taken out of `file` and not saved yet may be made again.
+function hasField(name, entity, origins, file) {
+    if (file && elementsOf(file.outline, entity.fullEntityName).some(entry => childNamed(entry.node, "field", "name", name)))
+        return true
+    if (!(entity.fields || []).some(field => field.name === name)) return false
+    const origin = (origins || []).find(field => field.name === name)
+    return !(file && origin && origin.rootId === file.rootId && origin.path === file.path)
 }
 function addField(element, field, afterName) {
     return insertAmong(element, ["field"], fieldXml(field), afterName)
@@ -294,7 +304,8 @@ function picklist(spec) {
     return {field, relationship, seed}
 }
 // A Status field (8.1): statusId and its relationship to StatusItem, and the seed records: the StatusType, a
-// StatusItem per status, the StatusFlow of the type and a transition from each status to the next.
+// StatusItem per status, the StatusFlow of the type and a transition from each status to the next. The flow names the
+// component whose file the records go to (spec.component, managedBy), or Tools would take it for the instance's own.
 function status(spec) {
     const typeId = spec.statusTypeId
     const fieldName = spec.fieldName || "statusId"
@@ -327,7 +338,8 @@ function status(spec) {
             entityXml("moqui.basic.StatusFlow", [
                 ["statusFlowId", typeId],
                 ["statusTypeId", typeId],
-                ["description", (spec.typeDescription || typeId) + " flow"]
+                ["description", (spec.typeDescription || typeId) + " flow"],
+                ["managedBy", spec.component]
             ])
         )
         for (let index = 0; index + 1 < items.length; index++) {
@@ -537,7 +549,8 @@ function valuesOf(text, prefix) {
 // Add field as the browser's addField does it, for the element edits go to: the field (and a Reference's
 // relationship, or a Picklist's or Status's relationship), and the seed records a Picklist or Status writes. On an
 // `extension` (an upstream entity's extend-entity) a primary key is refused: it would change the upstream table's key;
-// so is a related entity or values given for a kind that takes none. A refusal answers `refused`.
+// so is a related entity or values given for a kind that takes none. A refusal answers `refused`. `add.component` is the
+// component of the seed file, for a Status's flow.
 function addFieldSpec(element, entityName, add) {
     const refused = (why) => ({name: "", ops: [], seed: [], refused: why})
     if (add.isPk && add.extension)
@@ -572,6 +585,7 @@ function addFieldSpec(element, entityName, add) {
                       statusTypeId,
                       typeDescription: typeDescriptionOf(add.words, statusTypeId, entityName),
                       description: add.description,
+                      component: add.component,
                       items: valuesOf(add.values, statusTypeId)
                   })
         return {
@@ -1043,7 +1057,10 @@ function sectionXml(spec) {
 function transitionXml(spec) {
     return plainXml(
         "transition",
-        [["name", spec.transition]],
+        [
+            ["name", spec.transition],
+            ["method", "post"]
+        ],
         plainXml("service-call", [
             ["name", spec.service],
             ["in-map", "true"]
@@ -1072,6 +1089,7 @@ function buttonOps(extension, outline, spec, insertAt, node) {
     if (first.position === "before" && first.at.length === 1 && path[0] >= first.at[0]) path[0]++
     return [first].concat(insertAt(linkXml(spec)).map(op => Object.assign({}, op, {at: path})))
 }
+// a link that posts: the transition Add button makes takes a POST alone
 function rowActionXml(spec) {
     return plainXml(
         "field",
@@ -1082,7 +1100,7 @@ function rowActionXml(spec) {
             plainXml("link", [
                 ["url", spec.transition],
                 ["text", spec.text],
-                ["link-type", "anchor"],
+                ["link-type", "hidden-form-link"],
                 ["parameter-map", spec.keyField ? "{" + spec.keyField + ": " + spec.keyField + "}" : ""]
             ])
         )
@@ -1212,6 +1230,7 @@ function outlineRows(outline, openUrl) {
         childNamed,
         ensureExtend,
         fieldXml,
+        hasField,
         addField,
         setFieldAttribute,
         setFieldDescription,

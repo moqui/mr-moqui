@@ -64,10 +64,12 @@ spec({
         if (!exampleInstalled) return
         sys(() => {
             group(GALLERY_GROUP, () => {
-                const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
-                authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
-                authz.create()
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
+                    authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
+                    authz.create()
+                })
             })
             group(EXTERNAL_GROUP, () => {
                 const grant = ec.entity.makeValue("moqui.security.UserGroupPermission")
@@ -87,7 +89,7 @@ feature("a user the app's chat-target provider refuses is not found, not message
     when() {
         if (!exampleInstalled) return {skip: true}
         ec.user.internalLoginUser(username(A))
-        const search = request("searchUsers", {term: "chat reach"})
+        const search = request("searchUsers", {term: "chat reach"}, "post")
         const directOff = request("createDirect", {userIds: OFFLIMITS}, "post")
         const directNobody = request("createDirect", {userIds: "CHAT_REACH_NO_SUCH_USER"}, "post")
         const room = request("createRoom", {roomTypeEnumId: "private", roomName: "Chat reach room"}, "post")
@@ -99,7 +101,7 @@ feature("a user the app's chat-target provider refuses is not found, not message
         sys(() => ec.service.sync().name("org.moqui.chat.ChatServices.add#Member").parameters({chatRoomId: extRoom, userIdList: [B, EXT]}).call())
         ec.message.clearErrors()
         ec.user.internalLoginUser(username(EXT))
-        const extSearch = request("searchUsers", {term: "chat reach"})
+        const extSearch = request("searchUsers", {term: "chat reach"}, "post")
         const extDirectC = request("createDirect", {userIds: C}, "post")
         const extDirectB = request("createDirect", {userIds: B}, "post")
         ec.user.logoutUser()

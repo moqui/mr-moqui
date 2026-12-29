@@ -93,7 +93,8 @@ struct State {
     volumes: BTreeMap<String, serde_json::Value>,
     /// What the volumes take, those that take anything.
     volume_sizes: BTreeMap<String, u64>,
-    networks: BTreeSet<String>,
+    /// The labels of each network, by its name.
+    networks: BTreeMap<String, serde_json::Value>,
     secrets: BTreeMap<String, Vec<u8>>,
     removed: Vec<(String, bool)>,
     next: u64,
@@ -286,7 +287,7 @@ impl FakeEngine {
 
     /// The networks held.
     pub fn networks(&self) -> BTreeSet<String> {
-        lock(&self.state).networks.clone()
+        lock(&self.state).networks.keys().cloned().collect()
     }
 
     /// The containers removed, each with whether its volumes were asked to go too.
@@ -784,17 +785,22 @@ fn answer(state: &mut State, request: &FakeRequest) -> Answer {
         }
         ("POST", ["networks", "create"]) => {
             let name = body["Name"].as_str().unwrap_or_default().to_string();
-            if !state.networks.insert(name.clone()) {
+            if state.networks.contains_key(&name) {
                 return message(409, &format!("network with name {name} already exists"));
             }
+            state.networks.insert(name.clone(), body["Labels"].clone());
             json_answer(201, &json!({ "Id": name }))
         }
-        ("POST", ["networks", name, "connect"]) if state.networks.contains(*name) => {
+        ("GET", ["networks", name]) => match state.networks.get(*name) {
+            Some(labels) => json_answer(200, &json!({ "Name": name, "Labels": labels })),
+            None => message(404, "no such network"),
+        },
+        ("POST", ["networks", name, "connect"]) if state.networks.contains_key(*name) => {
             (200, "application/json", Vec::new())
         }
         ("POST", ["networks", _, "connect"]) => message(404, "no such network"),
         ("DELETE", ["networks", name]) => {
-            if state.networks.remove(*name) {
+            if state.networks.remove(*name).is_some() {
                 (204, "application/json", Vec::new())
             } else {
                 message(404, "no such network")

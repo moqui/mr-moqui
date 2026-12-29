@@ -1,12 +1,25 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- hemp: basic-comms:outline/Boards -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Board" render-modes="qvue,tui" server-static="qvue">
     <parameter name="wikiPageId"/>
+    <!-- a file of the user's, by its typed keys ("Add to a board" of the menus of files): the page offers to add it, to the board or,
+        with none, to the one chosen, and nothing changes until Add is pressed -->
+    <parameter name="fileSource"/>
+    <!-- that file as the page adds it (BoardFile.js): a picture, a page of a PDF, or a text; with info its name and kind alone -->
+    <transition name="boardFile" method="get" read-only="true" begin-transaction="false"><actions><script><![CDATA[
+        ec.web.sendJsonResponse(ec.resource.script('component://basic-comms/service/org/moqui/comms/BoardFile.js')
+            .read({fileSource, page, infoOnly: info === 'true'}))
+    ]]></script></actions><default-response type="none"/></transition>
     <transition name="board" method="get" read-only="true"><actions><script><![CDATA[
         const out = ec.service.sync().name('org.moqui.comms.BoardServices.get#Board')
             .parameters({wikiPageId, versionName:versionName || null}).disableAuthz().call()
         if (ec.message.hasError()) ec.web.sendError(404, 'Board or version not found')
-        else ec.web.sendJsonResponse(out)
+        else {
+            // those who have the board open see each other (Entity Watch)
+            if (!versionName) ec.entity.watchRecord('moqui.resource.wiki.WikiPage', wikiPageId, {focus: true})
+            ec.web.sendJsonResponse(out)
+        }
     ]]></script></actions><default-response type="none"/></transition>
     <transition name="createBoard" method="post"><actions><script><![CDATA[
         const out = ec.service.sync().name('org.moqui.comms.BoardServices.create#Board')
@@ -38,8 +51,20 @@
         if (ec.message.hasError() || info.wikiType !== 'excalidraw') { ec.web.sendError(404,'Board not found'); return }
         ec.service.sync().name('org.moqui.resource.WikiServices.upload#WikiPageAttachment')
             .parameters({wikiPageId, attachmentFile:file}).disableAuthz().call()
-        if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
+        if (ec.message.hasError()) ec.web.sendJsonError(400,ec.message.errorsString)
         else ec.web.sendJsonResponse({attachmentName:name})
+    ]]></script></actions><default-response type="none"/></transition>
+    <!-- how many images more the board takes, asked before those of a file are uploaded; and those uploaded for an Add that was stopped or
+        refused, taken away again unless the board shows them (WikiBoard.js) -->
+    <transition name="imageRoom" method="get" read-only="true"><actions><script><![CDATA[
+        const room = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js').imageRoom(wikiPageId)
+        if (ec.message.hasError() || !room) ec.web.sendError(404,'Board not found')
+        else ec.web.sendJsonResponse(room)
+    ]]></script></actions><default-response type="none"/></transition>
+    <transition name="removeImages" method="post"><actions><script><![CDATA[
+        const removed = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js').removeUnused(wikiPageId,String(names || '').split(','))
+        if (ec.message.hasError()) ec.web.sendError(404,'Board not found')
+        else ec.web.sendJsonResponse({removed})
     ]]></script></actions><default-response type="none"/></transition>
     <transition name="image" method="get" read-only="true"><actions><script><![CDATA[
         let location
@@ -61,14 +86,15 @@
         ec.web.sendResourceResponse(location, ec.web.request.getHeader('Sec-Fetch-Dest') === 'image',filename)
     ]]></script></actions><default-response type="none"/></transition>
     <transition name="notesBoards" method="get" read-only="true"><actions><script><![CDATA[
-        const id = 'NOTES_' + ec.user.userId
-        const space = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId',id).disableAuthz().one()
-        if (!space) { ec.web.sendJsonResponse({boards:[]}); return }
-        const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiSpacePages')
-            .parameters({wikiSpaceId:id,includeDetail:true}).disableAuthz().call()
+        // asked for with a file to add, or always by the word boardsChanged of the app that mounts it (ScreenMount.js): the boards of others
+        // the user changed lately too
+        const {words} = ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state()
+        const changed = withChanged === 'true' || words.boardsChanged ?
+            ec.service.sync().name('org.moqui.comms.BoardServices.find#ChangedBoards').disableAuthz().call()?.boardList || [] : []
+        ec.message.clearErrors()
+        const boards = ec.service.sync().name('org.moqui.comms.BoardServices.find#OwnBoards').disableAuthz().call()?.boardList || []
         if (ec.message.hasError()) ec.web.sendError(400,ec.message.errorsString)
-        else ec.web.sendJsonResponse({boards:(out.allChildFileFlatList || []).filter(p => p.wikiPageId && p.location.endsWith('.excalidraw'))
-            .map(p => ({wikiPageId:p.wikiPageId,title:p.name}))})
+        else ec.web.sendJsonResponse({changed,boards,...(words.boardsChanged ? {changedTitle:words.boardsChanged} : {})})
     ]]></script></actions><default-response type="none"/></transition>
     <!-- what Assist does on a board (docs/ai/Assist.md "Whiteboards"), on the scene as it is now and never by the page -->
     <agent-skill skill="board-drawing"><![CDATA[

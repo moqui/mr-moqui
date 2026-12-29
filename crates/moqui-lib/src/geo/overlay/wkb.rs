@@ -226,13 +226,13 @@ impl Reader {
         {
             let text = std::str::from_utf8(bytes).unwrap_or_default();
             for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
-                self.number += 1;
+                self.next_feature()?;
                 self.add_with_srid(parse_hex(line), "", "")?;
             }
         } else {
             let mut input = Bytes { bytes, at: 0 };
             while input.left() > 0 {
-                self.number += 1;
+                self.next_feature()?;
                 match geometry(&mut input, 0) {
                     Ok((srid, raw, _)) => self.add_with_srid(Ok((srid, raw)), "", "")?,
                     Err(reason) => {

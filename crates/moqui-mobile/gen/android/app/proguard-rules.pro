@@ -52,6 +52,9 @@
 -keep class org.moqui.mobile.ScreenSecurity { *; }
 -keep class org.moqui.mobile.CalendarIntent { *; }
 -keep class org.moqui.mobile.ExternalLinks { *; }
+# ... and the pages' downloads (src/android.rs PhoneDownloads)
+-keep class org.moqui.mobile.Downloads { *; }
+-keep class org.moqui.mobile.DownloadQuestion { *; }
 # ... and live location from the phone (src/android.rs location_allow, location_start, location_stop,
 # location_forget_account; plans/archive/Location-Sharing.md §3.4)
 -keep class org.moqui.mobile.LocationShare { *; }
@@ -98,11 +101,15 @@
 -keep class org.moqui.mobile.LanMulticast {
     public static boolean hold(android.content.Context, boolean);
 }
+# ... and the local network's permission (src/android.rs local_network_ask)
+-keep class org.moqui.mobile.LocalNetwork {
+    public static boolean ask(android.content.Context, java.lang.String);
+}
 # Asked for by name (Push.kt) in a build with Firebase.
 -keep class org.moqui.mobile.FcmPush { *; }
 # The sign-in to a known web site, called only through JNI (src/android.rs site_sign_in, SiteSignIn.kt).
 -keep class org.moqui.mobile.SiteSignIn {
-    public static void start(android.content.Context, java.lang.String);
+    public static void start(android.content.Context, java.lang.String, java.lang.String);
 }
 
 # WorkManager (FlushWorker.kt): Room makes WorkManager's database by reflection on its no-argument constructor, which
@@ -115,3 +122,6 @@
     public <init>(android.content.Context, androidx.work.WorkerParameters);
     public static void start(android.content.Context);
 }
+
+# Application filters are loaded by their configured class name.
+-keep class * implements org.moqui.mobile.LocationFixFilter { public <init>(); *; }

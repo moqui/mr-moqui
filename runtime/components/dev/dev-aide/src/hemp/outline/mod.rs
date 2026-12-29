@@ -12,14 +12,15 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! User Interface Design's Screen Outlines (plans/Dev-HEMP.md §7.2, H20, H30): `outline/<Screen>.xml`, its sections,
-//! their elements (label, link, button, form, table, field: what each shows, the interaction and the response) and the
-//! elements' fields. Reading an outline and the list of a component's outlines are here; the operations on its text
-//! are [`ops`] (each one edit of the file given the hash it was read at; a delete is `delete#HempItem`'s tombstone, and
-//! the `designs`, `target` and `maps` links are `add#HempLink`'s, which the registry validates); the hand-off to the
-//! screen builder, Create screen, Finish and Link element, which write a link and its tag in one change set, are
-//! [`screen`]; the attached wireframes beside an outline (`outline/<Screen>.png`, `<Screen>-2.svg`, H20) are
-//! [`images`]; and the Screen Flow Diagram, Mermaid made from the elements' `target` links (H26), is [`flow`].
+//! User Interface Design's Screen Outlines (plans/archive/Dev-HEMP.md §7.2, H20, H30): `outline/<Screen>.xml`, its
+//! sections, their elements (label, link, button, form, table, field: what each shows, the interaction and the
+//! response) and the elements' fields. Reading an outline and the list of a component's outlines are here; the
+//! operations on its text are [`ops`] (each one edit of the file given the hash it was read at; a delete is
+//! `delete#HempItem`'s tombstone, and the `designs`, `target` and `maps` links are `add#HempLink`'s, which the registry
+//! validates); the hand-off to the screen builder, Create screen, Finish and Link element, which write a link and its
+//! tag in one change set, are [`screen`]; the attached wireframes beside an outline (`outline/<Screen>.png`,
+//! `<Screen>-2.svg`, H20) are [`images`]; and the Screen Flow Diagram, Mermaid made from the elements' `target` links
+//! (H26), is [`flow`].
 
 mod flow;
 pub(crate) mod images;
@@ -38,6 +39,7 @@ use serde_json::{json, Value as Json};
 
 use self::images::images_in;
 use self::screen::{screen_link, screen_parts, screen_place, ScreenLink, ScreenState};
+use super::changed::{Changed, Now};
 use super::changes::{self, FileChange};
 use super::ids::new_id;
 use super::read::{header, Catalog};
@@ -262,8 +264,9 @@ fn writable_targets(context: &Context) -> Vec<Json> {
 
 // hemp: dev-aide:outline/Outlines
 /// `get#HempOutlines`: the Screen Outlines of a component (§7.2), each with its title, its live counts, the activities
-/// its elements design, its screen and the state of it (none, prototype, finished, missing: a link to a screen that is
-/// not there) with the screen builder's url, and its attached images.
+/// its elements design (and how many of those links are changed since), its screen and the state of it (none,
+/// prototype, finished, missing: a link to a screen that is not there) with the screen builder's url, and its attached
+/// images.
 fn get_outlines(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -271,6 +274,8 @@ fn get_outlines(
 ) -> Result<Parameters, LibError> {
     let context = Context::of(ec, Tier::View)?;
     let set = set_of(&context, parameters)?;
+    let catalog = Catalog::new(&context, &set);
+    let now = Now::default();
     let dir = set.hemp_dir().join("outline");
     let rows: Vec<Json> = names_in(&set, "outline")
         .iter()
@@ -300,6 +305,7 @@ fn get_outlines(
                 "builderUrl": place.as_ref().filter(|place| place.2).map(|place| builder_url(&place.0, &place.1))
                     .unwrap_or_default(),
                 "images": images_in(&dir, name),
+                "changed": Changed::of(&now, &catalog, &outline, &set.component).all(),
             })
         })
         .collect();
@@ -385,6 +391,11 @@ fn get_outline(
         })),
     );
     out.insert("screenParts".into(), json_value(&parts));
+    let changed = Changed::of(&Now::default(), &catalog, &outline, &set.component);
+    out.insert(
+        "changed".into(),
+        Value::I64(i64::try_from(changed.all()).unwrap_or_default()),
+    );
     let mut sections = Vec::new();
     let mut elements = Vec::new();
     let mut fields = Vec::new();
@@ -443,7 +454,7 @@ fn get_outline(
                 "shows": child_text(element, "shows"), "interaction": child_text(element, "interaction"),
                 "response": child_text(element, "response"), "removed": removed,
                 "designs": designs, "targets": targets, "implements": links_of(element, "implements", "artifact"),
-                "fieldCount": field_count,
+                "fieldCount": field_count, "changed": if removed { 0 } else { changed.item(element_id) },
             }));
         }
         sections.push(json!({

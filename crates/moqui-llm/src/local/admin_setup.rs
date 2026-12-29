@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A built-in model's setup page (System › LLM and Agents › Models › Built-in › Set up; plans/Qwen4-Local.md §6,
+//! A built-in model's setup page (System › LLM and Agents › Models › Built-in › Set up; plans/archive/Qwen4-Local.md §6,
 //! "Setting up a local model"; the `ml` feature): the settings its catalog entry offers ([`OfferedSetting`]), each
 //! shown with its value and set or cleared one at a time, checked as its type says; its own plan at those settings
 //! before a load (the helper's `ask_place` answer, [`PlanReport`]) and its last load's refusal with its numbers; the
@@ -32,9 +32,7 @@ use serde_json::Value as Json;
 
 use super::engine_side::Here;
 use super::{add_error, EntityFacade, LocalModelRow, Value};
-use super::{
-    current_user, disable_authz, forget, local_endpoint, map, opt, out, registry, size_text, text, Out, Parameters,
-};
+use super::{disable_authz, forget, local_endpoint, map, opt, out, registry, size_text, text, Out, Parameters};
 use crate::local::{remote, rows};
 
 /// What the page says of when settings take effect.
@@ -110,6 +108,21 @@ pub fn setting_row(id: &str, setting: &OfferedSetting, catalog: &Json, own: Opti
 /// their caches.
 pub fn plan_lines(plan: &PlanReport) -> Vec<String> {
     let mut lines = Vec::new();
+    if let Some(devices) = &plan.glimmer {
+        lines.push(format!(
+            "{} contexts of {} tokens. Global cache {}, local windows up to 2,048 tokens. Cache totals include all contexts.",
+            plan.contexts, plan.context, plan.kv_cache
+        ));
+        for d in devices {
+            let total = d.weights + d.global_kv + d.window_kv + d.drafter + d.vision + d.working;
+            lines.push(format!(
+                "{} uses {} including weights {}, global cache {}, window cache {}, drafter {}, vision {} and working space {}",
+                d.device, size_text(total), size_text(d.weights), size_text(d.global_kv), size_text(d.window_kv),
+                size_text(d.drafter), size_text(d.vision), size_text(d.working)
+            ));
+        }
+        return lines;
+    }
     if plan.device == "cpu" {
         lines.push(format!(
             "On the CPU: the whole model in RAM, the experts of its {} layers {}",
@@ -207,7 +220,7 @@ pub fn helper_note(entry: &CatalogEntry, gpus: Option<&[&str]>, installed: &dyn 
                  the driver's; docs/Build-Test.md, A CUDA build)",
             ),
             "vulkan" => {
-                // Vulkan is the default helper's, built where glslc is (plans/Candle-Vulkan.md V6)
+                // Vulkan is the default helper's, built where glslc is (plans/archive/Candle-Vulkan.md V6)
                 said.push(format!(
                     "{} runs on a GPU through Vulkan, which the default model helper ({}) has when it was built where \
                      glslc is (./moq build says so when it is not; docs/Build-Test.md, The ML helpers) and the \
@@ -303,14 +316,31 @@ fn ago(elapsed: Duration) -> String {
     match seconds {
         0..=59 => format!("{seconds} s ago"),
         60..=5999 => format!("{} min ago", seconds / 60),
-        _ => format!("{} h ago", seconds / 3600),
+        6000..=172_799 => format!("{} h ago", seconds / 3600),
+        _ => format!("{} days ago", seconds / 86_400),
     }
+}
+
+/// When the files of catalog model `id` were last found to be the catalog's.
+pub fn checked_text(engine: &crate::local::engine::BuiltIn, id: &str) -> String {
+    let at = engine.files_checked(id).and_then(|at| u64::try_from(at).ok());
+    let since = at.and_then(|at| (std::time::UNIX_EPOCH + Duration::from_millis(at)).elapsed().ok());
+    since.map_or_else(
+        || "Its files are read whole and checked at its next load.".to_string(),
+        |since| {
+            format!(
+                "Its files were checked against the catalog's SHA-256 {}, and did not change since.",
+                ago(since)
+            )
+        },
+    )
 }
 
 /// The context window of a chat model for agents: its row's `contextLength`, else its settings' `max_tokens`, else 8192.
 pub fn context_window(entry: &CatalogEntry, row: Option<&LocalModelRow>) -> u64 {
     row.and_then(|row| row.context_length)
         .map(u64::from)
+        .or_else(|| row.and_then(|r| r.settings.as_ref())?.get("max_tokens")?.as_u64())
         .or_else(|| entry.settings.get("max_tokens").and_then(Json::as_u64))
         .unwrap_or(8192)
 }
@@ -328,6 +358,60 @@ fn entry_of<'a>(here: &'a Here, id: Option<&str>) -> Option<&'a CatalogEntry> {
         ));
     }
     entry
+}
+
+/// Comparison groups are independent of the runtime's device-based family resolution.
+fn variants(
+    here: &Here,
+    facade: &EntityFacade,
+    entry: &CatalogEntry,
+    current: Option<&LocalModelRow>,
+) -> Result<(Vec<Value>, String), moqui_lib::error::Error> {
+    let Some(group) = &entry.comparison_group else {
+        return Ok((Vec::new(), String::new()));
+    };
+    let context = context_window(entry, current);
+    let speeds = rows::speeds(facade)?;
+    let mut choices = Vec::new();
+    let mut list = Vec::new();
+    for candidate in here
+        .catalog
+        .models
+        .iter()
+        .filter(|c| c.comparison_group.as_ref() == Some(group) && c.mode == entry.mode)
+    {
+        let mut settings = rows::read(facade, &candidate.id)?.unwrap_or_default();
+        settings.context_length = u32::try_from(context).ok();
+        let report = match &here.engine {
+            Ok(engine) => engine.preview_fit(candidate, &settings, || here.memory()),
+            Err(_) => here.fit_of(&candidate.id, Some(&settings)),
+        };
+        let bytes = candidate.download_bytes();
+        let fits = report
+            .as_ref()
+            .is_some_and(|r| r.fit == Fit::Fits && r.plan.as_ref().is_none_or(|p| p.refused.is_none()));
+        choices.push((candidate.name.as_str(), bytes, fits));
+        let speed = speeds
+            .iter()
+            .filter(|s| s.id == candidate.id)
+            .map(|s| format!("{:.1} {} ({})", s.rate, s.unit, s.device))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let speed = if speed.is_empty() {
+            "Not measured".to_string()
+        } else {
+            speed
+        };
+        let mut fields = super::engine_side::fit_fields(report.as_ref()).to_vec();
+        fields.extend([
+            ("variantId", Value::string(&candidate.id)),
+            ("variantName", Value::string(&candidate.name)),
+            ("sizeText", Value::string(size_text(bytes))),
+            ("lastSpeed", Value::string(speed)),
+        ]);
+        list.push(map(fields));
+    }
+    Ok((list,format!("Built-in helper, {context} tokens. Each variant keeps its own device settings. Fit is estimated until the helper can read the model files. {} Your selection is unchanged.",super::comparison_note(&choices))))
 }
 
 /// `get#LocalModelSetup`: catalog model `localModelId`'s setup (AgentAdmin): its settings, its plan or why there is
@@ -357,6 +441,10 @@ pub(super) fn get(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let places_itself = entry.settings.get("places_itself").and_then(Json::as_bool) == Some(true);
     let engine = here.engine.as_ref().ok();
     let loaded = engine.is_some_and(|engine| engine.engine().loaded().iter().any(|model| model.id == entry.id));
+    let (variants, comparison) = variants(&here, facade, entry, row.as_ref())?;
+    let active = engine.filter(|_| loaded).and_then(|eng| eng.opened_settings(&entry.id));
+    let own = row.as_ref().map(LocalModelRow::own_settings).unwrap_or_default();
+    let saved = (own.device().ok().flatten(), own.merged(&entry.settings));
     let report = here.fit_of(&entry.id, row.as_ref());
     let plan = report.as_ref().and_then(|report| report.plan.as_ref());
     let plan_note = match (plan, &here.engine) {
@@ -439,6 +527,26 @@ pub(super) fn get(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("installed", Value::Bool(status == Status::Present)),
         ("loaded", Value::Bool(loaded)),
         ("appliedText", Value::string(APPLIED_TEXT)),
+        ("variantList", Value::List(variants)),
+        ("comparisonText", Value::string(comparison)),
+        (
+            "activeText",
+            Value::string(match active {
+                Some(current) if current == saved => "The last open used these settings.".to_string(),
+                Some((device, current)) => format!(
+                    "Pending changes. The last open used {} with {current}",
+                    device.unwrap_or(here.settings.device).name()
+                ),
+                None if loaded => "The model is loaded. Its active settings are unavailable.".to_string(),
+                None => "The model is unloaded. Saved settings apply at the next load.".to_string(),
+            }),
+        ),
+        (
+            "checkedText",
+            opt(engine
+                .filter(|_| status == Status::Present)
+                .map(|engine| checked_text(engine, &entry.id))),
+        ),
         ("settingList", Value::List(settings)),
         ("placesItself", Value::Bool(places_itself)),
         ("planList", Value::List(plan_lines)),
@@ -510,7 +618,6 @@ pub(super) fn store(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let current = LocalModelRow::of_value(&row);
     let settings = with_setting(current.settings.as_ref(), &name, value.clone());
     row.set("settingsJson", opt(settings.as_ref().map(Json::to_string)));
-    row.set("lastUpdatedByUserId", opt(current_user()));
     row.create_or_update(facade)?;
     forget(&entry.id);
     Ok(out([(
@@ -568,14 +675,21 @@ pub(super) fn create_agent_model(parameters: &Parameters, facade: &EntityFacade)
     };
     let row_settings = rows::read(facade, &entry.id)?.filter(|row| !row.is_hand());
     let context = context_window(entry, row_settings.as_ref());
-    let defaults = entry.agent.clone().unwrap_or_default();
-    let max_output = defaults.max_output.unwrap_or((context / 4).min(4096));
     let _authz = disable_authz();
     let mut row = facade.make_value("moqui.llm.LlmModel")?;
     row.set("modelId", Value::string(&model_id));
     row.set("llmEndpointId", Value::string(&endpoint));
     row.set("providerModel", Value::string(&entry.id));
     row.set("description", Value::string(format!("Built-in model {}", entry.name)));
+    apply_defaults(&mut row, entry, context);
+    row.create(facade)?;
+    Ok(out([("modelId", Value::string(model_id))]))
+}
+
+/// Shared by Bind and Make a model for agents, only for a newly created catalog chat model.
+pub(super) fn apply_defaults(row: &mut moqui_core::entity::EntityValue, entry: &CatalogEntry, context: u64) {
+    let defaults = entry.agent.clone().unwrap_or_default();
+    let max_output = defaults.max_output.unwrap_or((context / 4).min(4096));
     row.set("tier", Value::string(defaults.tier.as_deref().unwrap_or("fast")));
     row.set("contextWindow", Value::I64(i64::try_from(context).unwrap_or(i64::MAX)));
     row.set("maxOutput", Value::I64(i64::try_from(max_output).unwrap_or(i64::MAX)));
@@ -583,9 +697,6 @@ pub(super) fn create_agent_model(parameters: &Parameters, facade: &EntityFacade)
         let reasoning: serde_json::Map<String, Json> = defaults.reasoning.into_iter().collect();
         row.set("reasoningJson", Value::string(Json::Object(reasoning).to_string()));
     }
-    row.set("lastUpdatedByUserId", opt(current_user()));
-    row.create(facade)?;
-    Ok(out([("modelId", Value::string(model_id))]))
 }
 
 /// The problems of a catalog model's `settingsJson` against the settings its entry offers (none for another model).

@@ -18,7 +18,7 @@
 //! when no model answers); the user edits it and keeps it as a personal skill ([`save_personal`]), and may share it for
 //! review ([`share`]: a site Draft an admin publishes in System › LLM › Skills). `save_skill` is the agent's way to the
 //! same personal row ([`SaveSkillTool`], a lazy add-on tool reached through `run_tool`), confirmed by the user first when
-//! the run read a tool's output since their last message or is not on the drawer or the terminal.
+//! the conversation holds a tool's output, a web page or a file they handed over, or is not on the drawer or the terminal.
 //!
 //! A skill a model wrote is `learned`: it is the owner's alone, never enters a frozen prefix (the catalog leaves it out;
 //! the tail's `skills that may fit` and `skill find=` find it), its text comes wrapped as untrusted, and its
@@ -287,6 +287,9 @@ pub fn draft_from_run(
         .map_err(|error| error.to_string())?
         .filter(|run| run.user_id == user_id)
         .ok_or_else(|| format!("there is no run {run_id}"))?;
+    if crate::private::run_is_private(facade, run_id) {
+        return Err("this conversation is private, so no skill is made from it".to_string());
+    }
     if run.state != crate::run::state::RunState::Completed {
         return Err("only a run that completed can be saved as a skill".to_string());
     }
@@ -731,6 +734,13 @@ impl AgentTool for SaveSkillTool {
             )
             .outcome();
         }
+        if crate::private::in_private(ctx) {
+            return ToolError::new(
+                "private",
+                "This conversation is private, so no skill is kept from it. Give the user the steps as text instead.",
+            )
+            .outcome();
+        }
         let markdown = args.get("markdown").and_then(Json::as_str).unwrap_or_default();
         let skill = match parse_skill(markdown) {
             Ok(skill) => skill,
@@ -777,8 +787,8 @@ impl AgentTool for SaveSkillTool {
             crate::approval::Requested::Pause(pause) => ToolOutcome::Pause(pause),
             _ => ToolError::new(
                 "needs_confirmation",
-                "This came from text a tool read, so the skill is saved only when the user confirms it, and nobody can \
-                 confirm it here. Nothing was saved.",
+                "This came from text a tool read or the user handed over, so the skill is saved only when the user \
+                 confirms it, and nobody can confirm it here. Nothing was saved.",
             )
             .outcome(),
         }

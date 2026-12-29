@@ -396,7 +396,9 @@ impl Catalog {
         }
         for tool in registered() {
             let spec = tool.spec();
+            // an agent outside has a `watch` of its own (`mcp/watch.rs`), as this one tells a conversation
             if !spec.lazy
+                || (mcp && spec.name == crate::agent_watch::TOOL)
                 || policy.pins(&spec.name)
                 || !spec.needs.iter().all(|need| caps.has(need))
                 || !(spec.needs_any.is_empty() || spec.needs_any.iter().any(|need| caps.has(need)))
@@ -702,7 +704,11 @@ fn parameters_at(schema: &Json, most: usize, depth: usize) -> Vec<String> {
                     )
                 })
                 .unwrap_or_default();
-            let mut lines = vec![format!("{}- {name}: {}{description}", "  ".repeat(depth), parts.join(", "))];
+            let mut lines = vec![format!(
+                "{}- {name}: {}{description}",
+                "  ".repeat(depth),
+                parts.join(", ")
+            )];
             // the entries of a list are its items' parameters
             let within = property.get("items").unwrap_or(property);
             if depth < PARAMETER_DEPTH {
@@ -721,8 +727,8 @@ fn plain(value: &Json) -> String {
 }
 
 /// The current values of the record an entity-auto write names, by its primary key in `parameters`: the key, the
-/// fields (encrypted ones, `ai-opt-out` ones and those named like secrets left out) and its `lastUpdatedStamp` as
-/// text. `None` when the key is not all there or the record is not found.
+/// fields (encrypted ones, `ai-opt-out` ones and those named like secrets left out, and the custom fields the user does
+/// not see) and its `lastUpdatedStamp` as text. `None` when the key is not all there or the record is not found.
 ///
 /// # Errors
 ///
@@ -754,11 +760,17 @@ pub fn entity_record(
     let Some(row) = find.one()? else {
         return Ok(None);
     };
-    let fields: serde_json::Map<String, Json> = row
+    let fields: Vec<(String, Value)> = row
         .fields()
         .iter()
         .filter(|(name, value)| !hidden.iter().any(|field| field.as_str() == &***name) && !value.is_null())
-        .map(|(name, value)| (name.to_string(), moqui_lib::json::to_json(value)))
+        .map(|(name, value)| (name.to_string(), value.clone()))
+        .collect();
+    let access = moqui_core::entity::sensitive::generic_access(facade, entity);
+    let fields: serde_json::Map<String, Json> = access
+        .drop_hidden(fields)
+        .into_iter()
+        .map(|(name, value)| (name, moqui_lib::json::to_json(&value)))
         .collect();
     let stamp = row
         .get("lastUpdatedStamp")

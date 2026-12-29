@@ -319,20 +319,21 @@
     const inside = (rect, area) => Math.min(rect.right, area.right) - Math.max(rect.left, area.left) > 1 && Math.min(rect.bottom, area.bottom) - Math.max(rect.top, area.top) > 1;
     const meet = (one, other) => ({ left: Math.max(one.left, other.left), top: Math.max(one.top, other.top), right: Math.min(one.right, other.right), bottom: Math.min(one.bottom, other.bottom) });
     const windowArea = () => ({ left: 0, top: 0, right: root.document.documentElement.clientWidth || root.innerWidth, bottom: root.innerHeight });
-    // the window without the shell's header and footer, which the page scrolls under
+    // the window without the shell's header and reserved space, which the page scrolls under, or the page's frame
     const pageArea = () => {
         const area = windowArea();
         const bar = (selector) => { const el = root.document.querySelector(selector); return el && page.shown(el) ? el.getBoundingClientRect() : null; };
-        const header = bar(".q-header"), footer = bar(".q-footer");
+        const header = bar(".q-header");
         if (header) area.top = Math.max(area.top, header.bottom);
-        if (footer) area.bottom = Math.min(area.bottom, footer.top);
+        const reserved = bar(moqui.scrollingPage);
+        if (reserved) return meet(area, reserved);
         return area;
     };
     page.pageArea = pageArea;
     // where an element can be seen now: within what scrolls it, and the window
     const areaOf = (el) => {
         const body = root.document.body;
-        let area = el.closest(".q-dialog, .q-menu, dialog") ? windowArea() : pageArea();
+        let area = el.closest(".q-dialog, .q-menu, dialog, .m-float-body") ? windowArea() : pageArea();
         for (let at = el.parentElement; at && at !== body; at = at.parentElement) {
             const style = root.getComputedStyle(at);
             if (style.position === "fixed") break;
@@ -448,7 +449,9 @@
             if (role === "row") {
                 const cells = Array.from(node.children).filter((cell) => drawn(cell, root.getComputedStyle(cell)));
                 const texts = cells.map((cell) => textOf(cell));
-                made.name = texts.join(" | ").replace(/(\s*\|\s*)+$/, "");
+                // the empty cells at its end left out
+                while (texts.length && !texts[texts.length - 1].trim()) texts.pop();
+                made.name = texts.join(" | ");
                 if (cells.length && cells.every((cell) => roleOf(cell) === "columnheader")) made.states.push("header");
                 made.long = true;
                 into(Object.assign(inner, { quiet: true }), made.kids);

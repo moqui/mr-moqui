@@ -1,8 +1,8 @@
 //! Shared host identity and credential-name classification.
 use std::sync::OnceLock;
 /// Whole names of secrets: `returnkey` reads a PASS payment attempt's outcome (`getPaymentResult`, SEC-PSA-09); `pin`
-/// is a voicemail box's (`setPin`, SEC-COM-95), `ha1` a SIP digest's verifier; `ticket` a terminal's recent sign-in in
-/// the `/termws` query (SEC-FIL-64).
+/// is a voicemail box's (`setPin`, SEC-COM-95), `ha1` a SIP digest's verifier; `ticket` a terminal's recent sign-in
+/// (SEC-FIL-64).
 const SECRET_PARAMETER_NAMES: &[&str] = &[
     "code",
     "moquisessiontoken",

@@ -13,8 +13,8 @@ const RUN = String(Date.now())
 // test/ClientFixtures.spec.js makes them, each with a second factor and one single-use code, so their sign-ins are
 // strong ones; sec.vault.d holds VAULT_ADMIN
 const USERS = [
-    ["d", "sec.vault.d", "SecVaultD1!!", "70318004"],
-    ["e", "sec.vault.e", "SecVaultE1!!", "70318005"],
+    ["d", "sec.vault.d", "Clover-ridge-78!", "70318004"],
+    ["e", "sec.vault.e", "Drift-ridge-79!", "70318005"],
 ]
 const BINDING = `AppInstance:lease-${RUN}:dbPassword`
 const BODY = { v: 1, type: "login", name: "Demo database", fields: { username: "demo", password: "lease-spec-db-password" } }
@@ -73,7 +73,7 @@ spec({
         if (created.status >= 400 || created.errors) throw new Error(`create#Vault: ${JSON.stringify(created)}`)
         const itemId = `vls-item-${RUN}`
         const label = { item_type: "login", binding: BINDING, name: "Demo database" }
-        const sealed = d.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, label, body: JSON.stringify(BODY) })
+        const sealed = d.c.call("item_seal", { vault_id: vaultId, item_id: itemId, key_version: 1, revision: 1, label, body: JSON.stringify(BODY) })
         const item = api(d, "POST", `/vaults/${vaultId}/items`, { vaultItemId: itemId, keyVersion: 1, wrappedItemKey: sealed.wrapped_item_key,
             bodyCipher: sealed.sealed_body, vaultItemTypeId: "login", bindingKey: BINDING, itemName: "Demo database" })
         if (item.status >= 400 || item.errors) throw new Error(`create#VaultItem: ${JSON.stringify(item)}`)

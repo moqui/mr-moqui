@@ -38,6 +38,7 @@ use serde_json::Value;
 pub use moqui_ml_meta::catalog::{CatalogEntry, FileLoad, Mode};
 pub use moqui_ml_meta::device::DeviceKind;
 pub use moqui_ml_meta::hardware::Memory;
+use moqui_ml_meta::store::checked::CheckedFile;
 use moqui_ml_meta::store::need::need_of_files_with;
 pub use moqui_ml_meta::store::need::{HeldOn, Need};
 use moqui_ml_meta::store::{Store, StoreError};
@@ -111,6 +112,19 @@ pub enum Request {
         #[serde(skip)]
         images: Vec<Vec<u8>>,
     },
+    /// From [`crate::MAKES_IMAGES`] on. `options` are the script's (`width`, `height`, `steps`, `seed`).
+    GenerateImage {
+        prompt: String,
+        options: Value,
+        /// The files of the images to edit (the payload); none makes a new image.
+        #[serde(skip)]
+        images: Vec<Vec<u8>>,
+    },
+    /// From [`crate::MAKES_IMAGES`] on. `options` are the script's (`width`, `height`, `frames`, `seed`).
+    GenerateVideo {
+        prompt: String,
+        options: Value,
+    },
 }
 
 /// A part of a response that streams.
@@ -126,6 +140,29 @@ pub enum Chunk {
     Token {
         token: Value,
     },
+    /// How far an image or a video is (`{step, steps, stage}`).
+    Step {
+        step: Value,
+    },
+    /// The next frames of a video, their RGB bytes frame by frame and row by row the payload.
+    Pictures {
+        frames: u32,
+        width: u32,
+        height: u32,
+        #[serde(skip)]
+        pixels: Vec<u8>,
+    },
+}
+
+impl Chunk {
+    /// The bytes of its samples or pixels.
+    pub fn payload_bytes(&self) -> u64 {
+        match self {
+            Chunk::Frame { pcm, .. } => size_of_val(pcm.as_slice()) as u64,
+            Chunk::Pictures { pixels, .. } => pixels.len() as u64,
+            Chunk::Token { .. } | Chunk::Step { .. } => 0,
+        }
+    }
 }
 
 /// What a request answers.
@@ -153,6 +190,42 @@ pub enum Response {
         stopped: bool,
         result: Value,
     },
+    /// An image, `width` by `height`, its RGB bytes row by row the payload: none where it was stopped. `result` is the
+    /// rest of what the script gave (the seed, the steps, its times).
+    Image {
+        #[serde(skip)]
+        pixels: Vec<u8>,
+        width: u32,
+        height: u32,
+        stopped: bool,
+        result: Value,
+    },
+    /// A video, whose frames went before it ([`Chunk::Pictures`]). `result` is what the script gave (its size, the seed, its
+    /// times).
+    Video {
+        stopped: bool,
+        result: Value,
+    },
+}
+
+impl Response {
+    /// Which answer it is, with none of what it holds: for an error or the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Response::Embeddings { .. } => "embeddings",
+            Response::Classification(_) => "a classification",
+            Response::Labels(_) => "labels",
+            Response::Transcript(_) => "a transcript",
+            Response::StreamOpened => "a stream",
+            Response::Speech(_) => "speech events",
+            Response::Voices(_) => "voices",
+            Response::Spoken { .. } => "speech",
+            Response::Info(_) => "its info",
+            Response::Generated { .. } => "a text",
+            Response::Image { .. } => "an image",
+            Response::Video { .. } => "a video",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -329,6 +402,9 @@ pub enum Isolation {
     Worker,
 }
 
+/// The default of `ml@call-timeout-seconds` and of a standalone helper's `call-timeout-seconds`.
+pub const DEFAULT_CALL_TIMEOUT_SECONDS: u64 = 120;
+
 /// The engine's settings (`moqui_ml::session::EngineConfig`); its defaults are the engine's (a moqui-ml wire test
 /// holds them the same).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -351,6 +427,7 @@ pub struct EngineConfig {
     pub caller_queue_share: usize,
     pub caller_session_share: usize,
     pub queue_timeout: Duration,
+    /// `ml@call-timeout-seconds`: how long a call that brings no deadline of its own may take.
     pub call_timeout: Duration,
     pub load_timeout: Duration,
     pub stop_grace: Duration,
@@ -374,7 +451,7 @@ impl Default for EngineConfig {
             threads: 0,
             max_concurrent: 4,
             max_memory_mb: 0,
-            idle_unload_minutes: 15,
+            idle_unload_minutes: 120,
             engine: EngineName::Candle,
             device: DeviceKind::Auto,
             isolation: Isolation::InProcess,
@@ -382,7 +459,7 @@ impl Default for EngineConfig {
             caller_queue_share: 4,
             caller_session_share: 0,
             queue_timeout: Duration::from_secs(60),
-            call_timeout: Duration::from_secs(120),
+            call_timeout: Duration::from_secs(DEFAULT_CALL_TIMEOUT_SECONDS),
             load_timeout: Duration::from_secs(600),
             stop_grace: Duration::from_secs(2),
             heap_floor_mb: 256,
@@ -502,8 +579,9 @@ impl ModelSpec {
 }
 
 /// A model's own settings over its catalog entry's: an `LlmLocalModel` row's on a server, a `[[model]]` of the
-/// standalone helper's settings file (plans/Candle-Vulkan.md §6, RH3).
-#[derive(Debug, Clone, Default, PartialEq)]
+/// standalone helper's settings file (plans/archive/Candle-Vulkan.md §6, RH3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct OwnSettings {
     /// A JSON object merged over the entry's settings.
     pub settings: Option<Value>,
@@ -568,6 +646,10 @@ pub fn weight_files(store: &Store, entry: &CatalogEntry, present: bool) -> Vec<(
 pub struct OpenBounds {
     pub wait: Option<Duration>,
     pub affinity: Option<String>,
+    /// The files whose hash the server knows: one that still is as it says is not checked again. Absent from a server before
+    /// it, and a helper before it checks every file.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checked: Vec<CheckedFile>,
 }
 
 /// How a model would fit now (System's mark), from best to worst.
@@ -591,10 +673,22 @@ pub struct FitReport {
     pub total: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// For a model that places itself (Qwen4), its own plan at its settings (plans/Qwen4-Local.md §6): added within
+    /// For a model that places itself (Qwen4), its own plan at its settings (plans/archive/Qwen4-Local.md §6): added within
     /// version 1, absent from a helper before it and for every other model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanReport>,
+}
+
+/// The bytes Glimmer would put on one device. The dense model has no routed experts.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GlimmerDevice {
+    pub device: String,
+    pub weights: u64,
+    pub global_kv: u64,
+    pub window_kv: u64,
+    pub drafter: u64,
+    pub vision: u64,
+    pub working: u64,
 }
 
 /// What a model that places itself would put where at its settings on this machine now, before it loads (the Built-in
@@ -603,6 +697,8 @@ pub struct FitReport {
 /// refuses, `refused` says why with its numbers and the figures are zero.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glimmer: Option<Vec<GlimmerDevice>>,
     /// The device it would load on (`cuda:0`).
     pub device: String,
     /// What it may use there: its free memory less the reserve, or the configured budget.
@@ -749,6 +845,38 @@ impl std::fmt::Display for SessionError {
 }
 
 impl std::error::Error for SessionError {}
+
+/// What a script's error begins with that refuses what the request asks for (a voice the model lacks, a text too long), so
+/// that its caller is told why, and not that the model failed.
+pub const REQUEST_REFUSED: &str = "request refused: ";
+
+impl SessionError {
+    /// The line in which the model or its script refuses what it was asked, from its mark on ([`REQUEST_REFUSED`],
+    /// [`crate::image`]): looked for in what a script may say, not in the log's lines that the end of a helper comes with.
+    #[must_use]
+    pub fn refusal_line(&self) -> Option<&str> {
+        let (ErrorKind::Script(said) | ErrorKind::Load(said) | ErrorKind::Contract(said)) = &self.kind else {
+            return None;
+        };
+        refusal_in(said)
+    }
+
+    /// Why the script refuses the request, where that is what [`SessionError::refusal_line`] is.
+    #[must_use]
+    pub fn request_refusal(&self) -> Option<&str> {
+        self.refusal_line()?.strip_prefix(REQUEST_REFUSED)
+    }
+}
+
+/// The line of a script's error `said` that begins with a mark of a refusal.
+#[must_use]
+pub fn refusal_in(said: &str) -> Option<&str> {
+    use crate::image::{BUSY, MAKING_REFUSED, REFUSED};
+    let at = [REFUSED, MAKING_REFUSED, BUSY, REQUEST_REFUSED]
+        .iter()
+        .find_map(|mark| said.find(mark))?;
+    said[at..].lines().next()
+}
 
 impl std::fmt::Display for Refusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

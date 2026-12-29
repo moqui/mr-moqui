@@ -33,19 +33,25 @@ use crate::link::{row_link_target, LinkCall, LinkError, MenuItem, RawBody, Reply
 use crate::model::{clean_text, Cell, Choice, FormList, Node, ScreenModel, Widget};
 use crate::nav::{level_path, Kept, Location, Nav};
 use crate::state::{Confirm, Edits, Finished, Lanes, Purpose, Request, Then};
+use crate::watch::Window;
 
 mod assist;
 mod assist_auto;
+mod assist_documents;
 mod assist_modes;
+mod assist_private;
 mod dynamic;
 mod lists;
 mod mouse;
 mod overlays;
+mod rows;
 mod shell;
 mod shortcuts;
 mod structure;
 mod submit;
+mod together;
 mod walk;
+mod watch;
 
 use walk::RecordWalk;
 
@@ -55,6 +61,7 @@ pub use shell::{
     terminal_url, ColumnEntry, Columns, Editor, Menu, MenuAct, MenuEntry, Palette, PaletteRow, Prompt, PromptThen,
 };
 pub use structure::{TreeNode, TreeState};
+pub use watch::Notice;
 
 /// Messages kept for Alt+M (section 1.2).
 const HISTORY: usize = 25;
@@ -82,6 +89,8 @@ const SEARCH_MILLIS: u64 = 300;
 /// The most text a copy carries: OSC 52 is limited by terminals, 64 KiB is safe for xterm, kitty and tmux.
 const COPY_MAX: usize = 64 * 1024;
 const MESSAGE_SECONDS: u64 = 3;
+/// The parameter of a link that opens Assist at an agent beside the page it leads to.
+const ASSIST_AGENT: &str = "assistAgent";
 
 /// An open drop-down list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,6 +255,12 @@ pub enum Timer {
     Assist,
     /// An explicitly active live component.
     Component(String),
+    /// Look again at a part that changed, or keep it registered.
+    Watch,
+    /// Ask who else has the screen's records open.
+    WatchPeople,
+    /// Send what was typed in a form filled in together, or join it again.
+    Together,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -270,6 +285,9 @@ struct Submitted {
     form: String,
     keys: Vec<String>,
     submit_message: String,
+    /// For a form with `background-submit`, what its fields were submitted with, by edit key: the screen stays when the
+    /// answer is this screen again, or none.
+    stays_with: Option<Vec<(String, String)>>,
     background_hide_id: String,
     background_reload_id: String,
     then: Option<Then>,
@@ -331,6 +349,9 @@ pub struct Session {
     /// The screen path and the field a form's submit answered with this screen asks the cursor back to (its
     /// `focus-field`), taken when that screen arrives; another reload keeps the focus where it is.
     focus_after: Option<(String, String)>,
+    /// The screen path and the dialog (`_openDialog`) the answer of a save drawn in place asks for, opened when that screen
+    /// arrives.
+    dialog_after: Option<(String, String)>,
     /// The text field a form-single's `focus-field` put the cursor in as the screen came (not after its own submit,
     /// not in a dialog): while it is empty and untouched (no key since), the screen's keys act there, as the browser's
     /// `formFocus.placed`. Any key takes it.
@@ -392,6 +413,8 @@ pub struct Session {
     log_open: bool,
     /// The log pane is offered: always in local mode, over SSH to a user who may view the System app.
     log_offered: bool,
+    /// A link with `assistAgent` opens Assist at that agent.
+    assist_links: bool,
     /// The username the login dialog starts with when the shell has no user yet.
     login_name: Option<String>,
     page_rows: Option<usize>,
@@ -420,12 +443,20 @@ pub struct Session {
     /// What the screen Back asked for held when it was left, by the id of Back's request: put back when that reply
     /// brings that screen, and dropped with any other answer to it (an error, a login, a superseded request) ([`Kept`]).
     back_kept: Option<(u64, Location, Kept)>,
-    /// The component states of that screen, taken by `load_parts` as its components load.
+    /// The dialog a screen was asked with (`_openDialog`) that is in none of its levels yet: a record's header, which holds
+    /// it, comes after the page. It opens as that level comes, and is dropped with the next screen.
+    awaited_dialog: Option<String>,
+    /// The component states of that screen, taken by `load_parts` as its components load; and those of the code editors of
+    /// a screen that came again, which are in a container whose body has not come yet.
     restoring: BTreeMap<String, (String, ComponentState)>,
     /// A display's text from its value url, by field id.
     shown_text: BTreeMap<String, String>,
+    /// The text a text area's default gave it, by field.
+    given_text: BTreeMap<String, String>,
     /// The bodies of dynamic dialogs and containers by node id, kept so a reload of the screen does not blank them.
     fragments: BTreeMap<String, Vec<Node>>,
+    /// The open dialogs whose body was asked for again, by their ids: the focus stays where it is in it.
+    rereading: BTreeSet<String>,
     /// The last messages, newest last.
     history: VecDeque<Message>,
     /// The text `/` looks for and `n` and `N` go on with.
@@ -456,6 +487,16 @@ pub struct Session {
     preview_tops: BTreeMap<String, usize>,
     /// The Assist pane (F2).
     assist: crate::assist::Assist,
+    /// What the server tells of changes to the screen (Entity Watch).
+    watch: watch::Watch,
+    /// The forms of the screen filled in together with others.
+    together: together::Together,
+    /// What was typed in rows of lists that are not shown now, by the keys of the edits.
+    rows_apart: BTreeMap<String, rows::Apart>,
+    /// The dates and times that came as the present time, by field: a form that starts with "now".
+    present: BTreeMap<String, String>,
+    /// Whether the user can see it, which the others at a record are told.
+    window: Window,
 }
 
 impl Session {
@@ -486,6 +527,7 @@ impl Session {
             numbering: false,
             go_wait: None,
             focus_after: None,
+            dialog_after: None,
             placed: None,
             start_loads: BTreeMap::new(),
             walk: None,
@@ -513,6 +555,7 @@ impl Session {
             redraw: false,
             log_open: false,
             log_offered: true,
+            assist_links: true,
             login_name: None,
             page_rows: None,
             mobile: false,
@@ -528,9 +571,12 @@ impl Session {
             trees: BTreeMap::new(),
             components: BTreeMap::new(),
             back_kept: None,
+            awaited_dialog: None,
             restoring: BTreeMap::new(),
             shown_text: BTreeMap::new(),
+            given_text: BTreeMap::new(),
             fragments: BTreeMap::new(),
+            rereading: BTreeSet::new(),
             history: VecDeque::new(),
             search: String::new(),
             palette_found: (String::new(), Vec::new()),
@@ -546,6 +592,11 @@ impl Session {
             area_tops: BTreeMap::new(),
             preview_tops: BTreeMap::new(),
             assist: crate::assist::Assist::default(),
+            watch: watch::Watch::default(),
+            together: together::Together::default(),
+            rows_apart: BTreeMap::new(),
+            present: BTreeMap::new(),
+            window: Window::default(),
         };
         session.reindex(false);
         session.show_model_messages();
@@ -567,11 +618,14 @@ impl Session {
 
     /// The calls to run now.
     pub fn take_requests(&mut self) -> Vec<Request> {
-        self.lanes.take()
+        let mut requests = self.lanes.take();
+        self.watch_requests(&mut requests);
+        requests
     }
 
     /// The answer to request `id`.
-    pub fn on_reply(&mut self, id: u64, reply: Reply) {
+    pub fn on_reply(&mut self, id: u64, mut reply: Reply) {
+        let landed = self.watch_landed(id, &mut reply);
         // what Back's screen held goes with any answer to Back's request, and is put back only by a screen it brings
         let back = match &self.back_kept {
             Some((back_id, ..)) if *back_id == id => self.back_kept.take().map(|(_, location, kept)| (location, kept)),
@@ -584,6 +638,15 @@ impl Session {
                 return;
             }
         };
+        // asked by nobody: no dialog and no message says that one failed
+        match (&purpose, reply) {
+            (Purpose::Watch, Reply::Looked(result)) => return self.watch_looked(landed, result),
+            (Purpose::Watch, Reply::Fragment(result)) => return self.watch_followed(landed, result),
+            (Purpose::WatchPeople, Reply::Json(result)) => return self.watch_people_reply(result),
+            (Purpose::WatchName, Reply::Json(result)) => return self.watch_name_reply(result),
+            (Purpose::Watch | Purpose::WatchPeople | Purpose::WatchName, _) => return,
+            (_, other) => reply = other,
+        }
         if let Some(LinkError::Auth(_)) = reply.error() {
             self.intents.remove(&id);
             if !matches!(purpose, Purpose::Login | Purpose::AdminSetup) {
@@ -595,6 +658,7 @@ impl Session {
             (Purpose::Level, Reply::Level(result)) => self.level_reply(id, result, back),
             (Purpose::Level, Reply::Raw(result)) => {
                 self.intents.remove(&id);
+                self.follow_editors();
                 match result {
                     Ok(body) => self.downloads.push(body),
                     Err(err) => self.set_message(format!("The download failed: {err}"), true),
@@ -605,8 +669,18 @@ impl Session {
                 // A parent that does not load leaves the leaf as it is: the header is extra.
                 if let Ok(model) = result {
                     self.nav.set_parent(model, parameters);
+                    self.put_fragments();
                     self.reindex(true);
                     self.note_recent_record();
+                    // not over what the user opened meanwhile
+                    if self.overlays.is_empty() {
+                        if let Some(id) = self
+                            .awaited_dialog
+                            .take_if(|id| self.index.dialogs.contains_key(id.as_str()))
+                        {
+                            self.open_dialog(&id);
+                        }
+                    }
                 }
             }
             (Purpose::Transition, Reply::Transition(result)) => self.transition_reply(result),
@@ -650,6 +724,9 @@ impl Session {
             }
             _ => {}
         }
+        if let Some(landed) = landed {
+            self.watch_shown(landed);
+        }
     }
 
     /// Run every queued call on this thread until none is left.
@@ -660,7 +737,7 @@ impl Session {
                 return;
             }
             for request in requests {
-                let reply = link.call(&request.call);
+                let reply = link.answer(&request);
                 self.on_reply(request.id, reply);
             }
         }
@@ -897,7 +974,7 @@ impl Session {
             .collect();
         for timer in due {
             self.timers.remove(&timer);
-            self.fire(timer);
+            self.fire(timer, now);
             changed = true;
         }
         changed
@@ -911,7 +988,7 @@ impl Session {
             .timers
             .keys()
             .filter(|timer| match timer {
-                Timer::Counts | Timer::Assist => false,
+                Timer::Counts | Timer::Assist | Timer::Watch | Timer::WatchPeople => false,
                 Timer::Component(id) => self.component_tick_is_wait(id),
                 _ => true,
             })
@@ -919,17 +996,20 @@ impl Session {
             .collect();
         for timer in &waits {
             self.timers.remove(timer);
-            self.fire(timer.clone());
+            self.fire(timer.clone(), Instant::now());
         }
         !waits.is_empty()
     }
 
-    fn fire(&mut self, timer: Timer) {
+    fn fire(&mut self, timer: Timer, now: Instant) {
         match timer {
             Timer::Counts => self.read_counts(),
             Timer::Suggest(field) => self.request_suggestions(&field),
             Timer::Palette => self.request_palette(),
             Timer::Assist => self.assist_poll(false),
+            Timer::Watch => self.watch_turn(now),
+            Timer::Together => self.together_step(now),
+            Timer::WatchPeople => self.watch_people_turn(),
             Timer::Component(id) => {
                 if self.component_poll_enabled(&id) {
                     self.component_tick(&id);
@@ -948,7 +1028,7 @@ impl Session {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.lanes.any_busy()
+        self.lanes.any_busy() || self.together_is_waiting()
     }
 
     /// Requests in flight and waiting.
@@ -958,6 +1038,16 @@ impl Session {
 
     pub fn overlays(&self) -> &[Overlay] {
         &self.overlays
+    }
+
+    /// Whether something that is not of the screen at [`Self::path`] is open over it: the palette, whose rows are of
+    /// all the user's apps, the messages of the screens before, the tray, or a form of the Create menu.
+    pub fn shows_other_screens(&self) -> bool {
+        self.overlays.iter().any(|overlay| match overlay {
+            Overlay::Palette(_) | Overlay::Messages => true,
+            Overlay::Dialog(id) => id == shell::TRAY || id == shell::QUICK,
+            _ => false,
+        })
     }
 
     pub fn top_overlay(&self) -> Option<&Overlay> {
@@ -1187,6 +1277,12 @@ impl Session {
         self.log_open &= offered;
     }
 
+    /// Whether a link with [`ASSIST_AGENT`] opens Assist here: not for a session an agent works, which would find
+    /// another agent's pane over its screen.
+    pub fn set_assist_links(&mut self, on: bool) {
+        self.assist_links = on;
+    }
+
     /// The username the login dialog starts with while no one is logged in.
     pub fn set_login_name(&mut self, name: Option<String>) {
         self.login_name = name.filter(|name| !name.is_empty());
@@ -1214,6 +1310,28 @@ impl Session {
             Some(Widget::DropDown { multiple, .. }) => *multiple,
             _ => false,
         }
+    }
+
+    /// A text area of one line that grows (`rows="1" autogrow="true"`) in the row editor: a text line that shows all of
+    /// its words, so Enter saves the row as in one, and as in the browser; Shift+Enter breaks the line, where the
+    /// terminal tells it from Enter.
+    pub fn row_line(&self, id: &str) -> bool {
+        self.row_editing().is_some()
+            && matches!(
+                self.field_widget(id),
+                Some(Widget::TextArea {
+                    rows: 1,
+                    autogrow: true,
+                    read_only: false,
+                    ..
+                })
+            )
+    }
+
+    /// Whether Enter breaks a line where the focus is: in a text area, but for one of [`Session::row_line`].
+    pub fn enter_breaks_line(&self) -> bool {
+        let id = self.focus_id();
+        matches!(self.field_widget(id), Some(Widget::TextArea { .. })) && !self.row_line(id)
     }
 
     /// An `editor-type="md"` text area: its source is drawn styled, and Alt+B, Alt+I and Alt+K wrap the word at the cursor.
@@ -1289,7 +1407,7 @@ impl Session {
                     .map(|row| {
                         row.cells
                             .iter()
-                            .map(|cell| cell.text().trim())
+                            .map(Cell::plain)
                             .collect::<Vec<_>>()
                             .join("\t")
                     })
@@ -1396,10 +1514,12 @@ impl Session {
     /// focus, as the browser's mousedown, input and blur.
     pub fn forget_placed(&mut self) {
         self.placed = None;
+        self.watch_used();
     }
 
     /// One key. Returns true when the session should end.
     pub fn on_key(&mut self, press: &KeyPress) -> bool {
+        self.watch_used();
         if self.message_expired() {
             self.clear_message();
         }
@@ -1650,7 +1770,15 @@ impl Session {
                 self.scroll_area(&item.key, if press.key == Key::PageUp { -step } else { step });
                 true
             }
+            FocusKind::Text if *press == KeyPress::plain(Key::Enter) && self.row_line(&item.key) => false,
             FocusKind::Text => {
+                let line_break = KeyPress::plain(Key::Enter);
+                let breaks = press.key == Key::Enter && press.shift && press.is_plain();
+                let press = if breaks && self.row_line(&item.key) {
+                    &line_break
+                } else {
+                    press
+                };
                 let limits = self.limits(&item.key);
                 let mut text = self.buffer(&item.key).to_string();
                 let mut cursor = self.cursor(&item.key);
@@ -1762,6 +1890,7 @@ impl Session {
             Action::FindPrev => self.find_next(false),
             Action::Messages => self.overlays.push(Overlay::Messages),
             Action::Tray => self.open_tray(0),
+            Action::Together => self.toggle_together(),
             Action::EditRow => self.edit_row(),
             Action::Info => self.overlays.push(Overlay::Info),
             Action::Prompt => self.prompt(),
@@ -1815,7 +1944,7 @@ impl Session {
             Action::Log if self.log_offered => self.log_open = !self.log_open,
             Action::Log => self.set_message("The log is not offered in this session.".to_string(), false),
             Action::Quit => {
-                if self.edits.any_dirty() {
+                if self.has_own_edits() {
                     self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Quit)));
                 } else {
                     self.quit = true;
@@ -1934,7 +2063,7 @@ impl Session {
     }
 
     fn back(&mut self) {
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Back)));
             return;
         }
@@ -1975,7 +2104,7 @@ impl Session {
             self.clear_message();
             return;
         }
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays.push(Overlay::Confirm(Confirm::leave(Then::Nothing)));
         }
     }
@@ -2092,6 +2221,7 @@ impl Session {
                 form: String::new(),
                 keys: Vec::new(),
                 submit_message: String::new(),
+                stays_with: None,
                 background_hide_id: String::new(),
                 background_reload_id: String::new(),
                 then: None,
@@ -2159,7 +2289,7 @@ impl Session {
             self.open = Some(url.to_string());
             return;
         }
-        if self.edits.any_dirty() {
+        if self.has_own_edits() {
             self.overlays
                 .push(Overlay::Confirm(Confirm::leave(Then::Navigate(url.to_string()))));
             return;
@@ -2183,6 +2313,7 @@ impl Session {
     pub fn refresh(&mut self) {
         self.reload();
         self.reload_parents();
+        self.reload_changed_bodies();
     }
 
     /// A record's header is a separate level. Refresh it after a write or explicit reload, while normal tab
@@ -2213,27 +2344,42 @@ impl Session {
     }
 
     /// Ask for a screen; the request's id, unless its lane already holds the same request.
-    fn request_level(&mut self, path: &str, parameters: BTreeMap<String, String>, intent: Intent) -> Option<u64> {
+    fn request_level(&mut self, path: &str, mut parameters: BTreeMap<String, String>, intent: Intent) -> Option<u64> {
+        if matches!(intent, Intent::Navigate { .. }) {
+            self.together_go_now();
+            // said once, by the link: not the page's, so Back and a refresh do not open Assist again
+            let asked = parameters.remove(ASSIST_AGENT).filter(|id| !id.is_empty());
+            // the agent's own navigation, which the screen follows, is no link the user took
+            self.assist.link_agent = asked.filter(|_| self.assist_links && !self.assist.follow_nav);
+            self.assist.waiting_agent = None;
+        }
         self.last_location = Some(Location {
             path: path.to_string(),
             parameters: parameters.clone(),
         });
-        let mut sent = parameters.clone();
-        if let Some(rows) = self.page_rows {
-            sent.entry("pageSize".to_string()).or_insert_with(|| rows.to_string());
-        }
-        if self.mobile {
-            sent.insert("_uiType".to_string(), "mobile".to_string());
-        }
-        let call = LinkCall::Level {
-            path: shell::terminal_url(path),
-            parameters: sent,
-        };
+        let call = self.level_call(path, &parameters);
         let id = self.lanes.push(Purpose::Level, call);
         if let Some(id) = id {
             self.intents.insert(id, (intent, parameters));
         }
         id
+    }
+
+    /// The call that asks for the screen at `path`, with what the terminal's size adds.
+    fn level_call(&self, path: &str, parameters: &BTreeMap<String, String>) -> LinkCall {
+        let mut parameters = parameters.clone();
+        if let Some(rows) = self.page_rows {
+            parameters
+                .entry("pageSize".to_string())
+                .or_insert_with(|| rows.to_string());
+        }
+        if self.mobile {
+            parameters.insert("_uiType".to_string(), "mobile".to_string());
+        }
+        LinkCall::Level {
+            path: shell::terminal_url(path),
+            parameters,
+        }
     }
 
     fn request_shell(&mut self, path: &str) {
@@ -2252,6 +2398,7 @@ impl Session {
             Ok(model) => model,
             Err(err) => {
                 self.set_message(err.to_string(), true);
+                self.follow_editors();
                 self.assist_after_level(false);
                 return;
             }
@@ -2268,19 +2415,26 @@ impl Session {
             .filter(|(location, _)| location.path == model.screen.path && location.parameters == parameters)
             .map(|(_, kept)| kept);
         let app_changed = app_root(&model.screen.path) != app_root(self.path());
+        let shell_changed = app_changed || model.shell_again;
         let path_changed = model.screen.path != self.path();
         // a code editor of the same screen keeps its cursor, scroll and undo; it starts over when its text is not its own
-        // (another file), as Editor::of decides
-        let kept_editors: Vec<(String, crate::components::ComponentState)> = if navigate && !path_changed {
+        // (another file), as Editor::of decides. Lanes whose step was just moved keep the highlight on it
+        let kept_states: Vec<(String, String, ComponentState)> = if navigate && !path_changed {
             self.components
                 .iter()
-                .filter(|(id, _)| self.index.components.get(*id).is_some_and(|info| info.name == "code"))
-                .map(|(id, state)| (id.clone(), state.clone()))
+                .filter_map(|(id, state)| {
+                    let name = &self.index.components.get(id)?.name;
+                    let is_kept = name == "code" || (name == "lanes" && state.local.get("moved").is_some());
+                    is_kept.then(|| (id.clone(), name.clone(), state.clone()))
+                })
                 .collect()
         } else {
             Vec::new()
         };
+        self.awaited_dialog = None;
         let missing = self.nav.set_leaf(model, parameters.clone());
+        let parents_come = !missing.is_empty();
+        self.edits.forget_saved();
         self.check_walk();
         self.note_recent_record();
         // each parent names the page it is loaded for, so one the user may not open alone answers as the page's frame
@@ -2306,13 +2460,15 @@ impl Session {
             self.fragments.clear();
             self.trees.clear();
             self.components.clear();
-            if let Some(kept) = &mut back {
-                self.restoring = std::mem::take(&mut kept.components);
-            }
+            self.restoring = back
+                .as_mut()
+                .map(|kept| std::mem::take(&mut kept.components))
+                .unwrap_or_default();
             self.timers.retain(|timer, _| !matches!(timer, Timer::Component(_)));
             self.shown_text.clear();
+            self.given_text.clear();
             self.collapsed.clear();
-            if app_changed && !self.path().is_empty() {
+            if shell_changed && !self.path().is_empty() {
                 let path = self.path().to_string();
                 self.request_shell(&path);
             }
@@ -2324,18 +2480,25 @@ impl Session {
         }
         self.reindex(!navigate);
         self.after_screen(navigate, path_changed);
-        self.restoring.clear();
+        if navigate {
+            self.restoring.clear();
+        }
         if let Some(kept) = back {
             self.focus_back(kept.focus);
         }
         // a dialog the screen was asked with (`_openDialog`: a transition's answer, a link), opened as the browser
         // opens it; only when the screen is gone to, not on its reloads, which keep the parameter
         if navigate {
-            if let Some(id) = parameters
-                .get("_openDialog")
-                .filter(|id| self.index.dialogs.contains_key(*id))
-                .cloned()
-            {
+            if let Some(id) = parameters.get("_openDialog").cloned() {
+                if self.index.dialogs.contains_key(&id) {
+                    self.open_dialog(&id);
+                } else if parents_come {
+                    self.awaited_dialog = Some(id);
+                }
+            }
+        }
+        if let Some((_, id)) = self.dialog_after.take().filter(|(path, _)| path == self.path()) {
+            if self.index.dialogs.contains_key(&id) {
                 self.open_dialog(&id);
             }
         }
@@ -2360,11 +2523,20 @@ impl Session {
                 }
             }
         }
-        for (id, state) in kept_editors {
-            if self.index.components.get(&id).is_some_and(|info| info.name == "code") {
-                self.components.insert(id, state);
+        for (id, name, state) in kept_states {
+            match self.index.components.get(&id) {
+                Some(info) if matches!(info.name.as_str(), "code" | "lanes") => {
+                    self.components.insert(id, state);
+                }
+                // in a container, whose body is still to come
+                None if name == "code" => {
+                    self.restoring.insert(id, (name, state));
+                }
+                _ => {}
             }
         }
+        // an editor that kept a text which was not saved after all goes by its field
+        self.follow_editors();
         let keep_message = !self.message.text.is_empty() && !self.message_expired() && !navigate;
         if !keep_message {
             self.clear_message();
@@ -2442,11 +2614,15 @@ impl Session {
         if self.drawer.is_none() {
             self.drawer = shell.drawer_open;
         }
-        if !shell.counts.is_empty() {
+        // another suite's shell has its own counts, none too; none for the same one is a count that failed
+        if !shell.counts.is_empty() || shell.suite != self.shell.suite {
             self.counts.clone_from(&shell.counts);
+        }
+        if !shell.counts.is_empty() {
             self.set_timer(Timer::Counts, Instant::now() + self.counts_every());
         }
         self.shell = shell;
+        self.watch_channel(self.frames);
         self.read_indicators();
         // the shell data comes for each sign-in: the palette's Recent is asked anew for this user
         self.recent_records = None;
@@ -2461,7 +2637,21 @@ impl Session {
             return;
         }
         let len = self.focus.len() as isize;
-        self.focus_at = (self.focus_at as isize + delta).rem_euclid(len) as usize;
+        let from = if self.focus().is_some() {
+            self.focus_at as isize
+        } else {
+            // on a text: its first link is next, and what is before that link is before it
+            let first = crate::layout::ref_id(&self.focus_kept, 1);
+            let first = self.focus.iter().position(|item| item.key == first).unwrap_or(0) as isize;
+            first - delta.max(0)
+        };
+        self.focus_at = (from + delta).rem_euclid(len) as usize;
+    }
+
+    /// The focus on the text `node`, on none of its links: nothing has it that Enter would follow.
+    fn focus_text(&mut self, node: &str) {
+        self.focus_at = self.focus.len();
+        self.focus_kept = node.to_string();
     }
 
     fn focus_first_in_scope(&mut self) {
@@ -2554,12 +2744,30 @@ impl Session {
     }
 
     /// The model changed: index it, take the values it sends, and rebuild the focus. With `keep`, edits that are still
-    /// dirty stay.
+    /// dirty stay, and one whose value changed underneath is asked about.
     fn reindex(&mut self, keep: bool) {
         self.apply_views();
-        self.index = Index::with_extras(self.nav.models(), &self.extras);
-        self.edits.load(self.index.initial_values(), keep);
-        if !keep {
+        self.together_before(keep);
+        self.index_screen(keep);
+        let mut fresh = self.index.initial_values();
+        if keep {
+            let merged = self.index.fields.values().filter(|field| forms::is_merged(field));
+            let merged: Vec<String> = merged.map(|field| field.id.clone()).collect();
+            self.edits.go_on_from(merged, &mut fresh);
+            self.ask_typed_over(&fresh);
+        }
+        self.note_present(&fresh);
+        let places = self
+            .cursors
+            .keys()
+            .map(|key| (key.clone(), self.buffer(key).to_string()));
+        let places: Vec<(String, String)> = places.collect();
+        self.edits.load(fresh, keep);
+        self.keep_places(places);
+        if keep {
+            self.together_reread_values();
+        } else {
+            self.together_remade();
             self.start_loads.clear();
         }
         for (field, choices) in &self.start_loads {
@@ -2578,7 +2786,40 @@ impl Session {
             let at = self.rows.entry(id).or_insert(0);
             *at = (*at).min(rows.saturating_sub(1));
         }
+        self.follow_editors();
         self.rebuild_focus();
+    }
+
+    /// The cursor of a field that has another text now is at the same place of that: at its end when it was there.
+    fn keep_places(&mut self, before: Vec<(String, String)>) {
+        for (key, old) in before {
+            let new = self.buffer(&key).to_string();
+            if new == old {
+                continue;
+            }
+            let at = self.cursor(&key);
+            if at >= old.chars().count() {
+                self.cursors.remove(&key);
+            } else {
+                self.cursors
+                    .insert(key.clone(), moqui_lib::text_edit::moved(&old, &new, at));
+            }
+            // a selection and an undo name places in the text as it was
+            if let Some(state) = self.field_edits.get_mut(&key) {
+                (state.anchor, state.history) = (None, crate::edit::History::default());
+            }
+        }
+    }
+
+    /// Index the levels on screen. With `keep` what was typed in a list goes with its rows.
+    fn index_screen(&mut self, keep: bool) {
+        let index = Index::with_extras(self.nav.models(), &self.extras);
+        let before = std::mem::replace(&mut self.index, index);
+        if keep {
+            self.follow_rows(&before);
+        } else {
+            self.rows_apart.clear();
+        }
     }
 
     // ---- messages ----

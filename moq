@@ -128,6 +128,8 @@ if [ -n "${MOQUI_FRAMEWORK:-}" ]; then
     export MOQUI_FRAMEWORK
 fi
 CLUSTER_DIR=$RUNTIME_DIR/db/embedded
+# where reload-save keeps the database from before until the save is restored
+RELOAD_OLD_DIR=$RUNTIME_DIR/db/reload-save-old
 SAVE_DIR=$RUNTIME_DIR/save
 OS_DIR=$RUNTIME_DIR/opensearch
 CHROMIUM_DIR=$RUNTIME_DIR/chromium
@@ -138,7 +140,7 @@ MYADDONS=$ROOT/myaddons.xml
 ADDONS_FILES=("$MYADDONS" "$ADDONS")
 # The OpenSearch version, which an embed-opensearch build embeds too: .cargo/config.toml has it.
 OPENSEARCH_VERSION=$(sed -n 's/^MOQUI_OPENSEARCH_VERSION = { value = "\([0-9.]*\)".*/\1/p' "$ROOT/.cargo/config.toml" 2>/dev/null)
-[ -n "$OPENSEARCH_VERSION" ] || OPENSEARCH_VERSION=3.4.0
+[ -n "$OPENSEARCH_VERSION" ] || OPENSEARCH_VERSION=3.10.1
 CHROMIUM_SNAPSHOTS=https://commondatastorage.googleapis.com/chromium-browser-snapshots
 PRODUCTION_CONF=conf/MoquiProductionConf.xml
 
@@ -152,6 +154,8 @@ fi
 
 # name|group|arguments|description. Drives the task list, matching, and completion.
 TASKS='build|Run|[--lite/--debug/--release/--enterprise] [--no-gpl-helper] [--ml-helper cuda/vulkan] [cargo args...]|Build the Maximal package with the dev tools (target/release/moqui), or Lite, Debug or Enterprise
+reuse-build|Run|[checkout]|Clone the third-party crates another checkout has built, so a new worktree compiles only its own
+one-build|Run|<command...>|Run a command that compiles (cargo, ./moq build) when no other one-build does
 run|Run|[opts] [moqui-args...]|Run the binary with the dev conf
 run-production|Run|[opts] [moqui-args...]|Run the binary with the production conf
 load|Run|[types] [name=value] [opts]|Load data, all types by default, with the dev conf
@@ -159,10 +163,12 @@ load-production|Run|[types] [name=value] [opts]|Load data with the production co
 test|Run|[component...] [test opts]|Run component tests (moqui test) with the dev conf
 test-client|Run|[component...] [-p N] [opts]|Run component client tests (moqui test-client) against a running server
 test-load|Run|[component] [--script Name] [-p N] [opts]|Run a component load script (moqui test-load) against a running server
-test-apps|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the application tests: moqui test and test-client --serve over runtime/components/addon
-test-framework|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the framework tests: cargo, moq, and the specs of components/base and components/dev
+gate|Run|<component> [--commit sha] [--base sha] [--data dir] [opts]|Run the app gate (scripts/gate/standard.json) on a gate copy of the app data; writes gate-result.json
+test-apps|Run|[--single-build/--lite/--debug/--release/--enterprise] [--nobuild]|Run the application tests: moqui test and test-client --serve over runtime/components/addon
+test-framework|Run|[--single-build/--lite/--debug/--release/--enterprise] [--nobuild]|Run the framework tests: cargo, moq, and the specs of components/base and components/dev
 test-baseline|Run|[--record]|Measure this machine for the test budgets: its speed against the reference machine (test-framework and test-all run it first)
-test-all|Run|[--lite/--debug/--release/--enterprise] [--nobuild]|Run the whole regression suite: test-framework, then test-apps
+test-all|Run|[--single-build/--lite/--debug/--release/--enterprise] [--nobuild]|Run the whole regression suite: test-framework, then test-apps
+test-limits|Run|[--junit dir] [--out dir] [--lite/--debug/--release] [--nobuild]|Run the tests of the limits on one client against a server of their own that is not on loopback
 test-clients|Run|[client/tauri/mobile/desktop...] [-- cargo args]|Run the tests of the client crates: moqui-client, the Tauri glue, and the mobile and desktop apps
 update-app-locks|Run||Bring the root Cargo.lock versions of shared crates into the committed locks of the mobile app and the Tauri glue
 deny-apps|Run||Check the dependencies of the apps against the RustSec advisories (cargo deny), for their targets
@@ -171,7 +177,7 @@ accept-all|Run|[--junit dir] [opts]|Run every acceptance test: the specs of test
 autodoc|Run|[--out dir] [--kinds k,...] [opts]|Markdown docs of the artifacts with Mermaid diagrams, into ./autodoc (moqui autodoc)
 load-save|Run|[-n name] [load args...]|Reset the instance data, load, then save-db
 save-db|Database|[name]|Save the embedded database and OpenSearch data to runtime/save/<name>
-reload-save|Database|[name]|clean-db, then restore a save-db copy
+reload-save|Database|[name]|Restore a save-db copy in place of the database
 clean-db|Database||Delete the embedded database, txlog, and OpenSearch data
 clean-log|Database||Delete the files in runtime/log
 import-rehearsal|Database|[--settings file] [--empty-schema java-dir] [--dump file] [opts]|Rehearse the whole Java import into two clean targets, one interrupted and resumed, compared and reconciled (report.md)
@@ -200,16 +206,21 @@ component-create|Components|<name> [--kind kind] [opts]|Create an app, data, nat
 component-zip|Components|[name...]|Zip components in runtime/components/addon
 source-archive|Package|[file]|Package clean sources with offline build inputs
 archive|Package|[file] [opts]|Zip (or --tgz) runtime with the binary and MoquiConf.xml, or --binary: the binary alone with the runtime built in
-desktop|Package|[dev or build] [--release] [cargo args...]|Run or bundle the desktop app: the node in a Tauri window (crates/moqui-desktop)
+desktop|Package|[dev or build] [--release] [--bundles list] [cargo args...]|Run or bundle the desktop app: the node in a Tauri window (crates/moqui-desktop)
 android|Package|[emulator, init, dev or build] [--release] [--window] [args...]|Run or build the Android app, or start its emulator (crates/moqui-mobile)
 clean-desktop|Package|[--dry-run]|Remove the build output of the desktop app, keeping the server build
 clean-mobile|Package|[--dry-run]|Remove the build output of the Android app, keeping the server build
+sbom|Release|[--version X] [file]|Write the inventory of the third-party components of a release (CycloneDX JSON)
+advisories|Release|[--release]|List the security advisories of the crates, failing when one is past its patching goal
 release-audit|Release|[--version X]|Audit a release: advisories, AUTHORS signatures, versions, licenses; writes release-audit-<version>.md
+mirror-sets|Release|[component...] [--check or --check-urls]|Bring the generated lists of git-mirrors.xml, the repositories to mirror, up to date with the locks
+release-known-issues|Release|[owner/repository]|Write the titles of the open issues to the file that a self audit compares with (needs gh)
 release-test|Release|[--skip steps] [--dir dir] [--prior-binary file]|Run the release validation and write release-test-<version>.md: lints, every suite, compatibility, clients, builds
 compat-check|Release|[--set framework,apps] [--freeze [version]] [opts]|Compare the entity model with the frozen release snapshots in compatibility/ (moqui lint --entities --compare)
 old-writers|Release|--prior file [--prior-ref ref] [opts]|Run a prior release binary beside this one on one database (scripts/data-model/compatibility.py)
 release-version|Release|<version> [component...]|Set a version in Cargo.toml, the app crates, component.xml, depends-on and addons.xml
 release-tag|Release|[--version X] [--push]|Tag v<version>, and branch release<major>.<minor>, in each repository of the release
+release-archives|Release|[--version X] [--skip parts] [--untagged] [--check dir] [--check-homes]|Make the downloads of a release on this machine (Linux x86-64 or macOS arm64), or check a directory of them or the published ones
 trust-dev-cert|Setup|[--system] [--untrust]|Trust or remove the localhost development CA
 completion|Setup|[bash or zsh] [--install]|Print or install shell completion
 help|Setup|[task]|Show the task list or help for one task'
@@ -249,7 +260,7 @@ zip-components|component-zip
 add-runtime|archive'
 
 # The tasks, one file an area, in scripts/moq/ (each with its tasks, their help and their helpers).
-for moq_part in core js source build run test release desktop database opensearch chromium git components archive trust completion harness; do
+for moq_part in core js source build share run test release desktop database opensearch chromium git components archive trust completion harness; do
     # shellcheck source=/dev/null
     . "$ROOT/scripts/moq/$moq_part.sh" || { printf 'moq: could not read scripts/moq/%s.sh\n' "$moq_part" >&2; exit 1; }
 done

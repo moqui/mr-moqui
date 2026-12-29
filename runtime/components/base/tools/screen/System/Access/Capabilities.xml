@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     still be narrowed by record policy, a deny, factor or IP rules or a row rule (RowRules). Reading needs
     ADMIN_ACCESS_VIEW and applying ADMIN_ACCESS_MANAGE, checked by the services. No part of it is the instance
     administrator's alone, so an app shows it by location. -->
+<!-- hemp: tools:outline/Capabilities -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Capabilities" default-menu-index="2" menu-image="sym_o_rule" menu-image-type="icon">
     <parameter name="appName"/>
@@ -36,8 +37,8 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- the proposal: tokens group~a|e~p:permission or group~a|e~a:artifactGroup -->
     <parameter name="changes"/>
 
-    <transition name="userGroupDetail"><default-response url="../GroupDetail"/></transition>
-    <transition name="applyChanges">
+    <transition name="userGroupDetail" method="get"><default-response url="../GroupDetail"/></transition>
+    <transition name="applyChanges" method="post">
         <actions>
             <service-call name="org.moqui.admin.AccessServices.apply#MatrixChanges" out-map="applied"
                     in-map="{changes:changes, revisions:(revisions || null), reason:(reason || null)}"/>
@@ -51,6 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
+    <transition-include name="confirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
 
     <actions>
         <set field="groupsParameter" from="typeof groups === 'string' ? groups : Array.from(groups || []).join(',')"/>
@@ -77,6 +79,7 @@ along with this software (see the LICENSE.md file). If not, see
         <set field="columnNotes" from="columns.filter(row => !row.canManage &amp;&amp; row.manageReason).map(row => row.manageReason)"/>
     </actions>
     <widgets>
+        <section-include name="ConfirmSignIn" location="component://tools/template/ConfirmSignIn.xml"/>
         <container style="row items-center q-col-gutter-sm q-mb-sm">
             <container style="col">
                 <label text="Capabilities" type="h5"/>
@@ -89,6 +92,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <link url="../RowRules" text="Row rules" icon="sym_o_filter_alt" link-type="anchor"/>
             </container>
         </container>
+        <!-- hemp: tools:outline/Capabilities#et8ny -->
         <form-single name="CapabilitySelection" transition="." map="findValues">
             <field name="changes"><default-field><hidden/></default-field></field>
             <field name="appName">
@@ -141,6 +145,7 @@ along with this software (see the LICENSE.md file). If not, see
                     </box-toolbar>
                     <box-body-nopad>
                         <label type="p" style="q-px-md q-pt-md q-mb-none" text="${proposalText}"/>
+                        <!-- hemp: tools:outline/Capabilities#edqh9 -->
                         <form-list name="ProposedChangeList" list="proposalRows" skip-form="true" paginate="false">
                             <field name="userGroupId"><default-field title="Group"><display style="text-mono"/></default-field></field>
                             <field name="actionText"><default-field title="Change"><display text="${actionText} ${kindText.toLowerCase()}"/></default-field></field>
@@ -154,7 +159,8 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="ApplyAllowed" condition="proposal.canApply">
                             <widgets>
                                 <container style="q-pa-md">
-                                    <form-single name="ApplyChanges" transition="applyChanges" map="applyValues">
+                                    <!-- hemp: tools:outline/Capabilities#edqh9 -->
+                                    <form-single name="ApplyChanges" transition="applyChanges" map="applyValues" recent-auth="true">
                                         <field name="appName"><default-field><hidden/></default-field></field>
                                         <field name="groups"><default-field><hidden/></default-field></field>
                                         <field name="kind"><default-field><hidden/></default-field></field>
@@ -191,6 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <container style="gt-sm">
                             <container-box>
                                 <box-body-nopad>
+                                    <!-- hemp: tools:outline/Capabilities#e5acr -->
                                     <form-list name="CapabilityMatrix" list="matrixRows" skip-form="true" paginate="false">
                                         <field name="capabilityText">
                                             <default-field title="Capability">
@@ -203,11 +210,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field name="scopeDependency"><default-field title="Scope still checked"><display/></default-field></field>
                                         <field name="cell0" hide="columns.length &lt; 1">
                                             <default-field title="${columns[0]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[0]?.proposed) ? 'text-warning' : (cells[0]?.state) === 'granted' ? 'text-positive' : (cells[0]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[0]?.proposedText || cells[0]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[0]?.proposedText || cells[0]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[0]?.proposedText || cells[0]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[0]?.proposedText || cells[0]?.stateText || ''}"
+                                                    color="${cells[0]?.proposed ? 'warning' : cells[0]?.state === 'granted' ? 'positive' : cells[0]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[0]?.scopeText || ''}" condition="!!cells[0]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[0]?.actionText || ''}" link-type="anchor" condition="!!cells[0]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[0].nextChanges})"/>
@@ -215,11 +219,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell1" hide="columns.length &lt; 2">
                                             <default-field title="${columns[1]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[1]?.proposed) ? 'text-warning' : (cells[1]?.state) === 'granted' ? 'text-positive' : (cells[1]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[1]?.proposedText || cells[1]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[1]?.proposedText || cells[1]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[1]?.proposedText || cells[1]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[1]?.proposedText || cells[1]?.stateText || ''}"
+                                                    color="${cells[1]?.proposed ? 'warning' : cells[1]?.state === 'granted' ? 'positive' : cells[1]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[1]?.scopeText || ''}" condition="!!cells[1]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[1]?.actionText || ''}" link-type="anchor" condition="!!cells[1]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[1].nextChanges})"/>
@@ -227,11 +228,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell2" hide="columns.length &lt; 3">
                                             <default-field title="${columns[2]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[2]?.proposed) ? 'text-warning' : (cells[2]?.state) === 'granted' ? 'text-positive' : (cells[2]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[2]?.proposedText || cells[2]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[2]?.proposedText || cells[2]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[2]?.proposedText || cells[2]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[2]?.proposedText || cells[2]?.stateText || ''}"
+                                                    color="${cells[2]?.proposed ? 'warning' : cells[2]?.state === 'granted' ? 'positive' : cells[2]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[2]?.scopeText || ''}" condition="!!cells[2]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[2]?.actionText || ''}" link-type="anchor" condition="!!cells[2]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[2].nextChanges})"/>
@@ -239,11 +237,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell3" hide="columns.length &lt; 4">
                                             <default-field title="${columns[3]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[3]?.proposed) ? 'text-warning' : (cells[3]?.state) === 'granted' ? 'text-positive' : (cells[3]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[3]?.proposedText || cells[3]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[3]?.proposedText || cells[3]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[3]?.proposedText || cells[3]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[3]?.proposedText || cells[3]?.stateText || ''}"
+                                                    color="${cells[3]?.proposed ? 'warning' : cells[3]?.state === 'granted' ? 'positive' : cells[3]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[3]?.scopeText || ''}" condition="!!cells[3]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[3]?.actionText || ''}" link-type="anchor" condition="!!cells[3]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[3].nextChanges})"/>
@@ -251,11 +246,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell4" hide="columns.length &lt; 5">
                                             <default-field title="${columns[4]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[4]?.proposed) ? 'text-warning' : (cells[4]?.state) === 'granted' ? 'text-positive' : (cells[4]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[4]?.proposedText || cells[4]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[4]?.proposedText || cells[4]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[4]?.proposedText || cells[4]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[4]?.proposedText || cells[4]?.stateText || ''}"
+                                                    color="${cells[4]?.proposed ? 'warning' : cells[4]?.state === 'granted' ? 'positive' : cells[4]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[4]?.scopeText || ''}" condition="!!cells[4]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[4]?.actionText || ''}" link-type="anchor" condition="!!cells[4]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[4].nextChanges})"/>
@@ -263,11 +255,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell5" hide="columns.length &lt; 6">
                                             <default-field title="${columns[5]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[5]?.proposed) ? 'text-warning' : (cells[5]?.state) === 'granted' ? 'text-positive' : (cells[5]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[5]?.proposedText || cells[5]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[5]?.proposedText || cells[5]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[5]?.proposedText || cells[5]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[5]?.proposedText || cells[5]?.stateText || ''}"
+                                                    color="${cells[5]?.proposed ? 'warning' : cells[5]?.state === 'granted' ? 'positive' : cells[5]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[5]?.scopeText || ''}" condition="!!cells[5]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[5]?.actionText || ''}" link-type="anchor" condition="!!cells[5]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[5].nextChanges})"/>
@@ -275,11 +264,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell6" hide="columns.length &lt; 7">
                                             <default-field title="${columns[6]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[6]?.proposed) ? 'text-warning' : (cells[6]?.state) === 'granted' ? 'text-positive' : (cells[6]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[6]?.proposedText || cells[6]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[6]?.proposedText || cells[6]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[6]?.proposedText || cells[6]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[6]?.proposedText || cells[6]?.stateText || ''}"
+                                                    color="${cells[6]?.proposed ? 'warning' : cells[6]?.state === 'granted' ? 'positive' : cells[6]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[6]?.scopeText || ''}" condition="!!cells[6]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[6]?.actionText || ''}" link-type="anchor" condition="!!cells[6]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[6].nextChanges})"/>
@@ -287,11 +273,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         </field>
                                         <field name="cell7" hide="columns.length &lt; 8">
                                             <default-field title="${columns[7]?.title || ''}">
-                                                <render-mode>
-                                                <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${(cells[7]?.proposed) ? 'text-warning' : (cells[7]?.state) === 'granted' ? 'text-positive' : (cells[7]?.state) === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(cells[7]?.proposedText || cells[7]?.stateText || '')}</q-chip>]]></text>
-                                                <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: cells[7]?.proposedText || cells[7]?.stateText || ''})}]]></text>
-                                                <text type="html">${cells[7]?.proposedText || cells[7]?.stateText || ''}</text>
-                                            </render-mode>
+                                                <status-chip text="${cells[7]?.proposedText || cells[7]?.stateText || ''}"
+                                                    color="${cells[7]?.proposed ? 'warning' : cells[7]?.state === 'granted' ? 'positive' : cells[7]?.state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                                 <label text="${cells[7]?.scopeText || ''}" condition="!!cells[7]?.scopeText" style="text-caption m-muted"/>
                                                 <link url="." text="${cells[7]?.actionText || ''}" link-type="anchor" condition="!!cells[7]?.actionText"
                                                         parameter-map="Object.assign({}, selection, {changes:cells[7].nextChanges})"/>
@@ -307,6 +290,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container style="${listOnly ? '' : 'lt-md'}">
                     <container-box>
                         <box-body-nopad>
+                            <!-- hemp: tools:outline/Capabilities#e5acr -->
                             <form-list name="CapabilityList" list="listRows" skip-form="true" paginate="false">
                                 <field name="capabilityText">
                                     <default-field title="Capability">
@@ -325,11 +309,8 @@ along with this software (see the LICENSE.md file). If not, see
                                 </field>
                                 <field name="state">
                                     <default-field title="Grant">
-                                        <render-mode>
-                                    <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal ${proposed ? 'text-warning' : state === 'granted' ? 'text-positive' : state === 'scheduled' ? 'text-info' : 'text-grey-7'}">${WebUtilities.encodeHtml(proposedText || stateText || '')}</q-chip>]]></text>
-                                    <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: proposedText || stateText || ''})}]]></text>
-                                    <text type="html">${proposedText || stateText || ''}</text>
-                                </render-mode>
+                                        <status-chip text="${proposedText || stateText || ''}"
+                                            color="${proposed ? 'warning' : state === 'granted' ? 'positive' : state === 'scheduled' ? 'info' : 'grey-7'}"/>
                                     </default-field>
                                 </field>
                                 <field name="scopeText"><default-field title="Row rules"><display/></default-field></field>
@@ -357,6 +338,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-body-nopad>
                                 <label type="p" style="q-px-md q-pt-md q-mb-none text-caption m-muted"
                                         text="What these groups hold that no registered bundle describes: another authorization type, or an app gate or permission outside the registry. An instance administrator changes them in System › Access, on the group's page and in Artifact groups."/>
+                                <!-- hemp: tools:outline/Capabilities#ee0ef -->
                                 <form-list name="UnsupportedRuleList" list="unsupportedRows" skip-form="true" paginate="true">
                                     <field name="groupDescription"><default-field title="Group"><display/></default-field></field>
                                     <field name="ruleText"><default-field title="Rule"><display/></default-field></field>

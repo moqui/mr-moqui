@@ -19,7 +19,8 @@ Steps and what is not shared: [Run-Deploy](../../../docs/Run-Deploy.md#dev-insta
 | Shared dev-aide server | `../MoquiDevConf.xml`, with the settings below in its `.env` | Dev |
 
 The dev instances keep the dev conf, which is the whole of a dev instance's settings; what this topology adds to it
-is a few properties.
+is a few properties. The dev conf serves on 127.0.0.1 alone, since Dev AIDE gives its users code execution; only the
+shared server opens it.
 
 ## `.env`
 
@@ -28,14 +29,15 @@ is a few properties.
 - **Dev instance**:
 
   ```sh
-  moqui_conf__webapp_list__webapp__WEBROOT__http_bind=127.0.0.1                     # Dev AIDE gives its users code execution
   moqui_conf__llm_facade__endpoint__DEFAULT__url=https://team.example.com/llm    # no /v1: the endpoint adds /v1/chat/completions
   moqui_conf__llm_facade__endpoint__DEFAULT__api_key=<access token>              # from the group server's Projects › Code › Git access
   moqui_conf__llm_facade__model__DEFAULT__name=<alias>
   ```
 
 - **Shared dev-aide server**: `moqui_conf__dev_aide__shared=true`, and `webapp-list/webapp[webroot]@allow-origins` set to its own origin, such as
-  `https://dev.example.com`, in place of the dev conf's `*`; a certificate in `cert/`, `webapp-list/webapp[webroot]@http-bind` empty.
+  `https://dev.example.com`, in place of the dev conf's `localhost,127.0.0.1`; a certificate in `cert/`, and
+  `moqui_conf__webapp_list__webapp__WEBROOT__http_bind=0.0.0.0` (or the address its users reach), with the demo data's users disabled or
+  their passwords changed first.
 
 ## Commands
 

@@ -39,6 +39,7 @@ fn room(rooms: &Rooms, user: &str, count: usize) -> SharedRoom {
     rooms
         .open(Opening {
             user_id: user.to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -808,6 +809,7 @@ fn opened(rooms: &Rooms, base: moqui_core::workbook::ironcalc::base::Model<'stat
     rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -915,6 +917,7 @@ fn a_column_named_with_brackets_is_read_by_its_escaped_reference() {
     let room = rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -1177,6 +1180,7 @@ fn an_insertion_is_held_to_the_rules_bounds_and_a_data_sheets_rules_are_left_out
     let data = rooms
         .open(Opening {
             user_id: "ann".to_string(),
+            kept_from_agents: false,
             shared: None,
             profile_id: None,
             definition_id: None,
@@ -1280,4 +1284,26 @@ fn a_sheets_undo_finds_its_own_sheet_after_anothers() {
     for room in [&pair.writer, &pair.follower] {
         assert_eq!(names(room), ["Orders", "Two", "Bob", "Bob2"]);
     }
+}
+
+/// A stored workbook opens with its conditional formats, which its first calculation draws: a room bounds them and sets
+/// the time limit in between.
+#[test]
+fn the_first_calculation_draws_the_rules_of_a_stored_workbook() {
+    let mut base = fill::new_model("Sheet1").unwrap();
+    base.set_user_input(0, 1, 1, "5".to_string()).unwrap();
+    let rule: moqui_core::workbook::ironcalc::base::cf_types::CfRuleInput =
+        serde_json::from_value(cell_is("GreaterThan", "1", "#FFC7CE")).unwrap();
+    base.add_conditional_formatting(0, "A1:A3", rule).unwrap();
+    base.evaluate();
+    let shown = |model: &moqui_core::workbook::ironcalc::base::Model<'_>| {
+        serde_json::to_string(&model.get_extended_style_for_cell(0, 1, 1).unwrap()).unwrap()
+    };
+    let drawn = shown(&base);
+    let mut opened = fill::open_stored(&base.to_bytes()).unwrap();
+    assert_eq!(opened.workbook.worksheets[0].conditional_formatting.len(), 1);
+    assert_ne!(shown(&opened), drawn, "not drawn yet");
+    opened.evaluate();
+    assert_eq!(shown(&opened), drawn);
+    assert!(drawn.contains("FFC7CE"), "{drawn}");
 }

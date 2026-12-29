@@ -42,7 +42,7 @@ spec({
         ec.entity.find("moqui.security.UserAccount").condition("userId", OUTSIDER_ID).deleteAll()
         ec.artifactExecution.enableAuthz()
     },
-    cleanup() { login("john.doe") },
+    cleanup() { assert.ok(ec.user.internalLoginUser("john.doe")) },
 })
 
 feature("a store refuses a stale hash and a user without the sealed permission; the shipped document stays", {
@@ -54,7 +54,8 @@ feature("a store refuses a stale hash and a user without the sealed permission; 
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = call(`${ADMIN}.store#Constitution`, {documentText: retitled, expectedHash: before.globalHash})
         const outsiderReset = call(`${ADMIN}.create#ConstitutionCustomization`, {})
-        logout(); login("john.doe")
+        logout()
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {before, stale, outsider, outsiderReset, after: global()}
     },
     then({before, stale, outsider, outsiderReset, after}) {
@@ -64,6 +65,27 @@ feature("a store refuses a stale hash and a user without the sealed permission; 
         outsider.errors.includes("ADMIN_CONSTITUTION_GLOBAL")
         outsiderReset.errors.includes("ADMIN_CONSTITUTION_GLOBAL")
         after.source == "shipped" && after.customized == "N" && after.contentHash == before.contentHash
+    }
+})
+
+feature("an account in no group reads nothing of the Constitution, not a reference of it either", {
+    when() {
+        const reads = {get: ["get#Constitution", {}], references: ["get#ConstitutionReferences", {}], snapshot: ["get#ConstitutionSnapshot", {runId: "NO_RUN"}],
+            resolve: ["resolve#ConstitutionReference", {referenceId: "C01-R01"}], preview: ["preview#ConstitutionPrompt", {scope: "global"}]}
+        const all = () => Object.fromEntries(Object.entries(reads).map(([key, [verb, params]]) => [key, call(`${ADMIN}.${verb}`, params)]))
+        const inside = all()
+        ec.user.internalLoginUser(OUTSIDER)
+        const outside = all(), isOutside = ec.user.isOutsideAccount()
+        logout()
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        return {inside, outside, isOutside, isInside: !ec.user.isOutsideAccount()}
+    },
+    then({inside, outside, isOutside, isInside}) {
+        isOutside && isInside
+        inside.get.ruleCount == 13 && inside.references.ruleList.length == 13 && inside.preview.characters > 0
+        inside.snapshot.errors.includes("NO_RUN") && !inside.resolve.errors
+        Object.values(outside).every((out) => out.errors.includes("for the people of this organization"))
+        !outside.get.ruleList && !outside.get.globalHash && !outside.references.ruleList && !outside.preview.promptText && !outside.resolve.allowed
     }
 })
 

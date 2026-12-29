@@ -230,12 +230,12 @@ fn sync_merge_request_head(parameters: &Parameters, facade: &EntityFacade) -> Ou
                 None => current,
             }
         } else if let Some(source) = &fork {
-            // a fork's branch is followed while the author may still write there: a branch someone only read
-            // once must not keep bringing its owner's later commits here
+            // a fork's branch is followed while the author may still write there (no closed account may): a branch
+            // someone only read once must not keep bringing its owner's later commits here
             let author = field(&row, "authorUserId").unwrap_or_default();
             if !detached {
                 let may_still =
-                    moqui_core::user::as_user(&author, || super::hosting::may(source, "update")).unwrap_or(false);
+                    moqui_core::user::as_user_whole(&author, || super::hosting::may(source, "update")).unwrap_or(false);
                 if !may_still {
                     set_detached(facade, &mr_id).map_err(|err| moqui_core::context::Error::new(err.to_string()))?;
                     detached = true;

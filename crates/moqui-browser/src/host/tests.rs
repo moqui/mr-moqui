@@ -176,6 +176,27 @@ fn entity_crud_view_find_and_sequences_on_sqlite() {
     assert_eq!(page, 1);
 }
 
+/// The checks of `type="json"` fields that the server's databases have too.
+#[test]
+fn json_fields_on_sqlite() {
+    use moqui_core::testing::json_fields as checks;
+
+    let runtime = TempRuntime::new("json");
+    let browser = Browser::open(&runtime.0, &framework(), ":memory:").unwrap();
+    let facade = browser.entity();
+    browser.check_tables(&[]).unwrap();
+    checks::check_finds(facade);
+    checks::check_hostile_names(facade);
+    checks::check_key_indexes(facade);
+    checks::check_index_in_transaction(facade);
+    checks::check_writes(facade);
+    checks::check_set_values(facade);
+    checks::check_removals(facade);
+    checks::check_typed_writes(facade);
+    checks::check_cached_lists(facade);
+    checks::check_numbers_for_text(facade);
+}
+
 #[test]
 fn renders_a_text_screen() {
     let runtime = TempRuntime::new("render");
@@ -299,6 +320,12 @@ fn custom_runtime_loads_component_entities_extensions_and_merged_configuration()
         browser.entity().entity_dirs(),
         vec![
             framework().join("entity").canonicalize().unwrap(),
+            framework().join("test/entity").canonicalize().unwrap(),
+            runtime
+                .0
+                .join("components/addon/browser-smoke/entity")
+                .canonicalize()
+                .unwrap(),
             component.join("entity").canonicalize().unwrap()
         ]
     );

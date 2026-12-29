@@ -5,6 +5,9 @@
 // transition. The duration of the visual animation is not part of those checks.
 Quasar.QDialog.props.transitionDuration.default = 40;
 Quasar.QMenu.props.transitionDuration.default = 40;
+// The server is a stand-in here, so the network is too: a browser with no network interface (an offline build's container)
+// says it is offline, which Chat reads beside the host's own answers.
+Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
 const until = async (check, what, ms) => {
     const end = Date.now() + (ms || 5000);
     await Vue.nextTick();
@@ -1323,6 +1326,7 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
         // Internal messages on the web use localStorage; a failed write must have the same recovery.
         server.online = true;
         delete window.moquiDesktop;
+        moqui.claimUnsent("ANN");
         moqui.drafts.local = () => ({setItem() { throw new Error("Storage quota exceeded"); }});
         compose.draft.fromValue = "internal";
         compose.draft.body = "<p>These browser changes must stay open.</p>";
@@ -1338,6 +1342,16 @@ test("Compose keeps unsaved changes open without an identity or after storage fa
         assert.equal(JSON.parse(moqui.drafts.get(compose.draftStorageKey)).draft.body, "<p>These browser changes must stay open.</p>");
         await compose.close();
         assert.equal(closed.length, 5);
+        // v5.0.0-14.3.1: another user signed in from another tab. What this page saves as it goes is not theirs to find.
+        const keptDraft = localStorage.getItem(moqui.scopedKey(compose.draftStorageKey));
+        assert.ok(keptDraft, "the control");
+        localStorage.setItem(moqui.scopedKey("moqui.unsent.user"), "BOB");
+        compose.draft.body = "<p>Written after someone else signed in.</p>";
+        await window.Vue.nextTick();
+        window.dispatchEvent(new Event("pagehide"));
+        await until(() => compose.saveError, "the page says that the draft was not kept");
+        assert.equal(localStorage.getItem(moqui.scopedKey(compose.draftStorageKey)), keptDraft);
+        localStorage.setItem(moqui.scopedKey("moqui.unsent.user"), "ANN");
         await moqui.drafts.remove(compose.draftStorageKey);
     } finally {
         root.setUrl = setUrl;
@@ -2309,6 +2323,204 @@ test("a number the phone's dialer handed the app is filled in, never placed by i
     }
 });
 
+// the tray refreshes its open tab on each push of the counts (m-dynamic-container.shellRefresh)
+test("the Dialer's refresh by the shell reads the recent numbers again and leaves the number, the caller ID, Hide my number and the focus", async () => {
+    const path = "/apps/BasicComms/Calls/Dialer/dialerData";
+    const kept = answers[path];
+    let recentList = [{ number: "+15550001" }];
+    answers[path] = () => ({ phoneActive: true, callerIdList: [{ phoneNumber: "+15550100", description: "Desk" }, { phoneNumber: "+15550200", description: "Shop" }],
+        recentList: clone(recentList), hideCallerId: false });
+    const beside = document.createElement("input");
+    document.body.appendChild(beside);
+    try {
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        const dialer = await until(() => root.$refs.view && root.$refs.view.loaded && root.$refs.view, "the Dialer's data");
+        const field = document.querySelector(".m-shell-view .m-dialer input");
+        field.value = "+1555777";
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        dialer.fromNumber = "+15550200";
+        dialer.hideCallerId = true;
+        await settle();
+        // the user goes on in the page beside it
+        beside.focus();
+        recentList = [{ number: "+15550002" }, { number: "+15550001" }];
+        await dialer.shellRefresh();
+        await settle();
+        const chips = Array.from(document.querySelectorAll(".m-shell-view .m-dialer .q-chip")).map((chip) => chip.textContent.trim());
+        assert.deepEqual(chips.map((chip) => chip.replace(/^.*(\+\d+)$/, "$1")), ["+15550002", "+15550001"]);
+        assert.equal(document.querySelector(".m-shell-view .m-dialer input"), field);
+        assert.deepEqual([field.value, dialer.fromNumber, dialer.hideCallerId], ["+1555777", "+15550200", true]);
+        assert.equal(document.activeElement, beside);
+        // refused, it says nothing and keeps what it shows
+        delete answers[path];
+        await dialer.shellRefresh();
+        assert.deepEqual(dialer.data.recentList.map((one) => one.number), ["+15550002", "+15550001"]);
+    } finally {
+        beside.remove();
+        if (kept) answers[path] = kept; else delete answers[path];
+        root.goHome();
+    }
+});
+
+test("the Dialer's refresh after a first load that failed, and after a change to the user's numbers or the provider, lets the user call, with their choices kept", async () => {
+    const path = "/apps/BasicComms/Calls/Dialer/dialerData";
+    const kept = answers[path], request = moqui.request, handleError = moqui.handleAjaxError;
+    const desk = { phoneNumber: "+15550100", description: "Desk" }, shop = { phoneNumber: "+15550200", description: "Shop" };
+    let answer = null;
+    moqui.request = (url, options) => (answer || String(url).split("?")[0] !== path ? request(url, options) : Promise.reject({ ok: false, status: 503, text: "" }));
+    moqui.handleAjaxError = () => {};
+    answers[path] = () => clone(answer);
+    const callButton = () => Array.from(document.querySelectorAll(".m-shell-view .m-dialer button")).find((el) => /Call$/.test(el.textContent.trim()));
+    try {
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        const dialer = await until(() => root.$refs.view && root.$refs.view.loaded && root.$refs.view, "the load that failed");
+        dialer.text = "+15557777";
+        await settle();
+        assert.equal(callButton().disabled, true);
+        // refused again, nothing changes
+        await dialer.shellRefresh();
+        assert.deepEqual([dialer.data.phoneActive, dialer.fromNumber], [false, null]);
+        const refreshed = async (json) => {
+            answer = Object.assign({ phoneActive: true, recentList: [], hideCallerId: true }, json);
+            await dialer.shellRefresh();
+            await settle();
+            return [callButton().disabled, dialer.fromNumber, dialer.hideCallerId, dialer.text];
+        };
+        // the user's setting comes with the first good answer, and later answers leave what the user set
+        assert.deepEqual(await refreshed({ callerIdList: [desk] }), [false, "+15550100", true, "+15557777"]);
+        dialer.hideCallerId = false;
+        assert.deepEqual(await refreshed({ callerIdList: [shop, desk] }), [false, "+15550100", false, "+15557777"]);
+        // the number chosen taken away; the provider turned off
+        assert.deepEqual(await refreshed({ callerIdList: [shop] }), [false, "+15550200", false, "+15557777"]);
+        assert.deepEqual(await refreshed({ callerIdList: [shop], phoneActive: false }), [true, "+15550200", false, "+15557777"]);
+    } finally {
+        moqui.request = request;
+        moqui.handleAjaxError = handleError;
+        if (kept) answers[path] = kept; else delete answers[path];
+        root.goHome();
+    }
+});
+
+// the shell's header as the desktop and the mobile app show it: its buttons by icon, with the label and the badge of each
+const headerButtons = () => Array.from(document.querySelectorAll("#shell .q-toolbar button")).map((el) => ({ el, label: el.getAttribute("aria-label"),
+    icon: (el.querySelector(".q-icon") || {}).textContent, badge: (el.querySelector(".q-badge") || {}).textContent || "" }));
+const mailButtons = () => headerButtons().filter((one) => /mail|forum/.test(one.icon));
+const counted = async (counts) => { root.onNotification({ topic: "shellCounts", message: counts }); await settle(); };
+// the theme's screens, a prop of the shell's root from the server's shellData
+const withScreens = async (shell) => { root.$.props.shellData = { apps: [], shell }; await settle(); };
+
+test("the header has one button for mail and messages where the theme has both screens: the mail screen, the two counts added up and told in its label", async () => {
+    await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+    const data = root.shellData, counts = root.shellCounts;
+    try {
+        await withScreens({ mailScreen: "/qapps/BasicComms/Inbox", messagesScreen: "/qapps/BasicComms/Inbox?view=internal" });
+        await counted({ chat: 4, email: 3, messages: 2 });
+        assert.deepEqual(root.countItems.map((item) => item.key), ["chat", "mail", "notifications"]);
+        assert.deepEqual(mailButtons().map((one) => [one.icon, one.label, one.badge]), [["mail", "Mail: 3, Messages: 2", "5"]]);
+        assert.equal(root.countItems[1].label, "Mail: 3, Messages: 2", "its tooltip");
+        // a later push
+        await counted({ email: 0, messages: { total: 120 } });
+        assert.deepEqual(mailButtons().map((one) => [one.label, one.badge]), [["Mail, Messages: 120", "99+"]]);
+        await counted({ email: 0, messages: 0 });
+        assert.deepEqual(mailButtons().map((one) => [one.label, one.badge]), [["Mail, Messages", ""]]);
+        mailButtons()[0].el.click();
+        await until(() => root.view === "mail" && root.$refs.view, "the inbox");
+        assert.equal(root.currentLinkUrl, "/qapps/BasicComms/Inbox/Mail");
+    } finally {
+        root.$.props.shellData = data;
+        root.shellCounts = counts;
+        root.goHome();
+    }
+});
+
+test("the header's mail button is Mail's or Messages' own where the theme has only that one's screen", async () => {
+    await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+    const data = root.shellData, counts = root.shellCounts;
+    try {
+        await counted({ email: 3, messages: 2 });
+        const shown = async (shell) => { await withScreens(shell); return mailButtons().map((one) => [one.icon, one.label, one.badge]); };
+        assert.deepEqual(await shown({ mailScreen: "/qapps/BasicComms/Inbox" }), [["mail", "Mail: 3", "3"]]);
+        assert.deepEqual(await shown({ messagesScreen: "/qapps/BasicComms/Inbox?view=internal" }), [["forum", "Messages: 2", "2"]]);
+        assert.equal(root.countItems[1].link, "/qapps/BasicComms/Inbox?view=internal");
+        // neither: the comms app's Inbox
+        assert.deepEqual(await shown({}), [["mail", "Mail: 3", "3"]]);
+        assert.equal(root.countItems[1].link, "/qapps/BasicComms/Inbox");
+    } finally {
+        root.$.props.shellData = data;
+        root.shellCounts = counts;
+        root.goHome();
+    }
+});
+
+// the desktop app's own page over the web tabs (crates/moqui-desktop/splash/chrome.html), with its host stood in for
+test("the strip over the web tabs has one badge for mail and messages where the app counts both, which opens the inbox beside the page", async () => {
+    const html = await (await fetch("/files/crates/moqui-desktop/splash/chrome.html")).text();
+    const frame = document.createElement("iframe");
+    document.body.appendChild(frame);
+    const asks = [];
+    try {
+        const strip = frame.contentWindow;
+        strip.document.open();
+        strip.__TAURI_INTERNALS__ = { invoke: (cmd, args) => { asks.push([cmd, args]); return cmd === "browser_state" ? new Promise(() => {}) : Promise.resolve({}); } };
+        strip.document.write(html);
+        strip.document.close();
+        await until(() => strip.browserChanged, "the strip");
+        const shown = (counts) => {
+            strip.browserChanged({ tabs: [{ id: 1, title: "A page", url: "https://example.com/", refused: [], zoom: 1 }], front: 1, counts, call: null, settings: {} });
+            return Array.from(strip.document.querySelectorAll("#right button")).map((el) => [el.textContent, el.title]);
+        };
+        assert.deepEqual(shown({ chat: 4, email: 3, messages: 2 }), [["chat 4", "Show chat beside the page"], ["mail 5", "Show mail: 3, messages: 2 beside the page"]]);
+        strip.document.querySelectorAll("#right button")[1].click();
+        assert.deepEqual(clone(asks.slice(-1)), [["browser_panel", { on: true, tab: "mail" }]]);
+        assert.deepEqual(shown({ email: 0, messages: 0 }), []);
+        assert.deepEqual(shown({ email: 3 }), [["email 3", "Show email beside the page"]]);
+        assert.deepEqual(shown({ messages: 2 }), [["messages 2", "Show messages beside the page"]]);
+        // the shell beside the page opens its inbox for it, and comes back to where it was
+        await open("/qapps/BasicComms/Calls/Dialer", "dialer");
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => root.view === "dialer", "the view it left");
+        // from the home it goes back to the home
+        root.goHome();
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => !root.view && document.querySelector(".m-shell-home"), "the home");
+        // the missed calls are the Dialer's, where the shell has it
+        const went = [];
+        root.$options.methods.onBrowse.call({ commsItems: [{ key: "dialer", view: "dialer", link: "the Dialer" }], view: null, browseLeft: null, $refs: {},
+            setUrl: (url) => went.push(url) }, { detail: { column: true, tab: "calls" } });
+        assert.deepEqual(went, ["the Dialer"]);
+    } finally {
+        frame.remove();
+        root.goHome();
+    }
+});
+
+test("a message left in Compose for the inbox beside a web tab comes back as its draft, saved as it was left", async () => {
+    server.online = true;
+    server.compose = null;
+    server.draftId = "E48";
+    server.saveDelay = 100;
+    try {
+        await open("/qapps/BasicComms/Inbox/Compose?subject=Beside", "compose");
+        const compose = await until(() => { const now = root.$refs.view; return root.view === "compose" && now && now.state === "ready" && now.query.subject === "Beside" && now; }, "Compose ready");
+        compose.draft.to.push({ value: "cy@example.com", label: "Cy", kind: "email", locked: false });
+        compose.draft.subject = "Beside a page";
+        await Vue.nextTick();
+        root.onBrowse({ detail: { column: true, tab: "mail" } });
+        await until(() => root.view === "mail", "the inbox");
+        root.onBrowse({ detail: { column: false } });
+        await until(() => root.view === "compose", "Compose again");
+        assert.equal(root.currentLinkUrl, "/qapps/BasicComms/Inbox/Compose?emailMessageId=E48");
+    } finally {
+        server.draftId = null;
+        server.saveDelay = 0;
+        root.goHome();
+    }
+});
+
 test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link's unsaved chat shows the label it will have; a plain direct chat offers Start an encrypted chat, which links back; Set up this device; My devices in the shell", async () => {
     const crypto = moqui.crypto;
     const keptCrypto = { setupStatus: crypto.setupStatus, roomTrust: crypto.roomTrust, restoreBackup: crypto.restoreBackup, verifyDevice: crypto.verifyDevice,
@@ -2327,7 +2539,7 @@ test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link'
             memberList: [{ userId: "ann", name: "Ann" }, { userId: "bob", name: "Bob" }], timeline: shown.chatRoomId === "R6" || shown.chatRoomId === "R7"
                 ? { eventList: [], hasMoreBefore: false, hasMoreAfter: false } : timelineOf({ chatRoomId: params.chatRoomId }) };
     };
-    answers["/apps/BasicComms/Chat/encryptionDefault"] = () => ({ encrypted: true });
+    answers["/apps/BasicComms/Chat/encryptionDefault"] = () => ({ encrypted: true, names: ["Cy Young"] });
     answers["/apps/BasicComms/Chat/createDirect"] = (params) => {
         created.push(clone(params));
         if (params.encrypted === "true") { roomList.push(sealedDirect); return { chatRoomId: "R7", created: true, encrypted: true }; }
@@ -2346,6 +2558,8 @@ test("E2EE by default (Comms-Messaging §6.5): Chat makes the device; a dm link'
         const pendingLabel = await until(() => document.querySelector(".m-chat-pending-e2ee"), "the unsaved chat's label");
         assert.ok(pendingLabel.textContent.includes("end-to-end encrypted"), pendingLabel.textContent);
         assert.ok(chat.pendingLabel.lock, "the lock");
+        // a link that names nobody: the head says whom it goes to
+        await until(() => document.querySelector(".m-chat-pending-name")?.textContent === "Cy Young", "whom the message goes to");
         chat.pendingDirect.text = "hello cy";
         chat.sendPendingDirect();
         await until(() => host.added.find((op) => op.kind === "chat-send" && op.payload.chatRoomId === "R1" && JSON.stringify(op.payload).includes("hello cy")),
@@ -2526,6 +2740,47 @@ test("a compose from the phone (sms: and smsto: links): to a thread's number it 
         simHost.held = false;
         moqui.sim.told("threads", {});
         root.setUrl("/qapps/BasicComms/Chat?chatRoomId=R1");
+    }
+});
+
+test("saved layouts survive reopening Arrange offline, show failures and follow the conflict copy after reconnect", async () => {
+    const prior = host.kinds;
+    const wasOnline = server.online;
+    const position = JSON.stringify(moqui.floats.snapshot());
+    const base = {layoutId: "work", layoutName: "Work", revision: "before", definition: "original"};
+    const cache = [base];
+    answers["/apps/windowLayouts"] = () => ({layouts: clone(cache)});
+    host.kinds = {...prior, kinds: [...prior.kinds, "window-layout"]};
+    const change = {layoutId: "work", layoutName: "Work", baseRevision: "before", clientRef: "local1", saveAction: "save", definition: "mine"};
+    try {
+        server.online = false;
+        const open = () => moqui.layouts.storeFor(outbox);
+        await open().write(change);
+        assert.equal((await open().list())[0].status, "Pending");
+        move("local1", {state: "failed", error: "Save refused"});
+        const first = (await open().list())[0];
+        assert.equal(first.problem, "Save refused");
+        assert.equal(first.status, "Save failed");
+        await open().retry(first.retry);
+        assert.equal(opOf("local1").state, "retry");
+        await open().write({...change, baseRevision: "local1", clientRef: "local2", definition: "my second edit"});
+        server.online = true;
+        base.revision = "remote";
+        base.definition = "other device";
+        cache.push({...base, layoutId: "local1", revision: "local1", layoutName: "Work (conflict copy)", definition: "mine"});
+        drop("local1");
+        tell({kind: "sent", op: "window-layout", clientRef: "local1", json: { receipt: { layoutId: "local1", conflict: true }}});
+        const rows = await open().list();
+        assert.equal(rows.length, 2);
+        assert.equal(rows.find(row => row.layoutId === "work").definition, "other device");
+        assert.equal(rows.find(row => row.layoutId === "local1").definition, "my second edit");
+        assert.equal(rows.find(row => row.layoutId === "local1").layoutName, "Work (conflict copy)");
+        assert.equal(JSON.stringify(moqui.floats.snapshot()), position, "sync never reapplies a layout");
+    } finally {
+        drop("local1"); drop("local2");
+        host.kinds = prior;
+        server.online = wasOnline;
+        delete answers["/apps/windowLayouts"];
     }
 });
 })();

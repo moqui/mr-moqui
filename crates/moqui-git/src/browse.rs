@@ -17,15 +17,39 @@
 //! The `git://` scheme reads the files of one branch; this reads any branch, tag or commit. Callers check
 //! `AT_GIT_REPOSITORY` authorization; nothing here does.
 
+use std::time::Instant;
+
 use gix::objs::Kind;
 use gix::ObjectId;
 
-use super::diff::{self, FileChange, FileDiff};
-use super::hosting::{MAX_COMPARE_COUNTED_FILES, MAX_COMPARE_FILES};
+use super::diff::{self, Changes, FileChange, FileDiff, WalkLimits};
+use super::hosting::{MAX_COMPARE_COUNTED_FILES, MAX_COMPARE_FILES, MAX_COMPARE_TIME, MAX_DIFF_TIME};
 use super::ops::{self, CommitDetails, TagDetails};
 use super::revwalk::{self, Walk};
 use super::GitProvider;
 use moqui_core::context::{Error, ErrorKind};
+
+/// A commit and the line diffs of the files it changed.
+#[derive(Clone, Debug)]
+pub(crate) struct CommitDiffs {
+    pub commit: CommitDetails,
+    pub files: Vec<(FileChange, FileDiff)>,
+    /// It changed more files than are listed.
+    pub cut: bool,
+}
+
+/// How much of a commit's changes is read, from now.
+fn commit_limits() -> WalkLimits {
+    WalkLimits::COMPARE.until(Instant::now() + MAX_COMPARE_TIME)
+}
+
+fn too_large() -> FileDiff {
+    FileDiff {
+        binary: false,
+        too_large: true,
+        diff: None,
+    }
+}
 
 /// The most commits one log call answers.
 pub(crate) const MAX_LOG: usize = 500;
@@ -286,40 +310,51 @@ impl GitProvider {
         &self,
         repository_id: &str,
         revision: &str,
-    ) -> Result<Option<(CommitDetails, Vec<FileChange>)>, Error> {
+    ) -> Result<Option<(CommitDetails, Changes)>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
         let Some(id) = self.resolve_commit(repository_id, revision)? else {
             return Ok(None);
         };
         let details = ops::commit_details(store, &id)?;
-        let changes = diff::commit_changes(store, &ops::read_commit(store, &id)?)?;
+        let changes = diff::commit_changes(store, &ops::read_commit(store, &id)?, &commit_limits())?;
         Ok(Some((details, changes)))
     }
 
-    /// The line diffs of the files a commit changed, or of the one at `path`.
+    /// The line diffs of the files a commit changed, or of the one at `path` (found by its path, the others not read).
     pub(crate) fn commit_diffs(
         &self,
         repository_id: &str,
         revision: &str,
         path: Option<&str>,
-    ) -> Result<Option<Vec<(FileChange, FileDiff)>>, Error> {
+    ) -> Result<Option<CommitDiffs>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
         let Some(id) = self.resolve_commit(repository_id, revision)? else {
             return Ok(None);
         };
-        let mut diffs = Vec::new();
+        let commit = ops::read_commit(store, &id)?;
+        let changes = match path {
+            Some(path) => Changes {
+                files: diff::path_change(store, diff::parent_tree(store, &commit)?.as_ref(), &commit.tree, path)?
+                    .into_iter()
+                    .collect(),
+                cut: false,
+            },
+            None => diff::commit_changes(store, &commit, &commit_limits())?,
+        };
+        let mut files = Vec::with_capacity(changes.files.len());
         // as a comparison: the first files are diffed (`git-server` `commit-max-diff-files`, 300), the next ones up to
-        // MAX_COMPARE_COUNTED_FILES counted (their hunks without lines), the rest only listed (as too large to show)
+        // MAX_COMPARE_COUNTED_FILES counted (their hunks without lines), the rest, and those left when MAX_DIFF_TIME has
+        // passed, only listed (as too large to show)
         let most = commit_max_diff_files();
-        for change in diff::commit_changes(store, &ops::read_commit(store, &id)?)? {
-            if path.is_some_and(|path| path != change.path) {
-                continue;
-            }
-            let file = if diffs.len() < most {
+        let until = Instant::now() + MAX_DIFF_TIME;
+        for change in changes.files {
+            let file = if path.is_none() && Instant::now() >= until {
+                too_large()
+            } else if files.len() < most {
                 diff::file_diff(store, &change)?
-            } else if diffs.len() < MAX_COMPARE_COUNTED_FILES.max(most) {
+            } else if files.len() < MAX_COMPARE_COUNTED_FILES.max(most) {
                 let mut file = diff::file_diff(store, &change)?;
                 if let Some(text) = &mut file.diff {
                     for hunk in &mut text.hunks {
@@ -328,15 +363,15 @@ impl GitProvider {
                 }
                 file
             } else {
-                FileDiff {
-                    binary: false,
-                    too_large: true,
-                    diff: None,
-                }
+                too_large()
             };
-            diffs.push((change, file));
+            files.push((change, file));
         }
-        Ok(Some(diffs))
+        Ok(Some(CommitDiffs {
+            commit: ops::commit_details(store, &id)?,
+            files,
+            cut: changes.cut,
+        }))
     }
 
     /// The bytes of the file at `path` in the commit `revision` names.

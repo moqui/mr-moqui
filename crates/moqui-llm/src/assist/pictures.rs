@@ -25,7 +25,7 @@ use moqui_core::screen::{PdfPageRange, PdfPreview, PdfRenderer, PdfStop};
 use moqui_lib::error::Error;
 use serde_json::{json, Value as Json};
 
-use super::files::{attachment_ref, load, READ_CHARS};
+use super::files::{attachment_ref, sent_upload, READ_CHARS};
 use super::{Caller, DrawerError, Params};
 use crate::images::store::{self, Unread};
 use crate::images::{ImageRef, ToolImage, STORED_SIDE};
@@ -91,7 +91,7 @@ pub(super) fn of_attachment(
         Ok(image) => return image,
         Err(error) => tracing::error!("the image of the attachment {artifact_id} was not read: {error}"),
     }
-    let bytes = quietly(|| resources.location_bytes(field("location"))).ok().flatten()?;
+    let bytes = quietly(|| super::files::upload_bytes(resources, data)).ok()?;
     let (user_id, name, media_type) = (field("userId"), field("fileName"), field("mediaType"));
     keep(resources, facade, user_id, artifact_id, name, media_type, &bytes)
 }
@@ -161,16 +161,12 @@ pub fn read_attached(
         }));
     }
     let id = name.trim_start_matches(['F', 'f']);
-    let Some((row, data)) = quietly(|| load(facade, id)).map_err(failed)? else {
+    let Some(data) = quietly(|| sent_upload(facade, user_id, conversation_id, id)).map_err(failed)? else {
         return Ok(None);
     };
     let field = |key: &str| data.get(key).and_then(Json::as_str).unwrap_or_default();
-    let bound = crate::text_of(&row, "conversationId");
     let media_type = field("mediaType");
-    if bound.as_deref() != Some(conversation_id)
-        || field("userId") != user_id
-        || !(is_image(media_type) || is_pdf(media_type))
-    {
+    if !(is_image(media_type) || is_pdf(media_type)) {
         return Ok(None);
     }
     let reference = attachment_ref(id);
@@ -187,14 +183,12 @@ pub fn read_attached(
     if is_pdf(media_type) && !PdfRenderer::available() {
         return Err(no_reader());
     }
-    let bytes = quietly(|| resources.location_bytes(field("location")))
-        .map_err(|error| failed(error.into()))?
-        .ok_or_else(|| {
-            ToolError::new(
-                "read_failed",
-                format!("The file of {reference} is missing. Tell the user."),
-            )
-        })?;
+    let bytes = quietly(|| super::files::upload_bytes(resources, &data)).map_err(|_| {
+        ToolError::new(
+            "read_failed",
+            format!("The file of {reference} is unavailable or changed. Tell the user."),
+        )
+    })?;
     if is_image(media_type) {
         // one with no image of its own yet: the run stores it with the result, or says why it cannot
         return Ok(Some(ToolResult {

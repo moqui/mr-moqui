@@ -33,6 +33,13 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="value" type="xs:string"/>
         <xs:attribute name="required" default="false" type="boolean"><xs:annotation><xs:documentation>The parameter
             element is used in many places, only some (such as screen.parameter) use this attribute.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="required-on-write" type="xs:string"><xs:annotation><xs:documentation>For a screen.parameter of an
+            app root (a screen right under the apps root) with no from or value, which is what a page of the app is opened for
+            (docs/ui/Qvt-Client.md, Page parameters): true, or a condition read after the always-actions of the path, under
+            which a transition with actions that is not read-only has to be sent the parameter. A write that names none, two
+            values that differ, or (whatever the condition) one the always-actions did not settle on, is refused with a
+            message to open the page again. The default, false, asks for
+            nothing.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
 
     <!-- ================== Widget Templates ==================== -->
@@ -59,6 +66,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-single"/>
             </xs:choice>
             <xs:element minOccurs="0" ref="field-layout"/>
@@ -87,7 +95,8 @@ along with this software (see the LICENSE.md file). If not, see
                 context in place at the time each field is rendered. Defaults to "fieldValues".</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="focus-field" type="xs:string">
-            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>The name of the field to focus on when the form is rendered; can use the ${}
+                syntax to insert values from the context.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false">
             <xs:annotation><xs:documentation>Skip the starting rendered elements of the form. When used after a form
@@ -115,11 +124,16 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
 
         <xs:attribute name="background-submit" type="boolean" default="false">
-            <xs:annotation><xs:documentation>Submit the form in the background without reloading the screen.</xs:documentation></xs:annotation>
+            <xs:annotation><xs:documentation>Submit the form in the background without reloading the screen: when the transition
+                answers without errors and with this screen again (url="."), or with nothing (type="none"), the screen stays as it
+                is and the values sent are the form's saved values. A container-dialog the form is in closes. An answer with errors
+                or with another screen is as for any form. Only for a form whose save changes nothing else that the screen shows,
+                and that posts no version of the record (lastUpdatedStamp, expectedRevision), which the next save would send
+                again.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="background-reload-id" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background reload the
-                dynamic-container with this id; _screen reloads the screen the page shows (the page behind a dialog the form
+                dynamic-container with this id, and not the screen when the transition answers with it (url="."); _screen reloads the screen the page shows (the page behind a dialog the form
                 is in). It and background-hide-id may hold ${} expressions.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="background-hide-id" type="xs:string">
@@ -128,6 +142,23 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="background-message" type="xs:string">
             <xs:annotation><xs:documentation>After the form is submitted in the background show this message in a dialog.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>The transition needs a sign-in of the last five minutes (it calls require#RecentAuth,
+                which is the check): a browser asks the user to confirm it is them before it sends the form, so a file is sent
+                once and stays chosen when they cancel. It may be a ${} expression, for a transition that needs one for some
+                records only; a server-static form takes only true, and with an expression asks once the server refused. A
+                terminal does not ask. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="co-edit" type="xs:string">
+            <xs:annotation><xs:documentation>The record several people may fill this form in for together, each seeing what the
+                others type (docs/logic/Entity-Watch.md, Editing a form together). Unset, or true: the record the map is, when it
+                is an entity value, with the fields that are the record's own. The full name of an entity: its record whose key
+                fields have values in the map or the context, with every field the user may edit; for a form whose map a script
+                makes. While a key field has none (a form that adds a record) nobody shares it, nor when the page's user was not
+                given that record: by a find with their own authorization, or by ec.entity.watchRecord. False: never. What nobody but
+                this user may see (a private note, their own hours) says co-edit="false" on its field. A form of a
+                server-static screen is not edited together.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="server-static" type="xs:string">
             <xs:annotation><xs:documentation>See details for the screen.@server-static attribute. Defaults to the screen's value.</xs:documentation></xs:annotation>
@@ -164,8 +195,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <xs:element name="action" maxOccurs="unbounded"><xs:complexType>
                         <xs:sequence>
                             <xs:element name="dialog" minOccurs="0"><xs:complexType>
-                                <xs:annotation><xs:documentation>Put the action widget (form-single) in a dialog, supports standalone widgets displayed in dialog above the action widget</xs:documentation></xs:annotation>
-                                <xs:sequence><xs:element minOccurs="0" maxOccurs="unbounded" ref="StandaloneFields"/></xs:sequence>
+                                <xs:annotation><xs:documentation>Put the action widget (form-single) in a dialog. It holds no widgets of
+                                    its own: a text the dialog shows is a label in a field of the form</xs:documentation></xs:annotation>
                                 <xs:attribute name="button-text" type="xs:string" use="required"/>
                                 <xs:attribute name="button-type" type="color-context" default="primary"/>
                                 <xs:attribute name="button-icon" type="xs:string"/>
@@ -220,6 +251,7 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:choice minOccurs="0" maxOccurs="unbounded">
                 <xs:element minOccurs="0" ref="auto-fields-service"/>
                 <xs:element minOccurs="0" ref="auto-fields-entity"/>
+                <xs:element minOccurs="0" ref="auto-fields-custom"/>
                 <xs:element minOccurs="0" name="field" type="form-field-list"/>
             </xs:choice>
             <xs:element name="form-list-column" minOccurs="0" maxOccurs="unbounded"><xs:annotation>
@@ -303,7 +335,8 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:attribute name="status-type-id" type="xs:string"><xs:annotation><xs:documentation>The status type whose
                     statuses are the columns, when the rows may not show every status.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="status-flow-id" type="xs:string"><xs:annotation><xs:documentation>The status flow whose
-                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given.
+                    transitions tell a dragged card where it may go (the columns outlined and dimmed); Default when not given,
+                    _NA_ when the rows are of several flows, so every column is outlined.
                     Only the hints: the transition still decides, by the record's own flow.</xs:documentation></xs:annotation></xs:attribute>
                 <xs:attribute name="all-rows" type="xs:boolean" default="false"><xs:annotation><xs:documentation>The board
                     shows every row of the find, not the list's page: while it shows, it asks the screen's form request (the
@@ -369,7 +402,8 @@ along with this software (see the LICENSE.md file). If not, see
                 is dragged onto the upper or lower edge of another to go before or after it, or onto its middle to go under
                 it as the last child, and Tab and Shift+Tab indent it under the sibling above or outdent it to its
                 grandparent (Alt+Up and Alt+Down move it among its siblings); each posts the key fields, parent-field (the
-                new parent, empty at the top) and previousSiblingId (empty for the first), and the list loads again. A row
+                new parent, empty at the top) and previousSiblingId (empty for the first). A move shows at once; quick ones
+                are posted one after another, each with what the list gives after the one before. A row
                 of the page has the list's cells, its in-place edits and links; a row fetched later has the text of its
                 fields (an m-static-form-list gives it its row template). The keys are the treegrid's: Up and Down, Right to
                 open or to the first child, Left to close or to the parent, Home, End, Enter the row's first link. In html
@@ -409,6 +443,110 @@ along with this software (see the LICENSE.md file). If not, see
                     an explicit Move form for the same transition. The first key-field may be an occurrence ID, with the
                     record and original edge fields following it so a multi-parent graph move names one dated edge.
                 </xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="max-level" type="xs:positiveInteger"><xs:annotation><xs:documentation>The deepest
+                    level a row may be moved to, the rows under it counted with it: 1 is a flat list, whose rows go only
+                    before or after one another, by drag and by key (a drop on the middle of a row goes to its nearer edge,
+                    and Tab goes on through the page); 2 lets a row go under a top-level one, and so on. Only what is
+                    offered: the transition must still refuse a row that is too deep. Without it any level.</xs:documentation></xs:annotation></xs:attribute>
+            </xs:complexType></xs:element>
+            <xs:element name="view-lanes" minOccurs="0"><xs:annotation><xs:documentation>
+                The list's rows as steps in lanes with arrows between them: a process story (a lane an actor), a flow map, a
+                routing (a lane a work center) or a status flow (no lanes). The lanes are columns and the steps run down the
+                page in the list's order, one to a line, so the order reads across the lanes; the lanes' titles stay in view
+                as it scrolls. A step is a card, as view-board's: the title field's cell (its link opens the record), a badge
+                and fields. An arrow goes from a step to each step it leads to (next-field, or previous-field from the other
+                end), solid or dotted, with a label when it has one; one that goes back up is drawn apart in another color. A
+                row with no value in its first key field (the last row of a list, which adds a record) is no step, and one
+                with a value in divider-field is a line across the lanes.
+                With transition a step is dragged to another lane or another place, or moved with M and the arrow keys or its
+                menu; each move posts the key fields, the lane and the key of the row before it (previousSiblingId). With
+                link-transition an arrow is added and removed, by a drag from a step's handle, a click on the arrow or the
+                step's menu, with link-screen it is edited in a screen of its own, and with create-transition or create-screen a
+                step is added in a lane at a place. A change shows
+                at once, and the list then loads again. Changes made quickly are posted one after another, each once the list
+                has loaded with the one before, with the parameters and rows of that load: a transition may check a hash, a
+                version or a revision that hidden-parameters give. A refused change goes back with the answer's message, and
+                those that waited behind it are not made. Give the list paginate="false", since a place is among the rows
+                shown. In qvt from 600 px wide; narrower, the steps in order with their lane and
+                where they lead. In tui the steps in order with their lane, moved with m (its arrows and new steps are the
+                browser's); html shows the list.
+            </xs:documentation></xs:annotation><xs:complexType>
+                <xs:attribute name="lane-field" type="xs:string"><xs:annotation><xs:documentation>The field whose value is a
+                    step's lane: one value, the first actor of a step with several. Without it the steps are in one lane with
+                    no title.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="lane-order" type="xs:string"><xs:annotation><xs:documentation>As view-board column-order: a
+                    comma list (or a ${} expression of a list) of the lane values in order, each a lane even with no step.
+                    Lanes it does not name come after them in the order of their first steps. Without it a status lane-field
+                    has every status of its type as a lane, in their sequence, and any other keeps the order of its lanes
+                    as they were first shown while the page is open, a lane with no step left
+                    too.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="lane-labels" type="xs:string"><xs:annotation><xs:documentation>As view-board column-labels:
+                    the titles of the lanes, by value. A lane it does not name takes the description of its status or
+                    enumeration (in a server-static qvt screen the browser asks for it), else its text in a row.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="card-title-field" type="xs:string"><xs:annotation><xs:documentation>As view-board
+                    card-title-field, and its value names the step in menus, dialogs and what a screen reader hears. The
+                    view-board's by default, else the first field of the list.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="card-fields" type="xs:string"><xs:annotation><xs:documentation>As view-board card-fields; the
+                    view-board's by default. A step is removed with a link in one of them that has a confirmation.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="badge-field" type="xs:string"><xs:annotation><xs:documentation>As view-board badge-field; the
+                    view-board's by default.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="number-field" type="xs:string"><xs:annotation><xs:documentation>The field with a step's own
+                    number (5, 5a), which its title starts with and by which menus, dialogs, a phone and the terminal name it; a
+                    step with no value has none. Leave it out of the title field's text. Without it a card has no number, and
+                    the steps are counted where they are named.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="divider-field" type="xs:string"><xs:annotation><xs:documentation>A field whose value makes the
+                    row a line across the lanes with that text, not a step (the period of a time flow, a paragraph break). It
+                    keeps its place, and its key is the row before for a step put after it.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="next-field" type="xs:string"><xs:annotation><xs:documentation>The field with the steps a row
+                    leads to, by their first key field: a comma list, a list of keys, or a list of maps with id (the step's key)
+                    and, when it has them, label (a transition's name) and style (dotted for an alternate flow, solid by
+                    default). A row-actions may set it. A key that is no step of the list draws no arrow.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="previous-field" type="xs:string"><xs:annotation><xs:documentation>The field with the steps a
+                    row comes after, for records that keep their predecessors (an operation of a routing): the values of
+                    next-field, each an arrow from that step to this one. A list may have both.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="key-fields" type="xs:string"><xs:annotation><xs:documentation>As view-board key-fields; the
+                    first is the key that next-field, previous-field, previousSiblingId and link-parameter-name hold.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="transition" type="xs:string"><xs:annotation><xs:documentation>The transition a move posts:
+                    the key fields, the transition's parameters and the list's hidden-parameters, the lane as parameter-name
+                    (with a lane-field, also when it stays the same) and previousSiblingId, the key of the row the step comes
+                    after now (empty for the first), as a view-tree's. Without it steps do not move. A transition that needs a
+                    reason gets it from a field above the list that hidden-parameters pass on, with move-condition on
+                    it.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="parameter-name" type="xs:string"><xs:annotation><xs:documentation>The name the lane is posted
+                    as; lane-field by default.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="move-condition" type="xs:string"><xs:annotation><xs:documentation>As view-board
+                    move-condition: when it is false nothing changes here, so the view is written as one without transition,
+                    link-transition, link-screen, create-transition and create-screen.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="link-transition" type="xs:string"><xs:annotation><xs:documentation>The transition an arrow
+                    posts when it is added, removed or renamed: the key fields of the step it starts from, the transition's
+                    parameters and the list's hidden-parameters, the key of the step it leads to as link-parameter-name,
+                    linkAction (add, remove, or update for its name) and, with link-label-name, its name. A list with
+                    previous-field posts the same, so its transition finds the record to change by the second key. Without it
+                    and without link-screen the arrows do not change.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="link-screen" type="xs:string"><xs:annotation><xs:documentation>As create-screen, for an arrow
+                    with more to it than its name (who may make the move, its order): Edit in the arrow's menu and in the Arrows
+                    dialog of its step loads this screen in the dialog, with its own parameters, the list's hidden-parameters, the
+                    key fields of the step the arrow starts from, the key of the one it leads to as link-parameter-name, and
+                    linkAction (update). With link-transition a new arrow is made by that at once. Without it, for arrows that are
+                    filled in before they are made, a new arrow opens the screen too, with linkAction add, and the screen has
+                    what removes one. A save in it that names no screen closes the dialog, and the list is read
+                    again.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="link-parameter-name" type="xs:string"><xs:annotation><xs:documentation>The name the key of the
+                    step an arrow leads to is posted as (toStatusId); nextId by default.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="link-label-name" type="xs:string"><xs:annotation><xs:documentation>The name an arrow's label
+                    is posted as (transitionName): a new arrow asks for it, and the menu of an arrow and the Arrows dialog of
+                    its step change it. Without it an arrow's label is only shown.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="create-title" type="xs:string"><xs:annotation><xs:documentation>What adding one is called
+                    here, as a whole text ("Add a status", "Add an operation"), localized as any title: the button above the
+                    lanes, the plus of each lane and the title of the dialog. "Add a step" by default. The view's other texts
+                    say card, or the title of the one they are about, so they need no word of the screen's.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="create-transition" type="xs:string"><xs:annotation><xs:documentation>The transition the Add a
+                    step form posts: the title as card-title-field, the lane as parameter-name, previousSiblingId, the
+                    transition's parameters and the list's hidden-parameters.</xs:documentation></xs:annotation></xs:attribute>
+                <xs:attribute name="create-screen" type="xs:string"><xs:annotation><xs:documentation>As view-calendar
+                    create-screen, for a step with more to fill in than its title: a screen (a path or transition of this one)
+                    loaded in the dialog with its own parameters, the lane, previousSiblingId and the list's
+                    hidden-parameters. It comes before create-transition when both are given.</xs:documentation></xs:annotation></xs:attribute>
             </xs:complexType></xs:element>
 
         </xs:sequence>
@@ -485,18 +623,26 @@ along with this software (see the LICENSE.md file). If not, see
                 fails) the row opens as without the attribute. The browser's row keys open the same link with Enter on a
                 focused row. See docs/ui/TUI.md, Keys, and docs/ui/Qvt-Client.md, Keys.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false">
+            <xs:annotation><xs:documentation>As a form-single's, for the form of each row: the browser asks the user to confirm
+                it is them before it sends a row, and an expression is of the row. Not for a multi form. On a list with CSV
+                or XLSX buttons it is for these too. See docs/security/Recent-Auth.md.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="skip-start" type="boolean" default="false"/>
         <xs:attribute name="skip-end" type="boolean" default="false"/>
-        <xs:attribute name="skip-form" type="boolean" default="false">
+        <xs:attribute name="skip-form" type="boolean">
             <xs:annotation><xs:documentation>Make the output a plain table, not submittable (in HTML don't generate
-                'form' elements). Useful for view-only list forms to minimize output.</xs:documentation></xs:annotation>
+                'form' elements). Useful for view-only list forms to minimize output. Unset, a list with no transition
+                skips the form (its rows would post nowhere) and a list with one draws it; write false for a row form on
+                a list with no transition, and true for none on one with a transition. Moqui Java's unset is false.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="skip-header" type="boolean" default="false">
             <xs:annotation><xs:documentation>Skip the table header element.</xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="header-dialog" type="boolean" default="false">
+        <xs:attribute name="header-dialog" type="boolean" default="true">
             <xs:annotation><xs:documentation>Put header-field widgets in a dialog instead of the table header.
-                Includes all fields with header widgets, not just those displayed.</xs:documentation></xs:annotation>
+                Includes all fields with header widgets, not just those displayed. Write false for the widgets in the
+                header row. Moqui Java's default is false.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="select-columns" type="boolean" default="false">
             <xs:annotation><xs:documentation>Enable per-user selection of which columns to display.</xs:documentation></xs:annotation>
@@ -545,9 +691,10 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="views" type="xs:string">
             <xs:annotation><xs:documentation>The views of the list the user may switch between (IronStone style-guide §8.2), a comma
-                list of list, board, calendar and tree, the first shown first: board needs a view-board element, calendar a
-                view-calendar and tree a view-tree. A view is a client switch over the same rows, so the filters, sort, saved finds
-                and page apply to each.
+                list of list, board, calendar, tree and lanes, the first shown first: board needs a view-board element, calendar a
+                view-calendar, tree a view-tree and lanes a view-lanes. Each view shows the same rows, so the filters, sort, saved finds
+                and page apply to each. The page has the rows of the view it opens with; another view's are read when it is
+                first picked, by a request that runs the screen's actions again and refuses a write in them.
                 The switch is above the list; the choice is kept as the user's LIST_VIEW_ preference for the form, and a view
                 parameter in the URL picks one. Without it, list and the view elements there are.</xs:documentation></xs:annotation>
         </xs:attribute>
@@ -620,6 +767,51 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="field-type" default="find-display" type="auto-field-type"/>
         <xs:attribute name="auto-columns" default="true" type="boolean"/>
+    </xs:complexType></xs:element>
+    <xs:element name="auto-fields-custom"><xs:annotation><xs:documentation>
+            The custom fields defined for an entity (docs/data/Custom-Fields.md, On screens) that the user sees and that
+            are on this screen: in a form-single an input or a display each, in a form-list a column each, with a
+            condition in the find options and in the column picker as defined. They are named customFields.[key]. In a
+            form-single the values are those of the customFields of the form's map, and a map without the entity's
+            primary key is a new record, which gets the defaults and is asked for what is required. A field the form has
+            itself is left as it is. Each render merges them for its user; a form that gets none is rendered as without
+            this element.
+        </xs:documentation></xs:annotation><xs:complexType>
+        <xs:attribute name="entity-name" type="name-full" use="required"/>
+        <xs:attribute name="field-type" default="edit">
+            <xs:annotation><xs:documentation>edit: an input for each field the user may change, in a form-single.
+                display: text only, and no condition in a list. find-display: a list's, with its conditions.
+                A form-list always displays; edit is the same as find-display there.</xs:documentation></xs:annotation>
+            <xs:simpleType>
+                <xs:restriction base="xs:token">
+                    <xs:enumeration value="edit"/>
+                    <xs:enumeration value="display"/>
+                    <xs:enumeration value="find-display"/>
+                </xs:restriction>
+            </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="screen-path" type="xs:string"><xs:annotation><xs:documentation>The screen the fields are chosen for,
+            as a path below the apps root (Projects/WorkItems/WorkItemDetail), expanded; the screen being rendered when left
+            out. For a form on a dialog or a tab of its own.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="options-transition" type="xs:string"><xs:annotation><xs:documentation>A transition of the screen that
+            answers the options of a user or party field as dynamic-options takes them, given term, customFieldId and type
+            (CftUser or CftParty). Without it such a field is a text-line for the ID.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="after" type="name-field"><xs:annotation><xs:documentation>The form's field that the custom fields
+            follow; the field before this element when left out. In a field-layout they go below the line of that field,
+            or where fields-not-referenced is.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="per-row" type="xs:positiveInteger" default="1"><xs:annotation><xs:documentation>How many of them
+            share a line of the form's field-layout, up to 4, as in a field-row.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>An expression: with a false one this
+            render of the form has none of them.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="required-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render marks as required, beside those defined so: a comma list of keys or names, expanded. The mark is a * in the
+            title; whether a save lacks one is for its service to say, as another choice in the form may ask for other
+            fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="read-only-fields" type="xs:string"><xs:annotation><xs:documentation>In a form-single, the fields this
+            render shows as text to a user who may change them: a comma list as in required-fields.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="type-field" type="name-field"><xs:annotation><xs:documentation>In a form-single, the input that holds
+            the record's type, when it is not named as the entity's field: it shows and hides the fields for some types of
+            record.</xs:documentation></xs:annotation></xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="field-layout"><xs:complexType>
         <xs:choice minOccurs="0" maxOccurs="unbounded">
@@ -745,6 +937,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="confirmation" type="xs:string"><xs:annotation><xs:documentation>
             If there is a message here it will show in a confirmation box when the link is clicked on.
         </xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="recent-auth" type="boolean-expandable" default="false"><xs:annotation><xs:documentation>
+            For a link to a transition that needs a sign-in of the last five minutes, such as a download (the transition calls
+            require#RecentAuth, which is the check): a browser asks the user to confirm it is them before it follows or posts the
+            link, as for a form-single with this attribute, a ${} expression too. A terminal does not ask. See docs/security/Recent-Auth.md.
+        </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string"><xs:annotation><xs:documentation>
             A Map to get parameter names and values from in addition to the parameter sub-elements.
         </xs:documentation></xs:annotation></xs:attribute>
@@ -771,8 +968,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="background-submit" type="boolean" default="false"><xs:annotation><xs:documentation>
             For a link that posts through a hidden form (link-type hidden-form or hidden-form-link, or auto for a transition
-            with actions), as the form-single attribute: post in the background without reloading the screen. The qvt client
-            always posts such a form in the background; in html it is this or any of the three below.
+            with actions), as the form-single attribute: post in the background without reloading the screen, when the answer
+            is this screen again. In html it is this or any of the three below; the terminal loads the screen again after a link.
         </xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="background-reload-id" type="xs:string"><xs:annotation><xs:documentation>
             For a link that posts through a hidden form: after the post reload the dynamic-container with this id.
@@ -865,16 +1062,18 @@ along with this software (see the LICENSE.md file). If not, see
     </xs:complexType></xs:element>
 
     <xs:element name="status-chip" substitutionGroup="StandaloneFields"><xs:annotation><xs:documentation>
-        A state shown as a chip: a text in a color, or a status whose description and color are read. In a
-        field (a form-list cell) or among the widgets. In qvt a q-chip dense square, tonal in its color, with the status id as
-        data-status; in a server-static screen the same with the attributes bound over the scope; in html a span.status-chip with
-        the color in data-color; in tui a strong text with the color as its tone; in html-print, text, csv, xml and xlsx the text
-        alone (csv, xml and xlsx write it only in a field). Nothing when there is no text, or the condition is false.
+        A state shown as a chip: a text in a color, or a status whose description and color are read; with
+        look="filled", a record's key. In a field (a form-list cell) or among the widgets. In qvt a q-chip dense square, tonal in
+        its color, with the status id as data-status; in a server-static screen the same with the attributes bound over the scope;
+        in html a span.status-chip with the color in data-color; in tui a strong text with the color as its tone; in html-print,
+        text, csv, xml and xlsx the text alone (csv, xml and xlsx write it only in a field). Nothing when there is no text, or the
+        condition is false.
     </xs:documentation></xs:annotation><xs:complexType>
         <xs:attribute name="id" type="xs:string"><xs:annotation><xs:documentation>The chip's id in qvt and html, and the
             terminal node's id.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="text" type="xs:string"><xs:annotation><xs:documentation>The words, expanded and localized as a
-            label's (${statusText}, Overdue). With a status-id and no text, the StatusItem's description, localized.</xs:documentation></xs:annotation></xs:attribute>
+            label's (${statusText}, Overdue): the text written here is what is localized, never the value of a ${}, so an id
+            (${invoiceId}) is shown as it is. With a status-id and no text, the StatusItem's description, localized.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="color" type="xs:string"><xs:annotation><xs:documentation>A Quasar color name: grey-7, primary, info,
             positive, warning or negative as a rule (style-guide §5.2), or a ${} expression of one; anything that is not a color
             name is grey-7. With a status-id and no color, org.moqui.ui.StatusServices.get#StatusColors: the StatusItem's
@@ -889,6 +1088,11 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="size" default="sm"><xs:annotation><xs:documentation>sm, a dense chip (the list's), or md, the
             chip of a record header.</xs:documentation></xs:annotation>
             <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="sm"/><xs:enumeration value="md"/></xs:restriction></xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="look" default="tonal"><xs:annotation><xs:documentation>tonal, a state in its color, or filled, the
+            plain grey chip of a record's key before its name (text="${invoiceId}" style="q-mr-sm text-mono"), which takes no
+            color: data-look="filled" in html, a strong text with no tone in tui.</xs:documentation></xs:annotation>
+            <xs:simpleType><xs:restriction base="xs:token"><xs:enumeration value="tonal"/><xs:enumeration value="filled"/></xs:restriction></xs:simpleType>
         </xs:attribute>
         <xs:attribute name="style" type="xs:string"><xs:annotation><xs:documentation>CSS classes for the chip.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="condition" type="xs:string"><xs:annotation><xs:documentation>
@@ -961,6 +1165,11 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:annotation><xs:documentation>A unique name for this field. Used for the parameter name, referencing
                 the field in other places, etc.</xs:documentation></xs:annotation>
         </xs:attribute>
+        <xs:attribute name="co-edit" type="boolean" default="true">
+            <xs:annotation><xs:documentation>False for a field that is not shared with the others who fill in the form
+                together (form-single co-edit): what is about this user alone, such as a private note or their own hours. A
+                password, a file, a hidden field and an ai-opt-out field never are.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="ai-opt-out" type="boolean" default="false">
             <xs:annotation><xs:documentation>True for a field whose text no AI model may read or write, such as a
                 confidential note: in the browser its rich-text editor offers no text actions (Rewrite, Shorten,
@@ -989,7 +1198,10 @@ along with this software (see the LICENSE.md file). If not, see
                 will guess based on definition of field.
 
                 Note that for form-list fields this governs the entire column for the field, and not just a single
-                row.</xs:documentation></xs:annotation>
+                row. A field hidden is not offered in the find dialog, its Order By nor Select Columns either. The
+                request may still name it: where a field is hidden for what the user may see, leave it out of the
+                list's find too (search-form-inputs skip-fields), which takes no condition and no order on
+                it.</xs:documentation></xs:annotation>
         </xs:attribute>
     </xs:complexType>
     <xs:complexType name="form-field-single"><xs:complexContent><xs:extension base="form-field-base">
@@ -1030,7 +1242,10 @@ along with this software (see the LICENSE.md file). If not, see
                 <xs:enumeration value="characters"/>
             </xs:restriction></xs:simpleType>
         </xs:attribute>
-        <xs:attribute name="align" default="left">
+        <xs:attribute name="align"><xs:annotation><xs:documentation>The alignment of the column, its head and its
+            cells. Unset, a column whose default-field shows a number (a display with a currency-unit-field, or with a
+            number format such as #,##0.00) is right-aligned, and any other column is left; a number shown only in a
+            conditional-field takes no rule, so write right there. Moqui Java's default is left.</xs:documentation></xs:annotation>
             <xs:simpleType><xs:restriction base="xs:token">
                 <xs:enumeration value="left"/>
                 <xs:enumeration value="center"/>
@@ -1135,8 +1350,9 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:element minOccurs="0" ref="require-when"/>
         </xs:sequence>
         <xs:attribute name="required" type="boolean"><xs:annotation><xs:documentation>The field must have a value, as
-            when its validate-service parameter is required (a DbForm field's isRequired writes it); the server checks
-            its own rules again.</xs:documentation></xs:annotation></xs:attribute>
+            when its validate-service parameter is required (a DbForm field's isRequired writes it), while it shows
+            (visible-when). In a browser the form is not sent without it: in qvt for the text-line, password, date-time and
+            drop-down widgets. The server checks its own rules again.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="title" type="xs:string">
             <xs:annotation><xs:documentation>The name of this field that will be shown to the user; can use the ${}
                 and map.key (dot) syntax to insert values from the context.</xs:documentation></xs:annotation>
@@ -1212,7 +1428,7 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:annotation><xs:documentation>
             The field is required while the value of the named field meets the operator, as visible-when decides when
             a field shows; a field hidden by its visible-when is not required. Implemented in the qvt (text-line,
-            password and date-time widgets), html (js/moqui-form-when.js, any widget) and tui render modes; the server
+            password, date-time and drop-down widgets), html (js/moqui-form-when.js, any widget) and tui render modes; the server
             checks it again (for a DbForm, evaluate#DbFormDependencies).
         </xs:documentation></xs:annotation>
         <xs:complexType><xs:attributeGroup ref="WhenAttributes"/></xs:complexType>
@@ -1381,7 +1597,9 @@ along with this software (see the LICENSE.md file). If not, see
             </xs:choice>
             <xs:element minOccurs="0" ref="dynamic-options"/>
         </xs:sequence>
-        <xs:attribute name="allow-empty" type="boolean-expandable" default="false"/>
+        <xs:attribute name="allow-empty" type="boolean-expandable"><xs:annotation><xs:documentation>Offer an empty
+            choice. Unset, a drop-down in a header-field (a find field) offers one and any other does not. Moqui Java's
+            default is false everywhere.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="allow-multiple" type="boolean-expandable" default="false"/>
         <xs:attribute name="size" type="xs:integer" default="1"/>
         <xs:attribute name="current" default="selected"><xs:simpleType><xs:restriction base="xs:token">
@@ -1476,7 +1694,8 @@ along with this software (see the LICENSE.md file). If not, see
                     changes the value in the autocomplete text-line will be cleared.</xs:documentation></xs:annotation>
             </xs:element>
         </xs:sequence>
-        <xs:attribute name="size" type="xs:positiveInteger" default="30"/>
+        <xs:attribute name="size" type="xs:positiveInteger"><xs:annotation><xs:documentation>The width of the box in
+            characters. Unset, the box fills the field.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
         <xs:attribute name="disabled" default="false" type="boolean"/>
@@ -1493,7 +1712,14 @@ along with this software (see the LICENSE.md file). If not, see
             <xs:annotation><xs:documentation>Can be any valid HTML input type, but use with caution as some types don't make sense
                 for use with text-line and all except 'text' result in native browser behavior that varies by browser and is
                 sometimes unexpected and problematic. If not specified defaults to 'email' or 'url' when applicable based on
-                validations configured (in target service in parameters) or 'text' otherwise.</xs:documentation></xs:annotation>
+                validations configured (in target service in parameters) or 'text' otherwise.
+                With 'number' the value is the plain number in every locale, and the format is not used.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="input-mode" type="xs:string">
+            <xs:annotation><xs:documentation>The keys a phone shows for the field, as HTML's inputmode: 'decimal', 'numeric', 'tel',
+                'search', 'email', 'url', 'text' or 'none'. It changes nothing of what the field takes or sends, so 'decimal' on a
+                text field gives the number keys and still lets a decimal comma or a scanned code through, which input-type
+                'number' drops. The terminal ignores it.</xs:documentation></xs:annotation>
         </xs:attribute>
         <xs:attribute name="prefix" type="xs:string">
             <xs:annotation><xs:documentation>Text displayed to the left of the input box, expanded and localized</xs:documentation></xs:annotation>
@@ -1590,11 +1816,32 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="maxlength" type="xs:positiveInteger" default="512"/>
     </xs:complexType></xs:element>
     <xs:element name="text-area" substitutionGroup="SubFields"><xs:complexType>
+        <xs:sequence>
+            <xs:element minOccurs="0" maxOccurs="unbounded" ref="depends-on">
+                <xs:annotation><xs:documentation>For default-transition: a field whose value the request has, and whose change
+                    asks again.</xs:documentation></xs:annotation>
+            </xs:element>
+        </xs:sequence>
         <xs:attribute name="cols" type="xs:positiveInteger" default="60"/>
         <xs:attribute name="rows" type="xs:positiveInteger" default="3"/>
         <xs:attribute name="maxlength" type="xs:positiveInteger"/>
         <xs:attribute name="default-value" type="xs:string"/>
+        <xs:attribute name="default-transition" type="xs:string">
+            <xs:annotation><xs:documentation>The transition that answers a text for the area, by the depends-on fields and the
+                parameter-map, such as a template by the type chosen. It is put in when the area is empty or still has the
+                text given before, never over what the user typed. The tui mode asks when a depends-on field changes, the
+                others also as the area is drawn.</xs:documentation></xs:annotation>
+        </xs:attribute>
+        <xs:attribute name="parameter-map" type="xs:string">
+            <xs:annotation><xs:documentation>A Map of parameters for the default-transition.</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="read-only" default="false" type="boolean"/>
+        <xs:attribute name="merge" default="false" type="boolean">
+            <xs:annotation><xs:documentation>The form's transition puts the user's text together with what others changed of it
+                meanwhile. The terminal client posts the text the user's was made from beside it, as the field's name and _base, keeps
+                that as it is while the user's is not saved, and tells of no change of the text over the form (tui; the other
+                clients post the text alone).</xs:documentation></xs:annotation>
+        </xs:attribute>
         <xs:attribute name="editor-type" type="xs:string">
             <xs:annotation><xs:documentation>Use a WYSIWYG editor, can be an expanded string expression (with ${}),
                 such as 'html' or 'md', support depends on what the active text-area macro does. In qvt: html is the Quasar
@@ -1628,7 +1875,8 @@ along with this software (see the LICENSE.md file). If not, see
         </xs:attribute>
         <xs:attribute name="autogrow" default="false" type="boolean">
             <xs:annotation><xs:documentation>Auto-grow the text area to fit the contents;
-                currently only supported in qvt mode (Vue + Quasar)</xs:documentation></xs:annotation>
+                currently only supported in qvt mode (Vue + Quasar). With rows="1" in a row of a form-list it is a text line
+                that shows all of its words: Enter saves the row, Shift+Enter breaks the line.</xs:documentation></xs:annotation>
         </xs:attribute>
     </xs:complexType></xs:element>
     <xs:element name="text-find" substitutionGroup="SubFields"><xs:complexType>
@@ -1721,15 +1969,19 @@ along with this software (see the LICENSE.md file). If not, see
         <xs:attribute name="depends-optional" type="boolean" default="false">
             <xs:annotation><xs:documentation>Set to true to get options even if a depends-on field is empty.</xs:documentation></xs:annotation>
         </xs:attribute>
-        <xs:attribute name="server-search" type="boolean" default="false">
-            <xs:annotation><xs:documentation>For drop-down if true pass search term to server to filter results.
+        <xs:attribute name="server-search" type="boolean" default="true">
+            <xs:annotation><xs:documentation>For drop-down if true pass search term to server to filter results; write
+                false to load the options once and filter them in the client. Moqui Java's default is false. Opening a
+                server search chooses nothing: an answer's first row becomes the value only when it is the one row for
+                no term.
                 Transition that processes results should limit options. Sort of like an autocomplete and supports the same
                 transitions as text-line with @ac-transition unless pagination (infinite scroll) is needed then transition must
                 return object with options, pageSize, and count properties.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="delay" type="xs:positiveInteger" default="300"><xs:annotation><xs:documentation>
             Key press debounce delay for server-search.</xs:documentation></xs:annotation></xs:attribute>
-        <xs:attribute name="min-length" type="xs:nonNegativeInteger" default="1"><xs:annotation><xs:documentation>
-            Min term length to search for server-search, can be zero to populate immediately.</xs:documentation></xs:annotation></xs:attribute>
+        <xs:attribute name="min-length" type="xs:nonNegativeInteger" default="0"><xs:annotation><xs:documentation>
+            Min term length to search for server-search; zero (the default) populates on opening. Moqui Java's default
+            is 1.</xs:documentation></xs:annotation></xs:attribute>
         <xs:attribute name="parameter-map" type="xs:string">
             <xs:annotation><xs:documentation>A Map to get parameter names and values from for search and dynamic default requests.
                 This is named to follow the pattern for parameters used elsewhere.</xs:documentation></xs:annotation>

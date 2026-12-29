@@ -41,7 +41,7 @@ use moqui_xmpp::minidom::Element;
 use moqui_xmpp::s2s::cert::{OneCert, Tls};
 use moqui_xmpp::s2s::resolve::{Resolver, Srv};
 use moqui_xmpp::s2s::{Connector, S2s, S2sConfig, TcpConnector};
-use moqui_xmpp::Router;
+use moqui_xmpp::{Place, Router};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -57,6 +57,7 @@ const WAIT: Duration = Duration::from_secs(30);
 /// `sms-jmp` bridge.
 const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserAccount userId="XMPP_ANN" username="xmpp.ann" userFullName="Ann Xmpp"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="XMPP_ANN" fromDate="0"/>
     <moqui.chat.ChatBridge chatBridgeId="XMPP_JMP" typeEnumId="CbtSms" adapterName="sms-jmp" name="Ann's JMP" ownerUserId="XMPP_ANN"
         statusId="CbsNotConnected" configJson="{&quot;number&quot;:&quot;+15550100002&quot;,&quot;gateway&quot;:&quot;b.example&quot;}"/>
     <moqui.call.PhoneNumber phoneNumber="+15550100002" messagingBridgeId="XMPP_JMP" routeTypeEnumId="PnrUser" routeId="XMPP_ANN"/>
@@ -93,7 +94,7 @@ impl ResolvesServerCert for ServerCert {
 struct Inbox(mpsc::UnboundedSender<Element>);
 
 impl Router for Inbox {
-    fn route(&self, _domain: &str, stanza: Element) {
+    fn route(&self, _domain: &str, stanza: Element, _place: Place) {
         let _ = self.0.send(stanza);
     }
 }
@@ -142,12 +143,16 @@ fn stanza(xml: &str) -> Element {
     xml.parse().unwrap()
 }
 
-#[test]
-fn a_remote_server_federates_both_ways_by_external_and_dialback() {
-    if !crate::common::own_process() {
-        return;
-    }
-    let started = Instant::now();
+/// A host with federation on, its state in `name`, and a remote server, b.example, which trusts only the test CA: the
+/// runtime the remote is on, the host, the remote and what reaches it.
+fn federated(
+    name: &str,
+) -> (
+    tokio::runtime::Runtime,
+    crate::common::Gate,
+    Arc<S2s>,
+    mpsc::UnboundedReceiver<Element>,
+) {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -172,7 +177,7 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
     let ca_file = testdata("ca.pem").to_string_lossy().into_owned();
     let hosts = format!("b.example={remote_address}");
     let gate = crate::common::start_with_conf_files(
-        "xmpp-s2s",
+        name,
         Some(DATA),
         // no client port: federation alone
         r#"<xmpp-server port="" tls-port=""/>"#,
@@ -190,9 +195,13 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
         &[("cert/default.crt", &cert), ("cert/default.key", &key)],
     );
     let host_s2s = gate.server.xmpp_s2s_address().expect("the s2s port is up");
+    assert!(
+        gate.server.tcp_ports().contains(&host_s2s.port()),
+        "the server names its federation port"
+    );
 
     // the remote server, b.example, trusting only the test CA
-    let (tx, mut inbox) = mpsc::unbounded_channel();
+    let (tx, inbox) = mpsc::unbounded_channel();
     let remote = {
         let _entered = runtime.enter();
         let mut roots = RootCertStore::empty();
@@ -226,6 +235,16 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
             ));
         }
     });
+    (runtime, gate, remote, inbox)
+}
+
+#[test]
+fn a_remote_server_federates_both_ways_by_external_and_dialback() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let started = Instant::now();
+    let (runtime, gate, remote, mut inbox) = federated("xmpp-s2s");
 
     // the remote pings the host's domain: in by EXTERNAL, the answer back by dialback
     remote
@@ -625,6 +644,219 @@ fn a_remote_server_federates_both_ways_by_external_and_dialback() {
     moqui_lib::test_budget::assert_within(started);
 }
 
+/// A room of Ann's, open to other servers: its JID and its id.
+fn open_room(factory: &Arc<moqui_core::context::ExecutionContextFactory>, name: &str) -> (String, String) {
+    let id = crate::xmpp::as_user(factory, "xmpp.ann", || {
+        let made = crate::xmpp::call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[
+                ("roomTypeEnumId", Value::string("CrtPrivate")),
+                ("roomName", Value::string(name)),
+            ],
+        );
+        let id = crate::xmpp::get(&made, "chatRoomId");
+        crate::xmpp::call(
+            "org.moqui.chat.ChatServices.update#Room",
+            &[
+                ("chatRoomId", Value::string(&id)),
+                ("federationEnabled", Value::Bool(true)),
+            ],
+        );
+        id
+    });
+    (format!("{}@rooms.moqui.local", moqui_xmpp::jids::room_node(&id)), id)
+}
+
+/// A correction or retraction that waited for its message reaches the occupants of its own room after that message, from
+/// that room, whatever stanza is worked when it is applied.
+#[test]
+fn a_change_that_waited_goes_to_its_own_rooms_occupants() {
+    if !crate::common::own_process() {
+        return;
+    }
+    let started = Instant::now();
+    let (runtime, gate, remote, mut inbox) = federated("xmpp-s2s-changes");
+    let factory = Arc::clone(gate.server.factory());
+    let join = |room_jid: &str, nick: &str, inbox: &mut mpsc::UnboundedReceiver<Element>| {
+        remote
+            .send(stanza(&format!(
+                "<presence xmlns='jabber:client' from='friend@b.example/phone' to='{room_jid}/{nick}'><x xmlns='http://jabber.org/protocol/muc'/></presence>"
+            )))
+            .unwrap();
+        runtime.block_on(next(inbox, |stanza| stanza.has_child("subject", "jabber:client")));
+    };
+    let (room_jid, federated) = open_room(&factory, "Open room");
+    join(&room_jid, "Friend", &mut inbox);
+    let room_timeline = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            format!(
+                "{:?}",
+                crate::xmpp::call(
+                    "org.moqui.chat.ChatServices.get#Timeline",
+                    &[("chatRoomId", Value::string(&federated))]
+                )
+                .get("eventList")
+            )
+        })
+    };
+    // a retraction that comes before its message waits for it, and is passed on after it
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g3' from='friend@b.example/phone' to='{room_jid}'><body>Taken back</body><retract xmlns='urn:xmpp:message-retract:1' id='g2'/></message>"
+        )))
+        .unwrap();
+    let is_waiting = || {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            factory
+                .entity()
+                .unwrap()
+                .find("moqui.chat.ChatBridgeInbound")
+                .unwrap()
+                .eq("statusId", Value::string("CbiWaiting"))
+                .disable_authz()
+                .count()
+                .unwrap()
+                > 0
+        })
+    };
+    let deadline = Instant::now() + WAIT;
+    while !is_waiting() {
+        assert!(Instant::now() < deadline, "the retraction waits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g2' from='friend@b.example/phone' to='{room_jid}'><body>Too soon</body></message>"
+        )))
+        .unwrap();
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| {
+        matches!(stanza.attr("id"), Some("g2" | "g3")) && stanza.attr("type") == Some("groupchat")
+    }));
+    assert_eq!(passed_on.attr("id"), Some("g2"), "its message first");
+    let is_retraction = |stanza: &Element, of: &str| {
+        stanza.attr("from") == Some(&format!("{room_jid}/Friend"))
+            && stanza
+                .get_child("retract", "urn:xmpp:message-retract:1")
+                .and_then(|it| it.attr("id"))
+                == Some(of)
+    };
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g3")));
+    assert!(is_retraction(&passed_on, "g2"), "{passed_on:?}");
+    assert!(!room_timeline().contains("Too soon"), "{}", room_timeline());
+    // and so is one applied by later work, as when its message's files were fetched first
+    remote
+        .send(stanza(&format!(
+            "<message xmlns='jabber:client' type='groupchat' id='g5' from='friend@b.example/phone' to='{room_jid}'><body>Taken back</body><retract xmlns='urn:xmpp:message-retract:1' id='g4'/></message>"
+        )))
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !is_waiting() {
+        assert!(Instant::now() < deadline, "the retraction waits");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    // a message of the friend's in a room, as one whose files are here now
+    let store_message = |room_jid: &str, id: &str, status_id: &str| {
+        crate::xmpp::as_user(&factory, "xmpp.ann", || {
+            let facade = factory.entity().unwrap();
+            let _authz = moqui_core::context::ExecutionContext::with_current(|ec| ec.disable_authz());
+            let mut batch = facade.make_value("moqui.chat.ChatBridgeInbound").unwrap();
+            for (name, value) in [
+                ("chatBridgeId", "XMPP_FEDERATION"),
+                ("transactionId", id),
+                ("statusId", status_id),
+                ("outcomesJson", "{}"),
+            ] {
+                batch.set(name, Value::string(value));
+            }
+            batch.set("receivedDate", Value::I64(1_000));
+            batch.set(
+                "batchJson",
+                Value::string(format!(
+                    r#"[{{"itemId":"m","type":"message","externalRoomId":"{room_jid}","externalEventId":"{id}","externalUserId":"friend@b.example","displayName":"Friend","text":"A photo"}}]"#
+                )),
+            );
+            batch.create(&facade).unwrap();
+        });
+    };
+    store_message(&room_jid, "g4", "CbiReceived");
+    crate::xmpp::as_user(&factory, "xmpp.ann", || {
+        crate::xmpp::call("org.moqui.chat.ChatBridgeServices.process#PendingInbound", &[])
+    });
+    let passed_on = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("id") == Some("g5")));
+    assert!(is_retraction(&passed_on, "g4"), "{passed_on:?}");
+    assert!(!room_timeline().contains("A photo"), "{}", room_timeline());
+
+    // what waits is of every room: a change of one room that is applied while a stanza of another is worked goes to its
+    // own room's occupants, from that room, and neither room's hear anything of the other's
+    let (other_jid, _) = open_room(&factory, "Second open room");
+    join(&other_jid, "Pal", &mut inbox);
+    let say = |room_jid: &str, id: &str, change: &str| {
+        remote
+            .send(stanza(&format!(
+                "<message xmlns='jabber:client' type='groupchat' id='{id}' from='friend@b.example/phone' to='{room_jid}'><body>Text {id}</body>{change}</message>"
+            )))
+            .unwrap();
+    };
+    let retract = |id: &str| format!("<retract xmlns='urn:xmpp:message-retract:1' id='{id}'/>");
+    let waits = || {
+        let deadline = Instant::now() + WAIT;
+        while !is_waiting() {
+            assert!(Instant::now() < deadline, "the change waits");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let mut heard = Vec::new();
+    let mut hear = |count: usize| {
+        for _ in 0..count {
+            let copy = runtime.block_on(next(&mut inbox, |stanza| stanza.attr("type") == Some("groupchat")));
+            let of = |name: &str| copy.attr(name).unwrap_or_default().to_string();
+            heard.push((of("id"), of("from")));
+        }
+    };
+    // a message of the first room is worked, a change of the second is applied
+    say(&other_jid, "h2", &retract("h1"));
+    waits();
+    store_message(&other_jid, "h1", "CbiWaiting");
+    say(&room_jid, "g6", "");
+    hear(2);
+    // the other way round
+    say(&room_jid, "g8", &retract("g7"));
+    waits();
+    store_message(&room_jid, "g7", "CbiWaiting");
+    say(&other_jid, "h3", "");
+    hear(2);
+    // and while the stanza that is worked is itself a change
+    say(&room_jid, "g10", &retract("g9"));
+    waits();
+    store_message(&room_jid, "g9", "CbiWaiting");
+    say(
+        &other_jid,
+        "h4",
+        "<replace xmlns='urn:xmpp:message-correct:0' id='h3'/>",
+    );
+    hear(2);
+    say(&room_jid, "g11", "");
+    hear(1);
+    heard.sort();
+    let (first, second) = (format!("{room_jid}/Friend"), format!("{other_jid}/Pal"));
+    let expected: Vec<(String, String)> = [
+        ("g10", &first),
+        ("g11", &first),
+        ("g6", &first),
+        ("g8", &first),
+        ("h2", &second),
+        ("h3", &second),
+        ("h4", &second),
+    ]
+    .map(|(id, from)| (id.to_string(), from.clone()))
+    .to_vec();
+    assert_eq!(heard, expected);
+
+    remote.stop();
+    drop(gate);
+    moqui_lib::test_budget::assert_within(started);
+}
+
 /// The first conversations of several users with other servers at once, on a node where nothing has made the federation
 /// bridge yet (no s2s port, so its start does not make it first): each conversation is made, and so is the one bridge.
 /// Each first conversation made the bridge in its caller's transaction, and all but one failed at commit on its key: on the
@@ -701,4 +933,124 @@ fn first_conversations_at_once_make_one_federation_bridge() {
         .one()
         .unwrap();
     assert!(bridge.is_some(), "the federation bridge");
+}
+
+/// Wait for the competing transaction to reach the row held by this transaction. Checking the
+/// blocker lets the test force both lock orders without relying on scheduling or fixed sleeps.
+fn wait_for_contender(facade: &moqui_core::entity::EntityFacade) {
+    let until = Instant::now() + crate::xmpp::WAIT;
+    loop {
+        let waiting = moqui_core::entity::info::run_sql(
+            facade,
+            "transactional",
+            "SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))",
+            1,
+        )
+        .unwrap();
+        if !waiting.records.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < until, "no transaction waited for our row");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Two callers see the same new pair, and another pair is opened while its first sender is joining.
+/// Neither a cached miss nor a foreign-key check should make a second room or lose a message.
+#[test]
+fn opening_remote_rooms_while_a_first_message_arrives() {
+    if !crate::common::own_process() {
+        return;
+    }
+    const LOCAL: &str = "xmpp.ann@moqui.local";
+    const FRIEND: &str = "friend@b.example";
+    let gate = crate::common::start_with_conf_files(
+        "xmpp-opening",
+        Some(DATA),
+        r#"<xmpp-server port="" tls-port=""/>"#,
+        &[
+            ("moqui_conf__xmpp_server__enabled", "true"),
+            ("moqui_conf__xmpp_server__domain", "moqui.local"),
+        ],
+        &[],
+    );
+    let factory = gate.server.factory();
+    let facade = factory.entity().unwrap();
+    let tx = facade.transactions_for("moqui.chat.ChatRoom").unwrap();
+    let open = |jid: &str| {
+        crate::xmpp::get(
+            &crate::xmpp::call(
+                "org.moqui.chat.XmppServices.get#RemoteRoom",
+                &[("localJid", Value::string(LOCAL)), ("remoteJid", Value::string(jid))],
+            ),
+            "chatRoomId",
+        )
+    };
+    crate::xmpp::as_user(factory, "xmpp.ann", || {
+        use moqui_core::transaction::TransactionAttribute;
+        // The first creator holds the account row. The second must read the mapping again after
+        // the first commits, even if its transaction already read an empty list.
+        let (first, second) = std::thread::scope(|scope| {
+            let (room, other) = tx
+                .run(TransactionAttribute::Cache, None, || {
+                    let room = open(FRIEND);
+                    let other = scope.spawn(|| crate::xmpp::as_user(factory, "xmpp.ann", || open(FRIEND)));
+                    wait_for_contender(&facade);
+                    Ok((room, other))
+                })
+                .unwrap();
+            (room, other.join().unwrap())
+        });
+        assert!(!first.is_empty());
+        assert_eq!(first, second, "the same XMPP pair must share a room");
+
+        // Ingest of a first sender locks the bridge before recording Ann's chat change. While
+        // that waits, opening another conversation must be able to reference the same bridge.
+        let received = std::thread::scope(|scope| {
+            let incoming = tx
+                .run(TransactionAttribute::Cache, None, || {
+                    let state = facade
+                        .find("moqui.chat.ChatUserState")?
+                        .eq("userId", Value::string("XMPP_ANN"))
+                        .for_update(true)
+                        .one()?;
+                    assert!(state.is_some());
+                    let incoming = scope.spawn(|| {
+                        let context = factory.new_context();
+                        let _entered = context.enter();
+                        let _authz = context.disable_authz();
+                        let params = [
+                            ("domain", "b.example"),
+                            ("from", FRIEND),
+                            ("to", LOCAL),
+                            ("username", "xmpp.ann"),
+                            ("stanza", "message"),
+                            ("type", "chat"),
+                            ("body", "First message"),
+                            ("id", "first"),
+                        ]
+                        .into_iter()
+                        .map(|(key, value)| (key.to_string(), Value::string(value)))
+                        .collect();
+                        moqui_core::service::sync("org.moqui.chat.XmppServices.receive#RemoteStanza", &params).unwrap()
+                    });
+                    wait_for_contender(&facade);
+                    let another = open("another@b.example");
+                    assert!(!another.is_empty() && another != first);
+                    Ok(incoming)
+                })
+                .unwrap();
+            incoming.join().unwrap()
+        });
+        assert_eq!(crate::xmpp::get(&received, "outcome"), "accepted", "{received:?}");
+        assert_eq!(crate::xmpp::get(&received, "chatRoomId"), first);
+        let timeline = crate::xmpp::call(
+            "org.moqui.chat.ChatServices.get#Timeline",
+            &[("chatRoomId", Value::string(&first))],
+        );
+        assert!(
+            format!("{:?}", timeline.get("eventList")).contains("First message"),
+            "{timeline:?}"
+        );
+    });
 }

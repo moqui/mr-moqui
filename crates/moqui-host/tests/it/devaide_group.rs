@@ -506,6 +506,7 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             ("moqui_conf__dev_aide__shared", "false"),
             ("moqui_conf__llm_facade__gateway__enabled", "true"),
         ],
@@ -1057,10 +1058,15 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         &factory,
         "john.doe",
         &format!("{HS}checkout#MergeRequest"),
-        &[("rootId", "my-site"), ("mergeRequestNum", &number)],
+        &[
+            ("rootId", "my-site"),
+            ("mergeRequestNum", &number),
+            ("headCommitId", &proposed_head),
+        ],
     )
     .unwrap();
     let branch = text(&checked, "branch");
+    assert_eq!(text(&checked, "headCommitId"), proposed_head);
     assert_eq!(branch, format!("mr/{number}"));
     assert_eq!(git(&site, &["rev-parse", &branch]), proposed_head);
     assert!(text(&checked, "warning").contains("someone else's code"), "{checked:?}");
@@ -1205,6 +1211,7 @@ fn a_dev_instance_connects_to_its_group_server_and_opens_merge_requests() {
         &[
             ("rootId", "my-site"),
             ("mergeRequestNum", &number),
+            ("headCommitId", &text(&changes, "headCommitId")),
             ("decision", "comment"),
             ("body", "Read"),
         ],

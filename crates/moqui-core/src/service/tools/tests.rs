@@ -752,7 +752,7 @@ fn plain_text_in_an_encrypted_field_is_read_only_for_a_migration() {
             .unwrap();
         row.get("tokenJson").map(to_plain_string).unwrap_or_default()
     };
-    assert_eq!(read(), crate::entity::field_rw::DECRYPT_FAILED);
+    assert_eq!(read(), crate::entity::field_rw::decrypt_failed());
     let report = moqui_entity::entity::rewrap::rewrap_entity_in_pages(&facade, ENV, 10).unwrap();
     assert_eq!((report.rewrapped, report.skipped), (0, 1));
 

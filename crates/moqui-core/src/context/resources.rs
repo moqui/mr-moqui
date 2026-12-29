@@ -657,6 +657,16 @@ fn watched_directories(runtime: &Path) -> Vec<(String, PathBuf)> {
     directories
 }
 
+/// The bytes left to this user on the filesystem of `path`, or of its nearest parent that is there; `None` where the
+/// platform does not say.
+#[must_use]
+pub fn available_bytes(path: &Path) -> Option<u64> {
+    let directory = path.ancestors().find(|parent| parent.is_dir())?;
+    filesystems(&[(String::new(), directory.to_path_buf())])
+        .first()
+        .map(|filesystem| filesystem.available)
+}
+
 /// One row per filesystem `directories` are on, in their order: a second directory on a filesystem already listed
 /// adds what it holds to that row, unless it is inside a directory of the row (the runtime's `log` on the runtime's
 /// own filesystem says nothing new). A directory that is not there, or cannot be read, is left out.

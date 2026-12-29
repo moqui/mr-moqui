@@ -129,14 +129,14 @@ fn approval_line(approval: &EntityValue) -> String {
     let kind = text_of(approval, "targetKind").unwrap_or_default();
     let status = status_words(&text_of(approval, "statusId").unwrap_or_default());
     let mut line = format!("> **Approval** · {kind} `{target}`: {status}");
-    if let Some(user) = text_of(approval, "decisionUserId") {
+    if let Some(user) = text_of(approval, "decidedByUserId") {
         line.push_str(&format!(" by {user}"));
     }
     let decided = when(approval, "decisionDate");
     if !decided.is_empty() {
         line.push_str(&format!(", {decided}"));
     }
-    if let Some(feedback) = text_of(approval, "feedback") {
+    if let Some(feedback) = text_of(approval, "reason") {
         line.push_str(&format!(": {}", crate::prompt::one_line(&feedback, 500)));
     }
     line
@@ -169,7 +169,7 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             facade
                 .find(crate::approval::APPROVAL)?
                 .condition(moqui_db::sql::Condition::is_in("agentRunId", run_ids))
-                .order_by("createdDate", false)
+                .order_by("requestedDate", false)
                 .disable_authz()
                 .list()
         })?
@@ -214,7 +214,11 @@ pub(crate) fn transcript(facade: &EntityFacade, conversation: &EntityValue) -> R
             .filter_map(|part| text_of(part, "fileName"))
             .map(|name| format!("> **Attached** · {}", crate::prompt::one_line(&name, 200)));
         text.extend(files);
-        if !text.is_empty() && text_of(message, "role").as_deref() != Some(run::mode_note::ROLE) {
+        let note = text_of(message, "role").as_deref() == Some(run::mode_note::ROLE);
+        if note && text_of(message, "metadataJson").is_some_and(|text| crate::agent_watch::tell::wakes(&text)) {
+            out.push("> **A change it watches for** started this turn".to_string());
+        }
+        if !text.is_empty() && !note {
             let who = if text_of(message, "role").as_deref() == Some("user") {
                 "You"
             } else {

@@ -20,7 +20,9 @@
 //! refused, both when it is stored (`set#VaultDepositKey`) and at each deposit ([`deposit_item`]). A removal's
 //! rotation stores the new version's deposit key (`remove#VaultMember`, [`store_rotated`]). A credential the instance
 //! manager rotated at its source (§4.7) is written the same way, as the item's next revision with the one before kept in
-//! its history: staged before its source changes ([`stage_revision`]), then promoted ([`promote_revision`]).
+//! its history: staged before its source changes ([`stage_revision`]), then promoted ([`promote_revision`]). The
+//! server signs each deposit with its lease key (`depositSignature`), so that a member's client tells one from a row
+//! somebody else wrote: the deposit key's public half is no secret.
 
 use std::collections::BTreeMap;
 
@@ -32,6 +34,7 @@ use moqui_lib::object::Value;
 use moqui_vault::hpke;
 use moqui_vault::keyversion::Chain;
 use moqui_vault::rng::OsRng;
+use moqui_vault::sign::SigningKey;
 use moqui_vault::text::{hex, unhex};
 use moqui_vault::vault::{self, DepositPublic, ItemRef};
 use serde_json::{json, Value as Json};
@@ -182,9 +185,10 @@ pub struct Deposit<'a> {
 /// and its `VeItemCreated` event in the caller's transaction. The server cannot read the item back.
 pub fn deposit_item(facade: &EntityFacade, deposit: &Deposit) -> Result<(), LibError> {
     let _authz = authz_off();
+    let lease_key = crate::lease::key::signing_key()?;
     let tx = facade.transactions_for(ITEM)?;
     tx.run(TransactionAttribute::UseOrBegin, None, || {
-        deposit_in_tx(facade, deposit)
+        deposit_in_tx(facade, deposit, &lease_key)
     })
 }
 
@@ -219,7 +223,7 @@ pub fn check_deposit_key(facade: &EntityFacade, vault_id: &str) -> Result<(), Li
     accepted_key(facade, &vault).map(|_| ())
 }
 
-fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit) -> Result<(), LibError> {
+fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit, lease_key: &SigningKey) -> Result<(), LibError> {
     let mut vault = vault_row(facade, deposit.vault_id, true)?;
     let (public, signer) = accepted_key(facade, &vault)?;
     check_id("vaultItemId", deposit.item_id)?;
@@ -266,16 +270,20 @@ fn deposit_in_tx(facade: &EntityFacade, deposit: &Deposit) -> Result<(), LibErro
     };
     let item_key = vault::new_item_key(&mut OsRng);
     let wrapped = vault::wrap_item_key_to_deposit(&public, &signer, &item_key, item, &mut OsRng).map_err(refused)?;
-    let sealed = vault::seal_item_body(&item_key, item, deposit.body, &mut OsRng).map_err(refused)?;
+    let sealed = vault::seal_item_body(&item_key, item, 1, deposit.body, &mut OsRng).map_err(refused)?;
     let actor = moqui_core::user::current_user_id().ok().flatten();
     let mut row = facade.make_value(ITEM)?;
     row.set("vaultItemId", Value::string(deposit.item_id));
     row.set("vaultId", Value::string(deposit.vault_id));
     row.set("itemKeyWrapEnumId", Value::string("VwDeposit"));
     row.set("wrappedItemKey", Value::string(hex(&wrapped)));
+    row.set(
+        "depositSignature",
+        Value::string(hex(&signed(lease_key, item, 1, &sealed, &wrapped))),
+    );
     row.set("keyVersion", Value::I64(key_version));
     row.set("itemKeyVersion", Value::I64(key_version));
-    row.set("bodyCipher", Value::string(hex(&sealed)));
+    crate::items::set_body(&mut row, hex(&sealed));
     row.set("revision", Value::I64(1));
     row.set("vaultItemTypeId", Value::string(deposit.item_type));
     row.set("bindingKey", Value::string(deposit.binding));
@@ -392,12 +400,25 @@ fn item_at(
     Ok(row)
 }
 
+/// The lease key's signature of a deposit, by which a member's client knows that the server made it.
+fn signed(lease_key: &SigningKey, item: ItemRef, revision: u64, sealed: &[u8], wrapped: &[u8]) -> Vec<u8> {
+    let body_hash = vault::body_hash(sealed);
+    vault::Deposited {
+        item,
+        revision,
+        body_hash: &body_hash,
+        wrapped,
+    }
+    .sign(lease_key)
+}
+
 /// Stages a rotation's new value before its source is changed, with no lease: a new item key wrapped to the vault's
 /// deposit key (checked as [`deposit_item`] checks it), the body sealed under it at the vault's current key version,
 /// kept as a `VaultItemPending` row the server cannot read back. Refused when the item is not at the revision the
 /// rotation started from. The vault's revision moves, so a member removal computed before it is refused. Its pending id.
 pub fn stage_revision(facade: &EntityFacade, staged: &Staged) -> Result<String, LibError> {
     let _authz = authz_off();
+    let lease_key = crate::lease::key::signing_key()?;
     let tx = facade.transactions_for(ITEM)?;
     tx.run(TransactionAttribute::UseOrBegin, None, || {
         let mut vault = vault_row(facade, staged.vault_id, true)?;
@@ -424,7 +445,9 @@ pub fn stage_revision(facade: &EntityFacade, staged: &Staged) -> Result<String, 
         let item_key = vault::new_item_key(&mut OsRng);
         let wrapped =
             vault::wrap_item_key_to_deposit(&public, &signer, &item_key, item, &mut OsRng).map_err(refused)?;
-        let sealed = vault::seal_item_body(&item_key, item, staged.body, &mut OsRng).map_err(refused)?;
+        // sealed as the revision it becomes when it is promoted
+        let next = u64::try_from(staged.expected_revision + 1).map_err(|_| fail("a revision out of range"))?;
+        let sealed = vault::seal_item_body(&item_key, item, next, staged.body, &mut OsRng).map_err(refused)?;
         let mut tag = [0_u8; 8];
         moqui_vault::rng::Rng::fill(&mut OsRng, &mut tag);
         let pending_id = format!("rot-{}", hex(&tag));
@@ -434,6 +457,10 @@ pub fn stage_revision(facade: &EntityFacade, staged: &Staged) -> Result<String, 
         pending.set("vaultId", Value::string(staged.vault_id));
         pending.set("itemKeyWrapEnumId", Value::string("VwDeposit"));
         pending.set("wrappedItemKey", Value::string(hex(&wrapped)));
+        pending.set(
+            "depositSignature",
+            Value::string(hex(&signed(&lease_key, item, next, &sealed, &wrapped))),
+        );
         pending.set("keyVersion", Value::I64(key_version));
         pending.set("bodyCipher", Value::string(hex(&sealed)));
         pending.set("vaultItemTypeId", Value::string(&item_type));
@@ -478,11 +505,13 @@ pub fn promote_revision(
             )));
         }
         let actor = moqui_core::user::current_user_id().ok().flatten();
-        crate::items::keep_history(facade, &row, actor.as_deref())?;
+        crate::items::keep_history(facade, &row, actor.as_deref(), crate::limits::Write::Needed)?;
         let next = expected + 1;
-        for name in ["itemKeyWrapEnumId", "wrappedItemKey", "bodyCipher"] {
+        row.set("depositOrigin", Value::Null);
+        for name in ["itemKeyWrapEnumId", "wrappedItemKey", "depositSignature"] {
             row.set(name, pending.get(name).cloned().unwrap_or(Value::Null));
         }
+        crate::items::set_body(&mut row, field(&pending, "bodyCipher"));
         row.set("keyVersion", Value::I64(key_version));
         row.set("itemKeyVersion", Value::I64(key_version));
         row.set("revision", Value::I64(next));

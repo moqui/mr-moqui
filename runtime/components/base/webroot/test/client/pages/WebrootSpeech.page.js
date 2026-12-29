@@ -146,6 +146,7 @@ test("Assist's reading aloud, where the page has no device model or gateway: the
     speech.configure({ gateway: true });
     speech.offer({ speak: true });
     assert.equal(await speech.how("speak"), "server", "the gateway comes first");
+    assert.equal(await speech.how("speak", { conversationId: "C1" }), "assist", "a private conversation is read by the call that keeps it where it may go");
     speech.configure({ gateway: false });
     speech.offer({ speak: true });
 

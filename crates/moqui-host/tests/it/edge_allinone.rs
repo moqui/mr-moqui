@@ -194,7 +194,8 @@ fn answer(factory: &Arc<moqui_core::context::ExecutionContextFactory>, command: 
     match text("op").as_str() {
         "call" => {
             let service = text("service");
-            match moqui_core::service::sync(&service, &map_of(&command["params"])) {
+            let parameters = map_of(&command["params"]);
+            match crate::rtc::with_call_screen(&service, || moqui_core::service::sync(&service, &parameters)) {
                 Ok(out) => {
                     let errors =
                         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec())
@@ -572,7 +573,8 @@ fn local_call(
         .iter()
         .map(|(name, value)| ((*name).to_string(), value.clone()))
         .collect();
-    let out = moqui_core::service::sync(name, &parameters).unwrap_or_else(|err| panic!("{name}: {err}"));
+    let out = crate::rtc::with_call_screen(name, || moqui_core::service::sync(name, &parameters))
+        .unwrap_or_else(|err| panic!("{name}: {err}"));
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().to_vec()).unwrap_or_default();
     (out, errors)

@@ -74,6 +74,26 @@ class ContactsRulesTest {
     }
 
     @Test
+    fun idsAreKeptAsTextAndReadBack() {
+        assertEquals("3,14", ContactsRules.idsText(listOf(3L, 14L)))
+        assertEquals(listOf(3L, 14L), ContactsRules.idsOf("3,14"))
+        assertEquals(emptyList<Long>(), ContactsRules.idsOf(null))
+        assertEquals(listOf(7L), ContactsRules.idsOf(",x, 7"))
+    }
+
+    @Test
+    fun theDeletionsOfTheLastDayAreKeptByBook() {
+        val day = 24 * 3_600_000L
+        val now = 10 * day
+        val two = listOf(ContactsRules.Deleted(now - 1_000, 4, "/dav/a b/"), ContactsRules.Deleted(now, 1, "/dav/c/"))
+        assertEquals("${now - 1_000} 4 /dav/a b/\n$now 1 /dav/c/", ContactsRules.deletedText(two))
+        assertEquals(two, ContactsRules.deletedOf(ContactsRules.deletedText(two), now))
+        assertEquals("a day later", listOf(two[1]), ContactsRules.deletedOf(ContactsRules.deletedText(two), now + day))
+        assertEquals("none", emptyList<ContactsRules.Deleted>(), ContactsRules.deletedOf(null, now))
+        assertEquals("not a record", emptyList<ContactsRules.Deleted>(), ContactsRules.deletedOf("x\n12\n", now))
+    }
+
+    @Test
     fun aRefusedPasswordIsToldApartFromAFailure() {
         assertEquals("unauthorized", ContactsRules.errorOf("unauthorized"))
         assertEquals("off", ContactsRules.errorOf("off"))

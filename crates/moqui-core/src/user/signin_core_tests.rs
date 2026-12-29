@@ -121,6 +121,8 @@ fn a_narrow_credential_holds_only_its_own_scopes_sealed_permissions() {
         }
     }
     assert!(!narrow_allows("gateway", "SSH_SHELL"));
+    assert!(narrow_allows("ai,gateway", "LlmGatewayUse"), "what both hold");
+    assert!(!narrow_allows("ai,terminal", "LlmGatewayUse"));
     assert!(!narrow_allows("terminal", "LlmGatewayUse"));
 }
 

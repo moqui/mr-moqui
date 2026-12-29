@@ -5,7 +5,7 @@
 // each call that would roll one is refused first.
 // Run: ./moq test framework --spec DkimRoll
 const S = "org.moqui.mail.EmailServices.roll#DkimKey"
-const PASSWORD = "Dkim-roll-spec-9!"
+const PASSWORD = "Lagoon-quartz-9!"
 // in ADMIN and ADMIN_ADV, which holds KEY_ROTATE
 const HOLDER = "DKIM_ROLL_SPEC_HOLDER"
 // in ADMIN alone
@@ -65,19 +65,23 @@ spec({
                     null
                 )
                 account.update()
-                ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
-                for (const userGroupId of groups) {
-                    const member = ec.entity.makeValue("moqui.security.UserGroupMember")
-                    member.setFields({userGroupId, userId, fromDate: 0}, true, null, null)
-                    member.create()
-                }
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+                    for (const userGroupId of groups) {
+                        const member = ec.entity.makeValue("moqui.security.UserGroupMember")
+                        member.setFields({userGroupId, userId, fromDate: 0}, true, null, null)
+                        member.create()
+                    }
+                })
             }
         })
     },
     cleanupSpec() {
         sys(() => {
-            for (const userId of [HOLDER, ADMIN])
-                ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                for (const userId of [HOLDER, ADMIN])
+                    ec.entity.find("moqui.security.UserGroupMember").condition("userId", userId).deleteAll()
+            })
         })
         ec.user.logoutUser()
     }

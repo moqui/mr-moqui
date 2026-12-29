@@ -16,7 +16,7 @@ along with this software (see the LICENSE.md file). If not, see
     name: searchUsers, the users a number rings, a caller-ID grant names or a setting is for, by name or username, with the
     label of a selected one that is not in the page; searchTargets (V5), the targets of IVR options and queue fallbacks. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="searchUsers" read-only="true">
+    <transition name="searchUsers" method="get" read-only="true">
         <actions><script><![CDATA[
             const term = String(ec.web.parameters.term || '').trim()
             const selected = String(ec.web.parameters.value || '').trim()
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- V5: where an IVR option, a menu's invalid, timeout or closed target, or a queue's fallback goes, as one value
         "type:id" (CtgUser:id, CtgGroup:id, CtgQueue:id, CtgMenu:id, CtgVoicemail:id, CtgRepeat:, CtgEnd:); an outside number is
         its own field. targetOf(target, number) in the screens' transitions reads them back. -->
-    <transition name="searchTargets" read-only="true">
+    <transition name="searchTargets" method="get" read-only="true">
         <actions><script><![CDATA[
             const term = String(ec.web.parameters.term || '').trim().toLowerCase()
             const selected = String(ec.web.parameters.value || '').trim()

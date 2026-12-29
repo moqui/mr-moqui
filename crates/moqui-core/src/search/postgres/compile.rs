@@ -37,7 +37,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, parse_timestamp, to_plain_string, Value};
 
 use crate::search::mapping::{DocumentMapping, FieldKind, FieldMapping, ObjectMapping};
-use crate::search::query::{effective_min_any, FieldOp, FieldQuery, Query, TextFields, TextMatch};
+use crate::search::query::{effective_min_any, left_out, FieldOp, FieldQuery, Query, TextFields, TextMatch};
 
 /// The default text search configuration. `simple` is the closest to Elastic's `standard` analyzer.
 pub const TS_CONFIG: &str = "simple";
@@ -476,6 +476,22 @@ impl<'a> Compiler<'a> {
                 };
                 Ok(vector_match(&self.text.config, &vector, terms, kind))
             }
+            // The index on all_text narrows the rows, and the words must then be in the text of the other fields.
+            TextFields::AllBut(names) => Ok(match scope {
+                Scope::Element { var, prefix, .. } if !left_out(names, prefix) => {
+                    vector_match(&self.text.config, &self.element_vector(var), terms, kind)
+                }
+                Scope::Element { .. } => Sql::new("FALSE"),
+                Scope::Root => {
+                    let mut out = vector_match(&self.text.config, "all_text", terms, kind);
+                    if let Some(vector) = self.vector_but(names, terms, kind) {
+                        out.push(" AND ")
+                            .append(vector_match(&self.text.config, &vector, terms, kind));
+                        out.text = format!("({})", out.text);
+                    }
+                    out
+                }
+            }),
             TextFields::Only(names) => {
                 let mut parts = Vec::new();
                 for name in names {
@@ -485,6 +501,65 @@ impl<'a> Compiler<'a> {
                 }
                 Ok(or_all(parts))
             }
+        }
+    }
+
+    /// The vector of the body's text without `names`, or `None` when `all_text` answers these words the same: the
+    /// document has none of the names, or they are numbers and the words have no digit.
+    fn vector_but(&self, names: &[String], terms: &str, kind: TextMatch) -> Option<String> {
+        let root = &self.mapping.root;
+        let fields = root.fields.iter().filter(|(name, _)| left_out(names, name));
+        let children = root.children.keys().filter(|name| left_out(names, name));
+        let numbers = root.children.keys().all(|name| !left_out(names, name))
+            && fields
+                .clone()
+                .all(|(_, field)| matches!(field.kind, FieldKind::Long | FieldKind::Double));
+        let open = matches!(kind, TextMatch::Contains | TextMatch::Wildcard);
+        if numbers && !open && !terms.contains(char::is_numeric) {
+            return None;
+        }
+        let keys: Vec<String> = fields
+            .map(|(name, _)| name)
+            .chain(children)
+            .map(|name| literal(name))
+            .collect();
+        if keys.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "jsonb_to_tsvector({}, body - ARRAY[{}]::text[], '[\"string\",\"numeric\"]')",
+            literal(&self.text.config),
+            keys.join(", ")
+        ))
+    }
+
+    /// The vector that ranks a query's hits: the weighted one for cover density, all the text otherwise, and without the
+    /// fields its words leave out, so that a score does not tell of a match in them.
+    pub fn rank_vector(&self, query: &Query, rank: crate::search::Rank) -> String {
+        if let Some(vector) = self.rank_vector_but(query, false) {
+            return vector;
+        }
+        if rank == crate::search::Rank::CoverDensity && !self.mapping.display.weights.is_empty() {
+            RANKED_TEXT.to_string()
+        } else {
+            "all_text".to_string()
+        }
+    }
+
+    fn rank_vector_but(&self, query: &Query, negated: bool) -> Option<String> {
+        match query {
+            Query::Text {
+                terms,
+                fields: TextFields::AllBut(names),
+                kind,
+            } if !negated => self.vector_but(names, terms, *kind),
+            Query::Bool { all, any, none, .. } => all
+                .iter()
+                .chain(any)
+                .find_map(|item| self.rank_vector_but(item, negated))
+                .or_else(|| none.iter().find_map(|item| self.rank_vector_but(item, !negated))),
+            Query::Child { query, .. } | Query::Boost { query, .. } => self.rank_vector_but(query, negated),
+            _ => None,
         }
     }
 
@@ -505,13 +580,16 @@ impl<'a> Compiler<'a> {
         // Each text field on its own: all_text leaves too small a gap between stored values for a
         // window, so a window there could run from one value into the next.
         let names: Vec<String> = match fields {
-            TextFields::All => {
+            TextFields::All | TextFields::AllBut(_) => {
                 let (object, prefix) = match scope {
                     Scope::Root => (&self.mapping.root, String::new()),
                     Scope::Element { object, prefix, .. } => (*object, prefix.clone()),
                 };
                 let mut names = Vec::new();
                 text_field_names(object, &prefix, &mut names);
+                if let TextFields::AllBut(but) = fields {
+                    names.retain(|name| !left_out(but, name));
+                }
                 names
             }
             TextFields::Only(names) => names.clone(),
@@ -675,18 +753,14 @@ impl<'a> Compiler<'a> {
                 out.push(")");
             }
             _ => {
+                let text = query;
                 if let Some(query) = self.rank_query(query) {
                     let function = if rank == crate::search::Rank::CoverDensity {
                         "ts_rank_cd"
                     } else {
                         "ts_rank"
                     };
-                    let vector =
-                        if rank == crate::search::Rank::CoverDensity && !self.mapping.display.weights.is_empty() {
-                            RANKED_TEXT
-                        } else {
-                            "all_text"
-                        };
+                    let vector = self.rank_vector(text, rank);
                     out.push(&format!("{function}({vector}, ")).append(query).push(")");
                 } else {
                     out.push("1.0");

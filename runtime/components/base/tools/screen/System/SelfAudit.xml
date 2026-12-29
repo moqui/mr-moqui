@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- System › Self Audit (docs/ai/Self-Audit.md): the system reviewed by a model of its owner's choice, from what people ask
+    Assist, refuse and take back. The history (Audits), a new one (NewAudit), one with its findings and reports (AuditDetail,
+    FindingDetail), and the instructions it works by (Instructions). Services: org.moqui.agent.SelfAuditServices.
+
+    A grant of the System app is not enough: SELF_AUDIT (data/SelfAuditSecurityData.xml) denies it to all but ADMIN and who a
+    site gives an Always. As an Always inherited from System.xml is taken before a Deny is read, this asks for the caller's own
+    grant, on every render and transition below. No agent's session opens it. -->
+<!-- hemp: tools:outline/SelfAudits -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        default-menu-title="Self Audit" default-menu-index="31" default-menu-group="AI" menu-image="sym_o_troubleshoot" menu-image-type="icon">
+    <always-actions>
+        <script><![CDATA[
+            if (ec.llm.inAgentRun() || !ec.artifactExecution.isPermittedOwn('component://tools/screen/System/SelfAudit.xml', 'AT_XML_SCREEN', 'view')) {
+                // worded and marked as the framework's own refusal of an artifact (403 in a request)
+                const refusal = new Error('User ' + (ec.user.userId || '[No User]') + ' is not authorized for AT_XML_SCREEN'
+                    + ' [component://tools/screen/System/SelfAudit.xml] action view: self audits need the user\'s own SELF_AUDIT grant')
+                refusal.moquiErrorKind = 'Unauthorized'
+                throw refusal
+            }
+        ]]></script>
+    </always-actions>
+    <subscreens default-item="Audits"/>
+    <widgets><subscreens-panel id="SelfAuditPanel" type="tab"/></widgets>
+</screen>

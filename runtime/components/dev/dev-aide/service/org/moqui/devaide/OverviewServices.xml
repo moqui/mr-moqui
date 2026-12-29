@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Overview's counts (plans/Dev-HEMP.md 6, H8, H18): the HEMP artifact diagram's cards for one component, read
+<!-- The Overview's counts (plans/archive/Dev-HEMP.md 6, H8, H18): the HEMP artifact diagram's cards for one component, read
     from its hemp/ files, with the artifact index for the joins to what is built (src/overview.rs). View tier. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
     <!-- hemp: dev-aide:process/DerivedState -->
@@ -43,9 +43,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="upstreamActivities" type="Integer"/>
             <parameter name="cards" type="List"/>
             <parameter name="states" type="List"><description>The counted activities by their derived state (the story
-                rows' state, plans/Dev-HEMP.md 3.6), least advanced first, only the states some activity has. Maps:
+                rows' state, plans/archive/Dev-HEMP.md 3.6), least advanced first, only the states some activity has. Maps:
                 state, stateText, count.</description></parameter>
             <parameter name="statesText"><description>The same in words: "5 gap, 2 overlap".</description></parameter>
+            <parameter name="resultsText"><description>What the last runs of the counted test scenarios' steps came to, the
+                worst first: "1 failed, 5 passed, 1 not run"; empty when no step has a result.</description></parameter>
+            <parameter name="changed" type="Integer"><description>How many links to activities are changed since of every
+                design, analysis, scenario and review counted (HempServices.get#HempChangedLinks); a card has its own
+                (changed, and changedText in words), the Process Story's the activities with such a link.</description></parameter>
+            <parameter name="changedText"><description>The same in words: "3 links changed since"; empty for none.</description></parameter>
             <parameter name="components" type="List"/>
         </out-parameters>
     </service>

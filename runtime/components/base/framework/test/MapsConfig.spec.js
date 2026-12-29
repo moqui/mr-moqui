@@ -40,7 +40,7 @@ const layers = [
     "MAPS_CFG_ELSEWHERE",
     "MAPS_CFG_UNTESTED"
 ]
-const profiles = ["MAPS_CFG_PROFILE", "MAPS_CFG_PROFILE_OFF", "MAPS_CFG_PROFILE_LOCAL"]
+const profiles = ["MAPS_CFG_PROFILE", "MAPS_CFG_PROFILE_OFF", "MAPS_CFG_PROFILE_LOCAL", "MAPS_CFG_APP"]
 const style = (sprite, host = "https://style.cfg.example") =>
     JSON.stringify({
         version: 8,
@@ -385,6 +385,42 @@ feature("the installation's default, then the user's preference, then the consum
         read.preferences.profileId == "MAPS_CFG_PROFILE"
         read.preferences.extent.join(",") == "-10,40,0,50"
         read.installationProfileId == "OUTLINE"
+    }
+})
+
+feature("a profile with no basemap of its own is drawn over the installation's default, with layers of its own", {
+    when() {
+        clearPreferences(users.user)
+        make("moqui.maps.MapProfile", {
+            mapProfileId: "MAPS_CFG_APP",
+            profileName: "An app's",
+            externalAccess: "N",
+            allowedOverrides: "layers"
+        })
+        make("moqui.maps.MapProfileLayer", {mapProfileId: "MAPS_CFG_APP", layerId: "MAPS_CFG_LOCAL", sequenceNum: 1})
+        const setting = {userGroupId: "ALL_USERS", preferenceKey: "maps.profile"}
+        const choose = preferenceValue =>
+            ec.entity
+                .makeValue("moqui.security.UserGroupPreference")
+                .setAll({...setting, preferenceValue})
+                .createOrUpdate()
+        const drawn = () => as(users.user, () => effective({profileId: "MAPS_CFG_APP"}))
+        const kept = ec.entity.find("moqui.security.UserGroupPreference").condition(setting).disableAuthz().one()?.preferenceValue
+        const outline = drawn()
+        choose("MAPS_CFG_PROFILE")
+        const chosen = drawn()
+        choose(kept || "OUTLINE")
+        return {outline, chosen}
+    },
+    then({outline, chosen}) {
+        outline.profileId == "MAPS_CFG_APP"
+        outline.profile.basemaps[0].kind == "outline"
+        ids(outline.layers).join() == "MAPS_CFG_LOCAL"
+        chosen.profileId == "MAPS_CFG_APP"
+        chosen.profile.basemaps[0].id == "MAPS_CFG_BASE_ON"
+        chosen.profile.allowedOrigins.includes("https://tiles.cfg.example")
+        chosen.center.join(",") == "10,50"
+        ids(chosen.layers).join() == "MAPS_CFG_LOCAL"
     }
 })
 
@@ -862,6 +898,30 @@ feature("readiness: the default profile and the outline in use, an untested prov
             .message.includes("https://tiles.cfg.example to connect-src with webapp@csp-append")
         !blocked.find(row => row.checkKey === "maps.provider.MAPS_CFG_ON.csp").message.includes("img-src")
         outsider.error.includes("PERMISSION_DENIED")
+    }
+})
+
+// ASVS 5.0.0-1.5.3: an origin is read as the call that goes there reads the URL
+feature("the origin of a map's URL is the one a call goes to, and an address with credentials or a backslash has none", {
+    when() {
+        const {originOf} = ec.resource.script("component://framework/service/org/moqui/maps/MapConfig.js")
+        return {
+            plain: originOf("https://Tiles.cfg.example:443/a?b=1#c"),
+            port: originOf("http://tiles.cfg.example:8080"),
+            number: originOf("http://2130706433/a"),
+            six: originOf("https://[0:0:0:0:0:0:0:1]:8443/a"),
+            none: [
+                "https://tiles.cfg.example@evil.example/a", "https://evil.example\\@tiles.cfg.example/a", "https://a.example;b/c",
+                "https://a.example%3Bb/c", "ftp://tiles.cfg.example/a", "/apps/maps", ""
+            ].filter(url => originOf(url) != null)
+        }
+    },
+    then(out) {
+        out.plain == "https://tiles.cfg.example"
+        out.port == "http://tiles.cfg.example:8080"
+        out.number == "http://127.0.0.1"
+        out.six == "https://[::1]:8443"
+        out.none.length == 0
     }
 })
 

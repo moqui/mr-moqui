@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     org.moqui.call.VoiceServices, whose admin services need the VoiceAdmin permission. No Java counterpart. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dkq56 -->
     <entity entity-name="VoiceTrunk" package="moqui.call" use="configuration" cache="never">
         <description>A SIP trunk: a provider (or a PBX) that carries calls to and from the phone network. TLS signaling
             (transportEnumId VtrTls) with SRTP media (VmeSrtp) is the default; UDP or TCP signaling, or plain RTP, needs a
@@ -31,7 +32,10 @@ along with this software (see the LICENSE.md file). If not, see
             signaling addresses (IPs or CIDRs no wider than a /8, or a /32 for IPv6; comma separated) whose INVITEs need no
             digest. Only a trunk whose profile is a PBX's (VppPlainLan) takes calls signed with its digest credentials from
             other addresses; a provider's credentials never sign a call in. What the SIP engine last reported (the status,
-            the error, when) is its VoiceTrunkState, so a report does not rewrite the trunk (D4).</description>
+            the error, when) is its VoiceTrunkState, so a report does not rewrite the trunk (D4). A trunk with an
+            ownPhoneNumber was set up from that number's own account by its person (a JMP number's SIP account,
+            apply#SipAccount), not by a voice administrator: it carries that number alone, its host is resolved,
+            registered with and called at public addresses only, and it goes when the number is routed elsewhere.</description>
         <field name="voiceTrunkId" type="id" is-pk="true"/>
         <field name="name" type="text-medium"/>
         <field name="host" type="text-medium"/>
@@ -44,6 +48,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="emergencyCapable" type="text-indicator"/>
         <field name="inboundAddresses" type="text-long"/>
         <field name="fromDomain" type="text-medium"/>
+        <field name="ownPhoneNumber" type="text-short"><description>The number whose person set this trunk up from the number's
+            own account; empty for an administrator's trunk.</description></field>
         <field name="disabled" type="text-indicator"/>
         <relationship type="one" title="VoiceTransport" related="moqui.basic.Enumeration" short-alias="transport">
             <key-map field-name="transportEnumId"/></relationship>
@@ -70,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="statusId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dkq56 -->
     <entity entity-name="PhoneNumber" package="moqui.call" use="configuration" cache="never">
         <description>A number a trunk brings, in E.164 (+15551234567). A call to it goes where routeTypeEnumId and routeId
             say: PnrUser rings that user (routeId the userId) under their call handling rules, PnrRingGroup that ring group
@@ -79,8 +86,9 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="phoneNumber" type="id" is-pk="true"/>
         <field name="voiceTrunkId" type="id"/>
         <field name="messagingBridgeId" type="id"/>
+        <!-- hemp: framework:data-statement/PhoneSystem#d8lo5 -->
         <field name="routeTypeEnumId" type="id"/>
-        <field name="routeId" type="id"/>
+        <field name="routeId" type="text-medium"/>
         <field name="emergencyLocationId" type="id"/>
         <field name="description" type="text-medium"/>
         <field name="roomTextsEnabled" type="text-indicator"><description>Y: the number may carry the text members of rooms
@@ -93,6 +101,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="PhoneNumberRoute" related="moqui.basic.Enumeration" short-alias="routeType">
             <key-map field-name="routeTypeEnumId"/></relationship>
         <relationship type="one-nofk" related="moqui.call.EmergencyLocation" short-alias="emergencyLocation"/>
+        <relationship type="one-nofk" title="MessagingBridge" related="moqui.chat.ChatBridge">
+            <key-map field-name="messagingBridgeId" related="chatBridgeId"/></relationship>
+        <relationship type="one" title="CallsBy" related="moqui.basic.Enumeration">
+            <key-map field-name="callsByEnumId" related="enumId"/></relationship>
         <index name="PHONE_NUMBER_ROUTE"><index-field name="routeTypeEnumId"/><index-field name="routeId"/></index>
     </entity>
 
@@ -118,8 +130,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="forwardMaxPerDay" type="number-integer"><description>The most forwards of the number in a day: the
             user's limit of calls a day, a ring group's the policy's for the deployment</description></field>
         <relationship type="one-nofk" related="moqui.call.PhoneNumber" short-alias="number"/>
+        <relationship type="one-nofk" related="moqui.call.VoiceTrunk"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d3t9q -->
     <entity entity-name="PhoneNumberUser" package="moqui.call" use="configuration" cache="never">
         <description>A caller-ID grant: the user may present this number on the calls they place, from fromDate until
             thruDate. Without a grant a user's call goes out with no number of theirs and is refused.</description>
@@ -132,12 +146,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="grantedByUserId" type="id" create-only="true"/>
         <relationship type="one" related="moqui.call.PhoneNumber" short-alias="number"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="GrantedBy" related="moqui.security.UserAccount">
+            <key-map field-name="grantedByUserId" related="userId"/></relationship>
         <index name="PHONENUMUSR_PERIOD">
             <index-field name="phoneNumber"/><index-field name="userId"/><index-field name="fromDate"/>
         </index>
         <index name="PHONENUMUSR_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dis3d -->
     <entity entity-name="EmergencyLocation" package="moqui.call" use="configuration" cache="never">
         <description>Where a caller is, for emergency calls (§5.2, D-V2): a dispatchable address validated with the trunk
             provider (providerReference, its id for the address), the callback number emergency services call back, and the
@@ -159,6 +176,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notifyEmailAddress" type="text-medium"/>
         <relationship type="one" title="EmergencyLocationValidation" related="moqui.basic.StatusItem" short-alias="validation">
             <key-map field-name="validationStatusId"/></relationship>
+        <relationship type="one-nofk" title="StateProvince" related="moqui.basic.Geo">
+            <key-map field-name="stateProvinceGeoId" related="geoId"/></relationship>
+        <relationship type="one-nofk" title="Country" related="moqui.basic.Geo">
+            <key-map field-name="countryGeoId" related="geoId"/></relationship>
     </entity>
 
     <entity entity-name="VoiceUserSetting" package="moqui.call" use="configuration" cache="never">
@@ -196,9 +217,11 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="authFailureWindowSeconds" type="number-integer"/>
         <field name="authBlockSeconds" type="number-integer"/>
         <field name="homeCountryCode" type="text-short"/>
-        <field name="emergencyNumbers" type="text-medium"/>
+        <field name="emergencyNumbers" type="text-long"/>
         <field name="premiumPrefixes" type="text-long"/>
         <field name="alertUserGroupId" type="id"/>
+        <relationship type="one-nofk" title="Alert" related="moqui.security.UserGroup">
+            <key-map field-name="alertUserGroupId" related="userGroupId"/></relationship>
     </entity>
 
     <entity entity-name="VoiceAuthFailure" package="moqui.call" use="transactional" cache="never">
@@ -215,7 +238,7 @@ along with this software (see the LICENSE.md file). If not, see
     </entity>
 
 
-    <entity entity-name="SipNode" package="moqui.call" runtime="true" use="nontransactional" cache="never">
+    <entity entity-name="SipNode" package="moqui.call" watch="false" runtime="true" use="nontransactional" cache="never">
         <description>A server whose SIP engine is up: its instance id (the cluster's), the SIP and SIP-over-TLS addresses
             it listens on, its RTP port range, and the last time it said it was up (every 20 seconds, as a CallMediaNode).
             A phone call goes to a node that is both a live SipNode and a live CallMediaNode.</description>
@@ -238,7 +261,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== V2: voicemail (plans/archive/Comms-Framework.md §5.3, §5.4; docs/interfaces/Voicemail.md) ========== -->
 
-    <entity entity-name="VoicemailBox" package="moqui.call" use="transactional" cache="never">
+    <!-- hemp: framework:data-statement/PhoneSystem#dpuh5 -->
+    <entity entity-name="VoicemailBox" package="moqui.call" use="transactional" cache="never" generic-access="none">
         <description>A user's voicemail box, made the first time a call to them goes to voicemail or they open its settings
             (a ring group's box, ringGroupId, V3, is shared by its members: any of them reads it, and a message one of them
             heard is heard for all). pinHash is the PIN for phone access
@@ -271,6 +295,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="VOICEMAIL_BOX_GROUP"><index-field name="ringGroupId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dpuh5 -->
     <entity entity-name="Voicemail" package="moqui.call" use="transactional" cache="never">
         <description>A message left in a box: the call it came on, the caller's number, when, how long, and the audio (Ogg
             Opus under dbresource://moqui/call/voicemail/, read only through VoicemailServices get#VoicemailAudio by the
@@ -324,6 +349,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== V4: the registrar for desk and soft phones (plans/archive/Comms-Framework.md §5.2 "Registrar for phones",
         §5.4; docs/interfaces/SIP.md "Registrar"). The services are org.moqui.call.SipDeviceServices (SipDevices.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dh5nh -->
     <entity entity-name="SipDevice" package="moqui.call" use="configuration" cache="never">
         <description>A user's desk or soft phone that registers with Moqui's registrar: its generated SIP username and the
             realm its credentials are for, a name, the revision of its credentials (each rotation adds one, which ends the
@@ -365,7 +391,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.SipDevice" short-alias="device"/>
     </entity>
 
-    <entity entity-name="SipDeviceVerifier" package="moqui.call" use="configuration" cache="never">
+    <entity entity-name="SipDeviceVerifier" package="moqui.call" use="configuration" cache="never" generic-access="none">
         <description>A device's digest verifier for one algorithm and realm: HA1, the hash of username:realm:password
             (RFC 7616 §3.4.2, RFC 8760), encrypted. A standard device has a SHA-256 one only; a legacy device an MD5 one too.
             credentialRevision is its device's revision when it was made; a rotation deletes the older ones.</description>
@@ -408,6 +434,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== V3: call handling rules, schedules, ring groups (plans/archive/Comms-Framework.md §5.3, §5.4; docs/interfaces/SIP.md
         "Call handling"). The services are org.moqui.call.CallHandlingServices (CallHandling.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CommsSchedule" package="moqui.call" use="configuration" cache="never">
         <description>Business hours: the weekly hours, dated hours and holidays of its CommsScheduleRule rows, read in its
             timeZone (an IANA name; empty: the server's). A user's own schedule (ownerUserId) is for their call handling
@@ -427,9 +454,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <entity entity-name="CommsScheduleRule" package="moqui.call" use="configuration" cache="never">
         <description>One rule of a schedule. CsrWeekly: open on dayOfWeek (1 Monday to 7 Sunday) from fromTime until thruTime
-            (HH:mm, local; a thruTime at or before fromTime runs past midnight). CsrDate: open on onDate (yyyy-MM-dd) through
-            thruDate (empty: that day) from fromTime until thruTime (empty: all day), in place of the weekly hours. CsrHoliday:
-            closed on onDate through thruDate, whatever the weekly hours say. repeatYearly: the dates are each year's (month and
+            (HH:mm, local; a thruTime at or before fromTime runs past midnight). CsrDate: open on onDay through
+            thruDay (empty: that day) from fromTime until thruTime (empty: all day), in place of the weekly hours. CsrHoliday:
+            closed on onDay through thruDay, whatever the weekly hours say. repeatYearly: the dates are each year's (month and
             day). A date covered by a dated rule (a holiday or dated hours) is read from those alone.</description>
         <field name="commsScheduleId" type="id" is-pk="true"/>
         <field name="ruleSeqId" type="id" is-pk="true"/>
@@ -437,8 +464,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dayOfWeek" type="number-integer"/>
         <field name="fromTime" type="text-short"/>
         <field name="thruTime" type="text-short"/>
-        <field name="onDate" type="text-short"/>
-        <field name="thruDate" type="text-short"/>
+        <field name="onDay" type="date"/>
+        <field name="thruDay" type="date"/>
         <field name="repeatYearly" type="text-indicator"/>
         <field name="description" type="text-medium"/>
         <relationship type="one" related="moqui.call.CommsSchedule" short-alias="schedule"/>
@@ -452,6 +479,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d6va2 -->
     <entity entity-name="RingGroup" package="moqui.call" use="configuration" cache="never">
         <description>A ring or hunt group: a number routed to it (PhoneNumber PnrRingGroup) rings its members by strategy:
             RgsSimultaneous (all at once, their tabs and phones), RgsInOrder (one at a time by sequenceNum, ringSeconds each)
@@ -499,6 +527,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="lastMemberUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d6va2 -->
     <entity entity-name="RingGroupMember" package="moqui.call" use="configuration" cache="never">
         <description>A user in a ring group, rung in sequenceNum order by the in-order and round-robin strategies.</description>
         <field name="ringGroupId" type="id" is-pk="true"/>
@@ -509,6 +538,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RING_GROUP_MEMBER_USER"><index-field name="userId"/></index>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CallerList" package="moqui.call" use="configuration" cache="never">
         <description>A user's list of callers for their selective rules (forward, reject, accept). listTypeEnumId CltBlocked
             is the user's one Blocked list (plans/archive/Comms-Messaging.md §18.3 phase 11): made on the first block, named by its
@@ -538,6 +568,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallerList" short-alias="list"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dvzmb -->
     <entity entity-name="CallHandlingRule" package="moqui.call" use="configuration" cache="never">
         <description>One of a user's call handling rules (§5.3, Zimbra's call features), read in sequenceNum order for a call
             to them: ChrAnonymousReject (callers with no number), ChrSelectiveReject, ChrSelectiveAccept (only the callers on
@@ -623,12 +654,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <field name="stepDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.call.RingGroup"/>
     </entity>
     <!-- ========== end V3 ========== -->
     <!-- ========== V5: the IVR, call queues, transfer and merge (plans/archive/Comms-Framework.md §5.1, §5.3, §5.4; docs/interfaces/SIP.md
         "IVR", "Queues", "Transfer and merge"). The services are org.moqui.call.IvrServices (Ivr.js), CallQueueServices
         (CallQueues.js) and CallTransferServices (CallTransfers.js). ========== -->
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dfhw0 -->
     <entity entity-name="IvrMenu" package="moqui.call" use="configuration" cache="never">
         <description>An auto attendant menu: a number routed to it (PhoneNumber PnrIvr), an option or a queue's fallback plays
             its prompt (promptLocation, Ogg Opus the admin uploaded under dbresource://moqui/call/prompt/; else promptText,
@@ -656,6 +690,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CommsSchedule" short-alias="schedule"/>
         <relationship type="many" related="moqui.call.IvrOption" short-alias="options">
             <key-map field-name="ivrMenuId"/></relationship>
+        <relationship type="one" title="InvalidType" related="moqui.basic.Enumeration">
+            <key-map field-name="invalidTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="TimeoutType" related="moqui.basic.Enumeration">
+            <key-map field-name="timeoutTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="ClosedType" related="moqui.basic.Enumeration">
+            <key-map field-name="closedTypeEnumId" related="enumId"/></relationship>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Target" enumTypeId="CallTarget"/>
             <moqui.basic.Enumeration description="A user" enumId="CtgUser" enumCode="user" enumTypeId="CallTarget" sequenceNum="1"/>
@@ -669,6 +709,7 @@ along with this software (see the LICENSE.md file). If not, see
         </seed-data>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#dfhw0 -->
     <entity entity-name="IvrOption" package="moqui.call" use="configuration" cache="never">
         <description>A key (or keys, for a menu of several digits) of a menu and where it goes; promptLocation (else
             promptText, spoken), when set, plays before the call goes there ("connecting you to sales").</description>
@@ -691,12 +732,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="callSessionId" type="id" is-pk="true"/>
         <field name="ivrMenuId" type="id"/>
         <field name="menuCount" type="number-integer"/>
-        <field name="pathText" type="text-medium"/>
+        <field name="pathText" type="text-intermediate"><description>Its last 1000 characters (Ivr.js)</description></field>
         <field name="enteredDate" type="date-time"/>
         <field name="lastDate" type="date-time"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one-nofk" related="moqui.call.IvrMenu"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d74e9 -->
     <entity entity-name="CallQueue" package="moqui.call" use="configuration" cache="never">
         <description>A call queue: a number routed to it (PnrQueue), an IVR option or a transfer puts a call in it; the caller
             hears hold music (holdMusicLocation, else the deployment's calls@hold-music-location, else a tone pattern) and,
@@ -726,6 +769,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.call.CommsSchedule" short-alias="schedule"/>
         <relationship type="many" related="moqui.call.CallQueueAgent" short-alias="agents">
             <key-map field-name="callQueueId"/></relationship>
+        <relationship type="one" title="FallbackType" related="moqui.basic.Enumeration">
+            <key-map field-name="fallbackTypeEnumId" related="enumId"/></relationship>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Queue Strategy" enumTypeId="CallQueueStrategy"/>
             <moqui.basic.Enumeration description="Longest idle agent" enumId="CqsLongestIdle" enumCode="longestIdle" enumTypeId="CallQueueStrategy" sequenceNum="1"/>
@@ -745,6 +790,7 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="lastAgentUserId" related="userId"/></relationship>
     </entity>
 
+    <!-- hemp: framework:data-statement/PhoneSystem#d74e9 -->
     <entity entity-name="CallQueueAgent" package="moqui.call" use="transactional" cache="never">
         <description>A user who takes a queue's calls: logged in (loggedIn Y) and not paused, not in a call (UserStatus.inCall)
             and out of wrap-up (wrapUpUntilDate) they are offered its calls. lastCallEndDate (or loggedInDate) is how long
@@ -784,6 +830,9 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
         <relationship type="one" title="CallQueueEntry" related="moqui.basic.StatusItem" short-alias="status">
             <key-map field-name="statusId"/></relationship>
+        <relationship type="one-nofk" related="moqui.call.CallLeg"/>
+        <relationship type="one-nofk" title="Answered" related="moqui.security.UserAccount">
+            <key-map field-name="answeredUserId" related="userId"/></relationship>
         <index name="CALL_QUEUE_ENTRY_Q"><index-field name="callQueueId"/><index-field name="statusId"/><index-field name="enteredDate"/></index>
         <index name="CALL_QUEUE_ENTRY_S"><index-field name="callSessionId"/></index>
         <seed-data>
@@ -815,6 +864,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="endedDate" type="date-time"/>
         <field name="reasonText" type="text-medium"/>
         <relationship type="one" related="moqui.call.CallSession" short-alias="session"/>
+        <relationship type="one" title="Kind" related="moqui.basic.Enumeration">
+            <key-map field-name="kindEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="From" related="moqui.security.UserAccount">
+            <key-map field-name="fromUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="FromLeg" related="moqui.call.CallLeg">
+            <key-map field-name="fromLegId" related="callLegId"/></relationship>
+        <relationship type="one-nofk" title="HeldLeg" related="moqui.call.CallLeg">
+            <key-map field-name="heldLegId" related="callLegId"/></relationship>
+        <relationship type="one" title="TargetType" related="moqui.basic.Enumeration">
+            <key-map field-name="targetTypeEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="TargetLeg" related="moqui.call.CallLeg">
+            <key-map field-name="targetLegId" related="callLegId"/></relationship>
+        <relationship type="one" related="moqui.basic.StatusItem"/>
         <index name="CALL_TRANSFER_SESSION"><index-field name="callSessionId"/><index-field name="statusId"/></index>
         <seed-data>
             <moqui.basic.EnumerationType description="Call Transfer Kind" enumTypeId="CallTransferKind"/>
@@ -838,6 +900,8 @@ along with this software (see the LICENSE.md file). If not, see
     <extend-entity entity-name="CallLeg" package="moqui.call">
         <field name="heldDate" type="date-time"/>
         <field name="dialedByUserId" type="id"/>
+        <relationship type="one-nofk" title="DialedBy" related="moqui.security.UserAccount">
+            <key-map field-name="dialedByUserId" related="userId"/></relationship>
         <index name="CALL_LEG_DIALED_BY"><index-field name="dialedByUserId"/><index-field name="offeredDate"/></index>
     </extend-entity>
     <!-- ========== end V5 ========== -->
@@ -846,6 +910,7 @@ along with this software (see the LICENSE.md file). If not, see
         A number's texts go through its messagingBridgeId (a ChatBridge of type CbtSms) and land in the number pair's external
         room (ChatRoom CrtExternal, one per our number and their number, mapped by a ChatRoomBridge whose externalRoomId is
         "ours/theirs"). org.moqui.call.SmsServices and Sms.js; the Telnyx adapter is crates/moqui-channels. -->
+    <!-- hemp: framework:data-statement/ChatBridgeRecord#d2gyo -->
     <entity entity-name="SmsOptOut" package="moqui.call" use="transactional" cache="never">
         <description>Whether the person at otherNumber has opted out of texts from our phoneNumber: STOP (and its synonyms)
             sets optedOut Y, START sets it N; HELP is kept as the last keyword. A send to an opted-out pair is refused before
@@ -869,7 +934,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="smsMaxPromotionalPerNumber" type="number-integer"><description>Promotional texts one of our numbers
             sends a day (1000 when empty), counted for the number (promo:(phoneNumber)): a campaign's texts, sent with no
             user, count here and not against smsSystemMaxPerDay, so they never use up what sign-in codes need; a user's
-            promotional text counts here too, beside the user's limits</description></field>
+            promotional text counts here too, beside the user's limits. The notices sent with no user from a number other
+            than smsSystemNumber have the same limit, counted apart (notice:(phoneNumber))</description></field>
         <field name="smsSpamFilter" type="text-indicator"><description>N turns the spam filter of texts from outside
             numbers off for everyone (SmsSpamServices, plans/archive/Comms-Messaging.md §18.3 phase 11); on when empty</description></field>
         <field name="smsSpamThreshold" type="number-integer"><description>The score at which a text is spam (100 when
@@ -941,6 +1007,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lookupJson" type="text-very-long"/>
         <field name="lookupDate" type="date-time"/>
         <field name="lookupBridgeId" type="id"/>
+        <relationship type="one-nofk" title="Lookup" related="moqui.chat.ChatBridge">
+            <key-map field-name="lookupBridgeId" related="chatBridgeId"/></relationship>
     </entity>
     <entity entity-name="SmsSpamVote" package="moqui.call" use="transactional" cache="never">
         <description>A user's one vote of an outside number: SsvSpam (Report spam) or SsvNotSpam (Not spam). Each distinct
@@ -959,6 +1027,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
         <relationship type="one" title="SmsSpamVote" related="moqui.basic.Enumeration" short-alias="vote">
             <key-map field-name="voteEnumId"/></relationship>
+        <relationship type="one-nofk" related="moqui.chat.ChatRoom"/>
         <seed-data>
             <moqui.basic.EnumerationType description="SMS Spam Vote" enumTypeId="SmsSpamVote"/>
             <moqui.basic.Enumeration description="Spam" enumId="SsvSpam" enumCode="spam" enumTypeId="SmsSpamVote" sequenceNum="1"/>

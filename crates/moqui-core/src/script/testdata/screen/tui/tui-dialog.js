@@ -3,7 +3,7 @@ $emit({t:"text",id:$uid("widgets/New/label"),text:ec.resource.expand("in dialog"
 sri.pushSingleFormMapContext(fieldValues);
 try {
     const $hidden = [];
-    const $hiddenMap = sri.getFormHiddenParameters({"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"children":[{"name":"field","attrs":{"name":"name"},"children":[{"name":"default-field","attrs":{"title":"Name"},"children":[{"name":"text-line","attrs":{}}]}]}],"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}) || {};
+    const $hiddenMap = sri.getFormHiddenParameters({"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-submit":"true","background-hide-id":"New","submit-message":"Saved"},"children":[{"name":"field","attrs":{"name":"name"},"children":[{"name":"default-field","attrs":{"title":"Name"},"children":[{"name":"text-line","attrs":{}}]}]}],"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}) || {};
     const $hiddenKeys = Object.keys($hiddenMap);
     for (let $hi = 0; $hi < $hiddenKeys.length; $hi++) {
         const $key = $hiddenKeys[$hi];
@@ -16,7 +16,7 @@ try {
     let $formWrites = false;
     // a form that goes to a screen, not a transition, opens that screen with its fields as parameters
     let $formMethod = "post";
-    const $made = sri.makeUrlByType("create", "transition", {"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}, "true");
+    const $made = sri.makeUrlByType("create", "transition", {"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-submit":"true","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}, "true");
 $transitionUrl = $made ? ($made.url || "") : "";
 $formWrites = !!$made && (!$made.isScreenUrl() || $made.isTransition()) && !$made.isReadOnly();
 if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
@@ -34,29 +34,38 @@ if ($made && $made.isScreenUrl() && !$made.isTransition()) $formMethod = "get";
             $hidden.push({name:String($key),value:String($value)});
         }
     }
-    const $focusName = ec.resource.expand("name", "");
+    const $focusName = ec.resource.expandNoL10n("name", "");
 if ($focusName && $focusName !== "null") sri.setFocusField("NewForm" + "." + $focusName);
-$openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundReloadId:"",backgroundHideId:"New",focusField:($focusName && $focusName !== "null" ? $focusName : "")});
-    $emit((() => {
+// for the others who have this form of this record open (docs/logic/Entity-Watch.md, Editing a form together)
+    const $shared = $formMethod === "post" && $made && !$made.getDisableLink() ? sri.coEditForm("NewForm", "") : null;
+    const $coEdit = $shared ? [] : null;
+    $openChildren({t:"form",id:$uid("NewForm"),name:"NewForm",kind:"single",excludeEmptyFields:false,transitionUrl:$transitionUrl,domId:(String("NewForm" ?? "") + $sec()),writes:$formWrites,method:$formMethod,hidden:$hidden,submitMessage:ec.resource.expand("Saved"),backgroundSubmit:true,backgroundReloadId:"",backgroundHideId:"New",focusField:($focusName && $focusName !== "null" ? $focusName : ""),...($shared ? {coEdit:$shared} : {})});
+    {
+    const $node = (() => {
             let $required = false;
             const $max = 0;
-            const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}});
+            const $hint = sri.getFieldValidation({"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-submit":"true","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}});
             if ($hint && String($hint.classes || "").split(/\s+/).indexOf("required") >= 0) $required = true;
             const $rules = [];
-            const $found = sri.getFieldValidationRules({"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}}) || [];
+            const $found = sri.getFieldValidationRules({"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-submit":"true","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}}) || [];
             for (let $ri = 0; $ri < $found.length; $ri++) {
                 if ($found[$ri].kind === "required") $required = true;
                 else $rules.push($found[$ri]);
             }
-            const $field = {t:"field",id:$uid("NewForm.name"),name:"name",title:String(ec.l10n.localize("Name") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}}}) || "" || "")}};
+            const $field = {t:"field",id:$uid("NewForm.name"),name:"name",title:String(ec.l10n.localize("Name") || ""),w:{kind:"textLine",value:String(sri.getFieldValueString({"name":"text-line","attrs":{},"parent":{"name":"default-field","attrs":{"title":"Name"},"parent":{"name":"field","attrs":{"name":"name"},"parent":{"name":"form-single","attrs":{"name":"NewForm","transition":"create","focus-field":"name","background-submit":"true","background-hide-id":"New","submit-message":"Saved"},"parent":{"name":"container-dialog","attrs":{"id":"New","button-text":"New ${kind}","title":"Create"},"parent":{"name":"widgets","attrs":{}}}}}}}) || "" || "")}};
             if ($required) $field.required = true;
             if ($max > 0) $field.maxlength = $max;
             if ($rules.length) $field.rules = $rules;
             
             
             return $field;
-        })());
+        })();
+    $emit($node);
+    if ($coEdit && !$node.w.disabled) $coEdit.push(["name", "text"]);
+}
 $closeChildren();
+    // a form that names no record of its own shares the fields of the record its map is
+    if ($shared) sri.coEditFields($shared, true, $coEdit);
 } finally {
     sri.popContext();
 }

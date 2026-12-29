@@ -23,6 +23,7 @@
 //! made before the option was on stays as it is, with a warning, until `partition_table` moves its rows.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use jiff::civil::Date;
 use jiff::Timestamp;
@@ -33,6 +34,14 @@ use super::compile::{column, ident, literal};
 use super::{ddl_transaction, insert_columns, lock, PostgresBackend};
 use crate::search::mapping::DocumentMapping;
 use crate::search::telemetry;
+
+/// Whether a telemetry table is there, and split by day.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum PartitionState {
+    Missing,
+    Unpartitioned,
+    Partitioned,
+}
 
 /// The partitioning option.
 #[derive(Clone, Copy, Debug)]
@@ -118,31 +127,49 @@ impl PostgresBackend {
         }
     }
 
-    pub(super) fn is_partitioned(&self, mapping: &DocumentMapping) -> bool {
+    fn partition_state(&self, mapping: &DocumentMapping) -> PartitionState {
         if Split::of(mapping).is_none() {
-            return false;
+            return PartitionState::Unpartitioned;
         }
         if let Some(known) = lock(&self.partitioned).get(&mapping.document_id) {
-            return *known;
+            return if *known {
+                PartitionState::Partitioned
+            } else {
+                PartitionState::Unpartitioned
+            };
         }
         let table = self.table(mapping);
         let found = self.tx.with_reserve(|conn| {
             conn.query(
-                "SELECT EXISTS (SELECT 1 FROM pg_partitioned_table WHERE partrelid = to_regclass(?)) AS partitioned",
-                &[Value::string(&table)],
+                "SELECT to_regclass(?) IS NOT NULL AS present, \
+                 EXISTS (SELECT 1 FROM pg_partitioned_table WHERE partrelid = to_regclass(?)) AS partitioned",
+                &[Value::string(&table), Value::string(&table)],
             )
         });
         match found {
             Ok(rows) => {
-                let partitioned = rows.first().and_then(|row| row.get("partitioned")) == Some(&Value::Bool(true));
+                let row = rows.first();
+                let present = row.and_then(|r| r.get("present")) == Some(&Value::Bool(true));
+                if !present {
+                    return PartitionState::Missing;
+                }
+                let partitioned = row.and_then(|r| r.get("partitioned")) == Some(&Value::Bool(true));
                 lock(&self.partitioned).insert(mapping.document_id.clone(), partitioned);
-                partitioned
+                if partitioned {
+                    PartitionState::Partitioned
+                } else {
+                    PartitionState::Unpartitioned
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, table, "could not read whether the search table is partitioned");
-                false
+                PartitionState::Unpartitioned
             }
         }
+    }
+
+    pub(super) fn is_partitioned(&self, mapping: &DocumentMapping) -> bool {
+        self.partition_state(mapping) == PartitionState::Partitioned
     }
 
     /// Forget what is known of the table's partitioning, as after it is made or swapped.
@@ -242,24 +269,47 @@ impl PostgresBackend {
     }
 
     /// Keep a partitioned table's day partitions made ahead, or warn, once a process, that a table made before the
-    /// option was on is not partitioned. Nothing without the option.
+    /// option was on is not partitioned. Nothing without the option. In this process the first use of a table makes its
+    /// days under that table's own lock, and its other writers meanwhile (this server's own slow spans, say) wait for
+    /// them: a row written before its day's partition would land in the default partition, and that day's partition
+    /// could then not be made. A writer of another table does not wait. A day that could not be made is logged and made
+    /// by the daily retention job (`once` false), not by the table's next writer.
     pub(super) fn maintain(&self, mapping: &DocumentMapping, once: bool) {
         let Some(split) = self.new_split(mapping) else {
             return;
         };
-        if once && !lock(&self.maintained).insert(mapping.document_id.clone()) {
+        if !once {
+            self.keep_days(mapping, split);
             return;
         }
-        if self.is_partitioned(mapping) {
-            let table = self.table(mapping);
-            self.add_days(mapping, &table, split, &self.upcoming_days());
-        } else if lock(&self.warned).insert(mapping.document_id.clone()) {
-            tracing::warn!(
-                table = %self.table(mapping),
-                "partition-telemetry is on but this telemetry table was made unpartitioned; run \
-                 org.moqui.monitor.TelemetryServices.partition#TelemetryTables (Monitor › Sources) to move its rows \
-                 into a day-partitioned table. Until then retention deletes its rows one by one"
-            );
+        if lock(&self.maintained).contains(&mapping.document_id) {
+            return;
+        }
+        let table_lock = Arc::clone(lock(&self.maintaining).entry(mapping.document_id.clone()).or_default());
+        let _maintaining = lock(&table_lock);
+        if lock(&self.maintained).contains(&mapping.document_id) {
+            return;
+        }
+        self.keep_days(mapping, split);
+        lock(&self.maintained).insert(mapping.document_id.clone());
+    }
+
+    fn keep_days(&self, mapping: &DocumentMapping, split: Split) {
+        match self.partition_state(mapping) {
+            PartitionState::Partitioned => {
+                let table = self.table(mapping);
+                self.add_days(mapping, &table, split, &self.upcoming_days());
+            }
+            PartitionState::Missing => {}
+            PartitionState::Unpartitioned if lock(&self.warned).insert(mapping.document_id.clone()) => {
+                tracing::warn!(
+                    table = %self.table(mapping),
+                    "partition-telemetry is on but this telemetry table was made unpartitioned; run \
+                     org.moqui.monitor.TelemetryServices.partition#TelemetryTables (Monitor › Sources) to move its rows \
+                     into a day-partitioned table. Until then retention deletes its rows one by one"
+                );
+            }
+            PartitionState::Unpartitioned => {}
         }
     }
 

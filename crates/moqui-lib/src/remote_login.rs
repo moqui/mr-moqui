@@ -53,6 +53,10 @@ pub struct Sendable {
 /// stay signed in, so it is an error and not a session.
 pub const NO_KEY: &str = "the server signed in but made no login key";
 
+/// The header of a server's refusal (426) of an app older than it takes (`client-pages@oldest-client`): the oldest
+/// version it takes. The app tells that refusal by it, from any other 426 a proxy may answer.
+pub const OLDEST_CLIENT_HEADER: &str = "x-moqui-oldest-client";
+
 /// A sign-in's request that reached no server (no network, a wrong address, a server that is down, no connection in
 /// time): the transport's own text says neither, and the apps show this to the person signing in (the Android app's
 /// first open with no network, plans/Mobile-Desktop-Exit-Checks.md MD6 check 2). The request's URL follows it, as it
@@ -64,6 +68,16 @@ pub const UNREACHABLE: &str =
 /// expired, or for another name): the connection is not the problem.
 pub const UNTRUSTED: &str =
     "The server's certificate is not trusted by this device: check the server's address, or ask its administrator";
+
+/// A server whose certificate an authority signed, but whose key is not one the app was built for (moqui-client's
+/// `pins`): something between the two may read the connection, or the server changed its key without the app's knowing.
+pub const WRONG_KEY: &str =
+    "The server's key is not one this app was built for, so nothing was sent: something may be \
+    between this device and the server. Try another network; if it stays so, ask who gave you the app for a newer one";
+
+/// An app whose pin of its server's key does not hold together, so it connects to no server the pin may be for.
+pub const BAD_PIN: &str =
+    "This app's pin of its server's key is not set right, so it does not connect: ask who gave you the app for another";
 
 /// A sign-in's request whose secure connection failed for another reason than the certificate (no common protocol, a
 /// server that does not speak TLS on that port).
@@ -158,16 +172,18 @@ pub use self::requests::{form_body, post_form, send_code, sign_in};
 
 #[cfg(feature = "http")]
 mod requests {
-    use super::{send_refusal, signed_in, SignIn, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED};
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use super::{send_refusal, signed_in, SignIn, BAD_PIN, NOT_SECURE, NO_ANSWER, UNREACHABLE, UNTRUSTED, WRONG_KEY};
     use crate::error::Error;
 
-    /// A request that got no answer as an error, with the URL: [`UNTRUSTED`] or [`NOT_SECURE`] for a TLS failure
+    /// A request that got no answer as an error, with the URL: [`tls_failure`]'s text for a TLS failure
     /// (reqwest counts a handshake as connecting), [`UNREACHABLE`] when no connection was made (in time),
     /// [`NO_ANSWER`] when one was and the answer did not come in time, else the transport's own text.
     fn not_answered(url: &str, err: &reqwest::Error) -> Error {
         let what = match tls_failure(err) {
-            Some(true) => UNTRUSTED,
-            Some(false) => NOT_SECURE,
+            Some(what) => what,
             None if err.is_connect() => UNREACHABLE,
             None if err.is_timeout() => NO_ANSWER,
             None => return Error::new(format!("{url}: {err}")),
@@ -175,9 +191,10 @@ mod requests {
         Error::new(format!("{what} ({url})"))
     }
 
-    /// Whether `err`'s cause chain has a TLS failure: `Some(true)` for the peer's certificate, `Some(false)` for
-    /// another, none for no TLS failure. rustls's error, alone or inside an I/O error, else the chain's words.
-    fn tls_failure(err: &reqwest::Error) -> Option<bool> {
+    /// What to say of a TLS failure in `err`'s cause chain: [`WRONG_KEY`] or [`BAD_PIN`] for a key pin's refusal,
+    /// [`UNTRUSTED`] for another refusal of the peer's certificate, [`NOT_SECURE`] for another failure, none for no TLS
+    /// failure. rustls's error, alone or inside an I/O error, else the chain's words.
+    fn tls_failure(err: &reqwest::Error) -> Option<&'static str> {
         let mut found = None;
         let mut source = std::error::Error::source(err);
         while let Some(cause) = source {
@@ -188,17 +205,30 @@ mod requests {
                     .and_then(|inner| inner.downcast_ref::<rustls::Error>())
             });
             if let Some(rustls) = rustls {
-                return Some(matches!(rustls, rustls::Error::InvalidCertificate(_)));
+                return Some(match rustls {
+                    rustls::Error::InvalidCertificate(_) => pin_refusal(&rustls.to_string()).unwrap_or(UNTRUSTED),
+                    _ => NOT_SECURE,
+                });
             }
-            let text = cause.to_string().to_ascii_lowercase();
+            let text = cause.to_string();
+            if let Some(refusal) = pin_refusal(&text) {
+                return Some(refusal);
+            }
+            let text = text.to_ascii_lowercase();
             if text.contains("certificate") {
-                found = Some(true);
+                found = Some(UNTRUSTED);
             } else if found.is_none() && (text.contains("tls") || text.contains("handshake")) {
-                found = Some(false);
+                found = Some(NOT_SECURE);
             }
             source = cause.source();
         }
         found
+    }
+
+    /// The text of a key pin's refusal that an error's text has in it (rustls gives another crate's reason as it was
+    /// written).
+    fn pin_refusal(text: &str) -> Option<&'static str> {
+        [WRONG_KEY, BAD_PIN].into_iter().find(|refusal| text.contains(refusal))
     }
 
     /// Sign in to `base` (`https://host:port[/path]`, no trailing slash) as `username`. With `device` the key is that
@@ -228,12 +258,61 @@ mod requests {
         if !code.is_empty() {
             form.push(("code", code));
         }
-        let (status, value) = post_form(http, &format!("{base}/rest/login"), &form, &[])?;
-        signed_in(status, &value, !code.is_empty())
+        // a code that was sent is good only in the session that asked for it, so it is posted there
+        let sent_in = if code.is_empty() {
+            None
+        } else {
+            code_session(base, username)
+        };
+        let headers: Vec<(&str, &str)> = sent_in.iter().map(|cookie| ("Cookie", cookie.as_str())).collect();
+        let answer = post(http, &format!("{base}/rest/login"), &form, &headers)?;
+        let signed = signed_in(answer.status, &answer.value, !code.is_empty());
+        match (&signed, sent_in) {
+            (Ok(SignIn::Key(_)), _) => keep_code_session(base, username, None),
+            // a password that was right moved the session to a new id: the next try goes there
+            (_, Some(cookie)) => keep_code_session(base, username, Some(with_cookies(&cookie, &answer.cookies))),
+            _ => {}
+        }
+        signed
+    }
+
+    /// The cookies of the sessions codes were sent in, by server and username, until the sign-in: `send_code` and
+    /// `sign_in` are two calls of a dialog that keeps nothing between them, and a code sent for one session is refused
+    /// in another.
+    static CODE_SESSIONS: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+
+    fn code_session(base: &str, username: &str) -> Option<String> {
+        crate::sync::lock(&CODE_SESSIONS)
+            .get(&(base.to_string(), username.to_string()))
+            .cloned()
+    }
+
+    fn keep_code_session(base: &str, username: &str, cookie: Option<String>) {
+        let key = (base.to_string(), username.to_string());
+        let mut kept = crate::sync::lock(&CODE_SESSIONS);
+        match cookie {
+            Some(cookie) => kept.insert(key, cookie),
+            None => kept.remove(&key),
+        };
+    }
+
+    /// The `Cookie` header `cookie` with what an answer set: each named cookie once, its newest value.
+    fn with_cookies(cookie: &str, set: &str) -> String {
+        let mut values: BTreeMap<&str, &str> = BTreeMap::new();
+        for pair in cookie.split("; ").chain(set.split("; ")) {
+            if let Some((name, value)) = pair.split_once('=') {
+                values.insert(name, value);
+            }
+        }
+        values
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect::<Vec<_>>()
+            .join("; ")
     }
 
     /// Have the server send a code to `factor`: `/rest/login` to pre-authenticate, then `sendOtp` in that session,
-    /// with its cookie and its CSRF token.
+    /// with its cookie and its CSRF token. The session is kept for the [`sign_in`] the code is entered in.
     ///
     /// # Errors
     ///
@@ -245,41 +324,30 @@ mod requests {
         password: &str,
         factor: &str,
     ) -> Result<(), Error> {
-        let url = format!("{base}/rest/login");
-        let response = http
-            .post(&url)
-            .header("Accept", "application/json")
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .body(form_body(&[("username", username), ("password", password)]))
-            .send()
-            .map_err(|err| not_answered(&url, &err))?;
-        let status = response.status().as_u16();
-        if status >= 400 {
-            return Err(Error::new(format!("HTTP {status}")));
+        let login = post(
+            http,
+            &format!("{base}/rest/login"),
+            &[("username", username), ("password", password)],
+            &[],
+        )?;
+        if login.status >= 400 {
+            return Err(Error::new(format!("HTTP {}", login.status)));
         }
-        let cookie = response
-            .headers()
-            .get_all("set-cookie")
-            .iter()
-            .filter_map(|value| value.to_str().ok())
-            .filter_map(|cookie| cookie.split(';').next())
-            .collect::<Vec<_>>()
-            .join("; ");
-        let token = response
-            .headers()
-            .get("x-csrf-token")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_string();
         let (status, value) = post_form(
             http,
             &format!("{base}/rest/sendOtp"),
             &[("factorId", factor)],
-            &[("Cookie", cookie.as_str()), ("X-CSRF-Token", token.as_str())],
+            &[
+                ("Cookie", login.cookies.as_str()),
+                ("X-CSRF-Token", login.token.as_str()),
+            ],
         )?;
         match send_refusal(status, &value) {
             Some(text) => Err(Error::new(text)),
-            None => Ok(()),
+            None => {
+                keep_code_session(base, username, Some(login.cookies));
+                Ok(())
+            }
         }
     }
 
@@ -294,6 +362,24 @@ mod requests {
         form: &[(&str, &str)],
         headers: &[(&str, &str)],
     ) -> Result<(u16, serde_json::Value), Error> {
+        post(http, url, form, headers).map(|answer| (answer.status, answer.value))
+    }
+
+    /// An answer: its status, its body as JSON (`null` when it is not), the cookies it set as a `Cookie` header holds
+    /// them, and its CSRF token.
+    struct Answer {
+        status: u16,
+        value: serde_json::Value,
+        cookies: String,
+        token: String,
+    }
+
+    fn post(
+        http: &reqwest::blocking::Client,
+        url: &str,
+        form: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<Answer, Error> {
         let mut request = http
             .post(url)
             .header("Accept", "application/json")
@@ -306,8 +392,27 @@ mod requests {
             .send()
             .map_err(|err| not_answered(url, &err))?;
         let status = response.status().as_u16();
+        let cookies = response
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .filter_map(|cookie| cookie.split(';').next())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let token = response
+            .headers()
+            .get("x-csrf-token")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         let value = serde_json::from_str(&response.text().unwrap_or_default()).unwrap_or(serde_json::Value::Null);
-        Ok((status, value))
+        Ok(Answer {
+            status,
+            value,
+            cookies,
+            token,
+        })
     }
 
     /// `a=1&b=x%20y`, as a form posts it.

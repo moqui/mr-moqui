@@ -17,6 +17,7 @@
 //! Workspace and whether it is the site's or upstream (D17), search for the screens and the shell's palette, the
 //! reference lists, go to definition, and the site's customizations with their state.
 
+// hemp: dev-aide:outline/ArtifactSearch
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};
@@ -400,12 +401,15 @@ mod tests {
             upstream: false,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         }
     }
@@ -489,6 +493,7 @@ mod tests {
     fn a_developed_roots_components_are_the_work_not_upstream() {
         let developed = Root {
             developed: true,
+            developed_set: true,
             ..root()
         };
         let shop = "runtime/components/addon/shop/service/shop/OrderServices.xml";

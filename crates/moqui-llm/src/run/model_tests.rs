@@ -497,7 +497,13 @@ fn a_worker_of_a_local_manager_never_calls_elsewhere_nor_does_a_later_turn_in_it
     fake::clear("held-near");
     near(std::iter::once(calls_worker("explore")).chain(down()).collect());
     let run_id = start(&bed);
-    assert_eq!(ended(&bed, &run_id), RunState::Failed);
+    // through every retry of the worker's calls and then the manager's, some seconds alone and more beside other tests
+    let deadline = std::time::Instant::now() + 4 * WAIT;
+    while !load_run(&bed.facade, &run_id).unwrap().unwrap().state.is_terminal() {
+        assert!(std::time::Instant::now() < deadline, "it did not end");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(wait_for(&bed.factory, &run_id, WAIT).unwrap(), RunState::Failed);
     let worker = worker_run(&bed, &run_id, "explore");
     assert_eq!(load_run(&bed.facade, &worker).unwrap().unwrap().state, RunState::Failed);
     assert_eq!((asked("held-b"), asked("held-c")), (0, 0));
@@ -732,6 +738,24 @@ fn a_run_started_from_a_local_run_is_held_as_it_is() {
         assert!(told.contains("start a new conversation"), "{told}");
     }
     assert_eq!(asked("from-a"), 2);
+}
+
+/// A run given words of a conversation that keeps to local models (an evaluation's item) keeps its own to them.
+#[test]
+fn a_run_asked_to_keep_to_local_models_marks_its_conversation() {
+    let bed = bed("kept", r#"<bind feature="assist" model="NAME-near"/>"#);
+    let _entered = bed.ctx.enter();
+    let request = StartRequest {
+        user_id: USER.to_string(),
+        agent_id: "assist".to_string(),
+        text: "Look".to_string(),
+        keep_local: true,
+        ..StartRequest::default()
+    };
+    let started = start_run(&bed.factory, &request).unwrap();
+    assert_eq!(ended(&bed, &started.run_id), RunState::Completed);
+    let conversation = rows(&bed, CONVERSATION, "conversationId", &started.conversation_id);
+    assert_eq!(text_of(&conversation[0], "localOnly").as_deref(), Some("Y"));
 }
 
 /// The MCP server's agent calls no model, so a feature bound as local only for others does not hold its tools' calls.

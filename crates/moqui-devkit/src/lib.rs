@@ -35,6 +35,7 @@ pub mod check;
 pub mod deploy;
 pub mod eca;
 pub mod entity_lint;
+pub mod form_defaults;
 pub mod groovy_convert;
 pub mod hemp;
 pub mod index;
@@ -47,8 +48,10 @@ pub mod screen_lint;
 pub mod script_lint;
 pub mod service;
 mod shortcut_lint;
+pub mod surface;
 pub mod testkit;
 pub mod typegen;
+pub mod walk;
 #[cfg(feature = "watch")]
 pub mod watch;
 

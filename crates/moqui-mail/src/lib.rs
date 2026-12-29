@@ -65,6 +65,8 @@ mod relay;
 mod remote;
 pub mod report;
 #[cfg(feature = "imap")]
+mod scan;
+#[cfg(feature = "imap")]
 mod store;
 #[cfg(feature = "imap")]
 mod sync;

@@ -15,8 +15,8 @@ IronStone's screen is Commons, Settings, Sync.
 
 `moqui.security.UserAppPassword`: one per device or app, made by `org.moqui.impl.UserServices.create#UserAppPassword`
 (`name`, and `scope`: `dav` for CalDAV, CardDAV and WebDAV, `carddav` for the user's address books alone, `ssh` for SFTP,
-the one protocol that takes it; a row made before scopes is taken by each; the password is in the out parameters only, 20
-letters and digits in groups of four, about 99 bits) and ended by
+the one protocol that takes it; a row with none is taken by none; the password is in the out parameters only, 28
+letters and digits in groups of four, about 138 bits) and ended by
 `revoke#UserAppPassword`; `get#UserAppPasswords` lists them with the last use (written at most once a minute). Only the
 SHA-256 of the password without its dashes, in lower case, is stored, as for a login key. It logs in with the username
 (`moqui_core::user::login_app_password`); the account's own checks apply (disabled, password change, address).
@@ -118,8 +118,8 @@ time of an event that holds a room or equipment is checked as a move in the app 
 another booking is refused with 409); a DELETE cancels the event, or only takes it out of the calendar when it is in
 another. The **Tasks** collection (`tasks`, VTODO) is the user's assigned `WetTask` work efforts (completed ones for 30
 days): a new to-do is `create#SimpleTask` assigned to the user, a change goes through `update#Task` (name, description,
-priority, percent, start, due) and `set#TaskStatus` along the task's status flow (a move the flow has not is refused with
-409; a reopened to-do goes to the first open status the flow allows), and a delete ends the user's assignment. Not carried: attendees a client writes, and the instances a client removes from a series. CardDAV
+priority, percent, start, due) and `set#TaskStatus` along the task's status flow (a move the flow has not, or completing a task
+with open sub-tasks or blockers, is refused with 409; a reopened to-do goes to the first open status the flow allows), and a delete ends the user's assignment. Not carried: attendees a client writes, and the instances a client removes from a series. CardDAV
 (`mantle.party.ContactDavServices`): each contact book the user may view, as vCard 3.0 from `export#Contacts`; a personal
 book is written (a new card a personal contact through `import#ContactRow`, a changed card replaces the names, the
 emails, phones, addresses and websites, and a person's company and title, ORG and TITLE, which are the person's
@@ -165,6 +165,10 @@ password of its own (plans/archive/Comms-Messaging2.md §4; the phone's side is 
   only a `carddav` password of this device key: `{revoked}`.
 - The password is listed with the user's others and revoked there on its own; the phone's next sync gets 401. It ends with
   its device key (above).
+- An address book the server no longer lists is asked for itself before the phone takes it away. When the server answers
+  that it is not there (404), its group and contacts leave the phone, but for a contact edited on the phone and not sent
+  yet, which goes up as a new card in the user's first writable book. On any other answer everything stays for the next
+  sync.
 - A change: `org.moqui.ui.NotificationServices.send#WebPush` with `kind` contactsChanged, `userIdList` and `loginKeyList`
   (the device keys that sync the book; required for this kind) pushes a data message of `kind` and `pushId` alone, sealed
   to the device's push keys as a notification is (`enc`), by FCM and UnifiedPush only (no browser), normal priority, an

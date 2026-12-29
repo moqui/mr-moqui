@@ -186,9 +186,11 @@ pub static CATALOG: &[Unit] = &[
         "tools",
         Class::Restart("the tool factories and the worker and request pools start at boot"),
     )
-    // read on each use: the audit's days at its purge, the external databases' address rule at each pool
+    // read on each use: the audit's days at its purge, the external databases' address rule at each pool, the demo
+    // data's confirmation at each load
     .attrs(&[
         ("database-audit-days", Class::Live),
+        ("demo-data-confirmed", Class::Live),
         ("external-database-private-network", Class::Live),
     ])
     .children(&[keyed(
@@ -207,6 +209,16 @@ pub static CATALOG: &[Unit] = &[
         single("operations", TELEMETRY).children(&[keyed("operation", &["service"], TELEMETRY)]),
         // read on each post (moqui-report browser.rs)
         single("browser", Class::Live),
+        // client telemetry (telemetry/client.rs): the level on each batch and each page's settings, the declared events
+        // built again from the conf on the first batch after a reload
+        single("client", Class::Live).children(&[keyed("event", &["name"], Class::Live)]),
+        // where no browser reports anything (telemetry/private_path.rs): built again from the conf on the first record or
+        // page after a reload
+        keyed("private-path", &["path"], Class::Live),
+        // read by each detection pass (moqui-report regression/mod.rs)
+        single("regressions", Class::Live),
+        // the cases dataset's entities, read by each index of it (moqui-report business.rs)
+        single("cases", Class::Live).children(&[keyed("case", &["entity"], Class::Live)]),
         // the OTLP receiver's switches, read on each request over HTTP and gRPC, which the gRPC listener's entry also
         // reads to open its own port while a service is on (plans/archive/Runtime-Config.md §3.8, RC9); its shedding
         // settings are read on each 1s tick; the rest is read once
@@ -271,7 +283,18 @@ pub static CATALOG: &[Unit] = &[
                 .secrets(&[("cookie-key", Secret::Generated)]),
             // the sockets' switches: each route is mounted always and reads its switch on each request; the timeout is
             // read as each socket opens (plans/archive/Runtime-Config.md §3.8, RC9)
-            keyed("endpoint", &["path"], ROUTES).attrs(&[("timeout", Class::Live)]),
+            // and the rooms' switch and limits are read as each frame arrives and at each turn (notws/room.rs)
+            keyed("endpoint", &["path"], ROUTES).attrs(&[
+                ("timeout", Class::Live),
+                ("rooms", Class::Live),
+                ("rooms-open", Class::Live),
+                ("room-people", Class::Live),
+                ("room-frame-bytes", Class::Live),
+                ("room-moves-per-second", Class::Live),
+                ("room-voices", Class::Live),
+                ("room-voice-people", Class::Live),
+                ("room-voice-lines", Class::Live),
+            ]),
             keyed("response-header", &["type", "name"], Class::Live),
             // the listener's limits are read when it starts
             single("web-protection", WEB_PROTECTION).children(&[
@@ -291,9 +314,13 @@ pub static CATALOG: &[Unit] = &[
         single("password", Class::Live),
         single("login-key", Class::Live),
         single("login", Class::Live).secrets(&[("initial-admin-secret", Secret::Kept)]),
+        single("factor-recovery", Class::Live),
+        single("account-notices", Class::Live),
         single("authz", Class::Live).children(&[
             keyed("sealed-permission", &["name"], Class::Live),
             keyed("privileged-group", &["name"], Class::Live),
+            keyed("recent-auth-job", &["name"], Class::Live),
+            keyed("own-preference", &["name"], Class::Live),
         ]),
     ]),
     single(
@@ -315,8 +342,18 @@ pub static CATALOG: &[Unit] = &[
             keyed("script-runner", &["extension"], Class::Live),
             // a drive's share link limits (FileServices download#PublicShare, upload#PublicShare; SEC-BOS-83)
             single("drive-share", Class::Live),
+            single("document-reader", Class::Live),
             // each user's rich-text image limits (ResourceServices upload#RichTextImage; SEC-CLI-92)
             single("rich-text-images", Class::Live),
+            // the scan of files people give the server (resource::malware)
+            single("malware-scan", Class::Live),
+            // what is asked of each file as it arrives (resource::arrival)
+            single("uploads", Class::Live),
+            // whether a stranger's file is read by a process of its own (moqui_core::apart)
+            single("parsers", Class::Live),
+            // server-side object storage profiles (org.moqui.storage.ObjectStoreServices)
+            keyed("object-store", &["name"], Class::Live)
+                .secrets(&[("access-key", Secret::Kept), ("secret-key", Secret::Kept)]),
         ]),
     single("screen-facade", SCREENS)
         // read at each list's draw (sri::forms warn_unpaged_rows)
@@ -326,6 +363,7 @@ pub static CATALOG: &[Unit] = &[
             keyed("screen-output", &["type"], SCREENS),
             keyed("screen", &["location"], SCREENS).children(&[keyed("subscreens-item", &["name"], SCREENS)]),
             single("pdf", Class::Live),
+            keyed("custom-field-record", &["type"], SCREENS),
         ]),
     single(
         "service-facade",
@@ -353,6 +391,7 @@ pub static CATALOG: &[Unit] = &[
         ("query-max-clauses", Class::Live),
     ])
     .children(&[
+        single("semantic", Class::Restart("the search embedder is attached at boot")),
         single("cluster", Class::Restart("the search backend is attached at boot"))
             .secrets(&[("password", Secret::Kept)]),
     ]),
@@ -378,6 +417,8 @@ pub static CATALOG: &[Unit] = &[
                 ("oauth-code-seconds", Class::Live),
                 ("oauth-registration", Class::Live),
                 ("oauth-redirect-hosts", Class::Live),
+                ("oauth-require-dpop", Class::Live),
+                ("oauth-require-client-key", Class::Live),
                 // a remote chat member's turn, read as each turn starts and each call checks it
                 ("turn-minutes", Class::Live),
                 ("turn-replies", Class::Live),
@@ -386,7 +427,39 @@ pub static CATALOG: &[Unit] = &[
         single("a2a", LLM).attrs(&[("enabled", ROUTES), ("allow-origins", Class::Live)]),
         single("auto-approve", LLM),
         // read by clean#AgentData each time it runs
-        single("retention", LLM).attrs(&[("run-days", Class::Live), ("conversation-days", Class::Live)]),
+        single("retention", LLM).attrs(&[
+            ("run-days", Class::Live),
+            ("conversation-days", Class::Live),
+            ("private-days", Class::Live),
+        ]),
+        // read at each question of an account from outside (moqui_llm::outside)
+        single("outside-answers", LLM).attrs(&[
+            ("enabled", Class::Live),
+            ("sources-service", Class::Live),
+            ("brief", Class::Live),
+            ("remote-origin", Class::Live),
+            ("user-per-minute", Class::Live),
+            ("user-daily", Class::Live),
+            ("site-daily", Class::Live),
+            ("max-concurrent", Class::Live),
+        ]),
+        // read by the watch tool and its keeper each time
+        single("agent-watch", LLM).attrs(&[
+            ("enabled", Class::Live),
+            ("quiet-seconds", Class::Live),
+            ("longest-quiet-seconds", Class::Live),
+            ("hours", Class::Live),
+            ("max-hours", Class::Live),
+            ("max-per-user", Class::Live),
+            ("wakes-per-hour", Class::Live),
+            ("wakes-per-day", Class::Live),
+            ("wakes-unattended", Class::Live),
+        ]),
+        single("self-audit", LLM).attrs(&[
+            ("days", Class::Live),
+            ("issue-url", Class::Live),
+            ("security-address", Class::Live),
+        ]),
         single("constitution", LLM).attrs(&[("compact-below-tokens", Class::Live)]),
         single("gateway", LLM).attrs(&[("enabled", ROUTES)]),
     ]),
@@ -397,6 +470,11 @@ pub static CATALOG: &[Unit] = &[
     // changed; an admin's presets by name, read from the conf (never from a request) and sent in each helper's hello
     single("media", Class::Live).children(&[keyed("preset", &["name"], Class::Live)]),
     single("entity-facade", Class::Restart("the entity facade is opened at boot"))
+        // csv-formula-guard: read for each CSV that is given
+        .attrs(&[
+            ("csv-formula-guard", Class::Live),
+            ("sync-account-identity", Class::Live),
+        ])
         .secrets(&[("crypt-pass", Secret::Generated), ("crypt-pass-old", Secret::Kept)])
         .children(&[
             keyed(
@@ -412,6 +490,14 @@ pub static CATALOG: &[Unit] = &[
                 Class::Restart("the entity model reads them when it is opened"),
             ),
             sequence("load-data", Class::Live),
+            // the facade takes them again when the conf is replaced (docs/logic/Entity-Watch.md)
+            single("entity-watch", Class::Live),
+            // how type="vector" entity fields are embedded (docs/data/Vector-Search.md)
+            keyed(
+                "embedding-profile",
+                &["name"],
+                Class::Restart("the vector columns and their embedders are set up at boot"),
+            ),
         ]),
     single(
         "database-list",
@@ -462,14 +548,17 @@ pub static CATALOG: &[Unit] = &[
         "seal",
         Class::Restart("the seal is opened at start, and its method is fixed at init"),
     )
-    // the Keys screen's rotation policy, read at each view; the decrypt log's retention, read at each purge
+    // the rotation policy, read at each view of the Keys screen, and whether the daily job acts on it, read at each run; the
+    // decrypt log's retention, read at each purge
     .attrs(&[
         ("key-rotation-days", Class::Live),
+        ("rotate-due-keys", Class::Live),
         ("secret-access-retention-days", Class::Live),
     ]),
     single("acme", Class::Live).secrets(&[("account-key", Secret::Generated)]),
     single("client-sync", Class::Live),
-    // the hosts the server's pages may reach through a client app, read at each client config
+    // the hosts the server's pages may reach through a client app, read at each client config, and the oldest app taken,
+    // read at each request of one
     single("client-pages", Class::Live),
     // the apps' LAN path (plans/archive/Chat-Mesh.md §4.8): its switch and DNS-SD's are read when the HTTPS listener
     // starts; the addresses announced at each client config
@@ -541,7 +630,7 @@ pub static CATALOG: &[Unit] = &[
     single("pass-authority", Class::Live)
         .attrs(&[("grpc-enabled", LISTENER), ("grpc-insecure", LISTENER)])
         .children(&[keyed("client", &["id"], Class::Live).secrets(&[("secret", Secret::Kept)])]),
-    single("database-backup", Class::Live),
+    single("database-backup", Class::Live).secrets(&[("alert-webhook", Secret::Kept)]),
     // the SIP engine's settings, each taken by its user agent at its start, so the listener registry starts the engine
     // again for a change of any (plans/archive/Runtime-Config.md RC8); a local node's caps on its edge node's blocks and alerts
     // are read by the voice services at each report; the STUN server is read at each Jingle call's start
@@ -557,6 +646,7 @@ pub static CATALOG: &[Unit] = &[
             ("rtp-host", LISTENERS),
             ("public-address", LISTENERS),
             ("domain", LISTENERS),
+            ("md5-digest", LISTENERS),
             ("stun-server", Class::Live),
         ])
         .children(&[
@@ -697,9 +787,13 @@ pub static CATALOG: &[Unit] = &[
         "logging",
         Class::Restart("the log writer starts at boot; Monitor › Settings changes its levels for a while"),
     )
-    .attrs(&[("request-log", Class::Restart("read once"))]),
+    .attrs(&[
+        ("request-log", Class::Restart("read once")),
+        ("client-address", Class::Restart("read once")),
+        ("personal-data", Class::Restart("read once")),
+    ]),
     single("report", Class::Live),
-    // CalcGrid: slow-ms is read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
+    // CalcGrid: slow-ms and max-ms are read at each evaluation (plans/archive/IronCalc-DB2.md CG1.4)
     single("calc", Class::Live),
     single("resource-watch", Class::Live),
     // the artifact index reads index-writers at each write

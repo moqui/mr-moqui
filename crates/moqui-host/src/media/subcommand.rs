@@ -136,7 +136,10 @@ fn ask(file: &Path) -> Option<String> {
 fn spawn(file: &Path) -> Option<Child> {
     let mut tries = 0;
     loop {
-        let started = Command::new(file)
+        let mut command = Command::new(file);
+        // as the helper itself is started: with the server's path, home and locale, and none of its settings
+        moqui_lib::env::limit_child_env(&mut command, &["LC_*", "RUST_LOG"]);
+        let started = command
             .args(["media", "--help"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

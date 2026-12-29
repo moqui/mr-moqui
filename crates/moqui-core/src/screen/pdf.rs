@@ -230,8 +230,11 @@ fn not_printed(err: Error) -> Result<Vec<u8>, Error> {
             let reference = ec.factory().resource().get(location).ok()?;
             reference.file_path().map(std::path::Path::to_path_buf)
         });
-        path.flatten()
-            .is_some_and(|path| crate::entity::load_feed::data_types_of(&path).iter().any(|kind| kind == "demo"))
+        path.flatten().is_some_and(|path| {
+            crate::entity::load_feed::data_types_of(&path)
+                .iter()
+                .any(|kind| kind == "demo")
+        })
     });
     let Some(location) = demo else {
         return Err(err);
@@ -567,7 +570,7 @@ fn data_url(location: &str) -> Option<String> {
 
 /// The media type of an image Chromium shows, from its leading bytes: png, jpeg, gif, webp or bmp, else svg text.
 /// No image decoder is needed for this, so PDF does not depend on the `image` feature.
-fn image_type(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_type(bytes: &[u8]) -> Option<&'static str> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some("image/png")
     } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
@@ -973,7 +976,7 @@ fn ranges_cover(ranges: &[(u32, u32)], chars: &HashSet<char>) -> bool {
 /// Tests that install an engine hold this, since the slot is process-wide.
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
-pub fn pdf_test_lock() -> std::sync::MutexGuard<'static, ()> {
+pub fn pdf_test_lock() -> moqui_lib::sync::MutexGuard<'static, ()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     moqui_lib::sync::lock(&LOCK)
 }

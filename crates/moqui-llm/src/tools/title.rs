@@ -165,14 +165,45 @@ pub fn cut(text: &str, max: usize) -> String {
 /// a token would not be seen as one.
 pub(super) fn clean(text: &str, extra_keys: &[String]) -> String {
     let line = plain(text).split_whitespace().collect::<Vec<_>>().join(" ");
-    hide_named(&usage::redact(&line, extra_keys), extra_keys)
+    hide_named(&usage::redact(&line, extra_keys), extra_keys, false)
 }
 
 /// `text` of several lines with its secrets taken out: token-shaped words, and on each line the values it names.
 pub(crate) fn without_secrets(text: &str, extra_keys: &[String]) -> String {
     usage::redact(text, extra_keys)
         .split('\n')
-        .map(|line| hide_named(line, extra_keys))
+        .map(|line| hide_named(line, extra_keys, false))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// What a file holds that is given to a model unasked (a change to review): `text` of the file `path` with its secrets taken
+/// out. Token-shaped words go in any file. What a line names as a secret goes in a file of settings; in another, as code and
+/// XML, where it is a text in quotes, as `token = read()` and `password: String` tell nothing and are what is reviewed.
+#[must_use]
+pub fn file_as_read(path: &str, text: &str) -> String {
+    const SETTINGS: &[&str] = &[
+        "cfg",
+        "conf",
+        "env",
+        "ini",
+        "json",
+        "properties",
+        "toml",
+        "txt",
+        "yaml",
+        "yml",
+    ];
+    let keys = moqui_core::context::ExecutionContext::with_current(|ec| {
+        crate::facade(ec.factory()).conf().content_log.redact_keys.clone()
+    })
+    .unwrap_or_default();
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let settings = name
+        .rsplit_once('.')
+        .is_none_or(|(_, extension)| SETTINGS.contains(&extension));
+    text.split('\n')
+        .map(|line| hide_named(&usage::redact(line, &keys), &keys, !settings))
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -225,8 +256,8 @@ fn plain(text: &str) -> String {
 
 /// The secrets a line names replaced: the value after a secret-named word (`--token x`, `API_KEY=x`,
 /// `Authorization: Basic x`, `"password":"x"`, `?token=x&`), quoted or not, and the password in an address
-/// (`postgres://joe:x@db`).
-fn hide_named(line: &str, extra_keys: &[String]) -> String {
+/// (`postgres://joe:x@db`). With `quoted` only values in quotes, and no empty one.
+fn hide_named(line: &str, extra_keys: &[String], quoted: bool) -> String {
     let line = hide_userinfo(line);
     let mut out = String::with_capacity(line.len());
     let mut rest = line.as_str();
@@ -250,7 +281,8 @@ fn hide_named(line: &str, extra_keys: &[String]) -> String {
         out.push_str(&rest[..start]);
         rest = &rest[start..];
         let end = value_end(rest);
-        if end > 0 {
+        let literal = rest.starts_with(['"', '\'', '`', '\\']) && end > 2;
+        if end > 0 && (literal || !quoted) {
             out.push_str(usage::REDACTED);
             rest = &rest[end..];
         }

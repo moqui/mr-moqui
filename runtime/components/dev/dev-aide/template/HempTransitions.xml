@@ -12,21 +12,21 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The pickers of the Requirements screens (plans/Dev-HEMP.md 4, 5), each a transition a screen takes in by
+<!-- The pickers of the Requirements screens (plans/archive/Dev-HEMP.md 4, 5), each a transition a screen takes in by
     transition-include (one include a transition): the activities a component's stories reach (a link to an activity),
     a component's stories by reference (a detailed story) or by name (Copy to, Move to), and a story's rows (where they
     go). Each answers [{value, label}] for a server-search drop-down from service/org/moqui/devaide/HempScreens.js, which
     reads through HempServices' view-tier reads; a choice's own value is found by the same search. And the writes of a
-    Links dialog, add#HempLink and remove#HempLink. -->
+    Links dialog, add#HempLink and remove#HempLink, and of a Changed since dialog, confirm#HempLinks. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
-    <transition name="activityChoices" read-only="true">
+    <transition name="activityChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             ec.web.sendJsonResponse(ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .activityChoices(String(component || ''), String(rootId || ''), String(term || '')))
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storyChoices" read-only="true">
+    <transition name="storyChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const owner = lib.setOf(detailComponent, component, rootId)
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="storyNameChoices" read-only="true">
+    <transition name="storyNameChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const owner = lib.setOf(toComponent, component, rootId)
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         ]]></script></actions>
         <default-response type="none"/>
     </transition>
-    <transition name="rowChoices" read-only="true">
+    <transition name="rowChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const owner = lib.setOf(toComponent, component, rootId)
@@ -56,7 +56,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- a Links dialog's writes (template/HempParts.xml HempLinks): a link of linkType from the item reference to an
         activity added, or one taken out; each answers the screen the dialog is of (..), whose own parameters the dialog's
         forms carry -->
-    <transition name="addLink">
+    <transition name="addLink" method="post">
         <actions><script><![CDATA[
             if (!activity) ec.message.addError('Pick the activity to link')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -65,10 +65,25 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url=".."/>
         <error-response url=".."/>
     </transition>
-    <transition name="removeLink">
+    <transition name="removeLink" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('remove#HempLink', {component, rootId, hash: linkHash || '', reference, type: linkType, ref: linkRef})
+            ]]></script></actions>
+        <default-response url=".."/>
+        <error-response url=".."/>
+    </transition>
+    <!-- Still fits of a Changed since dialog (template/HempParts.xml HempChanged): one link (linkFrom, linkType, linkTo), or
+        every one of stillLinks (JSON), confirmed as its activity reads now, the text the dialog showed (seen) -->
+    <!-- hemp: dev-aide:process/ConfirmLinks -->
+    <transition name="stillFits" method="post">
+        <actions><script><![CDATA[
+            const out = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('confirm#HempLinks',
+                stillLinks ? {rootId, links: stillLinks} : {rootId, from: linkFrom, type: linkType, to: linkTo, seen})
+            if (!ec.message.hasError()) {
+                ec.message.addMessage(out.confirmed == 1 ? '1 link confirmed' : (out.confirmed || 0) + ' links confirmed', 'success')
+                if ((out.skipped || []).length) ec.message.addMessage('Left as they are: ' + out.skipped.join(', '), 'warning')
+            }
             ]]></script></actions>
         <default-response url=".."/>
         <error-response url=".."/>

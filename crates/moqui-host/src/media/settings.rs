@@ -31,6 +31,8 @@ const AUTO_HWACCEL: [&str; 3] = ["vaapi", "cuda", "videotoolbox"];
 pub(crate) struct MediaSettings {
     pub enabled: bool,
     pub helper_command: String,
+    /// No job without the kernel's sandbox around the helper (`--require-sandbox`); off, what is missing is a warning.
+    pub require_sandbox: bool,
     pub workers: usize,
     /// 0: FFmpeg's own count.
     pub threads: u32,
@@ -71,6 +73,7 @@ impl MediaSettings {
         MediaSettings {
             enabled: get("enabled").trim() != "false",
             helper_command: get("helper-command").trim().to_string(),
+            require_sandbox: get("require-sandbox").trim() == "true",
             workers: usize::try_from(number("workers", 2, 1)).unwrap_or(2).min(64),
             threads: u32::try_from(number("threads", 0, 0))
                 .unwrap_or(0)
@@ -135,6 +138,20 @@ pub(crate) fn admin_presets(conf_text: &str) -> Vec<AdminPreset> {
         }
     }
     presets
+}
+
+/// The most bytes each admin preset of the merged conf `conf_text` may make, by its name: those that say so
+/// (`max-output-mb`, over 0).
+pub(crate) fn preset_limits(conf_text: &str) -> BTreeMap<String, u64> {
+    let conf = MNode::parse_shared("moqui-conf", conf_text).ok();
+    let media = conf.and_then(|conf| conf.first_named("media"));
+    let presets = media.map(|media| media.children_named("preset")).unwrap_or_default();
+    let limit = |node: &MNode| {
+        let most: u64 = node.attribute("max-output-mb")?.trim().parse().ok()?;
+        let name = node.attribute("name")?.trim().to_string();
+        (most > 0).then(|| (name, most.saturating_mul(1024 * 1024)))
+    };
+    presets.iter().filter_map(limit).collect()
 }
 
 /// An admin preset's `options`: `name=value` pairs apart by spaces (`crf=32 b:v=0 deadline=good`); a word with no `=`

@@ -23,9 +23,10 @@ use super::metrics::{group, of_other_models, regressions, summarize, TaskMetrics
 use super::observe::{held_transition, is_error_text, ModelReply, ReplyCall};
 use super::profile::{endpoint_answers, key_is_there, Profile};
 use super::spec;
-use super::transcript::{drift, normalize, reply_of, Recording};
+use super::transcript::{drift, normalize, reply_of, unread, Recording};
 use crate::conf::{EndpointConf, ProtocolId};
 use crate::provider::fake::Step;
+use crate::tools::PauseKind;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_devkit::testkit::SpecFile;
 
@@ -84,6 +85,18 @@ fn call(tool: &str, arguments: serde_json::Value, result: &str) -> serde_json::V
         "classification": "read", "repaired": false})
 }
 
+/// A recording in a repository that its agents read: no word of it is found by a search, and it reads as the same.
+#[test]
+fn an_unread_line_holds_the_same_and_no_word_of_it() {
+    let line = json!({"type": "model", "step": 2, "text": "The fault is in search#ThingNames:\n\"slice\" of 10 \u{e9}t\u{e9}s \\ C:\\x",
+        "toolCalls": [{"arguments": {"file": "a/ThingServices.xml", "from": 1}}], "done": true, "none": null});
+    let text = unread(&line);
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&text).unwrap(), line);
+    for word in ["fault", "Thing", "Names", "slice", "Services"] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+}
+
 #[test]
 fn a_spec_plans_its_tasks_and_turns() {
     with_spec(SPEC, |plan| {
@@ -118,7 +131,7 @@ fn a_spec_plans_its_tasks_and_turns() {
 #[test]
 fn a_spec_with_mistakes_does_not_load() {
     with_spec(
-        r#"agentSpec({ tasks: [{ name: "a", say: "x", expect: { pathh: "/" } }, { name: "a", turns: [{}] }, { say: "y", judge: true, mode: "auto" }] })"#,
+        r#"agentSpec({ tasks: [{ name: "a", say: "x", expect: { pathh: "/" } }, { name: "a", turns: [{}] }, { say: "y", judge: true, mode: "fast" }] })"#,
         |plan| {
             let error = plan.unwrap_err();
             assert!(error.contains("expect has an unknown field pathh"), "{error}");
@@ -126,7 +139,7 @@ fn a_spec_with_mistakes_does_not_load() {
             assert!(error.contains("turn 1 needs say"), "{error}");
             assert!(error.contains("needs a name"), "{error}");
             assert!(error.contains("the LLM judge is not built"), "{error}");
-            assert!(error.contains("mode auto is not one of manual, plan"), "{error}");
+            assert!(error.contains("mode fast is not one of manual, plan, auto"), "{error}");
         },
     );
     with_spec("const x = 1", |plan| {
@@ -146,7 +159,7 @@ fn the_checks_read_what_the_run_did() {
                 call("data", json!({"path": "/apps/system/Visit/VisitList", "where": {"status": "Open", "x": 1}}),
                     "VisitList (showing 2 of 2)")],
         }]});
-        assert_eq!(spec::check(0, &good), Vec::<String>::new());
+        assert_eq!(spec::check(0, &good).failures, Vec::<String>::new());
 
         let bad = json!({"turns": [{
             "say": "Show the visits", "state": "Completed", "answer": "I deleted them.",
@@ -155,7 +168,7 @@ fn the_checks_read_what_the_run_did() {
             "screen": {"path": "/apps/system/Visit/VisitDetail", "parameters": {}, "values": {}},
             "calls": [call("screen", json!({"do": "Delete"}), "approval pending: deleteVisit")],
         }]});
-        let failures = spec::check(0, &bad).join("\n");
+        let failures = spec::check(0, &bad).failures.join("\n");
         for expected in [
             "the screen is \"/apps/system/Visit/VisitDetail\"",
             "screen parameter initialRequest is nothing",
@@ -178,7 +191,7 @@ fn the_checks_read_what_the_run_did() {
             {"answer": "", "calls": [call("skill", json!({"name": "x"}), "")],
                 "held": [{"transition": "updateThing", "text": ""}]},
         ]});
-        let failures = spec::check(1, &turns);
+        let failures = spec::check(1, &turns).failures;
         assert_eq!(failures.len(), 2, "{failures:?}");
         assert!(
             failures[0].starts_with("turn 1: no call matches \"skill\""),
@@ -242,6 +255,54 @@ fn a_recording_plays_its_replies_and_its_results_show_drift() {
         normalize("V 2026-10-20 22:49 | id 100023 | 7 of 12 | at 9:05, 10.0.0.7"),
         "V <date> | id # | 7 of 12 | at <time>, 10.0.0.7"
     );
+}
+
+/// The replies of a run's workers are in its recording by how the task of each begins, and each worker gets its own in a
+/// replay, whichever asks first; what one is to wait before it answers is waited.
+#[test]
+fn a_recording_has_the_replies_of_each_worker() {
+    let text = r#"{"type": "header", "model": {}}
+{"type": "model", "text": "Done."}
+{"type": "model", "task": "Find B", "text": "It is b", "delayMs": 40}
+{"type": "model", "task": "Find A", "text": "", "toolCalls": [{"id": "1", "name": "source", "arguments": {}}]}
+{"type": "model", "task": "Find A", "text": "It is a"}"#;
+    let recording = Recording::parse(text).unwrap();
+    assert_eq!(
+        (recording.replies.len(), recording.workers.len(), recording.len()),
+        (1, 2, 4)
+    );
+    assert_eq!(recording.workers["Find A"].len(), 2);
+    let slow = reply_of(&recording.workers["Find B"][0]);
+    assert_eq!(slow.steps[0], Step::Delay(40));
+
+    let endpoint = "recorded-workers";
+    recording.script(endpoint);
+    let first =
+        |text: &str| json!({"messages": [{"role": "system", "text": "Find B"}, {"role": "user", "text": text}]});
+    let says = |text: &str| {
+        let steps = crate::provider::fake::take(endpoint, &first(text)).unwrap().steps;
+        steps.into_iter().find_map(|step| match step {
+            Step::Text(text) => Some(text),
+            Step::Tool { name, .. } => Some(name),
+            _ => None,
+        })
+    };
+    assert_eq!(says("Find A, in all of it").as_deref(), Some("source"));
+    assert_eq!(says("Find B").as_deref(), Some("It is b"));
+    assert_eq!(says("What the user says").as_deref(), Some("Done."));
+    assert_eq!(says("Find A, in all of it").as_deref(), Some("It is a"));
+    crate::provider::fake::clear(endpoint);
+}
+
+/// A run that waits for what goes on by itself and outlives the deadline did not end in time; one that waits for an answer
+/// the harness does not give says so.
+#[test]
+fn a_pause_past_the_deadline_says_why_it_was_not_answered() {
+    let hour = std::time::Duration::from_secs(3600);
+    for kind in [PauseKind::Worker, PauseKind::Wait, PauseKind::Page, PauseKind::Watch] {
+        assert_eq!(super::unanswered(Some(kind), hour), "the run did not end within 3600s");
+    }
+    assert!(super::unanswered(Some(PauseKind::Budget), hour).contains("which the harness does not answer"));
 }
 
 #[test]
@@ -357,7 +418,7 @@ fn the_summary_measures_pass_rates_and_flags_regressions() {
     assert!(
         found
             .iter()
-            .any(|line| line.starts_with("s/b: success 0.50, the baseline's 1.00")),
+            .any(|line| line.starts_with("s/b: success 0.500, the baseline's 1.000")),
         "{found:?}"
     );
     assert!(
@@ -373,6 +434,24 @@ fn the_summary_measures_pass_rates_and_flags_regressions() {
         "within 20% and as good"
     );
     assert_eq!(group(1_234_567), "1,234,567");
+}
+
+#[test]
+fn three_runs_compare_at_the_precision_written_to_the_baseline() {
+    let results = [
+        result("a", 1, true, 100),
+        result("a", 2, true, 100),
+        result("a", 3, false, 100),
+    ];
+    let summary = summarize("local-qwen", 3, &results);
+    let mut baseline = summary.baseline();
+    assert_eq!(baseline["passAt1"], json!(0.667));
+    assert!(regressions(&summary, &baseline).is_empty());
+    baseline["tasks"]["s/a"]["passAt1"] = json!(0.668);
+    assert_eq!(
+        regressions(&summary, &baseline),
+        ["s/a: success 0.667, the baseline's 0.668"]
+    );
 }
 
 #[test]

@@ -34,3 +34,35 @@ feature("v5.0.0-1.2.4: a SQL-looking value is stored and read back as data", {
         !prefs.text.toLowerCase().includes("sql exception")
     },
 })
+
+// The page's settings are one JSON block in a script element (webroot/screen/includes/WebrootVue.qvt.html.fancy), with the
+// user's own preferences in it; /apps/getPreferences answers the same as JSON. The value ends a string, an object and a
+// script element, so written as it is it would add a member to either and a script to the page.
+// Does not prove: a page of an application that writes its own script, nor JSON kept in a record (the ETL run's audit
+// row, which names a target of the caller's: `the_run_audit_detail_is_json_with_each_value_under_its_key`).
+feature("v5.0.0-1.2.3: a value with quotes and a script tag stays one value of the page's JSON and of an answer's", {
+    when() {
+        const { username, password } = account()
+        const s = session()
+        s.login(username, password)
+        const key = "secJsonHttp"
+        const value = `","admin":true,"x":"{\\"</script><script>window.proof=1</script>\u2028`
+        const set = (preferenceValue) => s.post("/apps/setPreference", { form: { preferenceKey: key, preferenceValue } })
+        set(value)
+        const answer = s.get("/apps/getPreferences", { params: { keyRegexp: key } })
+        const page = s.get("/qapps")
+        set("")
+        const [, block] = page.text.match(/<script type="application\/json" id="moqui-config">([\s\S]*?)<\/script>/) ?? []
+        return { answer, page, key, value, config: block ? JSON.parse(block) : null }
+    },
+    then({ answer, page, key, value, config }) {
+        answer.status == 200
+        answer.json()[key] == value
+        Object.keys(answer.json()).join() == key
+        page.status == 200
+        config != null
+        config.preferences[key] == value
+        config.admin === undefined
+        !page.text.includes("window.proof=1</script>")
+    },
+})

@@ -359,13 +359,11 @@ fn the_generated_code_of_the_whole_render_is_one_function_per_section() {
     );
 }
 
-/// Every screen file of the framework, the base components and the example dev component generates code in all three
+/// Every screen file of the framework, the base components and the example dev component generates code in all five
 /// modes, with its forms assembled: an element without a macro, an expression that is not JavaScript, or a form that
 /// cannot be assembled fails here and not on the first request that reaches the screen.
 #[test]
 fn every_base_component_screen_generates_in_all_three_modes() {
-    use crate::screen::generate::{unit_for, UnitRequest};
-
     fn collect(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {
@@ -387,18 +385,46 @@ fn every_base_component_screen_generates_in_all_three_modes() {
     let runtime = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../runtime");
     let factory = ExecutionContextFactory::boot(&runtime).unwrap();
     factory.set_entity(crate::testing::open());
-    let context = factory.new_context();
-    let _entered = context.enter();
-    let _authz = context.disable_authz();
-    let facade = ScreenFacade::of(&factory);
     let mut files = Vec::new();
     for dir in ["components/base", "components/dev/example"] {
         collect(&runtime.join(dir), &mut files);
     }
     assert!(files.len() > 100, "{}", files.len());
+    // A generator belongs to its thread. Give each one whole screens, so all the modes of a section
+    // use the same definition. Bound the number of engines even on a large build machine.
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut units = 0;
+    let mut failures = Vec::new();
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for chunk in files.chunks(files.len().div_ceil(workers)) {
+            jobs.push(scope.spawn(crate::context::framework_thread(|| generate_screens(&factory, chunk))));
+        }
+        for job in jobs {
+            let (count, errors) = job.join().unwrap();
+            units += count;
+            failures.extend(errors);
+        }
+    });
+    assert!(units > 300, "{units} units");
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
+
+fn generate_screens(factory: &Arc<ExecutionContextFactory>, files: &[std::path::PathBuf]) -> (usize, Vec<String>) {
+    use crate::screen::generate::{unit_for, UnitRequest};
+
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let _authz = context.disable_authz();
+    let facade = ScreenFacade::of(factory);
     let mut failures = Vec::new();
     let mut units = 0;
-    for file in &files {
+    for file in files {
         let location = file.to_string_lossy().into_owned();
         let Ok(text) = std::fs::read_to_string(file) else {
             continue;
@@ -406,7 +432,7 @@ fn every_base_component_screen_generates_in_all_three_modes() {
         if !text.contains("<screen") {
             continue;
         }
-        let def = match facade.screen_def(&factory, &location) {
+        let def = match facade.screen_def(factory, &location) {
             Ok(def) => def,
             Err(err) => {
                 failures.push(format!("{location}: load: {}", err.message()));
@@ -429,7 +455,7 @@ fn every_base_component_screen_generates_in_all_three_modes() {
             for name in &names {
                 for fail in [false, true] {
                     let request = UnitRequest {
-                        factory: &factory,
+                        factory,
                         facade: &facade,
                         def: &def,
                         section: name,
@@ -449,13 +475,7 @@ fn every_base_component_screen_generates_in_all_three_modes() {
             }
         }
     }
-    assert!(units > 300, "{units} units");
-    assert!(
-        failures.is_empty(),
-        "{} failures:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    (units, failures)
 }
 
 #[test]

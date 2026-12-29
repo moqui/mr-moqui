@@ -33,6 +33,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.DbResourceFile" short-alias="file" mutable="true"/>
         <relationship type="many" related="moqui.resource.DbResourceFileHistory" short-alias="histories">
             <key-map field-name="resourceId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.resource.DbResource">
+            <key-map field-name="parentResourceId" related="resourceId"/></relationship>
         <index name="DB_RES_PARENT"><index-field name="parentResourceId"/></index>
         <index name="DB_RES_PAR_FN" unique="true"><index-field name="parentResourceId"/><index-field name="filename"/></index>
     </entity>
@@ -72,7 +74,9 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- Git repositories for git:// resource locations (crates/moqui-git, docs/data/Revision-Management.md).
         No Java counterpart. The repositoryId is the first segment of a location: git://<repositoryId>/<path>. -->
-    <entity entity-name="GitRepository" package="moqui.resource" use="nontransactional" short-alias="gitRepositories">
+    <!-- hemp: framework:data-statement/Repository#d4wxy -->
+    <entity entity-name="GitRepository" package="moqui.resource" use="nontransactional" short-alias="gitRepositories"
+            generic-access="read">
         <field name="repositoryId" type="id" is-pk="true"/>
         <field name="repositoryPath" type="text-medium"><description>The path git URLs carry (moqui/mr-moqui):
             /git/[repositoryPath].git, SSH [repositoryPath].git and, on a public-site host, the page URL. Unique; one to
@@ -97,11 +101,21 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="branch" type="text-short"><description>The branch locations read and write; main when empty</description></field>
         <field name="localPath" type="text-medium"><description>The bare repository directory for remote and local
             kinds: a name under runtime/git (git/NAME or NAME), or an absolute path under a root git-server@repository-roots
-            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/archive/Sealed-Secrets.md §3.7)</description></field>
+            lists; runtime/git/repositoryId when empty. Anything else is refused (plans/archive/Sealed-Secrets.md §3.7).
+            Set by a holder of GIT_REPOSITORY_ADMIN or the system only (Git.eecas.xml)</description></field>
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"><description>HTTPS password or token for fetch</description></field>
         <field name="fetchIntervalMinutes" type="number-integer"><description>For remote: fetch#AllGitRepositories
             fetches this repository when this long has passed since the last fetch; never when empty</description></field>
+        <field name="fetchDepth" type="number-integer"><description>For remote: only the last so many commits of each
+            branch and tag are kept, as of each fetch; all of the history when empty or 0. A clone of the mirror is
+            shallow there too.</description></field>
+        <field name="fetchRefPattern" type="text-long"><description>For remote: comma separated patterns of the branches
+            and tags kept (refs/heads/*, main, refs/tags/v*), and HEAD for the remote's default branch; every branch and
+            tag when empty</description></field>
+        <field name="mirrorSetId" type="id"><description>The mirror set that made this repository, whose pace and
+            pauses its fetches follow (GitMirrorSet); empty for one made by a person. Its fetches run no gitECA rules, and
+            find#GitRepositories leaves it out unless asked.</description></field>
         <!-- pushMirrorRemoteId, pushMirrorRefs, lastPushMirrorDate and lastPushMirrorError are gone with push#GitMirror: a
             push mirror is a GitRepositoryMirror row, the one mechanism (plans/archive/Data-Model-Review.md, fault B9) -->
         <!-- headCommitId, lastUpdateDate, lastFetchDate, lastFetchError, objectCount, storedBytes, lastGcDate and
@@ -111,6 +125,9 @@ along with this software (see the LICENSE.md file). If not, see
             read only, pushes, ref writes, merges and writes refused, left out of find#GitRepositories unless asked</description></field>
         <field name="defaultMergeMethodEnumId" type="id"><description>How a merge request merges by default: GmmMerge
             (a merge commit, the default when empty) or GmmSquash</description></field>
+        <field name="pipelinesEnabled" type="text-indicator"><description>Whether the repository's pipelines run
+            (docs/interfaces/Pipelines.md): Y or N; when empty they do, unless the repository is the storage of a drive or a
+            wiki space. Set by update#GitRepository</description></field>
         <field name="forkOfRepositoryId" type="id"><description>The repository this one was forked from
             (fork#GitRepository); empty for one that is no fork</description></field>
         <field name="forkNetworkId" type="id"><description>The root repository of the fork network this one is in: the
@@ -125,7 +142,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="many" related="moqui.resource.GitRef" short-alias="refs"><key-map field-name="repositoryId"/></relationship>
         <relationship type="one-nofk" title="DefaultMergeMethod" related="moqui.basic.Enumeration" short-alias="defaultMergeMethod">
             <key-map field-name="defaultMergeMethodEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="ForkOf" related="moqui.resource.GitRepository">
+            <key-map field-name="forkOfRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="ForkNetwork" related="moqui.resource.GitRepository">
+            <key-map field-name="forkNetworkId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" related="moqui.resource.GitMirrorSet"/>
         <index name="GIT_REPO_PATH_KEY" unique="true"><index-field name="repositoryPathKey"/></index>
+        <index name="GIT_REPO_MIRROR_SET"><index-field name="mirrorSetId"/></index>
         <index name="GIT_REPO_NETWORK"><index-field name="forkNetworkId"/></index>
         <index name="GIT_REPO_FORK_OF"><index-field name="forkOfRepositoryId"/></index>
         <seed-data>
@@ -147,6 +170,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastFetchDate" type="date-time"/>
         <field name="lastFetchError" type="text-long"><description>Why the last fetch of a remote kind failed; empty after
             one that worked</description></field>
+        <field name="fetchFailCount" type="number-integer"><description>Fetches that failed in a row since the last that
+            worked: the job tries again after 15 minutes, then twice as long each time, up to the interval</description></field>
+        <field name="fetchedDepth" type="number-integer"><description>The fetchDepth of the last fetch that worked, 0 for
+            all of the history</description></field>
+        <field name="remoteBranch" type="text-medium"><description>For a remote whose row named no branch: the remote's
+            default branch, as its last fetch set it on the row. While the row's branch is still this one it follows the
+            remote's.</description></field>
         <field name="objectCount" type="number-integer"><description>For db: GitObject rows after the last
             gc#GitRepositories</description></field>
         <field name="storedBytes" type="number-integer"><description>For db: bytes of objectData after the last
@@ -165,6 +195,76 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="repositoryId"/></member-entity>
         <alias-all entity-alias="REPO"><exclude field="accessToken"/></alias-all>
         <alias-all entity-alias="RST"><exclude field="repositoryId"/></alias-all>
+    </view-entity>
+    <entity entity-name="GitMirrorSet" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
+        <description>A mirror set in use: a list of repositories a component's git-mirrors.xml names, kept as remote
+            repositories with the options chosen here (store#MirrorSet, docs/interfaces/Git-Hosting.md Mirror sets). The
+            fetch job fetches its repositories one at a time with a wait between them. No Java counterpart.</description>
+        <field name="mirrorSetId" type="id" is-pk="true"/>
+        <field name="componentName" type="text-medium"><description>The component whose git-mirrors.xml has the set</description></field>
+        <field name="setName" type="text-medium"><description>The set's name in that file</description></field>
+        <field name="fetchIntervalMinutes" type="number-integer"><description>How often each repository is fetched again;
+            when empty each is fetched once</description></field>
+        <field name="fetchDepth" type="number-integer"><description>GitRepository.fetchDepth of its repositories</description></field>
+        <field name="fetchRefPattern" type="text-long"><description>GitRepository.fetchRefPattern of its repositories</description></field>
+        <field name="waitSeconds" type="number-integer"><description>The seconds from the end of one fetch to the start of
+            the next; 10 when empty</description></field>
+        <field name="directory" type="text-medium"><description>Where its clones are, as [host]/[owner]/[name].git: an
+            absolute path under a root git-server@repository-roots lists; each under runtime/git when empty</description></field>
+        <field name="minFreeGb" type="number-integer"><description>No fetch starts while the disk of the clones has less
+            than so many GB (10^9 bytes) free; 0 or empty: no limit</description></field>
+        <field name="paused" type="text-indicator"><description>Y: its repositories are not fetched by the job</description></field>
+        <field name="fetchRequestedDate" type="date-time"><description>When fetch#MirrorSet asked for every repository to be
+            fetched: each not fetched since is due</description></field>
+        <field name="heldReason" type="text-long"><description>Why the job last started no fetch of it (the disk is
+            nearly full); empty when it may</description></field>
+        <field name="createdByUserId" type="id"/>
+        <field name="createdDate" type="date-time"/>
+        <relationship type="many" related="moqui.resource.GitMirrorSetRepository" short-alias="repositories">
+            <key-map field-name="mirrorSetId"/></relationship>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <index name="GIT_MIRROR_SET_NAME" unique="true"><index-field name="componentName"/><index-field name="setName"/></index>
+    </entity>
+    <entity entity-name="GitMirrorSetRepository" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
+        <description>A repository of a mirror set. One repository is in every set whose file names its URL.</description>
+        <field name="mirrorSetId" type="id" is-pk="true"/>
+        <field name="repositoryId" type="id" is-pk="true"/>
+        <field name="url" type="text-medium"><description>The URL as the set's file has it</description></field>
+        <field name="ownFetchDepth" type="number-integer"><description>The depth the set's file gives this repository alone,
+            which it has whatever GitMirrorSet.fetchDepth is; empty: the set's</description></field>
+        <field name="ownFetchRefPattern" type="text-medium"><description>The branches and tags the set's file names for this
+            repository alone, as ownFetchDepth; empty: the set's</description></field>
+        <field name="droppedDate" type="date-time"><description>When the set's file was found not to name it any more; it is
+            kept and fetched all the same</description></field>
+        <relationship type="one" related="moqui.resource.GitMirrorSet"/>
+        <!-- no foreign key: delete#GitRepository removes this row first -->
+        <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
+        <index name="GIT_MSET_REPO"><index-field name="repositoryId"/></index>
+    </entity>
+    <view-entity entity-name="GitMirrorSetRepositoryAndState" package="moqui.resource">
+        <description>A repository of a mirror set with its row and state, for the lists of the set. ownerMirrorSetId is the
+            set that made it, empty for a mirror a person made.</description>
+        <member-entity entity-alias="GMSR" entity-name="moqui.resource.GitMirrorSetRepository"/>
+        <member-entity entity-alias="REPO" entity-name="moqui.resource.GitRepository" join-from-alias="GMSR">
+            <key-map field-name="repositoryId"/></member-entity>
+        <member-entity entity-alias="RST" entity-name="moqui.resource.GitRepositoryState" join-from-alias="GMSR" join-optional="true">
+            <key-map field-name="repositoryId"/></member-entity>
+        <alias-all entity-alias="GMSR"/>
+        <alias entity-alias="REPO" name="ownerMirrorSetId" field="mirrorSetId"/>
+        <alias entity-alias="REPO" name="repositoryPath"/>
+        <alias entity-alias="REPO" name="description"/>
+        <alias entity-alias="REPO" name="branch"/>
+        <alias entity-alias="REPO" name="localPath"/>
+        <alias entity-alias="REPO" name="fetchDepth"/>
+        <alias entity-alias="REPO" name="fetchIntervalMinutes"/>
+        <alias entity-alias="REPO" name="archivedDate"/>
+        <alias entity-alias="RST" name="headCommitId"/>
+        <alias entity-alias="RST" name="lastUpdateDate"/>
+        <alias entity-alias="RST" name="lastFetchDate"/>
+        <alias entity-alias="RST" name="lastFetchError"/>
+        <alias entity-alias="RST" name="fetchFailCount"/>
     </view-entity>
     <entity entity-name="GitRepositoryPathRedirect" package="moqui.resource" use="nontransactional">
         <description>A path a repository had before it was renamed or moved (set#GitRepositoryPath): git over HTTP, SSH
@@ -210,6 +310,8 @@ along with this software (see the LICENSE.md file). If not, see
             the base of every delta it keeps, and nothing reads the objects by their base, so it has no index either. -->
         <relationship type="one-nofk" title="DeltaBase" related="moqui.resource.GitObject" short-alias="deltaBase">
             <key-map field-name="repositoryId"/><key-map field-name="deltaBaseId" related="objectId"/></relationship>
+        <relationship type="one-nofk" title="Added" related="moqui.resource.GitRepository">
+            <key-map field-name="addedRepositoryId" related="repositoryId"/></relationship>
         <index name="GIT_OBJ_TYPE"><index-field name="objectType"/><index-field name="repositoryId"/>
             <index-field name="objectId"/></index>
         <index name="GIT_OBJ_BLOB"><index-field name="blobId"/></index>
@@ -243,6 +345,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="source" type="text-short"><description>push, fetch, import or write</description></field>
         <field name="transport" type="text-short"><description>http, ssh or internal</description></field>
         <field name="userId" type="id"><description>Who pushed or wrote; empty for a fetch run by a job</description></field>
+        <field name="agentId" type="id"><description>The agent that made the change in the user's name, _NA_ for one not named
+            (ec.user.agentAtWork); empty for a person's own</description></field>
+        <field name="narrowScope" type="text-short"><description>The scope of the narrow credential (an app password, an
+            access token) the change was made by: its events run with what that credential may; empty for a whole sign-in</description></field>
         <field name="remoteAddress" type="text-short"/>
         <field name="updateDate" type="date-time"/>
         <field name="priorTips" type="text-very-long"><description>The ids every ref pointed to before the change,
@@ -260,8 +366,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="attemptCount" type="number-integer"><description>The runs of its rules, a Run again
             included</description></field>
         <field name="processedDate" type="date-time"/>
+        <field name="pushersLeftOut" type="text-indicator"><description>Y when not every commit it brought has its
+            GitCommitPush: there were more than git-server eca-max-commits, or the note failed. Who pushed those is read
+            from this row and its refs, so clean#GitUpdates keeps it, and gc#GitRepositories what the refs name. N when
+            each has; empty before its events ran, and for a change with no user</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="many" related="moqui.resource.GitUpdateRef" short-alias="refs"><key-map field-name="updateId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="GIT_UPDATE_STATUS"><index-field name="ecaStatus"/></index>
         <index name="GIT_UPDATE_REPO"><index-field name="repositoryId"/><index-field name="updateDate"/></index>
         <index name="GIT_UPDATE_USER"><index-field name="userId"/><index-field name="updateDate"/></index>
@@ -277,6 +388,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="updateId" type="id"/>
         <field name="pushDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" related="moqui.resource.GitUpdate"/>
     </entity>
     <entity entity-name="GitUpdateRef" package="moqui.resource" use="nontransactional" cache="never">
         <field name="updateId" type="id" is-pk="true"/>
@@ -291,6 +404,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- Hosting and code review (docs/interfaces/Git-Hosting.md: Commit statuses, Webhooks, Branch rules, Merge requests). No Java
         counterpart. Entity filters do not apply to moqui.* entities: these rows are read through the services of
         org.moqui.git.GitServices and GitReviewServices, which check the repository's rights. -->
+    <!-- hemp: framework:data-statement/Repository#dac1f -->
     <entity entity-name="GitCommitStatus" package="moqui.resource" use="nontransactional" cache="never">
         <description>A check of a commit posted by outside CI (create#GitCommitStatus, or POST
             /rest/s1/moqui/git/{repositoryId}/commits/{commitId}/statuses in GitHub's status shape): the latest of a
@@ -299,7 +413,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="context" type="text-medium"><description>What checked it (ci/build); default when empty</description></field>
-        <field name="state" type="text-short"><description>pending, success, failure or error</description></field>
+        <field name="stateCode" type="text-short"><description>pending, success, failure or error (GitHub's words)</description></field>
         <field name="targetUrl" type="text-medium"><description>The run, on the CI server</description></field>
         <field name="description" type="text-medium"/>
         <field name="createdByUserId" type="id"/>
@@ -309,7 +423,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="GIT_STATUS_COMMIT"><index-field name="repositoryId"/><index-field name="commitId"/></index>
     </entity>
-    <entity entity-name="GitWebhook" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Repository#drewq -->
+    <entity entity-name="GitWebhook" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>An outside URL called on a repository's events (push, tag, merge_request) with a JSON body signed
             by HMAC-SHA256 of the secret (X-Hub-Signature-256): each delivery a SystemMessage of type GitWebhook,
             retried by retry#GitWebhookDeliveries, its attempts the delivery log.</description>
@@ -317,7 +432,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"/>
         <field name="url" type="text-medium"><description>http or https; an internal address is refused</description></field>
         <field name="secret" type="text-medium" encrypt="true"/>
-        <field name="events" type="text-medium"><description>Comma separated: push, tag, merge_request; all when empty</description></field>
+        <field name="events" type="text-long"><description>Comma separated: push, tag, merge_request; all when empty</description></field>
         <field name="disabled" type="text-indicator"><description>Y: no deliveries; empty is enabled (the services'
             active, inverted)</description></field>
         <field name="description" type="text-medium"/>
@@ -326,6 +441,8 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- lastDeliveryDate and lastDeliveryStatus are GitWebhookState's: an attempt does not rewrite the webhook
             (plans/archive/Data-Model-Review.md D4) -->
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
         <index name="GIT_HOOK_REPO"><index-field name="repositoryId"/></index>
         <seed-data>
             <moqui.service.message.SystemMessageType systemMessageTypeId="GitWebhook" description="Git Webhook Delivery"
@@ -343,7 +460,9 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- no foreign key: a webhook is deleted by its repository's delete, which removes this row first -->
         <relationship type="one-nofk" related="moqui.resource.GitWebhook"/>
     </entity>
-    <entity entity-name="GitRepositoryMirror" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Repository#d4wxy -->
+    <entity entity-name="GitRepositoryMirror" package="moqui.resource" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A push mirror of a repository (store#GitRepositoryMirror, docs/interfaces/Git-Hosting.md Push
             mirrors): another server the refs its patterns cover are pushed to, each forced to the local value, after
             each change and from a queue with back-off (nextAttemptDate, run#GitRepositoryMirrors). One push of a mirror
@@ -360,7 +479,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostKeyHash" type="text-medium"><description>For ssh: OpenSSH's fingerprint of the server's pinned
             host key, "SHA256:" and the unpadded base64 of the SHA-256 of the key's wire bytes (not hex); the services'
             hostKeyFingerprint</description></field>
-        <field name="refPattern" type="text-medium"><description>Comma separated patterns of branches and tags
+        <field name="refPattern" type="text-long"><description>Comma separated patterns of branches and tags
             (refs/heads/*, main, refs/tags/v*, main:mirror); every branch and tag when empty</description></field>
         <field name="deleteRefs" type="text-indicator"><description>Y: refs of the mirror the patterns cover that are gone
             here are deleted there</description></field>
@@ -368,8 +487,9 @@ along with this software (see the LICENSE.md file). If not, see
             enabled, inverted)</description></field>
         <field name="createdByUserId" type="id"/>
         <field name="credentialUserId" type="id"><description>Who stored it, or last gave its credential: told when its
-            pushes start to fail (notification topic GitMirrorFailure). Its pushes are held to this user's delete right
-            on the repository: one who lost it pauses the mirror (disabled Y) instead of using the credential.</description></field>
+            pushes start to fail, and with those who manage the repository when it is paused (notification topic
+            GitMirrorFailure). Its pushes are held to this user's delete right on the repository: one who lost it pauses
+            the mirror (disabled Y) instead of using the credential.</description></field>
         <field name="storedAuthzDisabled" type="text-indicator"><description>Y when it (or its credential) was stored
             with authorization disabled, by the application: its pushes are not held to credentialUserId's right</description></field>
         <field name="createdDate" type="date-time"/>
@@ -379,9 +499,15 @@ along with this software (see the LICENSE.md file). If not, see
             empty after one that worked</description></field>
         <field name="nextAttemptDate" type="date-time"><description>When it is to be pushed: now when a push is asked
             for, later after a failure; empty when it is current</description></field>
+        <field name="pushRequestId" type="id"><description>Identifies the latest request even when two pushes
+            are requested in the same millisecond. Retries keep the same id.</description></field>
         <field name="attemptCount" type="number-integer"><description>Failures in a row since the last push that worked</description></field>
         <field name="lastAttemptDate" type="date-time"><description>When the last push started, whether it worked or not</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
+        <relationship type="one-nofk" title="CreatedBy" related="moqui.security.UserAccount">
+            <key-map field-name="createdByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="Credential" related="moqui.security.UserAccount">
+            <key-map field-name="credentialUserId" related="userId"/></relationship>
         <index name="GIT_MIRROR_REPO"><index-field name="repositoryId"/></index>
         <index name="GIT_MIRROR_NEXT"><index-field name="nextAttemptDate"/></index>
         <seed-data>
@@ -389,7 +515,8 @@ along with this software (see the LICENSE.md file). If not, see
                     typeString="danger" showAlert="Y" persistOnSend="Y" receiveNotifications="Y"/>
         </seed-data>
     </entity>
-    <entity entity-name="GitBranchRule" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Repository#djrrq -->
+    <entity entity-name="GitBranchRule" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A protected branch (or tag) of a repository, enforced by the git server before a pushed ref moves and
             by the ref and merge services: a pattern that starts with refs/ is matched against the full ref name, any
             other against a branch's name, * any run of characters. Writes through git:// by users with the update
@@ -404,16 +531,28 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="requiredApprovals" type="number-integer"/>
         <field name="dismissStaleApprovals" type="text-indicator"><description>A new head of the source sets its
             approvals back to requested</description></field>
-        <field name="requiredStatusContexts" type="text-medium"><description>Comma separated commit status contexts that
+        <field name="excludePusherApprovals" type="text-indicator"><description>The approval of a user who pushed commits
+            the merge would bring does not count, until another user's approval covers these commits</description></field>
+        <field name="requiredStatusContexts" type="text-long"><description>Comma separated commit status contexts that
             must be success on the head before a merge</description></field>
-        <field name="allowedMergeMethods" type="text-medium"><description>Comma separated GitMergeMethod enumIds; any
+        <field name="allowedMergeMethods" type="text-long"><description>Comma separated GitMergeMethod enumIds; any
             when empty</description></field>
-        <field name="pushUserGroupId" type="id"><description>Only members of this group may push directly</description></field>
+        <field name="pushUserGroupId" type="id"><description>Only members of this group may push directly, and merge a
+            merge request where no rule of the ref asks for an approval</description></field>
+        <field name="protectedPaths" type="text-long"><description>Comma separated path patterns (* any run of
+            characters, / too): a merge request that changes a file one names needs an approval of its current head by
+            a member of pathApproverGroupId, or with none by who maintains the repository, whatever
+            dismissStaleApprovals says</description></field>
+        <field name="pathApproverGroupId" type="id"><description>The group whose members, and nobody else, approve a
+            change of protectedPaths; none: who maintains the repository (the delete right)</description></field>
         <relationship type="one" related="moqui.resource.GitRepository"/>
         <relationship type="one-nofk" title="Push" related="moqui.security.UserGroup">
             <key-map field-name="pushUserGroupId" related="userGroupId"/></relationship>
+        <relationship type="one-nofk" title="PathApprover" related="moqui.security.UserGroup">
+            <key-map field-name="pathApproverGroupId" related="userGroupId"/></relationship>
         <index name="GIT_RULE_REPO"><index-field name="repositoryId"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Repository#do2yf -->
     <entity entity-name="GitMergeRequest" package="moqui.resource" use="nontransactional" cache="never">
         <description>A request to merge a source branch into a target branch of one repository, reviewed by the users of
             GitMergeRequestReviewer (org.moqui.git.GitReviewServices). headCommitId and mergeability are kept by
@@ -452,7 +591,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mergeMethodEnumId" type="id"><description>The method it merges by: the repository's default when empty</description></field>
         <field name="deleteSourceBranch" type="text-indicator"/>
         <field name="mergedDate" type="date-time"/>
-        <field name="mergedByUserId" type="id"/>
+        <field name="mergedByUserId" type="id"><description>Who merged it: by merge#MergeRequest, or with the push that brought its head to
+            the target (mergeUpdateId); empty when that is not known, and for a change that no user made</description></field>
+        <field name="mergeUpdateId" type="id"><description>The change (GitUpdate) of the target that brought the head, when that merged it and
+            not merge#MergeRequest</description></field>
         <field name="mergeCommitId" type="text-medium"/>
         <field name="closedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.GitRepository"/>
@@ -465,6 +607,12 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="authorUserId" related="userId"/></relationship>
         <relationship type="many" related="moqui.resource.GitMergeRequestReviewer" short-alias="reviewers">
             <key-map field-name="mergeRequestId"/></relationship>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one-nofk" title="ImportedBy" related="moqui.security.UserAccount">
+            <key-map field-name="importedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="MergedBy" related="moqui.security.UserAccount">
+            <key-map field-name="mergedByUserId" related="userId"/></relationship>
         <index name="GIT_MR_NUM" unique="true"><index-field name="repositoryId"/><index-field name="mergeRequestNum"/></index>
         <index name="GIT_MR_SOURCE"><index-field name="repositoryId"/><index-field name="sourceRef"/></index>
         <index name="GIT_MR_SOURCE_REPO"><index-field name="sourceRepositoryId"/><index-field name="sourceRef"/></index>
@@ -490,6 +638,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.Enumeration enumId="GmaMerged" enumTypeId="GitMergeability" enumCode="merged" sequenceNum="4" description="Already in the target"/>
         </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/Repository#do2yf -->
     <entity entity-name="GitMergeRequestReviewer" package="moqui.resource" use="nontransactional" cache="never">
         <description>A reviewer of a merge request and their latest review, at the head it was given on.</description>
         <field name="mergeRequestId" type="id" is-pk="true"/>
@@ -527,7 +676,10 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.resource.GitRepository"/>
         <relationship type="one" related="moqui.resource.ContentBlob" short-alias="blob">
             <key-map field-name="oid" related="blobId"/></relationship>
+        <relationship type="one-nofk" title="UploadedBy" related="moqui.security.UserAccount">
+            <key-map field-name="uploadedByUserId" related="userId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Drive#dhsyc -->
     <entity entity-name="ResourceLock" package="moqui.resource" use="transactional" cache="false">
         <description>A WebDAV write lock on a resource location (a file, or a folder and with depth infinity what is under
             it), which every writer on every member of a cluster keeps (crates/moqui-core/src/resource/locks.rs). The key
@@ -542,6 +694,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="depthInfinity" type="text-indicator"/>
         <field name="lockSeconds" type="number-integer"/>
         <field name="expireDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <view-entity entity-name="GitLfsObjectUsage" package="moqui.resource">
@@ -612,6 +765,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="userId" type="id"/>
         <field name="startedDate" type="date-time"/>
         <field name="lastActivityDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
     </entity>
 
     <!-- Rich-text images (ResourceServices upload#RichTextImage, POST /richTextImage; crates/moqui-core/src/service/images.rs).
@@ -646,7 +800,9 @@ along with this software (see the LICENSE.md file). If not, see
         recent) is keyed by drive and path, since a file of a git:// drive has no row of its own. Guide:
         docs/data/Revision-Management.md, "Drives". -->
 
-    <entity entity-name="ResourceDrive" package="moqui.resource" use="nontransactional" short-alias="resourceDrives">
+    <!-- hemp: framework:data-statement/Drive#dqyvr -->
+    <entity entity-name="ResourceDrive" package="moqui.resource" use="nontransactional" short-alias="resourceDrives"
+            generic-access="read">
         <description>A root location with an owner, members and a quota. The storage is the root's scheme: a personal or
             folder drive on the database tree (dbresource://, under the resource-facade@drive-root setting, dbresource://drive
             by default), a version-controlled drive or a mirror on git://repositoryId/ over the GitRepository of its kind
@@ -661,6 +817,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="repositoryId" type="id"><description>The GitRepository of a git:// drive</description></field>
         <field name="ownerUserId" type="id"/>
         <field name="quotaBytes" type="number-integer"><description>The most bytes the drive may hold; no limit when empty</description></field>
+        <field name="quotaFiles" type="number-integer"><description>The most files the drive may hold; no limit when empty</description></field>
         <field name="archivedDate" type="date-time"><description>An archived drive is read only and leaves the user's list</description></field>
         <field name="createdDate" type="date-time"/>
         <field name="indexedVersionName" type="text-short"><description>For a mirror: the commit its search documents
@@ -724,7 +881,8 @@ along with this software (see the LICENSE.md file). If not, see
                     fieldNameAlias="extractedText" fieldType="text" searchWeight="C"/>
         </seed-data>
     </entity>
-    <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional">
+    <!-- hemp: framework:data-statement/Drive#d49cz -->
+    <entity entity-name="ResourceDriveMember" package="moqui.resource" use="nontransactional" generic-access="read">
         <description>Who may open a drive besides its owner: a user or a user group, with RdpView, RdpEdit or RdpManage,
             from fromDate until thruDate.</description>
         <field name="resourceDriveMemberId" type="id" is-pk="true"/>
@@ -757,13 +915,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="sequenceNum" type="number-integer"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
     </entity>
-    <entity entity-name="ResourceShare" package="moqui.resource" use="nontransactional" cache="never">
+    <!-- hemp: framework:data-statement/Drive#dp275 -->
+    <entity entity-name="ResourceShare" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
         <description>A file or folder of a drive shared with a user, a user group, a party, or by link. A link's token is
             random and kept only as its hash (linkTokenHash); its password only as passwordHash. A share is current until
-            its expireDate, revokedDate, or (for an incoming share) declinedDate.</description>
+            its expireDate, revokedDate, or (for an incoming share) declinedDate, while its item is not in the trash
+            (trashId) and its maker may edit it (a link: manages the drive). Of a share with a group or a party each
+            member accepts or declines for themselves (ResourceShareDecline). createdByUserId is whose right the
+            share rests on: the user signed in when it is made, and through create# never another. Code that makes one for
+            somebody else sets it on the value (makeValue), and sets it to null for an application's own share, which works
+            with no maker to ask about.</description>
         <field name="resourceShareId" type="id" is-pk="true"/>
         <field name="driveId" type="id"/>
-        <field name="path" type="text-medium"><description>Relative to the drive's root; empty is the whole drive</description></field>
+        <field name="path" type="text-long"><description>Relative to the drive's root; empty is the whole drive</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <!-- who it is shared with: the one share field set (plans/archive/Data-Model-Review.md M8); share#Resource's
             sharedWith* parameters -->
@@ -777,7 +941,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="permissionEnumId" type="id"><description>RspView, RspEdit or RspUpload (a file drop)</description></field>
         <field name="expireDate" type="date-time"/>
         <field name="passwordHash" type="text-medium"/>
-        <field name="note" type="text-long"/>
+        <field name="comments" type="text-long"/>
         <field name="createdByUserId" type="id"/>
         <field name="createdDate" type="date-time"/>
         <field name="openedCount" type="number-integer"/>
@@ -786,9 +950,13 @@ along with this software (see the LICENSE.md file). If not, see
             against its file cap</description></field>
         <field name="uploadBytes" type="number-integer"><description>The bytes of those files, against its byte cap</description></field>
         <field name="revokedDate" type="date-time"/>
+        <!-- the answer to a share with one user; of one with a group or a party it is each member's (ResourceShareDecline) -->
         <field name="acceptedDate" type="date-time"/>
         <field name="declinedDate" type="date-time"/>
+        <field name="trashId" type="id"><description>The ResourceTrash item its file or folder went to the trash with: the
+            share gives nothing until that is restored, and ends when it is deleted for good</description></field>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
+        <relationship type="one-nofk" related="moqui.resource.ResourceTrash" short-alias="trash"/>
         <relationship type="one" title="ResourceSharePermission" related="moqui.basic.Enumeration" short-alias="permission">
             <key-map field-name="permissionEnumId"/></relationship>
         <relationship type="one-nofk" title="Creator" related="moqui.security.UserAccount" short-alias="createdBy">
@@ -798,7 +966,20 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.UserGroup" short-alias="userGroup"/>
         <index name="RES_SHARE_DRIVE"><index-field name="driveId"/></index>
         <index name="RES_SHARE_USER"><index-field name="userId"/></index>
+        <index name="RES_SHARE_MAKER"><index-field name="createdByUserId"/></index>
         <index name="RES_SHARE_TOKEN"><index-field name="linkTokenHash"/></index>
+    </entity>
+    <!-- hemp: framework:data-statement/Drive#dp275 -->
+    <entity entity-name="ResourceShareDecline" package="moqui.resource" use="nontransactional" cache="never" generic-access="read">
+        <description>A user's own answer to a share made with one of their groups or their party (accept#Share,
+            decline#Share). Declined it gives that user nothing, and the others what it gave.</description>
+        <field name="resourceShareId" type="id" is-pk="true"/>
+        <field name="userId" type="id" is-pk="true"/>
+        <field name="acceptedDate" type="date-time"/>
+        <field name="declinedDate" type="date-time"/>
+        <relationship type="one" related="moqui.resource.ResourceShare" short-alias="share"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <index name="RES_SHARE_DECL_USER"><index-field name="userId"/></index>
     </entity>
     <entity entity-name="ResourceFavorite" package="moqui.resource" use="nontransactional">
         <description>A file or folder a user starred, by its path in the drive. A path is no key (it changes with a rename
@@ -824,6 +1005,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="color" type="text-short"/>
         <relationship type="many" related="moqui.resource.ResourceTagMember" short-alias="members">
             <key-map field-name="resourceTagId"/></relationship>
+        <relationship type="one-nofk" title="Owner" related="moqui.security.UserAccount">
+            <key-map field-name="ownerUserId" related="userId"/></relationship>
         <index name="RES_TAG_OWNER"><index-field name="ownerUserId"/></index>
     </entity>
     <entity entity-name="ResourceTagMember" package="moqui.resource" use="nontransactional">
@@ -839,6 +1022,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="RES_TAGMEM_TAG_PATH" unique="true"><index-field name="resourceTagId"/><index-field name="driveId"/><index-field name="pathHash"/></index>
         <index name="RES_TAGMEM_PATH"><index-field name="driveId"/><index-field name="pathHash"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/Drive#dk26j -->
     <entity entity-name="ResourceTrash" package="moqui.resource" use="nontransactional">
         <description>A file or folder moved to a trash. In a drive (driveId), on the database tree it moved, with its
             history, into the drive's hidden trash folder (trashLocation); on a git:// drive it was deleted in one commit,
@@ -854,7 +1038,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="restoreServiceName" type="text-medium"><description>For a records-drive entry whose owner also removed an
             attachment relation, the owning server service to restore both. Takes trashId and returns driveId and path.
             Only the server removing the attachment sets it. Unset for ordinary drive and root trash.</description></field>
-        <field name="path" type="text-medium"><description>Where it was, relative to the drive's root; with no driveId its
+        <field name="path" type="text-long"><description>Where it was, relative to the drive's root; with no driveId its
             whole dbresource:// location</description></field>
         <field name="isDirectory" type="text-indicator"/>
         <field name="trashedDate" type="date-time"/>
@@ -871,7 +1055,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A file a user opened or changed lately, for FileServices.find#Recent</description>
         <field name="userId" type="id" is-pk="true"/>
         <field name="driveId" type="id" is-pk="true"/>
-        <field name="path" type="text-medium" is-pk="true"/>
+        <field name="pathHash" type="text-medium" is-pk="true"><description>The SHA-256 of path in lower-case hex
+            (ec.resource.digestText): a path is longer than a key takes</description></field>
+        <field name="path" type="text-long"><description>Relative to the drive's root</description></field>
         <field name="lastOpenedDate" type="date-time"/>
         <field name="lastModifiedDate" type="date-time"/>
         <relationship type="one" related="moqui.resource.ResourceDrive" short-alias="drive"/>
@@ -882,6 +1068,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- moqui.resource.wiki -->
     <!-- ========================================================= -->
 
+    <!-- hemp: framework:data-statement/WikiPageRecord#dtlyj -->
     <entity entity-name="WikiPage" package="moqui.resource.wiki" use="nontransactional">
         <field name="wikiPageId" type="id" is-pk="true"/>
         <field name="wikiSpaceId" type="id"/>
@@ -889,6 +1076,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="parentWikiPageId" type="id"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="createdByUserId" type="id"/>
+        <!-- hemp: framework:data-statement/WikiPageRecord#dolie -->
         <field name="publishedVersionName" type="text-short"/>
         <field name="restrictView" type="text-indicator"/>
         <field name="restrictUpdate" type="text-indicator"/>
@@ -899,6 +1087,8 @@ along with this software (see the LICENSE.md file). If not, see
             <key-map field-name="wikiPageId"/></relationship>
         <relationship type="many" related="moqui.resource.wiki.WikiPageCategoryMember" short-alias="categories">
             <key-map field-name="wikiPageId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.resource.wiki.WikiPage">
+            <key-map field-name="parentWikiPageId" related="wikiPageId"/></relationship>
         <index name="WIKIPAGE_SPCPTH" unique="true"><index-field name="wikiSpaceId"/><index-field name="pagePath"/></index>
     </entity>
     <entity entity-name="WikiPageAlias" package="moqui.resource.wiki" use="nontransactional">
@@ -920,6 +1110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.wiki.WikiPageCategory" short-alias="category"/>
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
     </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#dtlyj -->
     <entity entity-name="WikiPageHistory" package="moqui.resource.wiki" use="nontransactional" cache="never">
         <description>Who saved each version of a page (versionName) and the page's moves (oldPagePath, with oldWikiSpaceId
             when it came from another space). The versions themselves are the page file's: history rows on the database
@@ -935,7 +1126,20 @@ along with this software (see the LICENSE.md file). If not, see
             own note is kept with the version too: the commit message, or DbResourceFile.versionNote)</description></field>
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+        <relationship type="one-nofk" title="Old" related="moqui.resource.wiki.WikiSpace">
+            <key-map field-name="oldWikiSpaceId" related="wikiSpaceId"/></relationship>
     </entity>
+    <view-entity entity-name="WikiPageChangeLast" package="moqui.resource.wiki">
+        <description>When a user last saved or moved each page, or a page of each space, in one query: find by userId, select wikiPageId or
+            wikiSpaceId and lastChangeDate (grouped by it).</description>
+        <member-entity entity-alias="WPH" entity-name="moqui.resource.wiki.WikiPageHistory"/>
+        <member-relationship entity-alias="WKPG" join-from-alias="WPH" relationship="page"/>
+        <alias entity-alias="WPH" name="wikiPageId"/>
+        <alias entity-alias="WPH" name="userId"/>
+        <alias entity-alias="WKPG" name="wikiSpaceId"/>
+        <alias entity-alias="WPH" name="lastChangeDate" field="changeDateTime" function="max"/>
+    </view-entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#d02tr -->
     <entity entity-name="WikiPageLink" package="moqui.resource.wiki" rebuilt="true" use="nontransactional" cache="never">
         <description>A link in a page's text to another wiki page, indexed by update#WikiPage from the page's markdown (or
             HTML) each time its text is written: the target as written (linkTarget), the space and path it names
@@ -953,9 +1157,12 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.resource.wiki.WikiPage" short-alias="page"/>
         <relationship type="one-nofk" title="To" related="moqui.resource.wiki.WikiPage" short-alias="toPage">
             <key-map field-name="toWikiPageId" related="wikiPageId"/></relationship>
+        <relationship type="one-nofk" title="To" related="moqui.resource.wiki.WikiSpace">
+            <key-map field-name="toWikiSpaceId" related="wikiSpaceId"/></relationship>
         <index name="WIKILINK_TO"><index-field name="toWikiPageId"/></index>
         <index name="WIKILINK_TOPATH"><index-field name="toWikiSpaceId"/><index-field name="toPagePath"/></index>
     </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#df4d5 -->
     <entity entity-name="CollabDocument" package="moqui.resource" use="transactional" cache="never">
         <description>A document several people edit at once (m-coedit, org.moqui.resource.CollabServices; docs/data/Revision-Management.md,
             Co-editing): the Yjs state of its editors (stateData, the full update in Yjs v1 encoding, kept current a second
@@ -969,6 +1176,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="snapshotText" type="text-very-long"/>
         <field name="baseTextHash" type="text-medium"><description>The SHA-256 of the record's text the state was made from
             or last saved as; a text that no longer has it was changed outside co-editing</description></field>
+        <field name="baseText" type="text-very-long"><description>That text itself, of a page: what both the document and the
+            page's file have changed of it since is told by it</description></field>
         <field name="baseVersionName" type="text-medium"/>
         <field name="meetingEditorNames" type="text-medium"/>
         <field name="lastChangeDate" type="date-time"/>
@@ -977,7 +1186,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="createdDate" type="date-time"/>
         <relationship type="many" related="moqui.resource.CollabDocumentEditor" short-alias="editors">
             <key-map field-name="documentKey"/></relationship>
+        <relationship type="one-nofk" title="LastChange" related="moqui.security.UserAccount">
+            <key-map field-name="lastChangeUserId" related="userId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#df4d5 -->
     <entity entity-name="CollabDocumentEditor" package="moqui.resource" use="transactional" cache="never">
         <description>A user whose changes to a co-edited document are not in a version yet: whom its next save is credited to
             (moqui_collab; Data-Model-Review D2, it was the comma list CollabDocument.editorUserIds). Written with the
@@ -991,12 +1203,32 @@ along with this software (see the LICENSE.md file). If not, see
                 deletes it without these rows.</description></relationship>
         <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
     </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#df4d5 -->
+    <entity entity-name="CollabDocumentAgent" package="moqui.resource" use="transactional" cache="never" watch="false">
+        <description>An agent that works on a co-edited page, for a while after its last edit there or for as long as it said that
+            it works on a section (moqui_collab::agents; docs/data/Revision-Management.md, Co-editing): what others who have
+            the page open are shown, and what other agents read. It stops nobody. A row an hour past its thruDate is deleted by
+            the next agent's edit of the page.</description>
+        <field name="documentKey" type="id-long" is-pk="true"/>
+        <field name="agentKey" type="id" is-pk="true"><description>What tells the agent from the others: a hash of its
+            conversation, or for one of another program of what it signed in with and its name</description></field>
+        <field name="userId" type="id"><description>Whom it works for</description></field>
+        <field name="agentName" type="text-medium"/>
+        <field name="sectionHeading" type="text-medium"><description>The section it works on, or its last edit was of</description></field>
+        <field name="takenMinutes" type="number-integer"><description>Given when it said that it works on that section: for this
+            long after its last edit</description></field>
+        <field name="lastEditDate" type="date-time"/>
+        <field name="thruDate" type="date-time"/>
+        <relationship type="one-nofk" related="moqui.resource.CollabDocument" short-alias="document"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount" short-alias="user"/>
+    </entity>
+    <!-- hemp: framework:data-statement/WikiPageRecord#doiyv -->
     <entity entity-name="WikiPageReview" package="moqui.resource.wiki" use="nontransactional" cache="never">
         <description>A request that a user review a version of a page before it is published, and the decision: requested,
             then approved (which publishes the version unless told not to), changes requested (with a note back) or
             cancelled. One row per reviewer; with no reviewerUserId any user who may update the page may decide it. The
-            reviewer is notified on topic WikiPageReview, an approval the tray decides (approve#WikiPageReview,
-            refuse#WikiPageReview); the requester on WikiPageReviewDecision. Services: org.moqui.resource.WikiServices
+            reviewer is notified on topic WikiPageReview, an approval given beside what the version changes and refused there or in
+            the tray (refuse#WikiPageReview); the requester on WikiPageReviewDecision. Services: org.moqui.resource.WikiServices
             request#WikiPageReview, decide#WikiPageReview, cancel#WikiPageReview, find#WikiPageReviews.</description>
         <field name="wikiPageReviewId" type="id" is-pk="true"/>
         <field name="wikiPageId" type="id"/>
@@ -1008,7 +1240,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="reviewerUserId" type="id"/>
         <field name="requestedDate" type="date-time"/>
         <field name="dueDate" type="date-time"/>
-        <field name="note" type="text-long"><description>The requester's note</description></field>
+        <field name="comments" type="text-long"><description>The requester's note</description></field>
         <field name="decidedByUserId" type="id"/>
         <field name="decidedDate" type="date-time"/>
         <field name="decisionNote" type="text-long"><description>The reviewer's note with the decision: the changes asked for</description></field>
@@ -1035,13 +1267,13 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="WprRequested" toStatusId="WprChangesRequested" transitionName="Request Changes"/>
             <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="WprRequested" toStatusId="WprCancelled" transitionName="Cancel"/>
 
-            <!-- a page to review, an approval the tray decides (R23): wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath,
+            <!-- a page to review, an approval given on its page, where the change is shown (approveAtLink; R23): wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath,
                 pageName, versionName, authorUserId, authorName, note, dueDate; on the record WikiPageReview. The email
                 template is the app's to set (Mantle's setup data sets NOTIFICATION). -->
             <moqui.security.user.NotificationTopic topic="WikiPageReview" description="Page to Review" typeString="info"
                     showAlert="Y" persistOnSend="Y" receiveNotifications="Y" isPrivate="Y"
                     titleTemplate="${authorName} asked you to review ${pageName}" linkTemplate=""
-                    approveServiceName="org.moqui.resource.WikiServices.approve#WikiPageReview"
+                    approveServiceName="org.moqui.resource.WikiServices.approve#WikiPageReview" approveAtLink="Y"
                     refuseServiceName="org.moqui.resource.WikiServices.refuse#WikiPageReview" refuseReasonRequired="Y"/>
             <!-- the decision, to the requester: wikiPageReviewId, wikiPageId, wikiSpaceId, pagePath, pageName, versionName,
                 reviewerUserId, reviewerName, decision (approved or changes), decisionText, decisionNote -->
@@ -1068,6 +1300,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias-all entity-alias="WPU"/>
     </view-entity>
 
+    <!-- hemp: framework:data-statement/WikiPageRecord#dtlyj -->
     <entity entity-name="WikiSpace" package="moqui.resource.wiki" use="nontransactional">
         <field name="wikiSpaceId" type="id" is-pk="true"/>
         <field name="description" type="text-long"/>
@@ -1088,7 +1321,7 @@ along with this software (see the LICENSE.md file). If not, see
             <moqui.resource.DbResource resourceId="WIKI_SPACE_ROOT" parentResourceId="" filename="WikiSpace" isFile="N"/>
         </seed-data>
     </entity>
-    <entity entity-name="WikiSpaceUser" package="moqui.resource.wiki" use="nontransactional">
+    <entity entity-name="WikiSpaceUser" package="moqui.resource.wiki" use="nontransactional" generic-access="read">
         <field name="wikiSpaceId" type="id" is-pk="true"/>
         <field name="userId" type="id" is-pk="true"/>
         <field name="receiveNotifications" type="text-indicator"/>
@@ -1132,6 +1365,7 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="WKPG" name="parentWikiPageId"/>
         <alias entity-alias="WKPG" name="publishedVersionName"/>
         <alias entity-alias="WKPG" name="pagePath"/>
+        <alias entity-alias="WKPG" name="restrictView"/>
     </view-entity>
     <entity entity-name="WikiBlogCategory" package="moqui.resource.wiki" use="nontransactional">
         <field name="wikiPageCategoryId" type="id" is-pk="true"/>

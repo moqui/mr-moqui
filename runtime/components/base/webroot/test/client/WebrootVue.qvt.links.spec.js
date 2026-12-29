@@ -9,7 +9,7 @@ spec({ server: false, timeout: 60 })
 // document; another screen at its /qapps address. A form to a screen with a target opens its URL in the target as well.
 feature("a screen link or form with a new-window target opens outside the shell, a print view at its /apps address", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <m-link id="print" href="/apps/mfg/Instructions?workEffortId=W1&renderMode=html-print&lastStandalone=true" target="_blank">Instructions</m-link>
                 <m-link id="screen" href="/apps/mfg/Detail?workEffortId=W1" target="_blank">Detail</m-link>
@@ -57,7 +57,7 @@ feature("a screen link or form with a new-window target opens outside the shell,
 // transition is posted as before.
 feature("a drop-down whose options transition is GET-only asks with GET and its parameters in the query", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <m-drop-down id="get-only" name="facilityId" options-url="/apps/mfg/getFacilities" options-method="get" options-load-init
                     :options-parameters="{ownerPartyId:'ORG A'}" v-model="facility"></m-drop-down>
@@ -84,13 +84,43 @@ feature("a drop-down whose options transition is GET-only asks with GET and its 
     },
 })
 
+// A form whose transition is declared method="get" put the session's anti-forgery token in its address, where logs and the
+// browser's history keep it (OWASP ASVS 14.2.1). The address holds the form's fields and the header the token; a posted form
+// sends the token in its body as before.
+feature("a form that asks with GET keeps the session's token out of its address", {
+    expect() {
+        const page = browser.newPage({ settleAfterAction: false })
+        page.setContent(`<!doctype html><html><head></head><body><div id="app">
+                <m-form id="find" action="/apps/buy/open" method="GET" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="find-go" type="submit">Open</button></m-form>
+                <m-form id="save" action="/apps/buy/save" :fields-initial="{productId:'P 1'}" v-slot="form"><button id="save-go" type="submit">Save</button></m-form>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.sent=[];
+            window.fetch=async(url,init)=>{sent.push({url:String(url),method:init.method,header:init.headers['X-CSRF-Token'],
+                body:init.body?Object.fromEntries(init.body.entries()):null});
+                return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'token-1',loading:0};},methods:{getCsrfToken(){},setUrl(){}}});
+            app.use(Quasar);app.component('m-form',moqui.qvt.components['m-form']);
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => !!(window.vm && document.querySelector("#save-go")))
+        page.locator("#find-go").click()
+        page.waitFor(() => sent.length === 1)
+        page.locator("#save-go").click()
+        page.waitFor(() => sent.length === 2)
+        assert.deepEqual(page.evaluate(() => sent), [
+            { url: "/apps/buy/open?productId=P+1", method: "GET", header: "token-1", body: null },
+            { url: "/apps/buy/save", method: "POST", header: "token-1", body: { productId: "P 1", moquiSessionToken: "token-1" } }])
+    },
+})
+
 // ACC-UI-041: a record header's More menu (a button-menu) holding a dialog's button showed two "Reopen period" buttons, the
 // clickable row (role button, tabindex -1) and the button in it; ArrowDown focused the row and Enter on it opened nothing.
 // The rows are plain now, as the qvt renderers write them (ScreenQvt.js buttonMenuMacro): one button per action, the arrow
 // keys move between the actions and Enter opens the one with the focus.
 feature("a button menu has one entry per action, which the arrow keys reach and Enter opens", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head></head><body><div id="app">
                 <q-btn-dropdown id="more" dense unelevated no-caps toggle-aria-label="More" content-class="m-button-menu" label="More"><q-list>
                     <q-item class="m-button-menu-item"><q-item-section><q-btn id="reopen" dense no-caps label="Reopen period" @click="opened.push('reopen')"></q-btn></q-item-section></q-item>
@@ -110,14 +140,15 @@ feature("a button menu has one entry per action, which the arrow keys reach and 
         // one button of each name: the row is no button of its own
         page.getByRole("button", { name: "Reopen period" }).count() == 1
         page.evaluate(() => document.querySelectorAll(".q-menu [role=button]:not(button)").length) == 0
-        // the first ArrowDown is a real key from the menu as Quasar focuses it; the rest are dispatched in one go, each
-        // from the element with the focus (a real press waits for the page to settle each time)
-        page.keyboard.press("ArrowDown")
-        page.evaluate(() => document.activeElement.id) == "reopen"
-        page.evaluate(() => ["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"].map((key) => {
-            document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
-            return document.activeElement.id
-        })) == ["close", "history", "reopen", "history", "history", "reopen"]
+        // Start on the menu Quasar focused, then send each key to the control the previous key reached.
+        page.waitFor(() => document.activeElement.matches(".q-menu.m-button-menu"))
+        const focusAfter = key => {
+            page.keyboard.press(key)
+            return page.evaluate(() => document.activeElement.id)
+        }
+        focusAfter("ArrowDown") == "reopen"
+        ;["ArrowDown", "ArrowDown", "ArrowDown", "ArrowUp", "End", "Home"].map(focusAfter) ==
+            ["close", "history", "reopen", "history", "history", "reopen"]
         page.keyboard.press("Enter")
         page.waitFor(() => vm.opened.length > 0)
         page.evaluate(() => vm.opened.slice()) == ["reopen"]

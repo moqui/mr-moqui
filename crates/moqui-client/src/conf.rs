@@ -20,10 +20,14 @@
 //!     packages-max-mb="4096"/>
 //! ```
 //!
+//! A build for one server may pin its key with `pin-host` and `pin-keys` ([`crate::pins`]).
+//!
 //! A build of one app sets `start-path` too, for example `start-path="/apps/feed"`.
 
 use moqui_lib::node::MNode;
 use serde::{Deserialize, Serialize};
+
+use crate::pins::Pins;
 
 /// Whose device this is, which decides how much of an account's data is kept and for how long.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +85,9 @@ pub struct ClientConf {
     /// `packages-max-mb`: the size cap of an account's offline map packages on the device in MB, outside the store's
     /// (plans/archive/Maps-Offline.md §2.4); 4096 by default, a few regions at their zooms. At least 1.
     pub packages_max_mb: u64,
+    /// `pin-host` and `pin-keys`: the server whose public key the app is built to know, and the keys it takes there beside
+    /// the usual check of its certificate ([`crate::pins`]); none by default.
+    pub pins: Option<Pins>,
 }
 
 impl Default for ClientConf {
@@ -93,6 +100,7 @@ impl Default for ClientConf {
             store_max_mb: 512,
             start_path: None,
             packages_max_mb: 4096,
+            pins: None,
         }
     }
 }
@@ -118,7 +126,10 @@ impl ClientConf {
             tracing::warn!("{} is not client-conf, using the defaults", node.name());
             return conf;
         }
+        let (mut pin_host, mut pin_keys, mut pin_other) = (String::new(), String::new(), false);
         node.for_each_attribute(|name, value| match name {
+            "pin-host" => pin_host = value.to_string(),
+            "pin-keys" => pin_keys = value.to_string(),
             "device-mode" => match DeviceMode::parse(value.trim()) {
                 Some(mode) => conf.device_mode = mode,
                 None => bad(name, value, conf.device_mode.as_str()),
@@ -132,8 +143,15 @@ impl ClientConf {
                 None => bad(name, value, "none"),
             },
             "packages-max-mb" => number(name, value, 1, &mut conf.packages_max_mb),
+            // a pin misspelled is no pin left out: the app says so and does not connect
+            _ if name.starts_with("pin") => pin_other = true,
             _ => tracing::warn!("client-conf attribute {name} is not known, ignored"),
         });
+        conf.pins = if pin_other {
+            Some(Pins::broken("an attribute that is neither pin-host nor pin-keys"))
+        } else {
+            Pins::of(&pin_host, &pin_keys)
+        };
         conf
     }
 

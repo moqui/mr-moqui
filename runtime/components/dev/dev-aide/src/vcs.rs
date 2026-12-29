@@ -14,13 +14,14 @@
 
 //! `org.moqui.devaide.VcsServices`: the git of a root (plans/archive/design-dev-aide.md 4.5 and 4.6): status, diffs and the log;
 //! stage, unstage and discard by file; commit with the current task's trailer and the `Activity:` trailers of the
-//! activities it delivers (plans/Dev-HEMP.md H21), on a shared dev server the user as author and the server's git
-//! identity as committer, on one developer's the repository's git identity as both;
+//! activities it delivers (plans/archive/Dev-HEMP.md H21), on a shared dev server the user as author and the server's
+//! git identity as committer, on one developer's the repository's git identity as both;
 //! fetch, pull (fast-forward only) and push; switch and create a branch; and Publish (D18): the site component's
 //! changes staged, committed and pushed, to the publish branch when one is set (question 15), with the activities
 //! offered from what changed (`crate::activity`).
 //! Network commands answer git's own message on failure; in shared mode they are off until an admin enables them.
 
+// hemp: dev-aide:outline/Changes
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_lib::error::Error as LibError;
@@ -188,6 +189,7 @@ struct StoredToken {
 /// token; `None` when an admin set neither, and git's own helpers and SSH agent answer.
 fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
     let user = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+    // `Some(None)`: one is stored that could not be decrypted (logged), so no other is used in its place
     let find = |user_id: Option<&str>| {
         let mut find = context
             .facade
@@ -204,17 +206,24 @@ fn stored_token(context: &Context, root: &Root) -> Option<StoredToken> {
                 .map(moqui_lib::object::to_plain_string)
                 .unwrap_or_default()
         };
-        Some(StoredToken {
+        let token = match row.secret_text("token") {
+            Ok(token) => token?,
+            Err(err) => {
+                tracing::error!("Dev AIDE git token for {}: {err}", root.id);
+                return Some(None);
+            }
+        };
+        Some(Some(StoredToken {
             username: field("username"),
-            token: field("token"),
+            token,
             url_prefix: field("urlPrefix"),
-        })
-        .filter(|stored| !stored.token.is_empty())
+        }))
     };
     (!user.is_empty())
         .then(|| find(Some(&user)))
         .flatten()
         .or_else(|| find(None))
+        .flatten()
 }
 
 /// The group server tokens of the current user that Connect let git have (`useForGit`), each with its host.
@@ -235,21 +244,25 @@ fn server_tokens(context: &Context) -> Vec<StoredToken> {
         .unwrap_or_default();
     rows.iter()
         .filter(|row| !moqui_lib::object::to_plain_string(row.get("serverId").unwrap_or(&Value::Null)).is_empty())
-        .map(|row| {
+        .filter_map(|row| {
             let field = |name: &str| {
                 row.get(name)
                     .map(moqui_lib::object::to_plain_string)
                     .unwrap_or_default()
             };
-            StoredToken {
+            let token = row.secret_text("token").unwrap_or_else(|err| {
+                tracing::error!("Dev AIDE git token for {}: {err}", field("urlPrefix"));
+                None
+            })?;
+            Some(StoredToken {
                 username: Some(field("username"))
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| moqui_core::user::current_username().ok().flatten().unwrap_or_default()),
-                token: field("token"),
+                token,
                 url_prefix: field("urlPrefix"),
-            }
+            })
         })
-        .filter(|stored| !stored.token.is_empty() && !stored.url_prefix.is_empty())
+        .filter(|stored| !stored.url_prefix.is_empty())
         .collect()
 }
 
@@ -301,10 +314,14 @@ pub(crate) fn web_url(text: &str) -> Option<url::Url> {
 
 /// [`web_url`] with no user part: what a server hands back to be stored, shown or given to git.
 pub(crate) fn checked_url(text: &str) -> Result<url::Url, LibError> {
-    let parsed = web_url(text)
-        .ok_or_else(|| LibError::new(format!("{text} is not an https address (http only for 127.0.0.1)")))?;
+    let parsed = web_url(text).ok_or_else(|| {
+        LibError::new(format!(
+            "{} is not an https address (http only for 127.0.0.1)",
+            hide_logins(text)
+        ))
+    })?;
     if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err(LibError::new(format!("{text} carries a user part")));
+        return Err(LibError::new(format!("{} carries a user part", hide_logins(text))));
     }
     Ok(parsed)
 }
@@ -333,7 +350,11 @@ pub(crate) const REMOTE_FORMS: [&str; 4] = [
 pub(crate) fn checked_remote(text: &str) -> Result<String, LibError> {
     let text = text.trim();
     let refuse = || {
-        LibError::new(format!("{text} is not a remote URL a new repository takes: https://host/path with no user part, ssh://, git:// or user@host:path"))
+        LibError::new(format!(
+            "{} is not a remote URL a new repository takes: https://host/path with no user part, ssh://, git:// or \
+             user@host:path",
+            hide_logins(text)
+        ))
     };
     static FORMS: std::sync::OnceLock<Vec<regex::Regex>> = std::sync::OnceLock::new();
     let forms = FORMS.get_or_init(|| {
@@ -371,6 +392,25 @@ pub(crate) fn without_userinfo(text: &str) -> String {
         // an scp-like SSH remote (`ann@host:a.git`): the account is the SSH user, not a secret
         _ => text.trim().to_string(),
     }
+}
+
+/// `text` with no sign-in in the URLs in it (`https://ann:secret@h/a.git` is `https://h/a.git`), for an answer, a message or
+/// an audit row. The account of an SSH remote stays, as it is no secret.
+pub(crate) fn hide_logins(text: &str) -> String {
+    static LOGIN: std::sync::OnceLock<Option<regex::Regex>> = std::sync::OnceLock::new();
+    let login = LOGIN.get_or_init(|| regex::Regex::new(r#"([A-Za-z][A-Za-z0-9+.-]*://)([^/\s'"<>]*)@"#).ok());
+    let Some(login) = login else {
+        return String::new();
+    };
+    login
+        .replace_all(text, |found: &regex::Captures<'_>| {
+            if found[1].eq_ignore_ascii_case("ssh://") && !found[2].contains(':') {
+                found[0].to_string()
+            } else {
+                found[1].to_string()
+            }
+        })
+        .into_owned()
 }
 
 /// The scheme, host and port of an HTTPS remote URL (`https://user@git.example.com:8443/a/b.git` is
@@ -417,12 +457,34 @@ pub(crate) fn run_network_with(
     if progress.is_some() && matches!(args.first(), Some(&("fetch" | "pull" | "push" | "clone"))) {
         args.insert(1, "--progress");
     }
+    let credentials = argv.len();
     argv.extend(args.iter().map(|arg| (*arg).to_string()));
-    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
-    context
-        .git()
-        .run_with(&root.path, Mode::Network, &argv, &env, None, progress)
+    let by_agent = args.first() == Some(&"push") && moqui_core::user::withhold::agent_at_work().is_some();
+    if by_agent {
+        // the server then runs the rules of the push as an agent's work (moqui_git::server::AGENT_OPTION)
+        let option = ["--push-option", moqui_git::server::AGENT_OPTION].map(str::to_string);
+        argv.splice(credentials + 1..credentials + 1, option);
+    }
+    let run = |argv: &[String], progress| {
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        context
+            .git()
+            .run_with(&root.path, Mode::Network, &argv, &env, None, progress)
+    };
+    let mut output = run(&argv, progress)?;
+    if by_agent && !output.success() && output.stderr.contains(NO_PUSH_OPTIONS) {
+        // a server that takes no options, which sent nothing
+        argv.drain(credentials + 1..credentials + 3);
+        output = run(&argv, None)?;
+    }
+    // git may name the remote as it is configured, a sign-in in its address with it
+    output.stdout = hide_logins(&output.stdout);
+    output.stderr = hide_logins(&output.stderr);
+    Ok(output)
 }
+
+/// What git says, before it sends anything, of a server that takes no push options.
+const NO_PUSH_OPTIONS: &str = "does not support push options";
 
 /// The progress of operation `id`, each line to the current user.
 pub(crate) fn progress(context: &Context, id: &str) -> crate::git::Progress {
@@ -432,7 +494,7 @@ pub(crate) fn progress(context: &Context, id: &str) -> crate::git::Progress {
     crate::git::Progress {
         id: operation_key(&user, id),
         sink: Box::new(move |line: &str| {
-            crate::notify::send_progress(&factory, &user, &operation, line);
+            crate::notify::send_progress(&factory, &user, &operation, &hide_logins(line));
         }),
     }
 }
@@ -507,7 +569,7 @@ fn get_status(
         json_value(
             &remotes
                 .iter()
-                .map(|(name, url)| serde_json::json!({"name": name, "url": url}))
+                .map(|(name, url)| serde_json::json!({"name": name, "url": hide_logins(url)}))
                 .collect::<Vec<_>>(),
         ),
     );
@@ -538,7 +600,8 @@ fn get_status(
     Ok(out)
 }
 
-/// The text of `spec` (`HEAD:path`, `:path` for the index), empty when it is not there.
+/// The text of `spec` (`HEAD:path`, `:0:path` for the index), empty when it is not there. The index's always names its stage:
+/// git would take a stage from the start of the path else.
 pub(crate) fn show(context: &Context, root: &Root, spec: &str) -> String {
     context.git().read(&root.path, &["show", spec]).unwrap_or_default()
 }
@@ -566,12 +629,12 @@ fn get_diff(
     } else if flag(parameters, "staged") {
         (
             show(&context, root, &format!("HEAD:{path}")),
-            show(&context, root, &format!(":{path}")),
+            show(&context, root, &format!(":0:{path}")),
         )
     } else {
         let index = context
             .git()
-            .run(&root.path, Mode::Read, &["show", &format!(":{path}")], &[], None)?;
+            .run(&root.path, Mode::Read, &["show", &format!(":0:{path}")], &[], None)?;
         let original = if index.success() {
             index.stdout
         } else {
@@ -720,6 +783,7 @@ fn discard_files(
     let context = Context::of(ec, Tier::Extend)?;
     let _authz = ec.disable_authz();
     let root = git_root(&context, parameters)?;
+    crate::worktree::may_discard(root)?;
     let paths = paths(&context, root, parameters)?;
     for path in &paths {
         context.may_write(root, path)?;
@@ -736,7 +800,7 @@ fn discard_files(
     for path in &untracked {
         let resolved = context.resolve(root, path)?;
         crate::workspace::unfenced(moqui_core::entity::fence::Effect::Resource, path)?;
-        std::fs::remove_file(&resolved.path).map_err(|err| LibError::new(format!("{path}: {err}")))?;
+        crate::workspace::delete_entry(&resolved).map_err(|err| LibError::new(format!("{path}: {err}")))?;
     }
     let mut out = if tracked.is_empty() {
         Parameters::new()
@@ -779,7 +843,7 @@ fn message_of(root: &Root, parameters: &Parameters) -> Result<String, LibError> 
 }
 
 /// The activities of an `activities` parameter (a list, or text separated by commas or whitespace), each an
-/// activity's reference with its component, for the commit's `Activity:` trailers (plans/Dev-HEMP.md H21).
+/// activity's reference with its component, for the commit's `Activity:` trailers (plans/archive/Dev-HEMP.md H21).
 pub(crate) fn activities(parameters: &Parameters) -> Result<Vec<String>, LibError> {
     let written: Vec<String> = match parameters.get("activities") {
         Some(Value::List(items)) => items.iter().map(moqui_lib::object::to_plain_string).collect(),
@@ -826,6 +890,10 @@ fn commit(
     let output = context.git().run(&root.path, Mode::Write, &args, &env, Some(message))?;
     let shown = format!("{}{}", output.stdout, output.stderr);
     if !output.success() {
+        let kept = "Nothing is lost: what was staged still is.";
+        if let Some(why) = crate::identity::refusal(&context.git(), &root.path, &env, &output, kept, "try again") {
+            return Err(LibError::new(format!("Not committed: {why}")));
+        }
         return Err(LibError::new(format!("git commit: {}", shown.trim())));
     }
     let id = context
@@ -932,7 +1000,7 @@ pub(crate) fn fetch_remote(
 /// The files the pull changed are reloaded at once (the watcher then passes over them), which keeps the artifact index
 /// current, and the answer names the site's extensions whose targets the pull removed (`extensionsAffected`, the
 /// upgrade checklist of plans/archive/design-dev-aide.md 4.7), and beside them the HEMP links and tags whose targets it
-/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/Dev-HEMP.md §3.5, H32).
+/// removed or renamed (`hempLinksAffected`, `brokenHempLinks`; plans/archive/Dev-HEMP.md §3.5, H32).
 pub(crate) fn pull_remote(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -977,7 +1045,7 @@ pub(crate) fn pull_remote(
 }
 
 /// Reload the files `changed` that git brought at once, and name what they broke: the HEMP links and tags whose target is
-/// removed or renamed (plans/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
+/// removed or renamed (plans/archive/Dev-HEMP.md §3.5, H32), and the site's extensions whose targets are.
 pub(crate) fn reload_changed(
     context: &Context,
     changed: &[std::path::PathBuf],
@@ -1494,6 +1562,22 @@ mod tests {
         assert!(out.contains("password=s3cret-token\n"), "{out}");
         let elsewhere = fill("https://git.example.com", "evil.example.net").unwrap();
         assert!(!elsewhere.contains("s3cret-token"), "{elsewhere}");
+    }
+
+    #[test]
+    fn a_text_is_shown_with_no_sign_in_of_its_urls() {
+        assert_eq!(
+            hide_logins("fatal: 'https://ann:p@ss@h.example.com/a.git' and http://t0k@127.0.0.1:8080/b: no"),
+            "fatal: 'https://h.example.com/a.git' and http://127.0.0.1:8080/b: no"
+        );
+        for kept in [
+            "ssh://git@h.example.com/a.git",
+            "git@h.example.com:a.git",
+            "https://h.example.com/a@b",
+            "Ann <ann@example.com>",
+        ] {
+            assert_eq!(hide_logins(kept), kept);
+        }
     }
 
     #[test]

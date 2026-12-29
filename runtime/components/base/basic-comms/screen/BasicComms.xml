@@ -16,18 +16,22 @@ along with this software (see the LICENSE.md file). If not, see
     and voice, usable with only the framework. Another app mounts these screens under its own root and adds to them through
     screen-extend, its shell-providers' provider hooks, and ext-action and ext-panel (§3.3, §3.4). Authorized for BASIC_COMMS_USERS
     and ADMIN by BASIC_COMMS (data/BasicCommsSetupData.xml), not ALL_USERS. -->
+<!-- hemp: basic-comms:outline/CommsHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Comms" menu-image="sym_o_forum" menu-image-type="icon">
 
     <always-actions>
         <set field="appRoot" value="BasicComms"/>
+        <!-- the app's own screens leave nothing out: a request parameter of the name is no policy (ScreenMount.js) -->
+        <set field="mountPolicy" from="null"/>
     </always-actions>
 
     <subscreens default-item="Inbox" always-use-full-path="true"/>
 
     <!-- What Comms offers the suite shell: an email and a chat message in the + menu, the palette's Messages, Chat rooms (the #
-        prefix) and People to message, the mention and new mail notifications, and go-to keys. -->
-    <shell-providers>
+        prefix) and People to message, the mention and new mail notifications, the import of a mail file, a file
+        added to a board, and go-to keys. -->
+    <shell-providers comms="true">
         <quick-create kind="email" label="Email" icon="sym_o_mail" screen="BasicComms/Inbox/Compose" sequence="60"/>
         <quick-create kind="chatMessage" label="Chat message" icon="sym_o_chat" screen="BasicComms/Panel/Chat" sequence="70"/>
         <palette-source group="Messages" label="Messages" icon="sym_o_mail" service="org.moqui.comms.InboxServices.search#Messages" sequence="30"/>
@@ -35,6 +39,8 @@ along with this software (see the LICENSE.md file). If not, see
         <palette-source group="ChatPeople" label="People to message" icon="sym_o_person_add" service="org.moqui.comms.ChatScreenServices.search#PalettePeople" sequence="32"/>
         <notification-topic topic="ChatMention"/>
         <notification-topic topic="NewMail"/>
+        <file-opener name="mail" label="Import into mail" icon="sym_o_mail" screen="BasicComms/Settings/MailAccounts/Import" extensions="eml,mbox" dialog="true" sequence="30"/>
+        <file-opener name="board" label="Add to a board" icon="sym_o_draw" screen="BasicComms/Boards/Board" extensions="png,jpg,jpeg,webp,gif,heic,heif,tif,tiff,bmp,pdf,excalidraw,mmd,mermaid" sequence="50"/>
         <keymap>
             <key keys="g i" label="Inbox" screen="BasicComms/Inbox"/>
             <key keys="g c" label="Chat" screen="BasicComms/Chat"/>

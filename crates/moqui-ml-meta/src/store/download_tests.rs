@@ -134,6 +134,34 @@ fn a_download_follows_at_most_five_redirects() {
     let error = download.get("https://models.example/loop", 0, &mut sink).unwrap_err();
     assert!(error.contains("redirected more than 5 times"), "{error}");
     assert_eq!(sink.from, None, "nothing written");
+    assert_eq!(
+        download.transport().seen.lock().unwrap().len(),
+        6,
+        "the first and five more"
+    );
+
+    // the fifth redirect's file is taken, though a resumed one is asked for again on the way
+    let hop = |path: &'static str, to: &str| (path, 302, header("Location", to), &b""[..]);
+    let scripted = Scripted {
+        answers: vec![
+            hop("/1", "/2"),
+            hop("/2", "/3"),
+            hop("/3", "/4"),
+            hop("/4", "/5"),
+            hop("/5", "/file"),
+            ("/file", 206, header("Content-Range", "bytes 0-6/7"), b"weights"),
+            ("/elsewhere", 206, header("Content-Range", "bytes 2-6/7"), b"ights"),
+        ],
+        ..Scripted::default()
+    };
+    let download = Download::new(scripted);
+    let mut sink = Collected::default();
+    download.get("https://models.example/1", 4, &mut sink).unwrap();
+    assert_eq!((sink.from, sink.bytes.as_slice()), (Some(0), &b"weights"[..]));
+    let error = download
+        .get("https://models.example/elsewhere", 4, &mut Collected::default())
+        .unwrap_err();
+    assert!(error.contains("a part that is not the file's start"), "{error}");
 }
 
 #[test]

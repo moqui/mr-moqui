@@ -78,6 +78,7 @@ fn reference(from: &str, to_kind: ToKind, to_name: &str, to_scope: &str, ref_typ
         operation: String::new(),
         origin: "db".to_string(),
         origin_hash: String::new(),
+        pin: None,
     }
 }
 

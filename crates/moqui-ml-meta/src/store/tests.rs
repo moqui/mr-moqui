@@ -892,6 +892,33 @@ fn a_part_that_is_a_link_is_replaced_and_one_model_fetches_once_at_a_time() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_duplicate_descriptor_does_not_extend_a_store_lock() {
+    let scratch = Scratch::new("store-duplicate");
+    let store = store(&scratch);
+    let model = entry("locked", &[("config.json", b"{}")]);
+    let dir = store.model_dir(&model.id).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+
+    // A concurrent process launch can hold the same open file description between fork and exec.
+    // Keep a duplicate open past the guard's lifetime without depending on process timing.
+    let check = |take: &dyn Fn() -> Result<StoreLock, StoreError>| {
+        let guard = take().unwrap();
+        let duplicate = guard.0.try_clone().unwrap();
+        assert!(matches!(
+            take(),
+            Err(StoreError::Busy { .. } | StoreError::Cancelled { .. })
+        ));
+        drop(guard);
+        let _next = take().expect("the store operation released its lock");
+        drop(duplicate);
+    };
+    check(&|| shared::model_lock(&store, &model.id));
+    check(&|| lock_fetch(&dir, &model.id));
+    check(&|| shared::hash_lock(&store, &model.files[0], &model.id, || false));
+}
+
+#[test]
 fn a_fetch_another_process_holds_is_busy_and_the_lock_is_left_out_of_the_listing() {
     let scratch = Scratch::new("store-lock");
     let store = store(&scratch);
@@ -945,4 +972,103 @@ fn a_vision_tower_is_fetched_only_when_asked_for_and_goes_with_the_model() {
     fs::write(&path, vec![1; body.len()]).unwrap();
     assert!(store.verify(&model).is_err());
     assert!(!store.has_vision(&model));
+}
+
+#[test]
+fn two_variants_share_one_transfer_and_can_be_removed_independently() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let scratch = Scratch::new("variants");
+    let store = store(&scratch);
+    let part = b"shared weights" as &[u8];
+    let one = entry("large", &[("shard.gguf", part)]);
+    let two = entry("small", &[("shards/other.gguf", part)]);
+    let requests = AtomicUsize::new(0);
+    let both = std::sync::Barrier::new(2);
+    std::thread::scope(|threads| {
+        for model in [&one, &two] {
+            let (requests, both, store) = (&requests, &both, &store);
+            threads.spawn(move || {
+                let fake = FakeFetch::new(&[("shard.gguf", part), ("shards/other.gguf", part)]);
+                both.wait();
+                store
+                    .fetch(model, &fake, &mut |_| {
+                        assert!(matches!(store.remove(&model.id), Err(StoreError::Busy { .. })));
+                        true
+                    })
+                    .unwrap();
+                requests.fetch_add(fake.requests.borrow().len(), Ordering::Relaxed);
+            });
+        }
+    });
+    assert_eq!(requests.load(Ordering::Relaxed), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = store.file_path("large", "shard.gguf").unwrap().metadata().unwrap();
+        assert_eq!(meta.nlink(), 2);
+    }
+    store.remove_entry(&one).unwrap();
+    store.verify(&two).unwrap();
+    let fake = FakeFetch::new(&[]);
+    let tight = Store::new(store.location(), vec![]).with_free_space(Arc::new(|_| Some(0)));
+    tight.fetch(&one, &fake, &mut |_| true).expect("no bytes to download");
+    store.remove_entry(&two).unwrap();
+    store.verify(&one).unwrap();
+    // The hint is not authority. Even replacing with a file of the same length forces a fresh transfer.
+    scratch.write("models/large/shard.gguf", &vec![0; part.len()]);
+    let fake = FakeFetch::new(&[("shards/other.gguf", part)]);
+    store.fetch(&two, &fake, &mut |_| true).unwrap();
+    assert_eq!(fake.requests.borrow().len(), 1);
+    store.verify(&two).unwrap();
+    assert!(store.verify(&one).is_err());
+}
+
+#[test]
+fn files_used_in_place_are_never_changed_or_shared() {
+    let scratch = Scratch::new("in-place");
+    let store = store(&scratch);
+    let files: [(&str, &[u8]); 1] = [("weights.gguf", b"test")];
+    let source = scratch.write("external/weights.gguf", files[0].1);
+    let mode = source.metadata().unwrap().permissions();
+    let one = entry("first", &files);
+    let two = entry("other", &files);
+    let fake = FakeFetch::new(&files);
+    store.set_files_in_place(&one, Some(Ok(at(source.parent().unwrap()))));
+    assert!(store.is_in_place(&one.id));
+    store.verify(&one).unwrap();
+    assert_eq!(source.metadata().unwrap().permissions(), mode);
+    assert!(store.fetch(&one, &fake, &mut |_| true).is_err());
+    assert!(store.remove_entry(&one).is_err());
+    assert_eq!(source.parent().unwrap().read_dir().unwrap().count(), 1);
+    assert_eq!(fs::read(&source).unwrap(), files[0].1);
+    store.fetch(&two, &fake, &mut |_| true).unwrap();
+    assert_eq!(fake.requests.borrow().len(), 1);
+    scratch.write("external/weights.gguf", b"oops");
+    assert!(store.verify(&one).is_err());
+    store.set_files_in_place(&one, None);
+    assert_eq!(store.status(&one), Status::Missing);
+    assert_eq!(fs::read(&source).unwrap(), b"oops");
+}
+
+#[test]
+fn a_transfer_waiting_for_a_shared_file_can_be_cancelled() {
+    let scratch = Scratch::new("variant-cancel");
+    let store = store(&scratch);
+    let model = entry("next", &[("shard.gguf", b"test")]);
+    let _locked = shared::hash_lock(&store, &model.files[0], &model.id, || false).unwrap();
+    let err = store.fetch(&model, &FakeFetch::new(&[]), &mut |_| false).unwrap_err();
+    assert!(matches!(err, StoreError::Cancelled { .. }));
+}
+
+/// A file whose setting keeps it on the CPU takes nothing of the GPU, and is counted on a CPU as any other.
+#[test]
+fn a_gpu_need_leaves_out_a_file_kept_on_the_cpu() {
+    let encoder = FileLoad {
+        device_setting: Some("encoder_device".to_string()),
+        ..FileLoad::default()
+    };
+    assert!(encoder.on_cpu(&serde_json::json!({"encoder_device": "cpu"})));
+    assert!(!encoder.on_cpu(&serde_json::json!({"encoder_device": "cuda:1"})));
+    assert!(!encoder.on_cpu(&serde_json::json!({})));
+    assert!(!FileLoad::default().on_cpu(&serde_json::json!({"encoder_device": "cpu"})));
 }

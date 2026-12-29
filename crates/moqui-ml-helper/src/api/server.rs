@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The serve mode's listener and connections (plans/Candle-Vulkan.md §6, RH2): HTTP/1.1 on hyper, over TLS when it has
+//! The serve mode's listener and connections (plans/archive/Candle-Vulkan.md §6, RH2): HTTP/1.1 on hyper, over TLS when it has
 //! a certificate, on a Tokio runtime of one thread (the engine's calls run on threads of their own).
 //!
 //! - **Connections** ([`Slots`]) are at most [`Limits::connections`] at once. A connection is *pending* until a request

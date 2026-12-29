@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Overlaps and Gaps (plans/Dev-HEMP.md 7.1, H11, H34): the Business Analyst's Overlap and Gap Descriptions of a story
+<!-- Overlaps and Gaps (plans/archive/Dev-HEMP.md 7.1, H11, H34): the Business Analyst's Overlap and Gap Descriptions of a story
     with the existing system, which is the upstream components. The HEMP screens' head (template/HempParts.xml HempHead:
     the component picker, the help, the file with Text, why it is read only), then the story; its activities are in
     order, each with its descriptions and its derived state (3.6); select rows to describe them as an overlap (full or
@@ -29,31 +29,32 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="story"/>
 
-    <transition name="createItem"><service-call name="org.moqui.devaide.HempServices.create#HempAnalysisItem"/>
+    <transition name="createItem" method="post"><service-call name="org.moqui.devaide.HempServices.create#HempAnalysisItem"/>
         <actions><message type="success">Description saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="updateItem"><service-call name="org.moqui.devaide.HempServices.update#HempAnalysisItem"/>
+    <transition name="updateItem" method="post"><service-call name="org.moqui.devaide.HempServices.update#HempAnalysisItem"/>
         <actions><message type="success">Description saved</message></actions>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="deleteItem"><service-call name="org.moqui.devaide.HempServices.delete#HempItem"
+    <transition name="deleteItem" method="post"><service-call name="org.moqui.devaide.HempServices.delete#HempItem"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="restoreItem"><service-call name="org.moqui.devaide.HempServices.restore#HempItem"
+    <transition name="restoreItem" method="post"><service-call name="org.moqui.devaide.HempServices.restore#HempItem"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="addExisting"><service-call name="org.moqui.devaide.HempServices.add#HempLink"
+    <transition name="addExisting" method="post"><service-call name="org.moqui.devaide.HempServices.add#HempLink"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
         <default-response url="."/><error-response url="."/></transition>
-    <transition name="removeExisting"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
+    <transition name="removeExisting" method="post"><service-call name="org.moqui.devaide.HempServices.remove#HempLink"
             in-map="{component: component, rootId: rootId, reference: reference, hash: hash, type: 'existing', artifact: artifact}"/>
         <default-response url="."/><error-response url="."/></transition>
     <!-- the upstream screens and services an overlap may name, from the artifact index's search: exact ids, 20 at most
-        searched, the site components' left out (the existing system is the upstream components; the service refuses one) -->
-    <transition name="artifactChoices" read-only="true">
+        searched, the site components' left out (the service refuses one). What is developed here and no site component's is
+        offered: on an instance that develops every repository it has, those are the existing system -->
+    <transition name="artifactChoices" method="get" read-only="true">
         <actions><script><![CDATA[
             const found = ec.service.sync().name('org.moqui.devaide.ArtifactServices.search#Artifacts')
                 .parameters({text: String(term || ''), kinds: 'screen,screen-extend,form,transition,service,rest', limit: 20}).call() || {}
-            const options = (found.artifacts || []).filter((row) => row.upstream !== false)
+            const options = (found.artifacts || []).filter((row) => !row.site)
                 .map((row) => ({value: String(row.id), label: String(row.id)}))
             ec.message.clearErrors()
             ec.web.sendJsonResponse(options)
@@ -77,8 +78,15 @@ along with this software (see the LICENSE.md file). If not, see
         <!-- a read only set's actions are shown disabled with why (Practices-App-Dev 5), and the services refuse them -->
         <set field="readOnlyMessage" from="analysis.readOnlyReason || 'This component is read only for you'"/>
         <set field="analysisHash" from="analysis.hash || ''"/>
-        <set field="activityRows" from="analysis.rows || []"/>
-        <set field="itemRows" from="analysis.items || []"/>
+        <!-- the activities by their numbers in the story: 1, and 1a in the alternate flow after it -->
+        <script><![CDATA[
+            const numbers = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').rowNumbers(analysis.rows)
+            activityRows = (analysis.rows || []).map(row => Object.assign({}, row, {number: numbers.get(row.id)}))
+            itemRows = (analysis.items || []).map(item => Object.assign({}, item, {
+                activityNumbers: (item.activities || []).map(activity => numbers.get(activity.id)).filter(Boolean).join(', ')}))
+            ]]></script>
+        <set field="anyChanged" from="activityRows.some((row) => row.changed)" type="Boolean"/>
+        <set field="anyItemChanged" from="itemRows.some((row) => row.changed)" type="Boolean"/>
         <!-- the story's live activities, and those a description still names that were deleted since, so an edit keeps them -->
         <set field="activityOptions" from="activityRows.map((row) => ({key: row.id, text: row.number + '. ' + row.text})).concat(
             itemRows.flatMap((item) => (item.activities || []).filter((activity) => activity.number == null &amp;&amp; (item.activityIds || []).includes(activity.id)))
@@ -94,7 +102,7 @@ along with this software (see the LICENSE.md file). If not, see
                 condition="!storyShown &amp;&amp; !hempHead.error" style="m-muted" id="ExistingSystemEmpty"/>
 
         <section name="ExistingSystemStoryShown" condition="storyShown"><widgets>
-            <container style="row items-center q-mx-sm q-mb-xs" id="ExistingSystemHead">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="ExistingSystemHead">
                 <form-single name="ExistingSystemStory" transition=".">
                     <field name="component" from="componentShown"><default-field><hidden/></default-field></field>
                     <field name="rootId"><default-field><hidden/></default-field></field>
@@ -124,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="rootId"><default-field><hidden/></default-field></field>
                             <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                             <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
-                            <field name="kind" from="'gap'"><default-field title="The existing system has"><drop-down allow-empty="false">
+                            <field name="kind" from="'gap'"><default-field title="The existing system has"><drop-down>
                                 <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                             <field name="text" from="''"><default-field title="Description" tooltip="An overlap's instructions for an end user, what a gap misses, or why no system is involved">
                                 <text-area rows="4" cols="60"/></default-field></field>
@@ -133,19 +141,19 @@ along with this software (see the LICENSE.md file). If not, see
                     </action>
                 </row-selection>
                 <field name="number"><default-field title="#"><display/></default-field></field>
-                <field name="text"><default-field title="Activity"><display/></default-field></field>
+                <field name="text" priority="1"><default-field title="Activity"><display/></default-field></field>
                 <field name="stateText"><default-field title="State">
-                    <render-mode>
-                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${
-                            stateColor}">${WebUtilities.encodeHtml(stateText)}</q-chip>]]></text>
-                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", style: "strong", text: stateText})}]]></text>
-                        <text type="html">${WebUtilities.encodeHtml(stateText)}</text>
-                    </render-mode>
+                    <status-chip text="${stateText}" color="${stateColor}"/>
                 </default-field></field>
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${id}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="{component: componentShown, rootId: rootId, story: storyShown, reference: reference}"/></conditional-field>
+                    <default-field title="Changed"><display text=""/></default-field></field>
                 <field name="analysisText"><default-field title="Overlap or gap"><display text="${analysisText || 'not described'}"/></default-field></field>
                 <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream"><display/></default-field></field>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="text"/></column>
+                    <column><field-ref name="number"/><field-ref name="text"/><field-ref name="changedMark"/></column>
                     <column><field-ref name="stateText"/><field-ref name="analysisText"/></column>
                 </columns>
             </form-list>
@@ -159,7 +167,12 @@ along with this software (see the LICENSE.md file). If not, see
                     </row-actions>
                     <field name="activityNumbers"><default-field title="Activities"><display text="${activityNumbers || 'none'}"/></default-field></field>
                     <field name="kindText"><default-field title="Kind"><display text="${kindText}${removed ? ' (deleted)' : ''}"/></default-field></field>
-                    <field name="text"><default-field title="Description"><display/></default-field></field>
+                    <field name="text" priority="1"><default-field title="Description"><display/></default-field></field>
+                    <field name="changedMark" hide="!anyItemChanged" priority="1">
+                        <conditional-field condition="changed" title="Changed"><dynamic-dialog id="ItemChanged_${id}" button-text="Changed since" icon="sym_o_history" type="warning"
+                                title="Changed since" tooltip="An activity it was made from has been reworded since" transition="Changed"
+                                parameter-map="{component: componentShown, rootId: rootId, story: storyShown, reference: reference}"/></conditional-field>
+                        <default-field title="Changed"><display text=""/></default-field></field>
                     <field name="existingText" from="(existing || []).join(', ')"><default-field title="Upstream screens and services"><display/></default-field></field>
                     <field name="actions"><default-field title="">
                         <container-dialog id="ExistingSystemEdit_${id}" button-text="Edit" title="Edit the description" condition="!removed" disable-condition="readOnly" disable-message="${readOnlyMessage}">
@@ -169,7 +182,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="itemId" from="id"><default-field><hidden/></default-field></field>
-                                <field name="kind"><default-field title="The existing system has"><drop-down allow-empty="false">
+                                <field name="kind"><default-field title="The existing system has"><drop-down>
                                     <list-options list="kindOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                                 <field name="text"><default-field title="Description"><text-area rows="4" cols="60"/></default-field></field>
                                 <field name="activityIds"><default-field title="Activities"><drop-down allow-multiple="true">
@@ -184,7 +197,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="reference"><default-field><hidden/></default-field></field>
-                                <field name="artifact" from="''"><default-field title="Screen or service"><drop-down allow-empty="false">
+                                <field name="artifact" from="''"><default-field title="Screen or service"><drop-down>
                                     <dynamic-options transition="artifactChoices" server-search="true" min-length="2"/></drop-down></default-field></field>
                                 <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
                             </form-single>
@@ -194,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 <field name="story" from="storyShown"><default-field><hidden/></default-field></field>
                                 <field name="hash" from="analysisHash"><default-field><hidden/></default-field></field>
                                 <field name="reference"><default-field><hidden/></default-field></field>
-                                <field name="artifact" from="''"><default-field title="Named now"><drop-down allow-empty="false">
+                                <field name="artifact" from="''"><default-field title="Named now"><drop-down>
                                     <list-options list="existingOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                                 <field name="submitButton"><default-field title="Remove"><submit/></default-field></field>
                             </form-single>
@@ -206,7 +219,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 parameter-map="{component: componentShown, rootId: rootId, story: storyShown, hash: analysisHash, reference: reference}"/>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="activityNumbers"/><field-ref name="kindText"/></column>
+                        <column><field-ref name="activityNumbers"/><field-ref name="kindText"/><field-ref name="changedMark"/></column>
                         <column><field-ref name="text"/><field-ref name="actions"/></column>
                     </columns>
                 </form-list>

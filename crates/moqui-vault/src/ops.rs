@@ -15,9 +15,9 @@
 //! The browser module's JSON calls (plans/archive/Vault-Instances.md §3.6): one request `{"op": ..., ...}` in, one
 //! `{"ok": true, "result": ...}` or `{"ok": false, "error": ...}` out. Bytes cross as hex.
 //!
-//! A [`Session`] holds the opened personal key, the unwrapped vault keys and a combined recovery key, so they stay in
-//! the module's memory; the worker that hosts it sees public keys, wraps and the one item it asked for. The module
-//! decides what it trusts by itself, never by the page's say-so:
+//! A [`Session`] holds the opened personal key, the unwrapped vault keys, a combined recovery key and the streams under
+//! way, so they stay in the module's memory; the worker that hosts it sees public keys, wraps and the one item it asked
+//! for. The module decides what it trusts by itself, never by the page's say-so:
 //!
 //! - a trust anchor or a key to wrap to is only a key named by a `VaultKeyCheck` row that this session's own personal
 //!   key signed ([`KeyCheck`]), or the session's own key, or a recovery key whose maker's key is so named;
@@ -40,7 +40,7 @@ use crate::delivery::{self, Filed, Sender, To};
 use crate::fingerprint::{self, KeyCheck};
 use crate::hpke;
 use crate::keys::Key32;
-use crate::keyversion::{self, recovery_key_of, recovery_member_id, Chain, KeyVersion, Member, Role};
+use crate::keyversion::{self, recovery_key_of, recovery_member_id, Anchor, Chain, KeyVersion, Member, Role};
 use crate::lease::{self, ApproveInput};
 use crate::personal::{self, PersonalKey, PersonalPublic};
 use crate::recovery::{self, Delivered, HolderShare, RecoveryKeyRecord, RecoverySession, SessionShare};
@@ -56,6 +56,10 @@ mod otp_ops;
 mod passkey_ops;
 #[path = "ops_json.rs"]
 pub mod shapes;
+#[path = "ops_stream.rs"]
+mod stream_ops;
+
+pub use stream_ops::NO_STREAM;
 
 use shapes::{
     array_of, bytes_of, delivery_json, delivery_of, deposit_json, entries_of, holder_share_from, holder_share_json,
@@ -70,6 +74,59 @@ struct Me {
     key_id: String,
     user_id: String,
     key: PersonalKey,
+}
+
+/// An item opened for one call ([`Session::opened_item`]).
+struct OpenedItem<'a> {
+    item: ItemRef<'a>,
+    item_key: Key32,
+    /// The revision sealed in the body.
+    revision: u64,
+    body: zeroize::Zeroizing<Vec<u8>>,
+}
+
+/// Why an item's body is refused when the client opened a later one before (`seen_revision`).
+pub const OLDER_ITEM: &str = "an older copy of the item than one already seen";
+
+/// Why an item is refused whose row the server names at an earlier revision than its content was sealed as (an open's
+/// `row_revision`), or would follow with one (a seal's `opened_revision`). No server that keeps its rows answers one: a
+/// write moves the row and its body together, and taking a deposit in moves the row alone, up.
+pub const ROW_BEHIND: &str = "the server names an earlier revision of the item than its content has: tell its operator";
+
+/// Why a deposit is not taken in: this person checked the server's lease key, and it did not sign the deposit.
+pub const UNPROVED_DEPOSIT: &str = "the server's lease key did not sign this deposit";
+/// The same, of a deposit signed by the key the server states, when that is not the one the person checked.
+pub const OTHER_LEASE_KEY: &str =
+    "the server's lease key is another than the one you checked: compare its fingerprint with the server's operator";
+
+/// What a client can say of where a deposited item came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    /// Signed by a lease key this person checked.
+    Proved,
+    /// The server signed it, by its word, with its lease key, and the person has checked none: not proved, and not refused.
+    Unchecked,
+    /// The same, and the person checked another lease key: the server's was changed, or this is another server's.
+    OtherKey,
+    /// The server's lease key did not sign it.
+    Refuted,
+}
+
+impl Origin {
+    fn as_str(self) -> &'static str {
+        match self {
+            Origin::Proved => "proved",
+            Origin::Unchecked => "unchecked",
+            Origin::OtherKey => "otherKey",
+            Origin::Refuted => "refuted",
+        }
+    }
+}
+
+/// Whether a call names an item's current row, which the client's memory of its revisions is of; not with
+/// `current: false`.
+pub fn is_current(args: &Value) -> bool {
+    args.get("current").and_then(Value::as_bool) != Some(false)
 }
 
 /// A recovery key combined for one session, and the vault key version it opened.
@@ -102,6 +159,8 @@ pub struct Session {
     ephemerals: BTreeMap<String, hpke::SecretKey>,
     /// The deliveries opened in this session: a repeat is refused, never filed twice.
     filed: Filed,
+    /// The streams being sealed or opened, each held here from its start to its end.
+    streams: stream_ops::Streams,
 }
 
 fn opened_json(id: &str, key: &PersonalKey) -> Value {
@@ -163,21 +222,30 @@ impl Session {
         let mine = self.me()?.key.public().verify;
         Ok(key_checks_of(args)?
             .into_iter()
-            .filter(|check| check.checked_verify_key(&mine).is_ok())
+            .filter(|check| check.signed_by(&mine).is_ok())
             .collect())
     }
 
-    /// Trust anchors: this session's own signing key, every key a verified check names, and each recovery key whose
-    /// maker's key a verified check names (an entry a recovery signed, §3.10).
-    fn anchors(&self, args: &Value) -> Result<Vec<VerifyingKey>, Error> {
-        let mine = self.me()?.key.public().verify;
-        let mut anchors = vec![mine];
+    /// Trust anchors: this session's own key, every person's key a verified check names, as that person's, and each
+    /// recovery key whose maker's key a verified check names (an entry a recovery signed, §3.10).
+    fn anchors(&self, args: &Value) -> Result<Vec<Anchor>, Error> {
+        let me = self.me()?;
+        let public = me.key.public();
+        let mut anchors = vec![Anchor {
+            user_id: me.user_id.clone(),
+            key_id: me.key_id.clone(),
+            public,
+        }];
         anchors.extend(
             self.key_checks(args)?
                 .iter()
-                .filter_map(|check| check.checked_verify_key(&mine).ok()),
+                .filter_map(|check| check.anchor(&public.verify).ok()),
         );
-        anchors.extend(self.recovery_records(args)?.iter().map(|record| record.public.verify));
+        anchors.extend(
+            self.recovery_records(args)?
+                .iter()
+                .map(|record| record.member().anchor()),
+        );
         Ok(anchors)
     }
 
@@ -235,8 +303,14 @@ impl Session {
             ..
         }) = self.pending.take()
         {
-            self.vault_keys.remove(&slot);
+            self.forget_vault_key(&slot);
         }
+    }
+
+    /// Drops a vault key version, and the streams under the item keys it opened; whether the session held it.
+    fn forget_vault_key(&mut self, slot: &(String, u64)) -> bool {
+        self.streams.forget(slot);
+        self.vault_keys.remove(slot).is_some()
     }
 
     fn dispatch(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
@@ -252,6 +326,7 @@ impl Session {
                 self.me = None;
                 self.drop_pending();
                 self.vault_keys.clear();
+                self.streams.clear();
                 self.recovery_sessions.clear();
                 self.ephemerals.clear();
                 Ok(json!({ "locked": true }))
@@ -388,7 +463,7 @@ impl Session {
             "vault_key_forget" => {
                 // a page undoes a vault_rotate whose server call failed: the version's key is dropped, which zeroes it
                 let slot = (str_of(args, "vault_id")?.to_string(), u64_of(args, "key_version")?);
-                Ok(json!({ "forgotten": self.vault_keys.remove(&slot).is_some() }))
+                Ok(json!({ "forgotten": self.forget_vault_key(&slot) }))
             }
             "item_summary" => self.item_summary(args),
             "item_otp" => self.item_otp(args),
@@ -419,6 +494,17 @@ impl Session {
                 let (public, wrapped) = vault::new_deposit_key(key, vault_id, key_version, self.signer()?, rng)?;
                 Ok(json!({ "deposit": deposit_json(&public), "wrapped_private": hex(&wrapped) }))
             }
+            // where a deposited item came from, before it is taken in
+            "deposit_origin" => {
+                let item = ItemRef {
+                    vault_id: str_of(args, "vault_id")?,
+                    item_id: str_of(args, "item_id")?,
+                    key_version: u64_of(args, "key_version")?,
+                    label: label_of(args)?,
+                };
+                let origin = self.deposit_origin(args, args, item, &bytes_of(args, "wrapped_item_key")?)?;
+                Ok(json!({ "origin": origin.as_str() }))
+            }
             // an item the server deposited, taken in: its key unwrapped with the deposit key's private half (which only
             // the vault key opens) and wrapped by the vault key, so a lease can name it (§3.2)
             "deposit_adopt" => {
@@ -435,23 +521,24 @@ impl Session {
                     item.key_version,
                     &bytes_of(args, "deposit_wrapped_private")?,
                 )?;
-                let item_key = vault::unwrap_deposited_item_key(&deposit, &bytes_of(args, "wrapped_item_key")?, item)?;
-                let wrapped = vault::wrap_item_key(vault_key, &item_key, item, rng);
-                Ok(json!({ "wrapped_item_key": hex(&wrapped) }))
+                let given = bytes_of(args, "wrapped_item_key")?;
+                let origin = self.deposit_origin(args, args, item, &given)?;
+                if args.get("take_unproved").and_then(Value::as_bool) != Some(true) {
+                    match origin {
+                        Origin::Refuted => return Err(Error::Refused(UNPROVED_DEPOSIT)),
+                        Origin::OtherKey => return Err(Error::Refused(OTHER_LEASE_KEY)),
+                        Origin::Proved | Origin::Unchecked => {}
+                    }
+                }
+                let item_key = vault::unwrap_deposited_item_key(&deposit, &given, item)?;
+                let wrapped = vault::wrap_item_key(vault_key, &item_key, 0, item, rng);
+                Ok(json!({ "wrapped_item_key": hex(&wrapped), "origin": origin.as_str() }))
             }
             "item_seal" => self.item_seal(args, rng),
             "item_open" => {
-                let item = ItemRef {
-                    vault_id: str_of(args, "vault_id")?,
-                    item_id: str_of(args, "item_id")?,
-                    key_version: u64_of(args, "key_version")?,
-                    label: label_of(args)?,
-                };
-                let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-                let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-                let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
-                let text = std::str::from_utf8(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
-                Ok(json!({ "body": text }))
+                let opened = self.opened_item(args)?;
+                let text = std::str::from_utf8(&opened.body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
+                Ok(json!({ "body": text, "revision": opened.revision }))
             }
             "lease_approve" => self.lease_approve(args, rng),
             "recovery_make" => self.recovery_make(args, rng),
@@ -492,6 +579,18 @@ impl Session {
             "delivery_send" => self.delivery_send(args, rng),
             "delivery_open" => self.delivery_open(args),
             "instance_share_open" => self.instance_share_open(args),
+            "stream_header_parse" => stream_ops::stream_header_parse(args),
+            "stream_range" => stream_ops::stream_range(args),
+            "stream_encrypt" => self.stream_encrypt(args, rng),
+            "stream_decrypt" => self.stream_decrypt(args),
+            "stream_encrypt_start" => self.stream_encrypt_start(args, rng),
+            "stream_encrypt_update" => self.stream_encrypt_update(args),
+            "stream_encrypt_finish" => self.stream_encrypt_finish(args),
+            "stream_decrypt_start" => self.stream_decrypt_start(args, rng),
+            "stream_decrypt_update" => self.stream_decrypt_update(args),
+            "stream_decrypt_finish" => self.stream_decrypt_finish(args),
+            "stream_decrypt_range" => self.stream_decrypt_range(args),
+            "stream_drop" => self.stream_drop(args),
             _ => Err(Error::Format("unknown op")),
         }
     }
@@ -609,6 +708,46 @@ impl Session {
         )
     }
 
+    /// Whether the server made the deposit in `row` (`deposit_signature` over its `revision`, `body_hash` and wrapped item
+    /// key): its signature under a lease key this person checked. The server is not trusted for it: `lease_key`, the key
+    /// it says it signs with now, only tells a deposit that key did not sign either from one whose key this person has
+    /// not compared, whose client can say no more than that the origin is not proved. What does not read is not signed.
+    fn deposit_origin(&self, args: &Value, row: &Value, item: ItemRef, wrapped: &[u8]) -> Result<Origin, Error> {
+        let mine = self.me()?.key.public().verify;
+        let bytes = |name: &str| {
+            row.get(name)
+                .and_then(Value::as_str)
+                .and_then(|given| unhex(given).ok())
+                .unwrap_or_default()
+        };
+        let (signature, body_hash) = (bytes("deposit_signature"), bytes("body_hash"));
+        let deposited = vault::Deposited {
+            item,
+            revision: row.get("revision").and_then(Value::as_u64).unwrap_or(0),
+            body_hash: &body_hash,
+            wrapped,
+        };
+        let signed_by = |key: &VerifyingKey| deposited.verify(key, &signature).is_ok();
+        let checked: Vec<VerifyingKey> = self
+            .key_checks(args)?
+            .iter()
+            .filter_map(|check| check.lease_key(&mine).ok().flatten())
+            .collect();
+        if checked.iter().any(signed_by) {
+            return Ok(Origin::Proved);
+        }
+        let stated = match args.get("lease_key").and_then(Value::as_str) {
+            Some(_) => Some(verify_of(args, "lease_key")?),
+            None => None,
+        };
+        Ok(match (stated, checked.is_empty()) {
+            (Some(key), _) if !signed_by(&key) => Origin::Refuted,
+            (_, true) => Origin::Unchecked,
+            (Some(_), false) => Origin::OtherKey,
+            (None, false) => Origin::Refuted,
+        })
+    }
+
     /// Rotates the open vault key to the next version (§3.9, Remove): signs the next entry, rewraps the item keys,
     /// wraps to each remaining member (each key checked) and, for an operational vault, makes a new deposit key.
     fn vault_rotate(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
@@ -635,6 +774,9 @@ impl Session {
             _ => None,
         };
         let mut wrapped = Vec::with_capacity(item_rows.len());
+        // a removal does not wait on where a deposit came from: it goes on, and the answer names what was not proved
+        let mut unproved = Vec::new();
+        let mut origins = std::collections::BTreeMap::new();
         for row in item_rows {
             let given = bytes_of(row, "wrapped_item_key")?;
             if row.get("deposited").and_then(Value::as_bool) != Some(true) {
@@ -650,10 +792,16 @@ impl Session {
                 key_version: old_version,
                 label: label_of(row)?,
             };
+            let origin = self.deposit_origin(args, row, item, &given)?;
+            if origin != Origin::Proved {
+                unproved.push(json!({ "item_id": item.item_id, "origin": origin.as_str() }));
+            }
+            origins.insert(item.item_id.to_string(), origin.as_str());
             let item_key = vault::unwrap_deposited_item_key(deposit, &given, item)?;
             wrapped.push(vault::wrap_item_key(
                 self.vault_key(&vault_id, old_version)?,
                 &item_key,
+                0,
                 item,
                 rng,
             ));
@@ -693,7 +841,7 @@ impl Session {
         let item_keys: Vec<Value> = rotated
             .item_keys
             .iter()
-            .map(|(id, w)| json!({ "item_id": id, "wrapped_item_key": hex(w) }))
+            .map(|(id, w)| json!({ "item_id": id, "wrapped_item_key": hex(w), "origin": origins.get(id.as_str()) }))
             .collect();
         let member_wraps: Vec<Value> = rotated.member_wraps.iter().map(member_wrap_json).collect();
         let deposit = rotated
@@ -719,13 +867,16 @@ impl Session {
         self.keep_vault_key(&vault_id, key_version, rotated.vault_key)?;
         Ok(json!({
             "entry": key_version_json(&entry), "key_version": key_version, "item_keys": item_keys,
-            "member_wraps": member_wraps, "deposit": deposit, "header_cipher": header_cipher,
+            "member_wraps": member_wraps, "deposit": deposit, "header_cipher": header_cipher, "unproved": unproved,
         }))
     }
 
-    /// Seals an item body. The supplied item key is used again only when its wrap is of the current key version;
-    /// after a key-version change the item gets a new item key at this write (decision (c)).
-    fn item_seal(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
+    /// An item's body opened, with its item key: `{vault_id, item_id, key_version, label, wrapped_item_key,
+    /// sealed_body}`. `seen_revision`, the highest revision of the item's body the client has opened, refuses an older
+    /// copy: the revision compared is the one sealed in the body, never the server's word. `row_revision`, the one the
+    /// server's row names, is never below it ([`ROW_BEHIND`]). `current: false` says the body is not the item's current
+    /// row (its history, a pending value, an export), which has nothing to compare with.
+    fn opened_item<'a>(&self, args: &'a Value) -> Result<OpenedItem<'a>, Error> {
         let item = ItemRef {
             vault_id: str_of(args, "vault_id")?,
             item_id: str_of(args, "item_id")?,
@@ -733,25 +884,60 @@ impl Session {
             label: label_of(args)?,
         };
         let vault_key = self.vault_key(item.vault_id, item.key_version)?;
+        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
+        let opened = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
+        let seen = args.get("seen_revision").and_then(Value::as_u64).unwrap_or(0);
+        if is_current(args) && opened.revision < seen {
+            return Err(Error::Refused(OLDER_ITEM));
+        }
+        let row = args.get("row_revision").and_then(Value::as_u64);
+        if is_current(args) && row.is_some_and(|row| row < opened.revision) {
+            return Err(Error::Refused(ROW_BEHIND));
+        }
+        Ok(OpenedItem {
+            item,
+            item_key,
+            revision: opened.revision,
+            body: opened.json,
+        })
+    }
+
+    /// Seals an item body as the item's `revision` (the one this write makes: 1 for a new item, else the one after the
+    /// row's). The row is the server's word, so a write of an item there names the revision its open answered
+    /// (`opened_revision`) and the highest the client has seen (`seen_revision`), and is above both: a body sealed at one
+    /// the item had already could be put back later as its latest. The supplied item key is used again only when its wrap is of the current key version; after a
+    /// key-version change the item gets a new item key at this write (decision (c)).
+    fn item_seal(&mut self, args: &Value, rng: &mut dyn Rng) -> Result<Value, Error> {
+        let item = ItemRef {
+            vault_id: str_of(args, "vault_id")?,
+            item_id: str_of(args, "item_id")?,
+            key_version: u64_of(args, "key_version")?,
+            label: label_of(args)?,
+        };
+        let revision = u64_of(args, "revision")?;
+        if revision > 1 && u64_of(args, "opened_revision")? >= revision {
+            return Err(Error::Refused(ROW_BEHIND));
+        }
+        if args.get("seen_revision").and_then(Value::as_u64).unwrap_or(0) >= revision {
+            return Err(Error::Refused(OLDER_ITEM));
+        }
+        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
+        // the item key it has is kept only when no one but the vault's members can have held it: never an operational
+        // item's (its label), which the server made for a deposit or opened under a lease; and not one made before this
+        // key version, which a removed member may know (decision (c)), as its wrap says and not the server's row
         let current = match args.get("wrapped_item_key").and_then(Value::as_str) {
-            // decision (c): an item key made before this key version (item_key_version, which a rotation leaves) is
-            // replaced at this write, though its wrap was moved to this version
-            Some(wrapped)
-                if u64_of(args, "wrapped_key_version")? == item.key_version
-                    && args
-                        .get("item_key_version")
-                        .and_then(Value::as_u64)
-                        .is_none_or(|made_at| made_at >= item.key_version) =>
-            {
-                Some(unhex(wrapped)?)
+            Some(wrapped) if u64_of(args, "wrapped_key_version")? == item.key_version && item.label.is_none() => {
+                let wrapped = unhex(wrapped)?;
+                let (item_key, made_at) = vault::unwrap_dated_item_key(vault_key, &wrapped, item)?;
+                (made_at >= item.key_version).then_some((item_key, wrapped))
             }
             _ => None,
         };
         let (item_key, wrapped, new_item_key) = match current {
-            Some(wrapped) => (vault::unwrap_item_key(vault_key, &wrapped, item)?, wrapped, false),
+            Some((item_key, wrapped)) => (item_key, wrapped, false),
             None => {
                 let item_key = vault::new_item_key(rng);
-                let wrapped = vault::wrap_item_key(vault_key, &item_key, item, rng);
+                let wrapped = vault::wrap_item_key(vault_key, &item_key, item.key_version, item, rng);
                 (item_key, wrapped, true)
             }
         };
@@ -781,7 +967,7 @@ impl Session {
             None
         };
         let body = rewrapped.map_or(body, zeroize::Zeroizing::new);
-        let sealed = vault::seal_item_body(&item_key, item, body.as_bytes(), rng)?;
+        let sealed = vault::seal_item_body(&item_key, item, revision, body.as_bytes(), rng)?;
         Ok(json!({ "wrapped_item_key": hex(&wrapped), "sealed_body": hex(&sealed), "new_item_key": new_item_key }))
     }
 
@@ -790,15 +976,7 @@ impl Session {
     /// account, digits, period; the seed from the page's `otp_fields`, else `totp`), never the seed. A field is masked when its type says so (the
     /// page passes the type's masked field names, `masked`) or when its name says it holds a secret.
     fn item_summary(&self, args: &Value) -> Result<Value, Error> {
-        let item = ItemRef {
-            vault_id: str_of(args, "vault_id")?,
-            item_id: str_of(args, "item_id")?,
-            key_version: u64_of(args, "key_version")?,
-            label: label_of(args)?,
-        };
-        let vault_key = self.vault_key(item.vault_id, item.key_version)?;
-        let item_key = vault::unwrap_item_key(vault_key, &bytes_of(args, "wrapped_item_key")?, item)?;
-        let body = vault::open_item_body(&item_key, item, &bytes_of(args, "sealed_body")?)?;
+        let OpenedItem { revision, body, .. } = self.opened_item(args)?;
         let mut parsed: Value = serde_json::from_slice(&body).map_err(|_| Error::Format("a body is UTF-8 JSON"))?;
         let masked: Vec<&str> = args
             .get("masked")
@@ -820,6 +998,7 @@ impl Session {
             "tags": parsed.get("tags").cloned().unwrap_or(Value::Null),
             "fields": fields,
             "otp": otp_ops::otp_header(&parsed, args).unwrap_or(Value::Null),
+            "revision": revision,
         });
         scrub(&mut parsed);
         Ok(summary)
@@ -948,14 +1127,15 @@ impl Session {
         if share.instance_id != sent.sender_id {
             return Err(Error::Refused("the share names another instance than its sender"));
         }
+        share.check_link(&link)?;
         let confirmation = managed::confirm_share(me.key.signing_key(), &share);
         let answer = json!({
             "delivery_id": sent.delivery_id, "value": text, "item_name": share.item_name(),
             "instance_id": share.instance_id, "set_id": share.set_id, "index": share.index,
             "confirmation": hex(&confirmation),
             // filed with the share: the holder's own anchor of the instance's link key, which `seal-share` checks a
-            // sealed instance's unseal key against (never the fingerprint a manager hands over then)
-            "link_fingerprint": fingerprint.to_ascii_lowercase(),
+            // sealed instance's unseal key against (never a fingerprint a manager hands over)
+            "link_fingerprint": share.link_fingerprint,
         });
         if !self.filed.first_time(&sent) {
             return Err(Error::Refused("that delivery was opened already"));
@@ -1317,6 +1497,7 @@ fn statement_of(name: &str) -> Result<crate::sign::Statement, Error> {
         Statement::MemberWrap,
         Statement::KeyVersion,
         Statement::DepositKey,
+        Statement::DepositedItem,
         Statement::RecoveryKey,
         Statement::RecoverySession,
         Statement::RecoverySessionShare,

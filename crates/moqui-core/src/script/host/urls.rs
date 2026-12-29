@@ -69,6 +69,7 @@ pub(super) static URL: HostClass = HostClass {
             [],
             get_pass_through_parameter_map
         ),
+        method!("UrlInstance", "getPageParameterMap", [], get_page_parameter_map),
     ],
     getters: &[
         method!("UrlInstance", "path", [], get_path),
@@ -272,6 +273,10 @@ fn strings(map: &indexmap::IndexMap<String, String>) -> Ret {
 
 fn get_parameter_map(call: &mut Call<'_>) -> Result<Ret, HostError> {
     read(call, |url| strings(&url.parameters))
+}
+
+fn get_page_parameter_map(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    read(call, |url| strings(&url.page_parameters()))
 }
 
 fn get_pass_through_parameter_map(call: &mut Call<'_>) -> Result<Ret, HostError> {

@@ -73,12 +73,14 @@ spec({
             description: "Maps screens spec configuration viewers"
         })
         make("moqui.security.UserGroupMember", {userGroupId: "MAPS_SCR_VIEWERS", userId: VIEWER, fromDate: ec.user.nowTimestamp})
-        make("moqui.security.ArtifactAuthz", {
-            artifactAuthzId: "MAPS_SCR_VIEW_ONLY",
-            userGroupId: "MAPS_SCR_VIEWERS",
-            artifactGroupId: "MAPS_ADMIN",
-            authzTypeEnumId: "AUTHZT_ALLOW",
-            authzActionEnumId: "AUTHZA_VIEW"
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactAuthz", {
+                artifactAuthzId: "MAPS_SCR_VIEW_ONLY",
+                userGroupId: "MAPS_SCR_VIEWERS",
+                artifactGroupId: "MAPS_ADMIN",
+                authzTypeEnumId: "AUTHZT_ALLOW",
+                authzActionEnumId: "AUTHZA_VIEW"
+            })
         })
         make("moqui.maps.MapAdapter", {
             mapAdapterKey: ADAPTER,
@@ -88,20 +90,22 @@ spec({
             storeServiceName: "org.moqui.mapstest.MapsTestServices.store#RecordLocation"
         })
         // the adapter's own grant, from its component, to every user who opens the dialog
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GRANT, description: "Maps screens spec adapter"})
-        make("moqui.security.ArtifactGroupMember", {
-            artifactGroupId: GRANT,
-            artifactName: "org\\.moqui\\.mapstest\\.MapsTestServices\\.(get#RecordMapContext|store#RecordLocation)",
-            artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y",
-            inheritAuthz: "N"
-        })
-        make("moqui.security.ArtifactAuthz", {
-            artifactAuthzId: GRANT,
-            userGroupId: "ALL_USERS",
-            artifactGroupId: GRANT,
-            authzTypeEnumId: "AUTHZT_ALLOW",
-            authzActionEnumId: "AUTHZA_ALL"
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GRANT, description: "Maps screens spec adapter"})
+            make("moqui.security.ArtifactGroupMember", {
+                artifactGroupId: GRANT,
+                artifactName: "org\\.moqui\\.mapstest\\.MapsTestServices\\.(get#RecordMapContext|store#RecordLocation)",
+                artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y",
+                inheritAuthz: "N"
+            })
+            make("moqui.security.ArtifactAuthz", {
+                artifactAuthzId: GRANT,
+                userGroupId: "ALL_USERS",
+                artifactGroupId: GRANT,
+                authzTypeEnumId: "AUTHZT_ALLOW",
+                authzActionEnumId: "AUTHZA_ALL"
+            })
         })
         // where the adapter's links go, for every app's maps: the Maps app's own screen (a Maps user holds it)
         make("moqui.maps.MapRoute", {
@@ -116,12 +120,14 @@ spec({
     },
     cleanupSpec() {
         ec.artifactExecution.disableAuthz()
-        ec.entity
-            .find("moqui.security.ArtifactAuthz")
-            .condition("artifactAuthzId", "in", [GRANT, "MAPS_SCR_VIEW_ONLY"])
-            .deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GRANT).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GRANT).deleteAll()
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            ec.entity
+                .find("moqui.security.ArtifactAuthz")
+                .condition("artifactAuthzId", "in", [GRANT, "MAPS_SCR_VIEW_ONLY"])
+                .deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", GRANT).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", GRANT).deleteAll()
+        })
         ec.entity.find("moqui.maps.MapAdapter").condition("mapAdapterKey", ADAPTER).deleteAll()
         ec.entity.find("moqui.maps.MapRoute").condition("mapRouteId", "MAPS_SCR_ROUTE").deleteAll()
         ec.artifactExecution.enableAuthz()
@@ -171,7 +177,8 @@ feature("Browse renders its terminal twin for a Maps user, and the app is refuse
         shareCall(PLAIN, "stop#Share", {shareId: theirs})
         return {
             live,
-            tui: as(WRITER, "apps/maps/Browse", {}, null, "tui"),
+            // opened with a file, from the menu of one in the terminal
+            tui: as(WRITER, "apps/maps/Browse", {fileSource: "{}"}, null, "tui"),
             terminal: as(
                 WRITER,
                 "apps/maps/Browse/terminalMap",
@@ -196,6 +203,7 @@ feature("Browse renders its terminal twin for a Maps user, and the app is refuse
         tui.output.includes("terminalMap")
         tui.output.includes('"t":"dynamicContainer"')
         tui.output.includes("LocationSharesTui")
+        tui.output.includes("A file is added to your maps in the browser")
         // the list: the writer's own share with whom and Stop, and the one shared with them, each its age and coordinates;
         // Stop ends the writer's own, and another's share is not theirs to stop
         live.shares.status == 200
@@ -512,12 +520,14 @@ feature("an app's own allow of Maps.xml opens neither Configuration nor a Geo da
         make("moqui.security.UserAccount", {userId: USER, username: usernameOf(USER), userFullName: "Maps screens app user"})
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Maps screens spec: an app's group"})
         make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: USER, fromDate: ec.user.nowTimestamp})
-        make("moqui.security.ArtifactAuthz", {
-            artifactAuthzId: GROUP,
-            userGroupId: GROUP,
-            artifactGroupId: "MAPS_APP",
-            authzTypeEnumId: "AUTHZT_ALLOW",
-            authzActionEnumId: "AUTHZA_ALL"
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactAuthz", {
+                artifactAuthzId: GROUP,
+                userGroupId: GROUP,
+                artifactGroupId: "MAPS_APP",
+                authzTypeEnumId: "AUTHZT_ALLOW",
+                authzActionEnumId: "AUTHZA_ALL"
+            })
         })
         ec.artifactExecution.enableAuthz()
         try {
@@ -542,7 +552,9 @@ feature("an app's own allow of Maps.xml opens neither Configuration nor a Geo da
             return {screen, service}
         } finally {
             ec.artifactExecution.disableAuthz()
-            ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", GROUP).deleteAll()
+            })
             ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", GROUP).deleteAll()
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).deleteAll()
             for (const entity of ["moqui.security.ArtifactAuthzFailure", "moqui.security.UserAccount"])

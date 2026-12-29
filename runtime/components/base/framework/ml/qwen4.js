@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-// Qwen4 (Qwen4-35B-A3B), mode `chat` (plans/Qwen4-Local.md §5): the model runs whole in Rust (ec.ml.Qwen4), placed by
+// Qwen4 (Qwen4-35B-A3B), mode `chat` (plans/archive/Qwen4-Local.md §5): the model runs whole in Rust (ec.ml.Qwen4), placed by
 // its own plan over the session's GPU, a second GPU and the RAM; this script renders the prompt, keeps a
 // conversation's context between turns and decodes, a step at a time, with the multi-token prediction block drafting.
 // The contract is chat.js's (its header), with these differences:
@@ -21,10 +21,11 @@
 //   engram's (`-00002-of-00002.gguf`, or `engram`). The tokenizer and the chat template are the body's (`chat_template`
 //   replaces it). The context is `max_tokens` (an admin's `contextLength`), 8192 when not set; the attention cache is
 //   allocated for all of it at load, so the plan refuses a context that does not fit. The placement settings:
-//   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto`: another CUDA GPU when the first lacks room;
-//   `none`; `cuda:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
+//   `kv_cache` (`auto`, `f32`, `f16`, `fp8`), `second_device` (`auto` for another CUDA or discrete Vulkan GPU,
+//   `none`, `cuda:N` or `vulkan:N`), `prefill_chunk`, `cpu_expert_layers`, `engram_cache_mb`, `reserve_mb`, `reserve_others_mb`
 //   (what contexts the plan chooses leave on each GPU for the other models, 8192), `decode_threads`,
-//   `mtp_drafts` (tokens the block drafts a step, 2; 0 loads no block), and `contexts` (conversations held on the
+//   `mtp_drafts` (the most tokens the block drafts a step, 3, as many as pay by what the model kept of the reply's drafts
+//   so far; 0 loads no block), and `contexts` (conversations held on the
 //   device at once, each with its caches for the whole context; when not set, as many as the plan finds room for
 //   beside the weights, 1 to 8). The model says them as `contexts`, the sessions the engine shares it among.
 // - **Room for other models.** `held(model)` says what the model holds now: `mapped_bytes`, its body's mapped pages (the
@@ -74,9 +75,10 @@
 //   one call. A call runs on a context of its own: one running is not parked for another.
 // - **Several conversations.** `contexts` conversations stay on the device (each context's caches are allocated at
 //   load); a call for another takes the place of the one used longest ago, which is parked in RAM (its states, and its
-//   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (8192) bounds the
-//   RAM the parked ones take; past it the one used longest ago goes (its next call starts from the beginning). 0 parks
-//   none, and no opening.
+//   caches as far as it goes) and resumed into a free place when its key comes again. `parked_mb` (the engine gives
+//   a catalog model the server's `ml@parked-mb`, 8192, unless its entry sets one) bounds the RAM the parked ones
+//   take; past it the one used longest ago goes (its next call starts from the beginning). 0 parks none, and no
+//   opening.
 //
 // The result has chat.js's fields, and `mtp`: `{steps, drafted, accepted}` of the block over the call; its timings
 // add `park_ms` and `resume_ms` where it parked another conversation or resumed its own (or an opening), and `prefix_ms`
@@ -111,7 +113,7 @@ function load(weights, conf) {
     const body = file_of(weights, c.body, /-00001-of-00002\.gguf$/, "body")
     const engram = file_of(weights, c.engram, /-00002-of-00002\.gguf$/, "engram")
     const context = pick("max_tokens", {}, c, 8192)
-    const drafts = pick("mtp_drafts", {}, c, 2)
+    const drafts = pick("mtp_drafts", {}, c, 3)
     const asked = pick("contexts", {}, c, null)
     const mmproj = c.vision === false ? undefined : Object.keys(weights.files || {}).find(n => MMPROJ.test(n))
     const q = new ec.ml.Qwen4(body, engram, {
@@ -275,6 +277,7 @@ function park(model, conv, t) {
         free(conv.base)
     }
     t.park_ms = (t.park_ms || 0) + Date.now() - started
+    ec.logger.debug(`qwen4: parked a conversation of ${ran(live)} tokens in ${Date.now() - started} ms`)
     const shared = base && base.shares_caches(live)
     const bytes = live.bytes + live.cache_bytes + (base ? base.bytes + (shared ? 0 : base.cache_bytes) : 0)
     conv.slot = -1
@@ -485,6 +488,7 @@ function take_context(model, job, scope, ids, images, t) {
         const started = Date.now()
         ctx = ctx.resume(model.slots[slot].root)
         t.resume_ms = Date.now() - started
+        ec.logger.debug(`qwen4: resumed a conversation of ${ran(ctx)} tokens in ${t.resume_ms} ms`)
     } else if (ctx === conv.base) {
         free(conv.live)
     }
@@ -545,11 +549,15 @@ function lay_out(model, job) {
     const extra = given(effort) ? {reasoning_effort: effort} : {}
     const messages = bare_images(job.messages)
     const prompt = C.prompt_of(model, messages, tools, thinking, o.neutral_assistant === true, true, extra)
-    const {ids, images, at: placed} = place_images(model, Array.from(prompt.ids), job.read)
+    // past the context before an image is placed (a text past the template's limit has none of their tokens)
+    const over = prompt.ids.length >= model.context
+    const {ids, images, at: placed} = over
+        ? {ids: Array.from(prompt.ids), images: [], at: i => i}
+        : place_images(model, Array.from(prompt.ids), job.read)
     job.messages = null
     job.read = null
     // all of it now: a piece queued later runs beside other calls
-    if (model.slots[0].root.check) model.slots[0].root.check(ids, images)
+    if (!over && model.slots[0].root.check) model.slots[0].root.check(ids, images)
     const base = placed(prompt.base)
     const max_new = pick("max_tokens", o, c.generate || {}, 1024)
     const card = thinking
@@ -635,13 +643,14 @@ function lay_out(model, job) {
 }
 
 // Refuses a call whose images the tower, on a CPU, would not be done with in the time the call has (`time_ms`): told now,
-// not when that time has passed.
+// not when that time has passed. One image is always tried, and its time is what the next are told by.
 function in_time(model, job) {
     if (!model.q.vision_seconds || !given(job.o.time_ms)) return
     const ahead = job.images.filter(i => i.start >= job.common)
+    if (ahead.length < 2) return
     const takes = ahead.reduce((sum, i) => sum + (model.q.vision_seconds(i.image.tokens) || 0), 0)
     const left = (job.o.time_ms - (Date.now() - job.started)) / 1000
-    if (takes > left)
+    if (takes > Math.max(0, left))
         throw refused(
             `${ahead.length} images take about ${Math.ceil(takes)} s here, where the vision tower runs on the CPU, and the ` +
                 `call has ${Math.max(0, Math.floor(left))} s left: send fewer or smaller ones`
@@ -705,6 +714,13 @@ function step(model, jobs) {
 // Whether a call is taken a token at a time: a grammar holds its reply, or will once its thought ends.
 const one_by_one = j => !!j.r.grammar || j.r.schema_waits
 
+// The drafts of a call's next step: as many as pay, within the setting and the room left (a helper from before the count
+// followed them has no `drafts`: the setting itself).
+function drafts_of(j) {
+    const most = Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))
+    return j.ctx.drafts ? j.ctx.drafts(most) : most
+}
+
 function stepped(model, jobs) {
     if (jobs.length > 1) for (const j of jobs) j.together = true
     const outs = new Map()
@@ -736,7 +752,7 @@ function stepped(model, jobs) {
     if (free_ones.length) {
         const got = model.q.step(
             free_ones.map(j => j.ctx),
-            free_ones.map(j => Object.assign({drafts: Math.max(0, Math.min(j.drafts, j.room - j.produced - 1))}, j.sampling))
+            free_ones.map(j => Object.assign({drafts: drafts_of(j)}, j.sampling))
         )
         free_ones.forEach((j, i) => outs.set(j, got[i]))
     }

@@ -264,6 +264,7 @@ fn a_reordered_key_and_a_reordered_index_keep_their_names() {
                 name: "ByField".into(),
                 unique: false,
                 fields: vec!["fieldName".into(), "entityName".into()],
+                ..Default::default()
             });
             let mut catalog = made_catalog(&entity, model, dialect);
             let table = table(&mut catalog, &entity);

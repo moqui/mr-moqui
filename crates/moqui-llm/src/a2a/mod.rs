@@ -33,6 +33,7 @@
 //! A blocking send's wait, a cancel's wait and a stream run on a thread of their own ([`Answer`]), not on a request
 //! worker; the host caps them per node and per user.
 
+mod access;
 pub mod card;
 pub mod client;
 pub mod jsonrpc;
@@ -51,7 +52,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Value as Json};
 
-use moqui_core::context::{ErrorKind, ExecutionContextFactory};
+use moqui_core::context::{client_text, is_refusal_kind, ErrorKind, ExecutionContextFactory};
 pub use types::A2aError;
 
 /// An HTTP request to `/a2a` as the host hands it over.
@@ -77,6 +78,20 @@ impl HttpRequest {
             .iter()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Every value of a header that must be there once.
+    pub fn headers_named<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.headers
+            .iter()
+            .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// The token of an `Authorization` header of `scheme`, in any case (RFC 9110 §11.1).
+    pub fn authorization(&self, scheme: &str) -> Option<&str> {
+        let (given, token) = self.header("authorization")?.trim().split_once(' ')?;
+        given.eq_ignore_ascii_case(scheme).then(|| token.trim())
     }
 
     pub fn query_value(&self, name: &str) -> Option<&str> {
@@ -218,9 +233,19 @@ pub struct Caller {
     /// The agents the caller's `LlmApiClient` allows ([`protocol_client`]); `None` for any the server
     /// exposes.
     pub agents: Option<Vec<String>>,
+    /// The credential the request came with, asked about again while its stream or push notifications go on
+    /// ([`access::Access`]).
+    pub(crate) credential: Option<crate::gateway::Credential>,
 }
 
+/// The permissions a caller needs.
+const PERMISSIONS: [&str; 2] = ["A2aServerUse", "AgentUse"];
+
 impl Caller {
+    pub(crate) fn access(&self) -> access::Access {
+        access::Access::new(&self.user_id, self.credential.clone())
+    }
+
     /// Whether the caller's client allows `agent_id`.
     pub fn allows(&self, agent_id: &str) -> bool {
         self.agents
@@ -287,11 +312,10 @@ pub(crate) fn log_in(
     };
     let credential = moqui_core::user::with_client_ip(&request.client_ip, || -> Option<Credential> {
         if let Some(header) = authorization {
-            if let Some(token) = header
-                .strip_prefix("Bearer ")
-                .or_else(|| header.strip_prefix("bearer "))
-            {
-                return if bearer { by_key(token.trim()) } else { None };
+            // a DPoP token (RFC 9449) is a key of the scope; that server checks its proof (mcp/server.rs authenticate)
+            let dpop = request.authorization("DPoP").filter(|_| scope.is_some());
+            if let Some(token) = request.authorization("Bearer").or(dpop) {
+                return if bearer { by_key(token) } else { None };
             }
             let (username, password) = moqui_core::web::basic_credentials(header)?;
             if moqui_core::user::looks_like_app_password(&password)
@@ -344,28 +368,36 @@ pub(crate) fn protocol_client(
     user_id: &str,
     scope: &str,
 ) -> Result<Option<Vec<String>>, String> {
+    client_agents(facade, credential, user_id, scope, true).unwrap_or_else(|error| {
+        tracing::error!("the LlmApiClient of a {scope} call could not be read: {error}");
+        Err("the client could not be read".to_string())
+    })
+}
+
+/// [`protocol_client`], with a row that cannot be read as an error of its own; the use is noted when `note`.
+pub(crate) fn client_agents(
+    facade: &moqui_core::entity::EntityFacade,
+    credential: &crate::gateway::Credential,
+    user_id: &str,
+    scope: &str,
+    note: bool,
+) -> Result<Result<Option<Vec<String>>, String>, moqui_lib::error::Error> {
     use crate::gateway::{list_of, note_use, Credential, LLM_API_CLIENT};
     let (field, value) = match credential {
         Credential::LoginKey(hash) => ("loginKey", hash),
         Credential::AppPassword(id) => ("appPasswordId", id),
     };
     let rows = facade
-        .find(LLM_API_CLIENT)
-        .and_then(|find| {
-            find.eq(field, moqui_lib::object::Value::string(value))
-                .disable_authz()
-                .list()
-        })
-        .map_err(|error| {
-            tracing::error!("the LlmApiClient of a {scope} call could not be read: {error}");
-            "the client could not be read".to_string()
-        })?;
+        .find(LLM_API_CLIENT)?
+        .eq(field, moqui_lib::object::Value::string(value))
+        .disable_authz()
+        .list()?;
     let scoped: Vec<&moqui_core::entity::EntityValue> = rows
         .iter()
         .filter(|row| list_of(row, "scopes").iter().any(|listed| listed == scope))
         .collect();
     if scoped.is_empty() {
-        return Ok(None);
+        return Ok(Ok(None));
     }
     let mine: Vec<&moqui_core::entity::EntityValue> = scoped
         .iter()
@@ -373,9 +405,9 @@ pub(crate) fn protocol_client(
         .filter(|row| crate::text_of(row, "userId").as_deref() == Some(user_id))
         .collect();
     if mine.is_empty() {
-        return Err(format!(
+        return Ok(Err(format!(
             "the LlmApiClient of this credential for {scope} is another user's"
-        ));
+        )));
     }
     let enabled: Vec<&moqui_core::entity::EntityValue> = mine
         .iter()
@@ -387,20 +419,25 @@ pub(crate) fn protocol_client(
             .iter()
             .filter_map(|row| crate::text_of(row, "llmApiClientId"))
             .collect();
-        return Err(format!("client {} is disabled", ids.join(", ")));
+        return Ok(Err(format!("client {} is disabled", ids.join(", "))));
     }
     let mut agents = Vec::new();
     for row in enabled {
-        note_use(facade, row);
-        let allowed = list_of(row, "allowedAgents");
-        if allowed.is_empty() {
-            return Ok(Some(Vec::new()));
+        if note {
+            note_use(facade, row);
         }
-        agents.extend(allowed);
+        match crate::allowed_agents::of(facade, row)? {
+            Some(allowed) => agents.extend(allowed),
+            None => return Ok(Ok(Some(Vec::new()))),
+        }
+    }
+    // limited to no agent (the last one's row gone): refused, for an empty list is every agent to the caller
+    if agents.is_empty() {
+        return Ok(Err(format!("the {scope} client of this credential may call no agent")));
     }
     agents.sort();
     agents.dedup();
-    Ok(Some(agents))
+    Ok(Ok(Some(agents)))
 }
 
 /// Log the request's user in from its headers ([`log_in`]).
@@ -432,7 +469,7 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
         Login::Invalid => return Err(unauthorized("the credentials are not valid")),
     };
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
-    if !permitted("A2aServerUse") || !permitted("AgentUse") {
+    if !PERMISSIONS.into_iter().all(permitted) {
         return Err(refusal(
             403,
             "PERMISSION_DENIED",
@@ -448,6 +485,7 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
         user_id,
         base_url: card::base_url(factory, &request.origin),
         agents,
+        credential: Some(credential),
     })
 }
 
@@ -482,8 +520,11 @@ impl From<A2aError> for Failure {
 }
 
 impl Failure {
-    /// A failure of the framework: a tarpit or an unavailable pool is said; anything else is logged with `what` and
-    /// is "Internal error" to the caller.
+    /// A failure of the framework: a tarpit or an unavailable pool is said, and so is a refusal by its kind, as
+    /// INVALID_PARAMS with its own client text, written for the caller as a service's is, without a script's stack or
+    /// the other indented diagnostic lines ([`moqui_core::context::client_text`]): a model the caller named that is not
+    /// there or is turned off, [`crate::registry::Registry::resolve_model`]; MD5-5. Anything else, a fault, is logged
+    /// with `what` and is "Internal error" to the caller.
     pub(crate) fn of(error: &moqui_lib::error::Error, what: &str) -> Self {
         match ErrorKind::of(error) {
             ErrorKind::Tarpit => {
@@ -496,6 +537,7 @@ impl Failure {
             ErrorKind::Unavailable => Failure::Reply(
                 refusal(503, "UNAVAILABLE", "the server is busy; try again").with_header("retry-after", "5"),
             ),
+            kind if is_refusal_kind(kind) => Failure::A2a(A2aError::invalid_params(client_text(error.message()))),
             _ => {
                 tracing::error!("A2A {what} failed: {error}");
                 Failure::A2a(A2aError::internal())
@@ -588,7 +630,8 @@ pub(crate) fn cancel_answer(
 
 /// The answer of a stream of `task`: its snapshot (`task`) first, then its updates from where the snapshot stands,
 /// each a frame `frame` makes of a `StreamResponse`. `close_on_pause` ends the stream when the task pauses; a task
-/// that has ended, or pauses as the stream starts, gets its snapshot only.
+/// that has ended, or pauses as the stream starts, gets its snapshot only. It ends too when the caller's access does,
+/// looked at every [`crate::run::stream::ACCESS_CHECK`].
 pub(crate) fn stream_answer(
     factory: &Arc<ExecutionContextFactory>,
     caller: &Caller,
@@ -602,6 +645,7 @@ pub(crate) fn stream_answer(
         ops::task_json(&facade, &caller.base_url, &task, history).map_err(|error| Failure::of(&error, "a stream"))?;
     let factory = Arc::clone(factory);
     let base_url = caller.base_url.clone();
+    let access = caller.access();
     Ok(Answer::Stream {
         user_id: caller.user_id.clone(),
         write: Box::new(move |sink: Sink<'_>, stop: Stop<'_>| {
@@ -628,7 +672,9 @@ pub(crate) fn stream_answer(
                 Some(response) => sink(Some(&frame(&response))),
                 None => sink(None),
             };
-            if let Err(error) = ops::follow(&factory, &follow, None, stop, &mut emit) {
+            let recheck = crate::run::stream::Recheck::default();
+            let stop = || stop() || !recheck.stands(|| access.stands(&factory));
+            if let Err(error) = ops::follow(&factory, &follow, None, &stop, &mut emit) {
                 tracing::error!("the A2A stream of task {} ended on an error: {error}", task.id());
             }
         }),
@@ -636,14 +682,17 @@ pub(crate) fn stream_answer(
 }
 
 /// Whether a stream of `task` ends when it pauses: a subscriber of a task that waits for its owner's approval or hand-off,
-/// or for its workers, follows it through that; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
+/// for its workers or for a change, follows it through that; every other stream ends at a pause, a remote's link (an Auth pause, which waits for
 /// the caller's Done or Cancel) included.
 pub(crate) fn closes_on_pause(task: &ops::TaskRow) -> bool {
     !(task.run.state.is_paused()
         && matches!(
             task.run.pause_kind,
             Some(
-                crate::tools::PauseKind::Approval | crate::tools::PauseKind::Handoff | crate::tools::PauseKind::Worker
+                crate::tools::PauseKind::Approval
+                    | crate::tools::PauseKind::Handoff
+                    | crate::tools::PauseKind::Worker
+                    | crate::tools::PauseKind::Watch
             )
         ))
 }

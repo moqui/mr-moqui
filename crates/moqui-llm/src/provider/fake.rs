@@ -122,6 +122,8 @@ impl Reply {
 #[derive(Default)]
 struct State {
     scripts: HashMap<String, VecDeque<Reply>>,
+    /// The scripts of one conversation among those on an endpoint, by endpoint, with the text its first user message has.
+    said: HashMap<String, Vec<(String, VecDeque<Reply>)>>,
     requests: HashMap<String, Vec<Json>>,
     /// The prompt of the last request with a cache key, by endpoint and key.
     cached: HashMap<String, String>,
@@ -152,10 +154,40 @@ pub fn script(endpoint_id: &str, replies: Vec<Reply>) {
     });
 }
 
+/// Queue replies on the endpoint for the conversation whose first user message begins with `first`: several that work at the
+/// same time, as a manager's workers do, each get their own, whichever asks first.
+pub fn script_for(endpoint_id: &str, first: &str, replies: Vec<Reply>) {
+    with_state(|state| {
+        let said = state.said.entry(endpoint_id.to_string()).or_default();
+        said.push((first.to_string(), replies.into()));
+    });
+}
+
+/// The scripted reply for a request of `body` on the endpoint: its conversation's, else the next of all.
+fn next_reply(state: &mut State, endpoint_id: &str, body: &Json) -> Option<Reply> {
+    let messages = body["messages"].as_array();
+    let first = messages.into_iter().flatten().find(|message| message["role"] == "user");
+    let first = first.and_then(|message| message["text"].as_str()).unwrap_or_default();
+    let said = state.said.get_mut(endpoint_id).into_iter().flatten();
+    // two of the same words take turns: the first whose replies are not used up
+    let mut own = said.filter(|(begins, _)| first.starts_with(begins.as_str())).peekable();
+    if own.peek().is_some() {
+        return own.find_map(|(_, replies)| replies.pop_front());
+    }
+    state.scripts.get_mut(endpoint_id).and_then(VecDeque::pop_front)
+}
+
+/// The reply the endpoint would give a request of `body` now, taken from its queue.
+#[cfg(test)]
+pub(crate) fn take(endpoint_id: &str, body: &Json) -> Option<Reply> {
+    with_state(|state| next_reply(state, endpoint_id, body))
+}
+
 /// Drop the endpoint's queued replies, the bodies it was sent and the prompt in its slot.
 pub fn clear(endpoint_id: &str) {
     with_state(|state| {
         state.scripts.remove(endpoint_id);
+        state.said.remove(endpoint_id);
         state.requests.remove(endpoint_id);
         state.slot.remove(endpoint_id);
     });
@@ -282,7 +314,7 @@ impl Protocol for Fake {
             if seen.len() > KEPT_REQUESTS {
                 seen.remove(0);
             }
-            state.scripts.get_mut(&endpoint).and_then(VecDeque::pop_front)
+            next_reply(state, &endpoint, &call.body)
         });
         let reply = scripted.unwrap_or_else(|| follow(&call.body));
         if !(200..300).contains(&reply.status) {
@@ -552,6 +584,8 @@ impl FakeReader {
                             input,
                             cached_input: cached,
                             cache_write: 0,
+                            cache_write_1h: 0,
+                            cache_write_12h: 0,
                             output: tokens(output),
                             reasoning: 0,
                         };
@@ -644,6 +678,8 @@ impl Decoder for FakeDecoder {
                     input: count(event.get("input")),
                     cached_input: count(event.get("cached_input")),
                     cache_write: count(event.get("cache_write")),
+                    cache_write_1h: count(event.get("cache_write_1h")),
+                    cache_write_12h: count(event.get("cache_write_12h")),
                     output: count(event.get("output")),
                     reasoning: count(event.get("reasoning")),
                 }));

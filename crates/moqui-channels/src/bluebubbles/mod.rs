@@ -22,8 +22,9 @@
 //!   guid last seen its mapping's `externalThreadId` (a send uses it). Texts the Mac passes on from the paired iPhone
 //!   (`SMS;` and `RCS;` chats) are left: they stay on the user's SMS bridge.
 //! - **In** ([`events`], [`sync`]): the bridge's own webhook on the Mac ([`ChatBridgeAdapter::webhook`], the secret in
-//!   its URL's query: [`WebhookVerification::CoreQuery`]) names a message; the adapter fetches it by its guid on its own
-//!   connection and ingests what the Mac answers, never the webhook's body. A catch-up every `syncMinutes` through
+//!   its URL's query: [`WebhookVerification::CoreQuery`]) names a message; the webhook is answered at once and the bridge's
+//!   own thread ([`named`]) fetches the message by its guid on the adapter's connection and ingests what the Mac
+//!   answers, never the webhook's body. A catch-up every `syncMinutes` through
 //!   `message/query` from the bridge's mark (`ChatBridge.syncCursor`) takes what a webhook lost, and an hourly recheck of
 //!   the last day's messages the edits, unsends and receipts a lost webhook carried. One node of a cluster holds each
 //!   bridge's lease ([`sync::Coordinator`]): only it registers the webhook, reads the Mac's health and catches up.
@@ -40,6 +41,7 @@
 
 pub mod api;
 pub mod events;
+mod named;
 pub mod sync;
 #[cfg(test)]
 mod tests;
@@ -53,8 +55,9 @@ use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
 use moqui_core::extension::RustServiceFn;
 use moqui_core::service::chat_bridge::{
-    delivery_file, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind, DeliveryOutcome, DeliveryRequest,
-    Encryption, FetchedMedia, WebhookEventKey, WebhookRequest, WebhookResponse, WebhookVerification,
+    delivery_file, replay_finish, replay_take, BridgeInfo, Capabilities, ChatBridgeAdapter, DeliveryKind,
+    DeliveryOutcome, DeliveryRequest, Encryption, FetchedMedia, Replay, WebhookEventKey, WebhookRequest,
+    WebhookResponse, WebhookVerification,
 };
 use moqui_lib::error::Error as LibError;
 use moqui_lib::http::RestClient;
@@ -95,8 +98,8 @@ pub const TAPBACKS: [(&str, &str); 6] = [
 const INFO_KEPT: Duration = Duration::from_secs(600);
 /// A typing indicator is taken down this long after the last one.
 const TYPING_STOP: Duration = Duration::from_secs(10);
-/// How long a webhook's fetch of the message it names may take.
-const WEBHOOK_FETCH: Duration = Duration::from_secs(10);
+/// The most an answer of the Mac may be, but for a page of its messages ([`api::Api::query`]) and a file's bytes.
+const ANSWER_CAP: u64 = 1024 * 1024;
 
 // ---- the settings ----
 
@@ -402,6 +405,8 @@ pub struct Inner {
     /// The typing indicators shown, by bridge and chat guid, and whether the thread that takes them down runs.
     typing: Mutex<HashMap<(String, String), Typing>>,
     typing_runs: AtomicBool,
+    /// The messages the bridges' webhooks named, being read from their Macs.
+    named: Mutex<named::Reading>,
     /// This node's coordinator, once a bridge started.
     coordinator: Mutex<Option<Arc<sync::Coordinator>>>,
     /// The coordinator's timing (a test's own, else the defaults).
@@ -415,6 +420,7 @@ fn client(cell: &OnceLock<RestClient>, guard: impl FnOnce(RestClient) -> RestCli
                 // a send waits for the Mac's database, up to 60 s
                 .timeout(Duration::from_secs(90))
                 .connect_timeout(Duration::from_secs(10))
+                // a file's; each other call has its own bound
                 .max_response_bytes(MEDIA_CAP)
                 .redirects(0, false),
         )
@@ -595,6 +601,25 @@ impl BlueBubblesAdapter {
         adapter
     }
 
+    /// Read the message a webhook named soon, on the bridge's own thread, and answer the webhook.
+    fn read_soon(&self, bridge: &BridgeInfo, guid: String, event: Option<String>) -> WebhookResponse {
+        let Some(factory) = ExecutionContext::with_current(|ec| Arc::clone(ec.factory())) else {
+            return WebhookResponse::text(503, "the server is starting");
+        };
+        let named = named::Named {
+            guid,
+            event: event.clone(),
+        };
+        if named::read_soon(&self.inner, &factory, &bridge.chat_bridge_id, named) {
+            return outcome("queued");
+        }
+        // nothing reads it here: the event may come again
+        if let Some(event) = event {
+            replay_finish(&bridge.chat_bridge_id, &event, false);
+        }
+        outcome("later")
+    }
+
     /// This node's coordinator, when one runs.
     pub fn coordinator(&self) -> Option<Arc<sync::Coordinator>> {
         lock(&self.inner.coordinator).clone()
@@ -606,6 +631,30 @@ fn failed(reason: &str, error: impl Into<String>) -> DeliveryOutcome {
         reason_code: reason.to_string(),
         error: error.into(),
     }
+}
+
+/// A webhook's answer: what became of it.
+fn outcome(outcome: &str) -> WebhookResponse {
+    WebhookResponse::json(200, &json!({ "outcome": outcome }))
+}
+
+/// The guid of the message a webhook names, else the answer to one that names none the bridge takes.
+fn named_by(bridge: &BridgeInfo, request: &WebhookRequest) -> Result<String, WebhookResponse> {
+    if Config::of(&bridge.config).check().is_err() {
+        return Err(outcome("notConnected"));
+    }
+    let body: Json =
+        serde_json::from_slice(&request.body).map_err(|_| WebhookResponse::text(400, "the body is not JSON"))?;
+    let kind = body.get("type").and_then(Json::as_str).unwrap_or_default();
+    if !sync::WEBHOOK_EVENTS.contains(&kind) {
+        return Err(outcome("ignored"));
+    }
+    body.get("data")
+        .and_then(|data| data.get("guid"))
+        .and_then(Json::as_str)
+        .filter(|guid| api::valid_guid(guid))
+        .map(str::to_string)
+        .ok_or_else(|| outcome("ignored"))
 }
 
 /// The current context's entity facade.
@@ -667,6 +716,10 @@ impl ChatBridgeAdapter for BlueBubblesAdapter {
     }
 
     fn keeps_status(&self) -> bool {
+        true
+    }
+
+    fn signs_in_as_owner(&self) -> bool {
         true
     }
 
@@ -747,7 +800,26 @@ impl ChatBridgeAdapter for BlueBubblesAdapter {
         if let Some(refused) = self.verify_webhook(bridge, request) {
             return refused;
         }
-        self.apply_webhook(bridge, request)
+        let guid = match named_by(bridge, request) {
+            Ok(guid) => guid,
+            Err(answer) => return answer,
+        };
+        let event = self.webhook_event_id(bridge, request).map(|key| key.event_id);
+        if let Some(event) = &event {
+            match replay_take(&bridge.chat_bridge_id, event) {
+                Ok(Replay::New) => {}
+                Ok(Replay::Working | Replay::Done) => return outcome("duplicate"),
+                Err(error) => {
+                    // one that cannot be checked for a repeat is not worked; the catch-up takes the message
+                    tracing::error!(
+                        "iMessage bridge {}: a webhook could not be checked for a repeat: {error}",
+                        bridge.chat_bridge_id
+                    );
+                    return WebhookResponse::text(503, "try again later");
+                }
+            }
+        }
+        self.read_soon(bridge, guid, event)
     }
 
     fn verify_webhook(&self, bridge: &BridgeInfo, request: &WebhookRequest) -> Option<WebhookResponse> {
@@ -797,57 +869,11 @@ impl ChatBridgeAdapter for BlueBubblesAdapter {
     }
 
     fn apply_webhook(&self, bridge: &BridgeInfo, request: &WebhookRequest) -> WebhookResponse {
-        let answer = |outcome: &str| WebhookResponse::json(200, &json!({ "outcome": outcome }));
-        let config = Config::of(&bridge.config);
-        if config.check().is_err() {
-            return answer("notConnected");
+        match named_by(bridge, request) {
+            // the edge node's queue took the event once
+            Ok(guid) => self.read_soon(bridge, guid, None),
+            Err(answer) => answer,
         }
-        let Ok(body) = serde_json::from_slice::<Json>(&request.body) else {
-            return WebhookResponse::text(400, "the body is not JSON");
-        };
-        let kind = body.get("type").and_then(Json::as_str).unwrap_or_default();
-        if !sync::WEBHOOK_EVENTS.contains(&kind) {
-            return answer("ignored");
-        }
-        let Some(guid) = body
-            .get("data")
-            .and_then(|data| data.get("guid"))
-            .and_then(Json::as_str)
-            .filter(|guid| api::valid_guid(guid))
-        else {
-            return answer("ignored");
-        };
-        let Some(facade) = current_facade() else {
-            return WebhookResponse::text(503, "the server is starting");
-        };
-        // the message as the Mac answers it on the adapter's own connection, never the webhook's body
-        let message = match self.inner.api(&config).message(guid, Some(WEBHOOK_FETCH)) {
-            Ok(Some(message)) => message,
-            Ok(None) => return answer("unknown"),
-            Err(error) => {
-                // the catch-up takes it
-                tracing::info!(
-                    "iMessage bridge {}: message {guid} of a webhook was not fetched: {}",
-                    bridge.chat_bridge_id,
-                    config.scrub(&error.text())
-                );
-                return answer("later");
-            }
-        };
-        let inbound = events::Inbound::new(
-            &self.inner,
-            &facade,
-            bridge,
-            &config,
-            jiff::Timestamp::now().as_millisecond(),
-        );
-        let taken = inbound.apply(&message, true);
-        answer(match taken {
-            events::Taken::Stored => "stored",
-            events::Taken::Left => "left",
-            events::Taken::Held => "held",
-            events::Taken::Failed => "later",
-        })
     }
 
     fn fetch_media(&self, bridge: &BridgeInfo, url: &str, max_bytes: u64) -> Result<FetchedMedia, String> {

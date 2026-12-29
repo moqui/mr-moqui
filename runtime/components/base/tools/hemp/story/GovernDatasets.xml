@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Data Steward answers for the datasets others use"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Monitoring.md, Business datasets.</description>
+    <activity id="acfvp" actors="framework:DataSteward">
+        <action>reviews which datasets wait for them, and the state of each</action>
+    </activity>
+    <activity id="aaxxy" actors="framework:DataSteward">
+        <action>creates a dataset over a source of data</action>
+    </activity>
+    <activity id="azu4w" actors="framework:DataSteward">
+        <action>records its fields, what they are called, and the conditions its records meet</action>
+    </activity>
+    <activity id="aihnq" actors="framework:DataSteward">
+        <action>decides by which rule each reader sees their rows</action>
+    </activity>
+    <activity id="az1h1" actors="framework:DataSteward">
+        <condition>When its fields or conditions changed</condition>
+        <action>has its index built again</action>
+    </activity>
+    <activity id="afb4q" actors="framework:DataSteward">
+        <action>reviews the checks a dataset must pass</action>
+    </activity>
+    <activity id="a7u8q" actors="framework:DataSteward">
+        <action>reviews its rows as they may read them, and takes them out as a file</action>
+    </activity>
+    <activity id="azdnn" actors="framework:DataSteward">
+        <condition>Once its checks pass</condition>
+        <action>admits it for use</action>
+    </activity>
+    <activity id="a72kr" actors="framework:DataSteward">
+        <condition>Before it changes</condition>
+        <action>reviews which definitions use it</action>
+    </activity>
+    <activity id="agygx" actors="framework:DataSteward">
+        <condition>When it is no longer to be used</condition>
+        <action>retires it</action>
+    </activity>
+    <activity id="as502" actors="framework:DataSteward">
+        <condition>If definitions are kept with code</condition>
+        <action>keeps a folder of definitions in a repository</action>
+    </activity>
+</process-story>

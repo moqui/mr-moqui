@@ -45,6 +45,37 @@ fn hop_by_hop_and_forwarding_headers_are_not_passed_on() {
     assert_eq!(left, ["accept", "cookie"]);
 }
 
+/// ASVS 4.1.2: over plain HTTP a read of a passthrough host with no credential goes to https, whatever asks (a browser, a
+/// monitor, an ACME check). A write does not, nor a request that carries a key or a session's token.
+#[test]
+fn only_a_read_with_no_credential_goes_from_http_to_https() {
+    let asks = |method: &str, headers: &[(&str, &str)]| {
+        let mut request = http::Request::builder().method(method).uri("/apps/Hub");
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        reads_with_no_credential(&request.body(()).unwrap())
+    };
+    for method in ["GET", "HEAD"] {
+        assert!(asks(method, &[]), "{method}");
+        assert!(asks(method, &[("accept", "*/*"), ("cookie", "a=b")]), "{method}");
+        assert!(asks(method, &[("accept", "text/html")]), "{method}");
+    }
+    for method in ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"] {
+        assert!(!asks(method, &[("accept", "text/html")]), "{method}");
+    }
+    for name in [
+        "Authorization",
+        "api_key",
+        "login_key",
+        "moquiSessionToken",
+        "SessionToken",
+        "X-CSRF-Token",
+    ] {
+        assert!(!asks("GET", &[("accept", "text/html"), (name, "x")]), "{name}");
+    }
+}
+
 #[test]
 fn a_websocket_upgrade_is_seen_and_answered_by_its_key() {
     assert_eq!(

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Software Developer commits and publishes the changes"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Work with git on each root (docs/tools/Dev-AIDE.md, The Workspace with git).</description>
+    <activity id="ax60b" actors="SoftwareDeveloper">
+        <action>reviews each changed file and part</action>
+    </activity>
+    <activity id="a1228" actors="SoftwareDeveloper">
+        <action>chooses the files and parts that belong together</action>
+    </activity>
+    <activity id="a8o2m" actors="SoftwareDeveloper">
+        <condition>If a change is not wanted</condition>
+        <action>discards it</action>
+    </activity>
+    <activity id="a9eh6" actors="SoftwareDeveloper">
+        <action>commits the chosen changes with a message that names the task and the activities they deliver</action>
+    </activity>
+    <activity id="anow4" actors="SoftwareDeveloper">
+        <action>pushes the commits to the shared repository</action>
+    </activity>
+    <activity id="afvhf" actors="SiteExtender">
+        <condition>When the site's changes are ready for others</condition>
+        <action>publishes all of them in one act, with the activities they deliver</action>
+    </activity>
+    <break/>
+    <activity id="as4nu" actors="SoftwareDeveloper">
+        <action>reviews the commits of a repository or a file, and who wrote each line</action>
+    </activity>
+    <activity id="arasv" actors="SoftwareDeveloper">
+        <action>creates, compares, merges and deletes branches, and tags a commit</action>
+    </activity>
+    <activity id="a1bwk" actors="SoftwareDeveloper">
+        <condition>If unfinished changes are in the way</condition>
+        <action>sets them aside and takes them up later</action>
+    </activity>
+    <activity id="alw7t" actors="SoftwareDeveloper">
+        <condition>If a commit was wrong, or is needed elsewhere</condition>
+        <action>reverts it or applies it to another branch</action>
+    </activity>
+    <activity id="a098m" actors="SoftwareDeveloper">
+        <condition>If two changes conflict</condition>
+        <action>resolves each conflict, or abandons the operation</action>
+    </activity>
+</process-story>

@@ -16,7 +16,7 @@ Contents: [kinds](#kinds-of-session) · [the screen](#the-terminal-screen) · [k
 
 | Kind | What | Who |
 | --- | --- | --- |
-| Apps | The terminal client of the apps (`moqui tui`'s), as the signed-in user | Every user, every purpose |
+| Apps | The terminal client of the apps (`moqui tui`'s), as the signed-in user | Every user but an [account from outside](TUI.md#over-ssh), every purpose |
 | Command line | The `moqui>` prompt of SSH's admin shell: `service`, `entity`, `js`, `cache clear`, `status`, `apps`, `sh`, `profiles`, `sessions`, and over SSH `attach` | `SSH_SHELL`, on a dev instance |
 | Host | A program on the server's operating system on a pseudo-terminal: the server user's shell, bash, zsh, an agent, a log | `TERMINAL_HOST`, on a dev instance |
 
@@ -38,7 +38,9 @@ changes it).
   this browser's.
 - Find in the scrollback (Ctrl+Shift+F, or the context menu), copy (Ctrl+Shift+C, or select with copy on select),
   paste (Ctrl+Shift+V, Shift+Insert, the context menu). Several lines pasted into a shell whose program has not asked
-  for bracketed paste ask first.
+  for bracketed paste ask first. What a program copies (a mouse drag in the apps, vim, tmux) goes to the clipboard of the
+  window that types, as it is copied: a window that watches copies nothing, nor does what a window shows again as it
+  attaches.
 - Scrolled up, a terminal keeps its place while output comes; **Jump to end**, over its last rows, goes back to the end,
   where it follows the output.
 - A program's clear of the screen (`clear`, Ctrl+L) keeps what a command line or a shell showed: it scrolls off into the
@@ -90,7 +92,9 @@ with no window (`detach-seconds`), a command or host session until it ends or ha
 (`host-detach-hours`). Coming back, a window that says how far it got goes on with nothing repeated, and one that does
 not gets the session's last output again (`replay-kb`, 2 MiB) with the modes in force; an apps session draws itself
 again. A second window of yours takes the typing of a command line or a shell, and the first watches on with Take it
-back (an apps session's first window is let go). A logout closes the windows and leaves the sessions. Typing in a terminal keeps your HTTP session from timing out.
+back (an apps session's first window is let go). A logout closes the windows and leaves the sessions.
+Closing your account (disabled for good, or past its end date) ends them within a minute. Typing in a terminal keeps your
+HTTP session from timing out.
 
 Host sessions are held by `moqui term-hold`, a process the server starts beside itself, so they outlive a restart of
 the server (`./moq run` again, Restart Now, a rebuild): the restarted server lists them again. The holder ends a minute
@@ -124,7 +128,7 @@ account, so `TERMINAL_HOST` goes only to people trusted with it.
   <id>` (the id or its start; Tab completes it) makes the SSH window the session's, as a page's would be: the session's
   output is replayed, the window it was shown in is told "opened elsewhere", and Ctrl+\ detaches with the session
   still running. A command line or a host session asks what an attach from the browser asks, by the SSH peer's
-  address; another user's id is no such session.
+  address, and its permission and switch again while the window is open; another user's id is no such session.
 - **The pty.** `moqui term-exec` (a hidden mode of every server binary, the Desktop app's too) makes itself the session
   leader with the pty as its terminal and then becomes the program. Windows servers have no host sessions yet.
 - **The end.** A session ends with its program, as a terminal window does: what it wrote is read out for a second
@@ -190,12 +194,14 @@ far behind is let go and comes back by what it drew. Only your own watching wind
 
 - **Share** in the session list shares one of your command lines or shells with a user, to watch it, or to type in it
   too when that user holds the kind's own permission (`SSH_SHELL`, `TERMINAL_HOST`). Sessions shared with you are
-  listed apart, with their owner; a session shared to watch only opens watching.
+  listed apart, with their owner; a session shared to watch only opens watching. Share it again to change what the user
+  may do: made one to watch, their open window watches from then on; made one to type in, they open it again to type.
 - The pane's header shows an eye with the count of watching windows, and the shares, each with Revoke; revoked, the
   user's windows on it close. A session's end ends its shares; they outlive a restart of the server.
 - A user with a share passes the same rules for the place as you do (a remote client needs `terminal@remote` and a
   recent sign-in), and the driving services read a shared session too, typing only where the share lets them.
-- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`.
+- `/termws?session=<id>&observe=1` watches; over SSH, `attach --view <id>`, where what a program copies to the clipboard
+  is left out.
 
 ## Thread terminals
 
@@ -210,7 +216,7 @@ also opened and listed by its conversation:
 - Who may open one, in which directory, as which OS account and with what environment is the policy a crate gives
   (`moqui_core::terminal::ThreadTerminalPolicy`, through its `Extension`'s `terminal_policies`). With none, `thread` is
   not available. It needs a build with the dev tools, not a dev instance.
-- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<username>/`).
+- Its output is kept as a history of at most 8 MiB (rolling segments under `runtime/terminal/history/<user id>/`).
   Started again after its program ended (`restart#TerminalSession`, or an attach with `"restart": true`), it runs
   again under the same id with its history first, and the socket says `restarted`; an attach's `maxHistory` limits
   the replay. `clear#TerminalSession` empties its kept output and history, and its windows are sent `cleared`.
@@ -223,15 +229,18 @@ A host session runs as the server's OS user (`terminal@run-as="server"`, the def
 `run-as="person"` runs each user's as their own OS account (plans/archive/Terminal-Fancy2.md §4.6): an administrator with
 `TERMINAL_HOST` maps users to accounts on System › Terminal Sessions › Accounts, and a user with none is refused host
 sessions (`noOsAccount`). The mapping is the user account's, by its id: a username changed later keeps it, and an
-account given a username another had does not get that one's OS account. Shares and recordings are kept by the account's
-id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
+account given a username another had does not get that one's OS account. A session, its shares and its recordings are
+kept by the account's id too. A database made before this (Dec 2026) has these tables keyed by the username, which the table check does
 not change: drop `terminal_os_account` and `terminal_session_share` and start the server, which makes them again, and
 name the OS accounts again. The program has that account's `HOME`, `USER`, `LOGNAME`, `SHELL` and a plain `PATH`, its login
 shell (for the shell profile, the account's own), and starts in the profile's directory or the account's home;
 nothing of the server's own environment. The server starts it through `sudo -n -- <moqui> term-exec --run-as
-<account>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts `/etc/moqui/run-as.conf` names
-(a group's members, accounts one by one, never root or the server's own), gives the account the pty, drops to it for
-the program, and ends the program when the session ends. sudo runs `terminal@run-as-exec` (empty: the server's own
+<account> --spec-file <path>` (`terminal@run-as-sudo`); as root, `term-exec` allows only the accounts
+`/etc/moqui/run-as.conf` names (a group's members, accounts one by one, never root or the server's own), gives the
+account the pty, drops to it for the program, which has its environment and enters its directory only then, and ends
+the program when the session ends. The program, its environment and its directory are in the file named, not in the
+command line, which the machine's other accounts can read: it is under `runtime/tmp/term-run-as`, the server's user's
+alone, emptied when read and removed after a minute. sudo runs `terminal@run-as-exec` (empty: the server's own
 binary), and `term-exec` refuses to run when that file or a directory above it is not root's or is writable by anyone
 else, since whoever could replace it would have root: where the binary is in the server user's own directory
 (`/opt/moqui`), a copy only root can change is installed for it. Setting it up is root's, once
@@ -250,7 +259,7 @@ exception to "what is shown is never recorded", so it is visible and bounded:
   owner cannot stop) or `off`. A recorded session shows REC on its pane, its window's title and its row.
 - The holder writes a held session's recording, so a restart of the server loses nothing of it; the server writes one
   in process. At `recording-max-mb` (256) a recording stops. Files are kept under
-  `runtime/terminal/recordings/<username>/`, `0600` in a `0700` directory, as the server's OS user.
+  `runtime/terminal/recordings/<user id>/`, `0600` in a `0700` directory, as the server's OS user.
 - **Recordings** (the Terminal's header) lists yours: Play (xterm.js at the recording's times, with play, pause,
   speed and seek) and Download (`.cast`, which asciinema plays too). Nobody else plays them; System › Terminal Sessions
   lists every user's and deletes them. They expire after `recording-days` (30).
@@ -276,7 +285,8 @@ apps session cannot be driven.
   (the last 256 events: title, directory, status, prompt, a command's end with its status, bell, notification,
   attach, detach, end). The checks are an attach's (above), and input from a program never renews your HTTP session.
   Over REST they are `/rest/s1/moqui/terminal` (`key-scope="terminal"`, so a key made for the terminal alone opens
-  them and nothing else).
+  them and nothing else). They open no session: a key made for the terminal acts in the sessions it drives with the
+  rights those were opened with, so give one only to a program that may do what those sessions may.
 - **What a wait matches.** Only what came after the last input a program sent: a pattern on the output since then, a
   prompt marked since then, so a quick command that ended before its wait counts, and the end marker of the command
   before does not. In a shell that marks where a command starts, the echo of the typed line does not match either. A
@@ -293,7 +303,7 @@ apps session cannot be driven.
   take the status as what the terminal showed, not as proof.
 - **`moqui term`** `list`, `capture`, `send`, `run`, `wait`, `events` (`moqui help term`). Inside one of your shells it uses
   `MOQUI_TERMINAL_URL` and `MOQUI_TERMINAL_TOKEN`, which a host session's environment carries: the token, signed with
-  `terminal@token-key` (generated into `runtime/.env`), reaches your command lines and shells, only from the server's
+  `terminal@token-key` (generated and kept with the other secrets), reaches your command lines and shells, only from the server's
   own machine, only while its session runs, and holds through a restart of the server. Elsewhere `--server URL` uses
   the login key `moqui tui --server` keeps.
 - **At the `moqui>` prompt**, `capture <id>`, `send <id> [--keys …] text` and `wait <id> --prompt` do the same for your
@@ -314,7 +324,13 @@ apps session cannot be driven.
   both on a dev instance (`instance@purpose` dev), and a build with the dev tools (Maximal, Debug; not Lite or
   Enterprise). john.doe has both in the demo data; a plain `ADMIN` member gets the apps.
 - **From this machine** (a loopback peer, no forwarding header, the server's own loopback origin; or the Desktop app's
-  node in process) nothing more is asked.
+  node in process) no conf switch and no https is needed, but for the question of the next line.
+- **What runs code on the server asks as it is opened** for a sign-in in the last five minutes, on this machine too: the
+  command line (its `js`), a host session and a thread terminal
+  ([Recent sign-in](../security/Recent-Auth.md#administrators-tools)). All of them stay open to the browser session
+  while it uses one, to an hour without, so a new window or tab, or another of them, asks nothing more. Typing in an open
+  one does not count as such a use: it goes on, and the next one opened after an hour asks. The Desktop app's
+  own node in process is not asked, nor a window that only watches.
 - **From anywhere else** (a LAN, a VPN, the edge node, a tunnel tool or a proxy on this machine) the command line and
   host sessions need `moqui_conf__terminal__remote=true`, HTTPS, and a sign-in within the last hour, asked when a session is opened
   and when a window attaches to one. A dev server with remote on says so in its log at start.
@@ -360,12 +376,12 @@ typo never turns it on (and `true` on a production instance is a warning in the 
 
 ## The socket
 
-`GET /termws?session=<id>[&ticket=]`, by session cookie or a device's `login_key`; binary messages are the terminal's
+`GET /termws?session=<id>`, by session cookie or a device's `login_key`; binary messages are the terminal's
 bytes both ways, text messages JSON:
 
 | From | Message |
 | --- | --- |
-| page | `{"type":"attach","cols","rows","have"}`: the first, with how many of the session's bytes it drew (or null) |
+| page | `{"type":"attach","cols","rows","have","ticket"}`: the first, with how many of the session's bytes it drew (or null), and an app's ticket of a recent sign-in, which is never in the address |
 | server | `{"type":"attached","kind","title","cwd","cols","rows","from","reset"}` |
 | page | `{"type":"resize","cols","rows"}`, `{"type":"ack","count"}` (each 100,000 bytes drawn), `{"type":"view","visible"}` |
 | server | `{"type":"state","title","cwd","status","statusText","progress","unseen"}`, `{"type":"ended","status","reason"}` |

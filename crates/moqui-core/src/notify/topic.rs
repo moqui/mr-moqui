@@ -33,7 +33,8 @@ pub const COLLAB_UPDATE: &str = "collab-update";
 /// (`CollabServices.recheck#MeetingBoards`, moqui-collab `recheck_meeting`).
 pub const COLLAB_RECHECK: &str = "collab-recheck";
 
-/// Web sessions ended on one server (`end#UserVisit`), `{"sessionIds": [..]}`, so every server stops serving its live copy.
+/// Web sessions ended on one server (`end#UserVisit`, a logout), `{"sessionIds": [..]}`, so every server stops serving its
+/// live copy; with `movedTo` beside it the session has that id now, and `movingId` with `movingTo` names one that ends soon.
 pub const SESSION_END: &str = "session-end";
 
 /// A call's signaling and control for the node holding its media, or a reply for the node holding a leg's socket
@@ -107,6 +108,26 @@ pub const KEYRING_RELOAD: &str = "keyring-reload";
 /// to two seconds (plans/Dogfood.md DG13). The rows that change are `cache="never"`, so no entity invalidation tells
 /// the peers.
 pub const GIT_REACH: &str = "git-reach";
+/// The link key a managed instance has on the manager changed on one member (plans/archive/Vault-Instances.md §4.4: a
+/// revoke, a pairing), `{"appInstanceId", "linkKeyHash"}` with the key pinned from now on (empty after a revoke): each
+/// member closes a link of the instance that came with another key, this one too (moqui-host `manage_link`). A member
+/// that missed it reads the pinned key at the link's next heartbeat and before each command.
+pub const INSTANCE_LINK: &str = "instance-link";
+/// Entity Watch between the members of a cluster (`crate::watch::cluster`): `{"from", "tabs"}` when a member has or no
+/// longer has browser tabs open, with `"asks"` when it joins and the others are to say whether they have,
+/// `{"from", "changes": [..], "all"}` with the keys of the records committed on one, for those that have, and to one
+/// member (`target`) the records another member's render read for a tab whose socket it has, or that its tabs are to look
+/// at everything once. Keys are hashes, and no values are sent.
+pub const ENTITY_WATCH: &str = "entity-watch";
+/// What people type into one form together, between the members of a cluster that have them (moqui-host
+/// `notws/form.rs`): values nobody saved yet, so this topic is not sent over the notify transport, neither by a member that has
+/// it nor to one, as that may keep a message in the database.
+pub const FORM_DRAFT: &str = "form-draft";
+/// Who is where in the rooms of the notification socket, between the members of a cluster that have people in the same
+/// place (moqui-host `notws/room.rs`), each sent to one member (`target`): `{"from", "places"}` the places a member has people
+/// in, `{"from", "place", "n", "people"}` those shown there, and `{"from", "place", "say"}` a short message. Where somebody is
+/// is never in the database, so this topic is not sent over the notify transport, neither by a member that has it nor to one.
+pub const ROOM_PRESENCE: &str = "room-presence";
 /// Every topic of the bus, which are also the topics the cluster carries: the transports' receivers take only these.
 pub const TOPICS: &[&str] = &[
     ENTITY_CACHE_INVALIDATE,
@@ -128,6 +149,10 @@ pub const TOPICS: &[&str] = &[
     PRESENTER,
     GIT_REACH,
     CALL_ASSIST,
+    INSTANCE_LINK,
+    ENTITY_WATCH,
+    FORM_DRAFT,
+    ROOM_PRESENCE,
 ];
 
 const RECENT_IDS: usize = 1024;
@@ -205,7 +230,7 @@ impl Bus {
     }
 }
 
-fn lock() -> std::sync::MutexGuard<'static, Bus> {
+fn lock() -> moqui_lib::sync::MutexGuard<'static, Bus> {
     static BUS: OnceLock<Mutex<Bus>> = OnceLock::new();
     moqui_lib::sync::lock(BUS.get_or_init(|| Mutex::new(Bus::new())))
 }

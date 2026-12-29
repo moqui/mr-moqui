@@ -55,15 +55,23 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The Markdown document of a call's live transcript (callSessionId: the call's hosts; only the
             captions kept for the transcript, never those calls/captions@store kept alone) or
             a recording's (callRecordingId: whoever may play it), as save#Transcript writes it without a summary: the call,
-            room, date and duration, the people, and the turns as hh:mm:ss Name: text.</description>
+            room, date and duration, the people, and the turns as hh:mm:ss Name: text. With requireCompleted, refuse
+            a recording without a completed transcript (notTranscribed). With summary, also summaryText, the
+            summary, decisions and action items alone by the summarize binding, refused as save#Transcript refuses it
+            (noSummary, summaryNotLocal until summaryNoticeSeen); a summary that fails is summaryError.</description>
         <in-parameters>
             <parameter name="callSessionId"/>
             <parameter name="callRecordingId"/>
+            <parameter name="requireCompleted" type="Boolean" default="false"/>
+            <parameter name="summary" type="Boolean" default="false"/>
+            <parameter name="summaryNoticeSeen" type="Boolean" default="false"/>
         </in-parameters>
         <out-parameters>
             <parameter name="title"/>
             <parameter name="document"/>
             <parameter name="turnCount" type="Integer"/>
+            <parameter name="summaryText"/>
+            <parameter name="summaryError"/>
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('getDocument', context))</script></actions>
@@ -97,6 +105,16 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('recordingJob', context))</script></actions>
     </service>
+    <service verb="wake" noun="RecordingTranscript" allow-remote="false">
+        <description>After commit as the requester. Wake the internal drain only while their recording job is pending.</description>
+        <in-parameters><parameter name="callRecordingId" required="true"/></in-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.call.CallRecording" value-field="job"/>
+            <if condition="ec.user.userId &amp;&amp; job?.transcriptUserId === ec.user.userId &amp;&amp; job.transcriptStatusId === 'CrxPending'">
+                <service-call name="org.moqui.call.CallTranscriptServices.drain#RecordingTranscripts" disable-authz="true"/>
+            </if>
+        </actions>
+    </service>
     <service verb="drain" noun="RecordingTranscripts" type="rust" location="moqui_host::speech_audio::drain_recording_transcripts">
         <description>Wake the transcripts' drain (moqui-host src/media/drain.rs), started on a thread of its own when it is
             not running: it claims the waiting transcript jobs oldest first (claim#RecordingTranscript) and runs each on a
@@ -114,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('claimTranscript', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/RecordCall -->
     <service verb="run" noun="RecordingTranscript" authenticate="false" allow-remote="false" transaction="ignore">
         <description>Internal (the transcripts' drain, as the requester): makes a claimed recording's transcript, its
             progress noted after each segment (each in a transaction of its own; none is held while the model works). A
@@ -178,6 +197,16 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/CallTranscripts.js').execute('discardFile', context))</script></actions>
+    </service>
+    <service verb="wake" noun="FileTranscript" allow-remote="false">
+        <description>After commit as the requester. A file job already claimed or discarded needs no wake-up.</description>
+        <in-parameters><parameter name="fileTranscriptId" required="true"/></in-parameters>
+        <actions>
+            <entity-find-one entity-name="moqui.call.CallFileTranscript" value-field="job"/>
+            <if condition="ec.user.userId &amp;&amp; job?.userId === ec.user.userId &amp;&amp; job.statusId === 'CrxPending'">
+                <service-call name="org.moqui.call.CallTranscriptServices.drain#FileTranscripts" disable-authz="true"/>
+            </if>
+        </actions>
     </service>
     <service verb="drain" noun="FileTranscripts" type="rust" location="moqui_host::speech_audio::drain_file_transcripts">
         <description>Wake the files' transcripts' drain (moqui-host src/media/drain.rs), as drain#RecordingTranscripts

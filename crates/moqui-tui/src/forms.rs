@@ -95,6 +95,8 @@ pub struct FormInfo {
     pub method: String,
     pub hidden: Vec<(String, String)>,
     pub submit_message: String,
+    /// The screen stays as it is after a good submit that answers with it, or with nothing.
+    pub background_submit: bool,
     pub background_reload_id: String,
     pub background_hide_id: String,
     /// Field ids in document order.
@@ -109,6 +111,8 @@ pub struct FormInfo {
     /// The field id of its `focus-field`, empty for none: where the cursor goes when its submit answers with this
     /// screen.
     pub focus_field: String,
+    /// What it is known by to those who may fill it in together ([`Node::Form`]'s `co_edit`); empty when it is not shared.
+    pub co_edit: String,
     /// A list's row: a data row's form, or a first, second or last row with its own transition (the form node's `kind`
     /// `row`, an entry list's add row), where a word typed would press a screen key's letter.
     pub list_row: bool,
@@ -222,6 +226,19 @@ pub struct MenuInfo {
     pub dialogs: Vec<(String, String)>,
 }
 
+/// The items of a button-menu: its children, and in place of a section or another container the ones it holds. A dialog is
+/// one item, whatever its body holds.
+fn menu_items(nodes: &[Node]) -> Vec<&Node> {
+    nodes
+        .iter()
+        .flat_map(|node| match node {
+            Node::Dialog { .. } | Node::DynamicDialog { .. } => vec![node],
+            _ if node.children().is_empty() => vec![node],
+            _ => menu_items(node.children()),
+        })
+        .collect()
+}
+
 /// A tree: where its nodes load from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeInfo {
@@ -304,6 +321,8 @@ struct At {
 pub struct Extra {
     pub id: String,
     pub title: String,
+    /// Where its body was read; empty for one the session makes itself.
+    pub url: String,
     pub c: Vec<Node>,
 }
 
@@ -343,14 +362,15 @@ impl Index {
                     method,
                     hidden,
                     submit_message,
+                    background_submit,
                     background_reload_id,
                     background_hide_id,
                     dom_id,
                     writes,
                     list,
                     focus_field,
+                    co_edit,
                     c,
-                    ..
                 } => {
                     let mut fields = Vec::new();
                     let mut focus = String::new();
@@ -379,6 +399,7 @@ impl Index {
                                 .map(|item| (item.name.clone(), item.value.clone()))
                                 .collect(),
                             submit_message: submit_message.clone(),
+                            background_submit: *background_submit,
                             background_reload_id: background_reload_id.clone(),
                             background_hide_id: background_hide_id.clone(),
                             fields,
@@ -391,6 +412,7 @@ impl Index {
                             dom_id: dom_id.clone(),
                             writes: *writes,
                             focus_field: focus,
+                            co_edit: co_edit.clone(),
                             list_row: kind == "row",
                         },
                     );
@@ -490,9 +512,10 @@ impl Index {
                 Node::ButtonMenu { id, text, c } => {
                     let mut links = Vec::new();
                     let mut keys = Vec::new();
-                    walk(c, &mut |inner| {
-                        if let Some(link) = LinkInfo::of_node(inner) {
-                            if let Node::Link { shortcut, .. } = inner {
+                    let items = menu_items(c);
+                    for item in &items {
+                        if let Some(link) = LinkInfo::of_node(item) {
+                            if let Node::Link { shortcut, .. } = item {
                                 if !link.disabled {
                                     keys.push((shortcut.clone(), link.id.clone(), FocusKind::Link, link.text.clone()));
                                 }
@@ -500,12 +523,13 @@ impl Index {
                             links.push(link.id.clone());
                             self.add_link(link, false);
                         }
-                    });
+                    }
                     // A dialog among the menu's items opens from the menu: it is indexed (its fields, its body) as a dialog of
                     // the screen, but is not a stop of its own. Its item reads as its button, as in the browser's menu
-                    // ("New group of any kind"), its title only when it has no button text.
+                    // ("New group of any kind"), its title only when it has no button text. A section or loop among the items
+                    // stands for what it writes.
                     let mut dialogs = Vec::new();
-                    for item in c {
+                    for item in items {
                         let (dialog_id, label, shortcut) = match item {
                             Node::Dialog {
                                 id,
@@ -637,7 +661,7 @@ impl Index {
                     self.push(id, FocusKind::Link, at);
                 }
                 Node::Html { id, links, .. } => self.add_references(id, links, at),
-                Node::Markdown { id, text } => {
+                Node::Markdown { id, text, .. } => {
                     let (_, links) = crate::markdown::blocks(text);
                     self.add_references(id, &links, at);
                 }
@@ -1128,6 +1152,7 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         method: "post".to_string(),
         hidden,
         submit_message: String::new(),
+        background_submit: false,
         background_reload_id: String::new(),
         background_hide_id: String::new(),
         fields,
@@ -1136,7 +1161,18 @@ fn list_form(list: &FormList, id: &str, fields: Vec<String>, hidden: Vec<(String
         dom_id: list.dom_id.clone(),
         writes: list.writes,
         focus_field: String::new(),
+        co_edit: String::new(),
         list_row: true,
+    }
+}
+
+/// Whether the value of `field`, or what it offers, is asked for with that of the field `name`.
+pub fn depends_on(field: &FieldInfo, name: &str) -> bool {
+    match &field.widget {
+        Widget::DropDown { depends_on, .. }
+        | Widget::TextLine { depends_on, .. }
+        | Widget::TextArea { depends_on, .. } => depends_on.values().any(|dep| names_field(dep, name, &field.name)),
+        _ => false,
     }
 }
 
@@ -1294,6 +1330,9 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
     let name = &field.name;
     let part = |suffix: &str| values(&format!("{id}#{suffix}"));
     match &field.widget {
+        Widget::TextLine { input_type, .. } if input_type == "number" => {
+            vec![(name.clone(), sent_number(values(id)))]
+        }
         Widget::TextLine { .. }
         | Widget::DateTime { .. }
         | Widget::Check { .. }
@@ -1360,6 +1399,23 @@ pub fn field_parameters(field: &FieldInfo, values: &dyn Fn(&str) -> String) -> V
     }
 }
 
+/// The value of a number input as it is sent: a plain number (`65000.5`), as a browser's is in every locale. The server
+/// reads `1.234` as 1,234 where the user's locale groups with a `.`, so that one gets a zero, as the browser's page
+/// sends it (`sendNumbers` in MoquiLib.js).
+fn sent_number(value: String) -> String {
+    let digits = |part: &str| part.bytes().all(|byte| byte.is_ascii_digit());
+    let ambiguous = value
+        .strip_prefix('-')
+        .unwrap_or(&value)
+        .split_once('.')
+        .is_some_and(|(whole, part)| matches!(whole.len(), 1..=3) && part.len() == 3 && digits(whole) && digits(part));
+    if ambiguous {
+        value + "0"
+    } else {
+        value
+    }
+}
+
 /// The request parameter names of a field with the buffer key each one is posted from: `name` from the field's own
 /// key, `name_from` from `id#from`. What the browser's form names a value maps to a key by this.
 pub fn parameter_keys(field: &FieldInfo) -> Vec<(String, String)> {
@@ -1368,6 +1424,11 @@ pub fn parameter_keys(field: &FieldInfo) -> Vec<(String, String)> {
         .into_iter()
         .filter(|(_, key)| keys.contains(key))
         .collect()
+}
+
+/// Whether what is typed in the field is merged with what others changed of the text it was made from, by its transition.
+pub fn is_merged(field: &FieldInfo) -> bool {
+    matches!(field.widget, Widget::TextArea { merge: true, .. })
 }
 
 /// The buffer keys of a field, so a save drops exactly its edits.
@@ -1530,6 +1591,11 @@ fn strftime_of(format: &str) -> Option<String> {
     Some(out)
 }
 
+/// The format of a date field as `strftime`; none when it holds what this does not map.
+pub fn strftime(format: &str, date_type: &str) -> Option<String> {
+    strftime_of(&date_pattern(format, date_type))
+}
+
 fn date_pattern(format: &str, date_type: &str) -> String {
     if !format.is_empty() {
         return format.to_string();
@@ -1616,6 +1682,22 @@ mod tests {
         assert_eq!(choice_buffer("[]"), "");
         assert_eq!(choice_buffer("Y"), "Y");
         assert_eq!(choice_buffer("1,2"), "1,2");
+    }
+
+    #[test]
+    fn a_number_input_sends_a_plain_number_no_locale_reads_as_a_grouped_one() {
+        for (value, sent) in [
+            ("65000", "65000"),
+            ("65000.5", "65000.5"),
+            ("1.234", "1.2340"),
+            ("-12.345", "-12.3450"),
+            ("1234.567", "1234.567"),
+            ("1.23", "1.23"),
+            ("", ""),
+            ("1.2e4", "1.2e4"),
+        ] {
+            assert_eq!(sent_number(value.to_string()), sent);
+        }
     }
 
     #[test]

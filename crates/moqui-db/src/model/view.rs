@@ -131,7 +131,10 @@ pub struct FieldAlias {
     /// fields, so a filter's alias on an aggregate view does not split the view's groups.
     pub no_default_select: bool,
     pub expr: AliasExpr,
+    /// The member field's `is-pk`, once the view is completed, unless the alias says `is-pk="false"`.
     pub is_pk: bool,
+    /// `is-pk="false"`: the key of a joined member that is no key of the view's rows.
+    pub no_pk: bool,
     pub encrypt: bool,
     /// The member field's `index="blind"`, once the view is completed.
     pub blind_index: bool,
@@ -170,6 +173,13 @@ impl FieldAlias {
     /// The member field a column alias reads.
     pub fn field_name(&self) -> &str {
         self.field.as_deref().unwrap_or(self.name.as_str())
+    }
+
+    /// An alias of a `type="json"` field, whose value is a map ([`crate::json_field`]).
+    pub fn is_json(&self) -> bool {
+        self.function.is_none()
+            && self.expr == AliasExpr::Column
+            && self.field_type.as_deref() == Some(crate::json_field::JSON_TYPE)
     }
 
     /// `is-aggregate`, or a `function` in [`AGGREGATE_FUNCTIONS`].
@@ -324,6 +334,7 @@ pub(super) fn parse_alias(node: &MNode, dictionary: &HashSet<&str>) -> Result<Fi
         expr,
         default_display: optional_attr(node, "default-display").map(|value| value == "true"),
         no_default_select: optional_attr(node, "default-select").is_some_and(|value| value == "false"),
+        no_pk: optional_attr(node, "is-pk").is_some_and(|value| value == "false"),
         ..FieldAlias::default()
     })
 }
@@ -513,7 +524,12 @@ impl EntityModel {
             })?;
             let member_entity = self.entity(&member.entity_name)?;
             for field_name in member_entity.field_names() {
-                if field_name == "lastUpdatedStamp" || alias_all.exclude.iter().any(|name| name == field_name) {
+                // The custom fields are left out as the update stamp is: their column would split the groups of an
+                // aggregate view, be the first member's only where two have one, and be shown wherever the view is. A
+                // view that finds by them names an alias of the field, or of a key.
+                if matches!(field_name, "lastUpdatedStamp" | crate::json_field::CUSTOM_FIELDS)
+                    || alias_all.exclude.iter().any(|name| name == field_name)
+                {
                     continue;
                 }
                 let name = match alias_all.prefix.as_deref() {
@@ -559,8 +575,23 @@ impl EntityModel {
             if alias.expr == AliasExpr::Column {
                 let entity_alias = alias.entity_alias.clone().unwrap_or_default();
                 let member = member_of(&entity_alias)?;
-                let field_name = alias.field_name().to_string();
-                let Some(source) = member.view_field(&field_name) else {
+                let mut field_name = alias.field_name().to_string();
+                if let Some(key) = member.json_key(&field_name)? {
+                    let declared = alias.field_type.as_deref().unwrap_or(key.type_name());
+                    if field_name.contains(':') {
+                        if declared != key.type_name() {
+                            return Err(Error::new(format!(
+                                "in view-entity {full_name} alias {} has type {declared} and reads {field_name}",
+                                alias.name
+                            )));
+                        }
+                    } else {
+                        // the alias's type is what the key compares as
+                        field_name = format!("{field_name}:{declared}");
+                        alias.field = Some(field_name.clone());
+                    }
+                }
+                let Some(source) = member.view_field(&field_name)? else {
                     return Err(Error::new(format!(
                         "in view-entity {full_name} alias {} referred to field {field_name} that does not exist on entity {}",
                         alias.name, member.full_name
@@ -569,7 +600,7 @@ impl EntityModel {
                 if alias.field_type.is_none() {
                     alias.field_type = source.field_type;
                 }
-                alias.is_pk = source.is_pk;
+                alias.is_pk = source.is_pk && !alias.no_pk;
                 alias.encrypt = source.encrypt;
                 alias.blind_index = source.blind_index;
                 alias.is_blind_index = source.is_blind_index;
@@ -689,7 +720,71 @@ impl EntityModel {
     }
 }
 
+/// Where a view's rows have the primary key of one of its members ([`EntityModel::member_keys`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberKey {
+    /// The view's member it is, or is in.
+    pub entity_alias: String,
+    /// The full name of the member, an entity with a table.
+    pub entity_name: String,
+    /// It is a member of a member that is a view itself.
+    pub nested: bool,
+    /// Each primary key field of the member, and the view's alias that has its value.
+    pub fields: Vec<(String, String)>,
+}
+
+/// How deep views of views are followed for [`EntityModel::member_keys`].
+const MEMBER_KEY_DEPTH: usize = 4;
+
 impl EntityModel {
+    /// The members of `view` whose whole primary key its aliases have, the members of a member view among them.
+    #[must_use]
+    pub fn member_keys(&self, view: &EntityDefinition) -> Vec<MemberKey> {
+        self.member_keys_within(view, MEMBER_KEY_DEPTH)
+    }
+
+    fn member_keys_within(&self, view: &EntityDefinition, depth: usize) -> Vec<MemberKey> {
+        let mut out = Vec::new();
+        for member in &view.member_entities {
+            let Ok(entity) = self.entity(&member.entity_name) else {
+                continue;
+            };
+            let entity_alias = &member.entity_alias;
+            let aliases = |fields: Vec<(String, String)>| -> Option<Vec<(String, String)>> {
+                fields
+                    .into_iter()
+                    .map(|(key, field)| Some((key, self.alias_of_joined(view, entity_alias, &field)?)))
+                    .collect()
+            };
+            if !entity.is_view {
+                let own: Vec<(String, String)> = entity
+                    .pk_field_names()
+                    .into_iter()
+                    .map(|name| (name.to_string(), name.to_string()))
+                    .collect();
+                if own.is_empty() {
+                    continue;
+                }
+                out.extend(aliases(own).map(|fields| MemberKey {
+                    entity_alias: entity_alias.clone(),
+                    entity_name: entity.full_name.clone(),
+                    nested: false,
+                    fields,
+                }));
+            } else if depth > 0 {
+                for inner in self.member_keys_within(entity, depth - 1) {
+                    out.extend(aliases(inner.fields).map(|fields| MemberKey {
+                        entity_alias: entity_alias.clone(),
+                        entity_name: inner.entity_name,
+                        nested: true,
+                        fields,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
     /// The column alias of `view` that reads `field` of the member `entity_alias`, or of a field it is joined on with
     /// equal values whenever the member has a row: the member's own join from another member, or another member joined
     /// from it that is not optional. Followed through joins, each member field once.
@@ -733,7 +828,8 @@ impl EntityModel {
     /// A member's join as (join-from field, member field) pairs, with the fallback the SQL join takes: a `related`
     /// that is not a member field is the member's single primary key when there is one key map (as Java's
     /// `appendJoinConditions`).
-    fn join_pairs(&self, member: &MemberEntity) -> Vec<(String, String)> {
+    #[must_use]
+    pub fn join_pairs(&self, member: &MemberEntity) -> Vec<(String, String)> {
         let entity = self.entity(&member.entity_name).ok();
         let fallback_pk = entity.and_then(
             |entity| match (entity.pk_field_names().as_slice(), member.key_map.len()) {

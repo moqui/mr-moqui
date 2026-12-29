@@ -62,11 +62,13 @@ pub(crate) struct ShallowInfo {
 }
 
 /// The commits each of `heads` reaches within `depth` commits (a head is at depth 1): those at `depth` are the
-/// boundary, the others are not shallow. By breadth, so each commit has its least depth.
+/// boundary, and at any depth those of `cut` and those where the store's own history was cut; the others are not
+/// shallow. By breadth, so each commit has its least depth.
 pub(super) fn by_depth(
     store: &dyn GitStore,
     heads: &[ObjectId],
     depth: u32,
+    cut: &HashSet<ObjectId>,
 ) -> Result<(HashSet<ObjectId>, HashSet<ObjectId>), Error> {
     let (mut boundary, mut inside) = (HashSet::new(), HashSet::new());
     let mut seen = HashSet::new();
@@ -79,7 +81,7 @@ pub(super) fn by_depth(
         }
     }
     while let Some((id, at)) = queue.pop_front() {
-        if at >= depth {
+        if at >= depth || cut.contains(&id) || store.is_shallow(&id)? {
             boundary.insert(id);
             continue;
         }
@@ -94,8 +96,8 @@ pub(super) fn by_depth(
     Ok((boundary, inside))
 }
 
-/// The commits from `wants` newer than `since` and not reachable from `not`: those with a parent outside are the
-/// boundary.
+/// The commits from `wants` newer than `since` and not reachable from `not`: those with a parent outside, or where the
+/// store's own history was cut, are the boundary.
 fn by_rev_list(
     store: &dyn GitStore,
     wants: &[ObjectId],
@@ -115,38 +117,51 @@ fn by_rev_list(
         .filter(|commit| since.is_none_or(|since| commit.seconds >= since))
         .collect();
     let inside: HashSet<ObjectId> = included.iter().map(|commit| commit.id).collect();
-    let boundary = included
-        .iter()
-        .filter(|commit| commit.parents.iter().any(|parent| !inside.contains(parent)))
-        .map(|commit| commit.id)
-        .collect();
+    let mut boundary = HashSet::new();
+    for commit in &included {
+        if commit.parents.iter().any(|parent| !inside.contains(parent)) || store.is_shallow(&commit.id)? {
+            boundary.insert(commit.id);
+        }
+    }
     Ok((boundary, inside))
 }
 
 /// The shallow lines for a fetch of `wants` with `deepen`, as git's `deepen()`, `send_shallow()` and
-/// `send_unshallow()`. Wants of the parents of each unshallowed commit are added to `wants`.
-pub(crate) fn shallow(store: &dyn GitStore, wants: &mut Vec<ObjectId>, deepen: &Deepen) -> Result<ShallowInfo, Error> {
+/// `send_unshallow()`. Wants of the parents of each unshallowed commit are added to `wants`. Of a store whose own
+/// history was cut (`store_shallow`) every fetch has a boundary, one that asks for no depth or for all of it too.
+pub(crate) fn shallow(
+    store: &dyn GitStore,
+    wants: &mut Vec<ObjectId>,
+    deepen: &Deepen,
+    store_shallow: bool,
+) -> Result<ShallowInfo, Error> {
     let client: Vec<ObjectId> = deepen
         .client_shallow
         .iter()
         .copied()
         .filter(|id| store.object_size(id).ok().flatten().is_some())
         .collect();
-    let (boundary, inside) = if deepen.depth == Some(INFINITE_DEPTH) {
+    let client_set: HashSet<ObjectId> = client.iter().copied().collect();
+    let none = HashSet::new();
+    let (boundary, inside) = if store_shallow && !deepen.deepens() {
+        // the client keeps the history it has: its own shallow commits stay so
+        by_depth(store, wants, INFINITE_DEPTH, &client_set)?
+    } else if store_shallow && deepen.depth == Some(INFINITE_DEPTH) {
+        by_depth(store, wants, INFINITE_DEPTH, &none)?
+    } else if deepen.depth == Some(INFINITE_DEPTH) {
         // all of the history: every shallow commit of the client is unshallowed, and nothing is a boundary
         (HashSet::new(), client.iter().copied().collect())
     } else if let Some(depth) = deepen.depth {
         if deepen.relative {
-            by_depth(store, &client, depth.saturating_add(1))?
+            by_depth(store, &client, depth.saturating_add(1), &none)?
         } else {
-            by_depth(store, wants, depth)?
+            by_depth(store, wants, depth, &none)?
         }
     } else if deepen.deepens() {
         by_rev_list(store, wants, deepen.since, &deepen.not)?
     } else {
         (HashSet::new(), HashSet::new())
     };
-    let client_set: HashSet<ObjectId> = client.iter().copied().collect();
     let mut info = ShallowInfo::default();
     let mut new_shallow: Vec<ObjectId> = boundary.into_iter().filter(|id| !client_set.contains(id)).collect();
     new_shallow.sort();

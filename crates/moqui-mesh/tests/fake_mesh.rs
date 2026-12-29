@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use moqui_mesh::fake::{FakeMesh, FakeRadio, FakeRadioConfig};
 use moqui_mesh::link::TcpConnector;
 use moqui_mesh::meshcore::{hashtag_secret, Command, ConnectOptions, Connection, Contact, MeshCore, PrefixMatch};
-use moqui_mesh::{ChannelRef, MeshError, MeshEvent, MeshNetwork, NodeKey, SenderMatch};
+use moqui_mesh::{ChannelRef, MeshError, MeshEvent, MeshNetwork, NodeKey, PacketMark, SenderMatch};
 
 const WAIT: Duration = Duration::from_secs(2);
 
@@ -92,6 +92,7 @@ fn a_direct_message_is_acknowledged_and_learns_a_route() {
         from,
         sender_key,
         sent_at,
+        mark,
         text,
         hops,
         snr,
@@ -102,6 +103,8 @@ fn a_direct_message_is_acknowledged_and_learns_a_route() {
     assert_eq!(from, NodeKey(alpha.public_key().prefix().to_vec()));
     // MeshCore's radios authenticate the sender and name it by prefix: resolved among the contacts, never carried
     assert_eq!(sender_key, None);
+    // and its time is the sender's own
+    assert_eq!(mark, PacketMark::SenderTime);
     assert_eq!(
         (sent_at, text.as_str(), hops, snr),
         (1_764_590_000, "hello bravo", Some(0), Some(8.0))

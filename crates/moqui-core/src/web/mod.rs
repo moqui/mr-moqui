@@ -19,7 +19,7 @@
 
 use crate::context::conf_env;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -74,14 +74,17 @@ pub fn http_url_port(raw: &str) -> String {
 pub mod address;
 pub mod endpoint;
 pub mod error_info;
+pub mod made;
 #[cfg(test)]
 mod misconfig;
 pub mod multipart;
 pub mod origin;
 pub mod protection_view;
 pub mod reached;
+pub mod refusal_codes;
 pub mod reserved;
 pub mod servlet;
+pub mod status;
 pub mod stream;
 pub(crate) mod upstream;
 pub mod vault_policy;
@@ -161,6 +164,9 @@ pub struct WebRequest {
     /// came over none (in process, down the edge link). Which one the caller is on, for the listener services
     /// (plans/archive/Runtime-Config.md §3.6, [`crate::listeners::origin`]).
     pub listener: Option<String>,
+    /// When its head came, epoch millis: when this was made, which the host does before it reads the body. Which session
+    /// the request belongs to is decided by it ([`crate::user::session::bind_request`]).
+    pub arrived_at: i64,
 }
 
 impl WebRequest {
@@ -180,6 +186,7 @@ impl WebRequest {
             visitor_cookie: None,
             via: RequestVia::Direct,
             listener: None,
+            arrived_at: crate::user::now_millis(),
         }
     }
 
@@ -214,6 +221,8 @@ pub struct WebResponse {
     pub stream: Option<ResponseStream>,
     /// Filled while the session is still bound. Empty when the request never bound one.
     pub http_log: HttpLogIdentity,
+    /// The answer is a file under a screen, the same for whoever asks ([`mark_static_file`]).
+    pub static_file: bool,
 }
 
 /// `length` bytes of `source` from `offset`: the body of a response too large to hold.
@@ -247,6 +256,7 @@ impl WebResponse {
             body: body.into(),
             stream: None,
             http_log: HttpLogIdentity::default(),
+            static_file: false,
         }
     }
 
@@ -271,12 +281,20 @@ impl WebResponse {
 
 struct WebSlot {
     parameters: BTreeMap<String, Value>,
+    /// [`set_page_parameters`].
+    page_parameters: Vec<(String, String)>,
+    /// [`set_saved_names`].
+    saved_names: BTreeSet<String>,
+    /// [`own_page_parameter`].
+    page_names: BTreeSet<String>,
     /// Uploaded files by field name, and `_fileUploadList`.
     multipart: BTreeMap<String, Value>,
     /// What the last response saved for this page, taken from the session when first asked for.
     saved: Option<crate::user::session::SavedForPage>,
     /// The failed-submit inputs the last response saved, taken from the session when the request started.
     error_parameters: BTreeMap<String, String>,
+    /// See [`shows_once`].
+    once: bool,
     /// The `Host` header of the request.
     host: String,
     /// The full URL of the request and its `Referer`, for an artifact hit. Empty with no socket.
@@ -317,6 +335,10 @@ struct WebSlot {
     headers: Vec<(String, String)>,
     body: Vec<u8>,
     stream: Option<ResponseStream>,
+    /// [`mark_static_file`].
+    static_file: bool,
+    /// [`note_page_transition`].
+    page_transition: bool,
     /// The user preferences this request set, by key (`None` removed), which the response tells the client
     /// (`X-Moqui-Preferences`, [`take_changed_preferences`]).
     changed_preferences: BTreeMap<String, Option<String>>,
@@ -350,9 +372,13 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
     let previous = WEB.with(|slot| {
         slot.borrow_mut().replace(WebSlot {
             parameters,
+            page_parameters: Vec::new(),
+            saved_names: BTreeSet::new(),
+            page_names: BTreeSet::new(),
             multipart: BTreeMap::new(),
             saved: None,
             error_parameters: BTreeMap::new(),
+            once: false,
             host: String::new(),
             request_url: String::new(),
             request_details: String::new(),
@@ -377,6 +403,8 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
             headers: Vec::new(),
             body: Vec::new(),
             stream: None,
+            static_file: false,
+            page_transition: false,
             streaming: None,
         })
     });
@@ -386,6 +414,86 @@ pub(crate) fn install_with(parameters: BTreeMap<String, Value>, base_url: String
 /// One request parameter, without copying the others.
 pub(crate) fn parameter(name: &str) -> Option<Value> {
     WEB.with(|slot| slot.borrow().as_ref().and_then(|web| web.parameters.get(name).cloned()))
+}
+
+/// Set a request parameter the request named elsewhere than in its query or body: a page parameter of its header.
+pub(crate) fn set_parameter(name: &str, value: Value) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.parameters.insert(name.to_string(), value);
+        }
+    });
+}
+
+/// Keep the page parameters the request's header names (`screen/root_parameters.rs`), for [`page_parameter`].
+pub(crate) fn set_page_parameters(named: Vec<(String, String)>) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.page_parameters = named;
+        }
+    });
+}
+
+/// The value the request's header names for a page parameter.
+pub(crate) fn page_parameter(name: &str) -> Option<String> {
+    WEB.with(|slot| {
+        slot.borrow().as_ref().and_then(|web| {
+            web.page_parameters
+                .iter()
+                .find(|(given, _)| given == name)
+                .map(|(_, value)| value.clone())
+        })
+    })
+}
+
+/// All the request's header names of the page parameters, in one order whatever the header's, for a key.
+pub(crate) fn named_page_parameters() -> String {
+    WEB.with(|slot| {
+        let slot = slot.borrow();
+        let Some(web) = slot.as_ref() else {
+            return String::new();
+        };
+        let mut named: Vec<String> = web
+            .page_parameters
+            .iter()
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        named.sort();
+        named.join("\u{1}")
+    })
+}
+
+/// Keep the names of the parameters the request does not have itself: the last response of its session saved them, which
+/// may be one of another tab.
+pub(crate) fn set_saved_names(names: BTreeSet<String>) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.saved_names = names;
+        }
+    });
+}
+
+/// Take `name` as a page parameter (`screen/root_parameters.rs`), which the session never keeps for a request: a value of
+/// it the last response saved is dropped, and this one saves none ([`is_page_parameter`]). Whether there was such a value.
+pub(crate) fn own_page_parameter(name: &str) -> bool {
+    WEB.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(web) = slot.as_mut() else {
+            return false;
+        };
+        web.page_names.insert(name.to_string());
+        web.error_parameters.remove(name);
+        let saved = web.saved_names.contains(name);
+        if saved {
+            web.parameters.remove(name);
+        }
+        saved
+    })
+}
+
+/// Whether the request's screens declare `name` as a page parameter ([`own_page_parameter`]).
+pub(crate) fn is_page_parameter(name: &str) -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_names.contains(name)))
 }
 
 pub fn parameters() -> BTreeMap<String, Value> {
@@ -414,6 +522,9 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
         return saved;
     }
     let mut taken = crate::user::session::take_saved_for_page();
+    if !taken.is_empty() {
+        crate::watch::note_once();
+    }
     WEB.with(|slot| {
         if let Some(web) = slot.borrow_mut().as_mut() {
             if taken.error_parameters.is_empty() {
@@ -423,6 +534,20 @@ pub(crate) fn saved_for_page() -> crate::user::session::SavedForPage {
         }
     });
     taken
+}
+
+/// Note that the last response saved parameters or failed-submit inputs for this request.
+pub(crate) fn set_once(once: bool) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.once = once;
+        }
+    });
+}
+
+/// Whether this request has what the last response saved for it, which the same request would not have again.
+pub(crate) fn shows_once() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.once))
 }
 
 /// Keep the failed-submit inputs this request took from the session when it started
@@ -489,8 +614,8 @@ fn full_url(request: &WebRequest) -> String {
             .map(|(name, value)| {
                 format!(
                     "{}={}",
-                    moqui_lib::string::url_encode_if_needed(name),
-                    moqui_lib::string::url_encode_if_needed(value)
+                    moqui_lib::string::url_encode(name),
+                    moqui_lib::string::url_encode(value)
                 )
             })
             .collect::<Vec<_>>()
@@ -661,20 +786,21 @@ pub(crate) fn is_same_origin_redirect(url: &str, configured_host: Option<&str>) 
     if url.starts_with('/') {
         return true;
     }
-    let Some(rest) = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")) else {
+    // read as a browser reads it, by the parser every outbound call uses (OWASP ASVS 1.5.3)
+    let Some(parts) = moqui_lib::net::url_parts(url) else {
         return false;
     };
+    if !matches!(parts.scheme.as_str(), "http" | "https") || parts.user_info.is_some() {
+        return false;
+    }
     let configured = configured_host.map_or_else(configured_webapp_host, str::to_string);
-    let configured = host_without_port(configured.trim()).to_string();
-    if configured.is_empty() {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return false;
-    }
-    let host = authority.split(':').next().unwrap_or("");
-    !host.is_empty() && host.eq_ignore_ascii_case(&configured)
+    let configured = host_without_port(configured.trim())
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    parts
+        .host
+        .is_some_and(|host| !configured.is_empty() && host.eq_ignore_ascii_case(&configured))
 }
 
 /// Keep the request and its raw body for a web script's `request`. The parsed parameters are already in the slot.
@@ -713,6 +839,16 @@ pub fn started_by_another_site(request: &WebRequest) -> bool {
         .map_or("", |(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
     let host = request.header("host").unwrap_or("").trim();
     referer_host.is_empty() || host.is_empty() || !referer_host.eq_ignore_ascii_case(host)
+}
+
+/// Whether another site may have started `request`: [`started_by_another_site`], or nothing says who did over plain http,
+/// where a browser sends no `Sec-Fetch-Site` and a site can keep it from sending a `Referer`. For a start that can ask the
+/// user instead: a client that is not a browser, and an address typed in, look the same.
+pub fn may_be_another_sites(request: &WebRequest) -> bool {
+    let silent = ["sec-fetch-site", "referer"]
+        .iter()
+        .all(|name| request.header(name).is_none_or(|value| value.trim().is_empty()));
+    started_by_another_site(request) || (silent && !request.https)
 }
 
 /// Whether the browser loads `request` as a part of a page, not a page or the page's own fetch: `Sec-Fetch-Dest` is
@@ -770,6 +906,14 @@ pub fn get_write_refused(request: &WebRequest) -> bool {
 
 pub fn current_request() -> Option<std::sync::Arc<WebRequest>> {
     WEB.with(|slot| slot.borrow().as_ref().and_then(|web| web.request.clone()))
+}
+
+/// How long ago, in millis, the head of the request came when its body is multipart: an upload may take minutes to arrive
+/// after the user sent it. 0 for any other request, and with none.
+pub(crate) fn upload_millis() -> i64 {
+    current_request()
+        .filter(|request| request.multipart.is_some())
+        .map_or(0, |request| (crate::user::now_millis() - request.arrived_at).max(0))
 }
 
 /// The raw body of the request, empty with none or for a multipart body (read as it arrived, files spooled).
@@ -923,6 +1067,54 @@ pub(crate) fn write_bytes(bytes: &[u8]) {
     }
 }
 
+/// The answer is a file under a screen (a script, a style, a font, an image of the application), the same for whoever
+/// asks: `WebResponse::static_file` of the request's response.
+pub(crate) fn mark_static_file() {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.static_file = true;
+        }
+    });
+}
+
+/// Whether what answers this request is a page's transition, which a person reads, so that its refusals are written in
+/// words with their codes beside them ([`refusal_codes`]); not a REST call and not an agent's.
+pub(crate) fn note_page_transition(page: bool) {
+    WEB.with(|slot| {
+        if let Some(web) = slot.borrow_mut().as_mut() {
+            web.page_transition = page;
+        }
+    });
+}
+
+/// See [`note_page_transition`].
+pub(crate) fn page_transition() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.page_transition))
+}
+
+/// `text` as this answer tells it: in words, without refusal codes, when a page's transition answers.
+pub(crate) fn told(text: String) -> String {
+    if page_transition() {
+        refusal_codes::in_words(&text)
+    } else {
+        text
+    }
+}
+
+/// [`told`] of all the errors of the request: one that only says the others again is left out.
+pub(crate) fn told_errors(errors: Vec<String>) -> Vec<String> {
+    if page_transition() {
+        refusal_codes::errors_in_words(&errors)
+    } else {
+        errors
+    }
+}
+
+/// Whether the request was answered with a file under a screen.
+pub(crate) fn static_file() -> bool {
+    WEB.with(|slot| slot.borrow().as_ref().is_some_and(|web| web.static_file))
+}
+
 /// Put a whole response in the slot, as the screen servlet made it, for the filters around it to see and change.
 pub(crate) fn put_response(response: WebResponse) {
     WEB.with(|slot| {
@@ -946,6 +1138,7 @@ pub(crate) fn take_response() -> WebResponse {
         body,
         stream,
         http_log: HttpLogIdentity::default(),
+        static_file: false,
     }
 }
 
@@ -1242,13 +1435,27 @@ fn head_sent(web: &WebSlot, name: &str) -> bool {
 ///
 /// As Java's `sendJsonResponseInternal`: a string is JSON text already and is sent as it is. Otherwise the messages
 /// are added as `messages` (or make the whole response when there is none), the errors as `errors` unless the map
-/// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault.
+/// has its own or is a JSON-RPC answer, and the status is [`error_status`]'s: 400 for a refusal, 500 for a fault. A
+/// page's transition tells its refusals in words, with their codes in `reasonCodes` ([`refusal_codes`]).
 pub(crate) fn send_json_response(value: Value) {
     if let Value::String(text) = value {
         send_bytes(200, "application/json", text.into_bytes());
         return;
     }
-    let messages = ExecutionContext::with_current(|ec| ec.message().messages().to_vec()).unwrap_or_default();
+    let mut codes = page_transition().then(refusal_codes::Codes::default);
+    let messages: Vec<String> = ExecutionContext::with_current(|ec| {
+        let facade = ec.message();
+        let told = facade
+            .messages()
+            .iter()
+            .enumerate()
+            .map(|(index, text)| match &mut codes {
+                Some(codes) if refusal_codes::is_refusal_type(facade.message_type(index)) => codes.off(text),
+                _ => text.clone(),
+            });
+        told.collect()
+    })
+    .unwrap_or_default();
     let mut value = value;
     if !messages.is_empty() {
         match &mut value {
@@ -1280,6 +1487,9 @@ pub(crate) fn send_json_response(value: Value) {
         }
         error_status()
     };
+    if let Some(codes) = codes {
+        codes.of_answer(&mut value);
+    }
     if value.is_null() {
         send_bytes(status, "application/json", Vec::new());
         return;
@@ -1301,6 +1511,7 @@ pub(crate) fn send_error(error_code: u16, message: &str, throwable_message: Opti
     } else {
         name.to_string()
     };
+    let message = told(message);
     let path = request_path();
     let accept = request_accept();
     let (content_type, body) = if accept.contains("text/html") {
@@ -1371,17 +1582,24 @@ fn request_accept() -> String {
     WEB.with(|slot| slot.borrow().as_ref().map(|web| web.accept.clone()).unwrap_or_default())
 }
 
-/// `{"errorCode","errors"}` as JSON.
+/// `{"errorCode","errors"}` as JSON, with `reasonCodes` as in [`send_json_response`].
 pub(crate) fn send_json_error(status: u16, message: &str) {
+    send_bytes(status, "application/json", json_error_body(status, message));
+}
+
+fn json_error_body(status: u16, message: &str) -> Vec<u8> {
     let mut map = IndexMap::default();
     map.insert("errorCode".to_string(), Value::I64(i64::from(status)));
     map.insert("errors".to_string(), Value::string(message));
-    send_bytes(
-        status,
-        "application/json",
-        query_rest::encode_json(&Value::Map(map)).into_bytes(),
-    );
+    let mut value = Value::Map(map);
+    if page_transition() {
+        refusal_codes::Codes::default().of_answer(&mut value);
+    }
+    query_rest::encode_json(&value).into_bytes()
 }
+
+/// The type of a plain text answer made here, with its charset (ASVS 4.1.1).
+const PLAIN_TEXT: &str = "text/plain;charset=UTF-8";
 
 /// `text/plain` with status 200.
 pub(crate) fn send_text_response(text: &str) {
@@ -1410,7 +1628,7 @@ pub(crate) fn send_text_response_with(text: &str, content_type: Option<&str>, fi
     let errors = message_errors();
     if !errors.is_empty() {
         let body: String = errors.iter().map(|error| format!("{error}\n")).collect();
-        send_bytes_with_headers(error_status(), headers, body.into_bytes());
+        send_bytes_with_headers(error_status(), headers, told(body).into_bytes());
         return;
     }
     send_bytes_with_headers(200, headers, text.as_bytes().to_vec());
@@ -1601,7 +1819,7 @@ pub(crate) fn send_resource_response(location: &str, inline: bool, file_name: Op
         );
         send_bytes(
             500,
-            "text/plain",
+            PLAIN_TEXT,
             format!("Resource at {location} cannot be read").into_bytes(),
         );
     }
@@ -1616,7 +1834,7 @@ fn open_or_answer(location: &str) -> Option<crate::context::Opened> {
             tracing::warn!("Sending not found response, resource not found at: {location}");
             send_bytes(
                 404,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource not found at {location}").into_bytes(),
             );
             None
@@ -1628,7 +1846,7 @@ fn open_or_answer(location: &str) -> Option<crate::context::Opened> {
             );
             send_bytes(
                 500,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource at {location} cannot be read").into_bytes(),
             );
             None
@@ -1847,7 +2065,7 @@ pub fn send_pinned_response(
         );
         send_bytes(
             409,
-            "text/plain",
+            PLAIN_TEXT,
             format!("{file_name} changed since it was pinned").into_bytes(),
         );
         return Ok(Pinned::Changed);
@@ -1865,7 +2083,7 @@ pub fn send_pinned_response(
 
 /// 405 for a method a file is not read by, with the methods it is.
 fn refuse_method() {
-    send_bytes(405, "text/plain", b"A file is read with GET or HEAD".to_vec());
+    send_bytes(405, PLAIN_TEXT, b"A file is read with GET or HEAD".to_vec());
     add_header("Allow", "GET, HEAD");
 }
 
@@ -1917,7 +2135,7 @@ pub(crate) fn send_pinned_resource_response(
         tracing::error!("Refusing a pinned response of {location}: {refusal}");
         send_bytes(
             500,
-            "text/plain",
+            PLAIN_TEXT,
             format!("Resource at {location} cannot be sent pinned").into_bytes(),
         );
         return false;
@@ -1942,7 +2160,7 @@ pub(crate) fn send_pinned_resource_response(
             );
             send_bytes(
                 500,
-                "text/plain",
+                PLAIN_TEXT,
                 format!("Resource at {location} cannot be sent").into_bytes(),
             );
             false
@@ -2034,68 +2252,6 @@ fn respond_file(
         .with(|slot| slot.borrow().as_ref().map(|web| web.conditional.clone()))
         .unwrap_or_default();
     crate::screen::static_files::respond_opened(&conditional, headers, opened)
-}
-
-/// What QZ Tray's messages are signed with: SHA-512, not the SHA-1 of Java's `SHA1withRSA` and of QZ Tray's own
-/// default (ASVS v5.0.0-11.4.3). The page asks QZ Tray for it (`MoquiQzComponent.js`
-/// `qz.security.setSignatureAlgorithm("SHA512")`, QZ Tray 2.1 and later).
-const QZ_SIGNATURE: &str = "SHA512withRSA";
-
-/// The signer for QZ Tray, from `qz-private-key.pem`. Java reads it once from the classpath at class load. This
-/// looks in `classpath://` (the framework directory), then `classes/` and `conf/` under the runtime directory,
-/// and keeps the first signer that loaded, so a key added later is found without a restart.
-fn qz_signer() -> std::sync::Arc<moqui_lib::signer::SimpleSigner> {
-    use moqui_lib::signer::SimpleSigner;
-    use std::sync::{Arc, Mutex};
-    static SIGNER: Mutex<Option<Arc<SimpleSigner>>> = Mutex::new(None);
-    if let Some(signer) = SIGNER.lock().ok().and_then(|slot| slot.clone()) {
-        return signer;
-    }
-    let mut candidates = Vec::new();
-    if let Ok(path) = crate::context::locate("classpath://qz-private-key.pem") {
-        candidates.push(path);
-    }
-    if let Some(runtime) = ExecutionContext::with_current(|ec| ec.factory().runtime_dir().to_path_buf()) {
-        candidates.push(runtime.join("classes/qz-private-key.pem"));
-        candidates.push(runtime.join("conf/qz-private-key.pem"));
-    }
-    let mut found = Arc::new(SimpleSigner::from_pem_with(
-        "qz-private-key.pem",
-        "",
-        None,
-        Some(QZ_SIGNATURE),
-    ));
-    for path in candidates.iter().filter(|path| path.is_file()) {
-        let signer = Arc::new(SimpleSigner::from_file(path, Some(QZ_SIGNATURE)));
-        let loaded = signer.is_loaded();
-        found = signer;
-        if loaded {
-            if let Ok(mut slot) = SIGNER.lock() {
-                *slot = Some(Arc::clone(&found));
-            }
-            break;
-        }
-    }
-    found
-}
-
-/// `ec.web.sendQzSignedResponse(message)`: the Base64 [`QZ_SIGNATURE`] signature of `message` as `text/plain`.
-/// A request with no user gets 401. A key that cannot be read gets 500 with the reason, as Java does.
-pub(crate) fn send_qz_signed_response(message: &str) {
-    match crate::user::current_user_id() {
-        Ok(Some(_)) => {}
-        _ => {
-            send_bytes(401, "text/plain", b"Authentication required".to_vec());
-            return;
-        }
-    }
-    match qz_signer().sign(message) {
-        Ok(signature) => send_bytes(200, "text/plain", signature.into_bytes()),
-        Err(err) => {
-            tracing::error!("Error signing QZ message, sending error response: {}", err.message());
-            send_bytes(500, "text/plain", err.message().as_bytes().to_vec());
-        }
-    }
 }
 
 /// 302 with a `Location` header. A response that was already sent is left as it is.
@@ -2276,7 +2432,20 @@ pub(crate) fn error_status() -> u16 {
 
 fn message_errors() -> Vec<String> {
     // Java's `errorsString`: a validation error written with its field, form and service.
-    ExecutionContext::with_current(|ec| ec.message().errors_text()).unwrap_or_default()
+    let (mut errors, fields) = ExecutionContext::with_current(|ec| {
+        let facade = ec.message();
+        (facade.errors_text(), facade.validation_errors().len())
+    })
+    .unwrap_or_default();
+    if page_transition() && fields > 0 {
+        let of_fields = errors.split_off(errors.len().saturating_sub(fields));
+        errors = errors
+            .into_iter()
+            .filter_map(|error| refusal_codes::without_lines(error, &of_fields))
+            .collect();
+        errors.extend(of_fields);
+    }
+    errors
 }
 
 /// Parsed inputs for one request. A JSON list stays beside the parameter map.
@@ -2377,6 +2546,21 @@ pub fn is_multipart(request: &WebRequest) -> bool {
         .is_some_and(|start| start.eq_ignore_ascii_case("multipart/"))
 }
 
+/// Whether the current request's parameters are a form's or a link's, whose number text is the user's. A JSON body has
+/// what a program wrote. False with no request.
+pub(crate) fn sent_by_form() -> bool {
+    current_request().is_some_and(|request| {
+        let media = request
+            .header("content-type")
+            .unwrap_or("")
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim();
+        media.is_empty() || media.eq_ignore_ascii_case("application/x-www-form-urlencoded") || is_multipart(&request)
+    })
+}
+
 const DEFAULT_MAX_UPLOAD: usize = 2 * 1024 * 1024 * 1024;
 
 /// The `webroot` webapp's `web-protection` `requests` `max-upload`: bytes, or a number with a `k`, `m` or `g` suffix.
@@ -2454,7 +2638,9 @@ pub(crate) fn parse_body(request: &WebRequest) -> Result<ParsedBody, BodyError> 
         for file in parsed.files {
             let name = file.field_name.clone();
             let value = file.into_value();
-            all.push(value.clone());
+            if !multipart::is_piece(&name, &request.path) {
+                all.push(value.clone());
+            }
             grouped.entry(name).or_default().push(value);
         }
         for (name, mut values) in grouped {
@@ -2660,16 +2846,15 @@ pub(crate) fn session_cookie_of(request: &WebRequest) -> Option<String> {
     }
     request
         .header("cookie")
-        .and_then(|header| cookie_value(header, crate::user::session_cookie_name(request.https)))
+        .and_then(|header| cookie_value(header, &crate::user::session_cookie_name(request.https)))
 }
 
 pub(crate) fn visitor_cookie_of(request: &WebRequest) -> Option<String> {
     if let Some(value) = request.visitor_cookie.as_ref().filter(|text| !text.is_empty()) {
         return Some(value.clone());
     }
-    request
-        .header("cookie")
-        .and_then(|header| cookie_value(header, crate::user::VISITOR_COOKIE_NAME))
+    let header = request.header("cookie")?;
+    cookie_value(header, crate::user::visitor_cookie_name(request.https)).filter(|value| !value.is_empty())
 }
 
 /// The client's address: what the proxy in front names in `client-ip-header`, when that proxy is believed
@@ -2805,11 +2990,14 @@ pub fn finish_response(
     mut response: WebResponse,
     preflight: bool,
 ) -> WebResponse {
-    let own_policy = response
-        .headers
-        .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"));
+    let own_policy = has_header(&response.headers, "content-security-policy");
+    let own_opener = has_header(&response.headers, OPENER_POLICY);
     apply_conf_headers(Some(factory), "screen-render", &mut response.headers, true);
+    if !own_opener && (sign_in_path(&request.path) || sandboxed(&response.headers)) {
+        response
+            .headers
+            .retain(|(name, _)| !name.eq_ignore_ascii_case(OPENER_POLICY));
+    }
     vault_policy::apply(
         factory,
         request.header("host").unwrap_or(""),
@@ -2818,6 +3006,15 @@ pub fn finish_response(
         &mut response.headers,
     );
     append_csp(&mut response.headers, &factory.webapp_setting("webroot", "csp-append"));
+    // What a signed-in user is answered loads in no other site's page. Not a static file, whatever its caching: the frame
+    // of an Assist canvas has an origin of its own and loads Vue from here, in the apps with the user's key on the
+    // request. Nor an answer that says a shared cache may keep it (a shop's image), which hands its headers to anyone.
+    if response.http_log.user_id.is_some() && !response.static_file && !is_public(&response) {
+        apply_signed_in_headers(factory, &mut response.headers);
+    }
+    if own_policy {
+        frame_ancestors_of_own_policy(&mut response.headers);
+    }
     // HSTS holds for every port of a host (RFC 6797), so on localhost a trusted dev certificate would send the plain
     // dev listener and any other local server to https for a year.
     if request.https && !is_localhost(request.header("host").unwrap_or("")) {
@@ -2830,6 +3027,124 @@ pub fn finish_response(
         }
     }
     response
+}
+
+const OPENER_POLICY: &str = "Cross-Origin-Opener-Policy";
+
+/// The conf's `screen-signed-in` headers on what a signed-in user is answered, but those the answer has.
+pub fn apply_signed_in_headers(factory: &crate::context::ExecutionContextFactory, headers: &mut Vec<(String, String)>) {
+    apply_conf_headers(Some(factory), "screen-signed-in", headers, true);
+}
+
+/// Whether the response says a shared cache may keep it: a `Cache-Control` with the `public` directive.
+pub(crate) fn is_public(response: &WebResponse) -> bool {
+    response
+        .headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("cache-control"))
+        .flat_map(|(_, value)| value.split(','))
+        .any(|directive| directive.trim().eq_ignore_ascii_case("public"))
+}
+
+fn has_header(headers: &[(String, String)], name: &str) -> bool {
+    headers.iter().any(|(key, _)| key.eq_ignore_ascii_case(name))
+}
+
+/// Whether `path` is a step of signing in: the sign-in page, single sign-on, or this server's OAuth consent. A program on
+/// another site that opens the consent in a pop-up (an MCP client) is told of it by `window.opener` when the pop-up comes
+/// back to its page, which a `Cross-Origin-Opener-Policy` anywhere on the way cuts, so these have none; every page after
+/// the sign-in has it, and an opener loses its hold on the window there.
+fn sign_in_path(path: &str) -> bool {
+    matches!(path.split('/').nth(1), Some("Login" | "sso" | "oauth"))
+}
+
+/// Whether a policy of `headers` sandboxes the answer. A browser refuses a page that is both sandboxed and has a
+/// `Cross-Origin-Opener-Policy`, so a user's file opened in a tab gets no such policy; its origin is its own anyway.
+fn sandboxed(headers: &[(String, String)]) -> bool {
+    headers
+        .iter()
+        .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+        .flat_map(|(_, value)| value.split([';', ',']))
+        .filter_map(|directive| directive.split_whitespace().next())
+        .any(|name| name.eq_ignore_ascii_case("sandbox"))
+}
+
+/// The security headers of the conf an answer made outside the screen chain lacks (a route of the host, a refusal before
+/// the router; [`finish_response`] has seen to a screen's): the `screen-render` headers but `Cache-Control`, which says
+/// how an answer may be kept, and `screen-secure` when `https` to a `host` not under `localhost`, each only where
+/// `present` has none. An answer's own policy is given `frame-ancestors` where it has none, and `webapp@csp-append`'s
+/// directives (where violations are reported), as the second value: that policy, to put in place of the answer's. A 304 gets no policy, since a browser puts a 304's headers in place of those it kept,
+/// and a file's sandbox would be lost.
+#[must_use]
+pub fn missing_security_headers(
+    factory: &crate::context::ExecutionContextFactory,
+    https: bool,
+    host: &str,
+    path: &str,
+    status: u16,
+    present: Vec<(String, String)>,
+) -> (Vec<(String, String)>, Option<String>) {
+    let is_policy = |name: &str| name.eq_ignore_ascii_case("content-security-policy");
+    let had = present.len();
+    let own_policy = has_header(&present, "content-security-policy");
+    let mut headers = present;
+    let no_opener_policy = sign_in_path(path) || sandboxed(&headers);
+    apply_conf_headers(Some(factory), "screen-render", &mut headers, true);
+    if https && !is_localhost(host) {
+        apply_conf_headers(Some(factory), "screen-secure", &mut headers, true);
+    }
+    let append = factory.webapp_setting("webroot", "csp-append");
+    let policy = if own_policy && status != 304 {
+        // several policies of one answer are one header, with a comma
+        let policies = |headers: &[(String, String)]| -> Vec<String> {
+            let found = headers.iter().filter(|(name, _)| is_policy(name));
+            found.map(|(_, value)| value.clone()).collect()
+        };
+        let own = policies(&headers);
+        append_csp(&mut headers, &append);
+        frame_ancestors_of_own_policy(&mut headers);
+        Some(policies(&headers))
+            .filter(|now| *now != own)
+            .map(|now| now.join(", "))
+    } else {
+        None
+    };
+    let mut added = headers.split_off(had);
+    added.retain(|(name, _)| {
+        !(name.eq_ignore_ascii_case("cache-control")
+            || (status == 304 && is_policy(name))
+            || (no_opener_policy && name.eq_ignore_ascii_case(OPENER_POLICY)))
+    });
+    if !own_policy && status != 304 {
+        append_csp(&mut added, &append);
+    }
+    (added, policy)
+}
+
+/// An answer's own policy that says nothing of frames (a user's file in its sandbox, an application's print page) gets
+/// `frame-ancestors 'self'`: the word of the `X-Frame-Options: sameorigin` sent with it, for the browsers that go by the
+/// policy. Only the first policy header.
+fn frame_ancestors_of_own_policy(headers: &mut [(String, String)]) {
+    let policies = || {
+        headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+    };
+    if policies().any(|(_, value)| value.to_ascii_lowercase().contains("frame-ancestors")) {
+        return;
+    }
+    let Some((_, value)) = headers
+        .iter_mut()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-security-policy"))
+    else {
+        return;
+    };
+    let kept = value.trim().trim_end_matches(';').trim_end();
+    *value = if kept.is_empty() {
+        "frame-ancestors 'self'".to_string()
+    } else {
+        format!("{kept}; frame-ancestors 'self'")
+    };
 }
 
 /// `webapp@csp-append`'s directives added to the response's `Content-Security-Policy` (each policy, with a semicolon),
@@ -3007,10 +3322,7 @@ pub(crate) fn add_retry_after(headers: &mut Vec<(String, String)>, err: &Error) 
 }
 
 pub(crate) fn json_error(status: u16, message: &str) -> WebResponse {
-    let mut map = IndexMap::default();
-    map.insert("errorCode".to_string(), Value::I64(i64::from(status)));
-    map.insert("errors".to_string(), Value::string(message));
-    let mut response = WebResponse::new(status, query_rest::encode_json(&Value::Map(map)).into_bytes());
+    let mut response = WebResponse::new(status, json_error_body(status, message));
     response
         .headers
         .push(("Content-Type".to_string(), "application/json".to_string()));
@@ -3108,7 +3420,7 @@ pub(crate) fn log_error_id(detail: &dyn std::fmt::Display) -> String {
 }
 
 pub(crate) fn record_login_error(message: &str) {
-    ExecutionContext::with_current(|ec| ec.message().add_error(message.to_string()));
+    ExecutionContext::with_current(|ec| ec.message().add_login_error(message.to_string()));
 }
 
 #[cfg(test)]

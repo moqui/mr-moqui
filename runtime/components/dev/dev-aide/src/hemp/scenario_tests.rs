@@ -12,8 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The High Level Test Scenarios on texts (plans/Dev-HEMP.md §7.5, §3.4): a scenario made from a story, and Save as
-//! spec writing the scenario's link and the spec's tags in one change set. The tags of these fixtures are built from
+//! The High Level Test Scenarios on texts (plans/archive/Dev-HEMP.md §7.5, §3.4): a scenario made from a story, and
+//! Save as spec writing the scenario's link and the spec's tags in one change set. The tags of these fixtures are built
+//! from
 //! `TAG`, so that the index's line scan of this file does not read them as Dev AIDE's own.
 
 use super::*;

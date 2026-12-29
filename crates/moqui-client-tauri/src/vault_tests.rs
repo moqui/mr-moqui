@@ -23,6 +23,8 @@ use moqui_client::vault::server::{MemoryServer, Registered, ServerError};
 use serde_json::{json, Value};
 use tauri::http::{HeaderMap, HeaderValue};
 
+use crate::scheme::MAIN_FRAME_HEADER;
+
 use super::{
     account_text, duration_text, is_vault_screen, note_request, MemoryAsk, MemoryAsking, MemoryCall, DECLINE_PAUSE,
     NOT_CONFIRMED_ON_DEVICE,
@@ -61,6 +63,9 @@ fn only_the_vault_screens_are_vault_screens() {
     }
 }
 
+/// What a browser asks a page for with, a window's and a frame's alike.
+const DOCUMENT_ACCEPT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
 /// V5 review: a page may call the vault only while its document is a vault screen's and it has loaded no other screen
 /// or frame since; a new document, or leaving the vault screens, locks its session.
 #[test]
@@ -71,12 +76,12 @@ fn a_page_may_call_the_vault_only_from_a_vault_screens_document() {
             .get(label)
             .is_some_and(Option::is_some)
     };
-    let document = headers(&[("sec-fetch-dest", "document")]);
+    let document = headers(&[(MAIN_FRAME_HEADER, "1"), ("accept", DOCUMENT_ACCEPT)]);
     let screen = headers(&[
         ("sec-fetch-dest", "empty"),
         ("accept", "text/html,application/javascript,*/*"),
     ]);
-    let frame = headers(&[("sec-fetch-dest", "iframe")]);
+    let frame = headers(&[("accept", DOCUMENT_ACCEPT)]);
     let data = headers(&[("sec-fetch-dest", "empty"), ("accept", "application/json")]);
 
     note_request(&state, "remote-1", "/qapps/boss/Commons/Calendar", &document);
@@ -99,6 +104,11 @@ fn a_page_may_call_the_vault_only_from_a_vault_screens_document() {
     // each page its own
     note_request(&state, "remote-2", "/qapps/system/Vaults/Lease", &document);
     assert!(allowed("remote-2"));
+    // the right is the window's own document's to give: a vault screen shown in a frame of another page leaves that as
+    // it is
+    note_request(&state, "remote-3", "/qapps/boss/Commons/Calendar", &document);
+    note_request(&state, "remote-3", "/qapps/boss/Commons/Vault", &frame);
+    assert!(!allowed("remote-3"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -114,12 +124,12 @@ fn a_vault_screens_own_screen_loads_leave_it_allowed() {
             .get(label)
             .is_some_and(Option::is_some)
     };
-    let document = headers(&[("sec-fetch-dest", "document")]);
+    let document = headers(&[(MAIN_FRAME_HEADER, "1"), ("accept", DOCUMENT_ACCEPT)]);
     let screen = headers(&[
         ("sec-fetch-dest", "empty"),
         ("accept", "text/html,application/javascript,*/*"),
     ]);
-    let frame = headers(&[("sec-fetch-dest", "iframe")]);
+    let frame = headers(&[("accept", DOCUMENT_ACCEPT)]);
 
     assert!(is_vault_screen("/apps/Commons/Vault.qvue"));
     assert!(is_vault_screen("/apps/Commons/Settings/VaultKey.qvt"));

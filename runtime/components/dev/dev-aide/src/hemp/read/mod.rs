@@ -12,19 +12,26 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Reading a HEMP set (plans/Dev-HEMP.md §5, H18): the component picker's list, the story tree from a component's
-//! summary stories through `detail` links across components to any depth, a story's rows with their sentences ("*When
-//! all items are picked,* **Packer** packs the shipment."), the actors with the activities that name each, the
-//! requirement statements and ideas, the business case, the experience stories, and the links of an item both ways.
-//! The files are read directly (a worktree root is never indexed); the index answers only the tags in implementation
-//! files. The single files' views are [`files`], the activity pickers' read [`activities`], the links [`links`].
+//! Reading a HEMP set (plans/archive/Dev-HEMP.md §5, H18): the component picker's list, the story tree from a
+//! component's summary stories through `detail` links across components to any depth, a story's rows with their
+//! sentences ("*When all items are picked,* **Packer** packs the shipment."), the actors with the activities that name
+//! each, the requirement statements and ideas, the business case, the experience stories, and the links of an item both
+//! ways. The files are read directly (a worktree root is never indexed); the index answers only the tags in
+//! implementation files. The single files' views are [`files`], the activity pickers' read [`activities`], the links
+//! [`links`].
+//!
+//! What a story says is read by [`moqui_devkit::hemp::story`], which a server without Dev AIDE reads its loaded
+//! components' stories with. Here is what is Dev AIDE's: the sets of its roots, worktrees among them ([`Catalog`]), and
+//! what it adds to a row ([`Row`]).
 
-use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::ops::Deref;
 use std::rc::Rc;
 
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
+use moqui_devkit::hemp::pin::PIN;
+use moqui_devkit::hemp::story::{self, Stories, StoryFiles};
 use moqui_devkit::hemp::{self, registry, Reference};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
@@ -37,7 +44,10 @@ mod files;
 mod links;
 
 pub(crate) use files::activities_naming;
+#[cfg(test)]
+pub(crate) use links::file_tags;
 pub(crate) use links::{incoming_links, tagged_references, tags_naming};
+pub(crate) use moqui_devkit::hemp::story::{actors_of, ActorDef};
 
 use super::{child_text, outline_of, qualified, read_file, read_only_reason, scope, set_of, sets, Set};
 use crate::tier::Tier;
@@ -53,212 +63,71 @@ pub(crate) fn register(registry: &mut NativeRegistry) -> Result<(), Error> {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// The sentence of an activity, and a story's rows.
+// A story's rows.
 
-/// `names` joined as a sentence names them: `A`, `A and B`, `A, B and C`.
-fn joined(names: &[String]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
-
-/// An activity's sentence as Coarchy renders it (§3), in Markdown and plain: "*When all items are picked,* **Packer**
-/// packs the shipment." `names` are its actors' names as shown.
-pub(crate) fn sentence(condition: &str, names: &[String], action: &str) -> (String, String) {
-    let condition = condition.trim().trim_end_matches([',', '.']);
-    let action = action.trim().trim_end_matches('.');
-    let mut markdown = String::new();
-    let mut plain = String::new();
-    if !condition.is_empty() {
-        markdown.push_str(&format!("*{condition},* "));
-        plain.push_str(&format!("{condition}, "));
-    }
-    if !names.is_empty() {
-        let bold: Vec<String> = names.iter().map(|name| format!("**{name}**")).collect();
-        markdown.push_str(&joined(&bold));
-        plain.push_str(&joined(names));
-    }
-    if !action.is_empty() {
-        if !names.is_empty() {
-            markdown.push(' ');
-            plain.push(' ');
-        }
-        markdown.push_str(action);
-        plain.push_str(action);
-    }
-    let (markdown, plain) = (markdown.trim().to_string(), plain.trim().to_string());
-    if plain.is_empty() {
-        (markdown, plain)
-    } else {
-        (format!("{markdown}."), format!("{plain}."))
-    }
-}
-
-/// A row of a story: an activity, a paragraph break, a period's heading or a supporting document, in file order.
+/// A row of a story as read ([`story::Row`]), with what Dev AIDE adds to a live activity.
 #[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Row {
-    /// What an operation names the row by: an activity's id, else `@` and its element path (`@3`, `@2.1`).
-    pub key: String,
-    /// `activity`, `break`, `period` or `supporting`.
-    pub kind: String,
-    pub id: String,
-    /// The actor ids as written (`Packer other:Shipper`).
-    pub actors: String,
-    /// The actors' names as shown (`Packer and Shipper`).
-    pub actor_names: String,
-    pub condition: String,
-    pub action: String,
-    pub phase: String,
-    /// The detailed story as written (`story/PackShipment`), and with its component.
-    pub detail: String,
-    pub detail_reference: String,
-    pub removed: bool,
-    pub was: String,
-    /// "*condition,* **Actor** action." and the same without the marks.
-    pub sentence: String,
-    pub text: String,
-    /// The period of a time flow it is under (a period row's own name).
-    pub period: String,
-    /// The activity an alternate flow it is in follows.
-    pub after: String,
-    /// 0 in the primary flow, 1 in an alternate flow.
-    pub depth: u8,
+    #[serde(flatten)]
+    pub read: story::Row,
     /// A live activity's derived state (§3.6, [`super::state::State::key`]) and its words; empty for any other row.
     pub state: String,
     pub state_text: String,
+    /// How many links to a live activity are changed since ([`super::changed`]).
+    pub changed: usize,
+    /// The steps a live activity leads to ([`story::leads`]).
+    pub leads: Vec<story::Lead>,
+    /// The pages its `documents` links name, as written.
+    pub pages: Vec<String>,
 }
 
-/// The key of a row without an id.
-fn path_key(path: &[usize]) -> String {
-    format!(
-        "@{}",
-        path.iter().map(ToString::to_string).collect::<Vec<_>>().join(".")
-    )
+impl Deref for Row {
+    type Target = story::Row;
+
+    fn deref(&self) -> &story::Row {
+        &self.read
+    }
 }
 
 /// The rows of a story's outline in file order; `name_of` gives an actor token's name as shown.
 pub(crate) fn story_rows(outline: &OutlineNode, component: &str, name_of: &dyn Fn(&str) -> String) -> Vec<Row> {
-    let mut rows = Vec::new();
-    collect_rows(outline, component, name_of, "", "", 0, &mut rows);
-    rows
+    story::story_rows(outline, component, name_of)
+        .into_iter()
+        .map(|read| Row { read, ..Row::default() })
+        .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn collect_rows(
-    parent: &OutlineNode,
+/// `rows` of the story `path` of `component` with each live activity's derived state set from `states`, and how many
+/// links to it are changed since from `pins`.
+pub(crate) fn with_states(
+    rows: &mut [Row],
     component: &str,
-    name_of: &dyn Fn(&str) -> String,
-    period: &str,
-    after: &str,
-    depth: u8,
-    rows: &mut Vec<Row>,
+    path: &str,
+    states: &super::state::States<'_>,
+    pins: &super::changed::Pins<'_>,
 ) {
-    for node in &parent.children {
-        match node.name.as_str() {
-            "activity" => rows.push(activity_row(node, component, name_of, period, after, depth)),
-            "break" => rows.push(Row {
-                key: path_key(&node.path),
-                kind: "break".into(),
-                period: period.into(),
-                after: after.into(),
-                depth,
-                ..Row::default()
-            }),
-            "supporting" => {
-                let file = node.attr("file").unwrap_or_default();
-                rows.push(Row {
-                    key: path_key(&node.path),
-                    kind: "supporting".into(),
-                    text: node
-                        .attr("title")
-                        .filter(|title| !title.is_empty())
-                        .unwrap_or(file)
-                        .to_string(),
-                    detail: file.to_string(),
-                    period: period.into(),
-                    ..Row::default()
-                });
-            }
-            "period" => {
-                let name = node.attr("name").unwrap_or_default();
-                rows.push(Row {
-                    key: path_key(&node.path),
-                    kind: "period".into(),
-                    period: name.into(),
-                    text: name.into(),
-                    ..Row::default()
-                });
-                collect_rows(node, component, name_of, name, "", 0, rows);
-            }
-            "alternate" => {
-                let after = node.attr("after").unwrap_or_default();
-                collect_rows(node, component, name_of, period, after, depth + 1, rows);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn activity_row(
-    node: &OutlineNode,
-    component: &str,
-    name_of: &dyn Fn(&str) -> String,
-    period: &str,
-    after: &str,
-    depth: u8,
-) -> Row {
-    let id = node.attr("id").unwrap_or_default().to_string();
-    let actors = node
-        .attr("actors")
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let names: Vec<String> = actors.split_whitespace().map(name_of).collect();
-    let condition = child_text(node, "condition");
-    let action = child_text(node, "action");
-    let (markdown, plain) = sentence(&condition, &names, &action);
-    let detail = node.attr("detail").unwrap_or_default().trim().to_string();
-    Row {
-        key: if id.is_empty() {
-            path_key(&node.path)
-        } else {
-            id.clone()
-        },
-        kind: "activity".into(),
-        detail_reference: qualified(&detail, component).map(|r| r.to_string()).unwrap_or_default(),
-        detail,
-        id,
-        actor_names: joined(&names),
-        actors,
-        condition,
-        action,
-        phase: node.attr("phase").unwrap_or_default().to_string(),
-        removed: node.attr("removed") == Some("true"),
-        was: node.attr("was").unwrap_or_default().to_string(),
-        sentence: markdown,
-        text: plain,
-        period: period.into(),
-        after: after.into(),
-        depth,
-        ..Row::default()
-    }
-}
-
-/// `rows` of the story `path` of `component` with each live activity's derived state set from `states`.
-pub(crate) fn with_states(rows: &mut [Row], component: &str, path: &str, states: &super::state::States<'_>) {
     let story = super::file_ref(path);
     for row in rows
         .iter_mut()
         .filter(|row| row.kind == "activity" && !row.removed && !row.id.is_empty())
     {
-        let state = states.of(&format!("{component}:{story}#{}", row.id));
+        let reference = format!("{component}:{story}#{}", row.id);
+        row.changed = pins.to(&reference);
+        let state = states.of(&reference);
         row.state = state.key().to_string();
         row.state_text = state.text().to_string();
     }
+}
+
+/// The pages that the `documents` links of `node` name, as written.
+fn pages_of(node: &OutlineNode) -> Vec<String> {
+    node.children
+        .iter()
+        .filter(|link| link.name == "link" && link.attr("type") == Some("documents"))
+        .filter_map(|link| link.attr("file"))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The states of the parameter `state` (keys or words, a list or separated by commas), none for no filter.
@@ -306,49 +175,36 @@ pub(crate) fn passes(row: &Row, actor: &str, filter: &str) -> bool {
     actor_ok && text_ok
 }
 
-/// An Actor Definition as read.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ActorDef {
-    /// Its name without spaces.
-    pub id: String,
-    pub name: String,
-    pub nature: String,
-    pub description: String,
-    pub removed: bool,
-    pub was: String,
-}
-
-/// The actors of an `actors.xml` outline.
-pub(crate) fn actors_of(outline: &OutlineNode) -> Vec<ActorDef> {
-    outline
-        .children
-        .iter()
-        .filter(|node| node.name == "actor")
-        .filter_map(|node| {
-            let name = node.attr("name")?.to_string();
-            Some(ActorDef {
-                id: hemp::actor_id(&name),
-                name,
-                nature: node.attr("nature").unwrap_or("person").to_string(),
-                description: child_text(node, "description"),
-                removed: node.attr("removed") == Some("true"),
-                was: node.attr("was").unwrap_or_default().to_string(),
-            })
-        })
-        .collect()
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The files of the sets in scope, read once a call.
-
-/// The outlines read, by component and path: `None` for a file not there or that does not read.
-type Outlines = HashMap<(String, String), Option<Rc<OutlineNode>>>;
 
 /// The HEMP files of the sets a call reaches, each read and outlined once.
 pub(crate) struct Catalog<'a> {
     context: &'a Context,
     pub sets: Vec<Set>,
-    files: RefCell<Outlines>,
+    read: Stories,
+}
+
+impl StoryFiles for Catalog<'_> {
+    fn components(&self) -> Vec<String> {
+        self.sets.iter().map(|set| set.component.clone()).collect()
+    }
+
+    fn stories(&self, component: &str) -> Vec<String> {
+        self.set(component)
+            .map(|set| {
+                super::names_in(set, "story")
+                    .into_iter()
+                    .map(|name| format!("story/{name}.xml"))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn text(&self, component: &str, path: &str) -> Option<String> {
+        let loaded = read_file(self.context, self.set(component)?, path).ok().flatten()?;
+        Some(loaded.text)
+    }
 }
 
 impl<'a> Catalog<'a> {
@@ -356,8 +212,14 @@ impl<'a> Catalog<'a> {
         Self {
             context,
             sets: scope(context, of),
-            files: RefCell::new(HashMap::new()),
+            read: Stories::default(),
         }
+    }
+
+    /// Where the story or the activity `reference` (with its component) is: itself, or the one that was there before a
+    /// move or a rename ([`super::present`]). What names nothing stays as it is.
+    pub(crate) fn present(&self, reference: &Reference) -> Reference {
+        self.read.present(self, reference)
     }
 
     pub(crate) fn set(&self, component: &str) -> Option<&Set> {
@@ -366,31 +228,18 @@ impl<'a> Catalog<'a> {
 
     /// The outline of the file `path` (`story/X.xml`) of `component`, `None` when it is not there or does not read.
     pub(crate) fn outline(&self, component: &str, path: &str) -> Option<Rc<OutlineNode>> {
-        let key = (component.to_string(), path.to_string());
-        if let Some(found) = self.files.borrow().get(&key) {
-            return found.clone();
-        }
-        let found = self
-            .set(component)
-            .and_then(|set| read_file(self.context, set, path).ok().flatten())
-            .and_then(|loaded| outline_of(&loaded.text).ok())
-            .map(Rc::new);
-        self.files.borrow_mut().insert(key, found.clone());
-        found
+        self.read.outline(self, component, path)
     }
 
     /// The name shown for the actor token `token` written in a file of `component` (`Packer`, `other:Packer`): its
     /// name in that component's `actors.xml`, else its id.
     pub(crate) fn actor_name(&self, component: &str, token: &str) -> String {
-        let (owner, id) = token.split_once(':').unwrap_or((component, token));
-        self.outline(owner, "actors.xml")
-            .and_then(|actors| {
-                actors_of(&actors)
-                    .into_iter()
-                    .find(|actor| actor.id == id)
-                    .map(|actor| actor.name)
-            })
-            .unwrap_or_else(|| id.to_string())
+        self.read.actor_name(self, component, token)
+    }
+
+    /// [`Catalog::present`] of the reference `written` (with its component), as text; as it is when it is none.
+    pub(crate) fn present_text(&self, written: &str) -> String {
+        Reference::parse(written).map_or_else(|| written.to_string(), |named| self.present(&named).to_string())
     }
 
     /// The rows of the story `path` of `component`.
@@ -401,22 +250,26 @@ impl<'a> Catalog<'a> {
     }
 
     /// The plain sentence of the activity `reference` (with its component), "removed" for a tombstone, `None` when it
-    /// is not there.
+    /// is not there. An earlier reference is that of the activity's present one.
     pub(crate) fn activity_text(&self, reference: &Reference) -> Option<String> {
+        let reference = &self.present(reference);
         let component = reference.component.as_deref()?;
         let id = reference.id.as_deref()?;
         self.rows(component, &format!("{}.xml", reference.path))
             .into_iter()
             .find(|row| row.id == id)
-            .map(|row| if row.removed { "removed".to_string() } else { row.text })
+            .map(|row| {
+                if row.removed {
+                    "removed".to_string()
+                } else {
+                    row.read.text
+                }
+            })
     }
 
     /// The title of the story `path` of `component`, its name when it has none.
     pub(crate) fn title(&self, component: &str, path: &str) -> String {
-        self.outline(component, path)
-            .and_then(|outline| outline.attr("title").map(str::to_string))
-            .filter(|title| !title.is_empty())
-            .unwrap_or_else(|| super::file_ref(path).rsplit('/').next().unwrap_or(path).to_string())
+        self.read.title(self, component, path)
     }
 
     /// The summary of a HEMP item or file for a list: an activity's sentence, an actor's name, an item's text or label,
@@ -442,24 +295,19 @@ impl<'a> Catalog<'a> {
 
     /// The stories of `component`, by path (`story/X.xml`).
     pub(crate) fn stories(&self, component: &str) -> Vec<String> {
-        self.set(component)
-            .map(|set| {
-                super::names_in(set, "story")
-                    .into_iter()
-                    .map(|name| format!("story/{name}.xml"))
-                    .collect()
-            })
-            .unwrap_or_default()
+        StoryFiles::stories(self, component)
     }
 }
 
-/// An item's text for a list: its text, label, title or description.
+/// An item's text for a list: its text, label, title or description, and the title first where an item has both (a style
+/// rule, an environment, a migration item), as in the index.
 pub(crate) fn item_text(node: &OutlineNode) -> String {
     if node.attr("removed") == Some("true") {
         return "removed".to_string();
     }
     let text = child_text(node, "text");
-    if !text.is_empty() {
+    let named = matches!(node.name.as_str(), "rule" | "environment" | "migration") && node.attr("title").is_some();
+    if !text.is_empty() && !named {
         return text;
     }
     node.attr("label")
@@ -470,8 +318,9 @@ pub(crate) fn item_text(node: &OutlineNode) -> String {
 }
 
 /// The links of an item as rows: type, the attribute and value as written, the reference with its component (for a
-/// `ref`), and its target's summary.
-fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<Json> {
+/// `ref`), its target's summary, and whether that is an activity changed since.
+pub(crate) fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<Json> {
+    let now = super::changed::Now::default();
     node.children
         .iter()
         .filter(|link| link.name == "link")
@@ -486,6 +335,7 @@ fn link_rows(catalog: &Catalog<'_>, node: &OutlineNode, component: &str) -> Vec<
                 "type": kind, "attribute": attribute, "target": value,
                 "reference": reference.as_ref().map(ToString::to_string).unwrap_or_default(),
                 "summary": reference.as_ref().map(|r| catalog.summary(r)).unwrap_or_default(),
+                "changed": reference.as_ref().is_some_and(|r| now.differs(catalog, link.attr(PIN), r)),
             })
         })
         .collect()
@@ -669,10 +519,10 @@ fn get_story_tree(
 /// `get#HempStory`: a story's rows in file order (§5, H34): each activity's id, actors, condition, action, phase,
 /// detailed story, tombstone and earlier references, its sentence ("*condition,* **Actor** action."), the period of a
 /// time flow and the activity an alternate flow follows, and its derived state (§3.6, [`super::state`]); breaks,
-/// periods and supporting documents as rows of their own. `actor`, `text` and `state` filter the activities (and leave
-/// the other rows out); tombstones are in `removedRows`, and
-/// in `rows` too with `showRemoved`. Also the story's title and kind, its periods, the actors to filter by, and the
-/// file's root, path and hash.
+/// periods and supporting documents as rows of their own; and how many links to it are changed since (`changed`,
+/// [`super::changed`]), the steps it leads to and the pages that document it. `actor`, `text`, `state` and `changedOnly` filter the activities (and leave the other rows
+/// out); tombstones are in `removedRows`, and in `rows` too with `showRemoved`. Also the story's title and kind, its
+/// periods, the actors to filter by, and the file's root, path and hash.
 fn get_story(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -692,13 +542,20 @@ fn get_story(
         catalog.actor_name(&set.component, token)
     });
     // the story parsed once: its rows are what the state reads of it
-    let story = super::state::story_of_rows(&set.component, &path, &all);
+    let story = super::state::story_of_rows(&set.component, &path, outline.attr("was").unwrap_or_default(), &all);
     let (loaded_sets, existing) = super::state::load(&context, &catalog.sets, Some(&story));
     let states = super::state::States::new(&loaded_sets, existing.as_ref());
-    with_states(&mut all, &set.component, &path, &states);
+    let pins = super::changed::Pins::new(&loaded_sets);
+    with_states(&mut all, &set.component, &path, &states, &pins);
+    let mut leads = story::leads(&outline);
+    for row in all.iter_mut().filter(|row| row.kind == "activity" && !row.removed) {
+        row.leads = leads.remove(&row.read.key).unwrap_or_default();
+        row.pages = super::find_id(&outline, &row.read.id).map(pages_of).unwrap_or_default();
+    }
     let actor = text(parameters, "actor");
     let filter = text(parameters, "text");
     let show_removed = flag(parameters, "showRemoved");
+    let changed_only = flag(parameters, "changedOnly");
     let rows: Vec<&Row> = all
         .iter()
         .filter(|row| show_removed || !row.removed)
@@ -706,6 +563,7 @@ fn get_story(
         .filter(|row| {
             wanted.is_empty() || (row.kind == "activity" && wanted.iter().any(|state| state.key() == row.state))
         })
+        .filter(|row| !changed_only || row.changed > 0)
         .collect();
     let removed: Vec<&Row> = all.iter().filter(|row| row.removed).collect();
     let periods: Vec<&str> = all
@@ -750,6 +608,7 @@ fn get_story(
     out.insert("rows".into(), json_value(&rows));
     out.insert("removedRows".into(), json_value(&removed));
     out.insert("periods".into(), json_value(&periods));
+    out.insert("pages".into(), json_value(&pages_of(&outline)));
     out.insert(
         "actors".into(),
         json_value(

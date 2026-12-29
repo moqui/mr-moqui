@@ -54,6 +54,8 @@ pub struct ContextStack {
     shared: Frame,
     saved: Vec<Saved>,
     include_context: bool,
+    /// The frames that hold a request's own values ([`Self::push_request`]), the last pushed last.
+    requests: Vec<Frame>,
 }
 
 impl ContextStack {
@@ -68,6 +70,7 @@ impl ContextStack {
             shared: Frame::default(),
             saved: Vec::new(),
             include_context,
+            requests: Vec::new(),
         }
     }
 
@@ -100,12 +103,53 @@ impl ContextStack {
         self.push_map(Rc::new(RefCell::new(map)))
     }
 
+    /// Push `map` as a request's own values: a name that resolves to them is one nothing has set since
+    /// ([`Self::from_request`]). What runs for the request puts its names in a frame pushed on this one.
+    pub fn push_request(&mut self, map: crate::object::ValueMap) -> Result<(), Error> {
+        let frame = Rc::new(RefCell::new(map));
+        self.push_map(Rc::clone(&frame))?;
+        self.requests.push(frame);
+        Ok(())
+    }
+
+    /// Whether `key` still holds the request's own value: the nearest frame that holds it is one of
+    /// [`Self::push_request`].
+    pub fn from_request(&self, key: &str) -> bool {
+        !self.requests.is_empty()
+            && self
+                .top_down()
+                .find(|frame| frame.borrow().contains_key(key))
+                .is_some_and(|frame| self.is_request(frame))
+    }
+
+    /// The names that still hold the request's own values.
+    pub fn request_names(&self) -> Vec<String> {
+        if self.requests.is_empty() {
+            return Vec::new();
+        }
+        self.top_down()
+            .filter(|frame| self.is_request(frame))
+            .flat_map(|frame| frame.borrow().keys().cloned().collect::<Vec<_>>())
+            .filter(|key| self.from_request(key))
+            .collect()
+    }
+
+    fn is_request(&self, frame: &Frame) -> bool {
+        self.requests.iter().any(|request| Rc::ptr_eq(request, frame))
+    }
+
     /// Remove the top frame. The last frame cannot be popped.
     pub fn pop(&mut self) -> Result<Option<Frame>, Error> {
         let Some(next) = self.below.pop() else {
             return Err(Error::new("ContextStack is empty, cannot pop the context"));
         };
-        Ok(std::mem::replace(&mut self.top, next))
+        let popped = std::mem::replace(&mut self.top, next);
+        if let (Some(frame), Some(request)) = (&popped, self.requests.last()) {
+            if Rc::ptr_eq(frame, request) {
+                self.requests.pop();
+            }
+        }
+        Ok(popped)
     }
 
     /// The saved contexts and the frames pushed on the current one: a mark for [`Self::truncate`].
@@ -230,8 +274,16 @@ impl ContextStack {
         }
     }
 
+    /// Remove `key` from the top frame, and from the request's own values when they are the frame below it.
     pub fn remove(&mut self, key: &str) -> Option<Value> {
-        self.top.as_ref().and_then(|frame| frame.borrow_mut().shift_remove(key))
+        let removed = self.top.as_ref().and_then(|frame| frame.borrow_mut().shift_remove(key));
+        let request = self
+            .below
+            .last()
+            .and_then(Option::as_ref)
+            .filter(|frame| self.is_request(frame));
+        let below = request.and_then(|frame| frame.borrow_mut().shift_remove(key));
+        removed.or(below)
     }
 
     pub fn put_all(&mut self, map: &crate::object::ValueMap) -> Result<(), Error> {
@@ -317,6 +369,7 @@ impl ContextStack {
             shared: Rc::new(RefCell::new(self.shared.borrow().clone())),
             saved: self.saved.clone(),
             include_context: self.include_context,
+            requests: self.requests.clone(),
         }
     }
 
@@ -377,6 +430,33 @@ mod tests {
         assert_eq!(stack.take("shared"), Some(Value::I32(1)));
         assert_eq!(frame.borrow().get("shared"), Some(&Value::I32(1)));
         assert_eq!(stack.take("missing"), None);
+    }
+
+    #[test]
+    fn a_name_is_the_requests_until_something_sets_it() {
+        let mut stack = ContextStack::new();
+        let mut sent = IndexMap::default();
+        sent.insert("orderId".to_string(), Value::string("10"));
+        sent.insert("rows".to_string(), Value::I32(1));
+        stack.push_request(sent).unwrap();
+        stack.push();
+        assert!(stack.from_request("orderId") && !stack.from_request("missing"));
+        stack.put("orderId", Value::string("10")).unwrap();
+        assert!(!stack.from_request("orderId"));
+        // changed where it is, it is still the request's
+        stack.put_nearest("rows", Value::I32(2)).unwrap();
+        assert_eq!(stack.request_names(), ["rows"]);
+        // a context of its own has none
+        stack.push_context();
+        assert!(stack.request_names().is_empty());
+        stack.pop_context().unwrap();
+        assert_eq!(stack.remove("rows"), Some(Value::I32(2)));
+        assert_eq!(stack.get("rows"), Lookup::Missing);
+        stack.pop().unwrap();
+        assert!(stack.from_request("orderId"));
+        stack.pop().unwrap();
+        assert_eq!(stack.get("orderId"), Lookup::Missing);
+        assert!(!stack.from_request("orderId"));
     }
 
     #[test]

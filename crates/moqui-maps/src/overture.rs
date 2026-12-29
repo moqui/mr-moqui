@@ -204,7 +204,8 @@ pub struct Counts {
     pub rows_read: u64,
     pub rows_kept: u64,
     pub rows_rejected: u64,
-    /// Rows by source dataset and license, of the rows kept.
+    /// Rows by source dataset and license, of the rows kept; those past [`MAX_LICENSES`] pairs are under
+    /// [`OTHER_LICENSES`].
     pub licenses: BTreeMap<(String, String), u64>,
     /// The first rejections, each with why.
     pub rejections: Vec<String>,
@@ -212,6 +213,12 @@ pub struct Counts {
 
 /// The rejections a run keeps the reasons of.
 const MAX_REJECTIONS: usize = 20;
+/// The pairs of a source dataset and a license a run counts by themselves (a release has some dozens), and the longest
+/// name of either.
+const MAX_LICENSES: usize = 2_000;
+const MAX_LICENSE_NAME: usize = 255;
+/// What the rows of all further pairs are counted under.
+const OTHER_LICENSES: (&str, &str) = ("(other datasets)", "(other licenses)");
 /// The positions one building may have.
 const MAX_POSITIONS: usize = 100_000;
 
@@ -223,6 +230,18 @@ impl Counts {
         }
     }
 
+    /// Count `rows` of a dataset and a license.
+    fn licensed(&mut self, (dataset, license): (&str, &str), rows: u64) {
+        let name = |text| moqui_lib::geo::truncated(text, MAX_LICENSE_NAME).to_string();
+        let pair = (name(dataset), name(license));
+        let pair = if self.licenses.len() < MAX_LICENSES || self.licenses.contains_key(&pair) {
+            pair
+        } else {
+            (OTHER_LICENSES.0.to_string(), OTHER_LICENSES.1.to_string())
+        };
+        *self.licenses.entry(pair).or_default() += rows;
+    }
+
     /// Add another file's counts.
     pub fn add(&mut self, other: Self) {
         self.files += other.files;
@@ -232,8 +251,8 @@ impl Counts {
         self.rows_read += other.rows_read;
         self.rows_kept += other.rows_kept;
         self.rows_rejected += other.rows_rejected;
-        for (key, count) in other.licenses {
-            *self.licenses.entry(key).or_default() += count;
+        for ((dataset, license), rows) in &other.licenses {
+            self.licensed((dataset, license), *rows);
         }
         for why in other.rejections {
             if self.rejections.len() < MAX_REJECTIONS {
@@ -719,8 +738,8 @@ pub fn read_region(
             if pairs.is_empty() {
                 pairs.push((String::new(), String::new()));
             }
-            for pair in pairs {
-                *counts.licenses.entry(pair).or_default() += 1;
+            for (dataset, license) in &pairs {
+                counts.licensed((dataset, license), 1);
             }
             counts.rows_kept += 1;
             if !sink(read)? {

@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Operator tests how much the servers can take"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Load-Runner.md.</description>
+    <activity id="aun18" actors="framework:Operator">
+        <action>chooses the script that stands for the users' work</action>
+    </activity>
+    <activity id="a4k9j" actors="framework:Operator">
+        <action>chooses the server to test: this one, or another that is allowed</action>
+    </activity>
+    <activity id="ap1z6" actors="framework:Operator">
+        <action>records how many users there are, how fast they come and for how long</action>
+    </activity>
+    <activity id="a5dk2" actors="framework:Operator">
+        <action>has the test run</action>
+    </activity>
+    <activity id="abdn8" actors="framework:Operator">
+        <action>follows requests, errors, response times and the servers' own load</action>
+    </activity>
+    <activity id="ae6vl" actors="framework:Operator">
+        <condition>If the servers can take more, or less</condition>
+        <action>changes the number of users while the test runs</action>
+    </activity>
+    <activity id="a4zm9" actors="framework:Operator">
+        <condition>If the test does harm</condition>
+        <action>stops it</action>
+    </activity>
+    <activity id="a8s2d" actors="framework:Operator">
+        <action>reviews whether the limits set for the test were kept</action>
+    </activity>
+    <activity id="aflr7" actors="framework:Operator">
+        <condition>If a change is to be judged</condition>
+        <action>compares the results of several tests</action>
+    </activity>
+    <activity id="am87p" actors="framework:Operator">
+        <action>takes a result out as a file, and takes in one made on another machine</action>
+    </activity>
+</process-story>

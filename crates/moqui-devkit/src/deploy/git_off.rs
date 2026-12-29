@@ -21,8 +21,14 @@ use moqui_core::context::ExecutionContextFactory;
 use serde::Serialize;
 
 use super::load::{LoadPreview, LoadReport, Mode};
+use super::{refused, Error, ErrorKind};
 
 const NO_GIT: &str = "this build has no git (the Lite package): deploying from a git URL needs the git feature";
+
+/// The refusal of every call here: a tool this package leaves out, which the same request meets again.
+fn no_git() -> Error {
+    refused(ErrorKind::Unprocessable, NO_GIT)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Storage {
@@ -69,8 +75,8 @@ pub struct UpdatePreview {
 /// # Errors
 ///
 /// Always: this build has no git.
-pub fn preview(_factory: &Arc<ExecutionContextFactory>, _request: &DeployRequest) -> Result<DeployPreview, String> {
-    Err(NO_GIT.to_string())
+pub fn preview(_factory: &Arc<ExecutionContextFactory>, _request: &DeployRequest) -> Result<DeployPreview, Error> {
+    Err(no_git())
 }
 
 pub fn deploy(_factory: &Arc<ExecutionContextFactory>, name: &str, _mode: Mode, _data_types: &[String]) -> LoadReport {
@@ -78,6 +84,7 @@ pub fn deploy(_factory: &Arc<ExecutionContextFactory>, name: &str, _mode: Mode, 
         component: name.to_string(),
         status: "failed".to_string(),
         problems: vec![NO_GIT.to_string()],
+        failure: ErrorKind::Unprocessable,
         ..LoadReport::default()
     }
 }
@@ -85,15 +92,15 @@ pub fn deploy(_factory: &Arc<ExecutionContextFactory>, name: &str, _mode: Mode, 
 /// # Errors
 ///
 /// Always: this build has no git.
-pub fn discard(_factory: &Arc<ExecutionContextFactory>, _name: &str) -> Result<(), String> {
-    Err(NO_GIT.to_string())
+pub fn discard(_factory: &Arc<ExecutionContextFactory>, _name: &str) -> Result<(), Error> {
+    Err(no_git())
 }
 
 /// # Errors
 ///
 /// Always: this build has no git.
-pub fn preview_update(_factory: &Arc<ExecutionContextFactory>, _name: &str) -> Result<UpdatePreview, String> {
-    Err(NO_GIT.to_string())
+pub fn preview_update(_factory: &Arc<ExecutionContextFactory>, _name: &str) -> Result<UpdatePreview, Error> {
+    Err(no_git())
 }
 
 pub fn update(factory: &Arc<ExecutionContextFactory>, name: &str, data_types: &[String]) -> LoadReport {
@@ -117,8 +124,8 @@ pub fn deploy_attested(
     _factory: &Arc<ExecutionContextFactory>,
     _attestation_text: &str,
     _signature: &str,
-) -> Result<AttestedDeploy, String> {
-    Err(NO_GIT.to_string())
+) -> Result<AttestedDeploy, Error> {
+    Err(no_git())
 }
 
 /// # Errors
@@ -129,8 +136,8 @@ pub fn deploy_attested_with(
     _attestation_text: &str,
     _signature: &str,
     _fetch_token: Option<&str>,
-) -> Result<AttestedDeploy, String> {
-    Err(NO_GIT.to_string())
+) -> Result<AttestedDeploy, Error> {
+    Err(no_git())
 }
 
 /// # Errors
@@ -139,8 +146,8 @@ pub fn deploy_attested_with(
 pub fn deploy_managed(
     _factory: &Arc<ExecutionContextFactory>,
     _attestation_text: &str,
-) -> Result<AttestedDeploy, String> {
-    Err(NO_GIT.to_string())
+) -> Result<AttestedDeploy, Error> {
+    Err(no_git())
 }
 
 /// No component is kept in a repository in this build: nothing to apply. The gate's conf is still read here, at

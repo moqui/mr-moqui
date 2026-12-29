@@ -22,6 +22,7 @@ One workspace, one `src/` tree per crate. The cut and its reasons are in
 [Crate-Split](../../plans/archive/Crate-Split.md). Dependencies point one way:
 
 ```
+moqui (bin) → moqui-embedded-data → moqui-embedded
 moqui (bin) → moqui-host → moqui-llm, moqui-code, moqui-git, moqui-mail, moqui-tui, moqui-calc, moqui-maps (optional features), moqui-report, moqui-collab, moqui-tools, moqui-dav, moqui-devkit, moqui-embedded
               moqui-host → moqui-drivers → moqui-core
               moqui-host → moqui-core → moqui-entity → moqui-db → moqui-lib
@@ -49,7 +50,8 @@ moqui-client → moqui-lib
 | `moqui-maps` | Optional Overture data for Maps ([Maps-Overture](../../plans/archive/Maps-Overture.md)): our own GeoParquet reader (on `ruzstd`, no C), Overture's STAC catalog and the import of a region's Places, Buildings and Addresses, the local address matching (`address.rs`), `read#OvertureTheme`, `read#OvertureReleases` and `search#OvertureAddresses` of `org.moqui.maps.OvertureServices`. A framework crate, as `moqui-calc`; the host links it under its `overture` feature. |
 | `moqui-dav` | The DAV server (WebDAV over the drives, CalDAV and CardDAV), the `VCard` and `ICalendar` tools and the elFinder connector. A framework crate, as `moqui-git`, linked in every build and in the browser. |
 | `moqui-devkit` | The development kit: reload and the file watcher (its `watch` feature), `moqui check`, the artifact index, the Groovy converter, typegen (`moqui types`) and the spec runner (`moqui test`). A framework crate, linked in every host build; what core itself needs (`is_dev_instance`, restart, the observed calls) stays in `moqui_core::devtools`. |
-| `moqui-embedded` | The runtime files built into the binary, at the level its features choose (the framework and tools components, the webroot stub and the runtime confs; with `production` or `all` every component; `src/select.rs`, which build.rs includes, has the rules), each file deflated on its own: read where the runtime has no file (the host mounts them with `moqui_lib::vfs`), the startup comparison with the runtime's files, and `moqui embedded extract`; and under `opensearch` and `chromium` those programs' archives, which the host unpacks. No framework dependency, so a framework file edit rebuilds only it and relinks. |
+| `moqui-embedded` | Reading the runtime files built into the binary, at the level it was built with (the framework and tools components, the webroot stub and the runtime confs; at `production` or `all` every component; `src/select.rs` has the rules), each file deflated on its own: read where the runtime has no file (the host mounts them with `moqui_lib::vfs`), the startup comparison with the runtime's files, and `moqui embedded extract`; and the OpenSearch and Chromium archives, which the host unpacks. No framework dependency and none of the bytes. |
+| `moqui-embedded-data` | The bytes: build.rs packs the runtime files, names the program archives and the source revision, and an inventory entry gives them to `moqui-embedded`. Linked only by a final binary and moqui-host's tests, so a runtime file edit or a commit compiles it and relinks, and no library. Never a library's dependency; what a library needs of it comes through `moqui_core::built_in`. |
 | `moqui-tui` | The terminal client of the `tui` render mode. It does no I/O; the host's link answers its calls. |
 | `moqui-drivers` | The database drivers: Postgres on the host's own blocking client, MySQL, and the embedded Postgres cluster with its archive and backups, with how the host opens the entity facade over them. No Tokio. The host links it as `moqui_host::db` and forwards its features. |
 | `moqui-host` | The process edge: the HTTP server (Tokio, axum), process spawn, the integration tests. |
@@ -145,10 +147,11 @@ from the desktop's credential helpers and prompts, and a disposable runtime goes
 
 - **Behaviour.** A cleanup does not change behaviour. If a change does change what a caller sees, say so in the commit
   message. An error returned instead of a panic is such a change, and a wanted one.
-- **Checks.** While working, `cargo test -p <crate>` for each crate touched. Before a commit `cargo lint` (clippy on the
+- **Checks.** While working and before a commit, `cargo test -p <crate>` for each crate touched. Once, in the full run at
+  the end of a batch or work session: `cargo lint` (clippy on the
   workspace, warnings denied) and `cargo lint-min` (the host and every crate it links with no default features, which
   is where an item only a feature uses shows as dead), `scripts/check-packages.sh` when feature gates, features or
-  dependencies changed, and `./moq test-framework` ([Build-Test, Before a commit](../Build-Test.md#before-a-commit)).
+  dependencies changed, and `./moq test-framework` ([Build-Test, The full run](../Build-Test.md#the-full-run)).
   CI runs the same on every push. The workspace already denies Clippy's default set; pedantic, nursery and restriction
   lints stay off. Do not add lints to `[workspace.lints]` that the code does not already pass.
 - **Toolchain.** Use one toolchain and incremental development builds so the cache stays warm
@@ -342,8 +345,20 @@ are shared on purpose:
 - **Type annotations.** Annotate the result of `.parse()`, `.into()` and `.collect()` when the type is not obvious,
   on the binding: `let port: u16 = text.parse()?`, not `text.parse::<u16>()?`.
 - **`format!`** to join three or more strings and to fill in a template, not `+` chains or `str::replace` on a literal.
-- **Locks** go through `moqui_lib::sync::{lock, read, write}`, and `Condvar` waits through `wait` and `wait_timeout`
-  there, which recover a poisoned lock (§8). Do not write a local helper or a non-test `.lock().unwrap()`.
+- **Locks** go through `moqui_lib::sync::{lock, read, write}`, and `Condvar` waits through `wait`, `wait_timeout` and
+  `wait_timeout_while` there, which recover a poisoned lock (§8). Do not write a local helper or a non-test `.lock().unwrap()`.
+  - A lock is held over memory only. Copy what is needed, drop the guard, then read the database, a file or the
+    network, run a script, or call a hook, a builder or another module (`user/session.rs` flushes a session so,
+    `context/factory.rs` makes an extension so). A `Mutex<()>` that puts whole operations one after the other is the
+    exception: it is taken before any other lock and says in its comment what it orders.
+  - Do not hold two. Where it must be, the lock of the set comes before the lock of one thing in it, never the other
+    way (`moqui-client/src/stores.rs`: the stores, then the accounts), and the comment of both fields says the order.
+    Several of one kind are taken in the order of their keys, rows of the database too (`moqui-git/src/db.rs` reads the
+    refs for update in name order).
+    A debug build watches this: a thread that takes two locks the other way round than any thread did before panics and
+    names both places (`moqui-lib/src/sync/order.rs`). It tells locks by the type they guard, so guard a struct of your own
+    rather than `()` or a bare map. A signature names `moqui_lib::sync::MutexGuard` and its like, not `std::sync`'s.
+  - A lock is a private field of the type whose data it guards. Give methods that do the work, not the lock or its guard.
 - **Framework threads.** A thread the framework starts for its own work that may enter an execution context is started
   with `moqui_core::context::framework_thread` (`.spawn(framework_thread(move || ...))`, scoped threads too), so that
   leaving its outermost context never runs an inline factory's queued work. That work belongs to the thread that owns
@@ -396,6 +411,6 @@ Do not "fix" these:
   `tests/it`; goldens rewritten by their variable, and the diff read.
 - No panic reachable from input; each `expect` says why its value is there.
 - No `&Arc<T>` that only reads, no clone a borrow would do, no local lock helper, no new `unsafe`.
-- `cargo lint` and `cargo lint-min`, `scripts/check-packages.sh` for a feature or dependency change, `cargo test -p
-  <crate>`, then `./moq test-framework`; goldens rewritten by their variable; only your files formatted.
+- `cargo test -p <crate>` for each crate touched; goldens rewritten by their variable; only your files formatted. The
+  workspace lints and `./moq test-framework` in [the full run](../Build-Test.md#the-full-run), not for each commit.
 - Behaviour changes named in the commit message.

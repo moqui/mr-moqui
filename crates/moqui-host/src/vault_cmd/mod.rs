@@ -22,6 +22,7 @@
 //! - `key show`: this user's key fingerprint.
 //! - `key check <username>`: compare a user's fingerprint, then store the check signed by this user's key.
 //! - `list`: this user's vaults.
+//! - `forget-seen <vaultId>`: forget what this client remembers of a vault, once its server was restored from a backup.
 //! - `open <vaultId> [--item <id>]`: open a vault through its member-list chain and list its items, or print one.
 //! - `recovery ...`: an organization recovery holder's steps, and turning recovery on ([`recovery`]).
 //! - `export-open FILE [--item <id>]`: open an encrypted export file of Commons › Vault here, with its password.
@@ -68,6 +69,10 @@ Usage: moqui vault --server URL --user USERNAME <command>
                             As a manager: list a new recovery key in place of a used one (rotates the vault key)
   export-open FILE [--item ID]
                             Open an encrypted export file (Commons › Vault) here, with its password: no server
+  remove <vaultId> <username>
+                            As a manager: take a member out of a vault (rotates the vault key), and who left with them
+  leave <vaultId>           Give up your access to a shared vault: its managers are told to remove you
+  forget-seen <vaultId>     After the server was restored from a backup: forget what this client has seen of a vault
   leases [--vault ID]       Leases waiting for your approval and those you asked for, or one vault's leases
   approve <leaseId>         Show what a lease names and approve it here, with your personal key
   shares [--vault ID]       As a managed instance's recovery holder: check each share an instance delivered to you,
@@ -78,11 +83,13 @@ Usage: moqui vault --server URL --user USERNAME <command>
 
 Each run signs in with your password, and your second factor's code when your account has one: the server sends your
 wrapped personal key only after such a sign-in. The key passphrase never leaves this process. What this client has
-seen of each vault's member list is kept in ~/.config/moqui/vault/state.json, and a server that hands back an older
-one is refused.";
+seen of each vault's member list and items is kept in ~/.config/moqui/vault/state.json, and a server that hands back
+an older one is refused.";
 
 /// `moqui vault ...`.
 pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
+    // the key passphrase, the personal key and what it opens are in this process
+    moqui_core::seal::memory::harden_process();
     let mut server = String::new();
     let mut user = String::new();
     let mut item = String::new();
@@ -118,16 +125,23 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
         return Err(Error::new(USAGE));
     }
     let mut remote = Remote::new(&server)?;
+    if let ["forget-seen", vault_id] = words.as_slice() {
+        return forget_seen(remote.base(), vault_id);
+    }
     sign_in(&mut remote, &user)?;
     let mut client = VaultClient::default();
     match words.as_slice() {
-        ["key", "init"] => key_init(&mut remote, &mut client),
+        ["key", "init"] => key_init(&mut remote, &mut client, &user),
         ["key", "show"] => {
             let key = remote.get("/personalKey", &[])?;
             if key["hasKey"] != json!(true) {
                 return Err(Error::new("You have no personal vault key yet: moqui vault key init"));
             }
-            println!("{}  {}", text(&key, "personalKeyId"), text(&key, "fingerprint"));
+            println!(
+                "{}  {}",
+                shown_field(&key, "personalKeyId"),
+                shown_field(&key, "fingerprint")
+            );
             Ok(())
         }
         ["key", "check", username] => key_check(&mut remote, &mut client, username),
@@ -135,6 +149,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
         ["open", vault_id] => open(&mut remote, &mut client, vault_id, &item),
         ["codes", vault_id] => codes(&mut remote, &mut client, vault_id, watch),
         ["recovery", rest @ ..] => recovery::dispatch(&mut remote, &mut client, &user, rest),
+        ["remove", vault_id, username] => recovery::remove(&mut remote, &mut client, vault_id, username),
+        ["leave", vault_id] => leave(&mut remote, vault_id),
         ["leases"] => leases(&mut remote, &vault),
         ["approve", lease_id] => approve(&mut remote, &mut client, lease_id),
         ["shares"] => managed::shares(&mut remote, &mut client, &vault),
@@ -143,13 +159,36 @@ pub(crate) fn dispatch(args: &[String]) -> Result<(), Error> {
     }
 }
 
-/// A server's text for the terminal: a control character (a newline, an escape that moves the cursor or recolors) is
-/// shown escaped, so a name cannot forge a line of the approval prompt.
+/// Whether `c` could drive the terminal or reorder what is shown around it: a control character (a newline, an escape
+/// that moves the cursor or recolors), a bidirectional override or isolate, or a direction mark (U+061C, U+200E, U+200F).
+fn is_unsafe(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// A server's text, or a name another member wrote, for the terminal: what [`is_unsafe`] names is shown escaped, so a
+/// name cannot forge a line of the approval prompt.
 fn shown(text: &str) -> String {
     text.chars()
         .map(|c| {
-            if c.is_control() {
+            if is_unsafe(c) {
                 c.escape_default().to_string()
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+/// An item's body as JSON for the terminal: what [`is_unsafe`] names is a JSON escape, and the line ends of the layout
+/// stay.
+fn shown_json(body: &Value) -> String {
+    serde_json::to_string_pretty(body)
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if is_unsafe(c) && c != '\n' {
+                format!("\\u{:04x}", u32::from(c))
             } else {
                 c.to_string()
             }
@@ -174,42 +213,19 @@ fn vault_err(err: String) -> Error {
     Error::new(err)
 }
 
-/// Asks for a line on the terminal; a secret is read with echo off when the input is a terminal. The answer is
-/// cleared from memory when dropped.
+/// Asks for a line on the terminal; a secret is read with the terminal's echo off, and refused where it stays on. The
+/// answer is cleared from memory when dropped.
 fn ask(label: &str, secret: bool) -> Result<Zeroizing<String>, Error> {
+    let quiet = if secret { crate::echo::echo_off()? } else { None };
     eprint!("{label}: ");
     let _ = std::io::stderr().flush();
-    #[cfg(unix)]
-    let restore = if secret { echo_off() } else { None };
     let mut line = Zeroizing::new(String::with_capacity(256));
     let read = std::io::stdin().read_line(&mut line);
-    #[cfg(unix)]
-    if let Some(saved) = restore {
-        use std::os::fd::AsFd as _;
-        let _ = rustix::termios::tcsetattr(std::io::stdin().as_fd(), rustix::termios::OptionalActions::Now, &saved);
-        eprintln!();
-    }
-    #[cfg(not(unix))]
-    let _ = secret;
+    drop(quiet);
     read.map_err(|err| Error::new(format!("{label}: {err}")))?;
     let trimmed = line.trim_end_matches(['\r', '\n']).len();
     line.truncate(trimmed);
     Ok(line)
-}
-
-/// Turns the terminal's echo off; the settings to put back, or none when the input is not a terminal.
-#[cfg(unix)]
-fn echo_off() -> Option<rustix::termios::Termios> {
-    use std::os::fd::AsFd as _;
-    let stdin = std::io::stdin();
-    if !rustix::termios::isatty(stdin.as_fd()) {
-        return None;
-    }
-    let saved = rustix::termios::tcgetattr(stdin.as_fd()).ok()?;
-    let mut quiet = saved.clone();
-    quiet.local_modes.remove(rustix::termios::LocalModes::ECHO);
-    rustix::termios::tcsetattr(stdin.as_fd(), rustix::termios::OptionalActions::Now, &quiet).ok()?;
-    Some(saved)
 }
 
 /// The REST login with the password, then the second factor's code when the account has one.
@@ -254,15 +270,16 @@ fn new_id(prefix: &str) -> String {
     format!("{prefix}-{}", moqui_vault::text::hex(&bytes))
 }
 
-/// `key init`: the personal key made here, its public halves and wraps set up on the server.
-fn key_init(remote: &mut Remote, client: &mut VaultClient) -> Result<(), Error> {
+/// `key init`: the personal key made here, its public halves and wraps set up on the server. The passphrase keeps the
+/// rule of the vault page's.
+fn key_init(remote: &mut Remote, client: &mut VaultClient, user: &str) -> Result<(), Error> {
     let key = remote.get("/personalKey", &[])?;
     if key["hasKey"] == json!(true) {
         return Err(Error::new("You have a personal vault key already"));
     }
     let passphrase = ask("New key passphrase (at least 12 characters, not your password)", true)?;
-    if passphrase.chars().count() < 12 {
-        return Err(Error::new("A key passphrase is at least 12 characters"));
+    if let Some(problem) = moqui_vault::personal::passphrase_problem(&passphrase, user) {
+        return Err(Error::new(format!("Not a strong key passphrase: {problem}")));
     }
     if *ask("The key passphrase again", true)? != *passphrase {
         return Err(Error::new("The two passphrases differ"));
@@ -314,7 +331,7 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
     if key["hasKey"] != json!(true) {
         return Err(Error::new(format!("{username} has no personal vault key")));
     }
-    println!("{username}'s key fingerprint:\n  {}", text(&key, "fingerprint"));
+    println!("{username}'s key fingerprint:\n  {}", shown_field(&key, "fingerprint"));
     let same = ask(&format!("Does {username} read you the same words? [y/N]"), false)?;
     if !matches!(same.trim(), "y" | "Y" | "yes") {
         return Err(Error::new("Not checked"));
@@ -328,7 +345,7 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
         )
         .map_err(vault_err)?;
     remote.post("/keyChecks", &json!({ "check": check }))?;
-    println!("Checked: {username}'s key {}", text(&key, "personalKeyId"));
+    println!("Checked: {username}'s key {}", shown_field(&key, "personalKeyId"));
     Ok(())
 }
 
@@ -336,17 +353,17 @@ fn key_check(remote: &mut Remote, client: &mut VaultClient, username: &str) -> R
 fn list(remote: &mut Remote) -> Result<(), Error> {
     let vaults = remote.get("/vaults", &[])?;
     for vault in vaults["vaultList"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let name = match text(vault, "vaultName") {
+        let name = match shown_field(vault, "vaultName") {
             name if name.is_empty() => "(name sealed)".to_string(),
             name => name,
         };
         println!(
             "{}  {}  {}  {}  {} items  {name}",
-            text(vault, "vaultId"),
-            text(vault, "vaultKindEnumId"),
-            text(vault, "lockEnumId"),
-            text(vault, "roleEnumId"),
-            text(vault, "itemCount"),
+            shown_field(vault, "vaultId"),
+            shown_field(vault, "vaultKindEnumId"),
+            shown_field(vault, "lockEnumId"),
+            shown_field(vault, "roleEnumId"),
+            shown_field(vault, "itemCount"),
         );
     }
     Ok(())
@@ -374,7 +391,7 @@ fn open_shared(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, va
             json!({ "entries": vault["entries"], "key_checks": checks["keyCheckList"],
                     "remembered": state.remembered(remote.base(), vault_id), "wrap": wrap }),
         )
-        .map_err(vault_err)?;
+        .map_err(|err| older_err(&err, vault_id))?;
     state.remember(remote.base(), vault_id, &opened["remembered"]);
     state.write(&path)?;
     if vault["wraps"].as_array().is_some_and(|wraps| wraps.len() > 1) {
@@ -383,6 +400,85 @@ fn open_shared(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, va
             &json!({ "keyVersion": key_version }),
         )?;
     }
+    Ok(())
+}
+
+/// The module's refusal, with what the person can do when it is of a vault older than this client has seen: only they
+/// can know that the server was restored from a backup.
+fn older_err(err: &str, vault_id: &str) -> Error {
+    use moqui_vault::keyversion::{OLDER_CHAIN, OTHER_CHAIN};
+    if [OLDER_CHAIN, OTHER_CHAIN, moqui_vault::ops::OLDER_ITEM]
+        .iter()
+        .any(|older| err.contains(older))
+    {
+        return Error::new(format!(
+            "{err}. If the server was restored from a backup, run `moqui vault forget-seen {}` and open it again",
+            shown(vault_id)
+        ));
+    }
+    Error::new(err)
+}
+
+/// One of the module's calls that open an item (`item_open`, `item_summary`) for an item's current row: an older body
+/// than this client opened before is refused, and the highest revision opened is kept in `state`, which the caller
+/// writes.
+fn open_item(
+    client: &mut VaultClient,
+    state: &mut State,
+    server: &str,
+    op: &str,
+    mut args: Value,
+) -> Result<Value, Error> {
+    let (vault_id, item_id) = (text(&args, "vault_id"), text(&args, "item_id"));
+    args["seen_revision"] = json!(state.item(server, &vault_id, &item_id));
+    let opened = client.call(op, args).map_err(|err| older_err(&err, &vault_id))?;
+    if let Some(revision) = opened["revision"].as_u64() {
+        state.raise_item(server, &vault_id, &item_id, revision);
+    }
+    Ok(opened)
+}
+
+/// `leave <vaultId>`: on the person's yes, their access to a shared vault given up, and what this client remembers of it.
+fn leave(remote: &mut Remote, vault_id: &str) -> Result<(), Error> {
+    println!("You can no longer open {} after this, on any device.", shown(vault_id));
+    let yes = ask("Leave this vault? [y/N]", false)?;
+    if !matches!(yes.trim(), "y" | "Y" | "yes") {
+        return Err(Error::new("You did not leave it"));
+    }
+    remote.post(&format!("/vaults/{}/leave", segment(vault_id)), &json!({}))?;
+    let path = state::state_file()?;
+    let mut state = state::State::read(&path);
+    if state.forget(remote.base(), vault_id) {
+        state.write(&path)?;
+    }
+    println!("You left it. Its managers were told to remove you from its members and to change what you knew.");
+    Ok(())
+}
+
+/// `forget-seen <vaultId>`: on the person's yes, what this client remembers of the vault goes, so the older copy a
+/// restored server has opens and is remembered from then on.
+fn forget_seen(server: &str, vault_id: &str) -> Result<(), Error> {
+    println!(
+        "This client then takes whatever the server has of vault {}, also an old copy. Do this only when you know that \
+         the server was restored from a backup: ask its operator.",
+        shown(vault_id)
+    );
+    let yes = ask("Forget what this client has seen of the vault? [y/N]", false)?;
+    if !matches!(yes.trim(), "y" | "Y" | "yes") {
+        return Err(Error::new("Nothing forgotten"));
+    }
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
+    if !state.forget(server, vault_id) {
+        println!(
+            "Nothing is remembered of vault {} on {}.",
+            shown(vault_id),
+            shown(server)
+        );
+        return Ok(());
+    }
+    state.write(&path)?;
+    println!("Forgotten: open the vault again");
     Ok(())
 }
 
@@ -396,15 +492,28 @@ fn leases(remote: &mut Remote, vault_id: &str) -> Result<(), Error> {
     let leases = remote.get("/leases", &query)?;
     for lease in leases["leaseList"].as_array().map(Vec::as_slice).unwrap_or_default() {
         println!(
-            "{}  {}  {}  {}  {}",
+            "{}  {}  {}  {}  {}  asked by {}",
             shown_field(lease, "leaseId"),
             shown_field(lease, "statusId"),
             shown_field(lease, "vaultId"),
             shown_field(lease, "operation"),
             shown_field(lease, "bindings"),
+            asked_by(lease),
         );
     }
     Ok(())
+}
+
+/// Who asked for a lease, and the environment it gives machine access to, as the server says: neither is signed in it.
+fn asked_by(lease: &Value) -> String {
+    let user = match shown_field(lease, "requestedByUserId") {
+        user if user.is_empty() => "the server".to_string(),
+        user => user,
+    };
+    match shown_field(lease, "environmentId") {
+        environment if environment.is_empty() => user,
+        environment => format!("{user}, for environment {environment}"),
+    }
 }
 
 /// The time limit of a lease, as a count of minutes from now.
@@ -434,6 +543,15 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
             shown_field(item, "binding"),
             shown_field(item, "item_type")
         );
+        let why = match text(&got["unprovedItems"], &text(item, "item_id")).as_str() {
+            "" => continue,
+            "otherKey" => "signed by another lease key than the one checked",
+            "refuted" => "not signed by the server's lease key",
+            _ => "the server's lease key was not checked",
+        };
+        println!(
+            "    Taken in without proof that this server deposited it ({why}): check its value at its source first."
+        );
     }
     let expires_at = lease["expires_at"].as_i64().unwrap_or(0);
     println!(
@@ -441,6 +559,7 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
         shown_field(lease, "cluster_member"),
         minutes_left(expires_at)
     );
+    println!("Asked by {} (as the server says).", asked_by(&got));
     println!("These names are checked: an item that is not the one named does not unwrap.");
     open_key(remote, client)?;
     let lease_key = text(&got, "leaseKey");
@@ -452,7 +571,7 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
         println!(
             "You have not checked this server's lease key. Its fingerprint:
   {}",
-            text(&got, "leaseKeyFingerprint")
+            shown_field(&got, "leaseKeyFingerprint")
         );
         let same = ask("Does the server's operator read you the same words? [y/N]", false)?;
         if !matches!(same.trim(), "y" | "Y" | "yes") {
@@ -488,30 +607,50 @@ fn approve(remote: &mut Remote, client: &mut VaultClient, lease_id: &str) -> Res
     Ok(())
 }
 
+/// Every item of a vault, the bodies one answer leaves out asked for by id.
+fn all_items(remote: &mut Remote, vault_id: &str) -> Result<Vec<Value>, Error> {
+    let path = format!("/vaults/{}/items", segment(vault_id));
+    let mut first = remote.get(&path, &[])?;
+    moqui_vault::listed::whole_items(&mut first, |ids| remote.get(&path, &[("itemIds", ids)]))
+}
+
 /// `open <vaultId>`: the vault key opened through the vault's chain (checked against this user's checks and what was
 /// remembered), each item's name and type, or one item's body.
 fn open(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, item_id: &str) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
-    let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
-    for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    let items = all_items(remote, vault_id)?;
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
+    for item in &items {
         let id = text(item, "vaultItemId");
         if !item_id.is_empty() && id != item_id {
             continue;
         }
-        let body: Value = match client.call("item_open", item_args(vault_id, item)) {
+        let body: Value = match open_item(
+            client,
+            &mut state,
+            remote.base(),
+            "item_open",
+            item_args(vault_id, item),
+        ) {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err.to_string()));
                 continue;
             }
         };
         if item_id.is_empty() {
-            println!("{id}  {}  {}", text(&body, "type"), text(&body, "name"));
+            println!(
+                "{}  {}  {}",
+                shown(&id),
+                shown_field(&body, "type"),
+                shown_field(&body, "name")
+            );
         } else {
-            println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+            println!("{}", shown_json(&body));
         }
     }
-    Ok(())
+    state.write(&path)
 }
 
 /// The module's arguments that name an item row of `vault_id`, as `item_open` and the calls like it take them.
@@ -523,7 +662,7 @@ fn item_args(vault_id: &str, item: &Value) -> Value {
         }
     };
     json!({ "vault_id": vault_id, "item_id": text(item, "vaultItemId"), "key_version": item["keyVersion"], "label": label,
-            "wrapped_item_key": item["wrappedItemKey"], "sealed_body": item["bodyCipher"] })
+            "row_revision": item["revision"], "wrapped_item_key": item["wrappedItemKey"], "sealed_body": item["bodyCipher"] })
 }
 
 /// An item with a one-time code seed, as `codes` lists it.
@@ -537,16 +676,18 @@ struct CodeRow {
 /// each made by the module from the item's seed, which is never printed; with `--watch` redrawn each second.
 fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: bool) -> Result<(), Error> {
     open_vault_key(remote, client, vault_id)?;
-    let items = remote.get(&format!("/vaults/{}/items", segment(vault_id)), &[])?;
+    let items = all_items(remote, vault_id)?;
+    let path = state::state_file()?;
+    let mut state = State::read(&path);
     let mut rows = Vec::new();
-    for item in items["itemList"].as_array().map(Vec::as_slice).unwrap_or_default() {
+    for item in &items {
         let id = text(item, "vaultItemId");
         let args = item_args(vault_id, item);
         // one item that does not open, or whose seed does not read, is told and the others still listed
-        let summary = match client.call("item_summary", args.clone()) {
+        let summary = match open_item(client, &mut state, remote.base(), "item_summary", args.clone()) {
             Ok(summary) => summary,
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err.to_string()));
                 continue;
             }
         };
@@ -555,7 +696,7 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
             continue;
         }
         if let Some(error) = otp["error"].as_str() {
-            eprintln!("{id} {}: {error}", text(&summary, "name"));
+            eprintln!("{} {}: {}", shown(&id), shown_field(&summary, "name"), shown(error));
             continue;
         }
         let first = |names: &[(&Value, &str)]| {
@@ -575,6 +716,7 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
             args,
         });
     }
+    state.write(&path)?;
     if rows.is_empty() {
         println!("No item of this vault has a one-time code seed.");
         return Ok(());
@@ -616,9 +758,10 @@ fn codes(remote: &mut Remote, client: &mut VaultClient, vault_id: &str, watch: b
                     ));
                 }
                 Err(err) => out.push_str(&format!(
-                    "{:<24}  {:<32}  {err}\n",
+                    "{:<24}  {:<32}  {}\n",
                     clipped(&row.issuer, 24),
-                    clipped(&row.account, 32)
+                    clipped(&row.account, 32),
+                    shown(&err)
                 )),
             }
         }
@@ -640,9 +783,9 @@ fn grouped(code: &str) -> String {
     }
 }
 
-/// `text` cut to `width` characters.
+/// `text` for the terminal ([`shown`]), cut to `width` characters.
 fn clipped(text: &str, width: usize) -> String {
-    text.chars().take(width).collect()
+    shown(text).chars().take(width).collect()
 }
 
 /// A vault's key opened in `client`: a single-secret vault's by its password or generated key, asked for here; a shared
@@ -676,15 +819,15 @@ fn open_vault_key(remote: &mut Remote, client: &mut VaultClient, vault_id: &str)
     Ok(())
 }
 
-/// `export-open FILE`: an encrypted export file of Commons › Vault (`{"format": "moqui-vault-export", "v": 1,
+/// `export-open FILE`: an encrypted export file of Commons › Vault (`{"format": "moqui-vault-export", "v": 2,
 /// "export_id", "key_version", "wrap", "items"}`: a vault key wrapped by the export's password, each item sealed under
 /// it), opened here with its password: each item's type and name, or one item's body.
 fn export_open(file: &str, item_id: &str) -> Result<(), Error> {
     let text_of = std::fs::read_to_string(file).map_err(|err| Error::new(format!("{file}: {err}")))?;
     let export: Value = serde_json::from_str(&text_of).map_err(|_| Error::new(format!("{file} is not JSON")))?;
-    if export["format"] != json!("moqui-vault-export") || export["v"] != json!(1) {
+    if export["format"] != json!("moqui-vault-export") || export["v"] != json!(2) {
         return Err(Error::new(format!(
-            "{file} is not a vault export (moqui-vault-export, v 1)"
+            "{file} is not a vault export (moqui-vault-export, v 2)"
         )));
     }
     let export_id = text(&export, "export_id");
@@ -705,20 +848,29 @@ fn export_open(file: &str, item_id: &str) -> Result<(), Error> {
         let opened = client.call(
             "item_open",
             json!({ "vault_id": export_id, "item_id": id, "key_version": key_version,
-                    "wrapped_item_key": row["wrapped_item_key"], "sealed_body": row["sealed_body"] }),
+                    "wrapped_item_key": row["wrapped_item_key"], "sealed_body": row["sealed_body"], "current": false }),
         );
         let body: Value = match opened {
             Ok(opened) => serde_json::from_str(opened["body"].as_str().unwrap_or("")).unwrap_or(Value::Null),
             Err(err) => {
-                eprintln!("{id}: {err}");
+                eprintln!("{}: {}", shown(&id), shown(&err));
                 continue;
             }
         };
         if item_id.is_empty() {
-            println!("{id}  {}  {}", text(&body, "type"), text(&body, "name"));
+            println!(
+                "{}  {}  {}",
+                shown(&id),
+                shown_field(&body, "type"),
+                shown_field(&body, "name")
+            );
         } else {
-            println!("{}", serde_json::to_string_pretty(&body).unwrap_or_default());
+            println!("{}", shown_json(&body));
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

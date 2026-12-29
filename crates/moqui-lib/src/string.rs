@@ -181,11 +181,18 @@ fn is_url_decoder_safe(text: &str) -> bool {
     true
 }
 
-/// `URLEncoder.encode` when the text is not already decoder-safe. Space is `+`.
+/// [`url_encode`] when the text is not already decoder-safe: for text that may be encoded already, never for a value put
+/// in a URL, where a `+` or a `%41` of the value would be read back as something else.
 pub fn url_encode_if_needed(text: &str) -> String {
     if is_url_decoder_safe(text) {
         return text.to_string();
     }
+    url_encode(text)
+}
+
+/// `URLEncoder.encode`: a name or a value of a query string. Space is `+`.
+#[must_use]
+pub fn url_encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for byte in text.as_bytes() {
         match byte {
@@ -304,7 +311,7 @@ pub fn to_string_clean_bom(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-/// A CSV cell's text that a spreadsheet will not run as a formula: text that starts with a tab or a CR, or whose first
+/// A CSV cell's text that a spreadsheet will not run as a formula: text that starts with a tab, a CR or a NUL, or whose first
 /// character after leading white space is `=`, `+`, `-` or `@` and that is not a plain number such as `-12.50` or
 /// `+1,234`, gets a leading apostrophe (CSV injection). The one rule of every CSV made for a person to open: the screen
 /// csv render mode's `$csv` (`ScreenCsv.js`), the report exports, the data grid; a CSV that is a data format to load
@@ -321,11 +328,40 @@ pub fn csv_formula_guarded(text: &str) -> std::borrow::Cow<'_, str> {
                 .all(|byte| byte.is_ascii_digit() || (byte == b',' && !decimal))
             && last.ends_with(|ch: char| ch.is_ascii_digit())
     };
-    if text.starts_with(['\t', '\r']) || (lead.starts_with(['=', '+', '-', '@']) && !plain_number()) {
+    if text.starts_with(['\t', '\r', '\0']) || (lead.starts_with(['=', '+', '-', '@']) && !plain_number()) {
         std::borrow::Cow::Owned(format!("'{text}"))
     } else {
         std::borrow::Cow::Borrowed(text)
     }
+}
+
+/// Whether `word` (letters, digits and `-_.`) has the shape of a known kind of key or token: an API key of a model's or a
+/// payment provider, a GitHub, GitLab or Slack token, an AWS access key id, a JWT, or with `after_bearer` any word of
+/// sixteen characters or more. By its shape alone: what the log of model calls leaves out, and what the HEMP check warns
+/// of in a deployment plan.
+#[must_use]
+pub fn token_shaped(word: &str, after_bearer: bool) -> bool {
+    let long = |min: usize| word.len() >= min;
+    (after_bearer && long(16))
+        || (word.starts_with("sk-") && long(20))
+        || (word.starts_with("sk_live_") && long(20))
+        || [
+            "ghp_",
+            "gho_",
+            "ghs_",
+            "ghu_",
+            "github_pat_",
+            "xoxb-",
+            "xoxp-",
+            "xoxa-",
+            "glpat-",
+        ]
+        .iter()
+        .any(|prefix| word.starts_with(prefix) && long(prefix.len() + 12))
+        || (word.len() == 20
+            && word.starts_with("AKIA")
+            && word.chars().all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit()))
+        || (word.starts_with("eyJ") && word.matches('.').count() == 2 && long(30))
 }
 
 #[cfg(test)]
@@ -340,6 +376,7 @@ mod tests {
             ("@SUM(A1)", "'@SUM(A1)"),
             ("-cmd", "'-cmd"),
             ("\t=1", "'\t=1"),
+            ("\0=1", "'\0=1"),
             ("-", "'-"),
             (" =1+1", "' =1+1"),
             ("\n@SUM(A1)", "'\n@SUM(A1)"),
@@ -383,6 +420,7 @@ mod tests {
         assert_eq!(url_encode_if_needed("a-b_c.d*e"), "a-b_c.d*e");
         assert_eq!(url_encode_if_needed("%20"), "%20");
         assert_eq!(url_encode_if_needed("%2"), "%252");
+        assert_eq!(url_encode("a+b%2F é&=#"), "a%2Bb%252F+%C3%A9%26%3D%23");
         assert_eq!(camel_case_to_pretty("orderId"), "Order ID");
         assert_eq!(camel_case_to_pretty("foo.bar"), "Foo Bar");
         // The browser copy in WebrootVue.qvt.js (qvt.StringUtilities) is checked against the same vectors.

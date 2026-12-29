@@ -14,8 +14,8 @@
 
 //! What the app has seen of each vault (plans/archive/Vault-Instances.md §3.12, decision (d) of §9), kept per account in
 //! `vault/<account>.seen.json`: the highest key version and member-list revision it accepted and the hash of that
-//! member list (the module's `remembered`), and the highest revision of each item. The server can hand back older rows;
-//! a browser forgets, the app does not.
+//! member list (the module's `remembered`), and the highest revision of each item it opened, as the item's body holds it.
+//! The server can hand back older rows; a browser forgets, the app does not.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ pub(crate) struct Seen {
     /// The module's `remembered` (`{version, revision, member_list_hash}`) by vault id.
     #[serde(default)]
     pub vaults: BTreeMap<String, Value>,
-    /// The highest revision of each item, by vault id and item id.
+    /// The highest revision of each item's body opened, by vault id and item id.
     #[serde(default)]
     pub items: BTreeMap<String, BTreeMap<String, u64>>,
 }
@@ -40,26 +40,32 @@ pub(crate) const MAX_VAULTS: usize = 1_000;
 pub(crate) const MAX_ITEMS: usize = 20_000;
 
 impl Seen {
-    /// The highest revision of `item` of `vault` seen.
+    /// The highest revision of `item` of `vault` opened.
     pub(crate) fn item(&self, vault: &str, item: &str) -> Option<u64> {
         self.items.get(vault).and_then(|items| items.get(item)).copied()
     }
 
-    /// Keep `revision` of `item` when it is higher than the one seen; never lowers one.
-    pub(crate) fn raise(&mut self, vault: &str, item: &str, revision: u64) {
+    /// Keep `revision` of `item` when it is higher than the one opened before; never lowers one. Whether it changed.
+    pub(crate) fn raise(&mut self, vault: &str, item: &str, revision: u64) -> bool {
         if !self.items.contains_key(vault) && self.items.len() >= MAX_VAULTS {
             tracing::warn!("Item revisions are kept for {MAX_VAULTS} vaults at most; this one's are not");
-            return;
+            return false;
         }
         let items = self.items.entry(vault.to_string()).or_default();
         let full = items.len() >= MAX_ITEMS;
         match items.get_mut(item) {
-            Some(kept) => *kept = (*kept).max(revision),
+            Some(kept) if *kept >= revision => false,
+            Some(kept) => {
+                *kept = revision;
+                true
+            }
             None if full => {
                 tracing::warn!("Item revisions are kept for {MAX_ITEMS} items of a vault at most; this one's is not");
+                false
             }
             None => {
                 items.insert(item.to_string(), revision);
+                true
             }
         }
     }

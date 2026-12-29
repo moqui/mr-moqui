@@ -1,10 +1,11 @@
 // The qvt components, in the page. Was js/WebrootVue.qvt.test.js.
-// WebrootVue.qvt.js starts the Vue app only when the page has #moqui-config plus Vue and Quasar. This page has none of those.
+// The offline fixtures mount their own apps. Wait for the dialog, menu or Vue update under test
+// instead of a full page idle interval after every keystroke. The browser still sends real input.
 spec({ server: false, timeout: 60 })
 
 feature("Material confirmations cancel cleanly and approve the original validated action once", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <m-form action="/confirmed-save" :fields-initial="{customerName:''}" v-slot="form">
                 <m-text-line id="confirm-name" name="customerName" label="Customer name" required v-model="form.fields.customerName"></m-text-line>
@@ -57,8 +58,9 @@ feature("Material confirmations cancel cleanly and approve the original validate
 
 feature("quick-create success links wait for modal hide and refusals keep the draft open", {
     expect() {
-        const page = browser.newPage()
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+        const page = browser.newPage({settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
+            <style>.q-notification { transition: none }</style></head><body><div id="app">
             <m-form ref="noteForm" action="/quick-note" :fields-initial="{noteText:''}" @submitted="submitted++" v-slot="form">
                 <m-text-line id="note-body" name="noteText" label="Note" v-model="form.fields.noteText"></m-text-line>
                 <q-btn id="save-note" type="submit" label="Save"></q-btn>
@@ -91,6 +93,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
         page.locator('#note-body').fill('Further draft edits')
         page.evaluate(() => {finishHide();return true})
         page.waitFor(() => document.querySelector('.q-notification button'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-notification button').classList.contains('text-white')), false, 'the panel is light: its button has its text color')
         assert.equal(page.evaluate(() => vm.$refs.noteForm.fields.noteText), 'Further draft edits')
         page.locator('.q-notification button').click()
         page.waitFor(() => routes.length === 1)
@@ -98,6 +101,8 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
         page.evaluate(() => {finishHide();return true})
         assert.equal(page.evaluate(() => vm.submitted), 1)
         assert.equal(page.evaluate(() => saves.length), 1)
+        // The negative notification below is the expected response to this submission.
+        page.allowProblems(/^notification: warning Save refused at https:\/\/moqui\.test\/$/)
         page.evaluate(() => {
             vm.quickCreateShow=true;closeFrame.isShown=true;vm.$refs.noteForm.answerTold=false;
             vm.$refs.noteForm.handleResponse({errors:['Save refused']});return true;
@@ -118,7 +123,7 @@ feature("quick-create success links wait for modal hide and refusals keep the dr
 
 feature("find and compact checkbox controls name their field and preserve keyboard values", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
             <m-text-find id="entity-find" name="entity" label="Entity" :fields="fields"></m-text-find>
             <m-text-find id="user-find" name="user" label="User" :fields="fields"></m-text-find>
@@ -181,7 +186,7 @@ feature("find and compact checkbox controls name their field and preserve keyboa
 // DASH-UI-003: a pressed QBtn moves the focus to its inner helper span, so the clicked submit must still reach the URL.
 feature("a clicked submit button of a form to a screen puts its name in the query", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
             <m-form-link action="/apps/report/Analysis" :fields-initial="{datasetId:'rdr-sales'}">
                 <q-btn type="submit" name="run" value="run" label="Run" no-caps></q-btn>
@@ -217,7 +222,7 @@ browser.runInPage({
 
 feature("labelled display values use Java read-only outlined inputs and inline values stay text", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             </head><body><div id="app">
@@ -268,7 +273,7 @@ feature("labelled display values use Java read-only outlined inputs and inline v
 
 feature("column moves retain focus on the moved field through reorder, hide and display", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             </head><body><div id="app">
@@ -289,7 +294,8 @@ feature("column moves retain focus on the moved field through reorder, hide and 
             app.component("m-form-column-config", moqui.qvt.components["m-form-column-config"]);
             app.mount("#app");
             </script></body></html>`)
-        const focusState = () => page.evaluate(() => {
+        const focusState = () => page.evaluate(async () => {
+            await Vue.nextTick()
             const active = document.activeElement
             const row = active && active.closest(".q-item")
             return { field: row && row.querySelector(".q-item__label").textContent,
@@ -322,7 +328,7 @@ feature("column moves retain focus on the moved field through reorder, hide and 
 
 feature("routed shell menu items activate once from the keyboard", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({settleAfterAction: false})
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css">
@@ -361,18 +367,24 @@ feature("routed shell menu items activate once from the keyboard", {
             // Observe modified clicks without opening an unrelated browser tab.
             document.addEventListener('click', event => { if (event.ctrlKey || event.metaKey) event.preventDefault(); });
             </script></body></html>`)
+        assert.ok(page.locator("#m-app-screens").evaluate(button => {
+            const style = getComputedStyle(button)
+            return parseFloat(style.paddingLeft) > 0 && style.paddingLeft === style.paddingRight
+        }), "the title and arrow have equal inset on hover")
         const openMenu = () => {
             page.evaluate(async () => { vm.appScreenMenu = window.menu; await Vue.nextTick(); return true })
             page.locator("#m-app-screens").click()
+            page.waitFor(() => !!document.querySelector(".q-menu a"))
         }
         openMenu()
         assert.equal(page.locator(".q-menu a").evaluate(item => item.getAttribute("href")), "/qapps/dev/Overview")
         page.locator(".q-menu a").press("Enter")
+        page.waitFor(() => !document.querySelector(".q-menu"))
         assert.deepEqual(page.evaluate(() => ({ visits, vueErrors, enterPrevented })),
             { visits: ["/qapps/dev/Overview"], vueErrors: [], enterPrevented: [true] })
-        assert.equal(page.locator(".q-menu").count(), 0)
         openMenu()
         page.locator(".q-menu a").press("Space")
+        page.waitFor(() => !document.querySelector(".q-menu"))
         assert.equal(page.evaluate(() => visits.length), 2)
         openMenu()
         page.locator(".q-menu a").evaluate(item => {
@@ -380,9 +392,11 @@ feature("routed shell menu items activate once from the keyboard", {
             item.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, metaKey: true }))
             return true
         })
+        page.waitFor(() => !document.querySelector(".q-menu"))
         assert.equal(page.evaluate(() => visits.length), 2, "modified clicks retain native link handling")
         openMenu()
         page.locator(".q-menu a").click()
+        page.waitFor(() => !document.querySelector(".q-menu"))
         assert.equal(page.evaluate(() => visits.length), 3)
         assert.deepEqual(page.evaluate(() => vueErrors), [])
     },
@@ -390,7 +404,7 @@ feature("routed shell menu items activate once from the keyboard", {
 
 feature("chart text follows the rendered theme without replacing chart state or explicit colors", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head>
             <link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css">
@@ -499,7 +513,7 @@ feature("chart text follows the rendered theme without replacing chart state or 
 // browser as a csv export is (BOSS MNT-UI-001).
 feature("a plain anchor to a screen in rendered content stays in the shell", {
     expect() {
-        const page = browser.newPage()
+        const page = browser.newPage({ settleAfterAction: false })
         page.setContent(`<!doctype html><html><head></head><body><div id="app"></div>
             <div id="content">
                 <a id="wiki" href="/apps/marble/Wiki/wiki/EXAMPLE/Other?x=1#part">Other</a>

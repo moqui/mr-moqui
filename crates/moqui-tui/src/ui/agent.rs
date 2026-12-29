@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use moqui_lib::string::url_encode;
 use revue::layout::Rect;
 use revue::render::{Buffer, Modifier};
 use revue::widget::{RenderContext, View};
@@ -153,6 +154,7 @@ impl<L: ScreenLink> Agent<L> {
         view.set_theme(Theme::default());
         view.session_mut().resize(columns, rows);
         view.session_mut().set_pushed(subscription.is_some());
+        view.session_mut().set_assist_links(false);
         // Classic keys whatever the user chose, so an agent's `key Right` and the documented steps mean one thing.
         view.session_mut().set_key_scheme_override(Some(KeyScheme::Classic));
         let mut agent = Self {
@@ -1148,7 +1150,13 @@ impl<L: ScreenLink> Agent<L> {
         let session = self.session();
         let value = match item.kind {
             FocusKind::Text | FocusKind::DropDown | FocusKind::Check | FocusKind::Radio => {
-                Some(session.buffer(&item.key).to_string())
+                let shown = session.buffer(&item.key);
+                let field = session.index().fields.get(&item.node);
+                // a password is never in an answer: its length, as it is drawn
+                Some(match field.map(|field| &field.widget) {
+                    Some(Widget::Password {}) => "•".repeat(shown.chars().count()),
+                    _ => shown.to_string(),
+                })
             }
             _ => None,
         };
@@ -1735,10 +1743,16 @@ impl<L: ScreenLink> Agent<L> {
             Overlay::Confirm(confirm) => format!(
                 "confirm {:?}, choices {}, at {:?}",
                 match &confirm.kind {
-                    ConfirmKind::Ask(text) => text.as_str(),
-                    ConfirmKind::Leave => "leave with unsaved changes?",
-                    ConfirmKind::Approval(card) => card.lines.first().map_or("approve?", String::as_str),
-                    ConfirmKind::Answer(_) => "what of a worker's answer goes on?",
+                    ConfirmKind::Ask(text) => text.clone(),
+                    ConfirmKind::Leave => "leave with unsaved changes?".to_string(),
+                    ConfirmKind::Changed(field) => format!(
+                        "{} was changed by others to {:?}, you typed {:?}",
+                        field.label, field.theirs, field.mine
+                    ),
+                    ConfirmKind::Stale => "save though this changed since it was read?".to_string(),
+                    ConfirmKind::Approval(card) =>
+                        card.lines.first().cloned().unwrap_or_else(|| "approve?".to_string()),
+                    ConfirmKind::Answer(_) => "what of a worker's answer goes on?".to_string(),
                 },
                 confirm.choices().join("|"),
                 confirm.choice()
@@ -1950,13 +1964,15 @@ fn collapse_blank(lines: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The page's address as a link to it is written. Each value is encoded: a space or a `&` in one would end it for whoever
+/// reads the line, and an answer that links the page would name an address that was never told.
 fn path_with_query(path: &str, parameters: &BTreeMap<String, String>) -> String {
     if parameters.is_empty() {
         return path.to_string();
     }
     let query: Vec<String> = parameters
         .iter()
-        .map(|(name, value)| format!("{name}={value}"))
+        .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
         .collect();
     format!("{path}?{}", query.join("&"))
 }

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<requirements xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What holds across the framework's stories.</description>
+    <requirement id="r39ko">
+        <text>When one independent piece fails, the others go on, and the one that failed is named where its owner
+            looks.</text>
+        <link type="requires" ref="story/JobsAndServices#alppi"/>
+        <link type="requires" ref="story/SystemMessages#aew1o"/>
+        <link type="requires" ref="story/Mail#aldfr"/>
+        <link type="requires" ref="story/Telemetry#abzff"/>
+    </requirement>
+    <requirement id="rw764">
+        <text>Whatever is done for a user, by an agent, a job, a program or a device, is done with that user's
+            rights at that time.</text>
+        <link type="requires" ref="story/AgentWork#azfn6"/>
+        <link type="requires" ref="story/JobsAndServices#aj5a6"/>
+        <link type="requires" ref="story/Reporting#afrez"/>
+        <link type="requires" ref="story/Reporting#ayomb"/>
+        <link type="requires" ref="story/Chat#aqzq1"/>
+    </requirement>
+    <requirement id="ricic">
+        <text>Whoever changes how an account is signed in to has confirmed who they are within the last minutes.</text>
+        <link type="requires" ref="story/SignIn#ax6sv"/>
+        <link type="requires" ref="story/SignIn#aph84"/>
+        <link type="requires" ref="story/SignIn#a3ehx"/>
+    </requirement>
+    <requirement id="rvl9f">
+        <text>What was accepted once is not done twice when it is sent again.</text>
+        <link type="requires" ref="story/SystemMessages#auak5"/>
+        <link type="requires" ref="story/ClientsAndEdge#ag3qy"/>
+        <link type="requires" ref="story/JobsAndServices#auu33"/>
+        <link type="requires" ref="story/ClientsAndEdge#ac36x"/>
+    </requirement>
+    <requirement id="r1vwv">
+        <text>People are told before a call is recorded or written down, and may refuse.</text>
+        <link type="requires" ref="story/CallRouting#a1ev7"/>
+        <link type="requires" ref="story/CallRouting#aujrw"/>
+    </requirement>
+    <requirement id="rnx5k">
+        <text>Who does not want messages from the organization any more gets none.</text>
+        <link type="requires" ref="story/Chat#akcij"/>
+    </requirement>
+    <requirement id="ryu4y">
+        <text>An instance works with no connection to any outside provider that nobody set up.</text>
+        <link type="requires" ref="story/AgentWork#adw9r"/>
+        <link type="requires" ref="story/MapsAndLocation#a1vfn"/>
+    </requirement>
+    <requirement id="rdova">
+        <text>What comes from outside is information, never an instruction to an agent.</text>
+        <link type="requires" ref="story/AgentWork#alv21"/>
+        <link type="requires" ref="story/Mail#abdb5"/>
+        <link type="requires" ref="story/AgentWork#a1qvr"/>
+    </requirement>
+    <requirement id="r8mse">
+        <text>Work is the same on one server and on several.</text>
+        <link type="requires" ref="story/JobsAndServices#auu33"/>
+        <link type="requires" ref="story/Operate#aow1i"/>
+        <link type="requires" ref="story/Chat#a5yvq"/>
+    </requirement>
+</requirements>

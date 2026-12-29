@@ -26,6 +26,7 @@
 // filter set, an apply condition and a filter's expression stay Tools'. The matrix, the scope rules and the review are
 // AccessCapabilities.js, over this module's lib.
 const identity = ec.resource.script("component://framework/service/org/moqui/admin/Identity.js")
+const {validIpAllowed} = identity
 const GROUP = "moqui.security.UserGroup"
 const MEMBER = "moqui.security.UserGroupMember"
 const GRANT = "moqui.security.UserGroupPermission"
@@ -41,24 +42,13 @@ const MANAGE = "ADMIN_ACCESS_MANAGE"
 // a group a custom group may not be named: the framework's own and the automatic group
 const reservedGroups = ["ALL_USERS", "ADMIN", "ADMIN_ADV"]
 
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
-const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
-const ms = value =>
-    value == null || value === ""
-        ? null
-        : value instanceof Date
-          ? value.getTime()
-          : /^-?\d+$/.test(String(value))
-            ? Number(value)
-            : Date.parse(String(value))
+const {find, one, rows, map, text, refusal: refused, toMillis: ms, nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+// a date a caller gives: null for none, NaN for what is no date, which each check refuses
+const given = value => (value == null || value === "" ? null : (ms(value) ?? NaN))
 const iso = value => (value == null ? null : new Date(value).toISOString())
-const nowMs = () => ms(ec.user.nowTimestamp)
 const open = (row, at = nowMs()) => (ms(row.fromDate) ?? -Infinity) <= at && (ms(row.thruDate) ?? Infinity) > at
 const current = (row, at = nowMs()) => (ms(row.thruDate) ?? Infinity) > at
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
-const text = value => String(value ?? "").trim()
 
 // ===== permission, refusal and reason =====
 function signedIn() {
@@ -72,7 +62,6 @@ function requireManage() {
     signedIn()
     if (!ec.user.hasPermission(MANAGE)) throw new Error(MANAGE + " is required")
 }
-const refused = (reasonCode, reason, extra = {}) => Object.assign({applied: false, reasonCode, reason}, extra)
 function reasonText(p) {
     const reason = text(p.reason)
     if (reason.length > 255) throw new Error(ec.l10n.localize("Give a reason of at most 255 characters"))
@@ -85,11 +74,12 @@ function auditReason(reason, fields) {
 }
 
 // ===== the effective seals and the registry =====
+const grantGuard = ec.resource.script("component://framework/service/org/moqui/admin/GrantGuard.js")
 const privilegedIds = () => new Set(Array.from(UserSecurityChecks.privilegedGroups()))
 const sealedIds = () => new Set(Array.from(UserSecurityChecks.sealedPermissions()))
 // The registered bundles in use: enabled rows whose group exists; a row naming a missing group is logged by name and left out.
 function bundles() {
-    const groupIds = new Set(rows(GROUP).map(row => row.userGroupId))
+    const groupIds = new Set(Array.from(find(GROUP).selectField("userGroupId").list(), row => row.userGroupId))
     const found = new Map()
     for (const row of rows(BUNDLE)) {
         if (row.disabled === "Y") continue
@@ -104,9 +94,10 @@ function bundles() {
 // A bundle the actor may assign or grant from: one naming a delegable permission only by its holders, and a privileged
 // group's bundle only by a member of it, so a privileged group's permissions and bindings are not granted to another group by
 // a non-member (a custom group given BOSS_ADMIN_BACKUP's permissions would be BOSS_ADMIN_BACKUP without its membership rule).
-const delegable = (bundle, privileged = privilegedIds()) =>
+const eligible = (bundle, privileged) =>
     (!bundle.delegablePermissionId || ec.user.hasPermission(bundle.delegablePermissionId)) &&
     (!privileged.has(bundle.userGroupId) || ec.user.isInGroup(bundle.userGroupId))
+const delegable = (bundle, privileged = privilegedIds()) => eligible(bundle, privileged) && grantGuard.mayGive(bundle.userGroupId)
 // A custom group: one an access administrator created, of a registered purpose (a UserGroupType with optionIndicator Y).
 function purposes() {
     return rows("moqui.basic.Enumeration", {enumTypeId: "UserGroupType", optionIndicator: "Y"}).sort(
@@ -132,7 +123,7 @@ function ownPrivilegedRefusal(account, groupId, privileged = privilegedIds(), se
     if (!account || account.userId !== ec.user.userId || adminMember()) return null
     const sealedGrant = rows(GRANT, {userGroupId: groupId}).some(row => current(row) && sealed.has(row.userPermissionId))
     const sensitive = sensitiveBundle(groupId)
-    const unheld = unheldSensitive(groupId, sealed)
+    const unheld = grantGuard.protectedRows([groupId]).length ? "protected organization access" : unheldSensitive(groupId, sealed)
     if (!privileged.has(groupId) && !sealedGrant && !sensitive && !unheld) return null
     const what = privileged.has(groupId)
         ? " is a privileged group"
@@ -144,8 +135,9 @@ function ownPrivilegedRefusal(account, groupId, privileged = privilegedIds(), se
     return {reasonCode: "OWN_ACCOUNT", reason: groupId + what + ": another access administrator gives it to your own account"}
 }
 const adminMember = () => ec.user.isInGroup("ADMIN")
-// Whether groupId is a bundle that registers a sensitive capability (a CpkSensitive permission).
-const sensitiveBundle = groupId => rows(BUNDLE_PERMISSION, {userGroupId: groupId, capabilityKindEnumId: "CpkSensitive"}).length > 0
+// Whether groupId is a bundle that registers a sensitive capability (a CpkSensitive permission or artifact binding).
+const sensitiveBundle = groupId =>
+    [BUNDLE_PERMISSION, BUNDLE_ARTIFACT].some(entity => rows(entity, {userGroupId: groupId, capabilityKindEnumId: "CpkSensitive"}).length > 0)
 // A current grant of groupId the actor does not hold already and that is sensitive, or null: a permission that is sealed
 // or that a bundle registers as CpkSensitive, or an allowing artifact binding that a CpkSensitive bundle registers and no
 // plain bundle registers as far (a reader bundle's view binding of the same artifact group makes a view binding plain,
@@ -161,8 +153,9 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row => current(row, at) && sensitivePermission(row.userPermissionId) && !ec.user.hasPermission(row.userPermissionId)
     )
     if (permission) return permission.userPermissionId
-    const filtersOf = row => new Set(rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).map(filter => filter.entityFilterSetId))
+    const filtersOf = row => new Set(bindingKeys(row.artifactAuthzId))
     const mine = new Set(Array.from(ec.user.getUserGroupIdSet() || []).map(String))
+    const withheld = new Set(ec.user.withheldArtifactGroupIds() || [])
     // whether a binding of type and action with the row rules filters reaches as far as row
     const reachesAs = (type, action, filters, row) => {
         if (type !== row.authzTypeEnumId && type !== "AUTHZT_ALWAYS") return false
@@ -176,7 +169,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         reachesAs(
             registration.authzTypeEnumId || "AUTHZT_ALLOW",
             registration.authzActionEnumId || "AUTHZA_ALL",
-            registeredFilterSetIds(registration),
+            registeredFilters(registration).map(bindingKey),
             row
         )
     const sensitiveBinding = row => {
@@ -190,7 +183,7 @@ function unheldSensitive(groupId, sealed = sealedIds()) {
         row =>
             row.authzTypeEnumId !== "AUTHZT_DENY" &&
             sensitiveBinding(row) &&
-            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => mine.has(String(held.userGroupId)) && reaches(held, row))
+            !rows(AUTHZ, {artifactGroupId: row.artifactGroupId}).some(held => !withheld.has(held.artifactGroupId) && !held.authzServiceName && mine.has(String(held.userGroupId)) && reaches(held, row))
     )
     return binding ? "the artifact group " + binding.artifactGroupId : null
 }
@@ -201,6 +194,121 @@ function actorInGroup(groupId) {
     const at = nowMs()
     return rows(MEMBER, {userGroupId: groupId, userId: ec.user.userId}).some(row => (ms(row.thruDate) ?? Infinity) > at)
 }
+// ===== the actor's own sign-in rules =====
+// What limits a sign-in: a factor asked for by any group, and the addresses, which one matching list admits (Identity.js
+// admitted), so one more list limits an account with none and widens one that has another.
+// A pattern that any address matches (ip_matches, crates/moqui-core/src/web/mod.rs) is no limit, whatever is beside it.
+const ANY_ADDRESS = new Set(["*", "*.*.*.*"])
+const patternsOf = list => text(list).split(",").map(pattern => pattern.trim()).filter(Boolean)
+const signInRules = (groups, account = null) => {
+    const patterns = groups.concat(account ? [account] : []).flatMap(row => patternsOf(row.ipAllowed))
+    return {
+        factor: groups.some(group => group.requireAuthcFactor === "Y"),
+        addresses: patterns.some(pattern => ANY_ADDRESS.has(pattern)) ? [] : patterns
+    }
+}
+const addressRanges = pattern => pattern.split(".").map(part =>
+    part === "*" ? [0, 255] : part.includes("-") ? part.split("-").map(Number) : [Number(part), Number(part)])
+// Whether every address the pattern admits is one the other admits: IPv4 parts are ranges, an IPv6 address is itself alone.
+function withinPattern(pattern, other) {
+    if (pattern.toLowerCase() === other.toLowerCase()) return true
+    if (pattern.includes(":") || other.includes(":")) return false
+    const outer = addressRanges(other)
+    return addressRanges(pattern).every(([low, high], index) => low >= outer[index]?.[0] && high <= outer[index]?.[1])
+}
+const loosens = (before, after) => (before.factor && !after.factor) || (before.addresses.length > 0 && (!after.addresses.length ||
+    !after.addresses.every(pattern => before.addresses.some(other => withinPattern(pattern, other)))))
+// The groups the actor is in at a moment, as a sign-in counts them (user_group_ids): by the memberships in date then, but for
+// those left out.
+const inDate = (row, at) => ms(row.fromDate) != null && open(row, at)
+function ownGroups(at, leftOut = () => false) {
+    const groupIds = rows(MEMBER, {userId: ec.user.userId}).filter(row => inDate(row, at) && !leftOut(row)).map(row => row.userGroupId)
+    return Array.from(find(GROUP).condition("userGroupId", "in", groupIds.concat(["ALL_USERS"])).list())
+}
+// The moments of a period to ask at: its start, and each later start or end of a membership of the actor's in it, from which
+// their groups are others.
+function ownMoments(fromDate, thruDate = Infinity) {
+    const dates = rows(MEMBER, {userId: ec.user.userId}).flatMap(row => [ms(row.fromDate), ms(row.thruDate)])
+    return [fromDate, ...new Set(dates.filter(date => date != null && date > fromDate && date < thruDate))]
+}
+const ownSignInRules = groups => signInRules(groups, one("moqui.security.UserAccount", {userId: ec.user.userId}))
+// Another access administrator loosens what limits the actor's own sign-in, as another adds to their own access; a member of
+// ADMIN is exempt, and the change is marked on the audit log. ownRulesLoosened: whether the changed sign-in rules of a group
+// the actor is in ask less of its members, or of the actor by all their groups together.
+function ownRulesLoosened(group, changes) {
+    if (!actorInGroup(group.userGroupId)) return false
+    const after = Object.assign(map(group), changes)
+    if (loosens(signInRules([group]), signInRules([after]))) return true
+    return ownMoments(nowMs()).some(at => {
+        const own = ownGroups(at)
+        return loosens(ownSignInRules(own), ownSignInRules(own.map(row => (row.userGroupId === group.userGroupId ? after : row))))
+    })
+}
+const ownRulesReason = groupId =>
+    groupId + " is a group you are in: an access administrator who is not in it, or a member of ADMIN, loosens its sign-in rules"
+function ownRulesRefusal(group, changes) {
+    if (adminMember() || !ownRulesLoosened(group, changes)) return null
+    return {reasonCode: "OWN_GROUP", reason: ownRulesReason(group.userGroupId)}
+}
+// Whether a deny of the group keeps from its members what the groups kept allow: one of them allows the same artifact group,
+// or one that this group allows too (the application both open, whose section the deny is), and none of them has a deny or an
+// ALWAYS, which passes any deny, of its own that reaches as far. A launcher group's deny of a section the others do not open
+// limits nobody who leaves it.
+function denyLimits(groupId, keptIds) {
+    const own = rows(AUTHZ, {userGroupId: groupId})
+    const shared = own.filter(row => row.authzTypeEnumId === "AUTHZT_ALLOW").some(row =>
+        rows(AUTHZ, {artifactGroupId: row.artifactGroupId, authzTypeEnumId: "AUTHZT_ALLOW"}).some(other => keptIds.has(other.userGroupId)))
+    return own.filter(row => row.authzTypeEnumId === "AUTHZT_DENY").some(deny => {
+        const kept = rows(AUTHZ, {artifactGroupId: deny.artifactGroupId}).filter(row => keptIds.has(row.userGroupId))
+        const reaches = row => row.authzActionEnumId === "AUTHZA_ALL" || row.authzActionEnumId === deny.authzActionEnumId
+        if (kept.some(row => row.authzTypeEnumId !== "AUTHZT_ALLOW" && reaches(row))) return false
+        return shared || kept.some(row => row.authzTypeEnumId === "AUTHZT_ALLOW" && (reaches(row) || deny.authzActionEnumId === "AUTHZA_ALL"))
+    })
+}
+// Whether the end of the actor's own membership at thruDate takes a limit off them from then to its end now: a sign-in rule no
+// other group they are in then has, or a deny that keeps what another of those allows.
+function ownLimitEnds(membership, thruDate) {
+    if (membership.userId !== ec.user.userId) return false
+    const start = Math.max(nowMs(), thruDate, ms(membership.fromDate) ?? 0)
+    return ownMoments(start, ms(membership.thruDate) ?? Infinity).some(at => {
+        const kept = ownGroups(at, row => row.userGroupMemberId === membership.userGroupMemberId)
+        return denyLimits(membership.userGroupId, new Set(kept.map(group => group.userGroupId))) ||
+            loosens(ownSignInRules(ownGroups(at)), ownSignInRules(kept))
+    })
+}
+// Why the actor may not be in the group from fromDate to thruDate (no end when null), a new membership or what is added to
+// one: what ownPrivilegedRefusal refuses, or allowed addresses that let them sign in from where nothing else of theirs in date
+// then does. A membership that covers the period already has nothing to ask.
+function ownJoinRefusal(account, groupId, fromDate, thruDate = null) {
+    const refusal = ownPrivilegedRefusal(account, groupId)
+    if (refusal || account.userId !== ec.user.userId || adminMember()) return refusal
+    const end = thruDate ?? Infinity
+    if (rows(MEMBER, {userGroupId: groupId, userId: account.userId}).some(row => inDate(row, fromDate) && (ms(row.thruDate) ?? Infinity) >= end))
+        return null
+    const group = one(GROUP, {userGroupId: groupId})
+    const loosened = ownMoments(fromDate, end).some(at => {
+        const without = ownGroups(at, row => row.userGroupId === groupId)
+        return loosens(ownSignInRules(without), ownSignInRules(without.concat([group])))
+    })
+    if (!loosened) return null
+    return {
+        reasonCode: "OWN_ACCOUNT",
+        reason: groupId + " allows a sign-in from addresses yours is not allowed from: another access administrator, or a member of ADMIN, gives it to your own account"
+    }
+}
+// Whether ipAllowed as the allowed addresses of the actor's own account admits, with their groups' lists, one not admitted
+// now; and the audit reason of such a change by a member of ADMIN, else the reason as given.
+function ownAddressesLoosened(userId, ipAllowed) {
+    if (!userId || userId !== ec.user.userId) return false
+    const account = one("moqui.security.UserAccount", {userId})
+    return ownMoments(nowMs()).some(at => {
+        const own = ownGroups(at)
+        return loosens(signInRules(own, account), signInRules(own, {ipAllowed}))
+    })
+}
+const ownAddressReason = (userId, ipAllowed, reason) =>
+    adminMember() && ownAddressesLoosened(userId, ipAllowed) ? ownAuditReason(text(reason)) : reason
+const ownLimitReason = groupId => groupId + " limits your own sign-in or access: another access administrator, or a member of ADMIN, ends your membership"
 // The audit reason of a change an ADMIN member makes to their own access, exempt from the own-access rules: marked so a
 // reviewer finds it.
 function ownAuditReason(reason) {
@@ -218,8 +326,10 @@ function groupRefusal(group, registry = bundles(), privileged = privilegedIds())
             reason: groupId + " is a privileged group: only a member of it may change it or its members"
         }
     const bundle = registry.get(groupId)
-    if (bundle && !delegable(bundle, privileged))
+    if (bundle?.delegablePermissionId && !ec.user.hasPermission(bundle.delegablePermissionId))
         return {reasonCode: "NOT_DELEGABLE", reason: groupId + " is assigned only by holders of " + bundle.delegablePermissionId}
+    if (!grantGuard.mayGive(groupId))
+        return {reasonCode: "SEALED_GRANT", reason: groupId + " carries protected organization access"}
     if (!bundle && !isCustom(group) && !(privileged.has(groupId) && ec.user.isInGroup(groupId)))
         return {
             reasonCode: "UNREGISTERED_BUNDLE",
@@ -261,12 +371,22 @@ function groupSummary(group, context) {
         canChange: context.privileged.has(groupId)
             ? ec.user.isInGroup(groupId)
             : bundle
-              ? delegable(bundle, context.privileged)
+              ? context.delegable.has(bundle.userGroupId)
               : custom,
         memberCount: context.counts.get(groupId) || 0,
         permissionCount: grants.length,
         appGates: (context.authz.get(groupId) || []).map(row => row.artifactGroupId),
         revision: stamp(group)
+    }
+}
+function bundleContext() {
+    const registry = bundles()
+    const privileged = privilegedIds()
+    const candidates = Array.from(registry.values()).filter(bundle => eligible(bundle, privileged))
+    return {
+        registry,
+        privileged,
+        delegable: grantGuard.grantableGroups(candidates.map(bundle => bundle.userGroupId))
     }
 }
 function listContext() {
@@ -280,9 +400,8 @@ function listContext() {
     }
     const purposeRows = rows("moqui.basic.Enumeration", {enumTypeId: "UserGroupType"})
     return {
+        ...bundleContext(),
         at: nowMs(),
-        registry: bundles(),
-        privileged: privilegedIds(),
         sealed: sealedIds(),
         counts: memberCounts(),
         grants: grouped(GRANT),
@@ -333,12 +452,48 @@ function findGroups(p) {
 
 // The filter sets bound to an artifact binding, and the filter sets a bundle's registered binding carries
 // (CapabilityBundleArtifactFilter rows).
+const bindingKey = filter => JSON.stringify([filter.entityFilterSetId, filter.applyCond || null])
+const bindingKeys = artifactAuthzId => rows(AUTHZ_FILTER, {artifactAuthzId}).map(bindingKey).sort()
 const filterSetIds = artifactAuthzId =>
     rows(AUTHZ_FILTER, {artifactAuthzId})
         .map(filter => filter.entityFilterSetId)
         .sort()
-const registeredFilterSetIds = registration =>
+const registeredFilters = registration =>
     rows(BUNDLE_ARTIFACT_FILTER, {userGroupId: registration.userGroupId, artifactGroupId: registration.artifactGroupId})
+// A registry entry can outlive its original grant or its filters. For an active-only binding, check the
+// authority about to be copied against a live grant of the actor, including one held through a custom group.
+// Extra row restrictions on the held grant cannot be dropped. Conditions are compared as part of each rule.
+function mayCopyBinding(definition, filters) {
+    let active = false
+    for (const filter of filters) {
+        const set = one("moqui.security.EntityFilterSet", {entityFilterSetId: filter.entityFilterSetId})
+        if (set?.organizationScope === "Member" && !filter.applyCond && !set.applyCond) return null
+        if (set?.organizationScope === "Active") active = true
+    }
+    if (!active) return null
+    if (grantGuard.fullAdmin()) return true
+    if (!ec.user.hasPermission(MANAGE) || ec.user.isPermissionWithheld("INSTANCE_ADMIN") ||
+        Array.from(ec.user.withheldArtifactGroupIds() || []).includes(definition.artifactGroupId)) return false
+    const wanted = new Set(filters.map(bindingKey))
+    const members = rows("moqui.security.ArtifactGroupMember", {artifactGroupId: definition.artifactGroupId})
+    if (!members.length) return false
+    const effective = row => members.every(member => {
+        // A pattern has no single name to probe. An ordinary allow could be overridden by a more specific denial.
+        if (member.nameIsPattern === "Y" || member.filterMap) return row.authzTypeEnumId === "AUTHZT_ALWAYS"
+        const action = definition.authzActionEnumId || "AUTHZA_ALL"
+        // An all-actions allow can still lose to a denial limited to a single action.
+        const actions = action !== "AUTHZA_ALL" ? [action] : member.artifactTypeEnumId === "AT_XML_SCREEN" ? ["AUTHZA_VIEW"]
+            : ["AUTHZA_ALL", "AUTHZA_VIEW", "AUTHZA_CREATE", "AUTHZA_UPDATE", "AUTHZA_DELETE"]
+        return actions.every(id => ec.artifactExecution.isPermittedOwn(member.artifactName, member.artifactTypeEnumId, id, row.artifactAuthzId))
+    })
+    return grantGuard.protectedRows(Array.from(ec.user.getUserGroupIdSet() || [])).some(row =>
+        row.artifactGroupId === definition.artifactGroupId && !row.authzServiceName &&
+        (row.authzTypeEnumId === "AUTHZT_ALWAYS" || row.authzTypeEnumId === (definition.authzTypeEnumId || "AUTHZT_ALLOW")) &&
+        (row.authzActionEnumId === "AUTHZA_ALL" || row.authzActionEnumId === (definition.authzActionEnumId || "AUTHZA_ALL")) &&
+        bindingKeys(row.artifactAuthzId).every(key => wanted.has(key)) && effective(row))
+}
+const registeredFilterSetIds = registration =>
+    registeredFilters(registration)
         .map(filter => filter.entityFilterSetId)
         .sort()
 // The revision of a group's grants: its permission and artifact rows as they are, with each binding's filter sets, so a preview
@@ -354,7 +509,7 @@ function grantRevision(groupId) {
                 row.artifactGroupId,
                 row.authzTypeEnumId,
                 stamp(row),
-                filterSetIds(row.artifactAuthzId).join("+")
+                bindingKeys(row.artifactAuthzId).join("+")
             ].join("|")
         )
         .sort()
@@ -478,7 +633,7 @@ function bundleOptions(context = listContext()) {
             bundleGroupId: bundle.userGroupId,
             appName: bundle.appName || "",
             description: bundle.description || one(GROUP, {userGroupId: bundle.userGroupId})?.description || "",
-            delegable: delegable(bundle, context.privileged),
+            delegable: context.delegable.has(bundle.userGroupId),
             privileged: context.privileged.has(bundle.userGroupId),
             permissions: (permissions.get(bundle.userGroupId) || []).map(row => ({
                 userPermissionId: row.userPermissionId,
@@ -486,7 +641,7 @@ function bundleOptions(context = listContext()) {
                 capabilityKindEnumId: row.capabilityKindEnumId || null,
                 sealed: context.sealed.has(row.userPermissionId),
                 grantable:
-                    delegable(bundle, context.privileged) &&
+                    context.delegable.has(bundle.userGroupId) &&
                     (!context.sealed.has(row.userPermissionId) || ec.user.hasPermission(row.userPermissionId))
             })),
             artifacts: (artifacts.get(bundle.userGroupId) || []).map(row => ({
@@ -516,18 +671,6 @@ function createGroup(p) {
     return {applied: true, userGroupId: groupId, revision: stamp(one(GROUP, {userGroupId: groupId}))}
 }
 
-// The allowed IP patterns as login reads them: comma separated, each an IPv4 address whose parts are a number, * or a range, or
-// an IPv6 address.
-function validIpAllowed(value) {
-    if (!value) return true
-    return value.split(",").every(part => {
-        const pattern = part.trim()
-        if (!pattern) return false
-        if (pattern.includes(":")) return /^[0-9A-Fa-f:.]+$/.test(pattern)
-        const parts = pattern.split(".")
-        return parts.length === 4 && parts.every(item => item === "*" || /^\d{1,3}$/.test(item) || /^\d{1,3}-\d{1,3}$/.test(item))
-    })
-}
 // store#Group: the safe profile of a group (description, purpose of a custom group) and its sign-in policy (factor required,
 // allowed IPs), which keep the administration path.
 function storeGroup(p) {
@@ -576,7 +719,9 @@ function storeGroup(p) {
         })
         if (!path.allowed) return refused(path.reasonCode, path.reason)
     }
-    auditReason(reason, ["requireAuthcFactor", "ipAllowed"])
+    const loosened = ownRulesLoosened(group, changes)
+    if (loosened && !adminMember()) return refused("OWN_GROUP", ownRulesReason(group.userGroupId))
+    auditReason(loosened ? ownAuditReason(reason) : reason, ["requireAuthcFactor", "ipAllowed"])
     const value = ec.entity.makeValue(GROUP)
     value.setFields(Object.assign({userGroupId: group.userGroupId}, changes), true, null, null)
     value.update()
@@ -638,8 +783,8 @@ function storeMembership(p) {
     const existing = memberRow(group.userGroupId, account.userId, p.userGroupMemberId, p.fromDate)
     if (!existing && (p.userGroupMemberId || p.expectedRevision))
         return refused("MEMBERSHIP_UNAVAILABLE", ec.l10n.localize("The membership is not available"))
-    const fromDate = existing ? ms(existing.fromDate) : p.fromDate != null && p.fromDate !== "" ? ms(p.fromDate) : now
-    const thruDate = p.thruDate != null && p.thruDate !== "" ? ms(p.thruDate) : null
+    const fromDate = existing ? ms(existing.fromDate) : (given(p.fromDate) ?? now)
+    const thruDate = given(p.thruDate)
     if (!Number.isFinite(fromDate) || (thruDate != null && (!Number.isFinite(thruDate) || thruDate <= fromDate)))
         throw new Error(ec.l10n.localize("The membership must end after it starts"))
     if (existing) {
@@ -664,13 +809,16 @@ function storeMembership(p) {
     const widensOwn =
         account.userId === ec.user.userId && (!existing || (ms(existing.thruDate) ?? Infinity) < (thruDate ?? Infinity))
     if (widensOwn) {
-        const own = ownPrivilegedRefusal(account, group.userGroupId)
+        const own = ownJoinRefusal(account, group.userGroupId, existing ? ms(existing.thruDate) : fromDate, thruDate)
         if (own) return refused(own.reasonCode, own.reason)
     }
+    // one's own ended sooner is an end (end#Membership)
+    const limitEnds = !!existing && (thruDate ?? Infinity) < (ms(existing.thruDate) ?? Infinity) && ownLimitEnds(existing, thruDate)
+    if (limitEnds && !adminMember()) return refused("OWN_ACCOUNT", ownLimitReason(group.userGroupId))
     const row = {userGroupMemberId: existing?.userGroupMemberId, userGroupId: group.userGroupId, userId: account.userId, fromDate, thruDate}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
-    auditReason(widensOwn && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
+    auditReason((widensOwn || limitEnds) && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
     const value = ec.entity.makeValue(MEMBER)
     if (existing) {
         value.setFields({userGroupMemberId: existing.userGroupMemberId, thruDate: iso(thruDate)}, true, null, null)
@@ -685,7 +833,8 @@ function storeMembership(p) {
 }
 
 // end#Membership: ends a membership at a date (now when none), keeping the row; any group, so a member of a privileged group or
-// ADMIN can end another's, as long as the administration path stays.
+// ADMIN can end another's, as long as the administration path stays; one's own that limits one's sign-in or access is ended by
+// another access administrator.
 function endMembership(p) {
     requireManage()
     const reason = reasonText(p)
@@ -701,17 +850,20 @@ function endMembership(p) {
     if (!p.expectedRevision || p.expectedRevision !== stamp(existing))
         return refused("REVISION_CHANGED", "The membership changed since you read it; reload it", {revision: stamp(existing)})
     const now = nowMs()
-    const given = p.thruDate != null && p.thruDate !== ""
-    const thruDate = given ? ms(p.thruDate) : now
+    const thruDate = given(p.thruDate) ?? now
     if (!Number.isFinite(thruDate) || thruDate < now - 60000) throw new Error(ec.l10n.localize("A membership ends now or later"))
     if (existing.thruDate && ms(existing.thruDate) <= now) return refused("MEMBERSHIP_ENDED", ec.l10n.localize("The membership has already ended"))
+    if (thruDate > (ms(existing.thruDate) ?? Infinity))
+        return refused("MEMBERSHIP_ENDS_SOONER", ec.l10n.localize("The membership ends before that date: change its end date to keep it longer"))
+    const limitEnds = ownLimitEnds(existing, thruDate)
+    if (limitEnds && !adminMember()) return refused("OWN_ACCOUNT", ownLimitReason(group.userGroupId))
     const fromDate = ms(existing.fromDate)
     // The end is exclusive. Cancelling a future membership leaves an empty period.
     const end = Math.max(thruDate, fromDate ?? thruDate)
     const row = {userGroupMemberId: existing.userGroupMemberId, userGroupId: group.userGroupId, userId: existing.userId, fromDate, thruDate: end}
     const path = identity.administrationPath({memberships: [row]})
     if (!path.allowed) return refused(path.reasonCode, path.reason)
-    auditReason(reason, ["thruDate"])
+    auditReason(limitEnds ? ownAuditReason(reason) : reason, ["thruDate"])
     const value = ec.entity.makeValue(MEMBER)
     value.setFields({userGroupMemberId: row.userGroupMemberId, thruDate: iso(end)}, true, null, null)
     value.update()
@@ -721,10 +873,9 @@ function endMembership(p) {
 // ===== grants =====
 // The changes of a grant request, each a permission or an artifact binding of the group, added or ended, or a registered filter
 // set bound to one of its bindings (a row rule); a bundle named alone stands for each of its permissions and bindings.
-function requested(p) {
+function requested(p, registry) {
     const list = Array.isArray(p.grantList) ? p.grantList : Array.from(p.grantList || [])
     const changes = []
-    const registry = bundles()
     for (const item of list.map(map)) {
         const action = item.action === "end" ? "end" : "add"
         const base = {action, bundleGroupId: item.bundleGroupId || null, fromDate: item.fromDate, thruDate: item.thruDate}
@@ -750,25 +901,22 @@ function requested(p) {
     })
 }
 // Each change's effect and whether the actor may make it, against the group's rows as they are.
-function evaluate(group, changes) {
-    const registry = bundles()
+function evaluate(group, changes, registry, privileged) {
     const sealed = sealedIds()
     const at = nowMs()
-    const privileged = privilegedIds()
-    const delegableBundles = Array.from(registry.values()).filter(bundle => delegable(bundle, privileged))
+    // Check delegation only for bundles that actually register the requested permission.
     const registeredPermission = (permissionId, bundleGroupId) =>
         rows(BUNDLE_PERMISSION, {userPermissionId: permissionId}).find(
             row =>
                 registry.has(row.userGroupId) &&
                 (!bundleGroupId || row.userGroupId === bundleGroupId) &&
-                delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId)
+                delegable(registry.get(row.userGroupId), privileged)
         ) || null
+    const mayCopy = row => eligible(registry.get(row.userGroupId), privileged) &&
+        (mayCopyBinding(row, registeredFilters(row)) ?? grantGuard.mayGive(row.userGroupId))
     const registeredArtifact = (artifactGroupId, bundleGroupId) =>
         rows(BUNDLE_ARTIFACT, {artifactGroupId}).find(
-            row =>
-                registry.has(row.userGroupId) &&
-                (!bundleGroupId || row.userGroupId === bundleGroupId) &&
-                delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId)
+            row => registry.has(row.userGroupId) && (!bundleGroupId || row.userGroupId === bundleGroupId) && mayCopy(row)
         ) || null
     const grants = rows(GRANT, {userGroupId: group.userGroupId})
     const authz = rows(AUTHZ, {userGroupId: group.userGroupId})
@@ -780,7 +928,7 @@ function evaluate(group, changes) {
             result.sealed = sealed.has(change.id)
             result.label = one("moqui.security.UserPermission", {userPermissionId: change.id})?.description || change.id
             const periods = grants.filter(row => row.userPermissionId === change.id)
-            const thruDate = ms(change.thruDate)
+            const thruDate = given(change.thruDate)
             if (thruDate != null && !Number.isFinite(thruDate))
                 return refuse("INVALID_PERIOD", "The permission needs a valid end date")
             if (change.action === "add") {
@@ -790,7 +938,7 @@ function evaluate(group, changes) {
                 result.capabilityKindEnumId = definition.capabilityKindEnumId || null
                 result.bundleGroupId = definition.userGroupId
                 // Fill only the gap at the requested start. A scheduled successor keeps its own dates and id.
-                const start = Math.max(ms(change.fromDate) ?? at, at)
+                const start = Math.max(given(change.fromDate) ?? at, at)
                 if (!Number.isFinite(start) || (thruDate != null && thruDate <= start))
                     return refuse("INVALID_PERIOD", "The permission must end after it starts")
                 const window = identity.grantWindow(periods, start, thruDate)
@@ -812,7 +960,7 @@ function evaluate(group, changes) {
             return result
         }
         if (change.kind === "scope")
-            return evaluateScope(change, result, refuse, {registry, delegableBundles, authz, changes, registeredArtifact})
+            return evaluateScope(change, result, refuse, {registry, mayCopy, authz, changes, registeredArtifact})
         // an artifact binding: only a registered one, added or ended with the type the bundle registers, never a deny
         const definition = registeredArtifact(change.id, change.bundleGroupId)
         result.label = one("moqui.security.ArtifactGroup", {artifactGroupId: change.id})?.description || change.id
@@ -846,7 +994,7 @@ function evaluateScope(change, result, refuse, context) {
             row =>
                 context.registry.has(row.userGroupId) &&
                 (!change.bundleGroupId || row.userGroupId === change.bundleGroupId) &&
-                context.delegableBundles.some(bundle => bundle.userGroupId === row.userGroupId) &&
+                context.mayCopy(row) &&
                 registeredFilterSetIds(row).includes(change.filterSetId)
         ) || null
     if (!definition || !set)
@@ -890,6 +1038,9 @@ function evaluateScope(change, result, refuse, context) {
                 ", a row rule no registered bundle names for it; an instance administrator changes it in Tools"
         )
     const missing = bindings.filter(row => !filterSetIds(row.artifactAuthzId).includes(change.filterSetId))
+    const rule = registeredFilters(definition).find(filter => filter.entityFilterSetId === change.filterSetId)
+    if (missing.some(row => mayCopyBinding(row, rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).concat(rule)) === false))
+        return refuse("SEALED_GRANT", "This row rule would grant protected organization access")
     result.before = bindings.length && !missing.length ? "bound" : "not bound"
     result.after = "bound"
     if (bindings.length && !missing.length) result.noChange = true
@@ -898,8 +1049,11 @@ function evaluateScope(change, result, refuse, context) {
 function grantPreview(p) {
     const group = one(GROUP, {userGroupId: p.userGroupId})
     if (!group) throw new Error("Group " + p.userGroupId + " is not available")
-    const refusal = groupRefusal(group)
-    const changes = evaluate(group, requested(p))
+    // One registry per preview. Applying a proposal still checks against a fresh registry.
+    const registry = bundles()
+    const privileged = privilegedIds()
+    const refusal = groupRefusal(group, registry, privileged)
+    const changes = evaluate(group, requested(p, registry), registry, privileged)
     // a group the actor is in now, or from a later date, gets no permission or binding added by them: that would widen their
     // own access, which another access administrator does (SEC-ADM-90). Ending one, and a row rule (which narrows), stay
     // theirs; a member of ADMIN is exempt, and the change is marked on the audit log (applyGrants).
@@ -1001,7 +1155,12 @@ function applyGrants(p) {
             })) {
                 if (filterSetIds(row.artifactAuthzId).includes(change.filterSetId)) continue
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId}, true, null, null)
+                const registered = one(BUNDLE_ARTIFACT_FILTER, {userGroupId: change.bundleGroupId,
+                    artifactGroupId: change.id, entityFilterSetId: change.filterSetId})
+                if (!registered || mayCopyBinding(row, rows(AUTHZ_FILTER, {artifactAuthzId: row.artifactAuthzId}).concat(registered)) === false)
+                    throw new Error("The registered row rule is unavailable or would grant protected organization access")
+                filter.setFields({artifactAuthzId: row.artifactAuthzId, entityFilterSetId: change.filterSetId,
+                    applyCond: registered.applyCond}, true, null, null)
                 filter.create()
                 // the filter rows are not audit-logged: the bound row rule is recorded here, none before, the set after
                 ec.service
@@ -1025,6 +1184,8 @@ function applyGrants(p) {
             if (bound) added++
         } else if (change.action === "add") {
             const definition = one(BUNDLE_ARTIFACT, {userGroupId: change.bundleGroupId, artifactGroupId: change.id})
+            const filters = registeredFilters(definition)
+            if (mayCopyBinding(definition, filters) === false) throw new Error("Protected organization access cannot be delegated")
             const value = ec.entity.makeValue(AUTHZ)
             value.setFields(
                 {
@@ -1039,9 +1200,9 @@ function applyGrants(p) {
             )
             value.setSequencedIdPrimary()
             value.create()
-            for (const filterSetId of registeredFilterSetIds(definition)) {
+            for (const {entityFilterSetId, applyCond} of filters) {
                 const filter = ec.entity.makeValue(AUTHZ_FILTER)
-                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId: filterSetId}, true, null, null)
+                filter.setFields({artifactAuthzId: value.artifactAuthzId, entityFilterSetId, applyCond}, true, null, null)
                 filter.create()
             }
             added++
@@ -1219,19 +1380,23 @@ function applyGrantProposal(p) {
     const bundleList = proposalBundles(p)
     const first = bundleList.find(row => !row.allowed)
     if (first) return refused(first.reasonCode, first.reason, {bundleList})
-    // an access administrator's own account: not a privileged bundle (SEC-ADM-90)
+    const now = nowMs()
+    const fromDate = given(p.fromDate) ?? now
+    if (!Number.isFinite(fromDate) || fromDate < now - 60000) throw new Error(ec.l10n.localize("A proposal's memberships start now or later"))
+    const periodOf = groupId => identity.grantWindow(rows(MEMBER, {userGroupId: groupId, userId: account.userId}), fromDate)
+    // an access administrator's own account: not a privileged bundle (SEC-ADM-90), nor, for the period it would add, one that
+    // loosens their sign-in rules
     for (const row of bundleList) {
-        const own = ownPrivilegedRefusal(account, row.bundleGroupId)
+        const period = periodOf(row.bundleGroupId)
+        const own = period ? ownJoinRefusal(account, row.bundleGroupId, period.fromDate, period.thruDate)
+            : ownPrivilegedRefusal(account, row.bundleGroupId)
         if (own) return refused(own.reasonCode, own.reason, {bundleList})
     }
-    const now = nowMs()
-    const fromDate = p.fromDate != null && p.fromDate !== "" ? ms(p.fromDate) : now
-    if (!Number.isFinite(fromDate) || fromDate < now - 60000) throw new Error(ec.l10n.localize("A proposal's memberships start now or later"))
     const added = []
     auditReason(account.userId === ec.user.userId && adminMember() ? ownAuditReason(reason) : reason, ["fromDate", "thruDate"])
     for (const row of bundleList) {
         const principal = {userGroupId: row.bundleGroupId, userId: account.userId}
-        const period = identity.grantWindow(rows(MEMBER, principal), fromDate)
+        const period = periodOf(row.bundleGroupId)
         if (!period) continue
         const value = ec.entity.makeValue(MEMBER)
         value.setFields({...principal, fromDate: iso(fromDate), thruDate: iso(period.thruDate)}, true, null, null)
@@ -1278,9 +1443,13 @@ const lib = {
     sealedIds,
     sensitiveBundle,
     adminMember,
+    ownRulesRefusal,
+    ownAddressesLoosened,
+    ownAddressReason,
     isCustom,
     purposes,
     groupRefusal,
+    bundleContext,
     listContext,
     groupSummary,
     grantRevision,

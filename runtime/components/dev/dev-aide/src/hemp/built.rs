@@ -12,13 +12,14 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A built-for link and its tag, written together in one change set (plans/Dev-HEMP.md §3.3, §3.4, H30): the
-//! `<link type="implements|prototype|spec|code" ...>` under a design item in its HEMP file, and the tag naming the item
-//! in what was built from it: `<!-- hemp: <component>:<ref> -->` directly before the target element of an XML file (the
-//! file's root element for a screen, a data file or a whole screen extension), or a `// hemp: <component>:<ref>` line
-//! (`<!-- hemp: ... -->` in a `.qvue` or `.html`) in a Rust, JavaScript or `.qvue` file. Every HEMP operation that
-//! records what was built from a design goes through here, so a link never goes without its tag and the check
-//! (`hemp.untagged`, `hemp.unlinked`) stays quiet.
+//! A built-for link and its tag, written together in one change set (plans/archive/Dev-HEMP.md §3.3, §3.4, H30): the
+//! `<link type="implements|prototype|spec|code|documents" ...>` under a design item in its HEMP file, and the tag naming
+//! the item in what was built from it: `<!-- hemp: <component>:<ref> -->` directly before the target element of an XML
+//! file (the file's root element for a screen, a data file or a whole screen extension), or a line of its own in a code
+//! file: `// hemp: <component>:<ref>`, `<!-- hemp: ... -->` in a `.qvue`, `.html`, XML include or documentation page,
+//! `<#-- hemp: ... -->` in a `.fancy`, `/* hemp: ... */` in a style sheet. Every HEMP operation that records what was
+//! built from a design goes through here, so a link never goes without its tag and the check (`hemp.untagged`,
+//! `hemp.unlinked`) stays quiet.
 //!
 //! The API, from the most to the least the caller does:
 //!
@@ -45,6 +46,7 @@ use std::path::Path;
 use moqui_core::context::{Error, ExecutionContext};
 use moqui_core::native::{NativeRegistry, Parameters, ServiceInfo};
 use moqui_devkit::hemp::{self, registry, Reference};
+use moqui_devkit::index::hemp::{code_location, in_code, line_comment, page_location, written_page};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::Value;
 use moqui_lib::xml_edit::{self, comments, Locator, Op, OutlineNode};
@@ -60,7 +62,9 @@ use crate::workspace::{text, Context};
 
 /// What a built-for link names: an implementation artifact by its whole index id (`entity:mantle.party.Party`,
 /// `field:mantle.party.Party.nickname`, `service:my.site.PackServices.pack#Shipment`, `seca:component://...#Named`), or a
-/// file of the design's component that the index does not read as an artifact (a `code` link: `src/pack.rs`).
+/// file of the design's component by its path there (a `code` link: `src/pack.rs`; a `documents` link:
+/// `docs/Packing.md`), of the framework's crates (`crate://moqui-host/src/smtp.rs`), or a page of another component
+/// (`component://my-site/docs/Packing.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Built {
     Artifact(String),
@@ -205,9 +209,9 @@ pub(crate) fn check_built(link_type: &str, from: &str, built: &Built) -> Result<
     Ok(link)
 }
 
-/// Refuse an artifact that is a row, not a file's definition (plans/Dev-HEMP.md §3.1: a job, a document, an email or a
-/// DB form is in the database index only, so the server would resolve the link and `moqui check` call it broken): a
-/// process a job runs names the job's service, and a data file names its file.
+/// Refuse an artifact that is a row, not a file's definition (plans/archive/Dev-HEMP.md §3.1: a job, a document, an
+/// email or a DB form is in the database index only, so the server would resolve the link and `moqui check` call it
+/// broken): a process a job runs names the job's service, and a data file names its file.
 ///
 /// # Errors
 ///
@@ -227,9 +231,9 @@ pub(crate) fn refuse_row(id: &str) -> Result<(), LibError> {
     Ok(())
 }
 
-/// Refuse an ECA rule (`seca:`, `eeca:`) named by an unnamed rule's key (plans/Dev-HEMP.md §3.1): its key is its target
-/// and event with an ordinal (`seca:component://c/service/A.secas.xml#a.B.run:post-service`), so removing the rule
-/// before it moves the link to its neighbour. Only a rule with an `id` may be linked.
+/// Refuse an ECA rule (`seca:`, `eeca:`) named by an unnamed rule's key (plans/archive/Dev-HEMP.md §3.1): its key is
+/// its target and event with an ordinal (`seca:component://c/service/A.secas.xml#a.B.run:post-service`), so removing
+/// the rule before it moves the link to its neighbour. Only a rule with an `id` may be linked.
 ///
 /// # Errors
 ///
@@ -518,29 +522,43 @@ pub(crate) fn untag_xml(text: &str, index_id: &str, reference: &str, line: Optio
     Ok(xml_edit::apply(text, &[op])?.text)
 }
 
-/// Whether a file of this name writes its tag as an HTML comment (`.qvue`, `.html`) rather than a line comment.
-fn html_comment(file_name: &str) -> bool {
-    file_name.ends_with(".qvue") || file_name.ends_with(".html") || file_name.ends_with(".vue")
-}
-
-/// A tag line of the references `refs`, at `indent`.
-fn tag_line(indent: &str, refs: &[String], html: bool) -> String {
-    let scheme = hemp::HEMP_SCHEME;
-    if html {
-        format!("{indent}<!-- {scheme}: {} -->", refs.join(" "))
+/// What opens the comment a file of this name writes its tag in: an HTML comment (`.qvue`, `.html`, an XML include, a
+/// Markdown page), a template comment (`.fancy`, whose other text is printed), a style sheet's, else a line comment.
+fn comment_open(file_name: &str) -> &'static str {
+    let ends = |extension: &str| file_name.ends_with(extension);
+    if ends(".fancy") {
+        "<#--"
+    } else if ends(".qvue") || ends(".html") || ends(".vue") || ends(".xml") || ends(".md") {
+        "<!--"
+    } else if ends(".css") {
+        "/*"
     } else {
-        format!("{indent}// {scheme}: {}", refs.join(" "))
+        "//"
     }
 }
 
-/// The references of a line that is a tag on its own (`// hemp: a b`, `<!-- hemp: a -->`), as written, or `None`.
-fn line_refs(line: &str) -> Option<Vec<String>> {
-    let trimmed = line.trim();
-    let comment = match trimmed.strip_prefix("//") {
-        Some(rest) => rest.trim_start_matches(['/', '!']),
-        None => trimmed.strip_prefix("<!--").and_then(|rest| rest.strip_suffix("-->"))?,
+/// What opens the comment of the tag line `line`.
+fn open_of(line: &str) -> &'static str {
+    let line = line.trim_start();
+    ["<#--", "<!--", "/*"]
+        .into_iter()
+        .find(|open| line.starts_with(open))
+        .unwrap_or("//")
+}
+
+/// A tag line of the references `refs`, at `indent`, in the comment `open` opens.
+fn tag_line(indent: &str, refs: &[String], open: &str) -> String {
+    let close = match open {
+        "//" => "",
+        "/*" => " */",
+        _ => " -->",
     };
-    let rest = comment.trim().strip_prefix("hemp:")?;
+    format!("{indent}{open} {}: {}{close}", hemp::HEMP_SCHEME, refs.join(" "))
+}
+
+/// The references of a line that is a tag on its own ([`line_comment`]), as written, or `None`.
+fn line_refs(line: &str) -> Option<Vec<String>> {
+    let rest = line_comment(line)?.trim().strip_prefix("hemp:")?;
     Some(
         rest.split(|ch: char| ch.is_whitespace() || ch == ',')
             .filter(|part| !part.is_empty())
@@ -549,8 +567,8 @@ fn line_refs(line: &str) -> Option<Vec<String>> {
     )
 }
 
-/// The index of the first line after a file's head (its blank lines and comments: a license block, `//!` docs), where a
-/// tag of the whole file goes.
+/// The index of the first line after a file's head (its blank lines and comments: a license block, `//!` docs, and an XML
+/// declaration), where a tag of the whole file goes.
 fn after_head(lines: &[&str]) -> usize {
     let mut in_block: Option<&str> = None;
     for (at, line) in lines.iter().enumerate() {
@@ -561,10 +579,14 @@ fn after_head(lines: &[&str]) -> usize {
             }
             continue;
         }
-        if trimmed.is_empty() || trimmed.starts_with("//") {
+        if trimmed.is_empty()
+            || trimmed.starts_with("//")
+            || trimmed.starts_with("<?xml")
+            || trimmed.starts_with("@charset")
+        {
             continue;
         }
-        for (open, close) in [("/*", "*/"), ("<!--", "-->")] {
+        for (open, close) in [("/*", "*/"), ("<!--", "-->"), ("<#--", "-->")] {
             if let Some(after) = trimmed.strip_prefix(open) {
                 if !after.contains(close) {
                     in_block = Some(close);
@@ -572,7 +594,7 @@ fn after_head(lines: &[&str]) -> usize {
                 break;
             }
         }
-        let comment = trimmed.starts_with("/*") || trimmed.starts_with("<!--");
+        let comment = ["/*", "<!--", "<#--"].iter().any(|open| trimmed.starts_with(open));
         if !comment {
             return at;
         }
@@ -580,75 +602,132 @@ fn after_head(lines: &[&str]) -> usize {
     lines.len()
 }
 
-/// `text`, a Rust, JavaScript or `.qvue` file named `file_name`, with a tag naming `reference` (with its component):
-/// above the line `line` (1-based: the function it is for) at its indent, or after the file's head with no line;
-/// added to the tag line there when there is one. Unchanged when a tag line of the file names it already.
+/// The index of the line a page's tag goes before: the first after its front matter, a comment above its title (a license)
+/// and its title (`# Packing`, or one underlined), and after a tag that is there; the page's first line when it has no
+/// title. The title stays the page's first line, which what lists pages reads.
+fn after_title(lines: &[&str]) -> usize {
+    let mut at = 0;
+    if lines.first().is_some_and(|line| line.trim_end() == "---") {
+        if let Some(end) = lines.iter().skip(1).position(|line| line.trim_end() == "---") {
+            at = end + 2;
+        }
+    }
+    let written = |from: usize| (from..lines.len()).find(|at| !lines[*at].trim().is_empty());
+    let Some(mut first) = written(at) else {
+        return at;
+    };
+    if lines[first].trim_start().starts_with("<!--") && line_refs(lines[first]).is_none() {
+        let end = (first..lines.len()).find(|at| lines[*at].contains("-->"));
+        first = end.and_then(|end| written(end + 1)).unwrap_or(first);
+    }
+    let underlined = |line: &&str| {
+        let line = line.trim_end();
+        !line.is_empty() && (line.chars().all(|ch| ch == '=') || line.chars().all(|ch| ch == '-'))
+    };
+    let after = if lines[first].starts_with('#') {
+        first + 1
+    } else if lines.get(first + 1).is_some_and(underlined) && !lines[first].starts_with(['-', '<', '|']) {
+        first + 2
+    } else if line_refs(lines[first]).is_some() {
+        first
+    } else {
+        written(at).unwrap_or(first)
+    };
+    match lines.get(after) {
+        Some(line) if line_refs(line).is_some() => after + 1,
+        _ => after,
+    }
+}
+
+/// `text`, a Rust, JavaScript, style, `.qvue` or template file or a page named `file_name`, with a tag naming
+/// `reference` (with its component): above the line `line` (1-based: the function it is for) at its indent, or with no
+/// line after the file's head (a page's title, [`after_title`]); added to the tag line there when there is one.
+/// Unchanged when a tag line of the file names it already. Every other line keeps its own end.
 pub(crate) fn tag_code(text: &str, file_name: &str, reference: &str, line: Option<usize>) -> String {
-    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let page = file_name.ends_with(".md");
+    let sample = if page { in_code(text) } else { Vec::new() };
     if lines
         .iter()
-        .filter_map(|line| line_refs(line))
+        .enumerate()
+        .filter(|(at, _)| !sample.get(*at).copied().unwrap_or_default())
+        .filter_map(|(_, line)| line_refs(line))
         .any(|refs| refs.iter().any(|written| written == reference))
     {
         return text.to_string();
     }
-    let html = html_comment(file_name);
-    let borrowed: Vec<&str> = lines.iter().map(String::as_str).collect();
     let at = match line {
         Some(line) if line >= 1 && line <= lines.len() => line - 1,
-        _ => after_head(&borrowed),
+        _ if page => after_title(&lines),
+        _ => after_head(&lines),
     };
     // a tag line just above: the reference is added to it
     if at > 0 {
-        if let Some(mut refs) = line_refs(&lines[at - 1]) {
-            let indent: String = lines[at - 1].chars().take_while(|ch| ch.is_whitespace()).collect();
+        if let Some(mut refs) = line_refs(lines[at - 1]) {
             refs.push(reference.to_string());
-            let html_above = lines[at - 1].trim_start().starts_with("<!--");
-            lines[at - 1] = tag_line(&indent, &refs, html_above);
-            return join(&lines, eol, text);
+            let tag = retagged(lines[at - 1], &refs);
+            return [&lines[..at - 1].concat(), &tag, &lines[at..].concat()]
+                .map(String::as_str)
+                .concat();
         }
     }
-    let indent: String = lines
-        .get(at)
-        .map(|line| line.chars().take_while(|ch| ch.is_whitespace()).collect())
-        .unwrap_or_default();
-    lines.insert(at, tag_line(&indent, &[reference.to_string()], html));
-    join(&lines, eol, text)
-}
-
-/// `lines` joined by `eol`, ending with one when `before` did.
-fn join(lines: &[String], eol: &str, before: &str) -> String {
-    let mut out = lines.join(eol);
-    if before.ends_with('\n') || before.is_empty() {
-        out.push_str(eol);
-    }
-    out
-}
-
-/// `text` with `reference` taken out of every tag line naming it, and a line that then names nothing removed.
-pub(crate) fn untag_code(text: &str, reference: &str) -> String {
+    let indent = lines.get(at).map_or("", |line| indent_of(line));
+    let tag = tag_line(indent, &[reference.to_string()], comment_open(file_name));
     let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = lines[..at].concat();
+    if out.is_empty() || out.ends_with('\n') {
+        out.push_str(&tag);
+        out.push_str(eol);
+    } else {
+        // after a last line with no end: the tag is the last line, with none either
+        out.push_str(eol);
+        out.push_str(&tag);
+    }
+    out + &lines[at..].concat()
+}
+
+/// The white space `line` starts with, without its end.
+fn indent_of(line: &str) -> &str {
+    let line = line.trim_end_matches(['\r', '\n']);
+    &line[..line.len() - line.trim_start().len()]
+}
+
+/// The tag line `line` naming `refs` instead, with its own indent, comment and end.
+fn retagged(line: &str, refs: &[String]) -> String {
+    let end = &line[line.trim_end_matches(['\r', '\n']).len()..];
+    tag_line(indent_of(line), refs, open_of(line)) + end
+}
+
+/// `text`, a file named `file_name`, with `reference` taken out of every tag line naming it (a page's code samples are
+/// no tags), and a line that then names nothing removed. Every other line keeps its own end.
+pub(crate) fn untag_code(text: &str, file_name: &str, reference: &str) -> String {
+    let sample = if file_name.ends_with(".md") {
+        in_code(text)
+    } else {
+        Vec::new()
+    };
     let mut changed = false;
-    let mut lines: Vec<String> = Vec::new();
-    for line in text.lines() {
-        match line_refs(line) {
+    let mut out = String::with_capacity(text.len());
+    for (at, line) in text.split_inclusive('\n').enumerate() {
+        match line_refs(line).filter(|_| !sample.get(at).copied().unwrap_or_default()) {
             Some(refs) if refs.iter().any(|written| written == reference) => {
                 changed = true;
                 let left: Vec<String> = refs.into_iter().filter(|written| written != reference).collect();
                 if !left.is_empty() {
-                    let indent: String = line.chars().take_while(|ch| ch.is_whitespace()).collect();
-                    lines.push(tag_line(&indent, &left, line.trim_start().starts_with("<!--")));
+                    out.push_str(&retagged(line, &left));
                 }
             }
-            _ => lines.push(line.to_string()),
+            _ => out.push_str(line),
         }
     }
-    if changed {
-        join(&lines, eol, text)
-    } else {
-        text.to_string()
+    if changed && !text.ends_with('\n') {
+        // the tag was the last line, with no end: the line before it is again
+        let last = out
+            .strip_suffix('\n')
+            .map(|out| out.strip_suffix('\r').unwrap_or(out).len());
+        out.truncate(last.unwrap_or(out.len()));
     }
+    out
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -709,14 +788,15 @@ pub(crate) fn plan(
 }
 
 /// The changes that take a built-for link out with its tag: `hemp` without the link, and `target` (when it is still
-/// there) without `reference` in the tag of the artifact's element or in its tag lines.
+/// there) without `reference` in the tag of the artifact's element or in its tag lines. A tag left behind, whose link,
+/// item or file (`hemp` of `None`) is not there any more, is taken out alone.
 ///
 /// # Errors
 ///
-/// Returns an error when there is no such link.
+/// Returns an error when there is neither such a link nor such a tag.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_removal(
-    hemp: &Text,
+    hemp: Option<&Text>,
     component: &str,
     id: Option<&str>,
     link_type: &str,
@@ -725,20 +805,36 @@ pub(crate) fn plan_removal(
     line: Option<usize>,
     reference: &Reference,
 ) -> Result<Vec<FileChange>, LibError> {
-    let new_hemp = remove_link_text(&hemp.text, component, id, link_type, &built.target())?;
-    let mut out = vec![hemp.change(new_hemp)];
+    let mut out = Vec::new();
+    let mut no_link = not_there(component, &reference.path);
+    if let Some(hemp) = hemp {
+        // a file that does not read is no missing link
+        outline_of(&hemp.text)?;
+        match remove_link_text(&hemp.text, component, id, link_type, &built.target()) {
+            Ok(text) => out.push(hemp.change(text)),
+            Err(err) => no_link = err,
+        }
+    }
     if let Some(target) = target {
         let name = target.relative.rsplit('/').next().unwrap_or(&target.relative);
         let reference = reference.to_string();
         let new = match built {
             Built::Artifact(id) if name.ends_with(".xml") => untag_xml(&target.text, id, &reference, line)?,
-            _ => untag_code(&target.text, &reference),
+            _ => untag_code(&target.text, name, &reference),
         };
         if new != target.text {
             out.push(target.change(new));
         }
     }
+    if out.is_empty() {
+        return Err(no_link);
+    }
     Ok(out)
+}
+
+/// The error of a HEMP file that is not there: `file` of `component`, as a reference names it.
+fn not_there(component: &str, file: &str) -> LibError {
+    LibError::new(format!("{component}:{file} is not there"))
 }
 
 /// Refuse a target in a file the user may not write: a built-for link names what is built in a component the user can
@@ -786,30 +882,32 @@ pub(crate) fn prepare(
     )
 }
 
-/// The HEMP file of `design`, refused when `read_at` is given and it changed since.
+/// The HEMP file of `design`, refused when it is not there, or `read_at` is given and it changed since.
 fn hemp_text(files: &dyn Files, design: &Design<'_>, read_at: &str) -> Result<Text, LibError> {
+    hemp_text_if_there(files, design, read_at)?
+        .ok_or_else(|| not_there(&design.set.component, super::file_ref(&design.path)))
+}
+
+/// The HEMP file of `design` when it is there, refused when `read_at` is given and it changed since.
+fn hemp_text_if_there(files: &dyn Files, design: &Design<'_>, read_at: &str) -> Result<Option<Text>, LibError> {
     let relative = design.set.relative(&design.path);
-    let loaded = files.read(&design.set.root_id, &relative)?.ok_or_else(|| {
-        LibError::new(format!(
-            "{}:{} is not there",
-            design.set.component,
-            super::file_ref(&design.path)
-        ))
-    })?;
+    let Some(loaded) = files.read(&design.set.root_id, &relative)? else {
+        return Ok(None);
+    };
     super::check_read(
         read_at,
         &loaded,
         &format!("{}:{}", design.set.component, super::file_ref(&design.path)),
     )?;
-    Ok(Text::read(&design.set.root_id, &relative, &loaded))
+    Ok(Some(Text::read(&design.set.root_id, &relative, &loaded)))
 }
 
 /// The changes that take out a built-for link and its tag ([`plan_removal`]); the tag is left when its file is gone or
-/// may not be written (the check reports it then).
+/// may not be written (the check reports it then), and taken out alone when the HEMP file is gone.
 ///
 /// # Errors
 ///
-/// As [`plan_removal`], and when the HEMP file is not there or changed since `read_at`.
+/// As [`plan_removal`], and when the HEMP file changed since `read_at`.
 pub(crate) fn prepare_removal(
     files: &dyn Files,
     design: &Design<'_>,
@@ -818,7 +916,7 @@ pub(crate) fn prepare_removal(
     at: Option<&Located>,
     read_at: &str,
 ) -> Result<Vec<FileChange>, LibError> {
-    let hemp = hemp_text(files, design, read_at)?;
+    let hemp = hemp_text_if_there(files, design, read_at)?;
     let target = match at {
         Some(at) if files.writable(&at.root_id, &at.relative).is_ok() => files
             .read(&at.root_id, &at.relative)?
@@ -826,7 +924,7 @@ pub(crate) fn prepare_removal(
         _ => None,
     };
     plan_removal(
-        &hemp,
+        hemp.as_ref(),
         &design.set.component,
         design.id.as_deref(),
         link_type,
@@ -874,7 +972,7 @@ pub(crate) fn link(
     Ok(out)
 }
 
-/// A built-for link from `design` to `built` taken out with its tag, in one change set.
+/// A built-for link from `design` to `built` taken out with its tag, or a tag left behind alone, in one change set.
 ///
 /// # Errors
 ///
@@ -906,11 +1004,11 @@ pub(crate) fn commit_or_none(context: &Context, changes: Vec<FileChange>) -> Res
 // ---------------------------------------------------------------------------------------------------------------------
 // Finding the target's file.
 
-/// The file `built` is in, for a link from a design of `set`: a `code` file in the set's component; an artifact by the
-/// index's row when the index has it (its line too), moved to the set's root when that root is a worktree of the
-/// row's; else, with no index or for a worktree's own artifact, by its location (`component://...`) or the component's
-/// files (a service's file by its name, an entity's among the `entity/` files, a REST resource among the
-/// `service/*.rest.xml`).
+/// The file `built` is in, for a link from a design of `set`: a `code` file in the set's component or in the
+/// framework's crates; an artifact by the index's row when the index has it (its line too), moved to the set's root
+/// when that root is a worktree of the row's; else, with no index or for a worktree's own artifact, by its location
+/// (`component://...`) or the component's files (a service's file by its name, an entity's among the `entity/` files, a
+/// REST resource among the `service/*.rest.xml`).
 ///
 /// # Errors
 ///
@@ -920,12 +1018,28 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
     let id = match built {
         Built::File(path) => {
             let path = path.trim_start_matches('/');
-            if path.is_empty()
-                || path
-                    .split('/')
-                    .any(|segment| segment.is_empty() || segment == "." || segment == "..")
-            {
-                return Err(LibError::new(format!("{path} is not a path in the component")));
+            // a page, of the design's own component by its path there
+            let page = page_location(&set.component, path);
+            let own = page.as_ref().map(|page| written_page(&set.component, page));
+            let path = own.as_deref().unwrap_or(path);
+            if page.is_none() && code_location(&set.component, path).is_none() {
+                return Err(LibError::new(format!(
+                    "{path} is not a path in the component, nor crate://<crate>/src/<path>.rs"
+                )));
+            }
+            // the framework's Rust, or another component's page, in the root that has it
+            if path.contains("://") {
+                let found = moqui_devkit::index::location_file(&context.factory, path)
+                    // the roots are real paths, a component's directory may be a link to one
+                    .map(|file| std::fs::canonicalize(&file).unwrap_or(file))
+                    .ok_or_else(|| LibError::new(format!("there is no file {path} here")))?;
+                let (root, relative) = crate::roots::locate(&context.roots, &found)
+                    .ok_or_else(|| LibError::new(format!("{path} is in no repository of the Workspace")))?;
+                return Ok(Located {
+                    root_id: own_root(context, set, root),
+                    relative,
+                    line: None,
+                });
             }
             return Ok(Located {
                 root_id: set.root_id.clone(),
@@ -939,12 +1053,8 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
         match moqui_devkit::index::describe(&context.factory, id) {
             Ok(Some(row)) => {
                 if let Some((root, relative)) = crate::roots::locate(&context.roots, Path::new(&row.path)) {
-                    let root_id = match context.root(&set.root_id) {
-                        Ok(own) if own.worktree_of.as_deref() == Some(root.id.as_str()) => own.id.clone(),
-                        _ => root.id.clone(),
-                    };
                     return Ok(Located {
-                        root_id,
+                        root_id: own_root(context, set, root),
                         relative,
                         line: usize::try_from(row.line).ok().filter(|line| *line > 0),
                     });
@@ -958,6 +1068,14 @@ pub(crate) fn locate(context: &Context, set: &Set, built: &Built) -> Result<Loca
         }
     }
     search(context, set, id)
+}
+
+/// The root a design of `set` writes a file of `root` in: the set's own when that is a worktree of `root`.
+fn own_root(context: &Context, set: &Set, root: &crate::roots::Root) -> String {
+    match context.root(&set.root_id) {
+        Ok(own) if own.worktree_of.as_deref() == Some(root.id.as_str()) => own.id.clone(),
+        _ => root.id.clone(),
+    }
 }
 
 /// `path` in the component whose directory in its root is `dir`.

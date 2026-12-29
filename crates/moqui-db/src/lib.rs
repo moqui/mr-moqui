@@ -15,6 +15,7 @@
 //! Entity model, SQL text, and dialects. No `ExecutionContext` and no driver.
 
 pub mod dialect;
+pub mod json_field;
 pub mod model;
 pub mod sql;
 

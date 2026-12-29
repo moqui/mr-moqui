@@ -261,11 +261,18 @@ fn failures_double_the_wait_to_an_hour() {
 
 #[test]
 fn a_line_is_seen_once_by_address_timestamp_and_text() {
-    let one = line_hash("A1", 1_700_000_000, "!status");
-    assert_eq!(one, line_hash("A1", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A2", 1_700_000_000, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_001, "!status"));
-    assert_ne!(one, line_hash("A1", 1_700_000_000, "!jobs"));
+    let one = line_hash("A1", Sent::At(1_700_000_000), "!status");
+    assert_eq!(one, line_hash("A1", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A2", Sent::At(1_700_000_000), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_001), "!status"));
+    assert_ne!(one, line_hash("A1", Sent::At(1_700_000_000), "!jobs"));
+    // where the network's messages carry a packet id in place of a time, by that: equal words of another packet are
+    // another line, and so are other words under an id used before
+    let packet = line_hash("A1", Sent::Packet(77), "!status");
+    assert_eq!(packet, line_hash("A1", Sent::Packet(77), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(78), "!status"));
+    assert_ne!(packet, line_hash("A1", Sent::Packet(77), "!jobs"));
+    assert_ne!(packet, line_hash("A1", Sent::At(77), "!status"));
 }
 
 #[test]
@@ -426,6 +433,120 @@ fn a_command_over_a_mesh_never_widens_its_own_access() {
     assert!(!over_ip());
 }
 
+/// What follows from ending a relationship or closing a room goes over a mesh too: an invitation, a link, a share or a
+/// grant is ended by it, by a value, a service or an update of several, and is not made, widened or opened again.
+#[test]
+fn a_command_over_a_mesh_ends_what_lets_someone_in_and_opens_nothing() {
+    const LINK: &str = "moqui.chat.ChatInviteLink";
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    crate::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let now = now_millis();
+    let link = |id: &str| {
+        [
+            ("chatInviteLinkId", Value::string(id)),
+            ("expireDate", stamp(now + 60_000)),
+        ]
+    };
+    for id in ["L1", "L2", "L3"] {
+        made(&facade, LINK, &link(id)).unwrap();
+    }
+    ctx.set_mesh_origin("S1");
+    let set = |id: &str, fields: &[(&str, Value)]| -> Result<(), LibError> {
+        let mut row = facade
+            .find(LINK)?
+            .eq("chatInviteLinkId", Value::string(id))
+            .one()?
+            .unwrap();
+        for (field, value) in fields {
+            row.set(*field, value.clone());
+        }
+        row.update(&facade)
+    };
+    assert!(made(&facade, LINK, &link("L4")).is_err(), "a new one");
+    assert!(
+        set("L1", &[("expireDate", stamp(now + 120_000))]).is_err(),
+        "a later end"
+    );
+    assert!(set("L1", &[("expireDate", Value::Null)]).is_err(), "no end");
+    let ended = ("revokedDate", stamp(now));
+    assert!(
+        set("L1", &[ended.clone(), ("chatRoomId", Value::string("R"))]).is_err(),
+        "more than its end"
+    );
+    set("L1", &[("expireDate", stamp(now + 30_000))]).expect("a sooner end");
+    set("L1", &[ended.clone(), ("revokedByUserId", Value::string("ann"))]).expect("revoked");
+    assert!(set("L1", &[("revokedDate", Value::Null)]).is_err(), "opened again");
+    let parameters = BTreeMap::from([
+        ("chatInviteLinkId".to_string(), Value::string("L2")),
+        ("revokedDate".to_string(), stamp(now)),
+    ]);
+    crate::service::call::sync(&format!("update#{LINK}"), &parameters).expect("by a service");
+    facade
+        .find(LINK)
+        .unwrap()
+        .eq("chatInviteLinkId", Value::string("L3"))
+        .update_all([("revokedDate".to_string(), stamp(now))])
+        .expect("by an update of several");
+    let open = facade
+        .find(LINK)
+        .unwrap()
+        .eq("revokedDate", Value::Null)
+        .count()
+        .unwrap();
+    assert_eq!(open, 0);
+}
+
+#[test]
+fn a_share_goes_to_the_trash_and_back_with_its_file_over_a_mesh() {
+    const SHARE: &str = "moqui.resource.ResourceShare";
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    crate::service::load_definitions().unwrap();
+    let _authz = ctx.disable_authz();
+    let share = [
+        ("resourceShareId", Value::string("S1")),
+        ("path", Value::string("notes.md")),
+    ];
+    made(&facade, SHARE, &share).unwrap();
+    ctx.set_mesh_origin("S1");
+    let set = |fields: &[(&str, Value)]| -> Result<(), LibError> {
+        let mut row = facade
+            .find(SHARE)?
+            .eq("resourceShareId", Value::string("S1"))
+            .one()?
+            .unwrap();
+        for (field, value) in fields {
+            row.set(*field, value.clone());
+        }
+        row.update(&facade)
+    };
+    let trashed = ("trashId", Value::string("T1"));
+    assert!(
+        set(&[trashed.clone(), ("path", Value::string("other.md"))]).is_err(),
+        "with another path"
+    );
+    set(&[trashed]).expect("to the trash");
+    assert!(
+        set(&[("trashId", Value::string("T2"))]).is_err(),
+        "of another file in the trash"
+    );
+    set(&[("trashId", Value::Null)]).expect("back");
+}
+
 #[test]
 fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
     let ctx = ExecutionContextFactory::test_context_in(
@@ -470,8 +591,10 @@ fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
     let call = crate::service::jobs::QueuedCall {
         service: "org.moqui.Spec.run#Thing".to_string(),
         parameters: BTreeMap::new(),
-        user_name: Some("ann".to_string()),
-        origin: crate::service::pool::current_origin(),
+        caller: crate::service::queued_authz::Caller {
+            origin: crate::service::pool::current_origin(),
+            ..Default::default()
+        },
         rules: None,
     };
     crate::service::jobs::persist_queued(ctx.factory(), &call).expect("the framework stores it");
@@ -482,11 +605,11 @@ fn work_a_command_over_a_mesh_hands_on_runs_marked_and_it_writes_no_job() {
         .unwrap()
         .values()
         .iter()
-        .find_map(|row| text_of(row, "queuedCall"))
+        .find_map(|row| Some((text_of(row, "jobName")?, text_of(row, "queuedCall")?)))
         .expect("a queued call");
-    let read = crate::service::jobs::QueuedCall::parse(&stored).unwrap();
+    let read = crate::service::jobs::QueuedCall::read(&stored.0, &call.service, &stored.1).unwrap();
     assert_eq!(
-        read.origin.and_then(|origin| origin.mesh_session).as_deref(),
+        read.caller.origin.and_then(|origin| origin.mesh_session).as_deref(),
         Some("S1")
     );
     // a closure handed to a worker sets the mark again in the worker's context
@@ -657,6 +780,7 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.resource.ResourceDrive",
         "moqui.resource.ResourceDriveMember",
         "moqui.resource.ResourceShare",
+        "moqui.resource.ResourceShareDecline",
         "moqui.resource.wiki.WikiSpaceUser",
         "moqui.resource.GitCiEnvironment",
         "moqui.resource.GitRunnerPool",
@@ -671,6 +795,20 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.call.CallLink",
         "moqui.basic.DataSource",
         "moqui.security.UserPasswordHistory",
+        "moqui.security.UserResetPassword",
+        "mantle.party.UserInvitation",
+        "mantle.party.UserInvitationGroup",
+        "mantle.party.HouseholdInvitation",
+        "mantle.party.HouseholdInvitationShare",
+        "mantle.party.HouseholdMember",
+        "mantle.party.HouseholdMemberApp",
+        "mantle.party.OrganizationPermission",
+        "mantle.party.ExternalAccessContact",
+        "mantle.work.calendar.CalendarShare",
+        "mantle.party.contact.ContactBookShare",
+        "moqui.terminal.TerminalSessionShare",
+        "moqui.edge.EdgeClient",
+        "moqui.server.instance.AppInstancePairing",
     ] {
         assert!(guarded_write(entity), "{entity}");
     }
@@ -680,6 +818,9 @@ fn a_location_is_checked_in_every_segment_and_a_change_set_in_every_change() {
         "moqui.database.DatabaseAudit",
         "moqui.chat.ChatRoomMember",
         "moqui.agent.AgentRun",
+        "moqui.agent.AgentApproval",
+        "moqui.maps.LocationShare",
+        "moqui.security.public.VerifiedAddress",
         "moqui.resource.wiki.WikiPageHistory",
         "moqui.screen.form.FormResponse",
         "moqui.etl.EtlRun",
@@ -742,4 +883,81 @@ fn an_apps_link_mark_is_kept_when_its_command_key_is_refused() {
         "what it learned over IP when it linked"
     );
     assert!(text_of(&row, "commandKey").is_none());
+}
+
+/// The command key an app made for its radio goes with the app's device key: to its renewal, and away when the device is
+/// revoked, with admin off until turned on again. The radio stays linked, and another device's is left.
+#[test]
+fn a_command_key_ends_with_the_device_that_made_it() {
+    let ctx = ExecutionContextFactory::test_context_in(
+        "",
+        crate::service::ServicePools::idle(),
+        crate::context::framework_dir(),
+    );
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    made(
+        &facade,
+        "moqui.security.UserAccount",
+        &[("userId", Value::string("ann")), ("username", Value::string("ann"))],
+    )
+    .unwrap();
+    for (id, device) in [("CA1", "PHONE"), ("CA2", "LAPTOP")] {
+        made(
+            &facade,
+            ADDRESS,
+            &[
+                ("chatAddressId", Value::string(id)),
+                ("userId", Value::string("ann")),
+                ("networkEnumId", Value::string("MnMeshCore")),
+                ("externalKey", Value::string(id.repeat(16))),
+                ("adminEnabled", Value::string("Y")),
+                ("commandKey", Value::string(new_command_key().unwrap())),
+                ("commandLoginKey", Value::string(device)),
+            ],
+        )
+        .unwrap();
+    }
+    move_device_key(&facade, "PHONE", "PHONE_RENEWED").unwrap();
+    let kept = load_address(&facade, "CA1").unwrap().unwrap();
+    assert!(
+        matches!(kept.key, Key::Good(_)) && kept.admin_enabled,
+        "a renewal keeps it"
+    );
+    forget_device_key(&facade, "PHONE_RENEWED");
+    let ended = load_address(&facade, "CA1").unwrap().unwrap();
+    assert_eq!(ended.key, Key::None);
+    assert!(ended.active && !ended.admin_enabled);
+    let other = load_address(&facade, "CA2").unwrap().unwrap();
+    assert!(matches!(other.key, Key::Good(_)) && other.admin_enabled);
+}
+
+/// ASVS 15.4.2: a confirmation is settled once. Of two answers to it that both read it waiting, as one line heard by two
+/// radios, only the first is told it took it, and only that one runs the command; the other changes nothing.
+#[test]
+fn a_confirmation_is_taken_once() {
+    let ctx = ExecutionContextFactory::test_context();
+    let facade = crate::testing::open();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    made(
+        &facade,
+        CONFIRM,
+        &[
+            ("meshAdminConfirmId", Value::string("C1")),
+            ("chatAddressId", Value::string("A1")),
+            ("lineText", Value::string("cache clear")),
+        ],
+    )
+    .unwrap();
+    assert_eq!(waiting(&facade, "A1").unwrap().len(), 1);
+    assert!(settle_confirm(&facade, "C1", "ran"));
+    assert!(!settle_confirm(&facade, "C1", "denied"));
+    let row = facade
+        .find(CONFIRM)
+        .unwrap()
+        .eq("meshAdminConfirmId", Value::string("C1"));
+    assert_eq!(row.one().unwrap().unwrap().get("outcome"), Some(&Value::string("ran")));
 }

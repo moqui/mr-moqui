@@ -39,8 +39,28 @@ use super::paint::{Hits, Look, Painter, Spots, Target};
 /// it), and the click areas it records.
 pub struct Kept<'a> {
     pub scroll: &'a Shared<usize>,
-    pub free_scroll: bool,
+    pub free_scroll: &'a Shared<bool>,
+    pub reading: &'a std::cell::RefCell<Reading>,
     pub hits: &'a mut Hits,
+}
+
+/// The rows of a screen with a text that others write, as they were drawn last, and how often that was shown anew by then.
+#[derive(Debug, Default)]
+pub struct Reading {
+    followed: u64,
+    rows: Vec<String>,
+}
+
+/// Where the canvas is to be shown from, so that the reader has the same lines before them in `new` as in `old`, of which `rows`
+/// were shown from `top` on: by the first of these that is there still, the nearest one where several are alike.
+fn same_place(old: &[String], new: &[&str], top: usize, rows: usize) -> usize {
+    let says = |line: &str| line.chars().filter(|ch| ch.is_alphanumeric()).count() > 2;
+    let shown = old.iter().enumerate().skip(top).take(rows);
+    let found = shown.filter(|(_, line)| says(line)).find_map(|(at, line)| {
+        let alike = (0..new.len()).filter(|now| new[*now] == line);
+        alike.min_by_key(|now| now.abs_diff(at)).map(|now| (at, now))
+    });
+    found.map_or(top, |(at, now)| (top + now).saturating_sub(at))
 }
 
 /// Draw the whole screen.
@@ -56,6 +76,7 @@ pub fn draw(
     let Kept {
         scroll,
         free_scroll,
+        reading,
         hits,
     } = kept;
     let width = ctx.area.width;
@@ -118,8 +139,24 @@ pub fn draw(
     let body_rows = usize::from(body_bottom.saturating_sub(body_top));
     let target = focus_rows(&laid, session);
     let mut top = scroll.get().min(laid.height().saturating_sub(1));
+    // what others wrote came into the text: the reader has the same lines before them, wherever the focus is now
+    let mut reading = reading.borrow_mut();
+    match session.followed() {
+        Some(followed) => {
+            let rows = laid.texts();
+            if followed != reading.followed && !reading.rows.is_empty() {
+                top = same_place(&reading.rows, &rows, scroll.get(), body_rows);
+                free_scroll.set(true);
+            }
+            *reading = Reading {
+                followed,
+                rows: rows.into_iter().map(str::to_string).collect(),
+            };
+        }
+        None => *reading = Reading::default(),
+    }
     // The wheel scrolled: the canvas stays where it went, no further than its last page, until a key or a click.
-    let target = if free_scroll {
+    let target = if free_scroll.get() {
         top = top.min(laid.height().saturating_sub(body_rows));
         None
     } else {
@@ -248,7 +285,32 @@ fn rule(paint: &mut Painter, row: u16, width: u16, framed: &Frame, joint: Joint)
     }
 }
 
-/// `≡ Gallery ▸ Detail · Enumeration` on the left; the user, the clock and the spinner on the right.
+/// What the title line says of the screen: that it changed since it was read, and who else has it open.
+fn notices(session: &Session) -> Vec<(String, String)> {
+    let changed = session.changed_notice();
+    let people = session.people_notice();
+    let of = |notice: &Option<crate::session::Notice>, short: bool| match notice {
+        Some(notice) => format!("{}  ", if short { &notice.short } else { &notice.text }),
+        None => String::new(),
+    };
+    let hint = people.as_ref().map(|people| people.hint.as_str()).unwrap_or_default();
+    let mut out = Vec::new();
+    if let Some(people) = people.as_ref().filter(|_| !hint.is_empty()) {
+        out.push((of(&changed, false), format!("{}{hint}  ", people.text)));
+    }
+    out.push((of(&changed, false), of(&people, false)));
+    if people.is_some() {
+        out.push((of(&changed, false), of(&people, true)));
+    }
+    if changed.is_some() {
+        out.push((of(&changed, true), of(&people, true)));
+        out.push((of(&changed, true), String::new()));
+    }
+    out
+}
+
+/// `≡ Gallery ▸ Detail · Enumeration` on the left; the user, the clock and the spinner on the right, and before them what
+/// is said of the screen ([`notices`]).
 fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Option<&str>) {
     let width = usize::from(framed.terminal);
     let crumb = format!(" {} ", paint.theme.glyph(Glyph::Crumb));
@@ -328,11 +390,22 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     choices.push(format!("{spin}{short}{user}{clock}"));
     choices.push(format!("{spin}{short}{clock}"));
     choices.push(format!("{spin}{short}"));
-    let fits = |right: &String| display_width(&left) + display_width(right) < width;
-    let right = match choices.iter().position(fits) {
-        Some(index) => choices.swap_remove(index),
-        None => choices.pop().unwrap_or_default(),
+    let mut said = notices(session);
+    let least = said.len() - 1;
+    // the longest notice that fits with any of the choices, as the counters are worth less than what is said of the screen
+    let fits = |notice: &(String, String), choice: &String| {
+        display_width(&left) + display_width(&notice.0) + display_width(&notice.1) + display_width(choice) < width
     };
+    let found = said
+        .iter()
+        .enumerate()
+        .find_map(|(at, notice)| Some((at, choices.iter().position(|choice| fits(notice, choice))?)));
+    let (notice, right) = match found {
+        Some((at, index)) => (said.swap_remove(at), choices.swap_remove(index)),
+        None => (said.swap_remove(least), choices.pop().unwrap_or_default()),
+    };
+    let said = format!("{}{}", notice.0, notice.1);
+    let right = format!("{said}{right}");
     let room = width.saturating_sub(display_width(&right) + 1);
     paint.fixed(0, 0, &truncate_width(&left, room), Look::role(Role::Text).bold(), room);
     // A click on the crumbs is the palette; on the `≡` of a hidden drawer, the drawer.
@@ -342,8 +415,24 @@ fn title_line(paint: &mut Painter, session: &Session, framed: &Frame, clock: Opt
     }
     let x = u16::try_from(width.saturating_sub(display_width(&right))).unwrap_or(0);
     paint.fixed(x, 0, &right, Look::role(Role::Muted), display_width(&right));
-    if !chips.is_empty() && right.starts_with(&chips) {
-        let mut at = x;
+    if !said.is_empty() {
+        let changed = display_width(&notice.0);
+        paint.fixed(x, 0, notice.0.trim_end(), Look::role(Role::Warning), changed);
+        let at = x.saturating_add(u16::try_from(changed).unwrap_or(0));
+        paint.fixed(
+            at,
+            0,
+            notice.1.trim_end(),
+            Look::role(Role::Info),
+            display_width(&notice.1),
+        );
+        if changed > 0 {
+            let shown = u16::try_from(display_width(notice.0.trim_end())).unwrap_or(0);
+            paint.area(Rect::new(x, 0, shown, 1), Target::KeyLine(Action::Refresh));
+        }
+    }
+    if !chips.is_empty() && right[said.len()..].starts_with(&chips) {
+        let mut at = x.saturating_add(u16::try_from(display_width(&said)).unwrap_or(0));
         for chip in session.indicators() {
             let shown = u16::try_from(display_width(&chip.label) + 2).unwrap_or(0);
             paint.fixed(
@@ -1097,6 +1186,13 @@ fn draw_value(paint: &mut Painter, session: &Session, field: &LaidField, widget:
                 1,
             ))
             .unwrap_or(0);
+        }
+        // who else is in the field, in a form filled in together
+        let others = session.others_in(key);
+        if !others.is_empty() {
+            let names = format!(" {}", others.join(", "));
+            let room = usize::from(paint.right.saturating_sub(col));
+            col += u16::try_from(paint.text(col, y, &names, Look::role(Role::Info), room)).unwrap_or(0);
         }
         // A value Assist filled is tagged, so color is not the only cue (plan 4.11).
         if session.assist_filled(key) {

@@ -176,7 +176,7 @@ fn a_gpu_model_names_the_helper_it_wants_when_that_is_not_here() {
     // installed and no helper has said hello yet: where it is, which ml@helper auto takes
     let note = helper_note(&entry, None, &some).expect("a note");
     assert!(note.contains("no helper has started yet"), "{note}");
-    // a Vulkan model asks for the default helper built with glslc (plans/Candle-Vulkan.md V6)
+    // a Vulkan model asks for the default helper built with glslc (plans/archive/Candle-Vulkan.md V6)
     let vulkan = entry_with_vulkan();
     let note = helper_note(&vulkan, Some(&["cuda"]), &none).expect("a note");
     assert!(
@@ -235,4 +235,30 @@ fn a_model_with_no_room_says_so_by_its_plan_or_its_need() {
     report.plan = None;
     report.fit = Fit::Tight;
     assert_eq!(no_room("Big Chat", &report), None);
+}
+
+#[test]
+fn glimmer_placement_splits_window_and_global_memory() {
+    let plan = PlanReport {
+        glimmer: Some(vec![moqui_ml_proto::types::GlimmerDevice {
+            device: "cuda:1".into(),
+            weights: GIB,
+            window_kv: GIB / 2,
+            global_kv: GIB / 4,
+            ..Default::default()
+        }]),
+        kv_cache: "int4".into(),
+        context: 131072,
+        contexts: 2,
+        ..Default::default()
+    };
+    let text = plan_lines(&plan).join(" ");
+    assert!(
+        text.contains("int4")
+            && text.contains("cuda:1")
+            && text.contains("window cache 512 MiB")
+            && text.contains("global cache 256 MiB"),
+        "{text}"
+    );
+    assert!(!text.contains("QSA") && !text.contains("expert"));
 }

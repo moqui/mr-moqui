@@ -10,6 +10,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="moquiSessionToken" content="${ec.web.sessionToken}">
 <#if ec.user.userId && System.getProperty("webapp_notification_endpoint")><meta name="moqui-notify" content="${System.getProperty("webapp_notification_endpoint")}"></#if>
+<#-- a guarded account, such as a child's (docs/ai/Guarded-Accounts.md): js/moqui-html.js asks before a link to another site, or shows its address alone -->
+<#assign accountPolicy = ec.user.userId && !ec.artifactExecution.authzLocked() ? ec.resource.script("component://framework/service/org/moqui/agent/AccountPolicy.js").policyOf(ec.user.userId) : null>
+<#if accountPolicy><meta name="moqui-outside" data-host="${ec.web.getHostName(true)}" data-opens="${accountPolicy.allowOutsideSites === true}" content="${ec.l10n.localize(accountPolicy.allowOutsideSites === true ? "This link goes to {host}, another site with its own rules for your data." : "This account does not open links to other sites. Whoever looks after it can allow that. The address, to read or copy:")}"></#if>
 <#if html_keywords><meta name="keywords" content="${html_keywords}"></#if>
 <#if html_description><meta name="description" content="${html_description}"></#if>
 <title><#if html_title>${html_title}<#else><#if parentMenuName>${ec.resource.expand(parentMenuName, "")} - </#if><#if defaultMenuName>${ec.resource.expand(defaultMenuName, "")}</#if></#if></title>

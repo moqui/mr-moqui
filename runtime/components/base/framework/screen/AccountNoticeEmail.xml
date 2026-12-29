@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- hemp: framework:outline/SystemMails -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd">
+    <!-- What an account's owner is told about its sign-in (org.moqui.impl.AccountNoticeServices, docs/security/
+        Account-Notices.md): one part for each thing that happened, {title, says, lines: [{label, value}], advice}. The
+        fields are the mail's own, or for a reminder the notification's wrapped message (message). A link opens a page that
+        asks for a sign-in; a mail holds no password, code or key, and no link that signs in. -->
+    <actions><script><![CDATA[
+        const mail = context.parts ? context : context.message || {}
+        // a site's own page has its whole address; one of this server's gets the start every link of a mail has
+        const whole = (path) => {
+            if (!path || /^https?:/.test(path)) return path || ''
+            const root = context.webHostName ? 'https://' + webHostName : ec.web.getWebappRootUrl(sri?.webappName || 'webroot', null, true, false)
+            return root && !root.includes('localhost') ? root.replace(/\/+$/, '') + (path.startsWith('/') ? '' : '/') + path : path
+        }
+        context.partList = Array.from(mail.parts || [])
+        context.accountText = [mail.username, mail.siteName].filter(Boolean).join(', ')
+        context.linkList = [[whole(mail.resetUrl), ec.l10n.localize('Set a new password')], [whole(mail.accountUrl), ec.l10n.localize('Open the settings of your account')]]
+            .filter(([url]) => url).map(([url, text]) => ({url, text, whole: url.startsWith('http')}))
+    ]]></script></actions>
+    <widgets><render-mode>
+        <text type="html"><![CDATA[
+<html><body>
+    <#list partList as part><h3>${html(part.title)}</h3>
+    <#if part.says><p>${html(part.says)}</p>
+    </#if><p><#list part.lines as line>${html(line.label)}: ${html(line.value)}<br/>
+    </#list></p>
+    <#if part.advice><p>${html(part.advice)}</p>
+    </#if></#list><p>${html(ec.l10n.localize("Account"))}: ${html(accountText)}</p>
+    <#list linkList as link><p><#if link.whole><a href="${html(link.url)}">${html(link.text)}</a><#else>${html(link.text)}: ${html(link.url)}</#if></p>
+    </#list><p>${html(ec.l10n.localize("Nobody asks you for a password or a code in answer to this mail."))}</p>
+</body></html>
+        ]]></text>
+        <text type="text"><![CDATA[
+<#list partList as part>${part.title}
+
+<#if part.says>${part.says}
+
+</#if><#list part.lines as line>${line.label}: ${line.value}
+</#list>
+<#if part.advice>${"\n"}${part.advice}
+
+</#if></#list>${ec.l10n.localize("Account")}: ${accountText}
+
+<#list linkList as link>${link.text}: ${link.url}
+</#list>
+${ec.l10n.localize("Nobody asks you for a password or a code in answer to this mail.")}
+        ]]></text>
+    </render-mode></widgets>
+</screen>

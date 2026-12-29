@@ -13,6 +13,10 @@ use crate::search::{SearchFacade, SearchRequest, SortField, Target};
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 const MAX_GROUPS: usize = 100_000;
+/// The rows one retention batch deletes (`telemetry@retention-batch-rows`).
+const RETENTION_BATCH_ROWS: i64 = 5000;
+/// How long one retention run deletes from one index (`telemetry@retention-max-minutes`).
+const RETENTION_MAX_MINUTES: i64 = 30;
 
 /// Delete each independent index/granularity even if one retention operation fails. A day-partitioned table first
 /// drops the days wholly past retention, then deletes the rows left (the default partition and the cutoff's own day),
@@ -27,6 +31,18 @@ pub fn retain(factory: &ExecutionContextFactory) -> Result<Document, Error> {
     for index in crate::search::telemetry::TELEMETRY_INDEXES {
         facade.maintain_partitions(index);
     }
+    // The rows past retention are deleted in batches, each its own transaction: one statement over a large table ran
+    // past the statement timeout, was cancelled and deleted nothing, so the table grew without bound. A run deletes
+    // for at most retention-max-minutes an index; the next run goes on.
+    let batch = factory
+        .conf_number::<i64>("telemetry", "retention-batch-rows", RETENTION_BATCH_ROWS)
+        .clamp(1, 1_000_000) as usize;
+    let budget = std::time::Duration::from_secs(
+        factory
+            .conf_number::<i64>("telemetry", "retention-max-minutes", RETENTION_MAX_MINUTES)
+            .max(1) as u64
+            * 60,
+    );
     for (index, time, setting, default, granularity) in [
         ("otel_spans", "start", "span-retention-days", 7, None),
         ("otel_logs", "timestamp", "log-retention-days", 7, None),
@@ -66,7 +82,8 @@ pub fn retain(factory: &ExecutionContextFactory) -> Result<Document, Error> {
         if let Some(granularity) = granularity {
             filters.push(Query::eq("granularity", Value::string(granularity)));
         }
-        match facade.delete_matching(&Target::Index(index.to_string()), &Query::all(filters)) {
+        match facade.delete_matching_in_batches(&Target::Index(index.to_string()), &Query::all(filters), batch, budget)
+        {
             Ok(count) => deleted += count,
             Err(error) => {
                 failed += 1;
@@ -196,15 +213,310 @@ pub fn rollup_metrics(factory: &ExecutionContextFactory) -> Result<Document, Err
             cursor += width;
         }
     }
+    match rollup_client(&facade, now) {
+        Ok(count) => written += count,
+        Err(error) => {
+            failed += 1;
+            tracing::error!("client telemetry rollup failed: {error}");
+        }
+    }
     Ok(Document::from_iter([
         ("written".into(), Value::I64(written)),
         ("failed".into(), Value::I64(failed)),
     ]))
 }
 
+/// The client rollup metrics (telemetry/client.rs, C5.3): hour documents that outlive the 7-day client events and
+/// attempts, by service, version and event or task, outcome and reason.
+pub const CLIENT_EVENTS: &str = "moqui.client.events";
+pub const ATTEMPT_COUNT: &str = "moqui.attempt.count";
+pub const ATTEMPT_COST: &str = "moqui.attempt.cost_ms";
+pub const ATTEMPT_INPUTS: &str = "moqui.attempt.inputs";
+/// Bucket bounds of an attempt's time, in milliseconds, and of its inputs.
+const COST_BOUNDS: &[f64] = &[
+    100.0, 250.0, 500.0, 1000.0, 2500.0, 5000.0, 10_000.0, 30_000.0, 60_000.0, 120_000.0, 300_000.0,
+];
+/// The tasks of one period's rollup with a series of their own, the most frequent; the attempts at others are `other`.
+const MAX_TASKS: usize = 500;
+const INPUT_BOUNDS: &[f64] = &[0.0, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0];
+/// The attribute of a client rollup with the people (distinct `user.id`) its records are of, which cannot be counted once
+/// the records are gone. A record with no user counts as nobody. A day has the most of any of its hours, the least that
+/// it can be.
+pub const PEOPLE: &str = "moqui.people";
+
+/// Roll the completed hours since the last client rollup (at most the last 24) up from `otel_logs` events and
+/// `otel_spans` attempts. Each hour's documents have fixed ids, so an hour done again replaces itself.
+fn rollup_client(facade: &SearchFacade, now: i64) -> Result<i64, Error> {
+    let end = now.div_euclid(HOUR) * HOUR;
+    let mut latest = SearchRequest::new(Query::all(vec![
+        Query::eq("granularity", Value::string("hour")),
+        Query::is_in("name", vec![Value::string(CLIENT_EVENTS), Value::string(ATTEMPT_COUNT)]),
+    ]));
+    latest.limit = 1;
+    latest.sort.push(SortField {
+        field: "bucket_start".into(),
+        descending: true,
+    });
+    let last = facade
+        .search(&Target::Index("otel_metrics".into()), &latest)?
+        .hits
+        .first()
+        .map(|hit| bucket_time(&hit.body))
+        .transpose()?;
+    // the last hour done is done again, for the records that came after it
+    let mut cursor = last.unwrap_or(end - 24 * HOUR).max(end - 24 * HOUR);
+    let mut written = 0;
+    // most servers collect none (level off): two searches then, and not two for each hour
+    if !any_since(facade, crate::search::telemetry::LOGS, client_logs(cursor, end))?
+        && !any_since(facade, crate::search::telemetry::SPANS, client_attempts(cursor, end))?
+    {
+        return Ok(0);
+    }
+    while cursor < end {
+        let logs = scan(
+            facade,
+            crate::search::telemetry::LOGS,
+            client_logs(cursor, cursor + HOUR),
+            "timestamp",
+        )?;
+        let spans = scan(
+            facade,
+            crate::search::telemetry::SPANS,
+            client_attempts(cursor, cursor + HOUR),
+            "start",
+        )?;
+        let documents = client_rollups(&logs, &spans, cursor, HOUR);
+        if !documents.is_empty() {
+            written += facade.index_entries("otel_metrics", documents)? as i64;
+        }
+        cursor += HOUR;
+    }
+    Ok(written)
+}
+
+/// The client events of a period.
+fn client_logs(from: i64, thru: i64) -> Query {
+    Query::all(vec![
+        Query::exists("event_name"),
+        Query::range("timestamp", Some(Value::I64(from)), Some(Value::I64(thru))),
+    ])
+}
+
+/// The attempts that began in a period.
+fn client_attempts(from: i64, thru: i64) -> Query {
+    Query::all(vec![
+        Query::eq("name", Value::string(super::client::ATTEMPT)),
+        Query::range("start", Some(Value::I64(from)), Some(Value::I64(thru))),
+    ])
+}
+
+/// Whether `index` has a record that matches `filter`.
+fn any_since(facade: &SearchFacade, index: &str, filter: Query) -> Result<bool, Error> {
+    let mut request = SearchRequest::new(filter);
+    request.limit = 1;
+    request.skip_total = true;
+    Ok(!facade.search(&Target::Index(index.into()), &request)?.hits.is_empty())
+}
+
+/// Every record of `index` that matches `filter`, in pages by `time` (at most 200,000).
+fn scan(facade: &SearchFacade, index: &str, filter: Query, time: &str) -> Result<Vec<Document>, Error> {
+    let mut request = SearchRequest::new(filter);
+    request.limit = 1000;
+    request.sort = vec![
+        SortField {
+            field: time.into(),
+            descending: false,
+        },
+        SortField {
+            field: "__cursor".into(),
+            descending: false,
+        },
+    ];
+    let mut out = Vec::new();
+    loop {
+        let page = facade.search(&Target::Index(index.into()), &request)?;
+        let complete = page.hits.len() < request.limit;
+        if let Some(last) = page.hits.last() {
+            request.search_after = Some(vec![
+                last.body.get(time).cloned().unwrap_or(Value::Null),
+                Value::string(format!("{}:{}", last.document_id, last.id)),
+            ]);
+        }
+        out.extend(page.hits.into_iter().map(|hit| hit.body));
+        if complete || out.len() >= 200_000 {
+            break;
+        }
+    }
+    Ok(out)
+}
+
+/// One client rollup series: its dimensions, the values of its records and the users they are of.
+type Series = (Vec<(&'static str, String)>, Vec<f64>, HashSet<String>);
+
+/// The client rollup documents of one period from its client events and attempt spans: `moqui.client.events` (a
+/// count by service, version and event name), and by service, version, task, outcome and reason
+/// `moqui.attempt.count`, `moqui.attempt.cost_ms` (a histogram of the attempts' times) and `moqui.attempt.inputs` (of
+/// their input counts), each with how many people its records are of ([`PEOPLE`]).
+pub fn client_rollups(logs: &[Document], spans: &[Document], bucket: i64, width: i64) -> Vec<Document> {
+    let attribute = |document: &Document, key: &str| -> Option<Value> {
+        document.get(key).cloned().or_else(|| match document.get("attributes") {
+            Some(Value::Map(attributes)) => attributes.get(key).cloned(),
+            _ => None,
+        })
+    };
+    let text = |document: &Document, key: &str| {
+        attribute(document, key)
+            .map(|value| moqui_lib::object::to_plain_string(&value))
+            .unwrap_or_default()
+    };
+    // series key -> (dimensions, values)
+    let mut series: BTreeMap<(String, String), Series> = BTreeMap::new();
+    let mut add = |name: &'static str, dimensions: Vec<(&'static str, String)>, value: f64, user: String| {
+        let key = dimensions
+            .iter()
+            .map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let item = series
+            .entry((name.to_string(), key))
+            .or_insert_with(|| (dimensions, Vec::new(), HashSet::new()));
+        item.1.push(value);
+        if !user.is_empty() {
+            item.2.insert(user);
+        }
+    };
+    for log in logs {
+        let event = text(log, "event_name");
+        if event.is_empty() {
+            continue;
+        }
+        add(
+            CLIENT_EVENTS,
+            vec![
+                ("service.name", text(log, "service.name")),
+                ("service.version", text(log, "service.version")),
+                ("event_name", event),
+            ],
+            1.0,
+            text(log, "user.id"),
+        );
+    }
+    let mut tasks: BTreeMap<String, usize> = BTreeMap::new();
+    for span in spans {
+        *tasks.entry(text(span, "moqui.attempt.task")).or_default() += 1;
+    }
+    let mut tasks: Vec<(String, usize)> = tasks.into_iter().collect();
+    // the name decides between tasks of the same count, so the hour done again has the same series
+    tasks.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let kept: HashSet<String> = tasks.into_iter().take(MAX_TASKS).map(|(task, _)| task).collect();
+    for span in spans {
+        let task = text(span, "moqui.attempt.task");
+        let task = if kept.contains(&task) { task } else { "other".into() };
+        let dimensions = vec![
+            ("service.name", text(span, "service.name")),
+            ("service.version", text(span, "service.version")),
+            ("moqui.attempt.task", task),
+            ("moqui.attempt.outcome", text(span, "moqui.attempt.outcome")),
+            ("moqui.attempt.reason", text(span, "moqui.attempt.reason")),
+        ];
+        let user = text(span, "user.id");
+        add(ATTEMPT_COUNT, dimensions.clone(), 1.0, user.clone());
+        let nanos = super::number(span, "duration_nano");
+        add(
+            ATTEMPT_COST,
+            dimensions.clone(),
+            (nanos / 1_000_000.0).max(0.0),
+            user.clone(),
+        );
+        let inputs = attribute(span, "moqui.input.count")
+            .and_then(|value| moqui_lib::object::to_plain_string(&value).parse::<f64>().ok())
+            .filter(|count| count.is_finite() && *count >= 0.0);
+        if let Some(inputs) = inputs {
+            add(ATTEMPT_INPUTS, dimensions, inputs, user);
+        }
+    }
+    series
+        .into_iter()
+        .map(|((name, key), (dimensions, values, users))| {
+            use sha2::Digest as _;
+            let fingerprint = moqui_lib::codec::hex_encode(&sha2::Sha256::digest(format!("{name}\n{key}").as_bytes()));
+            let mut document = Document::default();
+            document.insert("_id".into(), Value::string(format!("{fingerprint}:hour:{bucket}")));
+            document.insert("name".into(), Value::string(&name));
+            document.insert("series_fingerprint".into(), Value::String(fingerprint));
+            document.insert("bucket_start".into(), Value::I64(bucket));
+            document.insert("bucket_end".into(), Value::I64(bucket + width));
+            document.insert("granularity".into(), Value::string("hour"));
+            document.insert("source.name".into(), Value::string("rollup"));
+            document.insert("source.id".into(), Value::string("rollup"));
+            let count = values.len() as i64;
+            let sum: f64 = values.iter().sum();
+            document.insert("count".into(), Value::I64(count));
+            document.insert("sum".into(), Value::F64(sum));
+            let bounds = match name.as_str() {
+                ATTEMPT_COST => Some(COST_BOUNDS),
+                ATTEMPT_INPUTS => Some(INPUT_BOUNDS),
+                _ => None,
+            };
+            match bounds {
+                Some(bounds) => {
+                    document.insert("aggregation".into(), Value::string("histogram"));
+                    document.insert(
+                        "unit".into(),
+                        Value::string(if name == ATTEMPT_COST { "ms" } else { "1" }),
+                    );
+                    let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+                    let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    document.insert("min".into(), Value::F64(min));
+                    document.insert("max".into(), Value::F64(max));
+                    let mut buckets = vec![0_i64; bounds.len() + 1];
+                    for value in &values {
+                        let index = bounds.iter().position(|bound| value <= bound).unwrap_or(bounds.len());
+                        buckets[index] += 1;
+                    }
+                    document.insert(
+                        "bounds".into(),
+                        Value::List(bounds.iter().copied().map(Value::F64).collect()),
+                    );
+                    document.insert(
+                        "buckets".into(),
+                        Value::List(buckets.into_iter().map(Value::I64).collect()),
+                    );
+                }
+                None => {
+                    document.insert("aggregation".into(), Value::string("sum"));
+                    document.insert("unit".into(), Value::string("1"));
+                    document.insert("monotonic".into(), Value::Bool(true));
+                    document.insert("bounds".into(), Value::List(Vec::new()));
+                    document.insert("buckets".into(), Value::List(Vec::new()));
+                }
+            }
+            let mut attributes = Document::default();
+            for (key, value) in dimensions {
+                if !value.is_empty() {
+                    document.insert(key.into(), Value::string(&value));
+                    attributes.insert(key.into(), Value::String(value));
+                }
+            }
+            attributes.insert(PEOPLE.into(), Value::I64(users.len() as i64));
+            document.insert("attributes".into(), Value::Map(attributes));
+            document
+        })
+        .collect()
+}
+
+/// The newest or oldest period of the server's own metrics. The client rollups' are left out: they are written for the hours
+/// up to now whether or not the server's were, so they do not say how far those are done.
 fn boundary(facade: &SearchFacade, granularity: &str, descending: bool) -> Result<Option<i64>, Error> {
-    let mut query = SearchRequest::new(Query::eq("granularity", Value::string(granularity)));
+    let client = [CLIENT_EVENTS, ATTEMPT_COUNT, ATTEMPT_COST, ATTEMPT_INPUTS]
+        .map(Value::string)
+        .to_vec();
+    let mut query = SearchRequest::new(Query::all(vec![
+        Query::eq("granularity", Value::string(granularity)),
+        Query::exclude(Query::is_in("name", client)),
+    ]));
     query.limit = 1;
+    query.skip_total = true;
     query.sort.push(SortField {
         field: "bucket_start".into(),
         descending,
@@ -230,6 +542,7 @@ fn read_period(
         Query::range("bucket_start", Some(Value::I64(start)), Some(Value::I64(end))),
     ]));
     request.limit = 1000;
+    request.skip_total = true;
     request.sort = vec![
         SortField {
             field: "bucket_start".into(),
@@ -358,6 +671,14 @@ fn bucket_time(document: &Document) -> Result<i64, Error> {
     metric_time(document, "bucket_start").ok_or_else(|| Error::new("metric bucket_start is missing or invalid"))
 }
 
+/// A value of a document's `attributes`.
+fn attribute<'a>(document: &'a Document, key: &str) -> Option<&'a Value> {
+    match document.get("attributes") {
+        Some(Value::Map(attributes)) => attributes.get(key),
+        _ => None,
+    }
+}
+
 fn merge(group: &mut Document, document: &Document) -> Result<(), Error> {
     if group.get("aggregation") != document.get("aggregation") {
         return Err(Error::new("cannot merge different metric aggregations"));
@@ -391,6 +712,14 @@ fn merge(group: &mut Document, document: &Document) -> Result<(), Error> {
             .ok()
             .filter(|number| *number >= 0)
     };
+    if let Some(people) = attribute(document, PEOPLE).and_then(integer) {
+        let most = attribute(group, PEOPLE)
+            .and_then(integer)
+            .map_or(people, |of| of.max(people));
+        if let Some(Value::Map(attributes)) = group.get_mut("attributes") {
+            attributes.insert(PEOPLE.into(), Value::I64(most));
+        }
+    }
     let count = group
         .get("count")
         .and_then(integer)

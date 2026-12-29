@@ -1,9 +1,9 @@
-// The HEMP trace on the example component's set (plans/Dev-HEMP.md §3.5, §11 P0's check), through get#HempTrace: from
-// the prototype screen to its activity and from the activity to the screen, over the server's rows and over a memory
-// index of the example component's files (what moqui refs --hemp reads), each file named by its location; a name that
-// is no id answers candidates, never a trace; components with a project is refused. A link through an item's earlier
-// reference (its was) is checked in the trace's Rust tests and over the rows in the host's devaide integration test.
-// No screen is rendered.
+// The HEMP trace on the example component's set (plans/archive/Dev-HEMP.md §3.5, §11 P0's check), through
+// get#HempTrace: from the prototype screen to its activity and from the activity to the screen, over the server's rows
+// and over a memory index of the example component's files (what moqui refs --hemp reads), each file named by its
+// location; a name that is no id answers candidates, never a trace; components with a project is refused. A link
+// through an item's earlier reference (its was) is checked in the trace's Rust tests and over the rows in the host's
+// devaide integration test. No screen is rendered.
 // Run: ./moq test dev-aide --spec HempIndex
 const TRACE = "org.moqui.dev.DevToolsServices.get#HempTrace"
 const SCREEN = "screen:component://example/screen/Gallery/GroupTasksByMilestone.xml"

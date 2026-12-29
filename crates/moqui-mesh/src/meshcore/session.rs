@@ -36,6 +36,12 @@ use super::frame::{encode_frame, Direction, FrameDecoder, FrameTooLong};
 /// The document's timeout for one command.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// The most contacts a radio is believed to have: a companion radio holds some hundreds. As many as a helper lists
+/// (`helper::proto`).
+pub const MAX_CONTACTS: usize = 1024;
+/// How long a whole contact list may take, however steadily its contacts come: the most of them on a slow link.
+pub const CONTACTS_WITHIN: Duration = Duration::from_secs(180);
+
 /// How frames are delimited on the link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Framing {
@@ -67,6 +73,8 @@ pub enum ExchangeError {
     NotConnected,
     /// The command does not fit in a frame.
     TooLong(usize),
+    /// The radio lists more than [`MAX_CONTACTS`].
+    TooManyContacts,
 }
 
 impl fmt::Display for ExchangeError {
@@ -77,6 +85,7 @@ impl fmt::Display for ExchangeError {
             ExchangeError::Timeout => f.write_str("the radio did not answer in time"),
             ExchangeError::NotConnected => f.write_str("the radio is not connected"),
             ExchangeError::TooLong(len) => write!(f, "{}", FrameTooLong(*len)),
+            ExchangeError::TooManyContacts => write!(f, "the radio lists more than {MAX_CONTACTS} contacts"),
         }
     }
 }
@@ -177,6 +186,15 @@ impl Expect {
     }
 }
 
+/// A contact list as it comes.
+struct Gathered {
+    contacts: Vec<Contact>,
+    /// When it must have come whole.
+    until: Instant,
+    /// More than [`MAX_CONTACTS`] came: the rest is read and not kept.
+    over: bool,
+}
+
 struct InFlight<T> {
     /// `None` for the probe sent after a timeout.
     tag: Option<T>,
@@ -184,7 +202,7 @@ struct InFlight<T> {
     expect: Expect,
     deadline: Instant,
     /// `GetContacts` collects here between its start and end frames.
-    contacts: Option<Vec<Contact>>,
+    contacts: Option<Gathered>,
 }
 
 /// One link's exchange. Create a new one, or call [`Session::disconnect`], when the link is opened again.
@@ -270,22 +288,36 @@ impl<T> Session<T> {
         if flight.expect == Expect::Contacts {
             match event {
                 Event::ContactsStart { .. } => {
-                    flight.contacts = Some(Vec::new());
-                    flight.deadline = now + timeout;
+                    let until = now + CONTACTS_WITHIN;
+                    flight.contacts = Some(Gathered {
+                        contacts: Vec::new(),
+                        until,
+                        over: false,
+                    });
+                    flight.deadline = (now + timeout).min(until);
                     return;
                 }
-                // A contact frame keeps a long list alive: the timeout runs from the last one. A contact or end frame
-                // before the start frame is a late answer to another command and is passed on.
+                // A contact frame keeps a long list alive, within CONTACTS_WITHIN: the timeout runs from the last one.
+                // A contact or end frame before the start frame is a late answer to another command and is passed on.
                 Event::Contact(contact) if flight.contacts.is_some() => {
                     if let Some(list) = flight.contacts.as_mut() {
-                        list.push(contact);
+                        list.over = list.over || list.contacts.len() >= MAX_CONTACTS;
+                        if !list.over {
+                            list.contacts.push(contact);
+                        }
+                        flight.deadline = (now + timeout).min(list.until);
                     }
-                    flight.deadline = now + timeout;
                     return;
                 }
                 Event::EndOfContacts { newest } if flight.contacts.is_some() => {
-                    let contacts = flight.contacts.take().unwrap_or_default();
-                    self.finish(Ok(Reply::Contacts { contacts, newest }), now);
+                    let answer = match flight.contacts.take() {
+                        Some(list) if list.over => Err(ExchangeError::TooManyContacts),
+                        list => Ok(Reply::Contacts {
+                            contacts: list.map(|list| list.contacts).unwrap_or_default(),
+                            newest,
+                        }),
+                    };
+                    self.finish(answer, now);
                     return;
                 }
                 other => return self.answer_or_pass(other, now),

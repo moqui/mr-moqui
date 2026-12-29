@@ -19,19 +19,25 @@
 //! no accounts the first administrator's setup). The link holds the factory weakly, as the SSH tasks do: a session over
 //! SSH never keeps a stopped server alive, and its calls then answer that the server is stopping.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use moqui_core::context::{client_text, Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
-use moqui_core::screen::{RenderOptions, RenderOrigin, RenderOutput, PAGE_PATH_HEADER};
+use moqui_core::screen::{
+    RenderOptions, RenderOrigin, RenderOutput, PAGE_PARAMETERS_HEADER, PAGE_PATH_HEADER, SUITE_HEADER,
+};
 use moqui_core::user::CodeLogin;
 use moqui_lib::object::Value;
+use moqui_lib::string::url_encode;
 use moqui_lib::sync::lock;
 use moqui_tui::{
-    counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkError, MenuItem, Messages, Push,
-    PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo, ShellKey,
-    Subscription, TransitionOutcome, ValidationError,
+    counts_of, query_parameters, AdminAccount, AdminSetup, Choice, CodeAsk, LinkCall, LinkError, Look, Mark, MenuItem,
+    Messages, Push, PushSink, Pushes, RawBody, Reply, ScreenLink, ScreenModel, Sendable, ShellAction, ShellInfo,
+    ShellKey, Subscription, TabAsk, TransitionOutcome, ValidationError, Watched, WATCH_TOPIC,
 };
+
+use crate::term::session::Account;
 
 /// Redirects a level or a fragment follows before it gives up: a transition answers its screen with one.
 const FRAGMENT_REDIRECTS: usize = 4;
@@ -52,6 +58,38 @@ pub struct Ask {
     /// For a level above the leaf, the leaf's path (no query): sent as `X-Moqui-Page-Path`, so a level the user may not
     /// open alone answers as that page's frame (docs/security/Attack-Surface-Web.md, "Parent frames"). Empty otherwise.
     pub page: String,
+    /// What the screen shown was opened for, sent as `X-Moqui-Page-Parameters` (docs/ui/Qvt-Client.md, "Page parameters"),
+    /// without what the request names itself. Empty for a screen with none; [`Link`] sets it.
+    pub page_parameters: String,
+    /// The suite of apps the screen shown is of, sent as `X-Moqui-Suite` ("Suites" there). Empty for none; [`Link`] sets it.
+    pub suite: String,
+}
+
+thread_local! {
+    /// What the call on this thread says of the session it is of ([`ScreenLink::call_at`]): a call is made on one thread
+    /// from its first request to its last, so each of them says it without its [`Ask`] naming it.
+    static TAB: RefCell<Option<TabAsk>> = const { RefCell::new(None) };
+}
+
+/// What the requests on this thread say of the session they are of, while it watches for changes.
+pub(crate) fn tab_ask() -> Option<TabAsk> {
+    TAB.with(|tab| tab.borrow().clone())
+}
+
+/// The requests on this thread are of `tab` until this is dropped.
+pub(crate) struct OfTab;
+
+impl OfTab {
+    pub(crate) fn set(tab: &TabAsk) -> Self {
+        TAB.with(|held| *held.borrow_mut() = Some(tab.clone()));
+        Self
+    }
+}
+
+impl Drop for OfTab {
+    fn drop(&mut self) {
+        TAB.with(|held| *held.borrow_mut() = None);
+    }
 }
 
 /// How a [`Link`] reaches the server: in this process ([`InProcess`]) or over HTTP ([`crate::tui_remote::Http`]). Every
@@ -142,6 +180,8 @@ pub(crate) fn create_initial_admin_over<T: Transport + ?Sized>(
         tui: false,
         remember: false,
         page: String::new(),
+        page_parameters: String::new(),
+        suite: String::new(),
     })?;
     // the transition's redirect to the Login screen is its success
     if (300..400).contains(&output.status) {
@@ -212,6 +252,12 @@ pub struct Link<T> {
     transport: T,
     /// The path of the last level that rendered, used to resolve a relative transition or options url.
     last_path: Arc<Mutex<String>>,
+    /// The page parameters the last screen's answer told, by name.
+    page_parameters: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Where an app's offers follow them (`followsPage` of the shell data), those the shell data was asked with.
+    shell_page: Arc<Mutex<Option<BTreeMap<String, String>>>>,
+    /// The suite of the app the shell was last asked for; an app of none stays in it.
+    suite: Arc<Mutex<String>>,
 }
 
 enum NavigationReply {
@@ -221,6 +267,9 @@ enum NavigationReply {
 
 /// The link in this process.
 pub type HostLink = Link<InProcess>;
+
+/// What the user turned off for agents, and the scope of a narrow credential.
+type LinkNarrowing = (Option<Arc<moqui_core::user::withhold::Withheld>>, Option<String>);
 
 /// Each call on the factory's request pool, in a fresh execution context logged in as the link's user.
 #[derive(Clone)]
@@ -233,6 +282,8 @@ pub struct InProcess {
     /// The client's address (the SSH peer, the browser terminal's request), which a login checks `ipAllowed`
     /// against; with none, an account held to one is refused, as for any credential's sign-in.
     client_ip: Arc<Mutex<String>>,
+    /// The client came through an edge node's tunnel, which named that address.
+    via_edge: Arc<std::sync::atomic::AtomicBool>,
     /// The origin, transition gate and read fence of each render (plans/archive/LLM-A2A-Assist.md 4.7): a person's terminal,
     /// unless the owner of the link says otherwise (`agent-apps`, an agent's screen session).
     options: Arc<Mutex<RenderOptions>>,
@@ -252,9 +303,18 @@ pub struct InProcess {
     /// for a web sign-in ([`moqui_core::web::take_auth_failure`]): the SSH dialog counts it toward web protection's ban
     /// (plans/archive/Runtime-Config.md §3.9), and no other refusal (an expired password, a disabled account, a failure).
     invalid_login: Arc<std::sync::atomic::AtomicBool>,
+    /// The standing of the password the last login proved ([`HostLink::take_password_standing`]).
+    standing: Arc<Mutex<Option<moqui_core::user::PasswordStanding>>>,
+    /// The sign-in attempt the last code was sent for ([`moqui_core::user::send_login_code`]), until a login ends it.
+    code_attempt: Arc<Mutex<Option<String>>>,
     /// What the user turned off for agents, set on each call's context after its login: an agent's screen session of
-    /// a drawer or terminal run ([`HostLink::set_withheld`]). None for a person's own terminal.
-    withheld: Arc<Mutex<Option<Arc<moqui_core::user::withhold::Withheld>>>>,
+    /// a drawer or terminal run, and the scope it goes by ([`HostLink::set_narrowing`]). None for a person's own terminal.
+    narrowing: Arc<Mutex<LinkNarrowing>>,
+    /// The scope of the narrow credential the link's session was opened with ([`Account::scope`]), which each call keeps.
+    scope: Option<String>,
+    /// What stands for the link where a browser has its session, for what its screens watch
+    /// ([`moqui_core::watch::of_link`]). Of this process, and never sent.
+    link: Arc<str>,
 }
 
 impl<T: Transport> Link<T> {
@@ -262,6 +322,9 @@ impl<T: Transport> Link<T> {
         Self {
             transport,
             last_path: Arc::new(Mutex::new(String::new())),
+            page_parameters: Arc::default(),
+            shell_page: Arc::default(),
+            suite: Arc::default(),
         }
     }
 
@@ -275,8 +338,21 @@ impl<T: Transport> Link<T> {
     ///
     /// Returns [`LinkError::Remote`] when the menu request fails or the body is not a JSON array.
     pub fn menu(&self, path: &str) -> Result<Vec<MenuItem>, LinkError> {
-        let output = self.transport.send(Ask::get(menu_url(path)))?;
+        let output = self.send(Ask::get(menu_url(path)))?;
         menu_from(&output)
+    }
+
+    /// Send `ask` with what the screen shown was opened for, but for what the request names itself: a form's own hidden
+    /// value is that of the screen it was drawn in.
+    fn send(&self, mut ask: Ask) -> Result<RenderOutput, LinkError> {
+        ask.page_parameters = lock(&self.page_parameters)
+            .iter()
+            .filter(|(name, value)| !value.is_empty() && ask.parameters.get(*name).is_none_or(String::is_empty))
+            .map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value)))
+            .collect::<Vec<_>>()
+            .join("&");
+        ask.suite.clone_from(&lock(&self.suite));
+        self.transport.send(ask)
     }
 
     fn absolute(&self, url: &str) -> String {
@@ -298,7 +374,7 @@ impl<T: Transport> Link<T> {
         for _ in 0..FRAGMENT_REDIRECTS {
             let mut ask = self.tui_ask(path.clone(), &parameters, true);
             ask.page = page.to_string();
-            let output = self.transport.send(ask)?;
+            let output = self.send(ask)?;
             if !(300..400).contains(&output.status) && is_attachment(&output) {
                 check_status(&output)?;
                 return Ok(NavigationReply::Attachment(raw_body(output)));
@@ -313,6 +389,11 @@ impl<T: Transport> Link<T> {
             model.messages = carried;
             if page.is_empty() {
                 *lock(&self.last_path) = model.screen.path.clone();
+                if let Some(told) = output.header(PAGE_PARAMETERS_HEADER) {
+                    lock(&self.page_parameters).extend(moqui_core::web::form_pairs(told));
+                }
+                let now = lock(&self.page_parameters).clone();
+                model.shell_again = lock(&self.shell_page).as_ref().is_some_and(|asked| *asked != now);
             }
             return Ok(NavigationReply::Screen(Box::new(model)));
         }
@@ -332,7 +413,7 @@ impl<T: Transport> Link<T> {
         parameters: &BTreeMap<String, String>,
         remember: bool,
     ) -> Result<RenderOutput, LinkError> {
-        self.transport.send(self.tui_ask(path, parameters, remember))
+        self.send(self.tui_ask(path, parameters, remember))
     }
 
     fn tui_ask(&self, path: String, parameters: &BTreeMap<String, String>, remember: bool) -> Ask {
@@ -344,7 +425,52 @@ impl<T: Transport> Link<T> {
             tui: true,
             remember,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
+    }
+
+    /// What a part of a session's screen shows now: its level or fragment asked again, with nothing kept of the answer
+    /// here or on the server.
+    fn look(&self, call: &LinkCall) -> Result<Watched, LinkError> {
+        Ok(match self.look_at(call)? {
+            Some(output) => watched_of(&output, &output.body_text()),
+            None => Watched {
+                mark: Mark::Refused,
+                look: None,
+            },
+        })
+    }
+
+    /// The answer a look gets, none when the server cannot answer one quietly.
+    fn look_at(&self, call: &LinkCall) -> Result<Option<RenderOutput>, LinkError> {
+        let none = String::new();
+        let (url, parameters, page) = match call {
+            LinkCall::Level { path, parameters } => (path, parameters, &none),
+            LinkCall::Parent { path, page, parameters } => (path, parameters, page),
+            LinkCall::Fragment { url, parameters } => (url, parameters, &none),
+            _ => return Err(LinkError::Missing("a look at a part".to_string())),
+        };
+        let url = self.absolute(url);
+        let (path, query) = split_query(&url);
+        let mut asked = query.map(query_parameters).unwrap_or_default();
+        asked.extend(parameters.clone());
+        let mut path = path.to_string();
+        for _ in 0..FRAGMENT_REDIRECTS {
+            let mut ask = self.tui_ask(path.clone(), &asked, false);
+            ask.page.clone_from(page);
+            let output = self.send(ask)?;
+            if Mark::of(output.header(moqui_core::watch::WATCHED_HEADER)) == Mark::Refused {
+                return Ok(None);
+            }
+            if let Some(redirect) = redirect_of(&output)? {
+                (path, asked) = (redirect.path, redirect.parameters);
+                continue;
+            }
+            check_status(&output)?;
+            return Ok(Some(output));
+        }
+        Err(LinkError::Remote(format!("{url} redirected too many times")))
     }
 
     /// `url` (a query included) with `parameters` over it, `method` or else `default`.
@@ -365,6 +491,8 @@ impl<T: Transport> Link<T> {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -379,6 +507,8 @@ impl Ask {
             tui: false,
             remember: false,
             page: String::new(),
+            page_parameters: String::new(),
+            suite: String::new(),
         }
     }
 }
@@ -396,6 +526,7 @@ impl HostLink {
             user: Arc::new(Mutex::new(None)),
             user_id: Arc::new(Mutex::new(None)),
             client_ip: Arc::new(Mutex::new(String::new())),
+            via_edge: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             options: Arc::new(Mutex::new(RenderOptions {
                 origin: RenderOrigin::Terminal,
                 ..RenderOptions::default()
@@ -404,14 +535,25 @@ impl HostLink {
             attributes: Arc::new(Mutex::new(BTreeMap::new())),
             listener: crate::term::Origin::default(),
             invalid_login: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            withheld: Arc::new(Mutex::new(None)),
+            standing: Arc::new(Mutex::new(None)),
+            code_attempt: Arc::new(Mutex::new(None)),
+            narrowing: Arc::default(),
+            scope: None,
+            link: {
+                static LINKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                Arc::from(LINKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed).to_string())
+            },
         })
     }
 
-    /// Narrow the next calls by what the user turned off for agents (an agent's screen session of a drawer or terminal
-    /// run; `None` lifts it). Its siblings share it.
-    pub fn set_withheld(&self, withheld: Option<Arc<moqui_core::user::withhold::Withheld>>) {
-        *lock(&self.transport.withheld) = withheld;
+    /// Narrow the next calls by what the user turned off for agents and by the scope of the narrow credential the run
+    /// goes by (an agent's screen session of a drawer or terminal run; `None` lifts each). Its siblings share it.
+    pub fn set_narrowing(
+        &self,
+        withheld: Option<Arc<moqui_core::user::withhold::Withheld>>,
+        floor_scope: Option<String>,
+    ) {
+        *lock(&self.transport.narrowing) = (withheld, floor_scope);
     }
 
     /// Whether the last login or code request was refused for credentials that were not valid; taken once.
@@ -419,6 +561,11 @@ impl HostLink {
         self.transport
             .invalid_login
             .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    /// What the last login's password stood on, for a transport that asks again while its connection is open; taken once.
+    pub(crate) fn take_password_standing(&self) -> Option<moqui_core::user::PasswordStanding> {
+        lock(&self.transport.standing).take()
     }
 
     /// The link with its calls marked as come over `listener` (`SSH`), which each call's context says
@@ -454,6 +601,9 @@ impl HostLink {
                 ..self.transport.clone()
             },
             last_path: Arc::clone(&self.last_path),
+            page_parameters: Arc::clone(&self.page_parameters),
+            shell_page: Arc::clone(&self.shell_page),
+            suite: Arc::clone(&self.suite),
         }
     }
 
@@ -473,6 +623,15 @@ impl HostLink {
         self
     }
 
+    /// Whether the client came through an edge node's tunnel, so its address is never this machine's.
+    #[must_use]
+    pub fn through_edge(self, via_edge: bool) -> Self {
+        self.transport
+            .via_edge
+            .store(via_edge, std::sync::atomic::Ordering::Release);
+        self
+    }
+
     /// A link already logged in as `username`: `moqui tui --user` on a dev instance, and the tests.
     pub fn as_user(factory: &Arc<ExecutionContextFactory>, username: impl Into<String>) -> Self {
         Self::weak_as_user(Arc::downgrade(factory), username)
@@ -483,6 +642,26 @@ impl HostLink {
         let link = Self::weak(factory);
         *lock(&link.transport.user) = Some(username.into());
         link
+    }
+
+    /// [`Self::weak_as_user`] of an account the caller knows by its id too: each call, the first as well, is that
+    /// account's or is refused.
+    pub(crate) fn weak_as_account(factory: Weak<ExecutionContextFactory>, account: &Account) -> Self {
+        let mut link = Self::weak_as_user(factory, account.name.clone());
+        link.transport.scope.clone_from(&account.scope);
+        *lock(&link.transport.user_id) = Some(account.id.clone());
+        link
+    }
+
+    /// The account the link is logged in as, once its login or a first call said which.
+    pub(crate) fn account(&self) -> Option<Account> {
+        let name = lock(&self.transport.user).clone()?;
+        let id = lock(&self.transport.user_id).clone()?;
+        Some(Account {
+            id,
+            name,
+            scope: self.transport.scope.clone(),
+        })
     }
 }
 
@@ -509,12 +688,17 @@ impl InProcess {
     {
         let factory = self.factory()?;
         let client_ip = lock(&self.client_ip).clone();
+        let via_edge = self.via_edge.load(std::sync::atomic::Ordering::Acquire);
         let listener = self.listener.get();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::with_client_ip(&client_ip, work)
+                if via_edge {
+                    moqui_core::user::with_edge_client_ip(&client_ip, work)
+                } else {
+                    moqui_core::user::with_client_ip(&client_ip, work)
+                }
             })
             .map_err(link_error)?;
         match rx.recv() {
@@ -537,18 +721,25 @@ impl InProcess {
         let factory = self.factory()?;
         let user_id = Arc::clone(&self.user_id);
         let listener = self.listener.get();
-        let withheld = lock(&self.withheld).clone();
+        let (withheld, floor_scope) = lock(&self.narrowing).clone();
+        let scope = self.scope.clone();
         let rx = factory
             .request_pool()
             .try_submit(Arc::clone(&factory), move || {
                 mark_listener(listener);
-                moqui_core::user::internal_login_user(&username)?;
+                moqui_core::user::internal_login_scoped(&username, scope.as_deref())?;
                 // after the login and before the render's frames
-                if withheld.is_some() {
-                    moqui_core::user::withhold::set_withheld(withheld);
-                }
+                moqui_core::user::withhold::set_narrowing(withheld, floor_scope.as_deref());
                 let id = moqui_core::user::current_user_id()?;
-                *lock(&user_id) = id;
+                {
+                    // the account the link signed in as; a username given to another since is not this user's
+                    let mut known = lock(&user_id);
+                    if known.is_some() && *known != id {
+                        moqui_core::user::logout_local()?;
+                        return Err(Error::new("this account has another username now; sign in again"));
+                    }
+                    *known = id;
+                }
                 work()
             })
             .map_err(link_error)?;
@@ -566,12 +757,17 @@ impl Transport for InProcess {
         let values = value_map(&ask.parameters);
         let options = lock(&self.options).clone();
         let gated = options.gate != moqui_core::screen::TransitionGate::Open;
+        let told = ask.json && !options.origin.is_agent();
         let attributes = Arc::clone(&self.attributes);
+        let tab = tab_ask();
+        let link = Arc::clone(&self.link);
         let output = self.on_pool(move || {
             let kept = lock(&attributes).clone();
             for (name, value) in &kept {
                 moqui_core::user::set_session_attribute_json(name, Some(value.clone()));
             }
+            // after what it is given above, as a look for changes sets no session attribute
+            let watched = tab.as_ref().map(|tab| moqui_core::watch::of_link(&link, tab.check));
             // The render's request is the thread's, as a served one is: a transition that writes its own response
             // (`ec.web.response`, a download) has one, as over HTTP.
             let mut render = moqui_core::screen::make_render(&factory)
@@ -589,7 +785,26 @@ impl Transport for InProcess {
             if !ask.page.is_empty() {
                 render = render.header(PAGE_PATH_HEADER, page_path_header(&ask.page));
             }
+            if !ask.page_parameters.is_empty() {
+                render = render.header(PAGE_PARAMETERS_HEADER, ask.page_parameters);
+            }
+            if !ask.suite.is_empty() {
+                render = render.header(SUITE_HEADER, ask.suite);
+            }
+            if let Some(tab) = &tab {
+                render = render.header(moqui_core::watch::TAB_HEADER, tab.header.clone());
+            }
             let rendered = render.render();
+            if watched.is_some_and(|watched| watched.refused()) {
+                return Ok(RenderOutput {
+                    status: 200,
+                    headers: vec![(moqui_core::watch::WATCHED_HEADER.to_string(), "refused".to_string())],
+                    body: Vec::new(),
+                });
+            }
+            if tab.is_some_and(|tab| tab.check) {
+                return rendered;
+            }
             let after: BTreeMap<String, serde_json::Value> = moqui_core::user::session_attribute_values()
                 .into_iter()
                 .filter(|(name, _)| !name.starts_with("moqui."))
@@ -605,7 +820,14 @@ impl Transport for InProcess {
             }
             drop(shared);
             rendered
-        })?;
+        });
+        // a refusal the transition threw comes as an error, not in an answer the server told in words
+        let output = match output {
+            Err(LinkError::Remote(text)) if told => {
+                return Err(LinkError::Remote(moqui_core::web::refusal_codes::in_words(&text)))
+            }
+            output => output?,
+        };
         if gated && output.status == 409 {
             if let Ok(body) = serde_json::from_str::<serde_json::Value>(&output.body_text()) {
                 if body.get("heldWrite").is_some() {
@@ -617,19 +839,36 @@ impl Transport for InProcess {
     }
 
     /// The password, and for an account with a second factor the code, in one request: each call is its own context,
-    /// so nothing is left pre-authenticated between the dialog's tries.
+    /// so nothing is left pre-authenticated between the dialog's tries; a sent code's attempt is kept here for it.
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
         let (name, secret, code) = (username.to_string(), password.to_string(), code.to_string());
         let invalid = Arc::clone(&self.invalid_login);
-        let answer = self.on_pool_anonymous(move || {
-            let answer = moqui_core::user::login_with_code(&name, &secret, &code);
+        let attempt = lock(&self.code_attempt).clone();
+        let kept = Arc::clone(&self.standing);
+        let (answer, user_id) = self.on_pool_anonymous(move || {
+            let standing = moqui_core::user::PasswordStanding::of(&name)?;
+            let answer = moqui_core::user::login_with_code(&name, &secret, &code, attempt.as_deref());
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(answer.is_err() && refused, std::sync::atomic::Ordering::Release);
-            answer
+            // the account that logged in, read where it did: by a later call the username may be another's
+            let user_id = moqui_core::user::current_user_id()?;
+            // the terminal is for the organization's people (`crate::term`): told once the password, and the code, are right
+            if matches!(answer, Ok(CodeLogin::LoggedIn))
+                && moqui_core::user::is_outside_account(user_id.as_deref().unwrap_or_default())
+            {
+                return Err(Error::new(crate::term::NOT_OPEN));
+            }
+            *lock(&kept) = standing.filter(|_| matches!(answer, Ok(CodeLogin::LoggedIn)));
+            Ok((answer?, user_id))
         })?;
         match answer {
             CodeLogin::LoggedIn => {
+                let Some(user_id) = user_id.filter(|id| !id.is_empty()) else {
+                    return Err(LinkError::Remote("the sign-in did not say whose it is".into()));
+                };
+                *lock(&self.user_id) = Some(user_id);
                 *lock(&self.user) = Some(username.to_string());
+                *lock(&self.code_attempt) = None;
                 Ok(())
             }
             CodeLogin::CodeNeeded { text, sendable } => Err(LinkError::Code(CodeAsk {
@@ -648,13 +887,14 @@ impl Transport for InProcess {
     fn send_code(&self, username: &str, password: &str, factor: &str) -> Result<String, LinkError> {
         let (name, secret, id) = (username.to_string(), password.to_string(), factor.to_string());
         let invalid = Arc::clone(&self.invalid_login);
-        self.on_pool_anonymous(move || {
+        let attempt = self.on_pool_anonymous(move || {
             // a full password check, counted as a login's is
             let sent = moqui_core::user::send_login_code(&name, &secret, &id);
             let refused = moqui_core::web::take_auth_failure();
             invalid.store(sent.is_err() && refused, std::sync::atomic::Ordering::Release);
             sent
         })?;
+        *lock(&self.code_attempt) = Some(attempt);
         Ok(factor.to_string())
     }
 
@@ -702,13 +942,21 @@ impl Transport for InProcess {
     }
 
     /// The notification topic of this process, filtered to the link's user as `/notws` filters a socket's, and the
-    /// CalcGrid rooms' frames through a sink beside the sockets' (`notws::calc::LinkFrames`), with a socket's checks.
+    /// CalcGrid rooms' frames through a sink beside the sockets' (`notws::calc::LinkFrames`), with a socket's checks, as
+    /// what Entity Watch says of its screens (`notws::link::LinkWatch`).
     fn subscribe(&self, sink: PushSink) -> Option<Subscription> {
         let frames_sink = Arc::clone(&sink);
         let frames = LinkFrames::start(
             Weak::clone(&self.factory),
             Arc::clone(&self.user_id),
             Box::new(move |frame: &serde_json::Value| frames_sink(frame_push(frame))),
+        );
+        let watch_sink = Arc::clone(&sink);
+        let watch = LinkWatch::start(
+            Weak::clone(&self.factory),
+            Arc::clone(&self.link),
+            Arc::clone(&self.user_id),
+            Box::new(move |frame: &serde_json::Value| watch_sink(socket_push(frame))),
         );
         let user_id = Arc::clone(&self.user_id);
         let listener = move |message: &moqui_core::notify::TopicMessage| {
@@ -728,6 +976,7 @@ impl Transport for InProcess {
             Ok(subscription) => Some(Box::new(InProcessPushes {
                 _notifications: subscription,
                 frames,
+                watch,
             })),
             Err(err) => {
                 tracing::warn!("TUI notifications not pushed: {err}");
@@ -737,19 +986,25 @@ impl Transport for InProcess {
     }
 }
 
-/// The in-process link's subscription: the notifications, and the rooms' frames when the host has the rooms.
+/// The in-process link's subscription: the notifications, the rooms' frames when the host has the rooms, and Entity
+/// Watch's.
 struct InProcessPushes {
     _notifications: moqui_core::notify::Subscription,
     frames: LinkFrames,
+    watch: LinkWatch,
 }
 
 impl Pushes for InProcessPushes {
     fn takes_frames(&self) -> bool {
-        self.frames.takes_frames()
+        self.frames.takes_frames() || LinkWatch::TAKES
     }
 
     fn frame(&self, frame: serde_json::Value) -> bool {
-        self.frames.send(frame)
+        if LinkWatch::takes(&frame) {
+            self.watch.send(&frame)
+        } else {
+            self.frames.send(frame)
+        }
     }
 }
 
@@ -774,9 +1029,16 @@ pub(crate) fn frame_push(frame: &serde_json::Value) -> Push {
 }
 
 /// What came on a notification socket: a room's frame (on a `calc:` topic, with no message of its own, which a
-/// notification always has), else a notification.
+/// notification always has), a message of Entity Watch (`watch`), else a notification.
 pub(crate) fn socket_push(body: &serde_json::Value) -> Push {
-    if json_field(body, "topic").starts_with("calc:") && body.get("message").is_none() {
+    if body.get("message").is_some() {
+        push_of(body)
+    } else if body.get("watch").is_some() || body.get("form").is_some() {
+        Push {
+            topic: WATCH_TOPIC.to_string(),
+            ..frame_push(body)
+        }
+    } else if json_field(body, "topic").starts_with("calc:") {
         frame_push(body)
     } else {
         push_of(body)
@@ -820,7 +1082,7 @@ impl<T: Transport> ScreenLink for Link<T> {
         parameters: &BTreeMap<String, String>,
     ) -> Result<serde_json::Value, LinkError> {
         let ask = self.ask(url, method, "GET", parameters, true);
-        let result = self.transport.send(ask).and_then(|output| {
+        let result = self.send(ask).and_then(|output| {
             check_status(&output)?;
             let text = output.body_text();
             Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::String(text)))
@@ -856,7 +1118,7 @@ impl<T: Transport> ScreenLink for Link<T> {
 
     /// A file: an export, as the server renders it, with its type and name.
     fn raw(&self, url: &str, parameters: &BTreeMap<String, String>) -> Result<RawBody, LinkError> {
-        let output = self.transport.send(self.ask(url, "", "GET", parameters, false))?;
+        let output = self.send(self.ask(url, "", "GET", parameters, false))?;
         check_status(&output)?;
         Ok(raw_body(output))
     }
@@ -867,13 +1129,13 @@ impl<T: Transport> ScreenLink for Link<T> {
         method: &str,
         fields: &BTreeMap<String, String>,
     ) -> Result<TransitionOutcome, LinkError> {
-        let output = self.transport.send(self.ask(url, method, "POST", fields, true))?;
+        let output = self.send(self.ask(url, method, "POST", fields, true))?;
         transition_outcome(&self.absolute(url), fields, &output)
     }
 
     /// A transition that writes its own attachment (`DocumentExport.json`) answers with the file.
     fn transition_reply(&self, url: &str, method: &str, fields: &BTreeMap<String, String>) -> Reply {
-        let output = match self.transport.send(self.ask(url, method, "POST", fields, true)) {
+        let output = match self.send(self.ask(url, method, "POST", fields, true)) {
             Ok(output) => output,
             Err(err) => return Reply::Transition(Err(err)),
         };
@@ -910,11 +1172,24 @@ impl<T: Transport> ScreenLink for Link<T> {
             Err(LinkError::Auth(text)) => return Err(LinkError::Auth(text)),
             Err(err) => tracing::warn!("TUI menu for {path} failed: {err}"),
         }
-        let output = self.transport.send(Ask::get("/shellData".to_string()))?;
-        match serde_json::from_str::<serde_json::Value>(&output.body_text()) {
+        let mut asked = lock(&self.page_parameters).clone();
+        let mut output = self.send(Ask::get("/shellData".to_string()))?;
+        let mut data = serde_json::from_str::<serde_json::Value>(&output.body_text());
+        let follows = data.as_ref().is_ok_and(follows_page);
+        let now = lock(&self.page_parameters).clone();
+        if follows && now != asked {
+            // the screen's answer came meanwhile, and says what it is opened for
+            output = self.send(Ask::get("/shellData".to_string()))?;
+            data = serde_json::from_str(&output.body_text());
+            asked = now;
+        }
+        *lock(&self.shell_page) = follows.then_some(asked);
+        match data {
             Ok(data) => {
                 tui_values(&data, &mut shell);
-                shell_values(&data, &mut shell);
+                let suite = suite_at(&data, path, &lock(&self.suite));
+                shell_values(&data, &suite, &mut shell);
+                *lock(&self.suite) = suite;
             }
             Err(err) => tracing::warn!("TUI shell data was not JSON: {err}"),
         }
@@ -922,6 +1197,10 @@ impl<T: Transport> ScreenLink for Link<T> {
     }
 
     fn login(&self, username: &str, password: &str, code: &str) -> Result<(), LinkError> {
+        // what a screen was opened for, and its suite, are of the user who had it open
+        lock(&self.page_parameters).clear();
+        *lock(&self.shell_page) = None;
+        lock(&self.suite).clear();
         self.transport.login(username, password, code)
     }
 
@@ -939,6 +1218,27 @@ impl<T: Transport> ScreenLink for Link<T> {
 
     fn subscribe(&self, sink: PushSink) -> Option<Subscription> {
         self.transport.subscribe(sink)
+    }
+
+    fn call_at(&self, call: &LinkCall, tab: &TabAsk) -> Reply {
+        let _tab = OfTab::set(tab);
+        if tab.check && tab.live {
+            let answer = self.look_at(call).and_then(|output| match output {
+                Some(output) => model_from(&output),
+                None => Ok(ScreenModel {
+                    watched: Some(Box::new(Watched {
+                        mark: Mark::Refused,
+                        look: None,
+                    })),
+                    ..ScreenModel::default()
+                }),
+            });
+            Reply::Fragment(answer)
+        } else if tab.check {
+            Reply::Looked(self.look(call))
+        } else {
+            self.call(call)
+        }
     }
 }
 
@@ -1112,7 +1412,21 @@ fn carry(carried: &mut Messages, more: Messages) {
 fn model_from(output: &RenderOutput) -> Result<ScreenModel, LinkError> {
     check_status(output)?;
     let text = output.body_text();
-    ScreenModel::from_json(&text).map_err(|err| LinkError::Remote(format!("{err}: {}", snippet(&text))))
+    let mut model =
+        ScreenModel::from_json(&text).map_err(|err| LinkError::Remote(format!("{err}: {}", snippet(&text))))?;
+    if tab_ask().is_some() {
+        model.watched = Some(Box::new(watched_of(output, &text)));
+    }
+    Ok(model)
+}
+
+/// What the server says of an answer whose text is `text`, and what it shows when it can be asked again.
+fn watched_of(output: &RenderOutput, text: &str) -> Watched {
+    let mark = Mark::of(output.header(moqui_core::watch::WATCHED_HEADER));
+    Watched {
+        mark,
+        look: (mark == Mark::Watched).then(|| Look::of(text)).flatten(),
+    }
 }
 
 /// A screen rendered in place of a transition: show that screen with the posted fields.
@@ -1429,11 +1743,53 @@ fn tui_values(data: &serde_json::Value, shell: &mut ShellInfo) {
     shell.keys = string_map(tui.get("keys"));
 }
 
-/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data.
-fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
+/// Whether an app of the shell data offers what follows the page parameters.
+fn follows_page(data: &serde_json::Value) -> bool {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    apps.is_some_and(|apps| apps.iter().any(|app| app["followsPage"] == true))
+}
+
+/// The suite of the screen at `path`, as the browser settles it: its app's; for an app of every suite the one `kept`, where
+/// the user came from, else the user's only one. Empty where no app says one.
+fn suite_at(data: &serde_json::Value, path: &str, kept: &str) -> String {
+    let apps = data.get("apps").and_then(serde_json::Value::as_array);
+    let apps = apps.map(Vec::as_slice).unwrap_or_default();
+    let name = path
+        .strip_prefix("/apps/")
+        .or_else(|| path.strip_prefix("/qapps/"))
+        .and_then(|rest| rest.split(['/', '?']).next())
+        .unwrap_or_default();
+    let current = apps.iter().find(|app| json_field(app, "name") == name);
+    let own = current.map(|app| json_field(app, "suite")).unwrap_or_default();
+    if !own.is_empty() {
+        return own;
+    }
+    let mut suites: Vec<String> = apps.iter().map(|app| json_field(app, "suite")).collect();
+    suites.retain(|suite| !suite.is_empty());
+    suites.sort();
+    suites.dedup();
+    match suites.as_slice() {
+        _ if suites.iter().any(|suite| suite == kept) => kept.to_string(),
+        [only] => only.clone(),
+        _ => String::new(),
+    }
+}
+
+/// The apps, their quick create items and palette actions, the tray's screens and the counts of the shell data, for a screen of
+/// `suite` (empty for none): without the apps of another, and with the suite's own tray and counts where it has them.
+fn shell_values(data: &serde_json::Value, suite: &str, shell: &mut ShellInfo) {
     let list =
         |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let own = data.get("suites").and_then(|suites| suites.get(suite));
+    if own.is_some() {
+        shell.suite = suite.to_string();
+    }
     for app in list(data.get("apps")) {
+        let of = json_field(&app, "suite");
+        if !suite.is_empty() && !of.is_empty() && of != suite {
+            shell.other_apps.push(json_field(&app, "name"));
+            continue;
+        }
         let title = json_field(&app, "title");
         let path = json_field(&app, "path");
         // the app's name, as the browser matches it to the current app; else the last name of its path (`/qapps/<name>`)
@@ -1495,7 +1851,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(values) = data.get("shell") {
+    if let Some(values) = own.unwrap_or(data).get("shell") {
         for (key, label) in [
             ("trayToday", "Today"),
             ("trayChat", "Chat"),
@@ -1508,7 +1864,7 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
             }
         }
     }
-    if let Some(counts) = data.get("counts").filter(|counts| !counts.is_null()) {
+    if let Some(counts) = own.unwrap_or(data).get("counts").filter(|counts| !counts.is_null()) {
         shell.counts = counts_of(counts);
     }
     shell.drawer_open = data
@@ -1524,6 +1880,17 @@ fn shell_values(data: &serde_json::Value, shell: &mut ShellInfo) {
         .and_then(|tui| tui.get("keyScheme"))
         .and_then(serde_json::Value::as_str)
         .and_then(moqui_tui::KeyScheme::parse);
+    shell.entity_watch = data
+        .get("tui")
+        .and_then(|tui| tui.get("entityWatch"))
+        .and_then(serde_json::Value::as_bool);
+    let text = |name: &str| data.get("tui")?.get(name)?.as_str().filter(|text| !text.is_empty());
+    let (thousands, decimal) = moqui_lib::format::separators(text("locale").unwrap_or("en_US"));
+    shell.locale = moqui_tui::Locale {
+        decimal: decimal.to_string(),
+        thousands: thousands.to_string(),
+        zone: text("timeZone").and_then(|name| jiff::tz::TimeZone::get(name).ok()),
+    };
 }
 
 /// The path and query of a redirect's location: a full url keeps what follows its host.
@@ -1626,6 +1993,34 @@ fn split_segments(path: &str) -> Vec<&str> {
 /// the link's sheets poll.
 #[cfg(feature = "axum")]
 use crate::notws::calc::LinkFrames;
+#[cfg(feature = "axum")]
+use crate::notws::link::LinkWatch;
+
+/// Entity Watch for the in-process link: none in a host that serves no sockets, whose news nobody sends.
+#[cfg(not(feature = "axum"))]
+struct LinkWatch;
+
+#[cfg(not(feature = "axum"))]
+impl LinkWatch {
+    const TAKES: bool = false;
+
+    fn start(
+        _factory: Weak<ExecutionContextFactory>,
+        _link: Arc<str>,
+        _user: Arc<Mutex<Option<String>>>,
+        _deliver: Box<dyn Fn(&serde_json::Value) + Send + Sync>,
+    ) -> Self {
+        Self
+    }
+
+    fn takes(_frame: &serde_json::Value) -> bool {
+        false
+    }
+
+    fn send(&self, _frame: &serde_json::Value) -> bool {
+        false
+    }
+}
 
 #[cfg(not(feature = "axum"))]
 struct LinkFrames;

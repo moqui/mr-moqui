@@ -83,13 +83,14 @@ return function render(_ctx, _cache) {
                 _createVNode(_component_q_item_section, null, {
                   default: _withCtx(() => [
                     _createElementVNode("a", {
-                      href: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
-                      disable: _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
+                      href: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?undefined:(_ctx.$mq.url('/Parity/viewProduct',{},null)),
+                      disable: _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
                       class: "m-link-text",
                       "data-browser-navigation": "",
-                      "aria-disabled": _ctx.$scope['mqDisable_d14bcc72f43629e9']!==false,
-                      tabindex: (_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false)?-1:undefined,
-                      onClick: $event => ((_ctx.$scope['mqDisable_d14bcc72f43629e9']!==false) && $event.preventDefault())
+                      "data-recent-auth": "",
+                      "aria-disabled": _ctx.$scope['mqDisable_d547c56c2a3cd885']!==false,
+                      tabindex: (_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false)?-1:undefined,
+                      onClick: $event => ((_ctx.$scope['mqDisable_d547c56c2a3cd885']!==false) && $event.preventDefault())
                     }, [
                       _createElementVNode("span", {
                         textContent: _toDisplayString(_ctx.ec.l10n.localize('View it'))
@@ -163,7 +164,7 @@ return function render(_ctx, _cache) {
             action: "/Parity/saveProduct",
             disable: _ctx.$scope['mqDisable_793d9afdc084181c']!==false,
             "read-only": "",
-            "fields-initial": {'productName':_ctx.$mq.str(_ctx.$scope['productName']),'price':_ctx.$mq.str(_ctx.$scope['price']),'note':_ctx.$mq.str(_ctx.$scope['note']),'moquiFormName':'ProductForm'}
+            "fields-initial": {'productName':_ctx.$mq.dflt(_ctx.$scope['mqPlain_e2f008d602184903'],_ctx.$mq.str(_ctx.$scope['productName'])),'price':_ctx.$mq.dflt(_ctx.$scope['mqPlain_de29a2105131ed0c'],_ctx.$mq.str(_ctx.$scope['price'])),'note':_ctx.$mq.str(_ctx.$scope['note']),'moquiFormName':'ProductForm'}
           }, {
             default: _withCtx((formProps) => [
               _createVNode(_component_q_list, {
@@ -249,11 +250,11 @@ return function render(_ctx, _cache) {
       name: "EditList",
       id: "EditList",
       action: "/Parity/saveProduct",
-      disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
-      "disable-key": "mqDisable_6e8ee364ab4dc5de",
+      disable: _ctx.$scope['mqDisable_bede78d38aa7b5ea']!==false,
+      "disable-key": "mqDisable_bede78d38aa7b5ea",
       "list-name": "itemsForEdit",
       "column-names": [['itemId'],['name'],['go']],
-      "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_2e2888dee5ba2b1c'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9c6a5fdf17587e16'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
+      "special-rows": {first:{action:'/Parity/createItem',initial:(_ctx) => ({'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_5e4573eade168e83'],_ctx.$mq.str(_ctx.$scope['itemId'])),'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_4db93e89e103844d'],_ctx.$mq.str(_ctx.$scope['name'])),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_d5d726d6b1e19ea8'],_ctx.$mq.str(_ctx.$mq.dflt(_ctx.$scope['secret'],'S1')))})},last:{action:null,initial:(_ctx) => ({'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_166cca9a306c19c2'],_ctx.$mq.str(_ctx.$scope['name'])),'name_display':_ctx.ec.l10n.localize('the last row')})}}
     }, {
       header: _withCtx((hs) => [
         _createElementVNode("div", {
@@ -300,8 +301,9 @@ return function render(_ctx, _cache) {
             name: 'EditList_'+_ctx.rowIndex,
             id: 'EditList_'+_ctx.rowIndex,
             action: "/Parity/saveProduct",
-            disable: _ctx.$scope['mqDisable_6e8ee364ab4dc5de']!==false,
-            "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_9cc8d5944959127'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.str(_ctx.$scope['name']),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_13b48b22346ec613'],_ctx.$mq.str(_ctx.$scope['secret'])),'moquiFormName':'EditList','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)}
+            disable: _ctx.$scope['mqDisable_bede78d38aa7b5ea']!==false,
+            "fields-initial": {'itemId':_ctx.$mq.dflt(_ctx.$scope['mqPlain_f84575a768d188b1'],_ctx.$mq.str(_ctx.$scope['itemId'])),'itemId_display':_ctx.$mq.str(_ctx.$scope['itemId']),'name':_ctx.$mq.dflt(_ctx.$scope['mqPlain_7edb8683eb36376b'],_ctx.$mq.str(_ctx.$scope['name'])),'secret':_ctx.$mq.dflt(_ctx.$scope['mqPlain_7334981c8ec66cfd'],_ctx.$mq.str(_ctx.$scope['secret'])),'moquiFormName':'EditList','pageIndex':_ctx.$mq.str(_ctx.$scope['pageIndex']||0)},
+            "recent-auth": ""
           }, {
             default: _withCtx((formProps) => [
               _createElementVNode("div", {
@@ -461,7 +463,7 @@ return function render(_ctx, _cache) {
               _createElementVNode("input", {
                 type: "hidden",
                 name: "name",
-                value: _ctx.$mq.str(_ctx.$scope['name'])
+                value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_166cca9a306c19c2'],_ctx.$mq.str(_ctx.$scope['name']))
               }, null, 8, ["value"])
             ])
           ]),
@@ -553,7 +555,7 @@ return function render(_ctx, _cache) {
               _createElementVNode("input", {
                 type: "hidden",
                 name: "itemId",
-                value: _ctx.$mq.str(_ctx.$scope['itemId'])
+                value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_38143838459ed276'],_ctx.$mq.str(_ctx.$scope['itemId']))
               }, null, 8, ["value"])
             ])
           ]),
@@ -576,7 +578,7 @@ return function render(_ctx, _cache) {
               _createElementVNode("input", {
                 type: "hidden",
                 name: "name",
-                value: _ctx.$mq.str(_ctx.$scope['name'])
+                value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_effa0e17cbc2865b'],_ctx.$mq.str(_ctx.$scope['name']))
               }, null, 8, ["value"])
             ])
           ])
@@ -585,10 +587,7 @@ return function render(_ctx, _cache) {
       selection: _withCtx((mqSelSet) => [
         _createVNode(_component_q_card, { flat: "" }, {
           default: _withCtx(() => [
-            _createVNode(_component_q_card_section, {
-              horizontal: "",
-              class: "q-pa-sm"
-            }, {
+            _createVNode(_component_q_card_section, { class: "row q-pa-sm" }, {
               default: _withCtx(() => [
                 _createElementVNode("span", { class: "q-my-md" }, [
                   _createElementVNode("div", { class: "q-ma-sm" }, [
@@ -610,7 +609,7 @@ return function render(_ctx, _cache) {
                                 action: "/Parity/archiveItems",
                                 disable: _ctx.$scope['mqDisable_c0bb22d3017c0d42']!==false,
                                 "read-only": "",
-                                "fields-initial": {'reason':_ctx.$mq.str(_ctx.$scope['reason']),'moquiFormName':'ArchiveForm'},
+                                "fields-initial": {'reason':_ctx.$mq.dflt(_ctx.$scope['mqPlain_43ecc9451f1deece'],_ctx.$mq.str(_ctx.$scope['reason'])),'moquiFormName':'ArchiveForm'},
                                 "parent-checkbox-set": mqSelSet
                               }, {
                                 default: _withCtx((formProps) => [
@@ -730,7 +729,7 @@ return function render(_ctx, _cache) {
               _createElementVNode("input", {
                 type: "hidden",
                 name: "orderId",
-                value: _ctx.$mq.str(_ctx.$scope['orderId'])
+                value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_d72adbae40421a92'],_ctx.$mq.str(_ctx.$scope['orderId']))
               }, null, 8, ["value"])
             ])
           ]),
@@ -753,7 +752,7 @@ return function render(_ctx, _cache) {
               _createElementVNode("input", {
                 type: "hidden",
                 name: "customer",
-                value: _ctx.$mq.str(_ctx.$scope['customer'])
+                value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_f11acd5e53195cb5'],_ctx.$mq.str(_ctx.$scope['customer']))
               }, null, 8, ["value"])
             ])
           ])
@@ -788,7 +787,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("input", {
               type: "hidden",
               name: "item",
-              value: _ctx.$mq.str(_ctx.$scope['item'])
+              value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_da4ae3b564a84d26'],_ctx.$mq.str(_ctx.$scope['item']))
             }, null, 8, ["value"])
           ])
         ]),
@@ -808,7 +807,7 @@ return function render(_ctx, _cache) {
             _createElementVNode("input", {
               type: "hidden",
               name: "qty",
-              value: _ctx.$mq.str(_ctx.$scope['qty'])
+              value: _ctx.$mq.dflt(_ctx.$scope['mqPlain_5ed3022b3549b8d2'],_ctx.$mq.str(_ctx.$scope['qty']))
             }, null, 8, ["value"])
           ])
         ])

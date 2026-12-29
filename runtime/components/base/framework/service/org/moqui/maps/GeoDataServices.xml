@@ -22,6 +22,7 @@ along with this software (see the LICENSE.md file). If not, see
         error; a run that fails is GdiFailed with its failureText. Nothing is imported at startup or in a test run. No
         Java counterpart. -->
 
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="import" noun="GeoData" type="rust" location="moqui_tools::geo::service::import_geo_data"
             transaction="ignore" outside-effect="resource">
         <description>Import a data set, here (a ServiceJob runs it in the background). A run's scope is its source key
@@ -173,6 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/GeoData.js').execute('findGeoDataSets', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="acknowledge" noun="GeoDataLicense">
         <description>Record that the signed-in administrator acknowledged a data set's license and attribution terms
             (licenseAckUserId, in the audit log, and licenseAckDate): import#GeoData refuses a set whose license nobody

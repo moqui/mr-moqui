@@ -30,7 +30,7 @@ fn a_form_field_named_for_an_element_property_fails() {
     <form-list name="Rows" list="rows" skip-form="true">
         <field name="style"><default-field><display/></default-field></field>
     </form-list>
-    <form-list name="Edit" list="rows">
+    <form-list name="Edit" list="rows" transition="t">
         <field name="className"><default-field><display/></default-field></field>
     </form-list>
 </widgets></screen>"#;
@@ -356,7 +356,8 @@ fn every_fancy_file_compiles() {
         }
     }
     let mut files = Vec::new();
-    collect(&workspace("runtime"), &mut files);
+    // not all of runtime: the servers of tests that run beside this one make and delete files in runtime/tmp
+    collect(&workspace("runtime/components"), &mut files);
     assert!(files.len() >= 7, "{files:?}");
     for file in files {
         let source = std::fs::read_to_string(&file).unwrap();
@@ -693,4 +694,20 @@ fn page_keys_set_for_another_name_than_the_paged_list_fail() {
     ] {
         assert!(lint(fine).is_empty(), "{fine}: {:?}", lint(fine));
     }
+}
+
+/// A declared action the load would leave out fails here, by its line: an `app-root` that is no list of names would
+/// otherwise only be a log line and an item nobody sees.
+#[test]
+fn a_declared_action_that_is_left_out_fails() {
+    let text = r#"<screen-extend>
+<ext-action name="a.good" slot="s" screen="One" app-root="Comms,BasicComms"/>
+<ext-action name="a.roots" slot="s" screen="One" app-root="Comms BasicComms"/>
+<ext-panel name="a.none" slot="s"/>
+</screen-extend>"#;
+    let file = super::lint_screen_text(std::path::Path::new("Extend.xml"), text)
+        .unwrap()
+        .unwrap();
+    let lines: Vec<u32> = file.ext_items.iter().map(|(line, _)| *line).collect();
+    assert_eq!(lines, [3, 4], "{:?}", file.ext_items);
 }

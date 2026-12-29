@@ -33,10 +33,10 @@ mod push;
 mod sm;
 pub mod xml;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use minidom::Element;
@@ -168,7 +168,7 @@ pub struct Session {
     pub(crate) overflow: Arc<Notify>,
     pub(crate) available: Arc<AtomicBool>,
     pub(crate) carbons: Arc<AtomicBool>,
-    pub(crate) notify: Arc<Mutex<HashSet<String>>>,
+    pub(crate) notify: crate::registry::Interests,
     pub(crate) sm: Option<sm::Sm>,
     pub(crate) csi_inactive: bool,
     /// Presence and chat states held while the client is inactive (XEP-0352), by sender.
@@ -234,7 +234,7 @@ impl Session {
             overflow: Arc::new(Notify::new()),
             available,
             carbons,
-            notify: Arc::new(Mutex::new(HashSet::new())),
+            notify: crate::registry::Interests::default(),
             sm: None,
             csi_inactive: false,
             held: Vec::new(),
@@ -244,7 +244,7 @@ impl Session {
             user_ids: HashMap::new(),
             sent_refs: VecDeque::new(),
             ids: HashMap::new(),
-            blocked: Arc::new(Mutex::new(None)),
+            blocked: crate::registry::SharedBlocks::default(),
             caps_asked: HashMap::new(),
             remote_subscribers: Vec::new(),
             last_beat: None,
@@ -632,10 +632,10 @@ impl Session {
             resource: self.resource.clone().unwrap_or_default(),
             tx: tx.clone(),
             overflow: Arc::clone(&self.overflow),
-            notify: Arc::clone(&self.notify),
+            notify: self.notify.clone(),
             available: Arc::clone(&self.available),
             carbons: Arc::clone(&self.carbons),
-            blocked: Arc::clone(&self.blocked),
+            blocked: self.blocked.clone(),
             detached: Arc::clone(&self.detached_shared),
         });
         self.tx = Some(tx);
@@ -651,12 +651,31 @@ impl Session {
             .store(detached, std::sync::atomic::Ordering::Relaxed);
     }
 
+    /// Whether the user may send one more stanza to `to`, a JID of another server
+    /// ([`crate::registry::Registry::may_send_remote`]).
+    pub(crate) fn may_send_remote(&self, to: &str) -> bool {
+        let reached = jids::parse(to).is_none_or(|to| self.server.outbound.reaches(&to.domain));
+        self.server.registry.may_send_remote(&self.user_id(), reached)
+    }
+
     /// Send a stanza to another server (federation), from this session's full JID; one that cannot go is refused
-    /// `remote-server-not-found` to the session.
+    /// `remote-server-not-found` to the session, and one past the user's allowance `resource-constraint`.
     pub(crate) fn send_remote(&mut self, stanza: Element) {
         let mut stanza = stanza;
         xml::set_attr(&mut stanza, "from", self.my_full());
         let kind = attr(&stanza, "type");
+        if !self.may_send_remote(&attr(&stanza, "to")) {
+            tracing::debug!("XMPP: a stanza to {} past its sender's allowance", attr(&stanza, "to"));
+            if kind != "result" {
+                self.refuse(
+                    &stanza,
+                    "wait",
+                    "resource-constraint",
+                    Some("too many stanzas to other servers"),
+                );
+            }
+            return;
+        }
         if let Err(err) = self.server.outbound.send(stanza.clone()) {
             tracing::debug!("XMPP: a stanza to {} did not go: {err}", attr(&stanza, "to"));
             if kind != "error" && kind != "result" {

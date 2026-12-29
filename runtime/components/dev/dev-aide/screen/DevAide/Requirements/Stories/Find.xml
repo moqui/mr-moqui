@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Stories › Find (plans/Dev-HEMP.md 5, H18, Coarchy's FindProcessStory): the tree of a component's summary and
+<!-- Stories › Find (plans/archive/Dev-HEMP.md 5, H18, Coarchy's FindProcessStory): the tree of a component's summary and
     detailed stories to any depth (get#HempStoryTree), across components: from each summary story through its high-level
     activities to the detailed stories they name, an upstream component's read only, one not there, in a component not
     loaded, shown above or a loop marked; time flows after. Each opens in Edit and View, and its file in the Workspace.
@@ -24,7 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
 
     <!-- hemp: dev-aide:outline/StoryFind#e89ji -->
-    <transition name="createStory">
+    <transition name="createStory" method="post">
         <actions><script><![CDATA[
             created = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempStory', {component, rootId, title, name, kind, description})
@@ -45,7 +45,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
             <label text="Stories of ${hempHead.component}" type="h5" style="q-my-none"/>
             <container style="col"/>
             <container-dialog id="NewStoryDialog" button-text="New story" type="primary" width="640"

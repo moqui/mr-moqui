@@ -33,6 +33,7 @@ const REC = P + "REC"
 const REC_ROOT = "dbresource://moqui/call/recording/" + REC
 const REC2 = P + "REC2"
 const FILE_JOB = "moqui.call.CallFileTranscript"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 const cleanFileJobs = () => sys(() => ec.entity.find(FILE_JOB).condition("userId", "in", [A, B, C, D]).deleteAll())
 
 function sys(run) {
@@ -44,13 +45,12 @@ function sys(run) {
     }
 }
 const username = userId => userId.toLowerCase().replace(/_/g, ".")
-// as the screens' transitions call them (authorization off): the services check the user themselves
 function as(userId, name, parameters) {
     ec.user.internalLoginUser(username(userId))
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+        out = callAccess.invoke(name, parameters)
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -133,27 +133,15 @@ function silentWav(seconds) {
     view.setUint32(40, length, true)
     return bytes
 }
-/**
- * A file's transcript job, waited for until it ended (done or failed): each waiting job the drain has not taken is claimed
- * and run here, as its requester.
- */
+// Wait for the actual post-commit wake and drain. A test-side claim would hide a failed worker authorization.
 function fileTranscribed(fileTranscriptId) {
     const job = () => sys(() => ec.entity.find(FILE_JOB).condition("fileTranscriptId", fileTranscriptId).one())
     const until = Date.now() + 10000
-    while (["CrxPending", "CrxRunning"].includes(job()?.statusId) && Date.now() < until) {
-        const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#FileTranscript", {}))
-        if (claimed?.fileTranscriptId) {
-            ec.user.internalLoginUser(claimed.username)
-            sys(() => call("org.moqui.call.CallTranscriptServices.run#FileTranscript", {fileTranscriptId: claimed.fileTranscriptId}))
-        } else sleep(20)
-    }
+    while (["CrxPending", "CrxRunning"].includes(job()?.statusId) && Date.now() < until) sleep(20)
     return job()
 }
-/** A recording's transcript job, waited for until it ended (done or failed): run here when the drain has not taken it. */
-function transcribed(userId, callRecordingId) {
+function transcribed(callRecordingId) {
     const job = () => sys(() => ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", callRecordingId).one())
-    const claimed = sys(() => call("org.moqui.call.CallTranscriptServices.claim#RecordingTranscript", {}))
-    if (claimed?.callRecordingId == callRecordingId) as(userId, "org.moqui.call.CallTranscriptServices.run#RecordingTranscript", {callRecordingId})
     const until = Date.now() + 10000
     while (!["CrxDone", "CrxFailed"].includes(job()?.transcriptStatusId) && Date.now() < until) sleep(20)
     return job()
@@ -207,6 +195,7 @@ spec({
         for (const userId of [A, B, C, D]) {
             if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
                 make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Transcript " + userId.slice(-1), disabled: "N"})
+            sys(() => callAccess.grant(userId))
         }
         endAll()
         unbind()
@@ -340,12 +329,22 @@ feature("a caption is the transcript's only while its leg allows it, and a withd
             const afterRejoin = store(rejoined.callLegId, false)
             const again = captions(B, "ack#TranscriptNotice", theCall)
             const consentedAgain = store(rejoined.callLegId, false)
+            // a tab of B's beside it: the consent B gave is of that too, and the transcript is kept on
+            const tab = make(LEG, {callLegId: P + "B_TAB", callSessionId: theCall.callSessionId, callParticipantId: legB.callParticipantId,
+                legTypeEnumId: "CltWeb", statusId: "ClsAnswered", answeredDate: ec.user.nowTimestamp})
+            sys(() => call("org.moqui.call.CallCaptionServices.note#TranscriptChange", {callSessionId: theCall.callSessionId,
+                change: "legBound", callLegId: tab.callLegId}))
+            const [first, second] = [rejoined, tab].map(leg => rows(CONSENT, {noticeKindEnumId: "CnkTranscript", callSessionId: theCall.callSessionId, callLegId: leg.callLegId})[0])
+            const beside = {first, second, state: captions(B, "get#CaptionState", theCall)}
+            sys(() => tab.set("statusId", "ClsLeft").update())
             const kept = rows("moqui.call.CallTranscript", {callSessionId: theCall.callSessionId})
             sys(() => ec.entity.find("moqui.call.CallTranscript").condition("callSessionId", theCall.callSessionId).deleteAll())
-            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}
+            return {allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}
         })
     },
-    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, kept}) {
+    then({allowed, withdrawn, everyCaption, paused, carried, heldState, afterRejoin, again, consentedAgain, beside, kept}) {
+        beside.second.ackDate != null && String(beside.second.ackDate) == String(beside.first.ackDate)
+        beside.state.captions.transcript.state == "kept" && beside.state.myTranscriptConsent.acknowledged == true
         allowed.kept == true
         allowed.forTranscript == true
         withdrawn.kept == false
@@ -438,7 +437,8 @@ feature("the transcript's captions make the document, the hosts' only", {
             session.update()
         })
         const startedDate = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", theCall.callSessionId).one().transcriptStartedDate)
-        for (const [seconds, speaker, text] of [[-55, "Transcript A", "Shall we start?"], [-50, "Transcript B", "Yes, the budget first."]]) {
+        for (const [seconds, speaker, text] of [[-55, "Transcript A", "Shall we start?"], [-50, "Transcript B", "Yes, the budget first."],
+            [-48, "Ana *Front_desk*", "Hello."]]) {
             make("moqui.call.CallTranscript", {callTranscriptId: P + "LIVE" + seconds, callSessionId: theCall.callSessionId,
                 callLegId: null, speaker, text, statusId: "CtsDone", createdDate: at(seconds), transcriptStartedDate: startedDate})
         }
@@ -449,11 +449,16 @@ feature("the transcript's captions make the document, the hosts' only", {
             mine: transcripts(A, "get#TranscriptDocument", theCall),
             member: transcripts(B, "get#TranscriptDocument", theCall),
             stranger: transcripts(C, "get#TranscriptDocument", theCall),
+            // with its summary (Big-Reviews1 6.11, B-7): none with no model set up to summarize
+            summary: transcripts(A, "get#TranscriptDocument", Object.assign({summary: true}, theCall)),
         }
     },
-    then({mine, member, stranger}) {
+    then({mine, member, stranger, summary}) {
+        summary.reasonCode == "noSummary"
         mine.errors == ""
-        mine.turnCount == 2
+        mine.turnCount == 3
+        // a name is shown as it is written, its characters no marks of the document
+        mine.document.includes("\n00:00:12 Ana \\*Front\\_desk\\*: Hello.\n")
         mine.document.startsWith("# Transcript: ")
         mine.document.includes("\n- Date: ")
         mine.document.includes("\n- Duration: ")
@@ -487,7 +492,7 @@ feature("an end-to-end encrypted call keeps no transcript", {
     }
 })
 
-feature("a room keeps a transcript of its calls from a host's bind; not one whose calls are encrypted", {
+feature("a room keeps a transcript of its calls from a host's bind; not of one that began quietly until its host asks, nor one whose calls are encrypted", {
     requires: ["llm"],
     when() {
         ec.user.internalLoginUser(username(A))
@@ -501,17 +506,30 @@ feature("a room keeps a transcript of its calls from a host's bind; not one whos
         const bound = on(() => as(A, "org.moqui.call.CallServices.bind#Connection", {callSessionId: roomCall.callSessionId, callLegId: leg.callLegId}))
         const kept = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", roomCall.callSessionId).one())
         as(A, "org.moqui.call.CallServices.end#Call", {callSessionId: roomCall.callSessionId})
+        // someone walks in (start#Call quiet): none starts by itself, for them or for one who comes later, until the host asks
+        const captionsRow = callSessionId => sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", callSessionId).one())
+        const quiet = as(B, "org.moqui.call.CallServices.start#Call", {chatRoomId, quiet: true})
+        const callSessionId = quiet.callSessionId
+        on(() => as(B, "org.moqui.call.CallServices.bind#Connection", {callSessionId, callLegId: quiet.callLegId}))
+        const second = as(A, "org.moqui.call.CallServices.join#Call", {callSessionId})
+        on(() => as(A, "org.moqui.call.CallServices.bind#Connection", {callSessionId, callLegId: second.callLegId}))
+        const byItself = captionsRow(callSessionId)?.transcriptOn || null
+        const asked = on(() => captions(B, "start#CallTranscript", {callSessionId}))
+        const quietly = {byItself, asked: captionsRow(callSessionId)?.transcriptOn, errors: asked.errors}
+        as(B, "org.moqui.call.CallServices.end#Call", {callSessionId})
         captions(A, "set#RoomCallTranscript", {chatRoomId, keep: false})
         as(A, "org.moqui.call.CallServices.set#RoomCallEncryption", {chatRoomId, required: true})
         const encrypted = captions(A, "set#RoomCallTranscript", {chatRoomId, keep: true})
-        return {byMember, byOwner, bound, kept, encrypted}
+        return {byMember, byOwner, bound, kept, quietly, encrypted}
     },
-    then({byMember, byOwner, bound, kept, encrypted}) {
+    then({byMember, byOwner, bound, kept, quietly, encrypted}) {
         byMember.reasonCode == "notAllowed"
         byOwner.keep == true
         bound.errors == ""
         kept.transcriptOn == "Y"
         kept.transcriptUserId == A
+        quietly.byItself == null
+        quietly.errors == "" && quietly.asked == "Y"
         encrypted.reasonCode == "encrypted"
     }
 })
@@ -540,7 +558,7 @@ feature("a recording's legs are transcribed by a job on the fake engine and merg
         }
         const stranger = transcripts(C, "transcribe#Recording", {callRecordingId: REC})
         const asked = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
-        const made = transcribed(A, REC)
+        const made = transcribed(REC)
         // asked again while a job is made: refused (running, which the drain never claims)
         sys(() => {
             const row = ec.entity.find("moqui.call.CallRecording").condition("callRecordingId", REC).one()
@@ -555,7 +573,7 @@ feature("a recording's legs are transcribed by a job on the fake engine and merg
             row.update()
         })
         const askedAgain = transcripts(A, "transcribe#Recording", {callRecordingId: REC})
-        const again = transcribed(A, REC)
+        const again = transcribed(REC)
         const kept = sys(() => Array.from(ec.entity.find("moqui.call.CallTranscript").condition("callRecordingId", REC).orderBy("segment").list()))
         const doc = transcripts(B, "get#TranscriptDocument", {callRecordingId: REC})
         return {stranger, asked, made, running, seen, askedAgain, again, kept, doc}
@@ -602,9 +620,21 @@ feature("the transcript is saved to Knowledge and to Files, private to the host;
             .parameters({wikiSpaceId: page.saved.wikiSpaceId, pagePath: page.saved.pagePath}).call()?.pageReference?.getText() || "")
         const fileText = sys(() => ec.resource.getLocationReference(driveRoot(file.saved.driveId) + "/" + file.saved.path).getText())
         const bAccess = as(B, "org.moqui.resource.FileServices.get#DriveAccess", {driveId: file.saved.driveId, path: file.saved.path})
-        return {options, page, file, second, space, pageText, fileText, bAccess}
+        // what was said is not the text of a writer of the space, which may allow any HTML
+        const turn = sys(() => ec.entity.find("moqui.call.CallTranscript").condition({callRecordingId: REC, segment: 1}).one())
+        const said = turn.text
+        const setText = text => sys(() => { turn.set("text", text); turn.update() })
+        ec.user.internalLoginUser("john.doe")
+        sys(() => call("org.moqui.resource.WikiServices.create#WikiSpace", {wikiSpaceId: "CTSANY", description: "Spec any HTML", allowAnyHtml: "Y"}))
+        setText("Hi <img src=x onerror=x()>")
+        const anyHtml = transcripts(A, "save#Transcript", {callRecordingId: REC, wikiSpaceId: "CTSANY"})
+        setText(said)
+        const anyText = sys(() => ec.service.sync().name("org.moqui.resource.WikiServices.get#WikiPageReference")
+            .parameters({wikiPageId: anyHtml.saved?.wikiPageId}).call()?.pageReference?.getText() || "")
+        return {options, page, file, second, space, pageText, fileText, bAccess, anyText}
     },
-    then({options, page, file, second, space, pageText, fileText, bAccess}) {
+    then({options, page, file, second, space, pageText, fileText, bAccess, anyText}) {
+        anyText.includes('Hi <img src="x">') && !anyText.includes("onerror")
         options.options.kind == "recording"
         options.options.outlivesSource == true
         options.options.filePath.startsWith("Calls/")
@@ -831,7 +861,7 @@ feature("a recording with no speech is transcribed and saved; a drive the host m
             segmentPeriod: 1, segmentSeq: 1, startOffsetMs: 0, durationMs: 2000, fromDate: started, contentLocation, contentType: "audio/wav",
             byteSize: 1, processingStatusId: "CrgStored"})
         transcripts(A, "transcribe#Recording", {callRecordingId: REC2})
-        const job = transcribed(A, REC2)
+        const job = transcribed(REC2)
         const saved = transcripts(A, "save#Transcript", {callRecordingId: REC2, target: "files", filePath: "Spec/quiet.md"})
         const root = driveRoot(personalDrive(A))
         const text = sys(() => ec.resource.getLocationReference(root + "/Spec/quiet.md").getText())

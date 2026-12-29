@@ -20,12 +20,14 @@ use crate::context::{ExecutionContext, ExecutionContextFactory};
 use crate::entity::document::Document;
 
 pub mod browser;
+pub mod client;
 mod exponential;
 pub mod ingest;
 pub mod maintenance;
 pub mod operation;
 #[cfg(feature = "http")]
 pub mod otlp;
+pub mod private_path;
 pub(crate) mod profile;
 pub mod received;
 pub mod scrape;
@@ -70,7 +72,9 @@ pub fn rollup(
 mod prometheus;
 #[cfg(feature = "telemetry")]
 mod sdk;
+mod shares;
 mod tail;
+mod volume;
 
 /// The span attribute of a kept root that counts the spans of its trace dropped while it was recorded: by the tails
 /// (tail.rs) and by the export queue when it refused children promoted with the root. A lower bound: a span of a new
@@ -211,6 +215,7 @@ thread_local! {
     static CURRENT: RefCell<Option<TraceContext>> = const { RefCell::new(None) };
     static SUPPRESSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     static ARTIFACT_SUPPRESSED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static UNRECORDED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// The first reason a store gave for not persisting part of the batch this thread is exporting.
     static WRITE_ERROR: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -291,7 +296,34 @@ impl Drop for SuppressionGuard {
 }
 
 pub fn is_suppressed() -> bool {
-    SUPPRESSED.with(|depth| depth.get() != 0)
+    // asked in the panic hook too, which may run while the thread ends
+    SUPPRESSED.try_with(|depth| depth.get() != 0).unwrap_or(false)
+}
+
+/// Until it is dropped, nothing of what this thread does is recorded: no span, no measurement, and its log lines are at
+/// debug whatever level they have (`moqui_host::logging`), so none is above it in a file or in the telemetry.
+pub struct UnrecordedGuard {
+    _suppressed: SuppressionGuard,
+}
+
+/// For work whose errors may say of a person what is kept nowhere: where they are (`screen::shell::ask_room`). Who asks for
+/// the work logs that it failed, in words of its own.
+pub fn unrecorded() -> UnrecordedGuard {
+    UNRECORDED.with(|depth| depth.set(depth.get().saturating_add(1)));
+    UnrecordedGuard {
+        _suppressed: suppress(),
+    }
+}
+
+impl Drop for UnrecordedGuard {
+    fn drop(&mut self) {
+        UNRECORDED.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Whether this thread's log lines are at debug now ([`unrecorded`]).
+pub fn is_unrecorded() -> bool {
+    UNRECORDED.try_with(|depth| depth.get() != 0).unwrap_or(false)
 }
 
 #[derive(Clone, Debug)]
@@ -313,7 +345,7 @@ impl Default for Resource {
             service_name: "moqui".to_string(),
             instance_id: INSTANCE.get_or_init(|| random_hex(16)).clone(),
             version: env!("CARGO_PKG_VERSION").to_string(),
-            revision: option_env!("MOQUI_GIT_REVISION").unwrap_or("unknown").to_string(),
+            revision: crate::build_info::git_revision().to_string(),
             environment: String::new(),
             attribution_uncertain: true,
         }
@@ -364,6 +396,23 @@ pub struct Config {
     /// roots are kept, with the whole trace of an error or a slow root (the tail rule).
     pub sample_ratio: f64,
     pub slow_root: Duration,
+    /// The share of fast, successful request and job roots stored, and of slow ones past their full trace
+    /// (`root-sample-ratio`, volume.rs). A failed root is always stored.
+    pub root_sample_ratio: f64,
+    /// [`Self::root_sample_ratio`] for a request root of a visit (`visit-root-sample-ratio`), which the Visit screens
+    /// list and count.
+    pub visit_root_sample_ratio: f64,
+    /// How long after a root key keeps a failed or slow trace whole its next one keeps only its root and its failed or
+    /// slow spans (`kept-trace-interval-seconds`); zero keeps each whole.
+    pub kept_trace_interval: Duration,
+    /// The most failed or slow traces kept whole in an hour (`kept-traces-per-hour`); zero has no bound.
+    pub kept_traces_per_hour: usize,
+    /// The most child spans a kept, unsampled trace stores (`kept-trace-spans`): its failed spans first, then its
+    /// slowest, each with its parents; zero has no bound.
+    pub kept_trace_spans: usize,
+    /// A statement span of a kept, unsampled trace that succeeded faster than this is left out (`slow-statement-ms`);
+    /// zero keeps every statement.
+    pub slow_statement: Duration,
     pub interval: Duration,
     pub artifact_types: HashMap<String, (bool, bool)>,
     /// A ratio for the spans of an artifact type (telemetry/artifact sample-ratio), in place of [`Self::sample_ratio`].
@@ -384,6 +433,12 @@ impl Default for Config {
             enabled: cfg!(feature = "telemetry"),
             sample_ratio: 0.0,
             slow_root: Duration::from_secs(1),
+            root_sample_ratio: 0.01,
+            visit_root_sample_ratio: 0.1,
+            kept_trace_interval: Duration::from_secs(3600),
+            kept_traces_per_hour: 4,
+            kept_trace_spans: 32,
+            slow_statement: Duration::from_millis(10),
             interval: Duration::from_secs(60),
             artifact_types: HashMap::from([
                 ("AT_ENTITY".into(), (false, false)),
@@ -453,6 +508,46 @@ impl Config {
                         "telemetry slow-root-ms [{text}] is not a whole number of at least 1; using {}",
                         config.slow_root.as_millis()
                     )),
+                }
+            }
+            for (name, slot) in [
+                ("root-sample-ratio", &mut config.root_sample_ratio),
+                ("visit-root-sample-ratio", &mut config.visit_root_sample_ratio),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match ratio(&text) {
+                        Some(value) => *slot = value,
+                        None => config
+                            .warnings
+                            .push(format!("telemetry {name} [{text}] is not a number; using {slot}")),
+                    }
+                }
+            }
+            for (name, slot, unit) in [
+                ("kept-trace-interval-seconds", &mut config.kept_trace_interval, 1000),
+                ("slow-statement-ms", &mut config.slow_statement, 1),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match text.trim().parse::<u64>() {
+                        Ok(value) => *slot = Duration::from_millis(value.saturating_mul(unit)),
+                        Err(_) => config.warnings.push(format!(
+                            "telemetry {name} [{text}] is not a whole number; using {}",
+                            slot.as_millis() / u128::from(unit)
+                        )),
+                    }
+                }
+            }
+            for (name, slot) in [
+                ("kept-traces-per-hour", &mut config.kept_traces_per_hour),
+                ("kept-trace-spans", &mut config.kept_trace_spans),
+            ] {
+                if let Some(text) = setting(&node, name).filter(|text| !text.trim().is_empty()) {
+                    match text.trim().parse::<usize>() {
+                        Ok(value) => *slot = value,
+                        Err(_) => config
+                            .warnings
+                            .push(format!("telemetry {name} [{text}] is not a whole number; using {slot}")),
+                    }
                 }
             }
             // A size that is not a whole number, or is below its floor, is warned about and the default kept.
@@ -1034,9 +1129,6 @@ impl Telemetry {
         if !self.accepting() {
             return Err(Error::new("telemetry is disabled"));
         }
-        if index == "otel_metrics" {
-            lock(&self.shared.received).record(&documents);
-        }
         self.shared.try_enqueue(index, documents, false)
     }
 
@@ -1315,6 +1407,17 @@ fn register_resource_gauges(factory: &Arc<ExecutionContextFactory>, telemetry: &
             Some(if which == 0 { status.active } else { status.queued } as f64)
         });
     }
+    for (name, which) in [
+        ("moqui.entity.watch.tabs", 0),
+        ("moqui.entity.watch.records", 1),
+        ("moqui.entity.watch.memory", 2),
+    ] {
+        let weak = Arc::downgrade(factory);
+        telemetry.observe_gauge(name, move || {
+            let stats = weak.upgrade()?.entity()?.watches().stats();
+            Some([stats.tabs, stats.watches, stats.bytes][which] as f64)
+        });
+    }
     let weak = Arc::downgrade(factory);
     telemetry.observe_gauge("moqui.request.pool.busy", move || {
         Some(weak.upgrade()?.request_pool().status().busy as f64)
@@ -1434,8 +1537,16 @@ impl Shared {
             self.counters.dropped.fetch_add(count as u64, Ordering::Relaxed);
             return Err(Error::new("telemetry queue byte limit reached"));
         }
+        // the running totals of received metrics count what the queue took: a sender sends a refused batch again
+        let received = match &command {
+            Command::Documents("otel_metrics", documents, _, false, _) => Some(received::Points::of(documents)),
+            _ => None,
+        };
         match self.sender.try_send(command) {
             Ok(()) => {
+                if let Some(points) = received {
+                    lock(&self.received).add(points);
+                }
                 self.counters.queued.fetch_add(count as u64, Ordering::Relaxed);
                 Ok(())
             }
@@ -1644,6 +1755,7 @@ fn random_hex(bytes: usize) -> String {
 }
 
 pub use crate::entity::exec::redact_sql;
+pub use volume::share_sampling_key;
 
 /// Conservative masking for credential assignments in messages and URL query strings.
 fn credential_pattern() -> &'static regex::Regex {
@@ -1653,6 +1765,118 @@ fn credential_pattern() -> &'static regex::Regex {
 pub fn redact_text(value: &str) -> String {
     credential_pattern().replace_all(value, "$1\"[redacted]\"").into_owned()
 }
+/// Why a client attribute's text value is refused (docs/tools/Monitoring.md, Client events): it holds what looks like
+/// a person's e-mail address, phone number, card number (Luhn), IBAN (mod 97), IP address or a run of 9 or more
+/// digits, or it is longer than `max_chars`. [`redact_text`] keys on names; this keys on the value, so an allowlisted
+/// attribute cannot carry what the allowlist did not mean to let through.
+pub fn rejected_value(value: &str, max_chars: usize) -> Option<&'static str> {
+    struct Patterns {
+        email: regex::Regex,
+        card: regex::Regex,
+        iban: regex::Regex,
+        phone: regex::Regex,
+        ipv4: regex::Regex,
+        digits: regex::Regex,
+    }
+    static PATTERNS: std::sync::OnceLock<Patterns> = std::sync::OnceLock::new();
+    let patterns = PATTERNS.get_or_init(|| Patterns {
+        email: regex::Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+            .expect("constant e-mail regex"),
+        card: regex::Regex::new(r"\b(?:\d[ -]?){12,18}\d\b").expect("constant card regex"),
+        iban: regex::Regex::new(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]){11,30}\b").expect("constant IBAN regex"),
+        phone: regex::Regex::new(r"(?:\+\d{1,3}[\s.-]?)?(?:\(\d{2,4}\)[\s.-]?|\b\d{2,4}[\s.-])\d{3,4}[\s.-]?\d{3,4}\b")
+            .expect("constant phone regex"),
+        ipv4: regex::Regex::new(r"\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b")
+            .expect("constant IPv4 regex"),
+        digits: regex::Regex::new(r"\d{9,}").expect("constant digits regex"),
+    });
+    if value.chars().count() > max_chars {
+        return Some("length");
+    }
+    if patterns.email.is_match(value) {
+        return Some("email");
+    }
+    if patterns
+        .iban
+        .find_iter(value)
+        .any(|found| iban_checks(&found.as_str().replace(' ', "")))
+    {
+        return Some("iban");
+    }
+    let digits_of = |text: &str| text.chars().filter(char::is_ascii_digit).collect::<String>();
+    if patterns
+        .card
+        .find_iter(value)
+        .any(|found| luhn(&digits_of(found.as_str())))
+    {
+        return Some("card");
+    }
+    if patterns.digits.is_match(value) {
+        return Some("digits");
+    }
+    if patterns.ipv4.is_match(value) {
+        return Some("ip");
+    }
+    let ipv6 = value
+        .split(|ch: char| !(ch.is_ascii_hexdigit() || ch == ':' || ch == '.'))
+        .any(|token| token.matches(':').count() >= 2 && token.parse::<std::net::Ipv6Addr>().is_ok());
+    if ipv6 {
+        return Some("ip");
+    }
+    if patterns.phone.is_match(value) {
+        return Some("phone");
+    }
+    None
+}
+
+/// Whether `digits` (13 to 19 of them) pass the Luhn check of a payment card number.
+fn luhn(digits: &str) -> bool {
+    if !(13..=19).contains(&digits.len()) {
+        return false;
+    }
+    let sum: u32 = digits
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(index, byte)| {
+            let digit = u32::from(byte - b'0');
+            if index % 2 == 1 {
+                let doubled = digit * 2;
+                if doubled > 9 {
+                    doubled - 9
+                } else {
+                    doubled
+                }
+            } else {
+                digit
+            }
+        })
+        .sum();
+    sum.is_multiple_of(10)
+}
+
+/// Whether `text` (no spaces) is an IBAN by its ISO 13616 mod-97 check.
+fn iban_checks(text: &str) -> bool {
+    if !(15..=34).contains(&text.len()) {
+        return false;
+    }
+    let (head, tail) = text.split_at(4);
+    let mut remainder = 0_u32;
+    for ch in tail.chars().chain(head.chars()) {
+        let value = match ch {
+            '0'..='9' => u32::from(ch) - u32::from('0'),
+            'A'..='Z' => u32::from(ch) - u32::from('A') + 10,
+            _ => return false,
+        };
+        remainder = if value >= 10 {
+            (remainder * 100 + value) % 97
+        } else {
+            (remainder * 10 + value) % 97
+        };
+    }
+    remainder == 1
+}
+
 #[cfg(feature = "telemetry")]
 fn redact_owned(value: String) -> String {
     match credential_pattern().replace_all(&value, "$1\"[redacted]\"") {
@@ -1827,6 +2051,12 @@ fn has_exception(document: &Document) -> bool {
         || document.contains_key("exception.stacktrace")
 }
 
+/// A client's crash or ANR event (`app.crash`, `device.anr`; docs/tools/Monitoring.md, Client events), which is an
+/// error to group as a server's is, though an ANR has no exception type of its own.
+fn client_crash(document: &Document) -> bool {
+    matches!(string_field(document, "event_name"), "app.crash" | "device.anr")
+}
+
 fn document_bytes(document: &Document) -> usize {
     fn value_bytes(value: &Value) -> usize {
         128_usize.saturating_add(match value {
@@ -1901,6 +2131,8 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
     let mut tail_count = 0_usize;
     let mut traces = HashMap::<String, (Instant, tail::TraceBuffer<Document>)>::new();
     let mut decisions = Recent::default();
+    let mut full_traces = volume::FullTraces::default();
+    let mut joined_roots = volume::JoinedRoots::default();
     let mut counted_errors = Recent::default();
     let mut next_command = None;
     let mut last_sweep = Instant::now();
@@ -1948,6 +2180,7 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                         }
                     });
                     decisions.expire(now);
+                    full_traces.expire(now, shared.live.load().kept_trace_interval);
                     counted_errors.expire(now);
                     last_sweep = now;
                 }
@@ -1958,32 +2191,92 @@ fn worker(shared: Arc<Shared>, receiver: mpsc::Receiver<Command>) {
                         let mandatory_root = mandatory_root(&document);
                         let root = is_root(&document);
                         let sampled = true_field(&document, "sampled");
-                        let important = has_exception(&document)
-                            || number(&document, "duration_nano") > shared.live.load().slow_root.as_nanos() as f64;
+                        let live = shared.live.load();
                         if root {
-                            let keep = sampled
-                                || important
-                                || traces.get(trace).is_some_and(|(_, buffer)| buffer.has_important());
                             let trace = trace.to_string();
-                            if let Some((_, buffer)) = traces.remove(&trace) {
+                            let buffer = traces.remove(&trace).map(|(_, buffer)| buffer);
+                            let failed = has_exception(&document)
+                                || number(&document, "http.response.status_code") >= 400.0
+                                || buffer.as_ref().is_some_and(|buffer| buffer.spans().any(has_exception));
+                            let slow = number(&document, "duration_nano") > live.slow_root.as_nanos() as f64
+                                || buffer.as_ref().is_some_and(tail::TraceBuffer::has_important);
+                            let keep = sampled || failed || slow;
+                            // the volume rules (volume.rs): whether the trace keeps its children whole, and whether
+                            // its root is stored at all
+                            let now = Instant::now();
+                            let full = sampled
+                                || (keep && {
+                                    let reason = if failed {
+                                        volume::Reason::Error
+                                    } else {
+                                        volume::Reason::Slow
+                                    };
+                                    full_traces.due(
+                                        &volume::root_key(&document, reason),
+                                        now,
+                                        live.kept_trace_interval,
+                                        live.kept_traces_per_hour,
+                                    )
+                                });
+                            let visit = string_field(&document, "kind") == "SERVER"
+                                && !string_field(&document, "moqui.visit.id").is_empty();
+                            let ratio = if visit {
+                                live.visit_root_sample_ratio
+                            } else {
+                                live.root_sample_ratio
+                            };
+                            // a request that joins a caller's trace links that trace across services; a request of
+                            // nobody signed in counts toward a bound, as its caller names the trace
+                            let joined = string_field(&document, "kind") == "SERVER"
+                                && !string_field(&document, "parent_span_id").is_empty()
+                                && (!string_field(&document, "user.id").is_empty() || joined_roots.take(now));
+                            let stored = sampled
+                                || failed
+                                || (keep && full)
+                                || joined
+                                || true_field(&document, "moqui.synthetic.check")
+                                || ((mandatory_root || keep) && volume::trace_sampled(&trace, ratio));
+                            if let Some(buffer) = buffer {
                                 tail_count = tail_count.saturating_sub(buffer.len());
                                 tail_bytes =
                                     tail_bytes.saturating_sub(buffer.spans().map(document_bytes).sum::<usize>());
-                                if keep {
+                                if keep && stored {
                                     // the kept root says how many spans of its trace were dropped here (MON-UI-003)
                                     add_dropped_spans(&mut document, buffer.dropped());
-                                    ready.extend(buffer.into_spans());
+                                    let spans = buffer.into_spans();
+                                    let (kept, omitted) = if sampled {
+                                        (spans, 0)
+                                    } else if full {
+                                        volume::keep_with_parents(
+                                            spans,
+                                            |span| !volume::fast_statement(span, live.slow_statement),
+                                            live.kept_trace_spans,
+                                        )
+                                    } else {
+                                        volume::keep_with_parents(
+                                            spans,
+                                            tail::Waiting::important,
+                                            live.kept_trace_spans,
+                                        )
+                                    };
+                                    volume::add_count(&mut document, volume::OMITTED_SPANS, omitted);
+                                    ready.extend(kept);
                                 }
                             }
-                            if keep {
+                            if keep && stored {
                                 add_dropped_spans(&mut document, unkept);
                             }
-                            decisions.insert(&trace, keep, Instant::now());
-                            if mandatory_root || keep {
+                            decisions.insert(&trace, keep && stored && full, now);
+                            if stored {
                                 ready.push(document);
                             }
-                        } else if sampled || decisions.get(trace) == Some(true) {
+                        } else if sampled {
                             ready.push(document);
+                        } else if decisions.get(trace) == Some(true) {
+                            // a span that ended after its kept root follows the root's statement rule
+                            if !volume::fast_statement(&document, live.slow_statement) {
+                                ready.push(document);
+                            }
                         } else if decisions.get(trace).is_some() {
                             // The root was decided without this span. An error that ends after it, such as one
                             // in work the request queued, is still kept.
@@ -2117,7 +2410,7 @@ fn export_batch(
     use std::panic::{catch_unwind, AssertUnwindSafe};
     if index == "otel_spans" || index == "otel_logs" {
         for document in &mut batch {
-            if !has_exception(document) {
+            if !has_exception(document) && !client_crash(document) {
                 continue;
             }
             let error = error_document(document);
@@ -2218,7 +2511,11 @@ fn regex_for_fingerprint() -> &'static regex::Regex {
 }
 
 fn error_document(span: &Document) -> Document {
-    let kind = text(span, "exception.type");
+    // a client's ANR is grouped by its event name: it carries no exception type
+    let kind = match text(span, "exception.type") {
+        kind if kind.is_empty() && client_crash(span) => text(span, "event_name"),
+        kind => kind,
+    };
     let message = if span.contains_key("exception.message") {
         text(span, "exception.message")
     } else {

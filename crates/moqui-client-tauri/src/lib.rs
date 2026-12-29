@@ -29,6 +29,7 @@
 //! - [`speech`]: dictation and reading aloud on the device (plans/archive/Machine-Learning.md §2.10, M9): the shell's
 //!   `speech_transcribe`, `speech_speak` (and `speech_speak_stream`, `speech_speak_stop`) and `speech_models`, on `moqui_client::speech` with the `speech` feature, and
 //!   answering that the build has none without it.
+//! - [`sign_in_ask`]: a page's ask for its account's sign-in (`moquiDesktop.requireSignIn`).
 //! - [`vault`]: the page's vault, the module run natively for it (`moquiDesktop.vault`, plans/archive/Vault-Instances.md V5).
 //! - [`mesh`]: the account's mesh radio (plans/archive/Chat-Mesh.md §4.7): the shell's setting, link and status, and
 //!   what came by it for the pages; [`lan`]: the account's local addresses entered for a routed network (§4.8).
@@ -41,8 +42,10 @@ pub mod lan;
 pub mod mesh;
 pub mod outbox;
 pub mod packages;
+pub mod release;
 pub mod scheme;
 pub mod shell_load;
+pub mod sign_in_ask;
 pub mod sockets;
 #[cfg(feature = "speech")]
 pub mod speech;
@@ -66,6 +69,7 @@ pub use commands::{
     client_sso_cancel, client_sso_providers, client_sso_start, client_state, client_switch_account, client_take_open,
 };
 pub use lan::client_lan;
+pub use release::client_release;
 pub use mesh::{client_mesh, outbox_mesh};
 pub use outbox::{
     draft_get, draft_list, draft_put, draft_remove, file_save, outbox_add, outbox_discard, outbox_kinds, outbox_list,
@@ -74,6 +78,7 @@ pub use outbox::{
 pub use packages::{
     packages_addresses, packages_cancel, packages_delete, packages_download, packages_list, packages_status,
 };
+pub use sign_in_ask::{client_require_sign_in, client_sign_in_closed};
 pub use sockets::{socket_close, socket_open, socket_send};
 pub use speech::{speech_models, speech_speak, speech_speak_stop, speech_speak_stream, speech_transcribe};
 pub use vault::{vault_call, vault_memory};
@@ -100,6 +105,21 @@ pub trait ShellHost: Send + Sync {
     ///
     /// Returns why it did not open.
     fn open_remote(&self, path: &str) -> Result<(), String>;
+
+    /// Whether the sign-in that the server page `page` asks for may show now ([`sign_in_ask`]): the desktop, whose main
+    /// window shows it over the page's own, says no while the page's window is not the one in front or the shell is in
+    /// a call.
+    fn may_show_sign_in(&self, page: &str) -> bool {
+        let _ = page;
+        true
+    }
+
+    /// The person closed the sign-in that the server page `page` asked for: the shell again, and the page. On the
+    /// desktop the page's window is still there; the mobile app opens the page at `path`, in the shell's place.
+    fn back_to_page(&self, page: &str, path: &str) {
+        let _ = (page, path);
+        self.show_shell(&shell_url(None, None));
+    }
 
     /// Open `url` in the system browser.
     fn open_external(&self, url: &Url);
@@ -244,25 +264,27 @@ pub struct ClientState {
     pub shell: Arc<dyn ShellHost>,
     pub files: Box<dyn ShellFiles>,
     /// What the shell tells the user when it next loads an account (a sign-in that kept the account personal).
-    pub notice: Mutex<HashMap<String, String>>,
+    notice: Mutex<HashMap<String, String>>,
     /// Accounts whose data the pages keep (scoped browser storage, the crypto store) is to be cleared: by the shell when
     /// it next loads, and by the next page of the server.
-    pub cleared: Mutex<Cleared>,
+    cleared: Mutex<Cleared>,
     /// A check that the current account's key still signs in is under way.
     pub checking: AtomicBool,
     /// An SSO sign-in waiting for the browser to come back, with the device mode chosen for it.
-    pub sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
+    sso: Mutex<Option<(moqui_client::sso::Pending, Option<DeviceMode>)>>,
     /// A comms screen to show in the shell (a link of the OS or a notification), until the shell of a signed-in account
     /// takes it (`client_take_open`), so one opened while the shell signs in or loads is shown after. A sign-in keeps
     /// it only for the account that was current when it came, signed out: another account's sign-in drops it.
-    pub open_pending: Mutex<Option<String>>,
+    open_pending: Mutex<Option<String>>,
+    /// A page's ask for its account's sign-in, which the shell shows ([`sign_in_ask`]).
+    sign_in_ask: Mutex<sign_in_ask::SignInAsk>,
     /// The token of the shell's last load by the host with a query ([`Self::load_shell`]), which the shell's
     /// `client_state` answers once: the shell takes its query (signIn, failed, server) only from such a load.
-    pub load_token: Mutex<Option<String>>,
+    load_token: Mutex<Option<String>>,
     /// Which pages (by webview label) may call the vault, each with its top-level document's path: those whose document
     /// is a vault screen's and that loaded no other screen or frame since but that document's own ([`vault::note_request`]);
     /// `None` for a page that may not.
-    pub vault_pages: Mutex<HashMap<String, Option<String>>>,
+    vault_pages: Mutex<HashMap<String, Option<String>>>,
     /// The app's dialog of the vault's device memory ([`ShellHost::confirm_vault_memory`]): one at a time, and none
     /// for a while after the person declines.
     pub vault_asking: Arc<vault::MemoryAsking>,
@@ -285,10 +307,31 @@ impl ClientState {
             checking: AtomicBool::new(false),
             sso: Mutex::new(None),
             open_pending: Mutex::new(None),
+            sign_in_ask: Mutex::default(),
             load_token: Mutex::new(None),
             vault_pages: Mutex::new(HashMap::new()),
             vault_asking: Arc::new(vault::MemoryAsking::default()),
         }
+    }
+
+    /// Keep `path` for the shell of a signed-in account to show when it takes it (`client_take_open`). While the current
+    /// account is signed in it goes before a sign-in that a page asked for, which ends: the shell that loads, or is poked,
+    /// shows the account and takes the path. Signed out, the sign-in goes on and the path is shown after it.
+    pub fn keep_open(&self, path: String) {
+        *moqui_lib::sync::lock(&self.open_pending) = Some(path);
+        if self.core.current().is_some_and(|(_, key)| key.is_some()) {
+            self.give_up_sign_in_ask();
+        }
+    }
+
+    /// Whether a path waits for the shell of the current account, which is signed in ([`Self::keep_open`]).
+    fn open_waits(&self) -> bool {
+        moqui_lib::sync::lock(&self.open_pending).is_some() && self.core.current().is_some_and(|(_, key)| key.is_some())
+    }
+
+    /// The accounts whose data a page of the server is to clear, told once.
+    pub fn take_cleared_for_app(&self) -> Vec<String> {
+        std::mem::take(&mut moqui_lib::sync::lock(&self.cleared).app)
     }
 
     /// The account and key of the account a page shows ([`ClientHost::page_account`]).

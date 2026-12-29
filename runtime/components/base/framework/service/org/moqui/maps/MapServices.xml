@@ -331,10 +331,14 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="find" noun="SavedViews">
         <description>The saved map views the signed-in user may read: their own and those others shared, by name, at most
-            500, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
+            500 and 200, narrowed to a profile. Each has its view (center and zoom or extent, projection, basemap, layers), whether
             it is the user's own and shared, and its owner's name; a layer or basemap of it the reader may not be offered
             is left out, with an explanation.</description>
-        <in-parameters><parameter name="profileId"/></in-parameters>
+        <in-parameters>
+            <parameter name="profileId"/>
+            <parameter name="exceptOwnerUserIdList" type="List"><description>Whose shared views are left out, before they are counted. An
+                application's rule of who shares with whom adds to it</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="savedViewList" type="List"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapConfig.js').execute('findSavedViews', context))</script></actions>
     </service>
@@ -555,6 +559,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.admin.ConfigurationServices.run#ConnectionAdapter"/>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/maps/MapProviders.js').execute('runMapProviderAdapter', context))</script></actions>
     </service>
+    <!-- hemp: framework:process/TakeMapData -->
     <service verb="check" noun="Readiness" allow-remote="false">
         <description>The Maps readiness providers (data/AdminConfigurationData.xml), answering the readiness contract's checks and
             changing nothing. maps.profile (ADMIN_OVERVIEW_VIEW): the installation's default profile is set and can be
@@ -625,23 +630,27 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Add a geographic file (GeoJSON, TopoJSON, EsriJSON, GPX, KML, GML, WKT, WKB, CSV with a WKT, WKB or
             latitude and longitude column, or a zipped shapefile) as one of the signed-in user's map overlays: an upload (file), kept as it was
             sent in Maps/overlays of their personal drive (a name already there gets "name (2).ext"), or a file of a drive
-            they read (driveId, path), which stays where it is. The file is read first (MapSourceServices.convert#Overlay: at
+            they read (driveId, path), which stays where it is. A file named by fileSource is resolved as the user
+            (DocumentSources.js fileFor, so called with authorization on): one of a drive is such a pick, and one of a message
+            or a page is kept in Maps/overlays as an upload is, once it is found to draw. The file is read first (MapSourceServices.convert#Overlay: at
             most maps@overlay-max-bytes within maps@import-max-bytes, at most maps@max-features features (5000 when that is
             0), WGS84 or a declared EPSG:3857 (another CRS is refused until reprojection is built), at most 4 MiB of
             characters as GeoJSON) and, when it cannot be drawn,
             refused with nothing written (FORMAT_UNKNOWN, TOO_LARGE, NOT_PARSED, NOT_FORMAT, CRS_UNSUPPORTED,
-            TOO_MANY_FEATURES, NO_FEATURES, TOO_LARGE_TO_DRAW; NOT_FOUND for a file the user does not read). A feature whose
+            TOO_MANY_FEATURES, NO_FEATURES, TOO_LARGE_TO_DRAW; NOT_FOUND for a file the user does not read; BUSY while the
+            server reads other large files). A feature whose
             geometry is not sane is left out and counted (rejectedCount, notes), as is what is not read (network links,
             icons, styles, extended data). Records a moqui.maps.MapOverlay row of the user's (the same file again brings its
             row up to date), at most 100 (TOO_MANY_OVERLAYS). Sharing it is sharing the file in Files. A file too large to
             draw whole (TOO_MANY_FEATURES, TOO_LARGE_TO_DRAW) is refused with canGeneralize true; with generalize true it is
             kept and simplified on the server into vector tiles beside it (MapSourceServices build#OverlayTiles in the
             MapOverlayTiles ServiceJob, generalizing true; a file the user may not write beside is TILES_NOT_WRITABLE, one being
-            simplified now TILES_RUNNING).</description>
+            simplified now, or a third of the user's at once, TILES_RUNNING).</description>
         <in-parameters>
             <parameter name="file" type="Object"><description>An uploaded file</description></parameter>
             <parameter name="driveId"/>
             <parameter name="path"/>
+            <parameter name="fileSource"><description>The typed keys of a file the user has here, as JSON</description></parameter>
             <parameter name="label"/>
             <parameter name="generalize" type="Boolean" default="false"><description>Simplify a file too large to draw whole
                 into vector tiles on the server</description></parameter>
@@ -654,6 +663,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="featureCount" type="Integer"/>
             <parameter name="rejectedCount" type="Integer"/>
             <parameter name="notes" type="List"/>
+            <parameter name="bounds" type="List"><description>Its area in WGS84: west, south, east, north</description></parameter>
             <parameter name="canGeneralize" type="Boolean"/>
             <parameter name="generalizing" type="Boolean"/>
         </out-parameters>
@@ -796,7 +806,8 @@ along with this software (see the LICENSE.md file). If not, see
             (the Census geocoder's: an address placed by street-range interpolation, GPP_STREET_RANGE, never a rooftop; an address point
             GPP_ADDRESS_MATCH; a postal code GPP_POSTAL_AREA; a street or place GPP_PLACE_ESTIMATE), extent}; several are
             ambiguous, choices with none chosen; with the provider's name, attribution and terms. Refused, nothing sent:
-            outside requests off (EXTERNAL_REQUESTS_OFF), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
+            outside requests off (EXTERNAL_REQUESTS_OFF), no local geocoder and a user without MAPS_OUTSIDE_SEARCH, which an outside
+            one needs (SEARCH_NOT_PERMITTED), no enabled tested geocoder (NO_GEOCODER), a text of fewer than 2 or
             more than 200 characters (QUERY_INVALID), a country the geocoder does not cover (COUNTRY_NOT_COVERED, the Census
             geocoder outside the US), a provider whose allowedOperations name neither geocode nor search
             (OPERATION_NOT_ALLOWED), the provider's rate passed (RATE_LIMITED: requestsPerSecond, 1 for Nominatim and Photon

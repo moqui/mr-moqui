@@ -55,6 +55,7 @@ along with this software (see the LICENSE.md file). If not, see
             nothing on a rollback).</description>
     </service>
 
+    <!-- hemp: framework:process/SendChat -->
     <service verb="run" noun="ChatPush" type="rust" location="moqui_core::service::chat_push::run_chat_push"
             allow-remote="false" transaction="ignore">
         <description>Internal: one round of the push worker now, or at nowMillis (the tests' simulated clock): the jobs into

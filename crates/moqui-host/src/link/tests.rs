@@ -12,8 +12,10 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-use std::time::Duration;
+use std::net::IpAddr;
+use std::time::{Duration, Instant};
 
+use super::attempts::{SourceAttempts, UpRefusals};
 use super::{new_key, read_answer, write_answer, Answer, Backoff, Identity};
 
 #[tokio::test]
@@ -71,4 +73,64 @@ fn a_generated_secret_seeds_an_ed25519_link_key_with_a_stable_fingerprint() {
     );
     let other = base64::engine::general_purpose::STANDARD.encode([8_u8; 32]);
     assert_ne!(Identity::from_key(&other, "x").unwrap().fingerprint, first.fingerprint);
+}
+
+/// Pair attempts count by /64 and start again after the window; sources whose window ended are swept once a window,
+/// so the table does not keep them (HL-032).
+#[test]
+fn pair_attempts_count_by_source_in_a_window() {
+    let mut attempts = SourceAttempts::default();
+    let window = Duration::from_secs(600);
+    let t0 = Instant::now();
+    let a: IpAddr = "2001:db8:7:7::1".parse().unwrap();
+    let a2: IpAddr = "2001:db8:7:7::2".parse().unwrap();
+    assert!(attempts.allowed(a, t0, window, 2));
+    assert!(attempts.allowed(a2, t0, window, 2));
+    assert!(!attempts.allowed(a, t0, window, 2), "the third from the /64");
+    let v4: IpAddr = "198.51.100.9".parse().unwrap();
+    let mapped: IpAddr = "::ffff:198.51.100.9".parse().unwrap();
+    assert!(attempts.allowed(v4, t0, window, 1));
+    assert!(
+        !attempts.allowed(mapped, t0, window, 1),
+        "an IPv4-mapped address is its IPv4 one"
+    );
+    assert_eq!(attempts.sources(), 2);
+    let later = t0 + window + Duration::from_secs(1);
+    assert!(attempts.allowed(a, later, window, 2), "a new window");
+    assert_eq!(attempts.sources(), 1, "the expired source was swept");
+}
+
+/// SEC-CLU-84: refused up connections are counted by source, and a source that reached the limit in the window is
+/// refused before its key is looked up; asking does not count, and the next window starts again.
+#[test]
+fn refused_up_connections_are_counted_by_source() {
+    let mut refused = SourceAttempts::default();
+    let window = Duration::from_secs(600);
+    let t0 = Instant::now();
+    let ip: IpAddr = "203.0.113.84".parse().unwrap();
+    assert!(!refused.reached(ip, t0, window, 2));
+    assert_eq!(refused.charge(ip, t0, window), 1);
+    assert!(!refused.reached(ip, t0, window, 2), "asking does not count");
+    assert_eq!(refused.charge(ip, t0, window), 2);
+    assert!(refused.reached(ip, t0, window, 2));
+    assert!(
+        !refused.reached("203.0.113.85".parse().unwrap(), t0, window, 2),
+        "another source"
+    );
+    assert!(!refused.reached(ip, t0 + window, window, 2), "a new window");
+}
+
+/// A source that had its limit of refused up connections is refused before the look-up, but not with a key paired here,
+/// so a paired node behind the same address links; only the first few refusals are for the log.
+#[test]
+fn a_paired_key_links_from_a_source_refused_often() {
+    let refusals = UpRefusals::default();
+    let window = Duration::from_secs(600);
+    let ip: IpAddr = "203.0.113.84".parse().unwrap();
+    refusals.note_known("paired");
+    let logged: Vec<bool> = (0..4).map(|_| refusals.count(ip, window)).collect();
+    assert_eq!(logged, [true, true, true, false]);
+    assert!(refusals.refuses("another", ip, window, 4));
+    assert!(!refusals.refuses("paired", ip, window, 4));
+    assert!(!refusals.refuses("another", ip, window, 5), "under the limit");
 }

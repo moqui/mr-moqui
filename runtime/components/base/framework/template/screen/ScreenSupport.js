@@ -38,7 +38,7 @@
         "container-row", "row-col", "container-panel", "panel-header", "panel-left", "panel-center",
         "panel-right", "panel-footer", "container-dialog", "dynamic-container", "dynamic-dialog", "button-menu",
         "tree", "tree-node", "tree-sub-node", "label", "link", "image", "parameter", "dialog",
-        "render-dynamic-form", "dynamic-form", "form-list-user-columns", "context", "dashboard", "number-card", "nav-card", "status-chip",
+        "render-dynamic-form", "dynamic-form", "form-for-user", "context", "dashboard", "number-card", "nav-card", "status-chip",
         "chatter", "record-files", "container-split", "split-side", "split-main", "html-view", "status-bar", "markdown-view",
         "code-view", "map-view", "report-panel", "report-dashboard", "report-embed"
     ];
@@ -49,9 +49,10 @@
         "lookup", "password", "radio", "range-find", "reset", "submit", "text-area", "text-find", "text-line", "scan-input",
         "entity-options", "list-options", "option", "depends-on", "field-layout", "field-group", "field-accordion",
         "field-row", "field-row-big", "field-col-row", "field-col", "field-ref", "fields-not-referenced",
-        "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-widget-entity",
+        "form-list-column", "columns", "column", "auto-fields-entity", "auto-fields-service", "auto-fields-custom", "auto-widget-entity",
         "auto-widget-service", "exclude", "entity-find", "set", "hidden-parameters", "row-selection",
-        "visible-when", "require-when", "editable-load", "action", "first-row", "second-row", "last-row", "entity-find-one", "view-board", "view-calendar", "view-tree"
+        "visible-when", "require-when", "editable-load", "action", "first-row", "second-row", "last-row", "entity-find-one", "view-board", "view-calendar", "view-tree",
+        "view-lanes"
     ];
     const allElements = widgetElements.concat(formElements);
 
@@ -59,10 +60,13 @@
     const opaqueElements = [
         "section", "section-iterate", "section-include", "entity-find", "row-actions", "entity-options",
         "list-options", "dynamic-options", "option", "depends-on", "set", "hidden-parameters", "field-layout",
-        "columns", "form-list-column", "row-selection", "auto-fields-entity", "auto-fields-service",
+        "columns", "form-list-column", "row-selection", "auto-fields-entity", "auto-fields-service", "auto-fields-custom",
         "auto-widget-entity", "auto-widget-service", "visible-when", "require-when", "editable-load", "action", "tree",
         "dynamic-container", "dynamic-dialog", "button-menu", "include-content", "parameter"
     ];
+
+    // The children of a button-menu that are no item of it: they stand for the widgets they write, each an item of its own.
+    const menuSectionNames = ["section", "section-iterate", "section-include"];
 
     // The text of an html-view for the text and print modes, as an expression of (text, html): the text, else the HTML's
     // text (tags out, line breaks at blocks, the common entities read).
@@ -246,10 +250,13 @@
         if (!/^[a-z]+(?:-[a-z]+)*(?:-\d{1,2})?$/.test(tone)) tone = "grey-7";
         return shown ? { text: shown, color: tone, statusId: id } : null;
     });
-    // The expression of a status-chip's {text, color, statusId}, or null: the text expanded and localized as a label's, the color
-    // and status id expanded without localization. statusChipCode adds the condition.
+    // Whether a status-chip is the grey chip of a record's key (look="filled"), which has no color.
+    const statusChipFilled = (node) => attr(node, "look") === "filled";
+    // The expression of a status-chip's {text, color, statusId}, or null: the text expanded and localized as a label's (the
+    // template, not the value of a ${}, so an id is never translated), the color and status id expanded without localization; a
+    // filled chip's color is not read. statusChipCode adds the condition.
     const statusChipExpr = (node) => `(${statusChipFn})(ec, ${has(node, "text") ? expandExpr(attr(node, "text")) : "null"}, ` +
-        `${has(node, "color") ? expandNoL10nExpr(attr(node, "color")) : "null"}, ${has(node, "status-id") ? expandNoL10nExpr(attr(node, "status-id")) : "null"})`;
+        `${statusChipFilled(node) ? '"grey-7"' : has(node, "color") ? expandNoL10nExpr(attr(node, "color")) : "null"}, ${has(node, "status-id") ? expandNoL10nExpr(attr(node, "status-id")) : "null"})`;
     // A status-chip's chip under its condition, or null: a condition that fails to evaluate is logged and leaves the chip out.
     const statusChipValue = (node) => {
         const condition = attr(node, "condition");
@@ -276,6 +283,46 @@
         if (!text) return String(dflt);
         if (!text.includes("${")) return String(dflt ? text !== "false" : text === "true");
         return `(String(${expandNoL10nExpr(text)} ?? "") ${dflt ? '!== "false"' : '=== "true"'})`;
+    };
+
+    // The form attributes whose default Big-Reviews1 4.3 changes, one rule each, as moqui_lib::form_defaults has them:
+    // a function of whether the new answers are in force (its FORM_DEFAULTS_V2, which the generator passes as
+    // options.formDefaultsV2), so a mode's runtime is given it as source (formDefaultsSource) and the macros call it here
+    // (formDefaults). A rule takes the written text, expanded first where it may hold ${}, and the node literals of the
+    // macros and the runtimes alike.
+    const formDefaultsFn = function (v2) {
+        const flag = (written, dflt) => (written == null || written === "" ? dflt : dflt ? String(written) !== "false" : String(written) === "true");
+        const text = (node, name) => (node && node.attrs && node.attrs[name] != null ? String(node.attrs[name]) : "");
+        // a number pattern (#,##0.00, 0.0%), not a date's: a # or 0 and no letter but an exponent's E
+        const numberFormat = (format) => /[#0]/.test(format) && !/[A-DF-Za-z]/.test(format);
+        // a display of a currency amount or with a number format; a number text-line in a list is left by practice
+        const numberDisplay = (widget) => !!widget && widget.name === "display" && (text(widget, "currency-unit-field") !== "" || numberFormat(text(widget, "format")));
+        return {
+            v2,
+            // form-list: no row form; unset is true for a list with no transition, and an explicit false still asks for one
+            skipForm: (written, transition) => flag(written, v2 && !transition),
+            // form-list: the find fields in a dialog, for a list with find widgets in its header fields
+            headerDialog: (written) => flag(written, v2),
+            // dynamic-options: the term goes to the server, and the length it starts at, always a number
+            serverSearch: (written) => flag(written, v2),
+            minLength: (written) => (/^\s*\d+\s*$/.test(String(written ?? "")) ? Number(written) : v2 ? 0 : 1),
+            // drop-down: empty allowed, unset true in a find field (a header-field)
+            allowEmpty: (written, find) => flag(written, v2 && !!find),
+            // a form-list column's head and cells: unset is right for a number column
+            align: (written, numbers) => (written ? String(written) : v2 && numbers ? "right" : ""),
+            numberDisplay,
+            numberField: (field) => ((field && field.children) || []).some((sub) => sub.name === "default-field" && (sub.children || []).some(numberDisplay))
+        };
+    };
+    const formDefaultsV2 = () => !!(T.options && T.options.formDefaultsV2);
+    const formDefaults = () => formDefaultsFn(formDefaultsV2());
+    const formDefaultsSource = () => "(" + formDefaultsFn.toString() + ")(" + formDefaultsV2() + ")";
+    // The alignment of a field's column, its head and its cells, by formDefaults().align: a form-list field's written
+    // align, else right for a number column (with the new answers); a form-single's field as written.
+    const columnAlign = (field) => {
+        const list = !!field.parent && field.parent.name === "form-list";
+        const defaults = formDefaults();
+        return defaults.align(attr(field, "align"), list && defaults.numberField(field));
     };
 
     // Report attributes holding data are expressions, just like a form's list. The server computes and authorizes
@@ -311,7 +358,7 @@
         const csv = (value, field) => {
             let text = value == null ? "" : cell(value);
             const numeric = field && field.type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text);
-            if (typeof value === "string" && !numeric && /^[=+@\-\t\r]/.test(text)) text = "'" + text;
+            if (typeof value === "string" && !numeric && /^[\t\r\0]|^\s*[=+\-@]/.test(text)) text = "'" + text;
             return '"' + text.replace(/"/g, '""') + '"';
         };
         // Only typed presentation values are formatted. Data exports below keep the original frame cells.
@@ -322,7 +369,7 @@
                 const match = override.match || {};
                 let matches = match.name ? field.name === match.name : match.type ? field.type === match.type : false;
                 if (match.regex && String(match.regex).length <= 256) {
-                    try { matches = new RegExp(match.regex).test(field.name); } catch (_) { matches = false; }
+                    try { matches = StringUtilities.regexTest(String(match.regex), field.name, false); } catch (_) { matches = false; }
                 }
                 if (matches) result = Object.assign(result, override.config || {});
             }
@@ -726,10 +773,10 @@
             // A dynamic form is assembled when it renders: the call runs it, and its code is made then with the
             // dynamic-form element around the assembled form.
             "render-dynamic-form": stmt((node) => `sri.renderDynamicForm(${jsString(attr(node, "name"))});`),
-            // A form-list whose columns the user may choose: with a saved choice the render assembles it with those
-            // columns, and the code inside is the form as defined.
-            "form-list-user-columns": stmt((node, children) =>
-                `if (!sri.renderUserColumnsForm(${jsString(attr(node, "name"))})) {\n${children}}\n`),
+            // A form with custom fields, or a form-list whose columns the user may choose: for a user who has either the
+            // render assembles it with them, and the code inside is the form as defined.
+            "form-for-user": stmt((node, children) =>
+                `if (!sri.renderFormForUser(${jsString(attr(node, "name"))})) {\n${children}}\n`),
             "subscreens-menu": noop,
             "subscreens-active": stmt(() => "sri.renderSubscreen();"),
             "subscreens-panel": stmt(() => "sri.renderSubscreen();"),
@@ -849,6 +896,9 @@
     const takesInput = (field, tag) => (tag ? [child(field, tag)] : [child(field, "default-field")].concat(childrenNamed(field, "conditional-field")))
         .some((sub) => !!sub && sub.children.some((widget) => INPUT_WIDGETS.includes(widget.name)));
 
+    // The form of a row-selection action, also one that is made for its user or for the render: its element is then the call
+    // that does so.
+    const actionForm = (action) => ["form-single", "form-for-user", "render-dynamic-form"].map((name) => child(action, name)).find((form) => form);
     // The sub-node that gives a list field its header: header-field, else default-field, else the first conditional-field.
     const headerSub = (field) => child(field, "header-field") || child(field, "default-field") || childrenNamed(field, "conditional-field")[0];
 
@@ -909,6 +959,26 @@ return $out;
 })(${value}, ${whole ? "false" : "true"})`;
     };
 
+    // The steps a row of a view-lanes leads to (its next-field's value) or comes after (its previous-field's): a comma list of keys, a
+    // list of keys, or a list of maps with the other step's key as id and, when they have one, a label and the style dotted. Always a
+    // list of {id, label, style}, each step once. The qvt runtime takes it as source, so it uses nothing outside itself.
+    const stepLinks = (value) => {
+        const text = (part) => (part === null || part === undefined ? "" : String(part).trim());
+        const entries = value === null || value === undefined ? [] : typeof value === "string" ? value.split(",")
+            : typeof value === "object" && typeof value[Symbol.iterator] === "function" ? Array.from(value) : [value];
+        const out = [];
+        entries.forEach((entry) => {
+            const map = entry !== null && typeof entry === "object";
+            const id = text(map ? entry.id : entry);
+            if (!id || out.some((link) => link.id === id)) return;
+            const link = { id };
+            if (map && text(entry.label)) link.label = text(entry.label);
+            if (map && text(entry.style) === "dotted") link.style = "dotted";
+            out.push(link);
+        });
+        return out;
+    };
+
     // The code of a status-bar's labels, its stages' titles by status id as columnLabelsCode gives a board's (the same text and
     // values), or null without labels.
     const statusLabelsCode = (node) => (attr(node, "labels") ?
@@ -961,8 +1031,8 @@ return $out;
     };
 
     return {
-        beginLits, endLits, hoist, allElements, opaqueElements, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource,
+        beginLits, endLits, hoist, allElements, opaqueElements, menuSectionNames, unknownElementCode, expandExpr, expandNoL10nExpr, attrText, attrFlag, reportPropsExpr, reportRenderExpr, htmlViewTextFn, htmlViewTextExpr, markdownTextExpr, statusTextExpr, statusChipFn, statusChipFilled, statusChipExpr, statusChipValue, statusChipCode, statusChipInField, mapViewExpr, mapViewHtmlFn, mapViewLinesFn, nodeLit, bareLit, conditionGuard, write, indent, widgetsSource, formDefaults, formDefaultsSource, columnAlign,
         setCode, widgetless, fieldChain, hideGuard, titleText, localizedTitle, fieldLit, renderTextCode, renderTextValueExpr, renderModeHelpers, renderModeTypeMatches, chooseRenderModeText, anyMacros,
-        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
+        displayValueExpr, linkTextExpr, labelTextExpr, dateTimeFormat, listFieldHiddenWidget, takesInput, bufferedListRows, cellNeedsContext, formListColumns, actionForm, headerSub, headerFindField, heldCode, columnLabelsCode, statusLabelsCode, stepLinks, parseOrder, exprEnd, noops, shortcutOf, statusShortcutsOf, showsOnly: T.showsOnly
     };
 })

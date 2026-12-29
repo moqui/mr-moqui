@@ -569,8 +569,8 @@ Most of what the first pass listed as parallel models is not: the new code stand
 
 Most removals are in [Unwritten-Legacy](data-model-review/Unwritten-Legacy.md). Of A and B, 19 and 33
 respectively leave after the two exceptions. Of C, 16 leave with their mentions. D stays. In E retire
-`WorkRequirementFulfillment` with its duplicate writer and expectation. `GlAccountTypePartyDefault` is already
-retired. Record exclusions and source counts in the import report. Leave Java's old agent tables in the snapshot except
+`WorkRequirementFulfillment` with its duplicate writer and expectation (revised December 17: restored, see R25).
+`GlAccountTypePartyDefault` is already retired. Record exclusions and source counts in the import report. Leave Java's old agent tables in the snapshot except
 `LlmSkill` and `LlmLesson` (12, #52).
 
 ### M11. Entities defined ahead of their code (Q6)
@@ -937,7 +937,7 @@ and the merge itself is in `DuplicateServices.xml`.
 | R21 | Audit support | Revised ordering. Carry named business identity through key changes and migrate each affected report with its writer. S8 delivered deletes and grouping. See F6. |
 | R22 | agent-code: 49 entities, 82 extension fields and nine `AgentApproval` fields out until built | Follows Q6: out until built. No further decision. |
 | R23 | Migration architecture | Revised. Additive startup cannot replace a primary key. Create a clean MR target and load it from an isolated Java snapshot. Isolate failed rows and dependencies, continue independent work and reconcile before cutover. See F5, F10 and §9. |
-| R25 | Group E of the unwritten list (written, never read) | Decided: `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired (the write and the screen's fields removed, the entity commented out). `TrackingCodeVisit` and `TrackingCodeOrder` stay and keep being written. |
+| R25 | Group E of the unwritten list (written, never read) | Decided: `WorkRequirementFulfillment` and `GlAccountTypePartyDefault` are retired (the write and the screen's fields removed, the entity commented out). `TrackingCodeVisit` and `TrackingCodeOrder` stay and keep being written. Revised December 17: `WorkRequirementFulfillment` restored on forum feedback (a requirement records a need, such as a device's test to a standard, and a work effort its fulfillment), written and read for `RqTpWork` requirements by Maintenance, Projects and Manufacturing quality (`mantle.request.WorkRequirementServices`); supply planning keeps `RequirementSupply` alone, so the duplicate does not return. The Java rows import. |
 | R26 | One payment for orders of two internal sellers | Decided December 13: one shared payment. An application to the other seller's invoice posts due-to and due-from, and reverses as one. That seller has a `PaymentOrganization` and no `PaymentLeg`. See [Order](data-model-review/Order.md). |
 | R27 | What stays on `Invoice.statusId` once each organization has its own record | Decided December 13: the shared lifecycle (draft, finalized, sent, acknowledged, cancelled). Receipt, approval, payment and write-off are on `InvoiceOrganization`. A supplier's bill is finalized on the header once received. See [Accounting](data-model-review/Accounting.md). |
 | R28 | MR Moqui databases made before 0.1.0 | Decided December 13: disposable, cleaned and loaded again after a key change. No upgrade path and no import from them. |

@@ -74,11 +74,7 @@ fieldset[disabled] { opacity: .7; }
 main, section { display: block; }
 [hidden] { display: none !important; }
 #content { flex: 1 0 auto; width: 100%; }
-#content > .inner, #content .inner { padding: 16px 15px 58px; max-width: 100%; }
-#footer { flex: none; height: 50px; border-top: 1px solid var(--nav-line); background: #3a3a3a; color: #f4f4f4; text-align: center; padding: 4px 15px; font-size: .9em; }
-#footer a { color: var(--link); }
-#footer p { margin: 0; }
-
+#content > .inner, #content .inner { padding: 16px 15px; max-width: 100%; }
 /* utility names that screens put in style attributes */
 .text-strong, .strong, strong { font-weight: bold; }
 .text-muted, .muted { color: var(--muted); }
@@ -160,6 +156,13 @@ details.menu li > a:hover { background: var(--hover); text-decoration: none; }
 details.menu li > form { padding: 0; }
 details.menu li > form > button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 5px 14px; color: var(--fg); white-space: nowrap; cursor: pointer; }
 details.menu li > form > button:hover, details.menu li > form > button:focus-visible { background: var(--hover); }
+#account-menu .logout { color: var(--danger); }
+#account-menu .built-on { text-align: center; font-size: .8rem; border-top: 1px solid var(--line); margin-top: 4px; }
+#account-menu .built-on a { color: var(--link); }
+@media (scripting: none) {
+    .navbar #navbar-buttons { display: flex; }
+    .navbar .nav-toggle, .navbar [data-theme-toggle] { display: none; }
+}
 details.menu li.active > a { font-weight: 600; }
 /* a menu group's caption, above the first of its run of items: not a link */
 details.menu li.menu-group { padding: 6px 14px 2px; font-size: .75rem; letter-spacing: .04em; color: var(--muted); white-space: nowrap; }
@@ -167,7 +170,14 @@ details.menu li.menu-group:not(:first-child) { margin-top: 4px; border-top: 1px 
 
 /* ---------- containers ---------- */
 
-.row { display: flex; flex-wrap: wrap; margin: 0 -15px; }
+.row { display: flex; flex-wrap: wrap; }
+/* Only grid rows offset the padding of their columns. Shared screens also use nested rows
+   for actions, where negative margins would push the first button off the page. */
+.row:where(:not(:has(> :not(.col)))) { margin: 0 -15px; }
+.row.items-center { align-items: center; }
+.row.q-gutter-xs { gap: 4px; }
+.row.q-gutter-sm { gap: 8px; }
+.row:has(> .col-auto) > .col { flex: 1 1 auto; min-width: 0; padding: 0; }
 /* a column's own --xs..--lg come from its style attribute; reset here, a column in a column does not take its parent's */
 .row > .col { --xs: initial; --sm: initial; --md: initial; --lg: initial; --c: var(--xs, 12); flex: 0 0 calc(var(--c) * 100% / 12); max-width: calc(var(--c) * 100% / 12); padding: 0 15px; }
 @media (min-width: 768px) { .row > .col { --c: var(--sm, var(--xs, 12)); } }
@@ -221,6 +231,8 @@ section.box > .body-nopad > table { margin: 0; }
 .status-chip:not([data-state])[data-color="negative"] { color: var(--danger); }
 .status-chip:not([data-state])[data-color="warning"] { color: var(--warning); }
 .status-chip:not([data-state])[data-color="info"] { color: var(--info); }
+/* look="filled", a record's key: a plain grey chip */
+.status-chip[data-look="filled"] { border-color: transparent; background: var(--hover); color: var(--fg); }
 .status-form { display: inline; margin: 0; }
 .status-form button { margin: 0; }
 
@@ -367,6 +379,23 @@ details.panel > .body { padding: 8px 10px; }
 .Login .tabs li { flex: 1 0 auto; text-align: center; }
 .Login .tabs li > a { padding: 6px 8px; white-space: nowrap; }
 .Login { padding-top: 24px; }
+/* The Login screen only (the body class is the screen name; SecondFactor's container is also .Login). The canvas is
+   js/login-water.js. With the script off, or with no WebGL, this gradient is the page. Clicks outside the card reach
+   the canvas; the card keeps the form. */
+body.Login { background: linear-gradient(180deg, #183d59 0%, #071a30 100%); }
+body.Login .tabs ul { overflow-y: hidden; }
+body.Login #login-water {
+    position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; display: block; touch-action: auto;
+}
+body.Login #content {
+    position: relative; z-index: 1; pointer-events: none;
+    display: flex; align-items: safe center; justify-content: safe center;
+}
+body.Login #content > .inner {
+    pointer-events: auto; width: min(440px, calc(100% - 32px)); margin: 24px auto; padding: 20px 20px 12px;
+    background: var(--panel); background: color-mix(in srgb, var(--panel) 92%, transparent); border-radius: 16px;
+    box-shadow: 0 16px 48px rgba(0, 16, 24, 0.45);
+}
 
 /* ---------- form-list ---------- */
 
@@ -492,9 +521,9 @@ a[data-app-tile] > img { width: 32px; height: 32px; object-fit: contain; }
 /* ---------- print ---------- */
 
 @media print {
-    :root { --bg: #fff; --panel: #fff; --fg: #000; --stripe: #eee; --line: #bbb; }
+    :root { --bg: #fff; --panel: #fff; --fg: #000; --stripe: #eee; --hover: #eee; --line: #bbb; }
     body { font-size: 10pt; display: block; }
-    #top, #footer, tr.nav-row, .order-by, .find-field, button, [data-btn], dialog, details.menu { display: none !important; }
+    #top, tr.nav-row, .order-by, .find-field, button, [data-btn], dialog, details.menu { display: none !important; }
     #content > .inner { padding: 0; }
     table.form-list td, table.form-list th { padding: 1pt 4pt; }
     a[href] { color: inherit; }
@@ -538,5 +567,5 @@ html:has(body.density-handheld) { font-size: 18px; }
     .density-handheld [data-btn]:not([data-btn="plain"]) { min-height: 48px; font-size: 18px; }
 .density-handheld [data-btn]:not([data-btn="plain"]):not([data-size]) { padding: 10px 16px; font-size: 18px; }
 .density-handheld .navbar #header-menus, .density-handheld .navbar #navbar-menu-crumbs, .density-handheld #history-menu,
-    .density-handheld .navbar .nav-toggle, .density-handheld #footer { display: none; }
+    .density-handheld .navbar .nav-toggle { display: none; }
 .density-handheld .navbar #navbar-buttons { display: flex; flex-wrap: nowrap; }

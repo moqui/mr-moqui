@@ -22,7 +22,39 @@ const formSession = (username, password) => {
 const USER = params.user ?? "john.doe"
 const PASSWORD = params.password ?? "moqui"
 const VIEW_USER = "sec.view.only"
-const VIEW_PASSWORD = "SecView1!!"
+const VIEW_PASSWORD = "Heath-ridge-83!"
+
+feature("a mobile page records a measurement and saves JSON", {
+    expect() {
+        const page = browser.newPage({
+            viewport: { width: 800, height: 600 },
+            device: { width: 412, height: 915, deviceScaleFactor: 2.625, mobile: true, touch: true },
+            cpuThrottle: 4,
+            network: { latencyMs: 400, downloadKbps: 1600, uploadKbps: 400 },
+        })
+        assert.equal(page.addInitScript("window.__early = performance.now()"), null)
+        assert.equal(page.goto("/health").status, 200)
+        page.setEmulation({ cpuThrottle: 1, network: null })
+        const mobile = page.evaluate(() => {
+            // The health response has no mobile viewport tag.
+            const viewport = document.createElement("meta")
+            viewport.name = "viewport"
+            viewport.content = "width=device-width, initial-scale=1"
+            document.head.append(viewport)
+            return { width: innerWidth, scale: devicePixelRatio, touch: navigator.maxTouchPoints, early: window.__early }
+        })
+        assert.equal(mobile.width, 412)
+        assert.equal(mobile.scale, 2.625)
+        assert.ok(mobile.touch > 0)
+        assert.equal(typeof mobile.early, "number")
+        page.setEmulation({ device: { width: 412, height: 915, touch: false } })
+        page.setViewport(800, 600)
+        assert.equal(page.evaluate(() => navigator.maxTouchPoints), 0)
+        assert.equal(page.evaluate(() => innerWidth), 800)
+        const path = output.write("x.json", { a: 1 })
+        assert.ok(path.startsWith(output.dir) && path.endsWith("x.json"))
+    },
+})
 
 // test_a01_more.py: test_echopath_extra_path_is_html_escaped. Moqui Java's sample echopath screen is gone (SEC-RTE-89):
 // the path is not served, and nothing of it is echoed.
@@ -45,8 +77,9 @@ feature("a /qapps document render mode goes to the same path and query under /ap
         const csv = anon.get("/qapps/tools/Home?pageNoLimit=true&renderMode=csv")
         const doubled = anon.get("/qapps//evil.example/x?renderMode=xsl-fo")
         const s = formSession(USER, PASSWORD)
-        const shell = s.get("/qapps/system/Operations/SupportSummary?renderMode=html")
-        const followed = s.get("/qapps/system/Operations/SupportSummary?renderMode=html-print", { follow: true })
+        // Compare the two render modes on a small page without gathering the instance diagnostics for a printout.
+        const shell = s.get("/qapps/tools/StatusFlows?renderMode=html")
+        const followed = s.get("/qapps/tools/StatusFlows?renderMode=html-print", {follow: true})
         return { print, csv, doubled, shell, followed }
     },
     then({ print, csv, doubled, shell, followed }) {
@@ -59,7 +92,7 @@ feature("a /qapps document render mode goes to the same path and query under /ap
         shell.status == 200
         shell.text.includes("moqui-config")
         followed.status == 200
-        followed.url.includes("/apps/system/Operations/SupportSummary?renderMode=html-print")
+        followed.url.includes("/apps/tools/StatusFlows?renderMode=html-print")
         followed.text.includes("@page")
         !followed.text.includes("moqui-config")
     },
@@ -161,7 +194,7 @@ feature("a GET of a writing transition that another site started is refused; the
 // that says another site started it (a frame inside the page) is refused as a browser's is; the page's own, and a
 // program's with no fetch metadata, run. The login key is ClientFixtures' (sec.key.http).
 const KEY_USER = "sec.key.http"
-const KEY_PASSWORD = "SecKeyHttp1!!"
+const KEY_PASSWORD = "Nectar-ridge-64!"
 const KEY = "sec-test-login-key-fixed-40-chars-value"
 feature("a key-signed GET of a writing transition that says another site started it is refused", {
     when() {
@@ -198,10 +231,35 @@ feature("a GET of sso/logout, setPrefGoLast or createFieldDynamic changes nothin
         pref.status >= 400
         after == before
         after != "from-a-link"
-        field.status == 400
-        field.text.includes("URL parameters")
+        field.status == 405
         crossSite.status == 403
         still.status == 200
+    },
+})
+
+// The id of a rich-text image is the capability (16 random bytes): whoever is signed in and has it, from a text they
+// read, sees the image, whatever their rights on the file's own records. An id that is not one, or no login, has nothing.
+feature("a rich-text image is sent to a user with view rights only, by its id alone", {
+    given() { requireFixture(VIEW_USER, VIEW_PASSWORD) },
+    when() {
+        const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        const viewer = formSession(VIEW_USER, VIEW_PASSWORD)
+        const made = viewer.post("/richTextImage", {
+            multipart: { contentFile: { fileName: "picture.png", contentType: "image/png", base64: PNG } }, accept: "json" })
+        const url = made.json().url
+        const another = url.slice(0, -1) + (url.endsWith("0") ? "1" : "0")
+        return { url, own: viewer.get(url), other: viewer.get(another), anonymous: session().get(url),
+            // no artifact authorization at all
+            reader: formSession("sec.none.only", "Thistle-ridge-70!").get(url) }
+    },
+    then({ url, own, reader, other, anonymous }) {
+        /^\/richTextImage\/[0-9a-f]{32}$/.test(url)
+        own.status == 200
+        own.header("Content-Type") == "image/png"
+        own.header("Cache-Control").includes("no-store")
+        reader.status == 200
+        other.status == 404
+        anonymous.status == 401
     },
 })
 
@@ -232,6 +290,13 @@ feature("A01 the login form posts to the login path", {
     when() { return { body: session().get("/Login").text } },
     then({ body }) {
         body.includes("Login/login")
+        body.includes("Login/resetPassword")
+        body.includes("Login/changePassword")
+        // the change form offers to end the account's keys and app passwords too, ticked
+        /<input type="checkbox" name="endCredentials" value="true" checked>/.test(body)
+        // and of a sign-in code where an application makes them (user-facade/password@sign-in-codes, as mr-home does)
+        /given a reset password( or a sign-in code)?, enter it as the old password/.test(body)
+        body.includes("/js/login-water.js")
         !body.toLowerCase().includes("javascript:")
     },
 })
@@ -252,12 +317,14 @@ feature("A01 an anonymous data import does not fetch a location", {
 })
 
 // test_a01_more.py: test_apps_qzsign_without_login_is_401
-feature("A01 qzSign without a login is 401 and not a signature", {
-    when() { return { res: session().get("/apps/qzSign", { params: { message: "hello" } }) } },
-    then({ res }) {
-        res.status == 401 || res.status == 403
-        !res.text.toLowerCase().includes("qz-private-key")
-        res.magic != "%PDF"
+feature("A01 the retired print signing route is absent even with a login", {
+    when() {
+        requireFixture(USER, PASSWORD)
+        const s = formSession(USER, PASSWORD)
+        return {res: s.get("/apps/qzSign", {params: {message: "hello"}})}
+    },
+    then({res}) {
+        res.status == 404
     },
 })
 
@@ -348,11 +415,14 @@ feature("A01 the data grid does not run a SQL source from the query string", {
     when() {
         const s = formSession(USER, PASSWORD)
         const sourceJson = JSON.stringify({ type: "sql", db: "group:transactional", sql: "SELECT 1 AS sec_grid_probe" })
-        const res = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        const got = s.get("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
+        // the one method it takes, with the SQL still in the address
+        const res = s.post("/apps/tools/Data/Grid/gridColumns", { params: { sourceJson } })
         if (res.status == 401 || res.status == 403) skip("logged-in user cannot open the Tools app")
-        return { res, body: res.text.toLowerCase() }
+        return { got: got.status, res, body: res.text.toLowerCase() }
     },
-    then({ res, body }) {
+    then({ got, res, body }) {
+        got == 405
         !body.includes("sec_grid_probe")
         body.includes("request body")
     },

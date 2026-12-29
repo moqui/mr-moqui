@@ -24,7 +24,10 @@
 
 use zeroize::Zeroizing;
 
-use super::{bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, OpenedBy, RootKey, SealFile};
+use super::{
+    bootstrap, check_root, file, recovery, Inner, Issued, Keeper, MethodKind, OpenedBy, PreparedRecovery, RootKey,
+    SealFile,
+};
 use crate::context::Error;
 
 /// Why a `rotate-root` is refused on a member of a cluster with other live members (`peers`), unless `force`d
@@ -89,9 +92,9 @@ pub enum RekeyAuth {
     /// The current `passphrase` seal's passphrase; a wrong one is counted as at `unseal`.
     Passphrase(Zeroizing<String>),
     /// The current seal is the `dev` seal, which has no secret: its file holds its root key, so whoever could read
-    /// the file had the key. The rekey makes a new root key, moves the bootstrap secrets, the `SecretValue` data key and
-    /// the keyring's key onto it (as `rotate-root`), and makes the recovery shares; the data keys themselves predate it
-    /// (`moqui operator rotate field` makes new ones).
+    /// the file had the key. The rekey makes a new root key, moves the bootstrap secrets onto it with a new `SecretValue`
+    /// data key and a new keyring key (as `rotate-root`), and makes the recovery shares; the keyring's data keys
+    /// themselves predate it (`moqui operator rotate all --emergency` makes new ones).
     Dev,
 }
 
@@ -101,6 +104,16 @@ pub struct Rekey {
     pub method: MethodKind,
     /// The new passphrase of the `passphrase` method.
     pub passphrase: Option<Zeroizing<String>>,
+}
+
+/// What authorizes a new set of recovery shares, which open the seal by themselves: what opens it now.
+pub enum SharesAuth {
+    /// The host's root, for an automatic method, whose key or credential is the host's own.
+    HostRoot,
+    /// The current `passphrase` seal's passphrase; a wrong one is counted as at `unseal`.
+    Passphrase(Zeroizing<String>),
+    /// The `shamir` method's shares, at least its threshold; a wrong one is counted as at `unseal`.
+    MethodShares(Vec<Zeroizing<String>>),
 }
 
 /// What `rotate-root` takes.
@@ -257,12 +270,99 @@ impl Keeper {
         inner.file = Some(seal);
         self.opened(inner, root);
         tracing::warn!(
-            "Rekeyed off the dev seal: a new root key wrapped by the {} method, and recovery shares made. The field \
-             data keys predate it (the dev seal's file held what wraps them): `moqui operator rotate field` makes new \
-             ones",
+            "Rekeyed off the dev seal: a new root key wrapped by the {} method, and recovery shares made. The \
+             keyring's keys and the stored secrets predate it (the dev seal's file held what wraps them): `moqui \
+             operator rotate all --emergency` makes new keys",
             request.method.name()
         );
         Ok(issued)
+    }
+
+    /// Make a new set of recovery shares for the ones there, while unsealed, once `auth` is what opens this seal: for
+    /// shares that were lost, or never read. The old ones open the seal until [`Self::commit_recovery_shares`] keeps
+    /// the new set, which the operator does once they have it; dropped, nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// Sealed, a boot with no seal, the `dev` seal (which has no shares), an authorization that is not this seal's
+    /// method's or is wrong, or the file cannot be read.
+    pub fn new_recovery_shares(&self, auth: &SharesAuth) -> Result<(PreparedRecovery, Vec<Zeroizing<String>>), Error> {
+        let Some(_attempt) = moqui_lib::sync::try_lock(&self.attempt) else {
+            return Err(Error::new("another unseal attempt is running; try again when it ends"));
+        };
+        let mut inner = self.inner();
+        if inner.ephemeral {
+            return Err(Error::new("this boot has no seal: its root key is in memory only"));
+        }
+        if inner.root.is_none() {
+            return Err(Error::new(
+                "sealed: new recovery shares are made once it is unsealed (`moqui operator unseal`)",
+            ));
+        }
+        let held = file::lock(&self.path)?;
+        self.refresh(&mut inner, &held)?;
+        let seal = inner
+            .file
+            .clone()
+            .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        if seal.recovery.is_none() {
+            return Err(Error::new("this seal has no recovery shares (the dev seal)"));
+        }
+        let kind = MethodKind::parse(seal.method_kind())?;
+        match auth {
+            SharesAuth::HostRoot if kind.automatic() => {}
+            SharesAuth::Passphrase(passphrase) if kind == MethodKind::Passphrase => {
+                self.root_by_passphrase(&mut inner, passphrase)?;
+            }
+            SharesAuth::MethodShares(shares) if kind == MethodKind::Shamir => {
+                self.root_by_method_shares(&mut inner, shares)?;
+            }
+            _ => {
+                return Err(Error::new(format!(
+                    "new recovery shares of a {} seal are authorized by {}",
+                    kind.name(),
+                    match kind {
+                        MethodKind::Passphrase => "its current passphrase",
+                        MethodKind::Shamir => "the method's own shares, as at `moqui operator unseal`",
+                        _ => "root: run this as root on the server",
+                    }
+                )))
+            }
+        }
+        drop(held);
+        drop(inner);
+        self.prepare_recovery_shares()
+    }
+
+    /// The root key from the current `shamir` seal's own shares; a wrong one is counted as at `unseal`.
+    fn root_by_method_shares(&self, inner: &mut Inner, shares: &[Zeroizing<String>]) -> Result<RootKey, Error> {
+        Self::not_waiting(inner)?;
+        let conf = self.conf();
+        let seal = inner
+            .file
+            .clone()
+            .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        let (salt, hashes) = super::methods::shamir::hashes(&seal.method)?;
+        let threshold = super::methods::shamir::threshold(&seal.method)?;
+        let mut given: Vec<moqui_vault::shamir::Share> = Vec::with_capacity(shares.len());
+        for share in shares {
+            let Some(share) = recovery::check(share, &salt, &hashes)? else {
+                return Err(self.wrong_entry(inner, &conf, "share"));
+            };
+            if given.iter().any(|other| other.index == share.index) {
+                return Err(Error::new(format!("share {} was given twice", share.index)));
+            }
+            given.push(share);
+        }
+        if given.len() < threshold {
+            return Err(Error::new(format!(
+                "{} of the {threshold} shares this seal asks for were given",
+                given.len()
+            )));
+        }
+        let root = super::methods::shamir::unwrap(&seal.method, &given)?;
+        check_root(&seal, &root, OpenedBy::Method)?;
+        Ok(root)
     }
 
     /// The new seal file and root key of a `rotate-root`, not yet written.
@@ -277,6 +377,8 @@ impl Keeper {
             .file
             .clone()
             .ok_or_else(|| Error::new("this runtime has no seal yet"))?;
+        // the new root key goes under the method this file names, so the file is one the keeper wrote
+        super::check_mac(&old, &old_root)?;
         let kind = MethodKind::parse(old.method_kind())?;
         let root = RootKey::random()?;
         let (method, issued) =
@@ -292,8 +394,9 @@ impl Keeper {
         Ok((seal, root, issued))
     }
 
-    /// Make a new root key and rewrap everything under it, authorized by the recovery shares (plans/archive/Sealed-Secrets.md
-    /// §3.3); the new `seal.json` replaces the old one in one rename.
+    /// Make a new root key, with a new keyring key and `SecretValue` data key, and seal the bootstrap secrets again under
+    /// it, authorized by the recovery shares (plans/archive/Sealed-Secrets.md §3.3); the new `seal.json` replaces the old
+    /// one in one rename, and the database's rows are moved to the new keys after it ([`super::settle`]).
     ///
     /// # Errors
     ///
@@ -312,7 +415,11 @@ impl Keeper {
         inner.file = Some(seal);
         self.opened(&mut inner, root);
         inner.previous_proof = previous;
-        tracing::warn!("Rotated the root key: seal.json holds the new wraps; export the recovery bundle again");
+        tracing::warn!(
+            "Rotated the root key: seal.json holds the new wraps, and new keys the rows of the keyring and of the stored \
+             secrets are moved to. Export the recovery bundle again; a database backup made before needs the bundle made \
+             before"
+        );
         Ok(issued)
     }
 }

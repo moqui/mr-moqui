@@ -58,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <div class="text-caption">{{t('Keep this message open while you set up an account. Return here and refresh sending identities to continue.')}}</div>
                     <div v-if="identityError" role="alert" class="text-negative text-caption">{{identityError}}</div>
                     <template v-slot:action>
-                        <q-btn flat dense no-caps color="primary" :href="appLink() + 'Settings/MailAccounts'" target="_blank" rel="noopener"
+                        <q-btn flat dense no-caps color="primary" :href="moqui.withPageParameters(appLink() + 'Settings/MailAccounts')" target="_blank" rel="noopener"
                                 :label="t('Mail accounts (new tab)')"></q-btn>
                         <q-btn flat dense no-caps color="primary" :label="t('Refresh sending identities')" :loading="refreshingIdentities" @click="refreshIdentities"></q-btn>
                     </template>
@@ -219,6 +219,9 @@ along with this software (see the LICENSE.md file). If not, see
 <script>
 const t = (text) => moqui.t(text);
 let composeCount = 0;
+// restoreKey to the draft of an internal message just sent, which Undo opens again: in the page's memory, for the message's
+// text is not left in the browser's storage in the clear (ASVS 14.3.3)
+const undoCopies = moqui.composeUndo || (moqui.composeUndo = new Map());
 // whether the user has a drive for Attach from Files, asked once per transition URL (pickerData checkOnly)
 const driveChecks = {};
 // the most a save posted as the page goes may carry: a keepalive request's body is capped at about 64 KB (as WebrootRum's)
@@ -259,7 +262,7 @@ module.exports = {
     data() {
         composeCount += 1;
         return {
-            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], me: {}, undoSeconds: 10, kind: 'new',
+            uid: composeCount, query: {}, state: 'loading', error: null, draft: this.emptyDraft(), identities: [], mailboxesHidden: false, me: {}, undoSeconds: 10, kind: 'new',
             adding: { to: null, cc: null, bcc: null }, showCc: false, showBcc: false, showQuote: false, dragOver: false, uploading: false, picked: null,
             sending: false, sent: false, savedAt: null, saving: false, saveError: null, dirty: false, saveTimer: null, scheduleOpen: false, scheduleCustom: '',
             blocksOpen: false, blocks: [], blocksState: '', blockRequest: 0, blockSearch: '', blockInserted: false, slashPending: false, slashAt: null, signature: null, signaturePlacement: 'above', belowSignature: null,
@@ -310,7 +313,7 @@ module.exports = {
             return list.map((item) => ({ value: item.value, label: item.label }));
         },
         recipientFields() {
-            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? t('People or mailboxes') : t('Recipients') }];
+            const fields = [{ name: 'to', label: t('To'), placeholder: this.mode === 'internal' ? (this.mailboxesHidden ? t('People') : t('People or mailboxes')) : t('Recipients') }];
             if (this.showCc || this.draft.cc.length) fields.push({ name: 'cc', label: t('Cc'), placeholder: '' });
             if ((this.showBcc || this.draft.bcc.length) && this.mode === 'email') fields.push({ name: 'bcc', label: t('Bcc'), placeholder: '' });
             return fields;
@@ -495,6 +498,8 @@ module.exports = {
         },
         apply(compose) {
             this.identities = compose.identityList || [];
+            // the app that mounts the composer has no mailboxes
+            if (compose.mailboxesHidden) this.mailboxesHidden = true;
             this.me = compose.me || {};
             this.undoSeconds = compose.undoSeconds != null ? Number(compose.undoSeconds) : 10;
             this.signaturePlacement = compose.signaturePlacement === 'below' ? 'below' : 'above';
@@ -762,9 +767,9 @@ module.exports = {
         },
         restoreLocal() {
             // what Undo send gave back, an internal message's draft from this browser, or an email's kept offline in the desktop client
-            let saved = null;
-            try { if (this.query.restoreKey) saved = JSON.parse(sessionStorage.getItem(this.query.restoreKey) || 'null'); } catch (err) { saved = null; }
-            if (saved || this.query.restoreKey) { this.applyLocal(saved); return; }
+            const undone = this.query.restoreKey ? undoCopies.get(this.query.restoreKey) : null;
+            // kept as a draft at once: a page read again has no copy to undo with
+            if (undone) { this.applyLocal(undone); this.$nextTick(() => this.onChange()); return; }
             if (this.query.copyRef && this.clientRef) { this.restoreCopy(String(this.query.copyRef)); return; }
             if (this.mode === 'internal' ? this.draft.emailMessageId : !this.clientRef) return;
             const parse = (key) => { try { return JSON.parse(moqui.drafts.get(key) || 'null'); } catch (err) { return null; } };
@@ -834,7 +839,7 @@ module.exports = {
                 if (pointer && pointer.indexOf(JSON.stringify(this.clientRef)) >= 0) moqui.drafts.remove(this.emailRefKey);
                 this.localEmailKey = null;
             }
-            try { if (this.query.restoreKey) sessionStorage.removeItem(this.query.restoreKey); } catch (err) { /* no storage */ }
+            if (this.query.restoreKey) undoCopies.delete(this.query.restoreKey);
         },
         // an answer that says the server cannot be reached in the desktop client, whose outbox and drafts keep the message
         unreachable(err) { return !!(moqui.unreachable && moqui.unreachable(err)); },
@@ -1163,7 +1168,7 @@ module.exports = {
                 let restoreKey = null;
                 if (json.mode === 'internal') {
                     restoreKey = 'ironstone.compose.undo.' + Date.now().toString(36);
-                    try { sessionStorage.setItem(restoreKey, JSON.stringify({ draft: Object.assign({}, this.draft) })); } catch (err) { restoreKey = null; }
+                    undoCopies.set(restoreKey, { draft: Object.assign({}, this.draft) });
                 }
                 this.clearLocal();
                 const info = Object.assign({}, json, { holdSeconds: params.holdSeconds ? Number(params.holdSeconds) : 0, restoreKey });

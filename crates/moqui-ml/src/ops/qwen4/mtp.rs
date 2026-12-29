@@ -117,6 +117,17 @@ impl Qwen4 {
     /// The block over several contexts' pairs at the next places of their caches (a batched draft, or one's prompt):
     /// through the block together, each through its own cache. Gives each its residual and its last pair's logits `(1, vocab)`.
     pub fn mtp_forward_many(&self, seqs: &mut [MtpSeq<'_>]) -> Result<Vec<(Tensor, Tensor)>> {
+        self.mtp_run(seqs, false)
+    }
+
+    /// Prompt pairs are already decided. Only the single draft layer's attention
+    /// state survives into the first draft, so omit its readout, experts and head.
+    pub(super) fn mtp_cache(&self, seq: MtpSeq<'_>) -> Result<()> {
+        self.mtp_run(&mut [seq], true)?;
+        Ok(())
+    }
+
+    fn mtp_run(&self, seqs: &mut [MtpSeq<'_>], cache_only: bool) -> Result<Vec<(Tensor, Tensor)>> {
         let mtp = self.mtp_block()?;
         let n = seqs.len();
         let mut lens = Vec::with_capacity(n);
@@ -183,7 +194,15 @@ impl Qwen4 {
         let mut outs = Vec::with_capacity(n);
         for (i, s) in seqs.iter_mut().enumerate() {
             let turns = Turns::new(&self.rope, s.held);
-            outs.push(attn.forward(&part(&mix.mixed, i)?, &mut s.state.attn, &turns)?);
+            let x = part(&mix.mixed, i)?;
+            if cache_only {
+                attn.cache(&x, &mut s.state.attn, &turns)?;
+            } else {
+                outs.push(attn.forward(&x, &mut s.state.attn, &turns)?);
+            }
+        }
+        if cache_only {
+            return Ok(Vec::new());
         }
         res = combine(&res, &join(outs)?, injection(&mix.inject)?)?;
         let mix = layer.ffn_hc.mix(&res)?;

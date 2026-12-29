@@ -45,7 +45,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - **Attach from Files and Save to Files.** Compose's Attach from Files opens the drive picker: the user's drives (My
   files first), the recent files, a folder or a search by name. A picked file is copied onto the message; a file over
   25 MB, or a folder, goes in as a view link instead. An attachment in the Inbox has Save to Files, which copies it into
-  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. The picker shows only what
+  the folder shown, as "name (2)" when the name is taken; the message keeps its own copy. An attachment that an
+  app of the user can open or import has Open with, a menu of those screens
+  ([Qvt-Client](../ui/Qvt-Client.md#openers-of-a-file)). The picker shows only what
   the drives let the user open (`org.moqui.comms.FilePickerServices` over `FileServices`), and a user with no drive
   sees neither button.
 - **Chat.** Rooms (private, public, direct), threads, mentions, reactions, polls, pinned messages and files; presence
@@ -90,7 +92,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   ![The single-room mode on a phone, dark: the room, someone typing, and the room's menu with Sign out](../images/chat-single-room.png)
 - <a id="chat-typing"></a>**Typing.** A member's typing shows for 6 seconds unless it is sent again
   (`signal#Typing`). A member that waits on one long call (an agent that types as another member) passes `forSeconds`
-  (up to 180), and sends `typing` false when done. Their message also ends it.
+  (up to 180), and sends `typing` false when done. Their message also ends it. Someone who types in the room in two browser
+  tabs at once is shown with both ("John · a3f2 and John · 9b7e are typing…"), and what you type in another tab of yours
+  shows as "You are typing in another tab (a3f2)…". A message says nothing of the tab it was written in.
 - <a id="room-details"></a>**A room's details.** The room's header (Media, files and links; on a phone its menu, or the
   members' faces) opens its details: full screen on a phone, the right pane on a desktop, with tabs. **People** (the
   members, Add people, Verify in an encrypted room), **Media** (the pictures and videos as a grid; a tap opens the
@@ -107,7 +111,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   remuxed in process during the upload, never re-encoded, and Ogg Opus (Firefox's default) is kept; Safari's MP4 (AAC) is
   converted by the media helper's `voice-ogg` after the upload (the message plays it as it came until then), and stays
   as it came without a helper. A recording over 15 minutes is kept as an ordinary sound. `transcribe#VoiceNote` reads
-  the Ogg Opus as before. **Sounds and videos** in a room
+  the Ogg Opus as before; a forwarded note is still that of who recorded it. **Sounds and videos** in a room
   that is not encrypted get their media after the upload: a sound its length and waveform (a WAV's or Ogg Opus file's
   read in process, any other's from the helper), a video its length, size and a poster (a JPEG beside it, shown with a
   play button and the length; it plays in the viewer), and AMR or 3GP (MMS) a copy a browser plays (until it is made,
@@ -293,15 +297,25 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - <a id="calls"></a>**Calls.** Video and audio calls with one person or several, and a chat room's call, which rings
   its members. New call in Calls, or Voice call and Video call in a room's header (in the tray's Chat tab, its menu): a
   direct room calls the person, a group room's call rings its members, who can also join it from the room while it
-  lasts, and an encrypted room's call
-  is end-to-end encrypted. A call rings in every tab of the callee, with Answer, Answer with
+  lasts, and an encrypted room's call is end-to-end encrypted. Someone who leaves the room, or is taken out of it, leaves
+  its call too, and joins again only as a member again. A call rings in every tab of the callee, with Answer, Answer with
   audio only, Decline and Decline with a message (a few ready texts, or your own, sent to the caller in your direct room)
   in the ring bar, and by Web Push on a device whose page is closed. On a phone the call takes the whole screen: the
   other person's picture for a voice call, their video with yours in a corner for a video call, and mute, speaker (where
   the browser can choose), video, switch camera, add people and hang up; on a desktop the call shows in a panel at the
   right of the screen you are on, with Open full size for the grid. Turn on video in a voice call, or turn it off in a
   video call: it is the same call, and the others are asked whether to do the same. Picture in picture puts the call in
-  a small window over your other windows (Chrome and Edge), else in the page's small call window.
+  a small window over your other windows (Chrome and Edge), else in the page's small call window. On a phone that is one
+  line at the foot of the page, above where you write: the time, mute and hang up. Press the time to see the call, and again
+  to fold it. A call is named by its chat room, or by the other people where it has none. After you leave a call its page
+  leaves your microphone and camera off until you turn one on or join again. When you are in a call in another tab or on another
+  device, a bar over the page says so for some seconds and then folds to a button at the lower right; its X puts it away
+  in this tab.
+  An app can have a place where a room's members meet by walking in: that call is the room's too, but it rings nobody,
+  nobody has missed it, and nothing of it is recorded, captioned or kept as a transcript until someone in it asks. Who then
+  calls the room from its header rings those who are not there yet. The members
+  of the room can join it from the room, and see how many are in it where the app shows that
+  ([WebRTC, A room's meeting](../interfaces/WebRTC.md#a-rooms-meeting)).
   In a call: mute, video,
   share the screen, raise a hand, reactions, the participants, the grid or the speaker view (the one speaking, or a
   screen share, large), and Leave; the host of a group call can end it for everyone. A person whose bandwidth is too low
@@ -309,12 +323,16 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   bottom right on a narrow screen). **Move to this device:** while you are in a call on another device (or tab), every
   other page of yours shows it with Move to this device; the call moves without a gap for the others, and the first
   device leaves once this one is
-  connected (a call going straight between two devices first moves to the server, a short gap). **Call waiting:** a
+  connected (a call going straight between two devices first moves to the server, a short gap). **Join here too**, beside it,
+  keeps the call where it is and joins with this tab as well, with its microphone and camera off: you are then in the call
+  twice, as "John Doe · a3f2" and "John Doe · 9b7e" for the others, with a picture, a microphone and a hand each. You do not
+  hear your own other tab unless you press Hear this tab on its tile (in the side panel and on a phone: in the menu). Leave
+  leaves with the tab you press it in. Four tabs of yours can be in a call. **Call waiting:** a
   call that rings while you are in one offers Hold and answer (the first call waits on hold, and the others in it see
-  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Placed, Answered) with Call back (an end-to-end
+  that) and End and answer; the call on hold shows at the top with Swap (or Resume) and Leave. Calls lists the calls ringing now and the history (All, Missed, Outgoing, Answered) with Call back (an end-to-end
   encrypted call is called back encrypted); Home counts the missed calls until the Missed tab is opened, and so does the
-  header's Missed calls badge (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
-  seeds both, with the tray's Chat and Dialer tabs and the Mail button, and IronStone's theme rows replace them).
+  header's Call badge, whose tab in the drawer links to them (the theme's `STRT_CALLS_SCREEN`, Calls, Missed, and the shell counts' `calls`: basic-comms
+  seeds both, with the tray's Chat and Call tabs and the Mail button, and IronStone's theme rows replace them).
 - **Block and spam** (plans/archive/Comms-Messaging.md §18.3 phase 11). The rail's **Spam & blocked** chip lists the rooms out
   of your sight: a phone room the spam filter took, and a room you blocked. They notify nothing and count nothing; the
   room opens with a banner in place of the composer: Not spam and Report spam, or Unblock.
@@ -432,7 +450,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
     after; there are no guests: you need an account on the server. Signed in, Join puts you in the room ("joined by an
     invite link"), or Ask to join with a note sends a request. Someone a member took out of the room comes back only by a
     request. In an encrypted room you read what is sent after you join, on a device set up for encrypted chat. On Android
-    the page offers Open in the MR Moqui app, which opens the same page in the app's account on that server.
+    the page offers Open in the app, which opens the same page in the app's account on that server.
   - *Join requests.* A moderator hears of a new request by the notification bell, and the room shows "2 people ask to
     join · Review" above the composer; the dialog lists each person with their note and where they came from, with Approve,
     Deny and Approve all. The person is told either way. A request waits 30 days; after a deny the person may ask again
@@ -554,7 +572,9 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
 - **Call links.** A link to a meeting for people with no account (Calls, Call links): they open it in a browser and give
   their name, then wait in the lobby until someone in the call lets them in (or come straight in, as the link says).
   The link's address is shown once, when it is made; Open starts its meeting with you as host, and Revoke takes its
-  guests out. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
+  guests out. A link made in a room gives the room's meeting: its call shows in the room and Assist answers there, while
+  the one who made the link is in the room. Where a call goes on in the room already the link leads into that one; its
+  guests wait until someone lets them in, unless the one who made the link is in the call. After they left the room the link still works, as a meeting of its own. Calls also lists your meetings of the next week from an app that has them (IronStone: your calendar),
   with Join. Settings, Calls has the microphone, camera and speaker, the ringtone, whether calls start muted
   or with the camera off, and Push to talk, for this browser, and Always relay my calls, for all your devices: a call with one other
   person here goes straight between your devices when it can, and relayed it goes through the server, so they never
@@ -576,8 +596,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   room's messages. Such a call cannot be recorded or captioned, takes no phone number, desk phone, forwarded number or
   guest, and is not merged with another call; once encrypted it stays so. It needs a current Chrome, Edge, Firefox or
   Safari: a browser that cannot encrypt call media says so and does not join, and the terminal does not answer one. The
-  keys use this browser's encryption device (Settings, My devices), which one tab holds at a time: answer the call in the
-  tab that is not using it for something else, or close the other one. See [WebRTC, Encrypted
+  keys use this browser's encryption device (Settings, My devices), which its tabs share; two of them can be in the call. See [WebRTC, Encrypted
   calls](../interfaces/WebRTC.md#encrypted-calls).
 - **Recording.** When the server allows it (`calls/recording@enabled`), the host of a call has a Record button: start,
   pause, resume and stop. Everyone in the call sees that it is recorded, before they join too, and can withdraw their
@@ -625,7 +644,7 @@ menus, queues and transfers are `org.moqui.call.IvrServices`, `CallQueueServices
   no transcript. In the terminal a call shows the same notice with Acknowledge and Withdraw consent, and a host has the
   Transcript menu (Keep a transcript, Stop keeping the transcript, Save the transcript). See
   [Call recording, Transcripts](../interfaces/Call-Recording.md#transcripts).
-- <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Dialer tab): type a number or
+- <a id="phone"></a>**Phone calls.** Calls, Dialer (also the tray's Call tab): type a number or
   use the keypad, or type a name to find a person with a number (the app's contacts, or here the people one of our
   numbers rings); the dialer shows the number as it will be called (with its country code), your recent numbers, and
   which of your numbers (or your ring groups') calls from; Hide my number withholds it. Calls, Call a number does the
@@ -738,10 +757,22 @@ to export the drawing as Excalidraw JSON, SVG or PNG.
 to revise its source. Replacing the diagram replaces hand edits to shapes inside that frame. The wireframe
 and flowchart shapes in **Library** and the editor’s fonts load from the server.
 
+**Add to a board**, in the menu of a file in Files, a mail or a page, opens Boards with the file: choose a board or create one,
+and press **Add**. Nothing is on the board until then. A picture (also HEIC, TIFF and BMP) goes to the right of what is
+there. An Excalidraw drawing (`.excalidraw`) is added as shapes to edit, without the pages, links and scripts a board does not take: you
+are told how much was left out. A Mermaid file (`.mmd`) opens in **Insert Mermaid** for you to look at first. Of a PDF, give
+the pages, such as `1-3, 5`, at most 20 at a time: they are added as pictures in one frame, and **Stop** while they are read leaves the board as
+it was. A board you may only look at offers **Choose another board**. In the terminal the page says to do this in the browser.
+
 Ask Assist to draw on the open board, such as a process from a text, or to change what is there ("make this green", with a shape
 selected). It asks once for the board. Everyone who has the board open sees its work at once, and **Take back** in its answer
 undoes a step
 ([Assist, Whiteboards](../ai/Assist.md#whiteboards)).
+
+The boards of others that you changed lately are offered beside your own, up to ten, and in an app that asks for it they are always
+listed. An application whose users share the server with others says which spaces' boards are not offered on a page by a
+service ECA on `WikiServices.check#BoardSpace` (`offered` false), as Mantle does for a household's; it is asked before the ten are
+counted. That is an offer and no right: who may open a board is said by its page. In the terminal Boards lists both and opens one as text.
 
 In a room, open **Room → Boards** to list or create boards. Room boards follow current membership. Archiving
 the room keeps its drawings available to read. In a call, **Whiteboard** opens a board on the stage. Viewers
@@ -795,12 +826,28 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
   attachment), co-edited through `moqui-collab`'s board codec
   ([Revision-Management, Whiteboard revisions](../data/Revision-Management.md#whiteboard-revisions)). Only the background
   and grid settings are shared between editors.
+- **A file added to a board** (the `file-opener` `board`). The page asks the transition `boardFile` for the file, resolved as the
+  user at each request (`fileFor`), and changes the board as the editor does, through the board's own upload and co-editing;
+  there is no server-side writer. `boardFile` (`org/moqui/comms/BoardFile.js`) answers a picture as PNG or JPEG of at most 2048 pixels
+  and 4 MB when it is larger or of a type browsers do not show, one page of a PDF at a time as PNG, or a drawing's text up to 8 MB and
+  a diagram's up to 50,000 characters. Pictures are uploaded before their elements are on the board, and
+  the page asks first whether the board has room for all of them (`imageRoom`). After a refusal or Stop it has those already uploaded removed
+  (`removeImages`, which leaves what the board shows); what a closed browser leaves goes with the unused images when a version is saved.
+- **A drawing from a file** is made anew from the fields a board has, each held to its type and bounds, with new ids
+  (`moqui.whiteboard.sceneParts`). It is refused when the board would have over 4,000 shapes or 2,000,000 characters with it, which is what
+  saving a version reads in the script heap (`resource-facade@script-heap-cap-mib`), or when drawing its shapes would take
+  a browser too long, counted from the points of a line and not the sides it states, with the margin a wide pen or a large font gets and
+  the corners of a stroke that turns back. Hatching and dashes past what is drawn in about two seconds become plain, and labels of long
+  arrows past the limit stay in their place but no longer move with the arrow.
+  A `.excalidraw` downloaded from a board names its pictures and does not hold them, so they are left out and counted.
 - **A room's space.** `ChatRoom.wikiSpaceId`, made on first use (`org.moqui.chat.RoomBoardServices.ensure#ChatRoomSpace`):
   `get#WikiPageAccess` answers for it by the room (members edit, readers view, an archived room is read only), with no
   `WikiSpaceUser` rows, so membership has one source. Leaving the room or archiving it asks its open editors again at
   the next co-editing tick (`collab-recheck`). A call with no room uses the starter's notes space.
 - **A call's boards.** `moqui.call.CallBoard` {callSessionId, wikiPageId, opened and closed} is what a call has shown,
   for its history and its guests' grant; `CallLink.wikiPageId` is a recurring meeting's board.
+- **A board's picture elsewhere.** `moqui.board.paint` and `watch` draw a board on a canvas of another page, read only
+  ([Qvt-Client, Whiteboards and ink](../ui/Qvt-Client.md#whiteboards-and-ink)).
 - **The stage.** `CallSession.shareModeEnumId` (`CsmAnyone`, `CsmHosts`, `CsmAsk`; a call link's own copied when a
   meeting opens) and one stage per call: a screen, a board or a followed screen. The frames are in
   [WebRTC, Presenting in a call](../interfaces/WebRTC.md#presenting-in-a-call).
@@ -808,6 +855,9 @@ The design record is [Comms-Whiteboard](../../plans/archive/Comms-Whiteboard.md)
 ## For app authors
 
 An app adds to BasicComms through four seams. None needs a copy of a BasicComms screen.
+
+A screen that shows a call in its own way uses `moqui.call`
+([Qvt-Client, Calls on a page of your own](../ui/Qvt-Client.md#calls-on-a-page-of-your-own)).
 
 **Mount the screens.** List them under the app's root:
 
@@ -817,8 +867,8 @@ An app adds to BasicComms through four seams. None needs a copy of a BasicComms 
 ```
 
 To keep one Comms in the launcher, the app's `MoquiConf.xml` hides BasicComms
-(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works) and sets
-`comms@app-root` to its own root, for the links in notifications and mail. A screen's own links are relative to the
+(`<subscreens-item name="BasicComms" menu-include="false"/>` under `apps.xml`; `/qapps/BasicComms` still works). Its root says that
+it is a Comms app, and `comms@app-root` names it ([Links to Comms](#links-to-comms)). A screen's own links are relative to the
 mount (the `appRoot` its root sets, `mScreen.path`).
 
 **screen-extend.** A file at `<app>/screen-extend/basic-comms/screen/BasicComms/<path>.xml` adds transitions,
@@ -842,19 +892,26 @@ records drive's folders by their records.
 | `home-source` | Boxes of its own on Home (answers `cardList`, each with its rows and a link to more), after Home's parts whoever answered them (`CommsHomeServices.get#HomeSources`; IronStone: its mailboxes with unread; the example gallery has two, one failing on purpose) |
 | `external-conversation` | Filing the conversation of a new outside party on a record: the first text of a new number's pair room (`chatRoomId`, `chatBridgeId`, `chatActorId`, `eventSeq`, `idempotencyKey`; answers `filed`, `recordUrl`), as the room's first local member; tried again on the next text until one filed it (`ChatRoomBridge.filedDate`; IronStone: on the one party with that number) |
 | `meetings-source` | The user's meetings in a range, for the Calls screen's Meetings (IronStone: the calendar's) |
-| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see) |
+| `recipient-source` | People with phone numbers for the Dialer's search (`kinds` phone; IronStone: the parties and contacts the user may see), each with `phoneList`, and with email addresses for To, Cc and Bcc of a mail (`kinds` email), each with `emailList` [{`address`}]. Where an app has one, the framework offers its people for a mail, and not the accounts of this server |
 | `sms-consent` | Whether a promotional text may go to a number (`fromNumber`, `toNumber`; answers `consent`); one no refuses it, and without a yes it is refused ([SMS](../interfaces/SMS.md#texts-that-go-out)). Also answerable from a component's conf (below): Mantle registers its consent records' answer there, so a campaign's text, sent with no user, is asked too |
 | `call-context` | Who a phone caller is, for the ring bar and the call (V5; `number`; IronStone: the party with that number the user may see, and its open requests; the example gallery has two, one failing on purpose) |
-| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`) |
+| `call-target` | Which users the current user may not call, transfer a call to or add to one (`userIdList`; answers `refusedUserIdList`): a refused user is answered as one that does not exist, a desk phone's REFER to one gets 403; with no provider any enabled user may be reached, and one that fails refuses (IronStone: the users of the parties the user may see, under the organization filter of `recipient-source`; a user with no party is in no organization and may be reached; the example gallery refuses users named `*.offlimits`). `allowedUserIdList` names those a [guarded account](../ai/Guarded-Accounts.md#people), or who writes to one, may reach though they share no chat room |
 | `chat-calendar` | A chat event's entry on the current user's calendar (`ProviderInterfaces.chat#CalendarEntry`: `chatRoomId`, `eventSeq`, `action` answer, change or cancel; answers `eventUrl`). Called by `ChatCalServices` after its writes are committed, each provider in a transaction of its own; one that fails is logged and the answer stands. It is given ids only and reads `ChatCalEvent` and the user's `ChatCalAnswer` itself. Without a provider Add to calendar is the `.ics` file (IronStone: one Mantle event per chat event, its `universalId` the chat event's UID, changed only by one who can read the chat room; it is shared, so an edit of it in Commons, Calendar is overwritten by the next change of the chat event). A change or cancel a provider failed is kept (`ChatCalEvent.calendarSyncPending`) and tried again at the event's next answer or change, after a wait that doubles from a minute to a day, ten times at most |
-| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`), and an external user reaches only the people of their own rooms. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
+| `chat-target` | Which users the current user may not find in the people search (`CommsServices.search#Users`), start a direct room with, add to a room or mention in a public room they are not in (`userIdList`; answers `refusedUserIdList`, and, asked with `listAmong` before a search by name, `amongUserIdList`: whom to look among, for a provider that knows it, the interface `chat#Target`, whose parameters are `call#Target`'s): a refused user is left out of the search and answered as one that does not exist; with no provider any enabled user may be reached, and one that fails refuses (`ChatServices.get#RefusedUsers`). The search leaves out every external user (`EXTERNAL_USER`) but for whom a provider names them to in `allowedUserIdList`, and an external user reaches only the people of their own rooms. A [guarded account](../ai/Guarded-Accounts.md#people) and somebody it shares no room with reach each other only where a provider names them in `allowedUserIdList`. The example gallery refuses users named `*.offlimits`; one service may answer both hooks |
 | `fill-source` | Not a Comms hook: a person's or an organization's details for a form of a web page, for the desktop app's "Fill from a contact" (`org.moqui.ui.ShellServices.get#FillRecords`, `/rest/s1/moqui/fill/sources`; [Autofill-Tools §3.8](../../plans/archive/Autofill-Tools.md#38-identity-contact-and-card)). Given `text` the records it finds, given `partyId` that one or none (answers `recordList`, each `{partyId, label, fullName, organization, email, phone, address1, address2, city, region, postalCode, country, countryCode}`); the framework puts the user's own first, from their account and what the providers answer for its party. IronStone: Commons' contacts the user may see; the example gallery has one contact |
+| `custom-field-screens` | Not a Comms hook: the screens of the app whose custom fields the current user manages, and the groups a field may be limited to (no parameters; answers `screenList`, `groupList` and `recordLabels`: [Custom-Fields](../data/Custom-Fields.md#who-defines-a-field)) |
+| `same-organization` | Not a Comms hook: which users are of the current user's organization (`userIdList`; answers `sameUserIdList`), who then see each other's full names at a record both have open ([Entity-Watch](../logic/Entity-Watch.md#who-else-is-here)). Mantle answers it from its conf |
 | `shell-indicator` | Not a Comms hook: the status chips of the shell's app bar for the current user (called with no parameters; answers `indicators` and `refreshOn`), asked by the shell's `/shellIndicators` ([Qvt-Client, Shell indicators](../ui/Qvt-Client.md)). Maps answers "Sharing location" while the user shares theirs |
+| `socket-room` | Not a Comms hook, and only in a component's conf: who may be in a place where people see each other, and what they see there ([Rooms](#rooms)) |
+| `world-source` | Not a Comms hook: a reading of the app's data for a place outside the app's screens (the village of IronStone THREE, which says what the service takes and answers). Its `screen`, a path in the app that declares it, guards it: one without a screen is refused, one whose screen the user may not view is left out, and the service runs as that screen, with its grant and entity filters. It is refused as a `mutation` |
+| `world-act` | Not a Comms hook: an act on the app's data from such a place, guarded by its `screen` as a `world-source` is. It runs only with `mutation` and the `sourceId` of one act, in the caller's transaction, so nothing runs all acts of an app. Who may only view the screen is refused: an act whose service is authorized as a view (its verb or `authz-action`), or asks for no sign-in, does not run |
 
 A provider runs with the app's authorization and entity filters; a read that fails is left out and named, and a mutation that fails is an error.
+On a page of a [suite](../ui/Qvt-Client.md#suites) of apps the providers of that suite are asked. With no page, `call-target` and `chat-target` refuse a user whom
+every suite with a provider refuses.
 
 A hook the framework asks for whoever acts, the system with no user included, may also be answered by a component
-with no app root, in its `MoquiConf.xml` (only `sms-consent` today; another element there is logged and left out):
+with no app root, in its `MoquiConf.xml` (`sms-consent`, `shell-indicator`, `same-organization` and `socket-room`; another element there is logged and left out):
 
 ```xml
 <screen-facade><shell-providers>
@@ -865,6 +922,8 @@ with no app root, in its `MoquiConf.xml` (only `sms-consent` today; another elem
 `call#Providers` asks such a provider after the apps' ones, for every caller, with authorization disabled (the conf
 that names it is trusted, so its service reads only what the hook asks), even when an app's provider has the same
 name, and `get#Providers` lists it with no app. For `sms-consent` a provider that fails refuses the text, as a no does.
+`socket-room` is the exception: the notification socket asks it, never `call#Providers`, and it runs as the user with
+authorization on ([Rooms](#rooms)).
 
 **The contacts hook of chat's people.** Which of a user's rooms are one person is asked of one service (not a provider:
 the framework keeps no contacts), named by the `chat@contact-service` property, else the theme value
@@ -888,7 +947,9 @@ user without that provider is not offered it. Calls, Voicemail's slot is `voicem
 `{store, emailMessageId, communicationEventId}` (`store` `email` with the mail message's id, or `internal` with the internal
 message's communication event); an action there with `hook="create-from"` posts Mail's `createRecord` transition, which
 hands the message's ids and the action's `kind` to the `create-from` providers as Chat's `createFrom` does (IronStone's
-Sales adds Create lead there).
+Sales adds Create lead there). Where several apps mount Comms' screens, an action of one app's own work names that app's roots in
+`app-root`. An app that mounts them may also [leave parts out and say things in its own
+words](../ui/Qvt-Client.md#parts-and-words-of-a-mounted-screen).
 
 **Composer suggestions.** An app may put up to 3 short drafts above a member's composer in a room
 (`ChatComposerSuggestion`, `org.moqui.chat.ChatSuggestServices`). They are not messages and not room history: only that
@@ -922,6 +983,239 @@ To show a link only for a time, the app sets the list again without it.
 
 IronStone BOSS is the worked example: `runtime/components/addon/mr-boss/screen/Comms.xml` (the mounts and providers) and
 `screen-extend/basic-comms/`.
+
+### Links to Comms
+
+A server may have several Comms apps, such as one for each [suite](../ui/Qvt-Client.md#suites), and not everyone may open each. An app
+root that mounts the BasicComms screens under their own names (Home, Inbox, Chat, Calls, Panel, Boards, Settings) says so:
+
+```xml
+<shell-providers suite="business" comms="true">
+```
+
+A link to a room, a call, a mail or a board goes to the Comms app of the person who follows it:
+
+- **Their own** (a page, a menu, the palette, a call on the page): the one of the page's suite, else one of no suite, else another they
+  may open.
+- **To others** (a notification, a push): the same page under every Comms app, and each recipient gets the first they may open. The app
+  of the room's suite goes first, where `comms@room-suite-service` knows it: a service of an app with a suite, given `chatRoomId`, that
+  answers `suite`, or nothing for a room it does not know. It may answer `pageParameters` too, a Map that the links under the apps of
+  that suite then have, such as the household a room is of for who is in several.
+- **A text that all of a room read** (a live location's message): of an app that every one of them may open, else without a link.
+
+Where no suite decides, the app that `comms@app-root` names goes first, then the others in menu order, and last those the launcher hides.
+Who may open none gets the setting's. A Comms app that does not say `comms` is known by the setting alone.
+
+Whom a link is for is asked only where a server has more than one Comms app. BasicComms counts also where another app hides it from the
+launcher: a server with IronStone BOSS has two, and each notification there asks what its recipients may open, once for those in the same
+user groups. The framework alone asks nobody.
+
+Never read the setting for a link. A script asks `CommsLinks.js`:
+
+```js
+const comms = ec.resource.script("component://framework/service/org/moqui/ui/CommsLinks.js")
+comms.appRoot()                                    // "/qapps/Comms": the current user's, for this page
+comms.appRoot(userId)                              // another user's, as for a mail to them
+ec.makeNotificationMessage().link(comms.roomLinks(chatRoomId, eventSeq))
+comms.links("/Calls/Voicemail?voicemailId=" + id)  // link([...]), or linkList of send#WebPush
+comms.linkForAll(comms.roomPath(chatRoomId), chatRoomId, userIds)
+```
+
+Rust code has `screen/comms_roots.rs`, and a page `moqui.call.appRoot()`.
+
+### Public rooms
+
+Every user of the server finds, reads and joins a public room (`CrvUsers`). An application whose users share the server with
+others says where there are none by a service ECA on `ChatServices.check#PublicRooms` (`available` false), as Mantle does for a
+household's request and for a household's room. The services ask it before they list, search, open, make or set one, and so do
+those of a private room that its owner lists in Browse for every user to ask into (`find#ListedRooms`, `request#Join`,
+`set#RoomListed`).
+
+### Rooms
+
+People who have the same place open see each other move there, wave, and say short things. A place is a component's: a room
+of a 3D page, a floor plan, a board game. The framework carries who is where, decides by the component's answer who sees
+whom, and keeps nothing: no row, no line of the log above debug and no statistic has a person with a place. These rooms are
+not chat rooms.
+
+A component names a service in its `MoquiConf.xml`, and its places are then `<name>/<whatever it calls them>`:
+
+```xml
+<screen-facade><shell-providers>
+    <socket-room name="acme" service="acme.HallServices.admit#Person"/>
+</shell-providers></screen-facade>
+```
+
+The service implements `org.moqui.comms.ProviderInterfaces.socket#Room`. It runs as the user with authorization on, unlike the
+other providers of a conf, so the user needs a grant to it (for all actions, unless its `authz-action` or verb says view);
+without one they are refused, and the refusal is kept as every missing grant is, with the user and the service and not the
+place. A call of it is not recorded: it has no trace, and what it logs, or the framework logs of it, its errors too, is at debug
+whatever its level. Above debug the log says only that the provider failed. The service answers for this user alone, and cannot
+see who opened the socket. So the framework refuses first, at the join and each time it asks again, whoever is not that user: the
+session of somebody who signed in as them (Login as), and a presenter's. An agent has no socket, and no access token, app
+password or key made for one use opens one.
+
+**Who may be there is the service's to decide.** The rooms and the voices refuse nobody for what their account is: whom the service admits
+is told of the others, and hears and is heard by everybody in a space with a `sound`. So the service itself decides about people from outside
+(`EXTERNAL_USER`), about [guarded accounts](../ai/Guarded-Accounts.md) (`GUARDED_ACCOUNT`, such as a child's) and about who is on the server only
+for a household.
+
+**People from outside.** Whether an account is one from outside the framework finds itself (`ec.user.isOutsideAccount()`: it holds
+`EXTERNAL_USER`, or is in no group but `ALL_USERS`; where that cannot be read, it is), and no answer can say otherwise:
+
+- Everybody who is told of them is told that they are from outside (`outside`), and what they are called only by the answer's `publicName`, or
+  nothing. No user id, username, `memberId` or tab goes with it, whoever asks and whatever that one knows of them elsewhere, an administrator too.
+  A name is what its owner chose, and can be that of somebody who works here: a page shows the mark wherever it shows the name.
+- They are told the status and the `userId` of nobody, and a name, which is the username, only of somebody they may write to in the chat. By the chat's
+  own rule that is, for who holds `EXTERNAL_USER`, somebody they share a chat with. An account in no group at all, without that permission, may
+  write to anybody, and so is told every username: a service that admits such accounts should ask for the permission.
+
+The service's answer:
+
+| Out | |
+|---|---|
+| `admitted` | anything but true refuses them |
+| `shown` | whether the others see them. **One who is not shown is told of nobody**, unless `sees` is `all` |
+| `publicName` | for a user from outside alone: what everybody is told they are called. Not given, they are a figure without a name |
+| `figure`, `status` | how they look to the others: a map passed on as it is (1,024 bytes at most), and `available`, `away`, `busy` or `call`, which a user from outside is not told |
+| `bounds`, `zones` | in metres: where a position may be, and the zones in it, `{id, boxes: [[x0, z0, x1, z1]], sees, enters, seen, sound}`. The first zone that has a position counts. `enters` is whether this user may be in it, and `sees` how they see those who are: `full`, `veiled` or `none`. `seen` true lets those in a zone that this user sees as `none` [be told of them](#seen-from-a-zone). `sound`, a text of 1 to 100 characters, lets the people in it [talk to each other](#voices-in-a-place); it counts where the user `enters` the zone and `sees` it `full` |
+| `says` | by word `{crosses, text, seconds, to}`: whether those who see the zone veiled are told that it was said, whether it may carry a text (80 characters), the least time between two of one user, over all their tabs, and with `to` false that it may not be said to one person: then a word with a `to` is not taken. `wave`, `nod`, `shrug`, `point`, `follow`, `unfollow`, `knock` and `bell` need no entry |
+| `saysOnly` | true: `says` is the whole list. The user may say no other word, none of those eight either, and is told no other that is said there, and the text of a word only where their own entry for it has `text` |
+| `userIds` | whether the page gets the user id of those this user may start a chat with |
+| `memberIds` | false unless it is true: whether the page is told the user id of everybody it is told of there, as `memberId`. For a place whose people all have each other in a list already, as those in one call do, so that the page finds somebody in that list. It is no leave to start a chat: that is `userId`, which goes by its own rule |
+
+**Nobody watches unseen.** Besides `shown`, a user is told of another, and hears them, only if the other's answer has the zone the
+user is in as `full` or `veiled`: one who stands in a zone that the other's answer has as `none`, or not at all, sees nobody who is not to know
+that somebody can be there. `sees` `all` is without this rule too.
+
+<a id="seen-from-a-zone"></a>**The one exception is `seen`**, for a zone that an answer has as `none`: those in it are told of the user, by the rules
+for whoever sees the zone the user is in, and hear what they say there; the user is told nothing of the zone, not that it is there, who is in it, or a word
+said in it. It is for a counter whose visitors are not to learn who works behind it. **A service that uses it has to have its page tell the user, in words that are always
+there, that they can be seen from it**, whether anybody is there now or not; else somebody is watched who cannot know. What it cannot hide is the border: who walks out
+of sight there went in.
+
+**Each tab of a user is a person** in a place: it stands where that tab has it, and the user's other tabs are told of it as others are (`own`, with
+no name). A page says in its join which tab it is: 8 to 32 small hexadecimal digits, random, which it keeps for a reload. Pages of a user that say
+none, or the same, are one person, at the page used last. Whoever is told of more than one tab of a user is told the first four digits of each (`tab`),
+to tell them apart, and nobody is told more of it. They are given none for a user they may not know the name of, unless the answer has `memberIds`, nor for one behind the glass, nor
+before both have been told; but a `figure` that is the user's own is the same in every tab, and so shows that two are of one. The id a tab has in the place is random and says nothing of the user; it stays through a renewal, a reload and a connection
+that was lost, and is another when it comes back after more than ten seconds or at another server of a cluster. A user has at most four
+pages in a place on each server; with one more, a lost connection or else the oldest goes (`elsewhere`). They have at most eight ids there
+within ten seconds: a page that joins more often gets the one that was left longest ago.
+
+**A block of the chat** between two people, whichever of them made it, holds in a place: neither is told of the other in a zone they see in
+full, nor hears them. It holds from the next turn after it was set or lifted on the server that wrote it, and within two minutes on another. In a zone seen veiled a mark is still told of, as it names nobody.
+
+**An answer lasts.** It is asked again every 35 seconds, and at once when the user's own chat status is another or a call of theirs begins or
+ends, on whatever device, but no more than once a second. What is another then holds at once: a zone the user lost is one
+they are not in and do not see into, a refusal puts them out. Whose web session ends, by a sign-out, on *Your account* or by a new password, is out at once
+(`refused`) and not asked for. A failure lengthens nothing: 60 seconds after the last good answer
+was asked, the user is out. Answers are asked again on workers of their own (four at once), so that no crowd of joins makes the
+time of those who are in a place run out. Of joins four are asked at once, one a person, and only the last one of a page, if it
+still stands by then: one who opens several pages in slow places waits for one after the other.
+
+**Veiled**: those who see a zone so are told, once a second, where somebody is and whether they move, and not who. The
+id is random, another one at each change of zone, and never told beside that person's own: one who walks from a zone seen in full
+into a veiled one goes, and a mark appears a second later at the earliest; one who comes out is told of a second after their mark
+went at the earliest. A mark hides who somebody is, not that they are there and where. **Whoever watches the border can often
+tell**: the mark that appears by the door just after Ann walked in is hers, and Ann who comes out of it was the mark that went
+there, along the way it was seen to take. So does whoever sees her in another place at the same time, on a second page: the mark that appears here
+as she leaves there is hers. Where that is too much, give the zone as `none`.
+
+**The frames** are JSON text on the notification socket, `room` the first member. How a page speaks them is in
+[Qvt-Client](../ui/Qvt-Client.md#people-in-one-place).
+
+| From the page | |
+|---|---|
+| `{"room":"join","place":"acme/hall","at":[x,z],"turn":0,"no":1,"tab":"a3f20b11c9d8"}` | in metres and degrees; `no` comes back in the answer, and `tab` is optional. A socket is in one place: the join leaves the one before. A join of the same place asks the service anew at once, as when what it says of the user is another, and they are there as they were until it answers |
+| `{"room":"at","at":[x,z],"turn":90,"gait":1}` | `gait` 0 stands, 1 walks, 2 runs, 3 sits. One that is out of bounds, in no zone or in one the user may not enter is not taken, and they stay where they were. At least every 20 seconds, also when they stand: after 90 seconds of nothing they are out |
+| `{"room":"say","what":"wave","to":id,"at":[x,z],"text":"..."}` | the last three optional; `to` is one the page is told of |
+| `{"room":"leave"}` | |
+
+| To the page | |
+|---|---|
+| `joined` `{place, no, me, tab, full, veiled, shown, voice, outside, name, people}` | `voice` is whether this page can have a voice on this server. `me` is the page's own id there, `tab` what others may be told of its tab, `full` and `veiled` the zones they see so. `outside` (true) and `name`, for a user from outside alone: what the others are told of them, `name` null for nothing. It comes again when those or `voice` change |
+| `people` `{place, in, out}` | who came, or is told otherwise (`{id, name, figure, status, outside, userId, username, memberId, tab, own, hears, speaks}`; `name` null for one who is not named to this user, `status` null for a user from outside, but on their own other tabs; `outside` true for one from outside, who has none of the ids; `tab` where the page is told of more than one tab of that user, `own` true for the user's own other tabs; `username` with a `userId`, where it is not the name; `memberId` where the service's answer has `memberIds`; `hears` and `speaks` true for one in the same space who listens, and whose microphone is on), and the ids of who went |
+| `snap` `{place, at: [[id,x,z,turn,gait]], veiled: [[id,x,z,moving]], more}` | up to five times a second, as somebody moves: all whom the page sees, in whole centimetres and degrees. The nearest 50 are told and the others counted in `more` |
+| `say` `{place, from, what, to, at, text}` | as positions are told; `from` and `to` null where the zone is seen veiled, and not told at all there within a second of the sender's crossing. What is said to one person is told to those who are told of that person too, its `text` to that person alone |
+| `left` `{place, why}` | of the page's place, or of one it asked to join and is not in: then it is still where it was. `refused`; `gone`: nothing was heard of the page; `full`: the place, or the server, is, or the page joins too often; `elsewhere`: the page joined another place, or the person has more than four pages in this one; `off` |
+
+Names, but those of [people from outside](#rooms), are those `WatchServices.get#UserNames` gives the viewer, as where people edit a document together, and nobody is told of before theirs
+was asked for. A name is what its owner typed: line breaks, control characters, those that turn the direction of text and those without a width are
+taken out, and it is cut at 60 characters. Two people can have the same name, so a page shows the username where it offers to write or call.
+
+**A slow client** never loses a notification or a call to them, nor its socket: positions are not in the socket's queue. The
+newest waits beside it in place of the one before, and while the client has more than 16 kB of them unread it is sent none. Nor
+does a notification wait for a place: what a page says is left for the next turn, which works out what everyone sees on a
+thread of its own.
+
+**On a cluster** the members that have people in the same place tell each other of them ([what they believe of one
+another](../security/Attack-Surface-Cluster-Edge.md)). With the `notify` transport they do not, as that goes through the
+database: people then see those on their own server.
+
+**Settings** are attributes of the `webroot` webapp's `/notws` `endpoint`, and hold as soon as they are changed: `rooms` (`true`;
+`false` puts everyone out), `rooms-open` (200 places on a server), `room-people` (200 pages in a place), `room-frame-bytes` (512)
+and `room-moves-per-second` (10), and those of the [voices](#voices-in-a-place).
+
+**What it takes.** People who walk in one place, ten positions a second each, on one core of an Apple M1 Pro in a debug build:
+
+| People | Of the core | A turn | To a page | In all |
+|---|---|---|---|---|
+| 50 | 5% | 5 ms | 7 kB/s, 5 frames/s | 345 kB/s |
+| 200 | 29% | 36 ms (68 at most) | 8 kB/s, 7 frames/s | 1.5 MB/s |
+
+That is the deciding and the JSON, without the sockets' own writes and TLS (`room_tests.rs` `a_crowd_that_walks_in_one_place`,
+by hand). The bytes grow with the square of the people up to 50 in sight, then with their number. The places of a server take
+their turns one after the other, five times a second: when all of them together need more than 200 ms, positions and joins come
+later, and nothing else on the sockets waits. All that the settings allow at first, 200 places of 200 people, was not measured,
+and is by these numbers more than one server does at that pace.
+
+#### Voices in a place
+
+People in one zone can talk to each other where the component gives that zone a `sound`. The zones of a place with the same `sound` are
+one space, and **anybody in a space can hear all who speak in it, however far away they stand**: how loud a voice is by the distance is
+the page's work, and a browser can be made to play it otherwise. Whoever designs a place gives two zones two sounds where one is not to
+hear the other, and none where nobody is to be heard. It is no call: it does not ring, has no list of participants, is not recorded, has no
+captions and no agent, and nothing of it is kept, neither who talked nor when. How the sound travels is in
+[WebRTC, Voices in a place](../interfaces/WebRTC.md#voices-in-a-place).
+
+A voice is wanted by the page, on the user's press, and allowed by the server, which asks at every turn: the user is shown and is the
+one their tab is seen as, does not see `all`, has no `status` `call` and no call on any page or device of theirs, and has been in the space for one second.
+Of those there a page is sent the voices, and hears the user, only of whom it is told as a person: not one with a block between them, not one
+in a zone seen veiled, none of the user's own other tabs, and nobody behind the nearest 50. Who begins to listen hears a speaker once the speaker's page
+has read that they do (it answers a ping that goes with the card), so never while that page's connection stands still. What ends any of that ends the sound in the same turn, a
+fifth of a second at most: a block, a door, a call that is answered on a phone, a sign-out and a session that is ended. What only the component's service
+knows ends it when that is asked again: a right or a zone that was taken away within 35 seconds. An account that is disabled and a service that gives no good
+answer any more end it within a minute. The sound ends then, not before.
+
+A person who goes to another space is silent there for a second, and with the **microphone off**: it is on only where its user turned it on.
+One microphone of a user is on at a time, that of the page where it was turned on last.
+
+| From the page | |
+|---|---|
+| `{"room":"voice","do":"want","listen":true,"no":1}` | It wants a voice, to listen too or (`false`) to speak alone. That holds over doors, until `off`, a closed socket or a minute in no place |
+| `{"room":"voice","do":"off","no":2}` | Out at once |
+| `{"room":"voice","do":"mic","on":true,"in":4}` | The microphone, on only for the `in` the page has now, in state `on` and with its line connected |
+| `begin` and `restart` `{line, sdp}`, `candidate` `{line, candidate}`, `again` `{line}` | On the page's own line alone. The first offer, once; a restart of ICE; a candidate, which is not needed; and that the connection is lost for good, for which a new line comes. An SDP may be 64 KiB, everything else `room-frame-bytes` |
+
+| To the page | |
+|---|---|
+| `{"room":"voice","no","state","why","in","listen","mic","micWhy","line","ice"}` | What holds now. `state` is `on`, `wait` or `off`; `in` another number with each space; `line` the name of the page's connection, secret to it, and `ice` its ICE servers. **One without `line` means that the connection is to be closed.** `micWhy`: `door`, `elsewhere` (turned on in another tab) or `lost` |
+| `{"room":"voice","line","answer"}`, `{"room":"voice","line","is"}` | The answer to an offer; that the connection is `connected`, or `lost` |
+| `{"room":"voice","line","slots":[id, 0, ...]}` | Whose voice is on each of the eight lines the page receives on, by the `id` of the cards, 0 for nobody |
+| `{"room":"voice","line","error"}` | `badSdp`, `notVoice`, `tooLarge`, `unknown` (no line of this socket) or `rate`; `line` is null for a word that names none |
+
+`why` of `wait` is `notShown`, `noSound`, `crossing` (less than a second in the space), `call` or `later` (no room, or the line was lost: it is tried
+again after 15 seconds, or one; or the server's voices are gone, for less than a minute); of `off` it is `asked` or `none`, one word for whatever makes that there are no voices here. A line stays for ten
+seconds at a door, with nobody to hear; for every other reason it ends at once. A page may say 30 of the first three words in a minute and 120 on its
+line, and a user is given 10 lines in a minute and has 4 at once. Past that it is told `rate`, but silence is never refused: `off` and
+`mic` off are then taken with the next turn.
+
+There are voices only while [call media](../interfaces/WebRTC.md#turning-it-on) runs on the server, and **not on a cluster with another live
+member**, whose people would be seen in the space and not heard. When they go, as with a media server that starts anew, all sound and every line end at once. If they
+are back within a minute, who listened hears again, with the microphone off; else each page that wanted a voice is told `off`, and all are sent `joined` with `voice` false, and
+again as they come back. The settings, of the same `endpoint`: `room-voices` (`true`), `room-voice-people` (50 with a
+line in one space) and `room-voice-lines` (100 on the server; they do not count among its calls).
 
 ### Invite-only rooms
 

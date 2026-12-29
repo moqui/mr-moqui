@@ -14,12 +14,13 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- Search the artifact index (plans/archive/design-dev-aide.md 7.2): a name with camel case or segments (OrdHdr, place#Order), a
     kind and a component; each result opens in the Workspace at its line, or its references. -->
+<!-- hemp: dev-aide:outline/ArtifactSearch -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Search" default-menu-index="1">
     <parameter name="text"/>
     <parameter name="kind"/>
     <parameter name="component"/>
-    <transition name="refs"><default-response url="../Refs"/></transition>
+    <transition name="refs" method="get"><default-response url="../Refs"/></transition>
 
     <actions>
         <set field="artifacts" from="[]"/>
@@ -30,6 +31,7 @@ along with this software (see the LICENSE.md file). If not, see
         </if>
     </actions>
     <widgets>
+        <!-- hemp: dev-aide:outline/ArtifactSearch#ebqqe -->
         <form-single name="ArtifactSearch" transition="." focus-field="text">
             <field name="text"><default-field title="Name"><text-line size="40"/></default-field></field>
             <field name="kind"><default-field title="Kind"><drop-down allow-empty="true">
@@ -47,11 +49,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <option key="analysis" text="Analysis"/><option key="overlap" text="Overlap"/><option key="gap" text="Gap"/>
                 <option key="outline" text="Screen outline"/><option key="outline-section" text="Outline section"/>
                 <option key="outline-element" text="Outline element"/><option key="outline-field" text="Outline field"/>
+                <option key="graphic-design" text="Graphic design"/><option key="style-rule" text="Style rule"/>
                 <option key="data-concept" text="Data concept"/><option key="data-statement" text="Data statement"/>
                 <option key="process-outline" text="Process outline"/><option key="process-step" text="Process step"/>
                 <option key="interface" text="System interface"/><option key="interface-field" text="Interface field"/>
                 <option key="scenario" text="Test scenario"/><option key="scenario-step" text="Scenario step"/>
                 <option key="review" text="Implementation review"/><option key="review-item" text="Review item"/>
+                <option key="deployment-plan" text="Deployment plan"/><option key="environment" text="Environment"/>
+                <option key="migration-item" text="Migration item"/><option key="cutover-step" text="Cut-over step"/>
                 <option key="board" text="Board"/><option key="file" text="Tagged file"/>
             </drop-down></default-field></field>
             <field name="component"><default-field title="Component"><text-line size="20"/></default-field></field>
@@ -70,6 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         </widgets></section>
         <section name="SearchResults" condition="artifacts.length"><widgets>
             <label type="p" text="Showing ${artifacts.length} matches${artifacts.length === 100 ? '; narrow the search to see more specific results' : ''}. Open a name for references or a file to edit its source."/>
+            <!-- hemp: dev-aide:outline/ArtifactSearch#e5x31 -->
             <form-list name="ArtifactResults" list="artifacts" skip-form="true">
                 <field name="kind"><default-field title="Kind"><display/></default-field></field>
                 <field name="shortName"><default-field title="Name">

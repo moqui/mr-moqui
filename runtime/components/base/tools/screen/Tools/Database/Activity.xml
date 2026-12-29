@@ -17,6 +17,7 @@ along with this software (see the LICENSE.md file). If not, see
     this server's own sessions, idle in a transaction for over a minute, running for over ten seconds. Cancel stops a
     session's statement and End closes the session; both need DATABASE_ADMIN; a session of this server is refused until
     a second question confirms it (force). Below, the index checks of get#IndexHealth. -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Activity" default-menu-index="2">
 
@@ -117,6 +118,7 @@ along with this software (see the LICENSE.md file). If not, see
             <section-iterate name="ActivityReasons" list="activityReasons" entry="reason"><widgets>
                 <label text="Not read: ${reason}" type="p" style="text-warning"/></widgets></section-iterate>
             <label text="Sessions marked this server are of instance ${instanceName}." type="p" style="m-muted" condition="instanceName"/>
+            <!-- hemp: tools:outline/DatabaseServer#enxhj -->
             <form-list name="SessionList" list="sessionList" skip-form="true">
                 <field name="pid"><header-field title="Session"/><default-field><display/></default-field></field>
                 <field name="user"><default-field><display/></default-field></field>
@@ -155,6 +157,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <label text="Not read: ${reason}" type="p" style="text-warning"/></widgets></section-iterate>
             <label text="Index use is counted since ${statsSinceText}." type="p" style="m-muted" condition="statsSinceText"/>
             <label text="No index problems found." type="p" condition="!healthError &amp;&amp; !healthRows.length"/>
+            <!-- hemp: tools:outline/DatabaseServer#e037t -->
             <form-list name="HealthList" list="healthRows" skip-form="true" paginate="false">
                 <field name="check"><default-field><display/></default-field></field>
                 <field name="table"><default-field><display/></default-field></field>

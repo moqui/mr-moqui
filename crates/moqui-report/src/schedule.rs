@@ -1235,6 +1235,13 @@ pub(crate) fn deliver(
         .get("screenScheduledId")
         .and_then(Value::as_str)
         .ok_or_else(|| fail("schedule id missing"))?;
+    // a workbook's SQL was asked about when it was saved, and the schedule has nobody to ask; who sends it now is asked, here,
+    // as the renders are in sign-ins the server makes
+    if !scheduled {
+        let definition_id = schedule.get("reportDefinitionId").and_then(Value::as_str);
+        crate::definitions::ask_for_sql(ec, definition_id.unwrap_or(""))?;
+    }
+    let _sql = moqui_core::service::SavedSql::enter();
     let tx = facade.transactions_for(LOCK)?;
     let token = moqui_core::entity::uuid_v4()?;
     let expected_owner = if scheduled { None } else { Some(viewer()?) };

@@ -25,6 +25,11 @@ use serde_json::Value as Json;
 
 use super::Config;
 
+/// The most a page of messages may be: many times what the Mac's most messages a page usually are.
+const PAGE_BYTES: u64 = 8 * 1024 * 1024;
+/// What the client's error of an answer over its bound says.
+const OVER: &str = "larger than the limit";
+
 /// Why a call to the Mac did not answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ApiError {
@@ -34,6 +39,8 @@ pub enum ApiError {
     Unreached(String),
     /// The request may have reached the Mac, and its answer was lost (a timeout).
     Lost(String),
+    /// The Mac's answer is longer than one may be ([`super::ANSWER_CAP`], a page of messages [`PAGE_BYTES`]).
+    TooLong,
 }
 
 impl ApiError {
@@ -53,6 +60,7 @@ impl ApiError {
             ApiError::Status { status, message } => format!("BlueBubbles answered {status}: {message}"),
             ApiError::Unreached(error) => format!("The Mac could not be reached: {error}"),
             ApiError::Lost(error) => format!("The Mac's answer was lost: {error}"),
+            ApiError::TooLong => "The Mac's answer is too long".to_string(),
         }
     }
 
@@ -81,7 +89,7 @@ impl ApiError {
                 reason_code: "refused".to_string(),
                 error,
             },
-            ApiError::Lost(_) => DeliveryOutcome::Uncertain { error },
+            ApiError::Lost(_) | ApiError::TooLong => DeliveryOutcome::Uncertain { error },
         }
     }
 }
@@ -225,6 +233,8 @@ impl<'a> Api<'a> {
             text.contains("internal address") || text.contains("link-local address") || text.contains("has no host");
         if refused || crate::sms::never_sent(error) {
             ApiError::Unreached(text)
+        } else if text.contains(OVER) {
+            ApiError::TooLong
         } else {
             ApiError::Lost(text)
         }
@@ -245,7 +255,13 @@ impl<'a> Api<'a> {
             status: 502,
             message: "BlueBubbles' answer is not JSON".to_string(),
         })?;
-        Ok(answer.get("data").cloned().unwrap_or(answer))
+        Ok(match answer {
+            Json::Object(mut fields) => match fields.remove("data") {
+                Some(data) => data,
+                None => Json::Object(fields),
+            },
+            other => other,
+        })
     }
 
     /// `GET` of `path` (with its query) under the API.
@@ -258,7 +274,11 @@ impl<'a> Api<'a> {
     }
 
     fn get_within(&self, path: &str, timeout: Option<Duration>) -> Result<Json, ApiError> {
-        let mut call = self.client.get(self.url(path)).header("Accept", "application/json");
+        let mut call = self
+            .client
+            .get(self.url(path))
+            .header("Accept", "application/json")
+            .max_response_bytes(super::ANSWER_CAP);
         if let Some(timeout) = timeout {
             call = call.timeout(timeout);
         }
@@ -272,10 +292,16 @@ impl<'a> Api<'a> {
     ///
     /// As [`ApiError`].
     pub fn post(&self, path: &str, body: &Json) -> Result<Json, ApiError> {
+        self.post_within(path, body, super::ANSWER_CAP)
+    }
+
+    /// [`Api::post`] whose answer is at most `max` bytes.
+    fn post_within(&self, path: &str, body: &Json, max: u64) -> Result<Json, ApiError> {
         let response = self
             .client
             .post(self.url(path))
             .json(body)
+            .max_response_bytes(max)
             .send(false)
             .map_err(|error| self.failure(&error))?;
         self.read(response.status(), response.body())
@@ -290,6 +316,7 @@ impl<'a> Api<'a> {
         let response = self
             .client
             .delete(self.url(path))
+            .max_response_bytes(super::ANSWER_CAP)
             .send(false)
             .map_err(|error| self.failure(&error))?;
         self.read(response.status(), response.body())
@@ -327,7 +354,8 @@ impl<'a> Api<'a> {
     }
 
     /// The messages created at or after `after` (epoch milliseconds), oldest first, `limit` (at most 1,000) from
-    /// `offset`, with their chats, people, files and senders.
+    /// `offset`, with their chats, people, files and senders. The answer is at most [`PAGE_BYTES`]: past them
+    /// [`ApiError::TooLong`], and a smaller `limit` may do.
     ///
     /// # Errors
     ///
@@ -335,7 +363,7 @@ impl<'a> Api<'a> {
     pub fn query(&self, after: i64, offset: usize, limit: usize) -> Result<Vec<Json>, ApiError> {
         let body = serde_json::json!({"after": after, "sort": "ASC", "offset": offset, "limit": limit.min(1000),
             "with": ["chat", "chat.participants", "attachment", "handle"]});
-        match self.post("/message/query", &body)? {
+        match self.post_within("/message/query", &body, PAGE_BYTES)? {
             Json::Array(list) => Ok(list),
             _ => Err(ApiError::Status {
                 status: 502,
@@ -424,7 +452,7 @@ impl<'a> Api<'a> {
             .send(false)
             .map_err(|error| {
                 let text = self.config.scrub(&format!("{error:#}"));
-                if text.contains("larger than the limit") {
+                if text.contains(OVER) {
                     format!("the file is over {max} bytes")
                 } else {
                     text

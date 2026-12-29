@@ -184,16 +184,55 @@ along with this software (see the LICENSE.md file). If not, see
         sealed INSTANCE_ADMIN unless authorization is disabled. No parameter or result holds a secret: what an instance
         needs is a vault item by binding, made and deposited by its provision, or leased. -->
 
-    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::services::store_instance_environment"
+    <service verb="store" noun="InstanceEnvironment" type="rust" location="moqui_instance::environments::store_instance_environment"
             allow-remote="false">
-        <description>Make or change an environment: its operational vault, approvers, required pipeline, machine access (Y
-            lets its operations run under the vault's machine access for it, with no approver), unseal policy and method,
-            transport and lease time limit. A given parameter that is empty clears its field.</description>
+        <description>Make or change an environment: its operational vault, approvers, recovery holders, required pipeline,
+            machine access (Y lets its operations run under the vault's machine access for it, with no approver), unseal
+            policy and method, transport and lease time limit. A given parameter that is empty clears its field. An
+            approver group has a member with an open account who holds INSTANCE_ADMIN (noApprover), a recovery group one with
+            an open account (noHolder). One that names an approver group is changed only by its members; once none of
+            them could act, a member of ADMIN names another approver group for it and changes nothing else
+            (approverGroupOnly; kept as an InstanceEnvironmentChange that is done). A change that lets more happen with
+            fewer people (another or no approver group, recovery group, vault, required pipeline or unseal method; single-person deploys, machine
+            access, automatic recovery or an automatic unseal turned on) waits, whole, for another member
+            (approve#InstanceEnvironmentChange) when the group has one who could approve it: environmentChangeId is then the
+            change that waits.</description>
         <in-parameters>
-            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk"/>
+            <auto-parameters entity-name="moqui.server.instance.InstanceEnvironment" include="nonpk">
+                <!-- a pause of its rollouts is Monitor's recovery step to make and end -->
+                <exclude field-name="rolloutPausedDate"/><exclude field-name="rolloutPausedReason"/>
+            </auto-parameters>
             <parameter name="environmentId" required="true"/>
         </in-parameters>
+        <out-parameters>
+            <parameter name="environmentId"/>
+            <parameter name="environmentChangeId"/>
+        </out-parameters>
+    </service>
+    <service verb="approve" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::approve_instance_environment_change" allow-remote="false">
+        <description>Make a waiting change of an environment: INSTANCE_ADMIN and a member of its approver group, never who
+            asked for it; refused when a field of it was changed since it was asked for.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
         <out-parameters><parameter name="environmentId"/></out-parameters>
+    </service>
+    <service verb="cancel" noun="InstanceEnvironmentChange" type="rust"
+            location="moqui_instance::environments::cancel_instance_environment_change" allow-remote="false">
+        <description>End a waiting change of an environment with nothing changed: INSTANCE_ADMIN and a member of its approver
+            group, who asked for it too.</description>
+        <in-parameters><parameter name="environmentChangeId" required="true"/></in-parameters>
+        <out-parameters><parameter name="environmentId"/></out-parameters>
+    </service>
+    <service verb="deposit" noun="MlHelperRecovery" type="rust" location="moqui_instance::services::deposit_ml_helper_recovery"
+            allow-remote="false">
+        <description>During helper pairing only, deposit recovery copies of the sealed admin and inference keys into the
+            bound environment's operational vault. Accepts and returns identifiers only.</description>
+        <in-parameters>
+            <parameter name="helperId" required="true"/>
+            <parameter name="appInstanceId"/>
+            <parameter name="environmentId"/>
+        </in-parameters>
+        <out-parameters><parameter name="recoveryBindings" type="List"/></out-parameters>
     </service>
     <service verb="store" noun="InstanceCluster" type="rust" location="moqui_instance::services::store_instance_cluster"
             allow-remote="false">
@@ -234,6 +273,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="databaseHostId"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="create" noun="AppInstance" type="rust" location="moqui_instance::services::create_app_instance"
             allow-remote="false">
         <description>Make an instance from its image's kind: its dependencies (another instance of the environment, made
@@ -249,6 +289,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="hostName"/>
             <parameter name="hostPort"><description>The host's port its service is published on, on the host's loopback
                 only</description></parameter>
+            <parameter name="helperGpu"><description>ML helpers only. nvidia:all, nvidia:0,1 or render:128:105 for a DRM render node and group.</description></parameter>
+            <parameter name="helperModelStore"><description>ML helpers only. A named volume by default, host for /mnt/moqui-models/INSTANCE, or server for this server's own store, read only (LocalDocker with a host port).</description></parameter>
             <parameter name="databaseInstanceId"/>
             <parameter name="databaseHostId"/>
             <parameter name="searchInstanceId"/>
@@ -268,10 +310,12 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="request" noun="InstanceAction" type="rust" location="moqui_instance::services::request_instance_action"
             allow-remote="false" transaction="ignore">
-        <description>An action from a screen (IatProvision, IatStart, IatStop, IatRestart, IatRemove): run now when it opens
+        <description>An action from a screen (IatProvision, IatStart, IatStop, IatRestart, IatRemove, IatRollback, and
+            IatLockDatabase for the database user a removed instance left, which its removal asks for itself): run now when it opens
             no vault item or its environment has machine access; else its lease is asked for, the action recorded as
             waiting with it (approve it in System › Vaults › Lease), and run on this server once the lease
-            opens.</description>
+            opens. A rollback of its last deploy is asked for as request#InstanceDeploy does it, and waits for another
+            member of an approver group in the same cases. Provisioning an ML helper, including as a dependency, also needs ML_MODEL_ADMIN.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="actionEnumId" required="true"/>
@@ -279,17 +323,19 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="provision" noun="AppInstance" type="rust" location="moqui_instance::services::provision_app_instance"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Provision the instance and its dependencies not made yet (plans/archive/Vault-Instances.md §4.3): the
             credentials its kinds make, deposited; its database and user, made with the admin login; its volumes,
             network and container with secrets as files; started and checked. One that opens vault items runs only
             under leaseId (a lease this server holds, asked for this provision and opened by an approver) or its
-            environment's machine access, and is refused otherwise. An InstanceAction row records it.</description>
+            environment's machine access, and is refused otherwise. Provisioning an ML helper, including as a
+            dependency, also needs ML_MODEL_ADMIN. An InstanceAction row records it.</description>
         <in-parameters>
             <parameter name="appInstanceId" required="true"/>
             <parameter name="leaseId"/>
@@ -351,6 +397,7 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <implements service="org.moqui.dev.InstanceServices.check#Instance"/></service>
 
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="reconcile" noun="AppInstances" type="rust" location="moqui_instance::services::reconcile_app_instances"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The reconcile job: for each instance with a container, what its host says (state, health, image) is
@@ -394,6 +441,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.dev.InstanceServices.define#InstanceDeployParameters"/>
         <out-parameters><parameter name="preview" type="Map"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/DeployInstance -->
     <service verb="request" noun="InstanceDeploy" type="rust" location="moqui_instance::services::request_instance_deploy"
             allow-remote="false" transaction="ignore">
         <description>A deploy from the instance or environment page: refused without a passed run of the environment's
@@ -403,7 +451,7 @@ along with this software (see the LICENSE.md file). If not, see
         <implements service="org.moqui.dev.InstanceServices.define#InstanceDeployParameters"/>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
         </out-parameters>
     </service>
@@ -453,11 +501,13 @@ along with this software (see the LICENSE.md file). If not, see
             allow-remote="false" transaction="ignore">
         <description>Approve a deploy by hand that waits for another member of its environment's approver group (it opens
             no vault item, or runs under machine access, and the environment is not singlePersonDeploy): INSTANCE_ADMIN
-            and a member of the group, never its requester; the deploy then runs as it was asked.</description>
+            and a member of the group, never its requester; the deploy then runs as it was asked, once. One that would do
+            anything else than its action says (an image's row or the environment's instances were changed since) fails:
+            it is asked for again.</description>
         <in-parameters><parameter name="instanceActionId" required="true"/></in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
         </out-parameters>
     </service>
     <!-- Monitor (plans/archive/Vault-Instances.md §4.8) -->
@@ -468,6 +518,7 @@ along with this software (see the LICENSE.md file). If not, see
             incidents and items past their rotation age (M5). From the rows only.</description>
         <out-parameters><parameter name="fleetList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RecoverTrouble -->
     <service verb="run" noun="InstanceRecovery" type="rust" location="moqui_instance::services::run_instance_recovery"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Monitor's instance recovery adapter (moqui-report calls it by name, with authorization disabled):
@@ -500,6 +551,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- Rotation (plans/archive/Vault-Instances.md §4.7, M5; crates/moqui-instance/src/rotate) -->
+    <!-- hemp: framework:process/RotateCredential -->
     <service verb="rotate" noun="Credential" type="rust" location="moqui_instance::rotate::services::rotate_credential"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The kinds' rotate service (InstanceKindSecret.rotateService): one instance's secret, now, under the
@@ -542,7 +594,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="instanceActionId"/>
-            <parameter name="statusEnumId"/>
+            <parameter name="statusId"/>
             <parameter name="leaseId"/>
             <parameter name="bindingList" type="List"/>
             <parameter name="notRotatedList" type="List"/>
@@ -560,11 +612,15 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="dueCount" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RotateCredential -->
     <service verb="rotate" noun="DueCredentials" type="rust" location="moqui_instance::rotate::services::rotate_due_credentials"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The job at the policy age (rotate_DueInstanceCredentials): in each environment, the items past their
             age that the manager rotates and a member has taken in are rotated under its machine access, or one lease of
-            them is asked for, not again while a rotation waits for its lease. An item whose last rotation failed within
+            them is asked for, not again while a rotation waits for its lease. Under machine access the items of a login that
+            would go to another Docker host or image repository than before wait apart, and the others go on: a lease of them
+            is asked for and the administrators are told (topic InstanceRotationWaiting), then again only after
+            manage@rotate-retry-days while they wait (until then waitingCount, and a warning in the log). An item whose last rotation failed within
             manage@rotate-retry-days is held back and told to the administrators (topic InstanceRotationFailed). An
             environment that fails is logged and the rest go on. INSTANCE_ADMIN, or authorization disabled (the job); a
             caller with authorization on rotates only the environments whose approver group they are in, or that name
@@ -572,6 +628,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="rotatedCount" type="Long"/>
             <parameter name="askedCount" type="Long"/>
+            <parameter name="waitingCount" type="Long"/>
             <parameter name="failedCount" type="Long"/>
             <parameter name="heldBackCount" type="Long"/>
             <parameter name="skippedCount" type="Long"/>

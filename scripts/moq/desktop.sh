@@ -3,9 +3,7 @@
 
 # ========== desktop and android tasks ==========
 # The Tauri CLI version the desktop app is built with: the tauri crate's version in crates/moqui-desktop/Cargo.toml.
-TAURI_CLI_VERSION=3.0.0-alpha.6
-# Where the AppImage step gets the helper sources quick-sharun.sh compiles in (task_desktop).
-ANYLINUX_APPIMAGES_LIB=https://raw.githubusercontent.com/pkgforge-dev/Anylinux-AppImages/df9cd3246ccbcf61eb22fc321a52277351047b4b/useful-tools/lib
+TAURI_CLI_VERSION=3.0.0-alpha.7
 
 # cargo, and the Tauri CLI of TAURI_CLI_VERSION (on macOS run as cargo-tauri, tauri_cli).
 need_tauri_cli() {
@@ -49,6 +47,46 @@ check_desktop_cef_helpers() {
     [ -n "$found" ] || die "no CEF helper in an app bundle in $(rel "$dir")"
 }
 
+# The --bundles of a build, $1, with the .app kept on macOS: the bundler removes the .app when only a dmg is asked for, and
+# the checks of what was built (check_desktop_cef_helpers, check_desktop_signature) read it.
+desktop_bundles() {
+    local bundles=$1
+    if [ "$(uname -s)" = Darwin ]; then
+        case ",$bundles," in
+            *,app,* | *,all,*) ;;
+            *,dmg,*) bundles=app,$bundles ;;
+        esac
+    fi
+    printf '%s\n' "$bundles"
+}
+
+# macOS: Finder lays out the dmg's window, and macOS asks the person once whether the terminal may control it. The
+# bundler asks at the very end of the build, and fails when nobody answers in two minutes, so it is asked for before the
+# build. $1 is the --bundles list (none: the config's, a dmg among them). With CI=true the bundler leaves the window's
+# layout out and needs no Finder.
+ask_finder_for_dmg() {
+    [ "$(uname -s)" = Darwin ] && [ "${CI:-}" != true ] || return 0
+    case ",${1:-dmg}," in *,dmg,* | *,all,*) ;; *) return 0 ;; esac
+    info "Finder lays out the dmg's window: if macOS asks whether this terminal may control Finder, allow it"
+    run_cmd osascript -e 'with timeout of 300 seconds' -e 'tell application "Finder" to get name of startup disk' \
+        -e 'end timeout' >/dev/null || die "this terminal may not control Finder, which lays out the dmg's window: allow it in" \
+        "System Settings > Privacy & Security > Automation (tccutil reset AppleEvents makes macOS ask again), or set CI=true" \
+        "for a dmg with a plain window"
+}
+
+# Each app bundle in $1 has a signature that verifies, an ad hoc one too: macOS calls a downloaded app with a broken one
+# damaged and offers no way to open it.
+check_desktop_signature() {
+    local dir=$1 app found=
+    dry_run && return 0
+    for app in "$dir"/*.app; do
+        [ -d "$app" ] || continue
+        found=1
+        codesign --verify --deep --strict "$app" || die "the signature of $(rel "$app") does not verify"
+    done
+    [ -n "$found" ] || die "no app bundle in $(rel "$dir")"
+}
+
 # cef-dll-sys runs cmake with the Ninja generator. On Windows, download a pinned CMake once
 # (scripts/cmake.sh) when none is on PATH, and prepend its bin. A dry run prints the curl and does not download.
 # MOQUI_CMAKE, a directory or cmake.exe, is used as it is. Linux and macOS keep the cmake on PATH.
@@ -82,7 +120,7 @@ need_cef_build_tools() {
 }
 
 task_desktop() {
-    local command=dev release= no_gpl_helper=
+    local command=dev release= no_gpl_helper= bundles=
     local -a cargo_args
     cargo_args=()
     while [ $# -gt 0 ]; do
@@ -90,6 +128,12 @@ task_desktop() {
             dev | build) command=$1 ;;
             --release) release=1 ;;
             --no-gpl-helper) no_gpl_helper=0 ;;
+            --bundles)
+                bundles=${2:-}
+                [ -n "$bundles" ] || die "--bundles names the bundles: deb, appimage, rpm, app or dmg, separated by commas"
+                shift
+                ;;
+            --bundles=*) bundles=${1#--bundles=} ;;
             --)
                 shift
                 cargo_args+=("$@")
@@ -99,7 +143,10 @@ task_desktop() {
         esac
         shift
     done
+    [ -z "$bundles" ] || [ "$command" = build ] || die "--bundles is for build"
+    bundles=$(desktop_bundles "$bundles")
     need_tauri_cli
+    [ "$command" != build ] || ask_finder_for_dmg "$bundles"
     # CMake and Ninja build CEF's C++ wrapper on Windows and macOS. On Windows they are downloaded when missing
     # (scripts/cmake.sh, scripts/ninja.sh); on macOS they have to be on PATH; Linux needs neither. The C++ compiler is
     # never fetched.
@@ -115,8 +162,13 @@ task_desktop() {
         # notices from the cef crate the lock names before cargo tauri runs.
         (cd "$app" && run_cmd cargo metadata --format-version 1 >/dev/null) || die "could not resolve $(rel "$app")/Cargo.lock"
     fi
-    local -a tauri_args
+    check_crate_sources "$app/Cargo.toml" "$app/Cargo.lock"
+    use_cef_distribution "$app/Cargo.lock" ${cargo_args[@]+"${cargo_args[@]}"}
+    local -a tauri_args bundle_args
     tauri_args=()
+    # the bundles made: the config's targets (tauri.conf.json), or those --bundles names (./moq release-archives: deb, dmg)
+    bundle_args=()
+    [ -z "$bundles" ] || bundle_args=(--bundles "$bundles")
     if [ "$command" = dev ] && [ -n "$release" ]; then
         tauri_args+=(--release)
     fi
@@ -140,35 +192,18 @@ task_desktop() {
             run_cmd rm -f "$ROOT/target/desktop-bin"/moqui-gpl-helper-* "$ROOT/target/desktop-notices/moqui-gpl-helper-SOURCE-OFFER.txt"
         fi
         tauri_args+=(--config '{"bundle":{"resources":{"../../target/desktop-runtime/":"runtime/","../../target/desktop-shell/":"shell-assets/","../../target/desktop-notices/":"notices/"},"externalBin":['"$external"']}}')
-        local updater
+        local updater signing
         updater=$(desktop_updater_config) || exit 1
         [ -z "$updater" ] || tauri_args+=(--config "$updater")
         desktop_signing_info
+        signing=$(desktop_adhoc_config)
+        [ -z "$signing" ] || tauri_args+=(--config "$signing")
     fi
-    # the CEF archive a build takes, by its pinned SHA-256: one there now, and one the build downloads (after it)
-    check_cef_archives "$app/Cargo.lock"
     # The repository's target directory, so the framework crates are built once for the server and the app.
     export_var CARGO_TARGET_DIR "$ROOT/target"
     if [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
-        # The Linux bundles copy libEGL.so and libGLESv2.so from the CEF distribution, which no longer has them, so
-        # the bundle step runs on a staged distribution (stage_desktop_cef). The build keeps the CEF_PATH it has, so
-        # cef-dll-sys is not rebuilt between dev and build runs.
-        (cd "$app" && run_cmd cargo tauri build --no-bundle ${tauri_args[@]+"${tauri_args[@]}"} \
-            -- ${cargo_args[@]+"${cargo_args[@]}"}) || die "cargo tauri build failed"
-        local cef_path
-        cef_path=$(stage_desktop_cef "$app/Cargo.lock" "$ROOT/target/desktop-cef") || exit 1
-        # The AppImage is made by quick-sharun.sh, which tauri downloads from a fork that still fetches two helper
-        # sources Anylinux-AppImages has since removed: they come from the last commit that has them. Its strace mode
-        # would run the app (and so a node and its Postgres) for a few seconds to see what it loads; the
-        # DEPLOY_CHROMIUM rules cover the libraries without that.
-        (cd "$app" && CEF_PATH=$cef_path STRACE_MODE=0 \
-            ANYLINUX_LIB_SOURCE=$ANYLINUX_APPIMAGES_LIB/anylinux.c \
-            GTK_CLASS_FIX_SOURCE=$ANYLINUX_APPIMAGES_LIB/gtk-class-fix.c \
-            run_cmd cargo tauri bundle ${tauri_args[@]+"${tauri_args[@]}"}) \
-            || die "cargo tauri bundle failed"
-        remake_appimage_without_namespaces_hook "$ROOT/target/release/bundle/appimage"
-        check_cef_archives "$app/Cargo.lock"
-        return
+        # Do not let quick-sharun start a node and its Postgres to discover libraries during packaging.
+        export STRACE_MODE=0
     fi
     if [ "$command" = dev ] && [ "$(uname -s)" = Linux ]; then
         desktop_dev_sandbox "$app" "$release" ${cargo_args[@]+"${cargo_args[@]}"}
@@ -178,17 +213,30 @@ task_desktop() {
         # node looks for it to run local models: a cargo no-op when it is fresh (MOQ_ML_HELPER=0 skips it)
         build_ml_helper "$([ -n "$release" ] && echo release || echo debug)" ${cargo_args[@]+"${cargo_args[@]}"}
     fi
-    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} -- ${cargo_args[@]+"${cargo_args[@]}"}) \
+    (cd "$app" && tauri_cli "$command" ${tauri_args[@]+"${tauri_args[@]}"} ${bundle_args[@]+"${bundle_args[@]}"} \
+        -- ${cargo_args[@]+"${cargo_args[@]}"}) \
         || die "cargo tauri $command failed"
     if [ "$command" = build ] && [ "$(uname -s)" = Darwin ]; then
-        check_desktop_cef_helpers "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos"
+        local macos_bundle
+        macos_bundle=$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/macos
+        check_desktop_cef_helpers "$macos_bundle"
+        check_desktop_signature "$macos_bundle"
+    elif [ "$command" = build ] && [ "$(uname -s)" = Linux ]; then
+        # Check the script the bundler downloaded against the first use of this CLI (SEC-OUT-91).
+        case ",${bundles:-appimage}," in
+            *,appimage,* | *,all,*)
+                local quick_sharun=${XDG_CACHE_HOME:-$HOME/.cache}/tauri/quick-sharun.sh
+                check_download_sum "$quick_sharun" "quick-sharun:$(cargo tauri --version 2>/dev/null | tr ' ' '-')"
+                remake_appimage_without_apparmor_hook \
+                    "$(desktop_bundle_dir ${cargo_args[@]+"${cargo_args[@]}"})/appimage" "$quick_sharun"
+                ;;
+        esac
     fi
-    check_cef_archives "$app/Cargo.lock"
 }
 
 # Chromium's sandbox for a Linux dev run. Where AppArmor restricts unprivileged user namespaces (Ubuntu 23.10 and
 # later) or there are none, Chromium needs a root-owned setuid chrome-sandbox. A dev build places none beside the
-# binary (crates/moqui-desktop/build.rs, SANDBOX_HELPER), so Chromium takes CHROME_DEVEL_SANDBOX: a usable one given, or
+# binary (crates/moqui-desktop/build.rs, remove_unusable_helper), so Chromium takes CHROME_DEVEL_SANDBOX: a usable one given, or
 # an installed browser's helper. An earlier build's copy, which Chromium would take first and refuse, is removed. With
 # no helper the run stops and says how to make one. $1 is the app's crate, $2 whether the run is --release, the rest
 # the cargo arguments (for a --target).
@@ -224,7 +272,7 @@ desktop_dev_sandbox() {
     fi
     [ -n "$helper" ] || die "unprivileged user namespaces are restricted, and there is no setuid chrome-sandbox for" \
         "Chromium's sandbox, so it would not start. Install Chrome or Chromium (the dev run takes its helper), or make" \
-        "one: sudo install -o root -g root -m 4755 $(cef_distribution_dir)/<version>/cef_linux_<arch>/chrome-sandbox" \
+        "one: sudo install -o root -g root -m 4755 $(cef_distribution_dir)/chrome-sandbox" \
         "/usr/local/lib/moqui-chrome-sandbox, then CHROME_DEVEL_SANDBOX=/usr/local/lib/moqui-chrome-sandbox"
     export_var CHROME_DEVEL_SANDBOX "$helper"
     info "Chromium's sandbox: unprivileged user namespaces are restricted, so the dev run uses the setuid helper $helper"
@@ -266,15 +314,70 @@ cef_distribution_dir() {
     fi
 }
 
-# Each CEF archive of the cef crate the app's Cargo.lock ($1) names, in the distributions' directory, against
+# The CEF version a build takes: the one of the cef crate the app's Cargo.lock ($1) names, or the newer build of its line
+# that patches/download-cef takes for it (NEWER_BUILDS).
+cef_version() {
+    local version newer
+    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$1")
+    newer=$(sed -n "s/^    (\"$version\", \"\(.*\)\"),\$/\1/p" "$ROOT/crates/moqui-desktop/patches/download-cef/src/lib.rs")
+    printf '%s\n' "${newer:-$version}"
+}
+
+# The name download-cef gives the CEF directory of the Rust target $1 (its OsAndArch).
+cef_target_dir() {
+    local arch=${1%%-*}
+    case $1 in
+        *-apple-darwin) printf 'cef_macos_%s\n' "$arch" ;;
+        *-windows-*) printf 'cef_windows_%s\n' "${arch/i686/x86}" ;;
+        *) printf 'cef_linux_%s\n' "$arch" ;;
+    esac
+}
+
+# Set CEF_PATH to the one distribution of the app's version and target (the cargo arguments $2... may name one), downloaded
+# when it is not there, with its archive checked before anything is built from it. The Tauri CLI looks for the version the
+# cef crate names, and would bundle a distribution of that version left in the cache; given one distribution it takes that,
+# as cef-dll-sys does. A CEF_PATH that is a distribution already is left as it is.
+use_cef_distribution() {
+    local lock=$1 version dir host target=
+    shift
+    version=$(cef_version "$lock" 2>/dev/null)
+    if [ -z "$version" ]; then
+        # a dry run in a fresh tree has not resolved the lock
+        ! dry_run || return 0
+        die "no cef crate in $(rel "$lock")"
+    fi
+    dir=$(cef_distribution_dir)
+    [ ! -f "$dir/include/cef_version.h" ] || return 0
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --target) target=${2:-} && shift ;;
+            --target=*) target=${1#--target=} ;;
+        esac
+        shift
+    done
+    host=$(rustc -vV | sed -n 's/^host: //p')
+    [ -n "$target" ] || target=$host
+    if [ ! -d "$dir/$version/$(cef_target_dir "$target")" ]; then
+        info "Downloading CEF $version into $(rel "$dir")"
+        # cef-dll-sys's own build script does it, with CEF_PATH, so it is not left in target/
+        local -a build=(cargo build --release -p cef-dll-sys)
+        [ "$target" = "$host" ] || build+=(--target "$target")
+        (cd "$ROOT/crates/moqui-desktop" && export CEF_PATH=$dir CARGO_TARGET_DIR=$ROOT/target && run_cmd "${build[@]}") \
+            || die "could not download CEF into $dir"
+    fi
+    check_cef_archives "$lock"
+    export_var CEF_PATH "$dir/$version/$(cef_target_dir "$target")"
+}
+
+# Each CEF archive of the version the app takes (its Cargo.lock $1), in the distributions' directory, against
 # CEF_ARCHIVE_SUMS.
 check_cef_archives() {
     local lock=$1 version dir archive name sum pinned
     [ -f "$lock" ] || return 0
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
+    version=$(cef_version "$lock")
     [ -n "$version" ] || return 0
     dir=$(cef_distribution_dir)/$version
-    for archive in "$dir"/cef_binary_*.tar.bz2; do
+    for archive in "$dir"/cef_binary_*.tar.*; do
         [ -f "$archive" ] || continue
         name=$(basename "$archive")
         sum=$(sha256_line "$archive" | awk '{print $1}')
@@ -389,13 +492,23 @@ task_android() {
     esac
     if [ "$command" != init ]; then
         # The version name, and the version code made from it (major*1000000 + minor*1000 + patch), are the crate's.
-        local version
+        local version version_code_shared=''
         version=$(android_app_version "$app/Cargo.toml") || exit 1
-        # the version code has no place for a prerelease: 0.2.0-beta.1 would have 0.2.0's, which Play then refuses
+        # The version code has no place for a prerelease: 0.2.0-beta.1 has 0.2.0's, which Play then refuses for 0.2.0. An
+        # APK alone does not go to Play, and Android installs the release over it (the same code is no downgrade).
         case $version in
-            *[-+]*) [ "$command" != build ] || [ -z "$release" ] \
-                || die "a release build needs a plain version (major.minor.patch), not $version: its version code" \
-                    "would be the same as the release's" ;;
+            *[-+]*)
+                if [ "$command" = build ] && [ -n "$release" ]; then
+                    case " ${tauri_args[*]-} " in
+                        *" --aab "*) ;;
+                        *" --apk "*) version_code_shared=1 ;;
+                    esac
+                    [ -n "$version_code_shared" ] \
+                        || die "a release bundle for Play needs a plain version (major.minor.patch), not $version: its" \
+                            "version code would be the same as the release's (--apk builds the APK alone)"
+                    warn "$version has the version code of its release: for a direct download, not for Play"
+                fi
+                ;;
         esac
         args+=(--config "{\"version\":\"$version\"}")
         info "The app's version: $version"
@@ -631,9 +744,15 @@ desktop_updater_config() {
 desktop_signing_info() {
     [ "$(uname -s)" = Darwin ] || return 0
     if [ -z "${APPLE_SIGNING_IDENTITY:-}${APPLE_CERTIFICATE:-}" ]; then
-        info "The app is not signed: APPLE_SIGNING_IDENTITY is not set"
+        info "The app is signed ad hoc, with no Apple Developer ID: APPLE_SIGNING_IDENTITY is not set"
+        if [ -n "${APPLE_ID:-}${APPLE_API_KEY:-}" ]; then
+            warn "not notarized: Apple notarizes no app signed ad hoc"
+            unset APPLE_ID APPLE_API_KEY
+        fi
         return 0
     fi
+    [ -z "${APPLE_CERTIFICATE:-}" ] || [ -n "${APPLE_CERTIFICATE_PASSWORD+set}" ] \
+        || die "signing with APPLE_CERTIFICATE needs APPLE_CERTIFICATE_PASSWORD"
     if [ -n "${APPLE_ID:-}" ]; then
         [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] \
             || die "notarizing with APPLE_ID needs APPLE_PASSWORD (an app-specific password) and APPLE_TEAM_ID"
@@ -646,24 +765,40 @@ desktop_signing_info() {
     fi
 }
 
-# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without fix-namespaces.hook. Tauri adds that
-# hook to every CEF AppImage: where AppArmor restricts unprivileged user namespaces it asks on each start to add an
-# AppArmor profile, and it cannot (its pkexec script breaks on a path with a space and it does not check the result).
-# The profile would not help anyway: tauri-runtime-cef runs an AppImage with --no-sandbox whenever
-# kernel.apparmor_restrict_unprivileged_userns is 1, whatever profiles there are. The .deb keeps Chromium's sandbox
-# (a setuid chrome-sandbox). quick-sharun.sh --make-appimage is the bundler's own last step.
-remake_appimage_without_namespaces_hook() {
-    local dir=$1 appdir image quick_sharun
-    quick_sharun=${XDG_CACHE_HOME:-$HOME/.cache}/tauri/quick-sharun.sh
+# The Tauri config that signs the macOS app ad hoc when no identity is given, else nothing. With no signing at all the
+# executables keep the linker's own signatures, which do not verify for the bundle (check_desktop_signature). The hardened
+# runtime is for notarizing, which an ad hoc signature cannot have.
+desktop_adhoc_config() {
+    [ "$(uname -s)" = Darwin ] && [ -z "${APPLE_SIGNING_IDENTITY:-}${APPLE_CERTIFICATE:-}" ] || return 0
+    printf '%s\n' '{"bundle":{"macOS":{"signingIdentity":"-","hardenedRuntime":false}}}'
+}
+
+# Sourced at the AppImage's start: quick-sharun rewrites /usr/share in the binaries to the AppImage's own share/, which has no
+# time zones (it leaves them out), so the node found none, not even UTC. TZDIR names the system's.
+APPIMAGE_ZONEINFO_HOOK='#!/bin/sh
+for zoneinfo in /usr/share/zoneinfo /usr/share/lib/zoneinfo /etc/zoneinfo; do
+    [ -z "$TZDIR" ] && [ -d "$zoneinfo" ] && export TZDIR="$zoneinfo"
+done
+unset zoneinfo'
+
+# Remake the AppImage in $1 from the AppDir the bundler leaves beside it, without its AppArmor hook and with
+# APPIMAGE_ZONEINFO_HOOK. Tauri adds the AppArmor one to every CEF AppImage: where AppArmor restricts unprivileged user
+# namespaces (Ubuntu 23.10 and later) it asks, before the app starts, to install a profile as root, with the password.
+# The app needs none: it starts without Chromium's process sandbox and says so once
+# (crates/moqui-desktop/src/os/sandbox.rs), and the .deb keeps the sandbox. The bundler has no setting for it.
+# quick-sharun.sh --make-appimage is the bundler's own last step; the script is checked before this (SEC-OUT-91).
+remake_appimage_without_apparmor_hook() {
+    local dir=$1 quick_sharun=$2 appdir image hook
     for appdir in "$dir"/*.AppDir; do
-        [ -f "$appdir/bin/fix-namespaces.hook" ] || continue
+        hook=$appdir/bin/fix-namespaces-apparmor.hook
+        [ -d "$appdir" ] || continue
+        [ -f "$hook" ] || die "no $(rel "$hook"): see whether the bundler still asks for root at the AppImage's start"
         for image in "$dir"/*.AppImage; do
             [ -f "$image" ] || die "no AppImage beside $(rel "$appdir")"
-            [ -f "$quick_sharun" ] || die "no $quick_sharun to remake $(rel "$image") with"
-            # the script tauri downloaded, checked against the SHA-256 recorded the first time for this tauri-cli
-            # (SEC-OUT-91)
-            check_download_sum "$quick_sharun" "quick-sharun:$(cargo tauri --version 2>/dev/null | tr ' ' '-')"
-            run_cmd rm -f -- "$appdir/bin/fix-namespaces.hook" "$image" || die "could not remove the namespaces hook"
+            run_cmd rm -f -- "$hook" "$image" || die "could not remove the AppArmor hook"
+            # quick-sharun takes the host's /usr/share folder of the app's name with it: the .deb's, installed here
+            run_cmd rm -rf -- "${appdir:?}/share/$(basename "$appdir" .AppDir)" || die "could not remove the installed app's copy"
+            printf '%s\n' "$APPIMAGE_ZONEINFO_HOOK" >"$appdir/bin/02-zoneinfo.hook" || die "could not write the time zone hook"
             (cd "$dir" && APPDIR=$appdir OUTNAME=${image##*/} run_cmd sh "$quick_sharun" --make-appimage) \
                 || die "could not remake $(rel "$image")"
             # The bundle step signed the image it made, for the updater: sign the remade one.
@@ -689,48 +824,18 @@ resign_desktop_update() {
     fi || die "could not sign $(rel "$file") again"
 }
 
-# The CEF distribution the Linux bundles are made from, in $2, printing the CEF_PATH that resolves to it: links to the
-# files of the one the build used (CEF_PATH, or the tauri-cef cache), the version the cef crate in the lock file $1
-# names. tauri-bundler 3.0.0-alpha.4 copies and strips a fixed list of files that still has ANGLE's libEGL.so and
-# libGLESv2.so, which CEF no longer ships or lists as redistributable on Linux; an empty shared library stands in for
-# each one the distribution is missing.
-stage_desktop_cef() {
-    local lock=$1 stage=$2 version os_arch source dest file name
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
-    [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
-    case $(uname -m) in
-        x86_64) os_arch=cef_linux_x86_64 ;;
-        aarch64 | arm64) os_arch=cef_linux_aarch64 ;;
-        *) die "no CEF distribution for $(uname -m)" ;;
-    esac
-    source=${CEF_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/tauri-cef}
-    [ -f "$source/$version/$os_arch/libcef.so" ] && source=$source/$version/$os_arch
-    [ -f "$source/libcef.so" ] || die "no CEF $version distribution at $source"
-    dest=$stage/$version/$os_arch
-    run_cmd rm -rf -- "$stage" && run_cmd mkdir -p "$dest" || die "could not create $(rel "$dest")"
-    for file in "$source"/*; do
-        run_cmd ln -s "$file" "$dest/" || die "could not link $file"
-    done
-    need_tool cc
-    for name in libEGL.so libGLESv2.so; do
-        [ -e "$dest/$name" ] && continue
-        run_cmd cc -shared -nostdlib -o "$dest/$name" -x c /dev/null || die "could not make the stand-in $name"
-    done
-    printf '%s\n' "$stage"
-}
-
 # The notices of what a bundled desktop app ships beside the framework, in $2 (plans/archive/License-Review.md, "Servo,
 # Chromium, OpenSearch"): Chromium's, as CEF's distribution has them (CREDITS.html), since the app's window and its PDF
-# engine are Chromium. The distribution is the cef crate's of the app's Cargo.lock ($1) in tauri-cef's cache, or
-# CEF_PATH.
+# engine are Chromium. The distribution is the one of the app's Cargo.lock ($1), at CEF_PATH (use_cef_distribution).
 stage_desktop_notices() {
     local lock=$1 stage=$2 version source credits
-    version=$(awk '$0 == "name = \"cef\"" { getline; sub(/.*\+/, ""); sub(/".*/, ""); print; exit }' "$lock")
-    [ -n "$version" ] || die "no cef crate in $(rel "$lock")"
+    version=$(cef_version "$lock")
+    # one distribution, use_cef_distribution's: the app's version, or its notices are another's
     source=$(cef_distribution_dir)
-    credits=$(find "$source" -maxdepth 3 -name CREDITS.html -path "*$version*" 2>/dev/null | head -n 1)
-    [ -n "$credits" ] || credits=$(find "$source" -maxdepth 1 -name CREDITS.html 2>/dev/null | head -n 1)
-    [ -n "$credits" ] || die "no CREDITS.html of CEF $version under $source"
+    credits=$source/CREDITS.html
+    [ -f "$credits" ] || dry_run || die "no CREDITS.html of CEF $version in $source"
+    grep -qsF -- "$version" "$source/include/cef_version.h" "$source/archive.json" || dry_run ||
+        die "the CEF in $source is not $version, the version the app takes ($(rel "$lock"))"
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     run_cmd cp "$credits" "$stage/chromium-credits.html" || die "could not stage $credits"
 }
@@ -839,20 +944,21 @@ stage_client_shell() {
 # binary and the data, with the production conf as MoquiConf.xml. The app links these from its runtime in the app data
 # directory (crates/moqui-desktop/src/runtime_dir.rs), so only the read-only parts are staged.
 stage_desktop_runtime() {
-    local stage=$1 name
+    local stage=$1 name line
     need_tool rsync
     run_cmd mkdir -p "$stage" || die "could not create $(rel "$stage")"
     # components/dev: the Dev AIDE and the example, which load only on a dev instance (the tray's Developer tools). No
     # tests or plans, as in ./moq archive: the test set and each component's test/, plan/ and plans/.
-    local -a no_tests
+    local -a excludes no_tests
+    # what no archive takes, the GPL helper (docs/Build-Test.md, The GPL helper) among it, nor an instance's secrets
+    excludes=(--exclude .env --exclude '.env.*')
+    while IFS= read -r line; do excludes+=(--exclude "$line"); done < <(archive_rsync_excludes)
     for name in components conf; do
         no_tests=()
         [ "$name" != components ] || no_tests=(--exclude "/${TEST_SET#components/}/" --exclude '/*/*/test/'
             --exclude '/*/*/plan/' --exclude '/*/*/plans/')
         if [ -d "$RUNTIME_DIR/$name" ]; then
-            # never the GPL helper (docs/Build-Test.md, The GPL helper), should a copy be put in the runtime
-            run_cmd rsync -a --delete --exclude .git --exclude target --exclude '.DS_Store' --exclude moqui-gpl-helper \
-                --exclude moqui-gpl-helper.exe ${no_tests[@]+"${no_tests[@]}"} \
+            run_cmd rsync -a --delete --delete-excluded "${excludes[@]}" ${no_tests[@]+"${no_tests[@]}"} \
                 "$RUNTIME_DIR/$name/" "$stage/$name/" || die "could not stage runtime/$name"
         else
             run_cmd rm -rf -- "${stage:?}/$name"
@@ -877,7 +983,7 @@ existing_paths() {
 # build links the add-on components through it too.
 desktop_clean_paths() {
     existing_paths "$ROOT"/target/desktop-runtime "$ROOT"/target/desktop-shell "$ROOT"/target/desktop-bin \
-        "$ROOT"/target/desktop-notices "$ROOT"/target/desktop-cef "$ROOT"/target/debug/bundle \
+        "$ROOT"/target/desktop-notices "$ROOT"/target/debug/bundle \
         "$ROOT"/target/release/bundle "$ROOT"/crates/moqui-desktop/gen "$ROOT"/crates/moqui-desktop/Cargo.lock \
         "$ROOT"/crates/moqui-desktop/target "$ROOT"/crates/moqui-client-tauri/target
 }
@@ -994,7 +1100,7 @@ build puts the Maximal binary in the bundle, with the built-in engine's CPU help
 the framework and the component crates, which the app depends on. It needs the Tauri CLI of the same
 version, from cargo:
 
-    cargo install tauri-cli --version 3.0.0-alpha.6 --locked
+    cargo install tauri-cli --version 3.0.0-alpha.7 --locked
 
 The first build downloads CEF (about 1 GB) into the tauri-cef cache (CEF_PATH to use another).
 On Windows it also downloads CMake and Ninja into %USERPROFILE%\.moqui when they are not on PATH
@@ -1002,8 +1108,8 @@ On Windows it also downloads CMake and Ninja into %USERPROFILE%\.moqui when they
 dev runs on this repository's runtime (MOQUI_RUNTIME to use another); a bundled app keeps its
 runtime in the app data directory. See crates/moqui-desktop/README.md.
 
-build signs the bundles and adds updates when these are set; without them they are unsigned
-and the app has no updates:
+build signs the bundles and adds updates when these are set; without them they are unsigned (the
+macOS app signed ad hoc, with no Developer ID) and the app has no updates:
 
     APPLE_SIGNING_IDENTITY        macOS: sign the app, the moqui sidecar and the CEF helpers
                                   (or APPLE_CERTIFICATE and APPLE_CERTIFICATE_PASSWORD, a .p12)
@@ -1020,6 +1126,12 @@ Options:
       --no-gpl-helper  build: leave out the GPL helper, which the bundle otherwise carries beside the
                        sidecar (target/release/moqui-gpl-helper, built with its media subcommand) with
                        its source offer in the notices; also MOQ_PACKAGE_GPL_HELPER=0
+      --bundles LIST   build: only these bundles, separated by commas (deb, appimage, rpm on Linux;
+                       app, dmg on macOS, where a dmg keeps its app too), not all of
+                       tauri.conf.json's targets
+
+On macOS Finder lays out the dmg's window, so build first asks for the terminal's permission to
+control it; CI=true makes a dmg with a plain window and does not ask.
 EOF
 }
 
@@ -1065,15 +1177,18 @@ warning: an unsigned APK does not install, and Play takes only a signed AAB):
 
 or the passwords' files (their first line): MOQUI_ANDROID_KEYSTORE_PASSWORD_FILE and
 MOQUI_ANDROID_KEY_PASSWORD_FILE. A release build runs Gradle with no daemon, so none is left
-running with the passwords. A prerelease version (0.2.0-beta.1) is refused for a release build:
-its version code would be the release's.
+running with the passwords. A prerelease version (0.2.0-rc1) is built only as an APK (--release --apk):
+its version code is its release's, which Play then refuses for the release. Sign a test release with a
+throwaway key and give it an id of its own (MOQUI_ANDROID_APP_ID=org.moqui.mobile.rc,
+MOQUI_ANDROID_APP_LABEL; not org.moqui.mobile.test, the instrumented tests' package): Android installs no update signed by another key, so under the default id the
+real release would not install until the test one is removed, with its data.
 
 Other arguments go to the Tauri CLI. The Android SDK is ANDROID_HOME, else ~/Android/Sdk or
 ~/Library/Android/sdk; the NDK the newest under its ndk/ (or ANDROID_NDK_HOME); the JDK JAVA_HOME,
 else the javac on the PATH (scripts/android-env.sh). It needs the Tauri CLI of the desktop app
 and the Rust targets:
 
-    cargo install tauri-cli --version 3.0.0-alpha.6 --locked
+    cargo install tauri-cli --version 3.0.0-alpha.7 --locked
     rustup target add x86_64-linux-android aarch64-linux-android
 
 The Gradle project downloads Gradle, the Android Gradle plugin and the SDK platform it compiles

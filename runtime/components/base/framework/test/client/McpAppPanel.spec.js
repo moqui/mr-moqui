@@ -2,7 +2,15 @@
 // a panel as the server makes it (template/mcp-app/<name>.html with bridge.js, its script and, for the chart, Chart.js
 // in it, here by path) and plays the host side of the bridge (docs/ai/MCP.md, Apps). claude.ai and Claude Desktop
 // themselves are in Testing-Needed.
-spec({ server: false, timeout: 60 })
+// Each setContent navigates to a fresh document with its own host and panel.
+let page
+spec({
+    server: false,
+    timeout: 60,
+    setupSpec() {
+        page = browser.newPage({viewport: {width: 900, height: 600}})
+    }
+})
 
 const PANEL = "/files/component/framework/template/mcp-app/"
 const HOUR = 3600000
@@ -62,7 +70,6 @@ const panel = (page, fn) => page.evaluate(`(${fn})(document.getElementById("pane
 
 feature("the report chart draws a tool's frames, follows the host's theme and calls the read tool again on Refresh", {
     when() {
-        const page = browser.newPage({ viewport: { width: 900, height: 600 } })
         page.setContent(harness())
         page.waitFor(() => window.host && window.host.ready)
         const drawn = page.waitFor(() => {
@@ -107,7 +114,6 @@ feature("the report chart draws a tool's frames, follows the host's theme and ca
 
 feature("a frame with no time draws bars, an answer that is not JSON shows nothing, and a link off the server is refused", {
     when() {
-        const page = browser.newPage({ viewport: { width: 900, height: 600 } })
         page.setContent(harness())
         page.waitFor(() => window.host && window.host.ready)
         page.waitFor(() => document.getElementById("panel").contentDocument.body.dataset.drawn)
@@ -148,7 +154,6 @@ feature("a frame with no time draws bars, an answer that is not JSON shows nothi
 
 feature("the record card shows the screen's page as text, opens it in Moqui, and presses nothing", {
     when() {
-        const page = browser.newPage({ viewport: { width: 900, height: 600 } })
         page.setContent(harness("record-card"))
         page.waitFor(() => window.host && window.host.ready)
         const shown = page.waitFor(() => {

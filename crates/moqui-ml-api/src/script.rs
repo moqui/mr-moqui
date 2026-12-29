@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! A chat script's `generate` read as the reply (plans/Candle-Vulkan.md §6, RH2; docs/ai/Built-In-Models.md): what the
+//! A chat script's `generate` read as the reply (plans/archive/Candle-Vulkan.md §6, RH2; docs/ai/Built-In-Models.md): what the
 //! server's local protocol (moqui-llm `local::chat`) and the helper's serve mode both read of a chat model's tokens and
 //! of the script's answer, so the two read them alike.
 //!
@@ -154,14 +154,14 @@ impl ScriptText {
     /// `info`'s `tool_format`); with no tools offered no call is read, whatever the format.
     pub fn new(format: Option<&str>, options: &Json) -> Self {
         let tools = offered_tools(options);
-        let format = if tools.is_empty() {
+        let format = if tools.is_empty() && !matches!(format, Some("atem" | "mistral")) {
             ToolFormat::Hermes
         } else {
             ToolFormat::of(format)
         };
-        Self {
-            parser: ToolText::new(format, tools).with_schemas(options.get("tools")),
-        }
+        let mut parser = ToolText::new(format, tools).with_schemas(options.get("tools"));
+        parser.schema = !options["schema"].is_null();
+        Self { parser }
     }
 
     /// More of the model's text.

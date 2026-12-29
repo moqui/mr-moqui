@@ -49,15 +49,17 @@ mod window_handle;
 
 pub use cef::sys::CEF_API_VERSION_LAST;
 
-/// MR Moqui patch: the version of the Chromium this CEF build is, as `154.0.8037.98`.
+// MR Moqui patch: keep web tabs disabled until CEF has initialized with the sandbox.
+static SANDBOX_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether CEF started with its process sandbox enabled.
+pub fn sandbox_enabled() -> bool {
+  SANDBOX_ENABLED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// MR Moqui patch: the version of the Chromium this CEF build is, as `156.0.8078.149`.
 pub fn chromium_version() -> String {
-  format!(
-    "{}.{}.{}.{}",
-    cef::sys::CHROME_VERSION_MAJOR,
-    cef::sys::CHROME_VERSION_MINOR,
-    cef::sys::CHROME_VERSION_BUILD,
-    cef::sys::CHROME_VERSION_PATCH
-  )
+  downgrade::ChromiumVersion::embedded().to_string()
 }
 #[cfg(target_os = "macos")]
 pub use platform::macos::setup_application as prepare_macos_application;

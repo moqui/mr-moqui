@@ -6,7 +6,7 @@ There is no nginx-proxy container. Nothing here publishes port 80 or 443. The se
 
 ## Image
 
-The image is the Maximal package: embedded Postgres and the MySQL driver, no dev tools. Debian 13 supplies glibc (the binary needs 2.38 or newer, and no newer than Debian's 2.41: on a newer host, Ubuntu 26.04 for one, `podman/build.sh --in-build-image` builds it in the build image, and `build.sh` refuses a binary the base cannot start) and the libraries embedded Postgres loads, including `libxml2.so.2`. Chromium is not in the image. PDF stays unavailable until `screen-facade/pdf@chromium-path` points at one. The built-in engine's CPU helper, `moqui-ml-helper`, is beside the binary (both images), checked to start on the base as the binary is; the GPU helpers are not in the image ([Built-in models, The helper process](../docs/ai/Built-In-Models.md#the-helper-process)).
+The image is the Maximal package: embedded Postgres and the MySQL driver, no dev tools. Debian 13 supplies glibc (the binary needs 2.39 or newer, and no newer than Debian's 2.41: on a newer host, Ubuntu 26.04 for one, `podman/build.sh --in-build-image` builds it in the build image, and `build.sh` refuses a binary the base cannot start). Embedded Postgres brings its libraries. Chromium is not in the image. PDF stays unavailable until `screen-facade/pdf@chromium-path` points at one. The built-in engine's CPU helper, `moqui-ml-helper`, is beside the binary (both images), checked to start on the base as the binary is; the GPU helpers are not in the image ([Built-in models, The helper process](../docs/ai/Built-In-Models.md#the-helper-process)).
 
 ```sh
 podman/build.sh            # ./moq build --release, then the image localhost/moqui:latest
@@ -26,7 +26,7 @@ podman/build.sh --build-image            # both images
 podman/build.sh --only-build-image --nobuild --chromium --java
 ```
 
-`--chromium` adds Chromium (PDF and the browser tests) and `--java` a Java runtime (for an OpenSearch that `./moq opensearch-download` gets in the job). The image is tagged `localhost/moqui-build:latest` and with the binary's version. A job's container runs as uid 1000 with a read-only root, a volume at `/workspace` and a tmpfs at `/tmp`, so the image sets `HOME` and `CARGO_HOME` under `/workspace`.
+`--chromium` adds Chromium (PDF and the browser tests) and `--java` a Java runtime (for an OpenSearch that `./moq opensearch-download` gets in the job). `--desktop` adds what `./moq desktop build` needs on Linux (GTK 4's headers, patchelf and the Tauri CLI), so `./moq release-archives` makes the desktop .deb in it ([Build-Test, Release archives](../docs/Build-Test.md#release-archives)). `podman/build.sh --run-in-build-image CMD...` runs a command in the image on this tree, with `target/build-image` as its target directory and the host's cargo registry and git dependencies, Postgres archives, CEF and embed caches shared, as `--in-build-image` builds. The image is tagged `localhost/moqui-build:latest` and with the binary's version. A job's container runs as uid 1000 with a read-only root, a volume at `/workspace` and a tmpfs at `/tmp`, so the image sets `HOME` and `CARGO_HOME` under `/workspace`.
 
 ### The image for agents
 
@@ -45,7 +45,7 @@ podman/build.sh --agent-image --chromium --rust             # agents build Rust 
 
 ## The server's container
 
-The container starts as root so it can chown a new data volume, then drops to uid 1000 before the binary. The binary and the conf are root's and read-only to uid 1000; `/opt/moqui` is root's, group `moqui` and sticky, so the server adds files there but cannot replace the binary or the conf, and `components/` is uid 1000's. Embedded Postgres will not run as root. One volume, mounted at `/var/lib/moqui`, holds `db`, `log`, `cert`, `tmp`, `install`, `txlog`, and the generated secrets file. Those paths are symlinks into `/opt/moqui`, which is the runtime directory.
+The container starts as root so it can chown a new data volume, then drops to uid 1000 before the binary. The binary and the conf are root's and read-only to uid 1000; `/opt/moqui` is root's, group `moqui` and sticky, so the server adds files there but cannot replace the binary or the conf, and `components/` is uid 1000's. Embedded Postgres will not run as root. One volume, mounted at `/var/lib/moqui`, holds `db`, `log`, `cert`, `tmp`, `install`, `txlog`, and the generated secrets file. Those paths are symlinks into `/opt/moqui`, which is the runtime directory. A name in the volume that is itself a symlink is used as it is, and what it names must already be uid 1000's. An `env` file mounted read only keeps its owner; uid 1000 must be able to read it, and the server starts with it, but a setting changed in the app that is kept there cannot be saved.
 
 The server starts sealed ([Run-Deploy, Sealed start](../docs/Run-Deploy.md#sealed-start)): a production container's
 first start opens no port and waits on its operator socket for the seal to be made. The entrypoint makes that socket
@@ -71,8 +71,8 @@ A system-wide Podman uses `sudo systemctl start podman.socket` instead. Each com
 |---|---|
 | `moqui-compose.yml` | moqui only. Embedded Postgres, search schema on that database. |
 | `moqui-postgres-compose.yml` | moqui and Postgres 18. Search is the `search` schema on that server. |
-| `moqui-postgres-opensearch-compose.yml` | moqui, Postgres 18, and OpenSearch 3.4.0. |
-| `moqui-mysql-opensearch-compose.yml` | moqui, MySQL 9.5, and OpenSearch 3.4.0. |
+| `moqui-postgres-opensearch-compose.yml` | moqui, Postgres 18, and OpenSearch 3.10.1. |
+| `moqui-mysql-opensearch-compose.yml` | moqui, MySQL 9.5, and OpenSearch 3.10.1. |
 
 ```sh
 cp podman/env.example podman/.env   # then set the passwords
@@ -80,11 +80,13 @@ podman compose -f podman/moqui-compose.yml up -d
 podman exec moqui-moqui-1 curl -fsSk https://127.0.0.1:8443/health
 ```
 
-`/health` answers `{"ready":true}` only for loopback and for addresses in `webapp-list/webapp[webroot]@status-ips` (default `127.0.0.1`). The check above runs inside the container, so it is loopback. A curl from the host to the published port is seen as the Podman bridge address and gets 404 until that address is added to `webapp-list/webapp[webroot]@status-ips`.
+`/health` answers `{"ready":true}` only for loopback and for addresses in `webapp-list/webapp[webroot]@status-ips` (default `127.0.0.1`). The check above runs inside the container, so it is loopback. A curl from the host to the published port is seen as the Podman bridge address and gets 404. Do not add that address to `status-ips`: every client of the published port may have it. Ask inside the container, or list the monitor's own address where the server sees it.
 
-`podman/.env` supplies `MOQUI_DB_NAME`, `MOQUI_DB_USER`, `MOQUI_DB_PASSWORD`, and `MOQUI_DB_ROOT_PASSWORD`. The name and user default to `moqui`; the passwords have no default, and an external-database stack refuses to start until `MOQUI_DB_PASSWORD` (and, for MySQL, `MOQUI_DB_ROOT_PASSWORD`) is set. The database ports are not published; each file has a commented `ports` line that publishes Postgres `5432` or MySQL `3306` on `127.0.0.1` when you need to reach it from the host. OpenSearch is not published.
+`podman/.env` supplies `MOQUI_DB_NAME`, `MOQUI_DB_USER`, `MOQUI_DB_PASSWORD`, and `MOQUI_DB_ROOT_PASSWORD`. The name and user default to `moqui`; the passwords have no default, and an external-database stack refuses to start until `MOQUI_DB_PASSWORD` and `MOQUI_DB_ROOT_PASSWORD` are set. The database ports are not published; each file has a commented `ports` line that publishes Postgres `5432` or MySQL `3306` on `127.0.0.1` when you need to reach it from the host. OpenSearch is not published.
 
-An empty the datasource's `sslmode` means verified TLS. The database containers do not serve a certificate this client can verify, so the external stacks set `moqui_conf__entity_facade__datasource__TRANSACTIONAL__sslmode=disable` on the compose network. For a real server with TLS, set `verify-full` and the datasource's `sslrootcert` to its CA file.
+`MOQUI_DB_ROOT_PASSWORD` is the database server's administrator's: Postgres's superuser `postgres`, or MySQL's `root`. MR Moqui signs in as `MOQUI_DB_USER`, which owns its database and has no other right ([The database's role](../docs/Run-Deploy.md#the-databases-role)). On Postgres `postgres-init.sh` makes that role, its database and the read-only role; on MySQL the image does. Both images do this only on the first start, with an empty volume. A changed name or password in `podman/.env` changes nothing in a volume that is there: change it in the database, or start with a new volume (`podman compose -f ... down -v` deletes the volumes of the stack, the server's data too). Remove the volume as well when the first start failed (`podman compose logs postgres` says why): the image does not run the script again.
+
+An empty datasource `sslmode` means verified TLS. The database containers do not serve a certificate this client can verify, so the external stacks set `moqui_conf__entity_facade__datasource__TRANSACTIONAL__sslmode=disable` on the compose network. For a real server with TLS, set `verify-full` and the datasource's `sslrootcert` to its CA file.
 
 OpenSearch's client checks certificates and has no setting for a private CA. The image's HTTPS certificate is self-signed, so these stacks turn the security plugin off and use `http://opensearch:9200` inside the compose network. `moqui_conf__search_facade__cluster__run=false` keeps the server from launching a copy under `runtime/opensearch`. OpenSearch runs as uid 1000 and refuses to start as root, so it cannot chown a new volume. Docker Compose, the usual `podman compose` provider, also drops Podman's `:U` volume flag, so the files do not use it. A one-shot `opensearch-init` container (Debian, as root) chowns the data volume to 1000 before OpenSearch starts. The host also needs the same sysctl Docker requires, or the OpenSearch process refuses to start:
 
@@ -123,7 +125,7 @@ For a database on the same machine, the examples in `systemd/drop-in/` add `Afte
 
 ## Quadlet
 
-`podman/quadlet/moqui-browser-worker.container` runs the Assist presenter's browser worker on its own, with Chromium's sandbox (all capabilities dropped but `SYS_CHROOT`, no new privileges, `chromium-seccomp.json`) and nothing of the server's; the node dials it with `calls/presenter@worker-urls` ([Assist, Presenter](../docs/ai/Assist.md#presenter-in-a-call)). The image needs a Chromium (`build.sh --chromium`).
+`podman/quadlet/moqui-browser-worker.container` runs the Assist presenter's browser worker on its own, with Chromium's sandbox (all capabilities dropped but `SYS_CHROOT`, no new privileges, `chromium-seccomp.json`) and nothing of the server's; the node dials it with `calls/presenter@worker-urls` ([Assist, Presenter](../docs/ai/Assist.md#presenter-in-a-call)). It publishes the worker on this machine alone, as its socket is plain `ws://`; for a node elsewhere, publish it on an address of a private network. The server image has no Chromium, so the worker's own is made from it (the unit's comment has the command).
 
 `podman/quadlet/moqui.container` is the single-container stack as a systemd service. `Notify=true` uses the same `READY=1` message, and `Pull=never` keeps it on the local image. The external stacks stay compose files, so the environment is written down once.
 
@@ -141,3 +143,32 @@ The offline source check uses Chromium as user 1000 in a network-disabled contai
 the namespace calls Chromium uses for its browser sandbox. The container drops capabilities except the chroot
 capability used by the sandbox. `chromium-seccomp.json` is the Apache-2.0 profile published by Playwright v1.64.1.
 [Upstream profile](https://github.com/microsoft/playwright/blob/v1.64.1/utils/docker/seccomp_profile.json)
+
+## ML helper images
+
+`podman/build-ml-helper.sh` builds a local helper-only image from a Linux download or build. It never pushes.
+Set `ENGINE=docker` to use Docker. Supply a third argument to choose a different tag.
+
+```sh
+podman/build-ml-helper.sh vulkan target/release/moqui-ml-helper
+podman/build-ml-helper.sh cuda target/release/moqui-ml-helper-cuda
+```
+
+In **System › Instances**, create an instance with image `MlHelperVulkan` (CPU or Vulkan) or `MlHelperCuda`.
+Use a lower-case name with up to 32 letters, digits and internal hyphens. For LocalDocker publish a loopback
+port. Otherwise the manager must resolve the instance name and reach port 8090 on its network. Provision
+generates a TLS certificate for both names and stores the keys in the environment vault. A successful start
+pairs the helper with this server. If that fails see the provisioning report and
+[managed serve](../crates/moqui-ml-helper/README.md#managed-serve).
+
+Leave the GPU field empty for CPU on the Vulkan image. Enter `nvidia:all` or `nvidia:0,1` for the NVIDIA
+Container Toolkit on Docker or NVIDIA CDI on Podman. For Mesa drivers enter e.g. `render:128:105` to grant
+`/dev/dri/renderD128` and supplementary group 105. Use the actual group on the engine host. For rootless Podman,
+`render:128:105:keep-id` maps the engine user's render-node access to container UID 1000. The helper requires Landlock and seccomp with the engine's default
+profile. Check the helper log and its reported devices after starting.
+
+Keep both volumes when deploying or rolling back a digest. The private state and script cache live under
+`/control`, model files and compiled kernels under `/models`. For a big local disk, choose host storage and
+prepare `/mnt/moqui-models/INSTANCE` on that host, owned by container UID and GID 1000. The parent must
+be controlled by the host administrator. The engine's health probe verifies the pinned TLS endpoint returns
+401 without credentials. Helpers uses the server's separate sealed administrative credential for status.

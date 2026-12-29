@@ -70,7 +70,10 @@ fn a_link_under_export_does_not_carry_a_write_out_of_it() {
 
     assert!(script_write_place(&dir, "out/x.xml").is_err());
     assert!(script_write_place(&dir, "out/deeper/x.xml").is_err());
-    assert!(!outside.join("deeper").exists(), "no directory is made through the link");
+    assert!(
+        !outside.join("deeper").exists(),
+        "no directory is made through the link"
+    );
     assert!(script_write_place(&dir, "file.xml").is_err());
     let absolute = dir.join("export/out/y.xml");
     assert!(script_write_place(&dir, &absolute.display().to_string()).is_err());

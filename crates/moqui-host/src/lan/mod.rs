@@ -21,12 +21,13 @@
 //!
 //! [`start`] loads that certificate when the listener starts, publishes the pin and the local addresses for
 //! `/qapps/clientConfig` (`moqui_core::service::client_lan`, given to the apps' device keys alone), and starts the
-//! DNS-SD responder ([`advertise`]) when `client-lan@discovery` is on (`dev` by default: a dev instance only). The
-//! addresses are `client-lan@addresses`, and the host's own interface addresses only when that is set or DNS-SD is on.
+//! DNS-SD responder ([`advertise`]) when `client-lan@discovery` is on (`dev` by default: a dev instance whose listeners
+//! other machines reach). The addresses are `client-lan@addresses`, and the host's own interface addresses only when
+//! that is set or DNS-SD is on.
 //! `client-lan@enabled="false"` turns the path off: no certificate for the ALPN, no pin, no responder.
 //!
-//! The nodes behind one name may each present a key of their own: an app keeps the pins of up to eight, and the nodes
-//! of a cluster may share `edge@link-key` so that one pin covers them all.
+//! The nodes behind one name may each present a key of their own: the client config lists the pins of all of a
+//! cluster's members and an app keeps those, and the nodes may share `edge@link-key` so that one pin covers them all.
 
 mod addresses;
 mod advertise;
@@ -98,7 +99,8 @@ fn certified(identity: &Identity) -> Result<Arc<CertifiedKey>, String> {
 /// Start the LAN path of the HTTPS listener whose `moqui-lan/1` certificate is `lan` (none with no web TLS): the
 /// certificate loaded, the pin and the local addresses published, the DNS-SD responder started when its switch is on,
 /// until `shutdown`. `https_on` is whether HTTPS serves at the start; without it the apps get no pin. Each part that
-/// fails is logged and the server goes on without the path.
+/// fails is logged and the server goes on without the path. A path that is off is said to be
+/// (`client_lan::publish_off`), one that failed is not: the apps then keep what they have.
 pub(crate) fn start(
     factory: &Arc<ExecutionContextFactory>,
     lan: Option<Arc<LanCert>>,
@@ -107,9 +109,11 @@ pub(crate) fn start(
 ) {
     if factory.conf_setting(CONF, "enabled").trim() == "false" {
         tracing::info!("LAN path: client-lan@enabled is false, the apps stay on the public name");
+        moqui_core::service::client_lan::publish_off(factory);
         return;
     }
     let Some(lan) = lan else {
+        moqui_core::service::client_lan::publish_off(factory);
         return;
     };
     let key = moqui_core::context::conf_env::secret(moqui_core::edge::LINK_KEY).unwrap_or_default();
@@ -139,11 +143,15 @@ pub(crate) fn start(
                  answered with the link key {} once it does",
                 identity.fingerprint
             );
+            moqui_core::service::client_lan::publish_off(factory);
             return;
         }
     };
     let discovery = factory.conf_setting(CONF, "discovery");
-    let discovery_on = switched_on(&discovery, moqui_core::devtools::is_dev_instance());
+    // `dev` announces a dev instance that serves the LAN: one whose listeners are kept on this machine (the dev conf's
+    // http-bind) is not announced where nothing answers
+    let local = on_loopback(&moqui_core::context::conf_env::webroot_setting("http-bind"));
+    let discovery_on = switched_on(&discovery, moqui_core::devtools::is_dev_instance() && !local);
     let weak = Arc::downgrade(factory);
     // the host's own interface addresses only where the operator said this server is on a LAN (addresses listed, or
     // DNS-SD on): a cloud server's private and container addresses are no one's business
@@ -171,7 +179,14 @@ pub(crate) fn start(
         }
     );
     if !discovery_on {
-        tracing::info!("LAN path: DNS-SD is off (client-lan@discovery {discovery:?})");
+        tracing::info!(
+            "LAN path: DNS-SD is off (client-lan@discovery {discovery:?}{})",
+            if local {
+                ", and the web listeners are on this machine only"
+            } else {
+                ""
+            }
+        );
         return;
     }
     let Some(fingerprint) = parse_hex(&identity.fingerprint) else {
@@ -181,8 +196,8 @@ pub(crate) fn start(
     advertise::start(&name, &fingerprint, port, shutdown);
 }
 
-/// `client-lan@discovery`: `dev` on a dev instance only, `true` on, `false` off; any other value, empty included, off
-/// with an error.
+/// `client-lan@discovery`: `dev` on a dev instance the LAN reaches (`dev_instance`), `true` on, `false` off; any other
+/// value, empty included, off with an error.
 fn switched_on(value: &str, dev_instance: bool) -> bool {
     match value.trim() {
         "dev" => dev_instance,
@@ -198,6 +213,15 @@ fn switched_on(value: &str, dev_instance: bool) -> bool {
             false
         }
     }
+}
+
+/// Whether the web listeners' address `bind` (`http-bind`) is this machine's alone.
+fn on_loopback(bind: &str) -> bool {
+    let bind = bind.trim();
+    bind == "localhost"
+        || bind
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.to_canonical().is_loopback())
 }
 
 /// The name the responder gives in TXT: the webroot's host name, else the product's.

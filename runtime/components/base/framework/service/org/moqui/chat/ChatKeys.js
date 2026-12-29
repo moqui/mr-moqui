@@ -74,15 +74,7 @@ const RECENT_AUTH_SECONDS = 300
 const VERIFIED_ONLY_PREFERENCE = 'CHAT_VERIFIED_DEVICES_ONLY'
 const ROOM = 'moqui.chat.ChatRoom'
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const rows = (entity, fields) => Array.from(find(entity).condition(fields || {}).list())
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, rows, toMillis: ms} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const property = (selector) => String(ec.factory.getConfValue(selector) || '').trim()
 const isObject = (value) => value != null && typeof value === 'object' && !Array.isArray(value)
 const chunks = (list, size) => {

@@ -136,7 +136,10 @@ fn a_story_is_a_file_artifact_with_its_activities_and_their_actor_and_detail_lin
     );
     // an alias, qualified; a tombstone, marked removed
     let alias = row(&index, damaged);
-    assert_eq!(alias.marks, "was my-site:story/Old#a8wn");
+    let said = Said::new("Packer", "If an item is damaged", "records the damaged quantity");
+    assert_eq!(alias.marks, format!("was my-site:story/Old#a8wn; says {}", said.pin()));
+    assert_eq!(pin_of(alias), Some(said.pin().as_str()));
+    assert_eq!(pin_of(story), None);
     assert_eq!(aliases_of(alias), ["my-site:story/Old#a8wn"]);
     let tombstone = row(&index, "activity:my-site:story/FulfilOrder#a9m4");
     assert!(is_removed(tombstone));
@@ -686,8 +689,24 @@ fn a_tag_in_rust_or_a_qvue_makes_a_file_artifact_with_its_references_by_line() {
         ArtifactKind::Client,
         "component://webroot/screen/webroot/js/WebrootVue.js"
     ));
+    // a module of a component's page, as the parts of a page that loads them by itself are
+    let module = read(
+        ArtifactKind::ScreenText,
+        "component://my-site/screen/sitestatic/js/pack.mjs",
+        "// hemp: my-site:outline/Pack\nexport const pack = () => {}\n",
+    );
+    assert_eq!(
+        refs_of(&module),
+        [(
+            "file:component://my-site/screen/sitestatic/js/pack.mjs",
+            "hemp",
+            "my-site:outline/Pack",
+            "hemp-tag"
+        )]
+    );
     // generated bundles and webroot's test scripts are not
     for generated in [
+        "component://webroot/screen/webroot/js/a.min.mjs",
         "component://webroot/screen/webroot/js/WebrootVue.qvt.js",
         "component://webroot/screen/webroot/js/WebrootVue.qvt.render.js",
         "component://webroot/screen/webroot/js/a.min.js",
@@ -701,7 +720,7 @@ fn a_tag_in_rust_or_a_qvue_makes_a_file_artifact_with_its_references_by_line() {
     ));
     assert!(!is_tag_scanned(
         ArtifactKind::Client,
-        "component://webroot/screen/webroot/css/a.css"
+        "component://webroot/screen/webroot/css/a.min.css"
     ));
     // a spec, which the index reads as a script, has its tags too
     let spec = read(
@@ -715,6 +734,119 @@ fn a_tag_in_rust_or_a_qvue_makes_a_file_artifact_with_its_references_by_line() {
         "my-site:scenario/FulfilOrder#c5jx",
         "hemp-tag"
     )));
+}
+
+#[test]
+fn a_style_sheet_and_a_page_have_their_tags_read_but_not_a_pages_code_samples() {
+    let css = read(
+        ArtifactKind::ScreenText,
+        "component://my-site/screen/MySite/site.css",
+        "/* hemp: my-site:graphic-design/Look#g1aa */\n.a { color: red; } /* hemp: my-site:outline/No */\n",
+    );
+    let sheet = "file:component://my-site/screen/MySite/site.css";
+    assert_eq!(
+        refs_of(&css),
+        [(sheet, "hemp", "my-site:graphic-design/Look#g1aa", "hemp-tag")]
+    );
+    let page = read(
+        ArtifactKind::Doc,
+        "component://my-site/docs/screen/Packing.md",
+        "# Packing\n```inline code``` is no fence\n<!-- hemp: my-site:story/FulfilOrder my-site:outline/Pack -->\n\nA tag \
+         is:\n\n```\n<!-- hemp: \
+         my-site:outline/Sample -->\n```\n\n    <!-- hemp: my-site:outline/Indented -->\n",
+    );
+    let id = "file:component://my-site/docs/screen/Packing.md";
+    assert_eq!(
+        refs_of(&page),
+        [
+            (id, "hemp", "my-site:story/FulfilOrder", "hemp-tag"),
+            (id, "hemp", "my-site:outline/Pack", "hemp-tag")
+        ]
+    );
+    assert_eq!((page.refs[0].line, page.refs[0].origin.as_str()), (3, "markdown"));
+    for (path, is_page) in [
+        ("docs/Packing.md", true),
+        ("docs/screen/sales/Orders.md", true),
+        ("docs/plan/Next.md", false),
+        ("docs/plans/archive/Old.md", false),
+        ("docs/images/pack.png", false),
+        ("docs/.md", false),
+        ("docs/../README.md", false),
+        ("README.md", false),
+    ] {
+        assert_eq!(is_doc_page(path), is_page, "{path}");
+    }
+    let other = "component://other/docs/A.md";
+    assert_eq!(
+        page_location("my-site", "docs/A.md").as_deref(),
+        Some("component://my-site/docs/A.md")
+    );
+    assert_eq!(page_location("my-site", other).as_deref(), Some(other));
+    assert_eq!(page_location("my-site", "component://other/src/a.rs"), None);
+    assert_eq!(written_page("my-site", "component://my-site/docs/A.md"), "docs/A.md");
+    assert_eq!(written_page("my-site", other), other);
+}
+
+#[test]
+fn a_graphic_design_and_a_deployment_plan_have_their_items_and_links() {
+    let design = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/graphic-design/Look.xml",
+        r#"<graphic-design title="Look"><link type="styles" ref="outline/Pack"/>
+    <rule id="g1aa" title="Status colors"><text>Late is red.</text><reason>Seen from afar.</reason>
+        <link type="code" file="screen/MySite/site.css"/></rule></graphic-design>"#,
+    );
+    let look = "graphic-design:my-site:graphic-design/Look";
+    let rule = "style-rule:my-site:graphic-design/Look#g1aa";
+    assert_eq!(ids(&design), [look, rule]);
+    assert_eq!(row(&design, rule).summary, "Status colors");
+    assert_eq!(
+        refs_of(&design),
+        [
+            (look, "hemp", "my-site:outline/Pack", "hemp-styles"),
+            (
+                rule,
+                "id",
+                "file:component://my-site/screen/MySite/site.css",
+                "hemp-code"
+            )
+        ]
+    );
+    let plan = read(
+        ArtifactKind::Hemp,
+        "component://my-site/hemp/deployment/GoLive.xml",
+        r#"<deployment-plan title="Go live">
+    <environment id="e1aa" title="Production"><text>the shop's work</text></environment>
+    <migration id="m1aa" title="Open orders"><text>loaded once</text>
+        <link type="maps" artifact="entity:my.Order"/><link type="implements" artifact="data:component://my-site/data/O.xml"/></migration>
+    <step id="c1aa" actors="Packer other:Carrier"><text>packs the first order</text>
+        <link type="serves" ref="story/FulfilOrder#a7k2" pin="1a2b3c4d"/></step>
+</deployment-plan>"#,
+    );
+    let (item, step) = (
+        "migration-item:my-site:deployment/GoLive#m1aa",
+        "cutover-step:my-site:deployment/GoLive#c1aa",
+    );
+    assert_eq!(
+        ids(&plan),
+        [
+            "deployment-plan:my-site:deployment/GoLive",
+            "environment:my-site:deployment/GoLive#e1aa",
+            item,
+            step
+        ]
+    );
+    assert_eq!(
+        refs_of(&plan),
+        [
+            (item, "id", "entity:my.Order", "hemp-maps"),
+            (item, "id", "data:component://my-site/data/O.xml", "hemp-implements"),
+            (step, "hemp", "my-site:actors#Packer", "hemp-actor"),
+            (step, "hemp", "other:actors#Carrier", "hemp-actor"),
+            (step, "hemp", "my-site:story/FulfilOrder#a7k2", "hemp-serves")
+        ]
+    );
+    assert_eq!(plan.refs[4].pin.as_deref(), Some("1a2b3c4d"));
 }
 
 #[test]
@@ -922,4 +1054,95 @@ fn broken_links_are_kept_by_their_cause_up_to_the_cap_and_taken_once() {
     kept.keep_capped(&[broken("/d", 1)], 2);
     kept.keep_capped(&[broken("/d", 2)], 2);
     assert_eq!(kept.take(&["/d".into()]), [broken("/d", 1), broken("/d", 2)]);
+}
+
+/// What a `code` link's `file` may name (§3.4): a path in the component, or a crate's Rust file under its `src/`.
+#[test]
+fn a_code_links_file_is_in_the_component_or_in_a_crate() {
+    assert_eq!(
+        code_location("c", "/src/a.rs").as_deref(),
+        Some("component://c/src/a.rs")
+    );
+    let smtp = "crate://moqui-host/src/smtp.rs";
+    assert_eq!(code_location("c", smtp).as_deref(), Some(smtp));
+    for refused in [
+        "",
+        "src/../a.rs",
+        "component://d/src/a.rs",
+        "crate://moqui-host",
+        "crate:///src/a.rs",
+        "crate://moqui-host/Cargo.toml",
+        "crate://moqui-host/tests/a.rs",
+        "crate://moqui-host/src/../../a.rs",
+    ] {
+        assert_eq!(code_location("c", refused), None, "{refused}");
+    }
+}
+
+/// The index reads the tagged Rust of the framework's crates, and no test beside the code: its tags are fixtures.
+#[test]
+fn the_tagged_files_of_the_crates_are_read_and_their_tests_are_not() {
+    let dir = std::env::temp_dir().join(format!("moqui-index-crates-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let tag = "// hemp: my-site:interface/Mail\n";
+    for (path, text) in [
+        ("moqui-x/src/smtp.rs", tag),
+        ("moqui-x/src/deep/er.rs", tag),
+        ("moqui-x/src/plain.rs", "fn a() {}\n"),
+        ("moqui-x/src/smtp_tests.rs", tag),
+        ("moqui-x/src/tests.rs", tag),
+        ("moqui-x/src/testdata/a.rs", tag),
+        ("moqui-x/tests/it.rs", tag),
+        ("moqui-x/target/src/a.rs", tag),
+    ] {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let files = crate::index::tagged_crate_files(&dir);
+    let found: Vec<&str> = files.iter().map(|file| file.location.as_str()).collect();
+    let info = FileInfo {
+        path: "smtp.rs",
+        location: "crate://moqui-x/src/smtp.rs",
+        component: "framework",
+        kind: ArtifactKind::Rust,
+    };
+    let read = scanned_file(&info, tag);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(found, ["crate://moqui-x/src/deep/er.rs", "crate://moqui-x/src/smtp.rs"]);
+    assert_eq!(read.artifacts[0].id, "file:crate://moqui-x/src/smtp.rs");
+    assert_eq!(read.refs[0].to_name, "my-site:interface/Mail");
+}
+
+/// A script added is what a `code` link to its file, resolved to none before, goes to.
+#[test]
+fn a_script_is_named_as_a_file_by_a_code_link() {
+    let read = read(ArtifactKind::Script, "component://c/service/a.js", "const a = 1\n");
+    let names = crate::index::resolve::Resolver::names_of(&read.artifacts);
+    assert!(
+        names.contains(&"file:component://c/service/a.js".to_string()),
+        "{names:?}"
+    );
+}
+
+/// The crates are those of the checkout the framework component is in, a worktree's its own; a package has none.
+#[test]
+fn the_crates_are_those_beside_the_framework_component() {
+    let dir = std::env::temp_dir().join(format!("moqui-index-beside-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for checkout in ["main", "worktree", "package"] {
+        std::fs::create_dir_all(dir.join(checkout).join("runtime/components/base/framework")).unwrap();
+    }
+    for checkout in ["main", "worktree"] {
+        std::fs::create_dir_all(dir.join(checkout).join("crates")).unwrap();
+        std::fs::write(dir.join(checkout).join("Cargo.toml"), "").unwrap();
+    }
+    let real = std::fs::canonicalize(&dir).unwrap();
+    let found =
+        |checkout: &str| crate::index::crates_beside(&dir.join(checkout).join("runtime/components/base/framework"));
+    let (main, worktree, package) = (found("main"), found("worktree"), found("package"));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(main, Some(real.join("main/crates")));
+    assert_eq!(worktree, Some(real.join("worktree/crates")));
+    assert_eq!(package, None);
 }

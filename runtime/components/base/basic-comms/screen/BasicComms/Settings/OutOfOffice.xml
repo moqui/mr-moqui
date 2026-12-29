@@ -21,12 +21,13 @@ along with this software (see the LICENSE.md file). If not, see
     it, as IronStone BOSS sets its contact books), and without one only people inside); and the same reply on every account at
     once. The framework sends it from the sync (send#OutOfOfficeReplies: never to lists, bulk mail, other
     automatic replies or spam). org.moqui.comms.MailSettingsServices get and store#OutOfOffice; the access is the framework's. -->
+<!-- hemp: basic-comms:outline/MailRules -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Out of office" default-menu-index="4" server-static="qvt" menu-image="sym_o_do_not_disturb_on" menu-image-type="icon">
 
     <parameter name="emailAccountId"/>
 
-    <transition name="storeReply">
+    <transition name="storeReply" method="post">
         <actions>
             <script><![CDATA[
                 // TUI rich-text fields are read-only and omitted from its submit. An explicit empty value still clears.
@@ -52,7 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="emailAccountId"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="turnOff">
+    <transition name="turnOff" method="post">
         <actions><script><![CDATA[
             const current = ec.service.sync().name('org.moqui.mail.EmailClientServices.get#EmailOutOfOffice').parameter('emailAccountId', emailAccountId).call()
             if (ec.message.hasError()) return
@@ -70,6 +71,8 @@ along with this software (see the LICENSE.md file). If not, see
     <actions>
         <service-call name="org.moqui.comms.MailSettingsServices.get#OutOfOfficeSettings" in-map="{emailAccountId:emailAccountId}" out-map="oooOut"/>
         <script><![CDATA[
+            // no reply of its own for people inside the organization where the app that mounts the settings has none (ScreenMount.js)
+            mailInsideShown = !ec.resource.script('component://framework/service/org/moqui/ui/ScreenMount.js').state().hide.mailInside
             oooAccounts = Array.from(oooOut?.accountList || [])
             hasAccounts = oooAccounts.length > 0
             selectedAccountId = oooOut?.selectedAccountId || null
@@ -118,6 +121,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <box-body>
                     <label type="p" text="${statusText}" style="${isActive ? 'text-warning text-weight-medium' : 'm-muted'}"/>
                     <label type="p" text="This account has no server, so no reply can go out from it." style="text-negative" condition="!hasServer"/>
+                    <!-- hemp: basic-comms:outline/MailRules#en2kc -->
                     <form-single name="OutOfOfficeReply" transition="storeReply" map="replyForm">
                         <field name="emailAccountId"><default-field><hidden/></default-field></field>
                         <field name="enabled"><default-field title=""><check><option key="Y" text="Send an automatic reply"/></check></default-field></field>
@@ -125,14 +129,17 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="thruDate"><default-field title="Until" tooltip="Empty: until you turn it off"><date-time type="timestamp"/></default-field></field>
                         <field name="subject"><default-field title="Subject" tooltip="Empty: Automatic reply: and the subject of their mail"><text-line size="50"/></default-field></field>
                         <field name="bodyHtml"><default-field title="Message"><text-area rows="5" cols="60" editor-type="rich"/></default-field></field>
-                        <field name="internalBodyHtml"><default-field title="For people inside the organization" tooltip="Empty: they get the message above"><text-area rows="3" cols="60" editor-type="rich"/></default-field></field>
+                        <field name="internalBodyHtml"><conditional-field condition="!mailInsideShown"><hidden/></conditional-field><default-field title="For people inside the organization" tooltip="Empty: they get the message above"><text-area rows="3" cols="60" editor-type="rich"/></default-field></field>
                         <field name="replyOncePerDays"><default-field title="Reply to each sender once every"><drop-down>
                             <option key="1" text="day"/><option key="2" text="2 days"/><option key="4" text="4 days"/><option key="7" text="week"/></drop-down></default-field></field>
-                        <field name="replyAudienceEnumId"><default-field title="Reply to"><radio no-current-selected-key="EraEveryone">
+                        <field name="replyAudienceEnumId"><conditional-field condition="!mailInsideShown" title="Reply to"><radio no-current-selected-key="EraEveryone">
+                            <option key="EraEveryone" text="Everyone who writes"/>
+                            <option key="EraContacts" text="My contacts and people with an account here"/></radio></conditional-field>
+                            <default-field title="Reply to"><radio no-current-selected-key="EraEveryone">
                             <option key="EraEveryone" text="Everyone who writes"/>
                             <option key="EraContacts" text="My contacts and people inside the organization"/>
                             <option key="EraInternal" text="Only people inside the organization"/></radio></default-field></field>
-                        <field name="internalDomains"><default-field title="Other domains inside the organization"
+                        <field name="internalDomains"><conditional-field condition="!mailInsideShown"><hidden/></conditional-field><default-field title="Other domains inside the organization"
                                 tooltip="Separated by commas, such as example.org, example.net: people who write from these domains get the message for people inside"><text-line size="50"/></default-field></field>
                         <field name="applyToAll"><conditional-field condition="manyAccounts" title=""><check><option key="Y" text="The same reply on all my accounts"/></check></conditional-field>
                             <default-field><hidden/></default-field></field>
@@ -159,8 +166,10 @@ along with this software (see the LICENSE.md file). If not, see
                             </field-col-row>
                         </field-layout>
                     </form-single>
-                    <label type="p" text="No address book is installed for this account, so no one is known as your contact: My contacts and people inside the organization reaches people inside only." style="text-caption text-weight-medium q-mb-xs" condition="!hasContactHook"/>
-                    <label type="p" text="Your contacts are the people your address book knows, when this system has one. People inside the organization are the system's users and addresses at the domains of your shared accounts and the other domains you list. Turning the reply on again sends it to everyone again." style="text-caption m-muted q-mb-none"/>
+                    <label type="p" text="No address book is installed for this account, so no one is known as your contact: My contacts and people inside the organization reaches people inside only." style="text-caption text-weight-medium q-mb-xs" condition="!hasContactHook &amp;&amp; mailInsideShown"/>
+                    <label type="p" text="No address book is installed for this account, so no one is known as your contact." style="text-caption text-weight-medium q-mb-xs" condition="!hasContactHook &amp;&amp; !mailInsideShown"/>
+                    <label type="p" text="Turning the reply on again sends it to everyone again." style="text-caption m-muted q-mb-none" condition="!mailInsideShown"/>
+                    <label type="p" condition="mailInsideShown" text="Your contacts are the people your address book knows, when this system has one. People inside the organization are the system's users and addresses at the domains of your shared accounts and the other domains you list. Turning the reply on again sends it to everyone again." style="text-caption m-muted q-mb-none"/>
                 </box-body>
             </container-box>
             <render-mode><text type="qvt,html,html-print" template="false"><![CDATA[</div>]]></text>

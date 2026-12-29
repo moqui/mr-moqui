@@ -12,12 +12,13 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The activities Publish offers from what changed (plans/Dev-HEMP.md §3.5, H21): for each changed hunk of a file the
-//! index reads, the nearest artifact by line and the trace from it toward requirements to its activities (an activity
-//! changed in a story file is its own); for a file the index has nothing of, its `hemp:` tags, or the activities of a
-//! story file by line; and the files that gave none. Bounded: each artifact is traced once, at most [`MAX_ARTIFACTS`]
-//! of them, each trace at most [`TRACE_LIMIT`] nodes, over at most [`MAX_FILES`] files.
+//! The activities Publish offers from what changed (plans/archive/Dev-HEMP.md §3.5, H21): for each changed hunk of a
+//! file the index reads, the nearest artifact by line and the trace from it toward requirements to its activities (an
+//! activity changed in a story file is its own); for a file the index has nothing of, its `hemp:` tags, or the
+//! activities of a story file by line; and the files that gave none. Bounded: each artifact is traced once, at most
+//! [`MAX_ARTIFACTS`] of them, each trace at most [`TRACE_LIMIT`] nodes, over at most [`MAX_FILES`] files.
 
+// hemp: dev-aide:process/PublishSite
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -25,7 +26,7 @@ use moqui_devkit::autodoc::source::DocIndex;
 use moqui_devkit::hemp::trace::{trace_from, Toward};
 use moqui_devkit::hemp::{Reference, HEMP_DIR};
 use moqui_devkit::index::extract::ORIGIN_DERIVED;
-use moqui_devkit::index::hemp::{is_removed, tag_lines};
+use moqui_devkit::index::hemp::{is_doc_page, is_removed, tag_lines};
 use moqui_devkit::index::ArtifactRow;
 use moqui_lib::xml_edit::{self, OutlineNode};
 use serde::Serialize;
@@ -416,7 +417,10 @@ fn from_text(input: &Input, sources: &Sources<'_>, traced: &mut HashMap<String, 
         }
         return gave;
     }
-    for (line, references) in nearest_tags(tag_lines(&text), &input.changed) {
+    if !has_tags(input) {
+        return false;
+    }
+    for (line, references) in nearest_tags(tag_lines(&input.changed.path, &text), &input.changed) {
         for reference in references {
             let written = reference.to_string();
             let why = Why {
@@ -469,17 +473,28 @@ fn is_activity(reference: &Reference) -> bool {
 
 /// The story's name when the input is a story file of its component's `hemp/` (`hemp/story/FulfilOrder.xml`).
 fn story_name(input: &Input) -> Option<String> {
-    let path = &input.changed.path;
-    let relative = if input.component_dir.is_empty() {
-        path.as_str()
-    } else {
-        path.strip_prefix(&input.component_dir)?.strip_prefix('/')?
-    };
-    let name = relative
+    let name = in_component(input)?
         .strip_prefix(HEMP_DIR)?
         .strip_prefix("/story/")?
         .strip_suffix(".xml")?;
-    (!input.component.is_empty() && !name.is_empty()).then(|| name.to_string())
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+/// The input's path in its component, `None` for a file of none.
+fn in_component(input: &Input) -> Option<&str> {
+    let path = input.changed.path.as_str();
+    if input.component.is_empty() {
+        None
+    } else if input.component_dir.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(&input.component_dir)?.strip_prefix('/')
+    }
+}
+
+/// Whether the index reads the tags of the input's kind of file: of the Markdown files only a component's pages.
+fn has_tags(input: &Input) -> bool {
+    !input.changed.path.ends_with(".md") || in_component(input).is_some_and(is_doc_page)
 }
 
 /// The story file's activities, a row for the story and one for each live activity (any depth, an alternate flow's

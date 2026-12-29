@@ -30,9 +30,6 @@ along with this software (see the LICENSE.md file). If not, see
             in-map="{geoId:countryGeoId, term:term}" web-send-json-response="resultList"/>
         <default-response type="none"/></transition>
 
-    <actions>
-        <set field="anyFieldLike" from="anyField ? '%' + String(anyField).trim() + '%' : null"/>
-    </actions>
     <widgets>
         <container style="row items-center q-gutter-sm q-mx-sm q-mb-xs">
             <label text="Examples" type="h5" style="q-my-none"/>
@@ -61,7 +58,7 @@ along with this software (see the LICENSE.md file). If not, see
                         </entity-options></drop-down>
                     </default-field></field>
                     <field name="stateProvinceGeoId"><default-field title="State">
-                        <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId">
+                        <drop-down><dynamic-options transition="getGeoCountryStates" value-field="geoId" server-search="false">
                             <depends-on field="countryGeoId"/></dynamic-options></drop-down>
                     </default-field></field>
                     <field name="submitButton"><default-field title="Add"><submit/></default-field></field>
@@ -78,7 +75,7 @@ along with this software (see the LICENSE.md file). If not, see
         <form-list name="ExampleList" list="exampleList" skip-form="true">
             <entity-find entity-name="moqui.example.Example" list="exampleList">
                 <search-form-inputs default-order-by="exampleName,exampleId"/>
-                <econdition field-name="exampleName" operator="like" from="anyFieldLike" ignore-case="true" ignore-if-empty="true"/>
+                <econdition field-name="exampleName" operator="contains" from="anyField ? String(anyField).trim() : null" ignore-case="true" ignore-if-empty="true"/>
             </entity-find>
             <field name="exampleId"><header-field title="ID" show-order-by="true"/>
                 <default-field><link url="editExample" text="${exampleId}"/></default-field></field>

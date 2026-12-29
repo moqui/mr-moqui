@@ -54,6 +54,37 @@ fn localize_walks_the_locale_chain_then_default() {
     assert_eq!(localize("Hello").unwrap(), "Hello (default)");
 }
 
+/// A label's text may be written over several lines in its screen; a message of its own with the line ends wins.
+#[test]
+fn a_text_of_several_lines_is_found_with_spaces_for_its_line_ends() {
+    let context = entity_context();
+    let _entered = context.enter();
+    message(&context, "One row for each   order", "es", "Una fila por orden");
+    assert_eq!(
+        localize_in("One row for each\n  order", "es_MX").unwrap(),
+        "Una fila por orden"
+    );
+    message(&context, "Dear reader\nhello", "es", "Hola");
+    message(&context, "Dear reader hello", "es", "Otra");
+    assert_eq!(localize_in("Dear reader\nhello", "es").unwrap(), "Hola");
+    assert_eq!(localize_in("No\nrow", "es").unwrap(), "No\nrow");
+    // a line end inside an expression: the row's expression has the space, and is the same one
+    message(
+        &context,
+        "Stored: ${rows.filter(row =>   row.ok).length}",
+        "es",
+        "Guardados: ${rows.filter(row =>   row.ok).length}",
+    );
+    assert_eq!(
+        localize_in("Stored: ${rows.filter(row =>\n  row.ok).length}", "es").unwrap(),
+        "Guardados: ${rows.filter(row =>   row.ok).length}"
+    );
+    assert_eq!(
+        localize_in("Stored: ${rows.filter(row =>\n  row.ok).length}##count", "es").unwrap(),
+        "Guardados: ${rows.filter(row =>   row.ok).length}"
+    );
+}
+
 #[test]
 fn a_message_added_after_a_lookup_shows_on_the_next_one() {
     let context = entity_context();
@@ -335,6 +366,9 @@ fn timestamp_text_converts_in_the_session_zone_else_the_servers() {
         basic_convert(&Value::string("2016-11-01"), "Date").value,
         Value::Date(jiff::civil::date(2016, 11, 1))
     );
+    crate::user::session::set_time_zone(Some("US/Central"));
+    assert_eq!(time_zone().iana_name(), Some("America/Chicago"));
+    assert_eq!(basic_convert(&text, "Timestamp").value, stamp("2016-11-01T13:30:00Z"));
     crate::user::session::set_time_zone(Some("Not/AZone"));
     assert_eq!(time_zone(), server_time_zone());
     crate::user::session::set_time_zone(None);
@@ -468,8 +502,10 @@ fn spanish_catalog_files_match_the_message_keys() {
                 // A missing row returns the original, so a copy of it is not stored.
                 assert_ne!(localized, original, "identity row {original}");
                 assert!(!locked.contains(&original.as_str()), "{original}");
+                // a phone is a teléfono, and a moving average is a promedio móvil
+                let words = localized.replace("promedio móvil", "");
                 for word in ["ordenador", "fichero", "ficheros", "vosotros", "móvil"] {
-                    assert!(!has_word(&localized, word), "{original} -> {localized}");
+                    assert!(!has_word(&words, word), "{original} -> {localized}");
                 }
             }
         }
@@ -577,17 +613,35 @@ fn frozen_literal(literal: &str) -> bool {
         || text.contains("MMM")
 }
 
-/// A translation has the placeholders of its original in their order. Only the words quoted in one may be translated, and
-/// not a format.
+/// Whether an expression only puts the ending of an English plural (`count === 1 ? '' : 's'`), which a language without
+/// one leaves out.
+fn is_plural_ending(expression: &str) -> bool {
+    let tight: String = expression.chars().filter(|ch| !ch.is_whitespace()).collect();
+    ["?'':'s'", "?'':'es'", "?'s':''", "?'es':''"]
+        .iter()
+        .any(|ending| tight.contains(ending))
+}
+
+/// A translation has the placeholders of its original, each as often, in the order its language puts them, but for the
+/// ending of an English plural. Only the words quoted in one may be translated, and not a format.
 fn assert_same_placeholders(original: &str, localized: &str) {
-    let (from, to) = (dollar_placeholders(original), dollar_placeholders(localized));
-    assert_eq!(from.len(), to.len(), "{original}");
-    for (src, dst) in from.iter().zip(&to) {
-        assert_eq!(mask_quotes(src), mask_quotes(dst), "{original}");
-        for literal in quoted_literals(src) {
-            if frozen_literal(literal) {
-                assert!(dst.contains(literal), "{original} lost {literal}");
-            }
+    let masked = |text: &str| {
+        let mut found: Vec<String> = dollar_placeholders(text)
+            .into_iter()
+            .filter(|part| !is_plural_ending(part))
+            .map(mask_quotes)
+            .collect();
+        found.sort();
+        found
+    };
+    assert_eq!(masked(original), masked(localized), "{original}");
+    let kept = dollar_placeholders(localized);
+    for literal in dollar_placeholders(original).into_iter().flat_map(quoted_literals) {
+        if frozen_literal(literal) {
+            assert!(
+                kept.iter().any(|part| part.contains(literal)),
+                "{original} lost {literal}"
+            );
         }
     }
 }
@@ -724,7 +778,7 @@ fn chinese_catalog_files_match_the_message_keys() {
             );
         }
     }
-    assert_eq!(files, 118, "catalog files {files}");
+    assert_eq!(files, 133, "catalog files {files}");
 
     for original in &es_originals {
         if !seen.contains_key(original) {
@@ -732,7 +786,9 @@ fn chinese_catalog_files_match_the_message_keys() {
         }
     }
     for original in seen.keys() {
-        assert!(es_originals.contains(original), "extra {original}");
+        // a part of a sentence with a space outside it, the same in Spanish: the list of those holds it without the space
+        let listed = es_originals.contains(original) || es_originals.contains(original.trim());
+        assert!(listed, "extra {original}");
     }
     for original in &unchanged {
         assert!(
@@ -792,6 +848,44 @@ fn a_set_value_is_not_localized_and_a_message_is() {
     }
     let messages: Vec<String> = context.message().messages().to_vec();
     assert!(messages.iter().any(|text| text == "Opened (localized)"), "{messages:?}");
+    crate::script::clear_context_stack();
+}
+
+/// The words an expression of a localized text shows have rows of their own; what is compared stays, and a
+/// translation that looks like a template is only text. A text that is not localized keeps its words.
+#[test]
+fn the_words_an_expression_shows_are_localized_on_their_own() {
+    let context = entity_context();
+    let _entered = context.enter();
+    message(
+        &context,
+        "Order ${orderId}: ${open ? 'Open' : 'Closed'}",
+        "default",
+        "Pedido ${orderId}: ${open ? 'Open' : 'Closed'}",
+    );
+    message(&context, "Open", "default", "Abierto");
+    message(&context, "Closed", "default", "Cerrado ${orderId}");
+    crate::script::run_actions(
+        r#"<actions><set field="orderId" value="1001"/><set field="open" from="true"/><set field="state" value="Open"/></actions>"#,
+    )
+    .unwrap();
+    let text = "Order ${orderId}: ${open ? 'Open' : 'Closed'}";
+    assert_eq!(crate::script::expand_localized(text).unwrap(), "Pedido 1001: Abierto");
+    assert_eq!(crate::script::expand(text).unwrap(), "Order 1001: Open");
+    let path = "List?state=${open ? 'Open' : 'Closed'}";
+    assert_eq!(crate::script::expand_localized_url(path).unwrap(), "List?state=Open");
+    for check in [
+        "ec.resource.expand(\"${state === 'Open' ? 'Open' : 'Closed'}\", '') === 'Abierto'",
+        "ec.resource.expand(\"${state === 'Open' ? 'Closed' : ''}\", '') === 'Cerrado ${orderId}'",
+        "ec.resource.expandNoL10n(\"${open ? 'Open' : 'Closed'}\", '') === 'Open'",
+    ] {
+        assert!(crate::script::eval_condition(check).unwrap(), "{check}");
+    }
+    assert_eq!(
+        crate::screen::sri::context_value("", "Open").unwrap(),
+        Value::string("Open"),
+        "a link's parameter is data"
+    );
     crate::script::clear_context_stack();
 }
 
@@ -915,20 +1009,32 @@ fn exact_units_are_fixed_lengths_across_a_dst_change() {
     assert_eq!(later.as_millisecond() - before.as_millisecond(), 2 * 3_600_000);
     // 01:30 CST and two hours is 04:30 CDT: the hour from 02:00 does not exist
     assert_eq!(wall(later, &zone), "2026-03-08T04:30:00");
-    assert_eq!(moved(before, 90.0, "TF_min", &zone).as_millisecond() - before.as_millisecond(), 5_400_000);
+    assert_eq!(
+        moved(before, 90.0, "TF_min", &zone).as_millisecond() - before.as_millisecond(),
+        5_400_000
+    );
 }
 
 #[test]
 fn months_and_years_keep_the_day_or_take_the_last_of_a_shorter_month() {
     let zone = chicago();
     let end_of_january = stamp_at("2026-01-31T10:00", &zone);
-    assert_eq!(wall(moved(end_of_january, 1.0, "TF_mon", &zone), &zone), "2026-02-28T10:00:00");
-    assert_eq!(wall(moved(end_of_january, 3.0, "month", &zone), &zone), "2026-04-30T10:00:00");
+    assert_eq!(
+        wall(moved(end_of_january, 1.0, "TF_mon", &zone), &zone),
+        "2026-02-28T10:00:00"
+    );
+    assert_eq!(
+        wall(moved(end_of_january, 3.0, "month", &zone), &zone),
+        "2026-04-30T10:00:00"
+    );
     let leap_day = stamp_at("2028-02-29T10:00", &zone);
     assert_eq!(wall(moved(leap_day, 1.0, "TF_yr", &zone), &zone), "2029-02-28T10:00:00");
     // across the March change a month still keeps 10:00
     let february = stamp_at("2026-02-15T10:00", &zone);
-    assert_eq!(wall(moved(february, 1.0, "TF_mon", &zone), &zone), "2026-03-15T10:00:00");
+    assert_eq!(
+        wall(moved(february, 1.0, "TF_mon", &zone), &zone),
+        "2026-03-15T10:00:00"
+    );
 }
 
 #[test]
@@ -947,15 +1053,27 @@ fn a_date_moves_as_a_date_with_no_zone() {
         Value::String(text) => text,
         other => panic!("not text: {other:?}"),
     };
-    assert_eq!(text(add_period(&Value::string("2026-12-13"), 12.0, unit("TF_day"), None).expect("date")), "2026-12-25");
-    assert_eq!(text(add_period(&Value::string("2026-01-31"), 1.0, unit("TF_mon"), None).expect("date")), "2026-02-28");
-    assert_eq!(text(add_period(&Value::string("2026-03-02"), -1.0, unit("TF_wk"), None).expect("date")), "2026-02-23");
+    assert_eq!(
+        text(add_period(&Value::string("2026-12-13"), 12.0, unit("TF_day"), None).expect("date")),
+        "2026-12-25"
+    );
+    assert_eq!(
+        text(add_period(&Value::string("2026-01-31"), 1.0, unit("TF_mon"), None).expect("date")),
+        "2026-02-28"
+    );
+    assert_eq!(
+        text(add_period(&Value::string("2026-03-02"), -1.0, unit("TF_wk"), None).expect("date")),
+        "2026-02-23"
+    );
     let date: jiff::civil::Date = "2026-12-31".parse().expect("date");
     match add_period(&Value::Date(date), 1.0, unit("TF_yr"), None).expect("date") {
         Value::Date(date) => assert_eq!(date.to_string(), "2027-12-31"),
         other => panic!("not a date: {other:?}"),
     }
-    assert!(matches!(add_period(&Value::Null, 1.0, unit("TF_day"), None), Ok(Value::Null)));
+    assert!(matches!(
+        add_period(&Value::Null, 1.0, unit("TF_day"), None),
+        Ok(Value::Null)
+    ));
 }
 
 #[test]

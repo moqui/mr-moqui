@@ -351,13 +351,28 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
     );
     assert_eq!(status, 200, "{page}");
     assert!(page.contains("update_enum_type") && !page.contains(&key));
-    // List Tools Now: what the server lists, each with whether a row allows it
+    // List Tools Now, a POST: what the server lists, each with whether a row allows it, shown once after it
+    let (cookie, session) = browser(local_address, "john.doe");
+    let (status, _, listed) = exchange(
+        local_address,
+        &http_request(
+            "POST",
+            "/apps/system/Llm/Remote/McpServerDetail/listTools",
+            &[
+                ("Cookie", &cookie),
+                ("Content-Type", "application/x-www-form-urlencoded"),
+                ("X-CSRF-Token", &session),
+            ],
+            "mcpServerId=remote",
+        ),
+    );
+    assert_eq!(status, 302, "{listed}");
     let (status, _, page) = exchange(
         local_address,
         &http_request(
             "GET",
-            "/apps/system/Llm/Remote/McpServerDetail.html?mcpServerId=remote&listNow=Y",
-            &[("Authorization", &basic("john.doe", "moqui"))],
+            "/apps/system/Llm/Remote/McpServerDetail.html?mcpServerId=remote",
+            &[("Cookie", &cookie)],
             "",
         ),
     );
@@ -505,7 +520,7 @@ fn a_local_run_delegates_and_calls_mcp_tools_of_a_second_server_over_loopback() 
         let mut row = facade.make_value("moqui.agent.AgentRemoteA2a").unwrap();
         row.set("remoteId", Value::string("blocked"));
         row.set("cardUrl", Value::string(format!("{base}/.well-known/agent-card.json")));
-        row.set("allowedAgents", Value::string("*"));
+        row.set("allAgents", Value::string("Y"));
         row.create(&facade).unwrap();
         let catalog = moqui_llm::tools::catalog::Catalog::default().with_remotes(
             &facade,

@@ -40,7 +40,7 @@ use super::{Connecting, Connector, S2s, S2sConfig};
 use crate::conn::ByteStream;
 use crate::framing::{self, Frame};
 use crate::session::xml::{text_el, E};
-use crate::{ns, Router};
+use crate::{ns, Place, Router};
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -88,7 +88,7 @@ fn tls(cert: &str) -> Tls {
 struct Inbox(mpsc::UnboundedSender<(String, Element)>);
 
 impl Router for Inbox {
-    fn route(&self, domain: &str, stanza: Element) {
+    fn route(&self, domain: &str, stanza: Element, _place: Place) {
         let _ = self.0.send((domain.to_string(), stanza));
     }
 }
@@ -285,8 +285,26 @@ async fn with_valid_certificates_required_a_self_signed_server_is_federated_with
 /// A raw peer over direct TLS to `server`, presenting `cert`, with its stream open from `from` to `to`; the
 /// features that came back.
 async fn raw(server: &Arc<S2s>, cert: &str, from: &str, to: &str) -> (Xml, Option<Element>) {
+    raw_from(server, cert, from, to, peer().ip().into()).await
+}
+
+/// [`raw`] with the limits of `source`.
+async fn raw_from(
+    server: &Arc<S2s>,
+    cert: &str,
+    from: &str,
+    to: &str,
+    source: super::limits::Source,
+) -> (Xml, Option<Element>) {
     let (ours, theirs) = tokio::io::duplex(64 * 1024);
-    tokio::spawn(stream::accept(Arc::clone(server), theirs, peer(), true));
+    tokio::spawn(stream::accept_from(
+        Arc::clone(server),
+        theirs,
+        peer(),
+        source,
+        true,
+        None,
+    ));
     let ours: Box<dyn ByteStream> = Box::new(ours);
     let io = stream::tls_connect(&tls(cert).direct, to, ours).await.expect("TLS");
     let mut xml = Xml::new(io, 1024 * 1024);
@@ -318,6 +336,26 @@ async fn external(xml: &mut Xml, from: &str, to: &str) {
     assert!(answer.is("success", ns::SASL), "EXTERNAL succeeds: {answer:?}");
     xml.reset();
     assert!(open(xml, from, to).await.is_some());
+}
+
+/// Through a trusted load balancer a server has as many authenticated streams as one source has; the next is refused,
+/// and taken once one of them ended.
+#[tokio::test]
+async fn a_server_has_so_many_streams_through_a_balancer() {
+    use super::limits::Source;
+    let net = Arc::<Net>::default();
+    let b = node(&net, "b.example", "b", |_| {});
+    let limits = &b.s2s.limits;
+    let mut others: Vec<_> = (1..20).map(|_| limits.place("a.example").expect("a place")).collect();
+    let (mut first, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    external(&mut first, "a.example", "b.example").await;
+    let (mut next, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    let auth = E::new("auth", ns::SASL).a("mechanism", "EXTERNAL").t("=").build();
+    assert!(next.send(&auth).await);
+    assert_eq!(stream_error(&mut next).await, "resource-constraint");
+    others.pop();
+    let (mut again, _) = raw_from(&b.s2s, "a", "a.example", "b.example", Source::Many).await;
+    external(&mut again, "a.example", "b.example").await;
 }
 
 /// The condition of the stream error that comes next, and the stream's end after it.
@@ -391,8 +429,29 @@ async fn an_oversized_stanza_closes_the_stream() {
     b.quiet().await;
 }
 
+/// A server that sends faster than its rate is read more slowly: its stanzas come at the rate, all of them, in order.
 #[tokio::test]
-async fn a_domain_past_its_rate_is_dropped() {
+async fn a_domain_past_its_rate_is_read_at_its_rate() {
+    let net = Arc::new(Net::default());
+    let mut b = node(&net, "b.example", "b", |config| {
+        config.rate = 50.0;
+        config.burst = 2.0;
+    });
+    let (mut xml, _) = raw(&b.s2s, "a", "a.example", "b.example").await;
+    external(&mut xml, "a.example", "b.example").await;
+    for n in 0..5 {
+        let stanza = message("alice@a.example", "bob@b.example", &format!("n{n}"));
+        assert!(xml.send(&renamespace(stanza, ns::CLIENT, ns::SERVER)).await);
+    }
+    for n in 0..5 {
+        assert_eq!(body(&b.next().await.1), format!("n{n}"));
+    }
+    assert!(count(&b.s2s.counters.rate_limited) > 0);
+}
+
+/// One whose next turn is too far off to wait for is dropped.
+#[tokio::test]
+async fn a_domain_far_past_its_rate_is_dropped() {
     let net = Arc::new(Net::default());
     let mut b = node(&net, "b.example", "b", |config| {
         config.rate = 0.001;
@@ -446,10 +505,9 @@ async fn a_blocked_domain_is_refused_and_its_stanza_returned() {
     let net = Arc::new(Net::default());
     let mut a = node(&net, "a.example", "a", |_| {});
     let mut b = node(&net, "b.example", "b", |_| {});
-    b.s2s.limits.block("example");
+    b.s2s.limits.blocks.set(["example".to_string()]);
     assert!(b.s2s.limits.is_blocked("a.example"));
-    b.s2s.limits.unblock("example");
-    b.s2s.limits.block("a.example");
+    b.s2s.limits.blocks.set(["a.example".to_string()]);
     a.s2s
         .send(message("alice@a.example", "bob@b.example", "let me in"))
         .unwrap();
@@ -467,6 +525,103 @@ async fn a_blocked_domain_is_refused_and_its_stanza_returned() {
 }
 
 #[tokio::test]
+async fn a_block_closes_the_domains_streams_both_ways_and_lifted_lets_it_federate_again() {
+    let net = Arc::new(Net::default());
+    let mut a = node(&net, "a.example", "a", |_| {});
+    let mut b = node(&net, "b.example", "b", |_| {});
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    b.next().await;
+    b.s2s.send(message("bob@b.example", "alice@a.example", "two")).unwrap();
+    a.next().await;
+    let open = |b: &Node| count_open(&b.s2s) + b.s2s.outbound_domains().len();
+    assert_eq!(open(&b), 2, "a stream each way");
+    b.s2s.limits.blocks.set(["a.example".to_string()]);
+    for _ in 0..100 {
+        if open(&b) == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(open(&b), 0, "both closed");
+    assert!(b
+        .s2s
+        .send(message("bob@b.example", "alice@a.example", "three"))
+        .is_err());
+    assert!(!b.s2s.limits.blocks.set(["A.example.".to_string()]), "the same list");
+    assert!(b.s2s.limits.blocks.set([]));
+    a.s2s.send(message("alice@a.example", "bob@b.example", "four")).unwrap();
+    let (domain, stanza) = b.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("a.example", "four"));
+}
+
+/// A server for `b.example` and `c.example`, as an edge node with two paired nodes.
+fn shared(net: &Arc<Net>) -> Node {
+    let b = node(net, "b.example", "b", |_| {});
+    b.s2s
+        .set_domains(vec!["b.example".to_string(), "c.example".to_string()]);
+    net.servers
+        .lock()
+        .unwrap()
+        .insert("c.example".to_string(), Arc::downgrade(&b.s2s));
+    b
+}
+
+fn blocked_by(ours: &str) -> [(String, Vec<String>); 1] {
+    [(ours.to_string(), vec!["a.example".to_string()])]
+}
+
+#[tokio::test]
+async fn a_served_domains_own_block_refuses_the_server_for_it_and_not_for_another() {
+    let net = Arc::new(Net::default());
+    let mut a = node(&net, "a.example", "a", |_| {});
+    let mut b = shared(&net);
+    b.s2s.limits.blocks.set_each(blocked_by("b.example"));
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    let (domain, error) = a.next().await;
+    assert_eq!((domain.as_str(), error.attr("type")), ("b.example", Some("error")));
+    a.s2s.send(message("alice@a.example", "cat@c.example", "two")).unwrap();
+    let (domain, stanza) = b.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("a.example", "two"));
+    assert!(b
+        .s2s
+        .send(message("bob@b.example", "alice@a.example", "three"))
+        .is_err());
+    b.s2s.send(message("cat@c.example", "alice@a.example", "four")).unwrap();
+    let (domain, stanza) = a.next().await;
+    assert_eq!((domain.as_str(), body(&stanza).as_str()), ("c.example", "four"));
+}
+
+#[tokio::test]
+async fn a_served_domains_own_block_closes_the_streams_used_for_it_alone() {
+    let net = Arc::new(Net::default());
+    let a = node(&net, "a.example", "a", |_| {});
+    let mut b = shared(&net);
+    a.s2s.send(message("alice@a.example", "bob@b.example", "one")).unwrap();
+    b.next().await;
+    a.s2s.send(message("alice@a.example", "cat@c.example", "two")).unwrap();
+    b.next().await;
+    assert_eq!(count_open(&b.s2s), 2, "a stream to each");
+    b.s2s.limits.blocks.set_each(blocked_by("b.example"));
+    for _ in 0..100 {
+        if count_open(&b.s2s) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(count_open(&b.s2s), 1, "the one to b.example closed");
+    let connects = net.connects.lock().unwrap().len();
+    a.s2s
+        .send(message("alice@a.example", "cat@c.example", "three"))
+        .unwrap();
+    assert_eq!(body(&b.next().await.1), "three");
+    assert_eq!(net.connects.lock().unwrap().len(), connects, "on the stream it had");
+}
+
+fn count_open(s2s: &S2s) -> usize {
+    s2s.counters.inbound_open.load(Ordering::Relaxed)
+}
+
+#[tokio::test]
 async fn the_pool_returns_what_cannot_go_and_keeps_to_its_domains() {
     let net = Arc::new(Net::default());
     net.hang.lock().unwrap().insert("slow.example".to_string());
@@ -480,9 +635,6 @@ async fn the_pool_returns_what_cannot_go_and_keeps_to_its_domains() {
     a.s2s
         .send(message("alice@a.example", "bob@slow.example", "late"))
         .unwrap();
-    // two domains are connecting: a third is refused
-    let refused = a.s2s.send(message("alice@a.example", "bob@third.example", "no room"));
-    assert!(refused.is_err(), "{refused:?}");
     let mut conditions = HashMap::new();
     for _ in 0..2 {
         let (domain, error) = a.next().await;
@@ -687,4 +839,26 @@ async fn the_domains_served_change_while_it_runs() {
     // an empty list keeps the domains served
     a.s2s.set_domains(Vec::new());
     assert_eq!(a.s2s.primary(), "c.example");
+}
+
+/// The senders of what is not returned are counted by server, and told of in one log line each few minutes.
+#[test]
+fn what_is_not_returned_is_logged_now_and_then_with_its_count() {
+    let mut unreturned = super::NowAndThen::default();
+    let now = std::time::Instant::now();
+    assert_eq!(unreturned.count("a.example", now), Some(1));
+    for _ in 0..5 {
+        assert_eq!(unreturned.count("a.example", now), None);
+    }
+    assert_eq!(
+        unreturned.count("b.example", now),
+        Some(1),
+        "another server has its own line"
+    );
+    let later = now + super::LOG_EVERY;
+    assert_eq!(unreturned.count("a.example", later), Some(6));
+    for n in 0..2 * super::LOGGED_DOMAINS {
+        unreturned.count(&format!("s{n}.example"), later);
+    }
+    assert!(unreturned.0.len() <= super::LOGGED_DOMAINS + 1);
 }

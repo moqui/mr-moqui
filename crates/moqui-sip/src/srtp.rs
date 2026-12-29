@@ -57,7 +57,7 @@ impl MasterKey {
     /// A new random key.
     pub fn random() -> Self {
         let mut bytes = [0u8; KEY_LEN + SALT_LEN];
-        let _ = getrandom::fill(&mut bytes);
+        getrandom::fill(&mut bytes).expect("the system random source works");
         Self::from_bytes(&bytes).expect("30 bytes make a key and salt")
     }
 

@@ -42,9 +42,10 @@ pub const ROOTS: &[(&str, &str)] = &[
     ("emecas", "mr-email-eca.xsd"),
     ("gitecas", "mr-git-eca.xsd"),
     ("ci", "mr-git-ci.xsd"),
+    ("git-mirrors", "mr-git-mirrors.xsd"),
     ("resource", "mr-rest-api.xsd"),
     ("moqui-conf", "mr-moqui-conf.xsd"),
-    // HEMP, the files under a component's hemp/ (plans/Dev-HEMP.md §3).
+    // HEMP, the files under a component's hemp/ (plans/archive/Dev-HEMP.md §3).
     ("business-case", "mr-hemp.xsd"),
     ("actors", "mr-hemp.xsd"),
     ("requirements", "mr-hemp.xsd"),
@@ -57,6 +58,8 @@ pub const ROOTS: &[(&str, &str)] = &[
     ("system-interface", "mr-hemp.xsd"),
     ("test-scenario", "mr-hemp.xsd"),
     ("implementation-review", "mr-hemp.xsd"),
+    ("graphic-design", "mr-hemp.xsd"),
+    ("deployment-plan", "mr-hemp.xsd"),
 ];
 
 /// The digest of one root element's schema.
@@ -160,8 +163,9 @@ const HEMP_XSD: &str = "mr-hemp.xsd";
 
 /// Whether the schema of the root element `root` applies to a file at `in_component`, its path relative to its
 /// component's directory (`hemp/story/F.xml`): a HEMP root only to a file of the component's HEMP set (its `hemp/`, at a
-/// path a HEMP kind has), since their names (`actors`, `requirements`, `analysis`) are generic (plans/Dev-HEMP.md
-/// §2.4), and never where the component is not known (`None`); every other root wherever it is.
+/// path a HEMP kind has), since their names (`actors`, `requirements`, `analysis`) are generic
+/// (plans/archive/Dev-HEMP.md §2.4), and never where the component is not known (`None`); every other root wherever it
+/// is.
 #[must_use]
 pub fn root_applies(root: &str, in_component: Option<&str>) -> bool {
     let Some((_, file)) = ROOTS.iter().find(|(name, _)| *name == root) else {

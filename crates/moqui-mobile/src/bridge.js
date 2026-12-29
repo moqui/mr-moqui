@@ -47,6 +47,24 @@
         return ipc.invoke(cmd, args).catch((err) => { throw new Error(String((err && err.message) || err)); });
     };
     const text = (value) => (value === undefined || value === null ? null : String(value));
+    // The sign-in for this page's account at its server (moqui_client_tauri::sign_in_ask): the app shows its own sign-in,
+    // which names the server, and comes back to returnPath (by default this page; a path, query or hash of this origin)
+    // once the person signed in or closed it. reason: session_expired, account_required or unauthorized (any other).
+    // Answers {status}: signin (it shows, and on a phone this page goes), waiting (it shows already) or later (nothing
+    // was shown: one ended less than half a minute ago); rejects a returnPath elsewhere.
+    const signInAsk = (send) => (options) => {
+        const given = options && typeof options === "object" ? options : {};
+        const path = given.returnPath === undefined || given.returnPath === null ? "" : given.returnPath;
+        let url = null;
+        if (typeof path === "string" && !/[\u0000-\u001f\u007f\\]/.test(path) && (path === "" || /^([/?#]|https?:)/i.test(path))) {
+            try { url = new URL(path || location.href, location.href); } catch (err) { url = null; }
+        }
+        if (!url || url.origin !== location.origin || url.pathname.startsWith("//"))
+            return Promise.reject(new Error("Invalid returnPath: must be a path on this server"));
+        // the shell has no path of a server's to come back to unless it names one
+        const returnPath = shell && !path.startsWith("/") ? null : url.pathname + url.search + url.hash;
+        return send("client_require_sign_in", { reason: String(given.reason || ""), returnPath });
+    };
     // The shell's commands carry the nonce of the shell's current load, which the host hands this document once it has
     // loaded (host.rs nonce_script); they wait for it. A document that came in the shell's place never gets it.
     let shellNonce = null;
@@ -262,6 +280,55 @@
         remove: (key) => ask("draft_remove", { key: String(key || "") }),
         saveFile: (file, name) => base64Of(file).then((data) => ask("file_save", { name: String(name || (file && file.name) || "file"), data }))
     });
+    // ---- downloads (src/download.rs, docs/ui/Mobile-Client.md "Downloads"): the WebView saves nothing itself ----
+    const pageAsk = shell ? shellAsk : ask;
+    const PART = 3 * 1024 * 1024;
+    // a file the page made, in parts, to the phone's Downloads (MoquiLib saveBlob, and a link to a blob below)
+    const saveFile = async ({ name, blob }) => {
+        let id = null;
+        for (let at = 0; at === 0 || at < blob.size; at += PART) {
+            const data = blob.size ? await base64Of(blob.slice(at, at + PART)) : "";
+            id = await pageAsk("download_blob", { part: { id, name: String(name || ""), kind: blob.type || null, data, end: at + PART >= blob.size } });
+        }
+    };
+    // the blobs behind the page's blob: URLs, which the shell's policy lets no fetch read; a page often revokes one
+    // right after its click
+    const blobs = new Map();
+    const makeUrl = URL.createObjectURL.bind(URL);
+    const dropUrl = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (of) => {
+        const url = makeUrl(of);
+        if (of instanceof Blob) blobs.set(url, of);
+        return url;
+    };
+    URL.revokeObjectURL = (url) => { blobs.delete(String(url)); dropUrl(url); };
+    const dataBlob = (url) => {
+        const [, kind, coded, body] = /^data:([^,]*?)(;base64)?,([^]*)$/i.exec(url);
+        return new Blob([coded ? fromBase64(decodeURIComponent(body)) : decodeURIComponent(body)], { type: kind });
+    };
+    // follow a link with `download`: whether the host saves it (one to another site is the WebView's)
+    const saveLink = (link) => {
+        const url = new URL(link.href, location.href);
+        let saving;
+        if (blobs.has(link.href)) saving = saveFile({ name: link.download, blob: blobs.get(link.href) });
+        else if (url.protocol === "data:") saving = Promise.resolve().then(() => saveFile({ name: link.download, blob: dataBlob(link.href) }));
+        else if (url.origin === location.origin) saving = pageAsk("download_url", { url: url.pathname + url.search, name: link.download || null });
+        else return false;
+        saving.catch((err) => console.info("moqui-mobile: a download was not saved", err));
+        return true;
+    };
+    const savable = (link) => link instanceof HTMLAnchorElement && link.hasAttribute("download") && !!link.href;
+    window.addEventListener("click", (event) => {
+        if (event.defaultPrevented) return;
+        const link = event.composedPath().find((node) => node instanceof HTMLAnchorElement);
+        if (savable(link) && saveLink(link)) event.preventDefault();
+    });
+    // a click by script on a link that is not in the page reaches no listener of the page's
+    const clickLink = HTMLElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+        if (this.isConnected || !savable(this) || !saveLink(this)) clickLink.call(this);
+    };
+
     // the shell's notifications carry its nonce, so the host shows them as the app's; a server page's title names its
     // server (commands.rs notification_title, SEC-CLI-119)
     const notify = (options) => {
@@ -312,18 +379,51 @@
             // "started", "declined" (the person's Not now in the app's dialog) or "unavailable"
             start: (share) => ask("location_share_start", { share: { shareId: String((share && share.shareId) || "") } })
                 .then((answer) => (answer === "started" || answer === "declined" ? answer : "unavailable"), () => "unavailable"),
+            // the person extended the share in this page: its new end is not asked about (the host wants their tap)
+            extended: (shareId) => ask("location_share_extended", { share: { shareId: String(shareId || "") } }).then((ok) => ok === true, () => false),
             stop: (shareId) => invoke("location_share_stop", { shareId: String(shareId || "") }),
             status: () => ask("location_share_status").then((list) => (Array.isArray(list) ? list : []), () => [])
         });
         // the page's media in the background (src/media.rs): a media notification with play and pause and a
         // foreground service while it plays, so the audio goes on with the app in the background or the screen off.
-        // The notification's buttons come back to the listeners of on(fn): {action, position}. A video (video: true,
-        // aspect: width / height) goes to picture-in-picture when the user leaves the app: pipenter and pipexit.
+        // The notification's buttons come back to the listeners of on(fn): {action, position}. Structured audio output
+        // route events ({event, type, routeId, routeType, routeIds, monotonicMs}) are delivered via __moquiMediaRoute
+        // to both onRoute(fn) and on(fn) listeners (with action matching event/type for compatibility). A video
+        // (video: true, aspect: width / height) goes to picture-in-picture when the user leaves the app: pipenter and pipexit.
         const mediaListeners = [];
+        const mediaRouteListeners = [];
+        let lastMediaRoute = null;
+        const normalizeMediaRoute = (raw) => {
+            if (typeof raw === "string") {
+                if (raw !== "audio-output-ready" && raw !== "audio-output-lost") return null;
+                return { action: raw, event: raw, type: raw, routeId: "", routeType: "other", routeIds: [], monotonicMs: 0 };
+            }
+            if (!raw || typeof raw !== "object") return null;
+            const kind = String(raw.event || raw.type || raw.action || "");
+            if (kind !== "audio-output-ready" && kind !== "audio-output-lost") return null;
+            const routeIds = Array.isArray(raw.routeIds) ? raw.routeIds.map(String).filter(Boolean) : [];
+            const routeId = raw.routeId == null ? "" : String(raw.routeId);
+            const routeType = raw.routeType ? String(raw.routeType) : "other";
+            const monotonicMs = typeof raw.monotonicMs === "number" && isFinite(raw.monotonicMs) ? raw.monotonicMs : 0;
+            return { action: kind, event: kind, type: kind, routeId, routeType, routeIds, monotonicMs };
+        };
         Object.defineProperty(window, "__moquiMediaAction", { configurable: false, writable: false,
             value: (event) => {
+                const normalized = typeof event === "string" ? { action: event, position: null } : (event || {});
                 mediaListeners.slice().forEach((fn) => {
-                    try { fn(event || {}); } catch (err) { console.error("moquiDesktop media listener failed", err); }
+                    try { fn(normalized); } catch (err) { console.error("moquiDesktop media listener failed", err); }
+                });
+            } });
+        Object.defineProperty(window, "__moquiMediaRoute", { configurable: false, writable: false,
+            value: (raw) => {
+                const detail = normalizeMediaRoute(raw);
+                if (!detail) return;
+                lastMediaRoute = detail;
+                mediaRouteListeners.slice().forEach((fn) => {
+                    try { fn(detail); } catch (err) { console.error("moquiDesktop media route listener failed", err); }
+                });
+                mediaListeners.slice().forEach((fn) => {
+                    try { fn(detail); } catch (err) { console.error("moquiDesktop media listener failed", err); }
                 });
             } });
         const mediaInfo = (given) => {
@@ -342,7 +442,13 @@
                 if (typeof fn !== "function") return () => {};
                 mediaListeners.push(fn);
                 return () => { const i = mediaListeners.indexOf(fn); if (i >= 0) mediaListeners.splice(i, 1); };
-            }
+            },
+            onRoute: (fn) => {
+                if (typeof fn !== "function") return () => {};
+                mediaRouteListeners.push(fn);
+                return () => { const i = mediaRouteListeners.indexOf(fn); if (i >= 0) mediaRouteListeners.splice(i, 1); };
+            },
+            audioRoute: () => (lastMediaRoute ? Object.assign({}, lastMediaRoute, { routeIds: lastMediaRoute.routeIds.slice() }) : null)
         });
         // the web links opened with the app (src/links.rs: a build with link hosts, "Open with" or "Share"): on(fn)
         // calls fn with each link's URL, the ones that came before the page too; the page opens them itself. The app
@@ -389,7 +495,7 @@
         // hosts the account's server publishes, so the app asks the host for bounded ranges (full speed) for it
         const mediaRelay = (url) => "/__moqui-app/media?url=" + encodeURIComponent(String(url || ""));
         // pushDelivers: the chat's notifications come by FCM, not from the page's socket (plans/archive/Comms-Messaging.md §7.2 rule 7)
-        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
+        window.moquiDesktop = Object.freeze({ socket, outbox, drafts, saveFile, vault, notify, windowSeen, media, mediaRelay, links, pushDelivers: true, location,
             storageScope: String(page.storageScope || ""),
             openInShell: (path) => ask("open_in_shell", { path: String(path || "") }),
             openExternal: (url) => ask("open_external", { url: String(url || "") }),
@@ -417,7 +523,8 @@
                 return ask("web_request", { method: String(req.method || "GET"), url: String(req.url || ""), headers,
                     body: req.body == null ? null : String(req.body) });
             },
-            backToShell });
+            backToShell,
+            requireSignIn: signInAsk(ask) });
         // the way back to the shell: a small button over the server's page, but in a build with a start screen (its home)
         const addButton = () => {
             if (page.home === false) return;
@@ -439,7 +546,7 @@
         return;
     }
     window.moquiDesktop = Object.freeze({
-        socket, drafts, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
+        socket, drafts, saveFile, notify, windowSeen, clearScopes, pushDelivers: true, roomShown,
         // a room read here: its notification goes (plans/archive/Comms-Messaging.md §7.5)
         notifyClear: (tag, upTo) => invoke("notify_clear", { tag: String(tag || ""), upTo: Number(upTo) > 0 ? Math.floor(Number(upTo)) : null }),
         // the account view's notification check (§7.6): the phone's state, a fix of one item, a test through the server;
@@ -477,7 +584,12 @@
         // the current account's local addresses for a routed network (plans/archive/Chat-Mesh.md §4.8): action status,
         // or set with addresses (host:port or host); answers {entered, announced, remembered, pinned}
         lan: (action, addresses) => shellAsk("client_lan", { action: String(action || "status"), addresses: Array.isArray(addresses) ? addresses.map(String) : null }),
+        // the account menu's Updates (moqui_client_tauri::release): status, check, on or off
+        release: (action) => shellAsk("client_release", { action: String(action || "status") }),
         addAccount: () => shellAsk("client_add_account"),
+        requireSignIn: signInAsk(shellAsk),
+        // the person closed the sign-in a page asked for (state's signInAsked): the page again
+        signInClosed: () => shellAsk("client_sign_in_closed"),
         removeAccount: (id) => shellAsk("client_remove_account", { id: String(id) }),
         openRemote: (path) => shellAsk("client_open_remote", { path: String(path || "") }),
         takeOpen: () => shellAsk("client_take_open"),
@@ -514,8 +626,9 @@
             speak: (text, voice) => shellAsk("speech_speak", { text: String(text || ""), voice: voice ? String(voice) : null })
         }),
         // the shell's call joined or over (WebrootCall.js): the phone's native call (MT2) is kept while it lasts
-        callState: (callSessionId, state, name) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
-            name: name ? String(name) : null })
+        // (leg, with joined: the page's own, which the app leaves for a page whose renderer went)
+        callState: (callSessionId, state, name, leg) => shellAsk("call_state", { callSessionId: String(callSessionId || ""), state: String(state || ""),
+            name: name ? String(name) : null, leg: leg ? String(leg) : null })
             .catch((err) => console.info("The call state was not told to the app", err)),
         // the call's microphone (WebrootCall.js hostStatus, plans/archive/Autofill-Tools.md §3.9): muted, push-to-talk, talking;
         // the call's notification shows Mute or Unmute by it

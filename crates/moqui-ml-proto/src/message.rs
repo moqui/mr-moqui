@@ -31,7 +31,7 @@
 //! - **The helper's own.** [`Body::Status`] (asked or not), [`Body::Log`] records, [`Body::Error`] for a message it
 //!   could not read or serve (with the call, when the header named one).
 //! - **Samples.** A body's samples (a request's PCM, a speech frame, embeddings) are the frame's payload, described in
-//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). A chat request's images cross the same way, their
+//!   the header (`blob`: f32 or i16, how many, the vectors' lengths). The images of a chat or of an image request cross the same way, their
 //!   files one after another (`bytes`, with each one's length), within [`crate::image`]'s limits, which both the sender
 //!   and the receiver check. Samples past [`MAX_PAYLOAD`] cross as a file in
 //!   a directory under the runtime that the sender writes (a new file, never through a link) and the receiver reads,
@@ -54,8 +54,16 @@ use crate::types::{
 };
 use crate::{image, ProtoError, PROTOCOL};
 
-/// The most bytes of samples a file may hold (a whole transcription's input is about 115 MB).
-pub const MAX_FILE_PAYLOAD: u64 = 4 * 1024 * 1024 * 1024;
+/// The most bytes of samples a file may hold, which are read into memory whole: a whole transcription's input is about
+/// 115 MB (half an hour), and all 121 frames of a video of 1280 by 704 at once are 327 MB. More frames go in parts.
+pub const MAX_FILE_PAYLOAD: u64 = 512 * 1024 * 1024;
+
+/// The chunks of a call a helper sends beyond those its caller has taken ([`Body::Taken`]): about 5 s of speech.
+pub const CHUNKS_AHEAD: u64 = 64;
+
+/// The bytes of samples in the chunks sent beyond those taken, past which no other is sent: a few of a video's
+/// frames. A chunk larger than this goes alone.
+pub const CHUNK_BYTES_AHEAD: u64 = 16 * 1024 * 1024;
 
 /// A message: its body, the call it belongs to and the session it is about.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,6 +105,9 @@ pub enum Body {
     },
     /// Helper: a chunk of a call's response.
     Chunk(Chunk),
+    /// Server: the caller of a call has taken `chunks` of its chunks so far, or wants no more of them held back
+    /// (`u64::MAX`: it let the call go). To a helper of [`crate::PACES_CHUNKS`] or later.
+    Taken { chunks: u64 },
     /// Helper: a call's response.
     Done(Response),
     /// Helper: an open or a call failed.
@@ -132,6 +143,13 @@ pub enum Body {
     Shutdown,
 }
 
+/// The directory of the kernel cache where CUDA's driver keeps the kernels it compiles, so it does that once on a machine:
+/// tens of seconds for a large model, at its first call.
+pub const CUDA_KERNELS: &str = "cuda";
+/// What names that directory to the driver, which reads it as it starts: before the helper is configured, so in the
+/// environment the server starts it with.
+pub const CUDA_CACHE_ENV: &str = "CUDA_CACHE_PATH";
+
 /// What the helper runs with ([`Body::Configure`]): the engine's settings, and the directories it reads and writes,
 /// which a helper that confines itself (Landlock on Linux) holds itself to before its first session.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,7 +160,7 @@ pub struct Configure {
     /// The directories of the components' model scripts: read.
     pub script_roots: Vec<PathBuf>,
     /// Where the GPU backends keep what they compile (the models location's `.kernels`: Vulkan's pipeline cache, an
-    /// integrated GPU's probe): read and written.
+    /// integrated GPU's probe, CUDA's kernels in [`CUDA_KERNELS`]): read and written.
     pub kernel_cache: Option<PathBuf>,
     /// The directory samples past the payload's limit cross through, both ways, and the helper's tmp: read and written.
     pub spill: Option<PathBuf>,
@@ -220,7 +238,7 @@ pub struct DeviceInfo {
     /// it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrated: Option<bool>,
-    /// An integrated GPU's probe against the CPU (plans/Candle-Vulkan.md VK4): whether it won, so `ml@device` `auto`
+    /// An integrated GPU's probe against the CPU (plans/archive/Candle-Vulkan.md VK4): whether it won, so `ml@device` `auto`
     /// takes it. Said in the status once the engine is ready ([`crate::READY_STATUS`]); absent where it was not
     /// weighed (a discrete GPU, an integrated one beside a better GPU or with `ml@device` named), and in the hello.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +253,10 @@ pub struct Status {
     pub queued: Vec<Queued>,
     pub memory: Memory,
     pub devices: Vec<DeviceInfo>,
+    /// How the system holds the helper to its directories and from new sockets, in words for an administrator; absent
+    /// from a helper before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -278,10 +300,21 @@ pub fn takes_images(protocol: u32) -> bool {
     protocol >= crate::IMAGES
 }
 
+/// Whether a helper welcomed to `protocol` makes images ([`crate::MAKES_IMAGES`]).
+pub fn makes_images(protocol: u32) -> bool {
+    protocol >= crate::MAKES_IMAGES
+}
+
 /// Whether a helper welcomed to `protocol` says its status, unasked, once its engine is ready after the configure
 /// ([`crate::READY_STATUS`]); one before it does not, and the server takes it as ready once the configure is sent.
 pub fn says_ready_status(protocol: u32) -> bool {
     protocol >= crate::READY_STATUS
+}
+
+/// Whether a helper welcomed to `protocol` sends a call's chunks as its caller takes them
+/// ([`crate::PACES_CHUNKS`]).
+pub fn paces_chunks(protocol: u32) -> bool {
+    protocol >= crate::PACES_CHUNKS
 }
 
 fn agree_range(theirs: (u32, u32)) -> Result<u32, ProtoError> {
@@ -385,6 +418,7 @@ enum Samples<'a> {
     I16(&'a [i16]),
     Rows(&'a [Vec<f32>]),
     Files(&'a [Vec<u8>]),
+    Bytes(&'a [u8]),
 }
 
 impl Body {
@@ -400,8 +434,11 @@ impl Body {
             }),
             Body::Chunk(Chunk::Frame { pcm, .. }) => Some(Samples::F32(pcm)),
             Body::Done(Response::Embeddings { vectors }) => Some(Samples::Rows(vectors)),
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => {
+                Some(Samples::Bytes(pixels))
+            }
             Body::Call {
-                request: Request::Generate { images, .. },
+                request: Request::Generate { images, .. } | Request::GenerateImage { images, .. },
                 ..
             } if !images.is_empty() => Some(Samples::Files(images)),
             _ => None,
@@ -423,11 +460,11 @@ impl Body {
                 };
             }
             Body::Call {
-                request: Request::Generate { images, .. },
+                request: Request::Generate { images, .. } | Request::GenerateImage { images, .. },
                 ..
             } => {
                 let Decoded::Bytes(files) = samples else {
-                    return Err(wrong("a chat's images"));
+                    return Err(wrong("a request's images"));
                 };
                 let sizes = rows.ok_or("images without their lengths")?;
                 image::check(sizes.iter().map(|n| usize::try_from(*n).unwrap_or(usize::MAX)))?;
@@ -444,6 +481,10 @@ impl Body {
                 let rows = rows.ok_or("embeddings without their lengths")?;
                 *vectors = split_rows(samples, rows)?;
             }
+            Body::Done(Response::Image { pixels, .. }) | Body::Chunk(Chunk::Pictures { pixels, .. }) => match samples {
+                Decoded::Bytes(bytes) => *pixels = bytes,
+                Decoded::F32(_) | Decoded::I16(_) => return Err(wrong("an image")),
+            },
             _ => return Err("a body with no samples has a payload".to_string()),
         }
         Ok(())
@@ -492,6 +533,7 @@ fn encode_samples(samples: &Samples<'_>) -> (SampleKind, u64, Option<Vec<u64>>, 
             let sizes: Vec<u64> = files.iter().map(|f| f.len() as u64).collect();
             (SampleKind::Bytes, sizes.iter().sum(), Some(sizes), files.concat())
         }
+        Samples::Bytes(bytes) => (SampleKind::Bytes, bytes.len() as u64, None, bytes.to_vec()),
     }
 }
 
@@ -623,7 +665,7 @@ impl Envelope {
                     };
                     if bytes.len() as u64 > MAX_FILE_PAYLOAD {
                         return Err(refused(format!(
-                            "{} bytes of samples are over {MAX_FILE_PAYLOAD}",
+                            "{} bytes of samples are over the {MAX_FILE_PAYLOAD} of one message; send them in parts",
                             bytes.len()
                         )));
                     }
@@ -848,7 +890,8 @@ impl Spilled {
         }
         let mut bytes = Vec::new();
         std::fs::File::open(&self.real)
-            .and_then(|mut file| file.read_to_end(&mut bytes))
+            // no further than it was measured to be, however much is written to it meanwhile
+            .and_then(|file| file.take(expected.saturating_add(1)).read_to_end(&mut bytes))
             .map_err(|e| fail(e.to_string()))?;
         if bytes.len() as u64 != expected {
             return Err(fail(format!(

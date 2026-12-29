@@ -208,11 +208,10 @@ feature("the System home shows the instance, its listeners or their absence, and
             version: report.version,
             listeners: Array.from(report.listeners || []),
             started: ec.l10n.format(status.Runtime.Start, "MMM d, HH:mm"),
-            processCpu: status.Resources.Cpu.ProcessPercent,
             listenerControl: ec.user.hasPermission("LISTENER_CONTROL")
         }
     },
-    then({page, version, listeners, started, processCpu, listenerControl, keptAfter}) {
+    then({page, version, listeners, started, listenerControl, keptAfter}) {
         page.status == 200
         page.errors == ""
         !/Error rendering|Exception in render/.test(page.output)
@@ -237,7 +236,7 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes('<dialog id="ServicesPorts"')
         page.output.includes('id="ServicesListenerList_table"')
         SERVICES_LISTENERS.every(name => page.output.includes("<strong>" + name + "</strong>"))
-        /<span data-level>(On|Off) in the conf<\/span>/.test(page.output)
+        /<span class="status-chip" data-color="[\w-]+">(On|Off) in the conf<\/span>/.test(page.output)
         page.output.includes("This process runs no listeners")
         page.output.includes('data-dialog="TurnOff_HTTPS') || page.output.includes('data-confirm="Turn HTTPS on?"')
         !page.output.includes("Turning a listener on or off needs the LISTENER_CONTROL permission")
@@ -279,9 +278,10 @@ feature("the System home shows the instance, its listeners or their absence, and
         // the empty attention state or its rows, each with its level as a word
         page.output.includes("Nothing needs attention") ||
             (page.output.includes('id="AttentionList_table"') &&
-                /<span data-level>(Critical|Warning|Note)<\/span>/.test(page.output))
-        // a reading that is not reported is a dash with its reason, never zero or null
-        processCpu != null || page.output.includes('title="Not reported by this platform"')
+                /<span class="status-chip" data-color="[\w-]+">(Critical|Warning|Note)<\/span>/.test(page.output))
+        // a reading is a share with its meter, or a dash with its reason while it is not reported (the process's CPU has none
+        // until its second sample), never zero or null
+        page.output.includes('<progress max="100"') || page.output.includes('title="Not reported by this platform"')
         !/>null<|: null|>undefined</.test(page.output.slice(page.output.indexOf('id="SystemIdentity"')))
         // the navigation comes from the catalog and the menu; what left the page is gone
         page.output.includes('id="NavFeaturedCards"')
@@ -289,10 +289,9 @@ feature("the System home shows the instance, its listeners or their absence, and
         page.output.includes('id="NavGroupBoxes"')
         !page.output.includes("Loaded components")
         !page.output.includes("Database connections</h5>")
-        // auto refresh is offered, off by default (it is in the address); a reading that is a share has its meter
+        // auto refresh is offered, off by default (it is in the address)
         page.output.includes(">Auto refresh</a>")
         !page.output.includes('http-equiv="refresh"')
-        processCpu == null || page.output.includes('<progress max="100"')
     }
 })
 
@@ -318,6 +317,7 @@ feature("the Tools home shows the instance, what the user may do, the jump row, 
         page.output.includes("Open an entity")
         page.output.includes("Open a service")
         page.output.includes('id="ToolsCounters"')
+        page.output.includes('id="ScreensCard"')
         entities > 0
         !/>null<|: null|>undefined<|>NaN</.test(page.output.slice(page.output.indexOf('id="ToolsInstance"')))
         // the main tools and the rest come from the catalog and the menu
@@ -672,17 +672,17 @@ feature("incident display dates preserve raw values and missing records retain t
         }))
         const instant = new Date("2026-11-04T18:28:00.123Z"), epoch = instant.getTime()
         const formatted = ec.l10n.format(instant, "yyyy-MM-dd HH:mm:ss")
-        const incident = {incidentId:"000123", onsetDate:"2026-11-04T18:28:00.123Z", detectedDate:String(epoch), statusId:"Open"}
+        const incident = {incidentId:"000123", onsetDate:"2026-11-04T18:28:00.123Z", detectedDate:String(epoch), statusId:"MicOpen"}
         const response = {
             incident,
             evidence:[{evidenceSeqId:"000001", evidenceDate:epoch, kind:"note", summary:"Fixture note"}],
-            recovery:{decisions:[{decisionId:"000002", decidedDate:0, statusId:"AwaitingApproval"}],
-                actions:[{actionId:"000003", createdDate:null, statusId:"AwaitingOperator", adapterId:"UI_MANUAL",
+            recovery:{decisions:[{decisionId:"000002", decidedDate:0, statusId:"RcdAwaitingApproval"}],
+                actions:[{actionId:"000003", createdDate:null, statusId:"RcaAwaitingOperator", adapterId:"UI_MANUAL",
                     requestJson:JSON.stringify({instructions:"Review fixture only.\nDo not restart."})},
-                    {actionId:"000004", createdDate:"invalid", statusId:"Failed", requestJson:'{"instructions":"do not display a failed request"}'},
-                    {actionId:"000005", statusId:"AwaitingOperator", requestJson:'{"instructions":""}'},
-                    {actionId:"000006", statusId:"AwaitingOperator", requestJson:'malformed secret payload'},
-                    {actionId:"000007", statusId:"AwaitingOperator", requestJson:'{"instructions":"not a manual shape","callbackToken":"secret"}'}]}
+                    {actionId:"000004", createdDate:"invalid", statusId:"RcaFailed", requestJson:'{"instructions":"do not display a failed request"}'},
+                    {actionId:"000005", statusId:"RcaAwaitingOperator", requestJson:'{"instructions":""}'},
+                    {actionId:"000006", statusId:"RcaAwaitingOperator", requestJson:'malformed secret payload'},
+                    {actionId:"000007", statusId:"RcaAwaitingOperator", requestJson:'{"instructions":"not a manual shape","callbackToken":"secret"}'}]}
         }
         const inspect = (name, allowed = true, exists = true, failure = null, signedIn = true) => {
             let reads = 0, calls = 0
@@ -743,5 +743,33 @@ feature("incident display dates preserve raw values and missing records retain t
         let actualFailure = ""
         try { inspect("IncidentDetail",true,true,"fixture service unavailable") } catch (error) { actualFailure=String(error) }
         assert.ok(actualFailure.includes("fixture service unavailable"),"real service failures remain errors, not missing records")
+    }
+})
+
+feature("the user account screen lists the open public file links of the account, each with End", {
+    when() {
+        const userId = "UI_FILE_LINKS"
+        sys(() => {
+            const make = (entity, fields) => {
+                const row = ec.entity.makeValue(entity).setFields(fields, true, null, null)
+                // setFields leaves who made it to the create
+                if (fields.createdByUserId) row.set("createdByUserId", fields.createdByUserId)
+                row.createOrUpdate()
+            }
+            make("moqui.security.UserAccount", {userId, username: "ui.file.links", userFullName: "File links", disabled: "Y"})
+            make("moqui.resource.ResourceDrive", {driveId: "UI_FILE_LINKS", driveName: "Shared papers", ownerUserId: userId})
+            make("moqui.resource.ResourceShare", {resourceShareId: "UI_FILE_LINKS", driveId: "UI_FILE_LINKS", path: "price-list.pdf", isDirectory: "N",
+                isLink: "Y", linkTokenHash: "ui-links-hash", linkLabel: "For customers", permissionEnumId: "RspView", createdByUserId: userId, createdDate: new Date(),
+                revokedDate: null})
+        })
+        const page = render("Security/UserAccount/UserAccountDetail", "System", {userId})
+        return {page}
+    },
+    then({page}) {
+        page.errors == ""
+        page.output.includes("Open Public File Links")
+        page.output.includes("Shared papers: price-list.pdf") && page.output.includes("For customers")
+        page.output.includes("UserAccountDetail/endFileLinks")
+        !page.output.includes("ui-links-hash")
     }
 })

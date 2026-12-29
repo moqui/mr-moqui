@@ -369,9 +369,22 @@ fn review_threads_have_each_servers_contract() {
         "/rest/s1/pass/v1/sites/S/smithy/repositories/R1/merge-requests/3/threads/CE%201/resolve"
     );
     assert_eq!(resolved.body, Some(json!({ "resolved": true })));
-    let review = review_call(&Via::Framework, "/rest/s1/moqui/git", "acme", "3", "approve", "Good");
+    let review = review_call(
+        &Via::Framework,
+        "/rest/s1/moqui/git",
+        "acme",
+        "3",
+        "approve",
+        "Good",
+        "",
+    );
     assert_eq!(review.path, "/rest/s1/moqui/git/acme/mergeRequests/3/reviews");
     assert_eq!(review.body, Some(json!({ "decision": "approve", "note": "Good" })));
+    // with the head the reviewer read, to a server of either kind
+    for via in [&Via::Framework, &smithy] {
+        let review = review_call(via, "/rest/s1/moqui/git", "acme", "3", "approve", "Good", "abc123");
+        assert_eq!(review.body.unwrap()["expectedHeadCommitId"], "abc123");
+    }
 
     // Mantle's shape through the framework, and Smithy's
     let mantle = thread_item(
@@ -575,6 +588,14 @@ fn threads_of_an_unsigned_diff_lose_its_code() {
     let body = stripped[0]["comments"][0]["body"].as_str().unwrap();
     assert!(body.contains("Rename this:") && body.contains("Thanks"), "{body}");
     assert!(!body.contains("leaked") && !body.contains("secret"), "{body}");
+    let html = "<p>Rename <b>this</b>:</p><PRE class=\"a>b\"><code>let secret = 1;</code></PRE>\
+                <blockquote><p>secret</p></blockquote><p>Thanks, <code>secret</code> too</p>\
+                <pre>one</code> secret <code>two</pre> secret</code></pre><p>End</p>";
+    let threads = json!([{"comments": [{"body": html, "bodyFormat": "html"}]}]);
+    assert_eq!(
+        super::threads::without_diff(&threads)[0]["comments"][0]["body"],
+        "<p>Rename <b>this</b>:</p>(code left out)(code left out)<p>Thanks, (code left out) too</p>(code left out)<p>End</p>"
+    );
 }
 
 /// An issue's id goes into the server's path only as an id.
@@ -793,4 +814,27 @@ fn a_path_part_of_dots_is_encoded() {
     assert_eq!(query_text("."), "%2E");
     assert_eq!(query_text("a.b"), "a.b");
     assert_eq!(query_text("a/b"), "a%2Fb");
+}
+
+/// What is asked of a server in one go ends at the first request with no answer and when its time is over, and the next
+/// go starts after the last that was asked.
+#[test]
+fn what_is_asked_in_turn_ends_with_no_answer_and_goes_on_the_next_time() {
+    use std::time::Duration;
+    let items = [1, 2, 3, 4, 5];
+    let go = |from: usize, time: Duration, silent: i32| {
+        let mut asked = Vec::new();
+        let count = super::review::ask_in_turn(&items, from, 4, time, |item, left| {
+            assert!(left <= time);
+            asked.push(*item);
+            *item != silent
+        });
+        assert_eq!(count, asked.len());
+        asked
+    };
+    let time = Duration::from_secs(10);
+    assert_eq!(go(0, time, 2), [1, 2]);
+    assert_eq!(go(2, time, 0), [3, 4, 5, 1]);
+    assert_eq!(go(6, time, 0), [2, 3, 4, 5]);
+    assert!(go(0, Duration::ZERO, 0).is_empty());
 }

@@ -252,3 +252,61 @@ fn deprecated_grid_fields_require_an_explicit_request() {
     assert_eq!(super::grid_fields(&entity, &[]), [&entity.fields[0]]);
     assert_eq!(super::grid_fields(&entity, &["former".into()]), [&entity.fields[1]]);
 }
+
+/// Of a record's custom fields a cell has the ones the user sees, and no sort or filter takes another.
+#[test]
+fn a_row_has_the_custom_fields_the_user_sees() {
+    use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+    let ctx = moqui_core::context::ExecutionContextFactory::test_context_in(
+        "",
+        moqui_core::service::ServicePools::idle(),
+        moqui_core::context::framework_dir(),
+    );
+    let facade = moqui_core::testing::open();
+    facade.assume_db_tables();
+    ctx.factory().set_entity(facade.clone());
+    let _entered = ctx.enter();
+    let _authz = ctx.disable_authz();
+    limited_record(&facade);
+    let source = super::Source::Entity {
+        entity_name: "moqui.test.TestCustom".to_string(),
+        conditions: std::collections::BTreeMap::new(),
+    };
+    let columns = ["testId".to_string(), "customFields".to_string()];
+    let actor = Actor::current();
+    let read = |sort: &[Sort], filters: &[Filter]| {
+        let mut cells = Vec::new();
+        super::each_row(&facade, &source, &columns, sort, filters, 10, &actor, |row| {
+            cells.push(row.get("customFields").map(moqui_lib::object::to_plain_string));
+        })
+        .map(|_| cells)
+    };
+    let cells = read(&[], &[]).unwrap();
+    assert_eq!(cells, [Some(format!(r#"{{"open":"{OPEN_VALUE}"}}"#))]);
+    let by = |field: &str| {
+        [Sort {
+            field: field.to_string(),
+            descending: false,
+        }]
+    };
+    for field in ["customFields.shut", "customFields.shut:id"] {
+        assert!(read(&by(field), &[]).is_err(), "a sort by {field}");
+        let guess = [filter(field, "=", Value::string(SHUT_VALUE))];
+        assert!(read(&[], &guess).is_err(), "a filter on {field}");
+    }
+    // nor of them all, whose order or lack tells of one the user does not see
+    assert!(read(&by("customFields"), &[]).is_err());
+    for kind in ["empty", "!empty"] {
+        assert!(
+            read(&[], &[filter("customFields", kind, Value::Null)]).is_err(),
+            "{kind}"
+        );
+    }
+    // a member of the field's group sees it, and an administrator of the custom fields
+    for (user, sees, _) in VIEWERS {
+        moqui_core::user::session::set_user(user, user);
+        let cells = format!("{:?}", read(&[], &[]).unwrap());
+        assert_eq!(cells.contains(SHUT_VALUE), sees, "{user}: {cells}");
+        assert!(read(&by("customFields"), &[]).is_err(), "{user}");
+    }
+}

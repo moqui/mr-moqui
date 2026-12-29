@@ -23,7 +23,7 @@
 use indexmap::IndexMap;
 use moqui_lib::object::{to_plain_string, Value};
 
-use super::query::{Query, TextFields, TextMatch};
+use super::query::{left_out, Query, TextFields, TextMatch};
 use crate::entity::document::Document;
 use crate::screen::sri::encode_html;
 
@@ -52,6 +52,7 @@ pub fn highlights(query: &Query, fields: &[String], body: &Document) -> IndexMap
                 TextFields::Only(names) => names
                     .iter()
                     .any(|item| item.strip_suffix(".keyword").unwrap_or(item) == name),
+                TextFields::AllBut(names) => !left_out(names, name),
             })
             .collect();
         if applicable.is_empty() {

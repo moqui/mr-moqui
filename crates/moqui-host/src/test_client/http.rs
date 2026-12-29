@@ -714,6 +714,13 @@ fn body(
         }
         return Ok(request.multipart(form));
     }
+    if let Some(encoded) = ask.text("base64") {
+        use base64::Engine as _;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|err| format!("base64: {err}"))?;
+        return Ok(request.body(bytes));
+    }
     match ask.text("body") {
         Some(text) => Ok(request.body(text)),
         None => Ok(request),

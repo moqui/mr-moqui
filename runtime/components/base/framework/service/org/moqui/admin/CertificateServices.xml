@@ -61,6 +61,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="notAfter" type="Long"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/CertifyNames -->
     <service verb="setup" noun="AcmeName" type="rust" location="moqui_host::acme::services::setup_acme_name"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>Set a name up to get its certificate from an ACME authority, then order it on a thread of its own:
@@ -109,6 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters><parameter name="hostName" required="true"/></in-parameters>
         <out-parameters><parameter name="removed" type="Boolean"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/CertifyNames -->
     <service verb="renew" noun="AcmeCertificates" type="rust" location="moqui_host::acme::services::renew_acme_certificates"
             allow-remote="false" transaction="ignore" outside-effect="remote-call">
         <description>The renewal job's service: renew, one after another, each name set up with ACME and renewing whose

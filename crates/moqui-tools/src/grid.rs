@@ -36,12 +36,14 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert_text, is_empty, to_plain_string, Value};
 
 use moqui_core::context::ExecutionContext;
+use moqui_core::entity::custom_fields::CustomFieldLimits;
 use moqui_core::entity::exec::{blank_sql, SqlSyntax};
 use moqui_core::entity::sensitive;
 use moqui_core::entity::{Condition, EntityFacade, EntityFind, EntityValue};
 use moqui_core::screen::agent_tools::for_agent;
 use moqui_core::service::call::{sync_checked, CallOptions};
 use moqui_core::transaction::TransactionAttribute;
+use moqui_db::json_field::JSON_TYPE;
 use moqui_db::model::{EntityDefinition, FieldDefinition};
 
 use crate::audit::{self, Actor, AuditEntry};
@@ -266,6 +268,7 @@ fn kind_of(field_type: &str) -> (&'static str, Option<&'static str>) {
         "time" => ("time", Some("time")),
         "date-time" => ("date-time", Some("datetime")),
         "binary-very-long" | "binary" => ("binary", None),
+        JSON_TYPE => ("long-text", None),
         kind if kind.starts_with("number") || kind.starts_with("currency") => ("number", Some("number")),
         _ => ("text", Some("input")),
     }
@@ -423,16 +426,17 @@ fn definition(facade: &EntityFacade, entity_name: &str) -> Result<EntityDefiniti
             .collect();
     }
     document_expression_fields(&mut entity);
-    // a view's alias that reads a password field under another name: not a field of the grid at all
+    // a view's alias that reads a password field under another name, or a custom field the user may not see: not a field
+    // of the grid at all
     let renamed: Vec<String> = sensitive::secret_fields(facade, entity_name)
         .into_iter()
         .filter(|name| !is_secret(name))
         .collect();
-    if !renamed.is_empty() {
-        entity.fields.retain(|field| !renamed.contains(&field.name));
-        entity.aliases.retain(|alias| !renamed.contains(&alias.name));
-        entity.pq_aliases.retain(|alias| !renamed.contains(&alias.name));
-    }
+    let custom = CustomFieldLimits::of(facade, entity_name);
+    let kept = |name: &String| !renamed.contains(name) && !custom.hides(name);
+    entity.fields.retain(|field| kept(&field.name));
+    entity.aliases.retain(|alias| kept(&alias.name));
+    entity.pq_aliases.retain(|alias| kept(&alias.name));
     Ok(entity)
 }
 
@@ -995,7 +999,7 @@ fn editable_table(
     let Some(entity) = found else {
         return Err(format!("No entity is on table {table}"));
     };
-    if sensitive::is_generic_write_refused(&entity.full_name) {
+    if sensitive::is_write_refused(facade, &entity.full_name) {
         return Err(format!("{} is not available in the data grid", entity.full_name));
     }
     let mut fields = BTreeMap::new();
@@ -1048,9 +1052,10 @@ fn entity_find(
     filter: &[Filter],
 ) -> Result<EntityFind, Refusal> {
     let renamed = sensitive::secret_fields(facade, &entity.full_name);
+    let custom = CustomFieldLimits::of(facade, &entity.full_name);
     for key in conditions.keys() {
         let field = condition_field(key);
-        if hidden_value(entity, field) || renamed.iter().any(|name| name == field) {
+        if hidden_value(entity, field) || renamed.iter().any(|name| name == field) || custom.hides(field) {
             return Err(refusal(format!("{field} takes no condition in the data grid")));
         }
         if is_expression(entity, field) {
@@ -1066,7 +1071,8 @@ fn entity_find(
     let field_of = |name: &str| {
         entity
             .field(name)
-            .filter(|_| !hidden_value(entity, name) && !is_expression(entity, name))
+            // of the custom fields as a whole neither says anything but what some of them, seen or not, hold
+            .filter(|field| !hidden_value(entity, name) && !is_expression(entity, name) && !field.is_json())
             .ok_or_else(|| refusal(format!("{name} is not a field the grid sorts or filters on")))
     };
     for filter in filter {
@@ -1123,7 +1129,14 @@ fn entity_find(
     Ok(find)
 }
 
-fn row_value(facade: &EntityFacade, entity: &EntityDefinition, value: &EntityValue, columns: &[String]) -> Value {
+/// The shown fields of a row; `custom` has the custom fields the user may see.
+fn row_value(
+    facade: &EntityFacade,
+    entity: &EntityDefinition,
+    custom: &CustomFieldLimits,
+    value: &EntityValue,
+    columns: &[String],
+) -> Value {
     let mut map = IndexMap::default();
     for field in grid_fields(entity, columns) {
         let name = field.name.as_str();
@@ -1138,6 +1151,10 @@ fn row_value(facade: &EntityFacade, entity: &EntityDefinition, value: &EntityVal
         };
         let shown = match read {
             Some(value) if field.encrypt && !matches!(value, Value::Null) => Value::string(MASK),
+            Some(value @ Value::Map(_)) => match custom.limit(name, value) {
+                Value::Null => Value::Null,
+                value => Value::String(moqui_lib::json::to_json(&value).to_string()),
+            },
             Some(value) => value,
             None => Value::Null,
         };
@@ -1251,9 +1268,10 @@ pub fn rows(
                 .limit(i64::try_from(size + 1).unwrap_or(i64::MAX))
                 .list()
                 .map_err(|err| find_refusal(&err))?;
+            let custom = CustomFieldLimits::of(facade, &entity.full_name);
             let data: Vec<Value> = list
                 .iter()
-                .map(|value| row_value(facade, &entity, value, columns))
+                .map(|value| row_value(facade, &entity, &custom, value, columns))
                 .collect();
             let estimate = (conditions.is_empty() && filter.is_empty() && !entity.is_view)
                 .then(|| estimate(facade, &entity))
@@ -1342,6 +1360,7 @@ pub fn each_row(
         } => {
             refuse_restricted(facade, entity_name)?;
             let entity = definition(facade, entity_name)?;
+            let custom = CustomFieldLimits::of(facade, &entity.full_name);
             let mut iterator = entity_find(facade, &entity, conditions, sort, filter)?
                 .limit(i64::try_from(limit).unwrap_or(i64::MAX))
                 .iterator()
@@ -1352,7 +1371,7 @@ pub fn each_row(
                     break;
                 };
                 read += 1;
-                give(row_value(facade, &entity, &value, columns));
+                give(row_value(facade, &entity, &custom, &value, columns));
             }
         }
         Source::Sql {
@@ -1580,6 +1599,7 @@ pub fn export(
                 .filter(|field| !is_secret(&field.name))
                 .map(|field| field.name.clone())
                 .collect();
+            let custom = CustomFieldLimits::of(facade, &entity.full_name);
             let mut iterator = entity_find(facade, &entity, conditions, sort, filter)?
                 .iterator()
                 .map_err(|err| find_refusal(&err))?;
@@ -1591,7 +1611,7 @@ pub fn export(
                     truncated = true;
                     break;
                 }
-                let Value::Map(row) = row_value(facade, &entity, &value, &names) else {
+                let Value::Map(row) = row_value(facade, &entity, &custom, &value, &names) else {
                     continue;
                 };
                 let cells: Vec<Value> = names
@@ -2365,7 +2385,8 @@ fn check_change(
             refused
                 .field_errors
                 .insert(name.clone(), format!("{name} is kept from AI: its user changes it"));
-        } else if is_secret(name) {
+        } else if is_secret(name) || field.is_json() {
+            // a json field's cell has the keys the user sees, not the record's
             refused
                 .field_errors
                 .insert(name.clone(), format!("{name} is not written through the data grid"));

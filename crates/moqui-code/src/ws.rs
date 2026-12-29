@@ -34,6 +34,7 @@
 //! sockets; a frame over the rate is answered [`rate_limited`]. T3's per-device socket limit and its 8 MiB send queue
 //! wait for devices (phase P6); a send that stalls closes the socket meanwhile.
 
+// hemp: agent-code:interface/AgentSocket
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -50,6 +51,10 @@ use crate::{environment, settings, shell, thread};
 pub const MAX_STREAMS: usize = 64;
 /// The largest request frame; uploads go over HTTP.
 pub const MAX_FRAME: usize = 1024 * 1024;
+/// The most changes, and about the most bytes of them, that a stream reads before it sends them; it goes on at the next wake
+/// or ping.
+const PASS_CHANGES: usize = 5000;
+const PASS_BYTES: usize = 4 * 1024 * 1024;
 /// The interval of the server's ping, in seconds.
 pub const PING_SECONDS: u64 = 25;
 /// A socket silent for this long is closed, in seconds.
@@ -138,6 +143,10 @@ pub fn rate_limited(text: &str) -> String {
 
 /// What a `failed` error frame says; the detail is logged, not sent.
 pub const FAILED_MESSAGE: &str = "the request failed on the server";
+
+/// What `settings.updateServer` answers without a recent sign-in.
+const REAUTH_MESSAGE: &str =
+    "a server setting is changed after a recent sign-in: call SettingsServices.update#Settings with the user's session";
 
 /// An error frame waiting for its request id.
 type ErrorFrame = Box<dyn Fn(&Value) -> String>;
@@ -519,6 +528,10 @@ impl Session {
                         .or_else(|err| if value.is_null() { Ok(()) } else { Err(err) })
                         .map_err(|err| refused(err.0))?;
                 }
+                // a setting of the instance asks for a recent sign-in, which a frame has none of: a request with the user's
+                // session stores it (`SettingsServices.update#Settings`)
+                moqui_core::service::assert_person_confirmed()
+                    .map_err(|_| -> ErrorFrame { Box::new(|id| error_frame(id, "reauth_required", REAUTH_MESSAGE)) })?;
                 crate::support::in_tx(env.facade, settings::PREFERENCE, || {
                     for (name, value) in patch {
                         settings::set_server(env.facade, name, value, &self.user_id)?;
@@ -760,11 +773,14 @@ fn backlog(env: &Env<'_>, user_id: &str, stream_id: u64, generation: &str, curso
 
 fn read_shell(env: &Env<'_>, user_id: &str, stream_id: u64, generation: &str, cursor: &mut Cursor) -> Vec<String> {
     let mut frames = Vec::new();
+    let mut bytes = 0;
     loop {
         match cursor.read(env.facade, user_id) {
             Ok((changes, more)) => {
                 for change in changes {
-                    frames.push(change_item(stream_id, generation, &change));
+                    let frame = change_item(stream_id, generation, &change);
+                    bytes += frame.len();
+                    frames.push(frame);
                 }
                 if !more {
                     break;
@@ -775,7 +791,7 @@ fn read_shell(env: &Env<'_>, user_id: &str, stream_id: u64, generation: &str, cu
                 break;
             }
         }
-        if frames.len() > 5000 {
+        if frames.len() > PASS_CHANGES || bytes > PASS_BYTES {
             break;
         }
     }

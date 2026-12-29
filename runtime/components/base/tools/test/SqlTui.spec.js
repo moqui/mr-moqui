@@ -1,7 +1,10 @@
 // Tools › SQL's terminal form (screen/Tools/SqlTui.xml): in the terminal the statements are the code component over
-// the run form's hidden sql, so Run SQL and Ctrl+S post them. The run itself, read only and with changes confirmed, is
-// crates/moqui-host/tests/it/tools_screens.rs (the plain page over HTTP).
+// the run form's hidden sql, so Run SQL and Ctrl+S post them. The first run opens the runner, which asks for a recent
+// sign-in (docs/security/Recent-Auth.md): the page has the form for it, and the refused statement again after it. The run
+// itself, read only and with changes confirmed, is crates/moqui-host/tests/it/tools_screens.rs (the plain page over HTTP).
 // Run: ./moq test tools --spec SqlTui
+const STATEMENT = "select 40 + 2 as answer"
+
 spec({
     setupSpec() {
         login("john.doe")
@@ -19,24 +22,32 @@ function find(node, match) {
     return null
 }
 
-feature("the terminal edits the statements in the code component, bound to the run form", {
+feature("the terminal edits the statements in the code component, bound to the run form; a refused run asks and keeps them", {
     when() {
-        const page = ec.screen
-            .makeTest()
-            .rootScreen("component://tools/screen/Tools.xml")
-            .renderMode("tui")
-            .render("SqlTui", {}, null)
+        const render = (path, parameters, method) => {
+            const out = ec.screen.makeTest().rootScreen("component://tools/screen/Tools.xml").renderMode("tui").render(path, parameters, method)
+            ec.message.clearErrors()
+            return out
+        }
+        signedInAgo(10)
+        render("SqlTui/run", {db: "group:transactional", sql: STATEMENT}, "post")
+        const asked = String(render("SqlTui", {}, null).output || "")
+        signedInAgo()
+        const page = render("SqlTui", {}, null)
         const output = String(page.output || "")
-        ec.message.clearErrors()
         const tree = JSON.parse(output || "null")
         return {
+            asked,
             page,
             output,
             editor: find(tree, node => node.t == "component" && node.id == "SqlText") || {},
             sqlField: find(tree, node => node.t == "field" && node.name == "sql") || {}
         }
     },
-    then({page, output, editor, sqlField}) {
+    then({asked, page, output, editor, sqlField}) {
+        asked.includes("ConfirmSignInDialog") && asked.includes("Confirm it is you: sign in again")
+        !output.includes("ConfirmSignInDialog") && !output.includes("Confirm it is you")
+        editor.props.text == STATEMENT
         page.status == 200
         page.errorMessages.length == 0
         !/Error rendering|Exception in render/.test(output)

@@ -34,7 +34,8 @@ code is in `crates/moqui-core/src/user/device.rs` (the credential and the route 
 `register#Device` (`ADMIN_ACCESS_MANAGE`) checks the route group, the display account (above) and that every group the
 display account is in is one the registrar could assign by `AccessServices`' delegation rules (a registered bundle or a
 custom group, its delegable permission, a privileged group only by a member, no sealed grant), so registering a device
-gives nothing the registrar could not give a person. The framework knows no organization: a caller that scopes
+gives nothing the registrar could not give a person. It asks the registrar's sign-in in the last five minutes
+([Recent-Auth](Recent-Auth.md)), and so does showing the code; a retry of a registration does not. The framework knows no organization: a caller that scopes
 identities checks the display account first (Mantle's `register#SharedDevice`).
 
 The registration code is 20 letters and digits (about 99 bits) made by the framework, returned once and kept only as its
@@ -50,8 +51,8 @@ unredeemed, so two posts at once make one device. Every refusal gets the same an
 (which slows and blocks an address that guesses) and, when the code was a registration's, leaves a `deviceRefused` row
 in the audit log. Redeeming signs out any user of that browser's session.
 
-The response sets the cookie `moqui.device=<deviceId>.<secret>`: `HttpOnly`, `SameSite=Strict`, `Path=/`, `Secure` on
-https, lasting until the registration's end date. The secret is 43 random URL-safe characters; only its SHA-256 is kept.
+The response sets the cookie `moqui.device=<deviceId>.<secret>`: `HttpOnly`, `SameSite=Strict`, `Path=/`, on https
+`__Host-moqui.device` with `Secure`, the only name read there, lasting until the registration's end date. The secret is 43 random URL-safe characters; only its SHA-256 is kept.
 No script, service or log sees it.
 
 ## A device's request
@@ -106,7 +107,8 @@ Nothing binds a cookie to hardware, so "tied to one browser" means this, and no 
   registered again. A copy taken and used within one day of the copying is not detected by this; the address and client
   shown in the device list, and `ipAllowed`, are what limit it.
 - `ipAllowed` holds a device to an address pattern, as `UserAccount.ipAllowed`, against the client address the server
-  trusts (`client_ip`, the configured proxy header); a request with no known address is refused.
+  trusts (`client_ip`, the configured proxy header); a request with no known address is refused
+  ([Access-Context](Access-Context.md)).
 - If the browser loses the response that carried a new secret, it keeps the old one and is stopped after the grace: a
   device that stops this way is registered again.
 
@@ -119,6 +121,7 @@ Nothing binds a cookie to hardware, so "tied to one browser" means this, and no 
 - The end date (`expireDate`, 365 days by default, at most 730): then it is registered again.
 - A display account that is disabled, loses what a device needs or gains what a device may not have: its devices are
   refused until that is put right (not stopped for good).
+- Ending the display account's access ends its devices with it ([Credentials, Ending access](Credentials.md#ending-access)).
 
 ## Evidence
 

@@ -1127,6 +1127,13 @@ fn the_state_says_when_the_role_was_lost_and_a_blocked_sender_is_not_notified() 
         entry::received_in(&ctx, &sms(2, NOW, 9, "+15550001111", "hey"))["notify"],
         true
     );
+    // an MMS announced and not fetched yet: its sender says whether it is, before its files are
+    for (from, blocked) in [("+15550006666", true), ("+15550001111", false)] {
+        let mut announced = sms(3, NOW, 7, from, "");
+        announced.kind = "mms".to_string();
+        announced.status = "downloading".to_string();
+        assert_eq!(entry::received_in(&ctx, &announced)["blocked"], blocked, "{from}");
+    }
     // the install id lasts across opens
     let id = store.read().install_id;
     assert_eq!(Store::open(&dir).read().install_id, id);

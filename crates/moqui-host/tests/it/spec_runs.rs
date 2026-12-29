@@ -144,7 +144,7 @@ pub(crate) fn specs() -> Reply {
 /// gone is refused, not sent to the main tree.
 #[test]
 fn an_extenders_session_works_in_its_worktree() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -196,7 +196,7 @@ fn an_extenders_session_works_in_its_worktree() {
 /// commit that runs a hook, and one on a branch that is not the worktree's own.
 #[test]
 fn work_in_the_sessions_worktree_needs_no_judge() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();
@@ -215,7 +215,7 @@ fn work_in_the_sessions_worktree_needs_no_judge() {
     };
     let commit = |files: &[&str]| {
         let args = json!({"action": "commit", "root": "my-site", "files": files, "summary": "Work"});
-        ("run_tool".to_string(), crate::plan_mode::lazy("vcs", args))
+        ("vcs".to_string(), args)
     };
     let go_in = |session: &Session, mode: Mode, act: &(String, serde_json::Value)| {
         let skill = calls(&[("skill".to_string(), json!({"name": "moqui-dev"}))]);
@@ -496,7 +496,7 @@ fn a_commands_files_come_back_as_an_edit() {
 
 #[test]
 fn a_worktrees_specs_are_asked_for_on_this_machine() {
-    if !crate::common::own_process() {
+    if !crate::common::in_checkout() || !crate::common::own_process() {
         return;
     }
     let gate = crate::plan_mode::gate();

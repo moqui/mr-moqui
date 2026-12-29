@@ -25,7 +25,8 @@
 //! ec.resource.getLastChange(location)      -> {isFile, size, versionName, date, userId, note} or null
 //! ec.resource.getChildChanges(location)    -> [{name, isFile, size, versionName, date, userId, note}]
 //! ec.resource.getChangeLog(location, limit)-> [{versionName, previousVersionName, versionDate, userId, note, paths}]
-//! ec.resource.getTreeSize(location)        -> bytes
+//! ec.resource.getTreeSize(location, maxMillis) -> bytes; null when maxMillis is given and they are not counted by then
+//! ec.resource.getTreeFileCount(location)   -> files
 //! ec.resource.getContentAddress(location)  -> {kind, id, size, tag} or null: what a pinned revision is recorded by
 //! ec.resource.makeThumbnail(source, target, maxSize) -> {width, height, contentType} or null (not an image)
 //! ec.resource.makeStickerThumbnail(source, target, maxSide, thumbSize)
@@ -33,8 +34,8 @@
 //!                                             {reasonCode: badType | tooLarge, format, width, height}: a PNG, GIF or WebP
 //!                                             (its type read from its bytes), no side over maxSide (read from its header,
 //!                                             before it is decoded), decoded within a small memory limit
-//! ec.resource.makePdfPreview(source, target, maxSize) -> {width, height, pages, contentType} or null (no PDF engine,
-//!                                             or the PDF does not open: logged)
+//! ec.resource.makePdfPreview(source, target, maxSize, page) -> {width, height, pages, contentType} or null (no PDF
+//!                                             engine, or the PDF does not open: logged)
 //! ec.resource.readSheetPreview(location, sheetName, maxRows, maxCols)
 //!                                          -> {sheetNames, sheetName, rows, truncated} or null (not a spreadsheet)
 //! ec.resource.readSheet(source, options)   -> {sheetNames, sheetName, rows: [[text]], rowNumbers} or null (not a
@@ -56,11 +57,13 @@
 
 #[cfg(feature = "image")]
 use std::io::Cursor;
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use super::{method, with_ec, Call, HostError, Method, Ret};
 use crate::context::{ResourceChange, VersionAuthor};
@@ -105,7 +108,11 @@ macro_rules! files_js {
     ec.resource.getLastChange = (location) => host.filesLastChange(String(location));
     ec.resource.getChildChanges = (location) => host.filesChildChanges(String(location));
     ec.resource.getChangeLog = (location, limit) => host.filesChangeLog(String(location), limit == null ? 100 : Number(limit));
-    ec.resource.getTreeSize = (location) => host.filesTreeSize(String(location));
+    ec.resource.getTreeSize = (location, maxMillis) =>
+        maxMillis == null
+            ? host.filesTreeSize(String(location))
+            : host.filesTreeSize(String(location), Number(maxMillis));
+    ec.resource.getTreeFileCount = (location) => host.filesTreeFileCount(String(location));
     ec.resource.getContentAddress = (location) => host.filesContentAddress(String(location));
     ec.resource.imageAvailable = host.filesImageAvailable();
     Object.defineProperty(ec.service, "ssoAvailable", {get: () => host.filesSsoAvailable()});
@@ -113,8 +120,9 @@ macro_rules! files_js {
         host.filesThumbnail(String(source), String(target), maxSize == null ? 256 : Number(maxSize));
     ec.resource.makeStickerThumbnail = (source, target, maxSide, thumbSize) =>
         host.filesStickerThumbnail(String(source), String(target), maxSide == null ? 512 : Number(maxSide), thumbSize == null ? 128 : Number(thumbSize));
-    ec.resource.makePdfPreview = (source, target, maxSize) =>
-        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize));
+    ec.resource.makePdfPreview = (source, target, maxSize, page) =>
+        host.filesPdfPreview(String(source), String(target), maxSize == null ? 1024 : Number(maxSize),
+            page == null ? 1 : Number(page));
     ec.resource.readSheetPreview = (location, sheetName, maxRows, maxCols) =>
         host.filesSheetPreview(String(location), sheetName == null ? "" : String(sheetName),
             maxRows == null ? 100 : Number(maxRows), maxCols == null ? 26 : Number(maxCols));
@@ -166,7 +174,8 @@ pub(super) static METHODS: &[Method] = &[
     method!("tools", "filesLastChange", [Text], files_last_change),
     method!("tools", "filesChildChanges", [Text], files_child_changes),
     method!("tools", "filesChangeLog", [Text, Number], files_change_log),
-    method!("tools", "filesTreeSize", [Text], files_tree_size),
+    method!("tools", "filesTreeSize", [Text, OptNumber], files_tree_size),
+    method!("tools", "filesTreeFileCount", [Text], files_tree_file_count),
     method!("tools", "filesContentAddress", [Text], files_content_address),
     method!("tools", "filesImageAvailable", [], None, leaf, files_image_available),
     method!("tools", "filesSsoAvailable", [], None, leaf, files_sso_available),
@@ -177,7 +186,12 @@ pub(super) static METHODS: &[Method] = &[
         [Text, Text, Number, Number],
         files_sticker_thumbnail
     ),
-    method!("tools", "filesPdfPreview", [Text, Text, Number], files_pdf_preview),
+    method!(
+        "tools",
+        "filesPdfPreview",
+        [Text, Text, Number, Number],
+        files_pdf_preview
+    ),
     method!(
         "tools",
         "filesSheetPreview",
@@ -509,10 +523,26 @@ fn files_content_type(call: &mut Call<'_>) -> Result<Ret, HostError> {
     ))
 }
 
+/// `getTreeSize(location, maxMillis)`: the bytes of every file under a location. When there are too many files to count
+/// that is an error, so a quota is never judged by part of a drive; with `maxMillis` it is null, as it is when they were
+/// not counted in that time, for a page that shows the size.
 fn files_tree_size(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let location = call.text_or_empty(0);
-    let size = with_resources(|resources| resources.tree_size(&location))?;
-    Ok(Ret::Value(Value::I64(i64::try_from(size).unwrap_or(i64::MAX))))
+    let within = call.number(1);
+    // a minute is the longest a page waits
+    let until = within.map(|millis| Instant::now() + Duration::from_millis(millis.clamp(0.0, 60_000.0) as u64));
+    let mut walk = SizeWalk::new(SizeWalk::MAX_ENTRIES, until);
+    let size = with_resources(|resources| resources.tree_size_within(&location, &mut walk));
+    if within.is_some() && size.is_err() && walk.stopped() {
+        return Ok(Ret::Value(Value::Null));
+    }
+    Ok(Ret::Value(Value::I64(i64::try_from(size?).unwrap_or(i64::MAX))))
+}
+
+fn files_tree_file_count(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let location = call.text_or_empty(0);
+    let count = with_resources(|resources| resources.tree_file_count(&location))?;
+    Ok(Ret::Value(Value::I64(i64::try_from(count).unwrap_or(i64::MAX))))
 }
 
 /// `getContentAddress(location)`: what the storage names the content by, for a reader to pin
@@ -534,20 +564,19 @@ fn files_content_address(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::Map(map)))
 }
 
-/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the bytes
-/// are not an image this build decodes.
+/// A PNG thumbnail of the image at `source`, no side longer than `max_size`, written to `target`. Null when the file is
+/// not an image this build decodes, or is past the image services' limits.
 fn files_thumbnail(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
-    let bytes = with_resources(|resources| resources.get(&source)?.read_bytes())?;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let max = if max_size.is_finite() && max_size >= 1.0 {
         (max_size as u32).min(4096)
     } else {
         256
     };
-    let Some(Thumbnail { width, height, png }) = thumbnail_png(&bytes, max) else {
+    let Some(Thumbnail { width, height, png }) = thumbnail_at(&source, max)? else {
         return Ok(Ret::Value(Value::Null));
     };
     with_resources(|resources| resources.write_bytes(&target, &png))?;
@@ -636,9 +665,99 @@ pub(crate) enum Sticker {
     },
 }
 
-/// A sticker's picture: its format from its bytes, its sides from its header, and only then its decode, within limits.
+/// The work's name ([`crate::apart`]).
+#[cfg(feature = "image")]
+pub(crate) const APART_STICKER: &str = "sticker";
+
+/// [`sticker_here`] in a process of its own, where there is one; one that gives no answer refuses the sticker.
 #[cfg(feature = "image")]
 pub(crate) fn sticker_thumbnail(bytes: &[u8], max_side: u32, thumb_size: u32) -> Sticker {
+    if !crate::apart::on() {
+        return sticker_here(bytes, max_side, thumb_size);
+    }
+    let args = serde_json::json!({"maxSide": max_side, "thumbSize": thumb_size});
+    let time = std::time::Duration::from_secs(20);
+    let read = || -> Result<Sticker, moqui_lib::error::Error> {
+        let mut reading = crate::apart::read(APART_STICKER, &args, bytes, time, None)?;
+        let answer = reading.answer()?;
+        let side = |name: &str| answer[name].as_u64().and_then(|side| u32::try_from(side).ok());
+        let format = ["png", "gif", "webp"]
+            .into_iter()
+            .find(|known| answer["format"] == *known);
+        let (width, height) = (side("width"), side("height"));
+        match (format, width, height, side("thumbWidth"), side("thumbHeight")) {
+            (Some(format), Some(width), Some(height), Some(thumb_width), Some(thumb_height)) => Ok(Sticker::Made {
+                format,
+                width,
+                height,
+                thumb: Thumbnail {
+                    width: thumb_width,
+                    height: thumb_height,
+                    png: reading.bytes()?,
+                },
+            }),
+            _ => Ok(Sticker::Refused {
+                reason: if answer["reason"] == "tooLarge" {
+                    "tooLarge"
+                } else {
+                    "badType"
+                },
+                format,
+                width,
+                height,
+            }),
+        }
+    };
+    read().unwrap_or(Sticker::Refused {
+        reason: "badType",
+        format: None,
+        width: None,
+        height: None,
+    })
+}
+
+/// The other side: check and scale the sticker in this process.
+#[cfg(feature = "image")]
+pub(crate) fn sticker_apart(
+    args: &serde_json::Value,
+    file: &[u8],
+    out: &mut moqui_helper::process::apart::Frames<'_>,
+) -> std::io::Result<()> {
+    let side = |name: &str| {
+        args[name]
+            .as_u64()
+            .and_then(|side| u32::try_from(side).ok())
+            .unwrap_or_default()
+    };
+    match sticker_here(file, side("maxSide"), side("thumbSize")) {
+        Sticker::Refused {
+            reason,
+            format,
+            width,
+            height,
+        } => crate::apart::answer(
+            out,
+            &serde_json::json!({"reason": reason, "format": format, "width": width, "height": height}),
+        ),
+        Sticker::Made {
+            format,
+            width,
+            height,
+            thumb,
+        } => {
+            crate::apart::answer(
+                out,
+                &serde_json::json!({"format": format, "width": width, "height": height, "thumbWidth": thumb.width,
+                    "thumbHeight": thumb.height}),
+            )?;
+            out.send(&thumb.png)
+        }
+    }
+}
+
+/// A sticker's picture: its format from its bytes, its sides from its header, and only then its decode, within limits.
+#[cfg(feature = "image")]
+fn sticker_here(bytes: &[u8], max_side: u32, thumb_size: u32) -> Sticker {
     use ::image::{ImageFormat, ImageReader, Limits};
     let refused = |reason, format, width, height| Sticker::Refused {
         reason,
@@ -714,11 +833,18 @@ pub(crate) struct Thumbnail {
     pub(crate) png: Vec<u8>,
 }
 
-/// The image in `bytes` scaled to fit `max` by `max` (never up), as PNG. It is decoded within the limits of
-/// `convert#Image`, so an image claiming huge sides is refused rather than allocated (SEC-SCR-09).
+/// The image at `location` as [`thumbnail_png`]. It is read and decoded within the limits of `convert#Image`, so an
+/// image claiming huge sides is refused rather than allocated (SEC-SCR-09), and a file that is no image is not read
+/// whole.
 #[cfg(feature = "image")]
-pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
-    let image = crate::service::decode_image(bytes)?;
+fn thumbnail_at(location: &str, max: u32) -> Result<Option<Thumbnail>, HostError> {
+    let image = with_resources(|resources| crate::service::decode_image(resources, location))?;
+    Ok(image.and_then(|image| thumbnail_png(image, max)))
+}
+
+/// `image` scaled to fit `max` by `max` (never up), as PNG.
+#[cfg(feature = "image")]
+fn thumbnail_png(image: ::image::DynamicImage, max: u32) -> Option<Thumbnail> {
     let small = if image.width() > max || image.height() > max {
         image.thumbnail(max, max)
     } else {
@@ -735,8 +861,8 @@ pub(crate) fn thumbnail_png(bytes: &[u8], max: u32) -> Option<Thumbnail> {
 
 /// No image decoder in this build (the `image` feature): no thumbnail.
 #[cfg(not(feature = "image"))]
-pub(crate) fn thumbnail_png(_bytes: &[u8], _max: u32) -> Option<Thumbnail> {
-    None
+fn thumbnail_at(_location: &str, _max: u32) -> Result<Option<Thumbnail>, HostError> {
+    Ok(None)
 }
 
 /// A whole number argument from a script, clamped to `min..=max`, else `default`.
@@ -749,16 +875,6 @@ fn bounded(number: f64, min: usize, max: usize, default: usize) -> usize {
     }
 }
 
-/// The bytes at `location`, or the error naming it, without throwing into the script.
-fn read_location(location: &str) -> Result<Result<Vec<u8>, crate::context::Error>, HostError> {
-    with_ec(|ec| {
-        ec.factory()
-            .resource()
-            .get(location)
-            .and_then(|found| found.read_bytes())
-    })
-}
-
 /// Log once per process that there is no PDF engine, so PDFs get no preview and no text.
 fn log_no_pdf_engine() {
     static LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -767,26 +883,28 @@ fn log_no_pdf_engine() {
     }
 }
 
-/// `makePdfPreview(source, target, maxSize)`: page 1 of the PDF at `source` as a PNG at `target`, no side longer than
-/// `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not open (logged by location).
+/// `makePdfPreview(source, target, maxSize, page)`: a page of the PDF at `source`, from 1 (the first by default), as a
+/// PNG at `target`, no side longer than `maxSize`. Null, with no error, when there is no PDF engine or the PDF does not
+/// open (logged by location). A page the PDF does not have writes nothing and is 0 by 0, with the pages there are.
 fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let source = call.text_or_empty(0);
     let target = call.text_or_empty(1);
     let max_size = call.number(2).unwrap_or_default();
+    let page = u32::try_from(bounded(call.number(3).unwrap_or_default(), 1, 1_000_000, 1)).unwrap_or(1);
     if !crate::screen::PdfRenderer::available() {
         log_no_pdf_engine();
         return Ok(Ret::Value(Value::Null));
     }
-    let bytes = match read_location(&source)? {
+    let bytes = match read_at_most(&source, crate::document::max_bytes() as u64) {
         Ok(bytes) => bytes,
         Err(err) => {
-            tracing::error!(location = %source, "PDF preview not made: {err}");
+            tracing::error!(location = %source, "PDF preview not made: {err:?}");
             return Ok(Ret::Value(Value::Null));
         }
     };
     let max = u32::try_from(bounded(max_size, 16, 4096, 1024)).unwrap_or(1024);
-    let preview = match crate::screen::PdfRenderer::preview(&bytes, true, max, 0, 0) {
-        Ok(preview) if !preview.png.is_empty() => preview,
+    let preview = match pdf_page(&bytes, page, max) {
+        Ok(preview) if !preview.png.is_empty() || page > preview.pages && preview.pages > 0 => preview,
         Ok(_) => {
             tracing::error!(location = %source, "PDF preview not made: the PDF has no pages");
             return Ok(Ret::Value(Value::Null));
@@ -796,13 +914,44 @@ fn files_pdf_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
             return Ok(Ret::Value(Value::Null));
         }
     };
-    with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    if !preview.png.is_empty() {
+        with_resources(|resources| resources.write_bytes(&target, &preview.png))?;
+    }
     let mut map = indexmap::IndexMap::default();
     map.insert("width".to_string(), Value::I64(i64::from(preview.width)));
     map.insert("height".to_string(), Value::I64(i64::from(preview.height)));
     map.insert("pages".to_string(), Value::I64(i64::from(preview.pages)));
     map.insert("contentType".to_string(), Value::string("image/png"));
     Ok(Ret::Value(Value::Map(map)))
+}
+
+/// One page of a PDF as a PNG that fits `max` pixels, with its size and the page count; no PNG for a page it does not
+/// have.
+fn pdf_page(bytes: &[u8], page: u32, max: u32) -> Result<crate::screen::PdfPreview, crate::context::Error> {
+    use crate::screen::{PdfPageRange, PdfRenderer, PdfStop};
+    if page <= 1 {
+        return PdfRenderer::preview(bytes, true, max, 0, 0);
+    }
+    let range = PdfPageRange {
+        from: page,
+        to: page,
+        images: 1,
+        draw_all: true,
+    };
+    let stop: PdfStop = std::sync::Arc::new(|| false);
+    // one character of its text: with none the engine reads no page
+    let mut read = PdfRenderer::pages(bytes, range, max, 1, &stop)?;
+    if let Some(drawn) = read.list.pop() {
+        (read.width, read.height) = png_size(&drawn.png).unwrap_or_default();
+        read.png = drawn.png;
+    }
+    Ok(read)
+}
+
+/// The sides of a PNG by its header.
+fn png_size(png: &[u8]) -> Option<(u32, u32)> {
+    let side = |at: usize| Some(u32::from_be_bytes(png.get(at..at + 4)?.try_into().ok()?));
+    Some((side(16)?, side(20)?))
 }
 
 /// `readSheetPreview(location, sheetName, maxRows, maxCols)`: the first rows of a sheet of the spreadsheet at
@@ -812,10 +961,10 @@ fn files_sheet_preview(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let sheet_name = call.text_or_empty(1);
     let max_rows = call.number(2).unwrap_or_default();
     let max_cols = call.number(3).unwrap_or_default();
-    let bytes = match read_location(&location)? {
+    let bytes = match read_at_most(&location, SHEET_MAX_BYTES as u64) {
         Ok(bytes) => bytes,
         Err(err) => {
-            tracing::error!(location = %location, "spreadsheet preview not made: {err}");
+            tracing::error!(location = %location, "spreadsheet preview not made: {err:?}");
             return Ok(Ret::Value(Value::Null));
         }
     };
@@ -936,28 +1085,53 @@ fn files_read_sheet(call: &mut Call<'_>) -> Result<Ret, HostError> {
 
 /// The bytes at `location`, read as a stream and refused once they pass `max`, so a large file is never read whole.
 fn read_at_most(location: &str, max: u64) -> Result<Vec<u8>, HostError> {
-    use std::io::Read as _;
-    let opened = with_ec(|ec| ec.factory().resource().open(location))?
-        .map_err(HostError::Context)?
-        .ok_or_else(|| HostError::message(format!("readSheet: no file at {location}")))?;
-    let mut bytes = Vec::new();
-    crate::resource::source::SourceReader::from(opened.source, 0)
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|err| HostError::message(format!("readSheet: {location} could not be read: {err}")))?;
+    let bytes = read_prefix(location, max.saturating_add(1))?;
     if bytes.len() as u64 > max {
         return Err(HostError::message(format!(
-            "The spreadsheet is larger than {} KiB",
+            "The file is larger than {} KiB",
             max / 1024
         )));
     }
     Ok(bytes)
 }
 
+/// Read only a bounded prefix, even when storage gives no length.
+fn read_prefix(location: &str, max: u64) -> Result<Vec<u8>, HostError> {
+    use std::io::Read as _;
+    let opened = with_ec(|ec| ec.factory().resource().open(location))?
+        .map_err(HostError::Context)?
+        .ok_or_else(|| HostError::message(format!("No file at {location}")))?;
+    let mut bytes = Vec::new();
+    crate::resource::source::SourceReader::from(opened.source, 0)
+        .take(max)
+        .read_to_end(&mut bytes)
+        .map_err(|err| HostError::message(format!("{location} could not be read: {err}")))?;
+    Ok(bytes)
+}
+
+fn text_prefix(location: &str, max_chars: usize) -> Result<String, HostError> {
+    let bytes = read_prefix(location, (max_chars as u64).saturating_mul(4))?;
+    Ok(String::from_utf8_lossy(&bytes).chars().take(max_chars).collect())
+}
+
 /// The extensions of the spreadsheets [`files_extract_text`] reads. An xls is not read (`spreadsheet_guard.rs`).
 const SHEET_EXTENSIONS: [&str; 4] = ["xlsx", "xlsm", "xlsb", "ods"];
 /// The pages of a PDF whose text is extracted.
 const TEXT_PAGES: u32 = 50;
+
+/// The key a file's text is kept by. A tighter input policy must apply even to a cache-only lookup, and a text that an
+/// older reader gave is not used. A period is never part of a caller-supplied key, so an unscoped lookup cannot name
+/// this entry.
+fn text_key(cache_key: &str, extension: &str, max_chars: usize) -> String {
+    let most = crate::document::max_bytes();
+    if crate::document::office_text(extension) {
+        format!("{cache_key}.{most}.{max_chars}.r{}", crate::document::TEXT_VERSION)
+    } else if extension == "pdf" {
+        format!("{cache_key}.{most}.{max_chars}")
+    } else {
+        cache_key.to_string()
+    }
+}
 
 /// `extractText(location, cacheKey, maxChars, cacheOnly)`: the text of the PDF, spreadsheet or text file at
 /// `location`, at most `maxChars`. It is kept in `runtime://tmp/file-text/<cacheKey>.txt`, or a `.none` marker when
@@ -979,12 +1153,20 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
             "extractText needs a cacheKey of letters, digits, - and _",
         ));
     }
+    let max_chars = bounded(max_chars, 1, 1_000_000, 100_000);
+    let name = location.rsplit('/').next().unwrap_or("");
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    let limited = extension == "pdf" || crate::document::office_text(&extension);
+    let cache_key = text_key(&cache_key, &extension, max_chars);
     let kept = format!("runtime://tmp/file-text/{cache_key}.txt");
     let none = format!("runtime://tmp/file-text/{cache_key}.none");
     let exists = |location: &str| with_ec(|ec| ec.factory().resource().get(location).is_ok_and(|found| found.exists()));
     if exists(&kept)? {
-        if let Ok(text) = read_location(&kept)? {
-            return Ok(Ret::Value(Value::string(String::from_utf8_lossy(&text).into_owned())));
+        if let Ok(text) = text_prefix(&kept, max_chars) {
+            return Ok(Ret::Value(Value::string(text)));
         }
     }
     if exists(&none)? {
@@ -993,46 +1175,49 @@ fn files_extract_text(call: &mut Call<'_>) -> Result<Ret, HostError> {
     if cache_only {
         return Ok(Ret::Value(Value::Null));
     }
-    let max_chars = bounded(max_chars, 1, 1_000_000, 100_000);
-    let name = location.rsplit('/').next().unwrap_or("");
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, ext)| ext.to_ascii_lowercase())
-        .unwrap_or_default();
     let extracted: Result<String, String> = if extension == "pdf" {
         if crate::screen::PdfRenderer::available() {
-            read_location(&location)?
-                .map_err(|err| err.message().to_string())
-                .and_then(|bytes| {
-                    crate::screen::PdfRenderer::preview(&bytes, false, 0, TEXT_PAGES, max_chars)
-                        .map(|preview| preview.text)
-                        .map_err(|err| err.message().to_string())
-                })
+            let bytes = read_at_most(&location, crate::document::max_bytes() as u64)?;
+            // A browser failure is temporary. Leave no marker so a later job can retry.
+            let preview = crate::screen::PdfRenderer::preview(&bytes, false, 0, TEXT_PAGES, max_chars)
+                .map_err(HostError::Context)?;
+            Ok(preview.text)
         } else {
             log_no_pdf_engine();
-            Ok(String::new())
+            // The engine may become available later. Do not leave a negative cache entry.
+            return Ok(Ret::Value(Value::string("")));
         }
     } else if SHEET_EXTENSIONS.contains(&extension.as_str()) {
-        let bytes = read_location(&location)?.map_err(|err| err.message().to_string());
-        match bytes.map(|bytes| sheet_text(&bytes, max_chars)) {
-            Ok(Ok(text)) => Ok(text),
-            Ok(Err(SheetTextError::Busy(err))) => {
+        let bytes = read_at_most(&location, SHEET_MAX_BYTES as u64)?;
+        match sheet_text(&bytes, max_chars) {
+            Ok(text) => Ok(text),
+            Err(SheetTextError::Busy(err)) => {
                 // not read for want of a slot: nothing is kept, so the next index run reads it again
                 return Err(HostError::message(format!(
                     "extractText: {location} not read now: {err}"
                 )));
             }
-            Ok(Err(SheetTextError::Unreadable(err))) | Err(err) => Err(err),
+            Err(SheetTextError::Unreadable(err)) => Err(err),
         }
-    } else if moqui_lib::resource::content_type_for_name(name).is_some_and(moqui_lib::resource::is_text_content_type) {
-        read_location(&location)?
-            .map_err(|err| err.message().to_string())
-            .map(|bytes| String::from_utf8_lossy(&bytes).chars().take(max_chars).collect())
+    } else if crate::document::office_text(&extension) {
+        let bytes = read_at_most(&location, crate::document::max_bytes() as u64)?;
+        match crate::document::extracted_text(name, "", &bytes, max_chars) {
+            Err(reason @ ("busy" | "timeout" | "canceled" | "limit")) => {
+                return Err(HostError::message(format!(
+                    "extractText: {location} not read now: {reason}"
+                )))
+            }
+            result => result.map_err(str::to_owned),
+        }
+    } else if moqui_lib::resource::is_editable_text_name(name) {
+        Ok(text_prefix(&location, max_chars)?)
     } else {
         return Ok(Ret::Value(Value::string("")));
     };
     let text = match extracted {
-        Ok(text) => text.trim().to_string(),
+        Ok(text) if limited || SHEET_EXTENSIONS.contains(&extension.as_str()) => text.trim().to_string(),
+        // Plain text previews preserve indentation and line breaks.
+        Ok(text) => text,
         Err(err) => {
             tracing::error!(location = %location, "text not extracted: {err}");
             String::new()
@@ -1318,6 +1503,37 @@ fn files_check_grant(call: &mut Call<'_>) -> Result<Ret, HostError> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn file_text_prefix_honors_character_and_stream_limits() {
+        let ctx = crate::context::ExecutionContextFactory::test_context();
+        let _entered = ctx.enter();
+        let dir = ScratchDir::new("file-text");
+        let path = dir.0.join("sample.txt");
+        let text = "📝é report";
+        std::fs::write(&path, text).unwrap();
+        let location = format!("file://{}", path.display());
+        assert_eq!(text_prefix(&location, 2).unwrap(), "📝é");
+        assert_eq!(read_prefix(&location, 4).unwrap(), "📝".as_bytes());
+        assert!(read_at_most(&location, 4).is_err());
+        assert_eq!(read_at_most(&location, text.len() as u64).unwrap(), text.as_bytes());
+    }
+
+    /// A text kept by an older reader of Office files is read anew, and that of a PDF or a workbook is not.
+    #[test]
+    fn a_kept_office_text_is_of_this_reader() {
+        let ctx = crate::context::ExecutionContextFactory::test_context();
+        let _entered = ctx.enter();
+        let most = crate::document::max_bytes();
+        let version = crate::document::TEXT_VERSION;
+        for name in ["docx", "odt", "pptx", "odp", "epub", "rtf"] {
+            assert_eq!(text_key("k", name, 4000), format!("k.{most}.4000.r{version}"), "{name}");
+        }
+        assert_eq!(text_key("k", "pdf", 4000), format!("k.{most}.4000"));
+        for name in ["xlsx", "txt", ""] {
+            assert_eq!(text_key("k", name, 4000), "k", "{name}");
+        }
+    }
+
     /// A source whose bytes fail part way, as a file whose storage goes away while it is read.
     struct FailingSource;
 
@@ -1536,24 +1752,8 @@ mod tests {
     #[test]
     fn a_thumbnail_fits_the_box_and_keeps_the_aspect() {
         let image = ::image::RgbImage::from_pixel(400, 200, ::image::Rgb([10, 120, 200]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageRgb8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        let Thumbnail { width, height, png } = thumbnail_png(&png.into_inner(), 100).unwrap();
-        assert_eq!((width, height), (100, 50));
-        assert!(png.starts_with(b"\x89PNG"));
-        assert!(thumbnail_png(b"not an image", 100).is_none());
-    }
-
-    #[cfg(feature = "image")]
-    #[test]
-    fn a_thumbnail_is_not_made_of_an_image_with_a_side_over_the_decode_limit() {
-        let image = ::image::GrayImage::from_pixel(30_001, 1, ::image::Luma([0]));
-        let mut png = Cursor::new(Vec::new());
-        ::image::DynamicImage::ImageLuma8(image)
-            .write_to(&mut png, ::image::ImageFormat::Png)
-            .unwrap();
-        assert!(thumbnail_png(&png.into_inner(), 100).is_none());
+        let made = thumbnail_png(::image::DynamicImage::ImageRgb8(image), 100).unwrap();
+        assert_eq!((made.width, made.height), (100, 50));
+        assert!(made.png.starts_with(b"\x89PNG"));
     }
 }

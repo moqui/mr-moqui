@@ -215,6 +215,10 @@ fn export_data_grid(parameters: &BTreeMap<String, Value>, facade: &EntityFacade)
         );
         return none();
     }
+    // the rows of any entity, or of a query, in a file: asked for when it is taken, a query's runner open or not
+    if !moqui_core::service::require_recent_auth() {
+        return none();
+    }
     match grid::export(
         facade,
         &source,

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Data Steward, Report Recipient and User decide from shared figures"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Datasets, definitions, alerts and delivery. Screens: Dashboards (tools).</description>
+    <activity id="aax68" actors="DataSteward">
+        <action>defines what a dataset holds, who may use it and which rows each sees</action>
+    </activity>
+    <activity id="apfwp" actors="DataSteward">
+        <action>admits it for use once its checks pass, or retires it</action>
+    </activity>
+    <activity id="aeouu" actors="User">
+        <action>defines a query, a chart or a dashboard from it</action>
+    </activity>
+    <activity id="a7089" actors="User">
+        <action>saves the definition as a new version, and shares it with a group</action>
+    </activity>
+    <activity id="azhd4" actors="User">
+        <action>reads a dashboard and goes from a figure to the records behind it</action>
+    </activity>
+    <activity id="auvai" actors="User">
+        <action>records what happened at a point in time</action>
+    </activity>
+    <break/>
+    <activity id="anjkk" actors="User">
+        <action>records when a report goes to whom</action>
+    </activity>
+    <activity id="afrez" actors="ReportRecipient">
+        <action>receives the report</action>
+    </activity>
+    <activity id="af5kf" actors="User">
+        <condition>If a recipient did not get it</condition>
+        <action>reviews why, and sends it to them again</action>
+    </activity>
+    <activity id="af5ih" actors="User">
+        <action>records the limit at which someone is to be told</action>
+    </activity>
+    <activity id="at7fb" actors="ReportRecipient">
+        <condition>If the limit is crossed</condition>
+        <action>receives the alert, and hears when it is over</action>
+    </activity>
+    <activity id="ayomb" actors="User">
+        <action>has a list they saved sent to them or stored, at the times they set</action>
+    </activity>
+    <activity id="azush" actors="DataSteward">
+        <condition>If definitions are kept with code</condition>
+        <action>keeps them the same in a repository</action>
+    </activity>
+</process-story>

@@ -22,7 +22,7 @@
 //! form's `field-ref`s, a relationship's or view member's `key-map` that names it in its `field-name` or `related`,
 //! and in data files a record's attribute of the field, or a value that is the service's name.
 //!
-//! It rewrites the HEMP links that name one of them by its index id (plans/Dev-HEMP.md §3.5, H32): a `<link
+//! It rewrites the HEMP links that name one of them by its index id (plans/archive/Dev-HEMP.md §3.5, H32): a `<link
 //! artifact="...">` in a `hemp/` file (an outline's or interface's `maps`, a process outline's `implements`, an
 //! overlap's `existing`) and a board element's `artifact:` link, found by the index's `hemp-` references to the exact
 //! id ([`hemp_links`]). A tag names a HEMP item, not the artifact it is on, so it has no edit: its comment stays before
@@ -43,7 +43,7 @@
 //!   a HEMP file or board is read as any other, so a mention in its prose (a description, a board's text) refuses it;
 //!   a file that cannot be read, is not UTF-8 or is too large refuses it too;
 //! - when an edit would land in an upstream component while the upstream lock applies. The model-only boot knows the
-//!   split from the conf (`dev-aide@site-component`, `dev-aide@allow-upstream-edits`), not from the database's
+//!   split from the conf (`dev-aide@site-component`, `dev-aide@developed-default`, `dev-aide@allow-upstream-edits`), not from the database's
 //!   settings: with no site component in the conf, a rename that would edit more than one component is refused, as it
 //!   cannot tell which is upstream.
 
@@ -810,7 +810,8 @@ fn references(
     Ok(())
 }
 
-/// Each HEMP link to one of `ids` (plans/Dev-HEMP.md §3.5, H32), by the index's `hemp-` references to the exact id: a
+/// Each HEMP link to one of `ids` (plans/archive/Dev-HEMP.md §3.5, H32), by the index's `hemp-` references to the exact
+/// id: a
 /// `<link>`'s `artifact` in a `hemp/` file, or the `link` of a board's element (`artifact:<index id>`). A link writes
 /// the whole index id ([`ToKind::Id`]), so the edit is of the name at its end (a field's or parameter's after its
 /// owner, a service's whole name after `service:`), and nothing else of the file changes; a board's JSON stays valid,
@@ -1728,7 +1729,7 @@ fn check_upstream<'a>(
         if !sites.is_empty() && !sites.contains(&component) {
             return Err(format!(
                 "rename refused: {} is in the upstream component {}, and upstream components are locked \
-                 (dev-aide@site-component is {}; dev-aide@allow-upstream-edits)",
+                 (dev-aide@site-component is {}; dev-aide@developed-default is false)",
                 path.display(),
                 if component.is_empty() { "of none" } else { &component },
                 sites.join(", ")

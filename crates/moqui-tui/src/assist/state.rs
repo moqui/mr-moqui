@@ -98,7 +98,16 @@ pub struct Run {
 impl Run {
     /// Paused for its user; one that waits for a command, its workers, or a page in the browser, goes on by itself.
     pub fn waits_for_user(&self) -> bool {
-        let alone = ["wait", "AgpsWait", "page", "AgpsPage", "worker", "AgpsWorker"];
+        let alone = [
+            "wait",
+            "AgpsWait",
+            "page",
+            "AgpsPage",
+            "worker",
+            "AgpsWorker",
+            "watch",
+            "AgpsWatch",
+        ];
         is_paused(&self.state) && !alone.contains(&self.pause_kind.as_str())
     }
 }
@@ -109,7 +118,7 @@ pub struct Change {
     pub label: String,
     pub current: String,
     pub proposed: String,
-    /// A value a screen's tool is given, not a change of one.
+    /// A value a screen's tool is given or a screen write posts, not a change of one.
     pub given: bool,
     /// Where such a value comes from when the call does not give it.
     pub origin: String,
@@ -147,6 +156,8 @@ pub struct Approval {
     pub plan: Option<PlanCard>,
     /// Why Auto-approve asks for it, or empty.
     pub auto: String,
+    /// How many hidden characters are in what is approved, and which, or empty.
+    pub hidden: String,
     /// The card of a screen's tool or of a landing, for [`super::tool::card_lines`].
     pub tool: Option<Value>,
 }
@@ -280,6 +291,8 @@ pub struct Thread {
     pub context_version: u64,
     /// The tool the active run calls now, for the status line.
     pub tool: Option<String>,
+    /// The model that judges in Auto-approve loads, which the call waits for.
+    pub judge_loading: bool,
     /// The agent the conversation is with, once the server said it.
     pub agent_id: String,
     /// The mode chosen; empty is Manual.
@@ -288,6 +301,9 @@ pub struct Thread {
     pub mode_told: String,
     /// The modes there are, once the server said it; empty for none.
     pub modes: Option<Vec<String>>,
+    /// Whether it is private, as the server says; and chosen for the conversation that the first message makes.
+    pub private: Option<super::private::Private>,
+    pub private_new: bool,
     pub plan: Option<Plan>,
     /// The call Auto-approve denied last: its approval's id, and the call's line with the reason, until it is allowed once.
     pub denied: Option<(String, String)>,
@@ -383,7 +399,7 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
                     .unwrap_or_else(|| text(change, "field")),
                 current: text(change, "current"),
                 proposed: text(change, "proposed"),
-                given: text(card, "targetKind") == "screen-tool",
+                given: text(card, "targetKind") == "screen-tool" || !text(change, "origin").is_empty(),
                 origin: text(change, "origin"),
                 folded: change["folded"] == true,
                 more: change["more"] == true,
@@ -395,6 +411,11 @@ fn approval_of(card: &Value, run_id: &str) -> Approval {
         can_edit: card.get("canEdit").and_then(Value::as_bool).unwrap_or(false),
         plan: PlanCard::of(card),
         auto: card.get("auto").map(|auto| text(auto, "reason")).unwrap_or_default(),
+        hidden: match number(&card["hidden"], "count") {
+            0 => String::new(),
+            1 => format!("1 hidden character in this: {}", text(&card["hidden"], "names")),
+            count => format!("{count} hidden characters in this: {}", text(&card["hidden"], "names")),
+        },
         tool: matches!(text(card, "targetKind").as_str(), "screen-tool" | "landing").then(|| card.clone()),
     }
 }
@@ -432,7 +453,12 @@ fn handoff_of(card: &Value) -> Handoff {
         values: list(card, "values")
             .map(|value| {
                 let label = Some(text(value, "label")).filter(|l| !l.is_empty());
-                (label.unwrap_or_else(|| text(value, "field")), text(value, "value"))
+                // with marks for what is hidden in it
+                let shown = Some(text(value, "shown")).filter(|shown| !shown.is_empty());
+                (
+                    label.unwrap_or_else(|| text(value, "field")),
+                    shown.unwrap_or_else(|| text(value, "value")),
+                )
             })
             .collect(),
         status: "watching".into(),
@@ -476,11 +502,15 @@ impl Thread {
             );
             self.mode_is(&text(&conversation, "mode"));
         }
+        if let Some(private) = conversation.get("private").filter(|private| private.is_object()) {
+            self.private = Some(super::private::Private::of(private));
+            self.private_new = false;
+        }
         if let Some(plan) = json.get("plan") {
             self.plan = plan.is_object().then(|| Plan::over(self.plan.as_ref(), plan, ""));
         }
         let mut items: Vec<Item> = Vec::new();
-        let mut results: BTreeMap<String, (&str, String)> = BTreeMap::new();
+        let mut results: BTreeMap<String, (&str, &Value)> = BTreeMap::new();
         for item in list(json, "items") {
             let role = match text(item, "role").as_str() {
                 "user" => Role::User,
@@ -492,7 +522,7 @@ impl Thread {
                             true => refused(part).unwrap_or("failed"),
                             false => "done",
                         };
-                        results.insert(text(part, "toolCallId"), (status, brief_of(part)));
+                        results.insert(text(part, "toolCallId"), (status, part));
                     }
                     continue;
                 }
@@ -502,6 +532,16 @@ impl Thread {
                     "text" => Some(Part::Text(text(part, "text"))),
                     // a terminal names a file or an image: the drawer shows it
                     "file" => Some(Part::Text(format!("[attached {}]", text(part, "fileName")))),
+                    "document" => {
+                        let name = text(part, "fileName");
+                        let reason = text(part, "reasonCode");
+                        let reference = text(part, "ref");
+                        Some(Part::Text(if reason.is_empty() {
+                            format!("[{name} · /cite {reference}]")
+                        } else {
+                            format!("[{name} unavailable · {reason}]")
+                        }))
+                    }
                     "tool-call" => Some(Part::Step(Step {
                         tool_call_id: text(part, "toolCallId"),
                         name: text(part, "name"),
@@ -548,9 +588,9 @@ impl Thread {
         for item in &mut items {
             for part in &mut item.parts {
                 if let Part::Step(step) = part {
-                    if let Some((status, brief)) = results.remove(&step.tool_call_id) {
+                    if let Some((status, result)) = results.remove(&step.tool_call_id) {
                         step.status = status.to_string();
-                        step.brief = brief;
+                        step.brief = brief_of(step, result);
                     }
                 }
             }
@@ -902,10 +942,12 @@ impl Thread {
                 let status = refused(&p).filter(|_| failed).map_or(status, str::to_string);
                 if let Some(step) = self.step_mut(&text(&p, "toolCallId")) {
                     step.status = status;
-                    step.brief = brief_of(&p);
+                    step.brief = brief_of(step, &p);
                 }
                 self.tool = None;
+                self.judge_loading = false;
             }
+            "auto.loading" => self.judge_loading = p["loading"] == true,
             "input.folded" => {
                 let input = text(&p, "inputId");
                 match self.queued.iter().position(|entry| entry.input_id == input) {
@@ -1108,6 +1150,7 @@ impl Thread {
             self.active_run = None;
         }
         self.tool = None;
+        self.judge_loading = false;
     }
 
     /// The active run.
@@ -1127,11 +1170,15 @@ impl Thread {
                 "wait" | "AgpsWait" => "Waiting for the command to end",
                 "worker" | "AgpsWorker" if self.tasks.iter().any(|task| task.asks) => "A worker waits for you",
                 "worker" | "AgpsWorker" => "Waiting for its workers",
+                "watch" | "AgpsWatch" => "Waiting for a change",
                 "page" | "AgpsPage" => "Working",
                 _ if run.state == "TASK_STATE_AUTH_REQUIRED" => "Waiting for your approval",
                 _ => "Waiting for your answer",
             }
             .to_string();
+        }
+        if self.judge_loading {
+            return "Loading the model that judges".to_string();
         }
         match &self.tool {
             Some(tool) if !tool.is_empty() => format!("Working: {tool}"),
@@ -1249,10 +1296,78 @@ fn follow_of(kind: &str, p: &Value) -> Option<Follow> {
     })
 }
 
+/// Show the receipt's locations, never the document body or an arbitrary tool's text.
+fn document_brief(step: &Step, result: &Value) -> Option<String> {
+    if step.tool_call_id.is_empty() || result["isError"] == true {
+        return None;
+    }
+    let receipt = result.get("text")?.as_str()?.trim_start();
+    if !receipt.starts_with('{') {
+        return None;
+    }
+    let note: Value = serde_json::from_str(receipt).ok()?;
+    let reference = note["documentRef"].as_str()?;
+    if !super::document_reference(reference) || note["callId"].as_str()? != result["toolCallId"].as_str()? {
+        return None;
+    }
+    let args: Value = serde_json::from_str(&step.arguments).ok()?;
+    let nested;
+    let (name, params) = if step.name == "run_tool" {
+        let params = match &args["parameters"] {
+            Value::String(raw) => {
+                nested = serde_json::from_str::<Value>(raw).ok()?;
+                &nested
+            }
+            params => params,
+        };
+        (args["name"].as_str()?.trim(), params)
+    } else {
+        (step.name.as_str(), &args)
+    };
+    if !matches!(name, "document_info" | "document_read" | "document_search") || params["ref"] != reference {
+        return None;
+    }
+    let citations = note["citations"].as_array()?;
+    let mut parts = vec![format!("/cite {reference}")];
+    for citation in citations.iter().take(3) {
+        if citation["cite"].as_str()?.split_once('.')?.0 != reference {
+            return None;
+        }
+        let fields = citation["at"].as_object()?;
+        let location = fields
+            .iter()
+            .filter(|(name, value)| {
+                name.len() <= 32
+                    && name.chars().all(|c| c.is_ascii_alphabetic())
+                    && (value.is_number()
+                        || value
+                            .as_array()
+                            .is_some_and(|v| v.len() == 2 && v.iter().all(Value::is_number))
+                        || (matches!(name.as_str(), "cells" | "member" | "section")
+                            && value.as_str().is_some_and(|s| {
+                                s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == ':')
+                            })))
+            })
+            .map(|(name, value)| format!("{name} {value}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !location.is_empty() {
+            parts.push(location);
+        }
+    }
+    if citations.len() > 3 || note["moreCitations"] == true {
+        parts.push("…".to_string());
+    }
+    if note["complete"] == false {
+        parts.push("partial".to_string());
+    }
+    Some(parts.join(" · "))
+}
+
 /// The short result of a tool's result, with the names of the images that came with it.
-fn brief_of(result: &Value) -> String {
+fn brief_of(step: &Step, result: &Value) -> String {
     let images = list(result, "images").map(|image| format!("image {}", text(image, "name")));
-    let brief = Some(text(result, "brief")).filter(|brief| !brief.is_empty());
+    let brief = document_brief(step, result).or_else(|| Some(text(result, "brief")).filter(|brief| !brief.is_empty()));
     brief.into_iter().chain(images).collect::<Vec<_>>().join(", ")
 }
 

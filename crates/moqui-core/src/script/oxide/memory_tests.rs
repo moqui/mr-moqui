@@ -150,9 +150,13 @@ fn a_runtime_its_peak_left_fragmented_starts_fresh() -> Result<(), Error> {
     let burst = "Array.prototype.kept = []; (function () { let all = []; \
                  for (let i = 0; i < 450000; i++) { const o = {a: i}; all.push(o); \
                  if (i % 1000 === 999) [].kept.push(o); } return all.length })()";
-    assert_eq!(value(burst)?, Value::I32(450000));
-    // the next outermost run past the sample interval sees it, collects, and drops the runtime
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    {
+        // A slow burst can itself cross the sample interval. Keep the runtime until the run that counts the survivors.
+        let _fragmentation = super::engine::suspend_fragmentation_for_cache_test();
+        assert_eq!(value(burst)?, Value::I32(450000));
+    }
+    // Make the peak visible to the next outermost run regardless of how long the burst took.
+    super::engine::sample_current_heap();
     assert_eq!(value("[].kept.length")?, Value::I32(450));
     assert!(shed() > before, "dropped as fragmented; other threads may also shed");
     assert_eq!(

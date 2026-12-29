@@ -44,6 +44,50 @@ fn the_settings_are_read_as_the_script_passes_them() {
 }
 
 #[test]
+fn auto_uses_a_vulkan_peer_unless_cpu_layers_are_fixed() {
+    let mut config = PlacementConfig {
+        device: "vulkan:1".into(),
+        ..PlacementConfig::default()
+    };
+    let peer = |cfg: &PlacementConfig| {
+        assert_eq!(cfg.device, "vulkan:1");
+        Some("vulkan:0".to_string())
+    };
+    for option in [None, Some("auto")] {
+        config.choose_second(option, peer);
+        assert_eq!(config.second_device.as_deref(), Some("vulkan:0"));
+        assert!(config.auto_vulkan_second);
+    }
+    config.choose_second(Some("auto"), |_| None);
+    assert_eq!(config.second_device, None);
+    config.cpu_expert_layers = Some(2);
+    config.choose_second(Some("auto"), peer);
+    assert_eq!(config.second_device, None);
+    for (option, expected) in [("none", None), ("", None), ("vulkan:3", Some("vulkan:3"))] {
+        config.choose_second(Some(option), |_| panic!("explicit choice needs no search"));
+        assert_eq!(config.second_device.as_deref(), expected);
+        assert!(!config.auto_vulkan_second);
+    }
+    config.device = "cuda:0".into();
+    config.choose_second(None, |_| Some("cuda:1".to_string()));
+    assert_eq!(config.second_device.as_deref(), Some("cuda:1"));
+    assert!(!config.auto_vulkan_second);
+}
+
+#[test]
+fn vulkan_peers_are_ranked_after_other_models_take_or_release_memory() {
+    let mut config = PlacementConfig::default();
+    let peers = |cfg: &PlacementConfig| {
+        cfg.vulkan_peer([("vulkan:1".into(), 10 * GIB), ("vulkan:2".into(), 9 * GIB)].into_iter())
+    };
+    assert_eq!(peers(&config).as_deref(), Some("vulkan:1"));
+    config.others.push(("vulkan:1".into(), (2 * GIB) as i64));
+    assert_eq!(peers(&config).as_deref(), Some("vulkan:2"));
+    config.others.push(("vulkan:1".into(), -(GIB as i64)));
+    assert_eq!(peers(&config).as_deref(), Some("vulkan:1"));
+}
+
+#[test]
 fn the_body_is_the_first_shard_or_the_one_named() {
     let dir = Path::new("/models/q");
     let files = vec![

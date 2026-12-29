@@ -16,6 +16,7 @@
 //! there; and `land` merges the branches of all the session's worktrees into their main trees ([`super::landing`]), which the
 //! user decides in every mode. Nothing here is pushed.
 
+// hemp: dev-aide:process/LandWorktree
 use std::sync::Mutex;
 
 use moqui_core::context::ExecutionContext;
@@ -58,7 +59,7 @@ fn conversation(ctx: &TurnContext<'_>) -> Result<String, ToolError> {
     })
 }
 
-fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
+pub(super) fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
     match approval::request(ctx, request) {
         Requested::Pause(pause) => ToolOutcome::Pause(pause),
         Requested::Approved(grant) => super::vcs::approved(ctx, &grant.approval_id, &request.args),
@@ -67,7 +68,7 @@ fn ask(ctx: &mut TurnContext<'_>, request: &ApprovalRequest) -> ToolOutcome {
 }
 
 /// What a person, or Auto-approve's judge, is told of the programs that git runs with an act.
-fn with_runs(request: &mut ApprovalRequest, runs: &[String], worktrees: Json) {
+pub(super) fn with_runs(request: &mut ApprovalRequest, runs: &[String], worktrees: Json) {
     if runs.is_empty() {
         return;
     }
@@ -176,6 +177,7 @@ impl Update {
 fn update_of(context: &Context, root: &str) -> Result<Option<Update>, ToolError> {
     let id = super::session_root(context, root)?;
     let worktree = context.root(&id).map_err(fault)?;
+    super::owned(context, worktree)?;
     let Some(main) = worktree.worktree_of.as_deref() else {
         return Err(ToolError::new(
             "no_worktree",
@@ -191,7 +193,19 @@ fn update_of(context: &Context, root: &str) -> Result<Option<Update>, ToolError>
             ),
         ));
     }
-    let main = context.root(main).map_err(fault)?;
+    // a worker's comes from its manager's worktree, which it began from and which its work lands in
+    let main = if context.worker {
+        let of_manager = context.manager.iter().find(|(of, _)| of == main);
+        let (_, tree) = of_manager.ok_or_else(|| {
+            ToolError::new(
+                "no_worktree",
+                format!("The agent that gave you this task has no worktree of {main} now: there is nothing to merge."),
+            )
+        })?;
+        context.root(tree).map_err(fault)?
+    } else {
+        context.root(main).map_err(fault)?
+    };
     let git = context.git();
     let (from, into) = (Tree::from(worktree), Tree::from(main));
     let branch = landing::branch_of(&git, &from)?;
@@ -242,8 +256,13 @@ pub(super) fn merge_main(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolO
         classification: Classification::Write,
         args: update.args(),
         summary: format!(
-            "Merge {} of the main tree's {} into {} in the worktree",
+            "Merge {} of {} {} into {} in the worktree",
             title::counted(count, "commit"),
+            if context.worker {
+                "the manager's"
+            } else {
+                "the main tree's"
+            },
             update.on,
             update.branch
         ),
@@ -287,9 +306,8 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
     }
     given.push(&update.head);
     let dir = &update.from.dir;
-    let out = git
-        .run(dir, Mode::Write, &given, &author_env(&context), None)
-        .map_err(fault)?;
+    let env = author_env(&context);
+    let out = git.run(dir, Mode::Write, &given, &env, None).map_err(fault)?;
     let root = context.root(&update.from.id).map_err(fault)?;
     audit_git(
         &context,
@@ -318,6 +336,11 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
     if landing::half_done(&git, dir).is_some() {
         let _ = git.run(dir, Mode::Write, &["merge", "--abort"], &[], None);
     }
+    // it was all committed before, and a merge that is not made moves no branch
+    let kept = format!("The work is still committed on {}.", update.branch);
+    if let Some(why) = crate::identity::refusal(&git, dir, &env, &out, &kept, "try again") {
+        return Err(ToolError::new("git", format!("Not merged: {why}")));
+    }
     Err(ToolError::new(
         "git",
         format!("git merge: {}", format!("{}{}", out.stdout, out.stderr).trim()),
@@ -330,8 +353,8 @@ pub(super) fn make_merge_main(ctx: &TurnContext<'_>, approval_id: &str, args: &J
 static LANDING: Mutex<()> = Mutex::new(());
 
 /// What lands, with the message of each merge commit.
-struct Landings {
-    all: Vec<Landing>,
+pub(super) struct Landings {
+    pub all: Vec<Landing>,
     messages: Vec<String>,
 }
 
@@ -352,7 +375,7 @@ impl Landings {
 }
 
 /// Work out the landing of every worktree of the session in its main tree, with `written` as the message of the merges.
-fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
+pub(super) fn look(context: &Context, written: &str) -> Result<Landings, ToolError> {
     let mut pairs = Vec::new();
     for (main, worktree) in &context.redirect {
         pairs.push(Pair {
@@ -390,6 +413,9 @@ fn message_of(args: &Json) -> String {
 pub(super) fn land(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError> {
     // as merge#Branch
     let context = session_context(ctx, Tier::Full)?;
+    for (_, worktree) in &context.redirect {
+        super::owned(&context, context.root(worktree).map_err(fault)?)?;
+    }
     let conversation = conversation(ctx)?;
     if let Some(root) = arg(args, "root") {
         let id = super::session_root(&context, root)?;
@@ -413,7 +439,10 @@ pub(super) fn land(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome
             "There is nothing to land: the main tree has every commit of the worktree's branch.",
         ));
     }
-    let specs = specs_of(&context, &ctx.user.user_id, &conversation, &landings.all);
+    let mut specs = specs_of(&context, &ctx.user.user_id, &conversation, &landings.all);
+    specs
+        .notes
+        .extend(super::workers::taken_notes(&context, &ctx.user.user_id, &conversation));
     let each: Vec<&Landing> = lands.iter().map(|(one, _)| *one).collect();
     let labels: Vec<String> = each.iter().map(|one| one.pair.into.label.clone()).collect();
     let request = ApprovalRequest {
@@ -501,7 +530,7 @@ fn merge_all(context: &Context, approval_id: &str, landings: &Landings) -> Json 
     let mut made: Vec<(&Landing, String)> = Vec::new();
     let mut failed: Option<(&Landing, NotMade)> = None;
     for (one, message) in &lands {
-        let result = one.make(&git, &env, message);
+        let result = one.make(&git, &env, message, approval::decided_by_person(approval_id));
         if let Ok(main) = context.root(&one.pair.into.id) {
             let mut detail = one.held(message);
             detail["approvalId"] = json!(approval_id);
@@ -538,11 +567,12 @@ fn merge_all(context: &Context, approval_id: &str, landings: &Landings) -> Json 
         };
         answer["failed"] = json!(format!("{} was not merged: {} {state}", one.pair.into.label, not.why));
         answer["notLanded"] = json!(rest);
-        answer["next"] = json!(if made.is_empty() {
+        let next = if made.is_empty() {
             "Nothing has landed. Tell the user why."
         } else {
             "Only a part has landed, and it stays: tell the user which, and what keeps the rest. Land again when that is solved."
-        });
+        };
+        answer["next"] = json!(crate::identity::next(&not.why, next));
     }
     if !made.is_empty() {
         answer["reload"] = reload(context, &made);
@@ -577,7 +607,7 @@ fn reload(context: &Context, made: &[(&Landing, String)]) -> Json {
 
 /// The specs of `conversation` that ran on exactly the tree that `landings` give, by the hash each run was kept with
 /// (`moqui.dev.DevAideSpecRun`), and what is to be said where there are none.
-fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
+pub(super) fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landing]) -> Specs {
     let mut specs = Specs::default();
     let rows = match spec_rows(context, user, conversation) {
         Ok(rows) => rows,
@@ -610,7 +640,9 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
         without: Vec<String>,
     }
     let mut trees: Vec<(String, Option<Now>)> = Vec::new();
-    let (mut others, mut elsewhere, mut not_looked) = (0, 0, 0);
+    let (mut others, mut elsewhere, mut not_looked, mut earlier) = (0, 0, 0, 0);
+    // what the whole tree's `moqui` is built from now: a run's spec hash covers only the components its specs need
+    let mut built_now: Option<Option<String>> = None;
     for row in &rows {
         let component = &row.run.component;
         if !trees.iter().any(|(name, _)| name == component) {
@@ -642,10 +674,19 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
         } else if !now.holds {
             elsewhere += 1;
         } else {
-            specs.runs.push(SpecRun {
+            let mut run = SpecRun {
                 without: now.without.clone(),
                 ..row.run.clone()
-            });
+            };
+            if run.clean {
+                let now = built_now
+                    .get_or_insert_with(|| session.moqui_hash(&git, context.settings.agent_build.disk_bytes()).ok());
+                if now.as_deref() != Some(row.built.as_str()) {
+                    (run.clean, run.earlier_clean) = (false, true);
+                    earlier += 1;
+                }
+            }
+            specs.runs.push(run);
         }
     }
     // the newest first in each
@@ -668,6 +709,13 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     left_out(others, "on another state of the files");
     left_out(elsewhere, "of specs whose tree holds nothing of what lands");
     left_out(not_looked, "of more components than are looked at");
+    if earlier > 0 {
+        specs.notes.push(format!(
+            "{} on a clean build of an earlier state of the Rust code, which they say nothing of: a file that moqui is built \
+             from is not as it was built then, in this tree or in another component's",
+            title::counted(earlier, "run")
+        ));
+    }
     if i64::try_from(rows.len()) == Ok(ROWS) {
         specs.notes.push(format!(
             "Runs before the last {ROWS} of this conversation are not looked at"
@@ -686,14 +734,20 @@ fn specs_of(context: &Context, user: &str, conversation: &str, landings: &[Landi
     specs
 }
 
-/// A kept spec run with the hash of the tree it was given.
-struct Kept {
-    run: SpecRun,
-    tree: String,
+/// A kept spec run with the hash of the tree it was given, and for a clean build's the hash of the files its `moqui` was built
+/// from.
+pub(super) struct Kept {
+    pub run: SpecRun,
+    pub tree: String,
+    pub built: String,
 }
 
 /// The spec runs kept for `conversation`, the newest first.
-fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Kept>, moqui_lib::error::Error> {
+pub(super) fn spec_rows(
+    context: &Context,
+    user: &str,
+    conversation: &str,
+) -> Result<Vec<Kept>, moqui_lib::error::Error> {
     let find = || {
         context
             .facade
@@ -721,10 +775,14 @@ fn spec_rows(context: &Context, user: &str, conversation: &str) -> Result<Vec<Ke
                 result: landing::plain(&text("resultText")),
                 ran: text("ranDate"),
                 // what is not known to be the server's is no evidence
-                agents_moqui: text("moquiOf") != super::specs::OF_SERVER,
+                worker: text("workerAgentId"),
+                agents_moqui: ![super::specs::OF_SERVER, super::specs::OF_CLEAN].contains(&text("moquiOf").as_str()),
+                clean: text("moquiOf") == super::specs::OF_CLEAN,
+                earlier_clean: false,
                 without: Vec::new(),
             },
             tree: text("treeHash"),
+            built: text("moquiHash"),
         }
     });
     Ok(each.collect())

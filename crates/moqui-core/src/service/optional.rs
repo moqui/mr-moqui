@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The optional call: a read a page can do without (Big-Reviews1 4.6, plans/big-reviews1/Framework.md A2-1). It runs in
+//! The optional call: a read a page can do without (Big-Reviews1 4.6, plans/archive/big-reviews1/Framework.md A2-1). It runs in
 //! a transaction of its own; when it refuses or fails its errors are taken back, its caller gets none of its results and
 //! goes on, and the answer says what kind of failure it was: a refusal, a sign-in or an authorization refusal, a fault,
 //! or a call not run because errors stood before it. `<service-call optional="true" failure-field="...">` and
@@ -115,14 +115,37 @@ pub const REASON_CHARS: usize = 300;
 /// The codes without an underscore that the services refuse with (`FAILED: ...`); any other code has one
 /// (`RECORD_UNAVAILABLE`). An exception's own prefix (a database's `ERROR: `, `SQL: `, `URL: `, `JSON: `) is never a code.
 /// Moved from `AdminCalls.js` `reasonOf`, which keeps a copy for its `read` (Q15).
-const SINGLE_WORD_CODES: [&str; 7] = [
-    "FORBIDDEN",
+const SINGLE_WORD_CODES: [&str; 30] = [
+    "ACTIVE",
+    "CANCELLED",
+    "CLOSED",
+    "COMPLETED",
+    "CONFLICT",
+    "EMPTY",
+    "EXPIRED",
     "FAILED",
+    "FORBIDDEN",
+    "GUEST",
     "INCOMPLETE",
+    "NONADDITIVE",
+    "ORGANIZATION",
+    "OUTSTANDING",
+    "OVERDUE",
+    "OVERLAP",
+    "PENDING",
+    "PRINTED",
     "PURGED",
+    "REFUSED",
+    "REVIEW",
     "SELF",
     "SETTLED",
+    "SHORTAGE",
+    "SHORTFALL",
+    "UNBALANCED",
+    "UNCONFIRMED",
     "UNPACKAGED",
+    "WAITLISTED",
+    "WITHDRAWN",
 ];
 
 /// Run `name` as an optional call. With errors standing it does not run, they stay, and the failure is
@@ -302,12 +325,41 @@ fn failure_of(kind: FailureKind, text: &str) -> Failure {
 /// The code a text starts with, after any `Error: ` a script's throw put before it: `RECORD_UNAVAILABLE` of
 /// `Error: RECORD_UNAVAILABLE: The record is not available`.
 pub fn coded_start(text: &str) -> Option<&str> {
+    let (code, after) = thrown_words(text).split_once(": ")?;
+    (is_code(code) && !after.trim().is_empty()).then_some(code)
+}
+
+/// The code a line starts with and its words: `CODE: words`, also as a script threw it (`Error: CODE: words`) and with the
+/// field it is about (`CODE[field]: words`, [`coded_field`]). None for a line without a code, which is a sentence as it stands.
+pub fn coded_line(line: &str) -> Option<(&str, &str)> {
+    let (head, words) = thrown_words(line).split_once(": ")?;
+    let (code, _) = code_and_field(head);
+    let words = words.trim_start();
+    (is_code(code) && !words.is_empty()).then_some((code, words))
+}
+
+/// The field that the code of a [`coded_line`] names: `title` of `VALUE_INVALID[title]: Write a title`.
+pub(crate) fn coded_field(line: &str) -> Option<&str> {
+    let (head, _) = thrown_words(line).split_once(": ")?;
+    let (code, field) = code_and_field(head);
+    field.filter(|_| is_code(code))
+}
+
+/// The code before a line's colon and the field in brackets after it.
+fn code_and_field(head: &str) -> (&str, Option<&str>) {
+    match head.strip_suffix(']').and_then(|head| head.split_once('[')) {
+        Some((code, field)) if !field.is_empty() && !field.contains(char::is_whitespace) => (code, Some(field)),
+        _ => (head, None),
+    }
+}
+
+/// `text` without the name a script error's text starts with, once for each script it was thrown through.
+pub(crate) fn thrown_words(text: &str) -> &str {
     let mut rest = text.trim_start();
     while let Some(after) = rest.strip_prefix("Error: ") {
         rest = after.trim_start();
     }
-    let (code, after) = rest.split_once(": ")?;
-    (is_code(code) && !after.trim().is_empty()).then_some(code)
+    rest
 }
 
 /// The first `CODE: words` in a text, anywhere in it, as `AdminCalls.js` `reasonOf` reads one: the code and its

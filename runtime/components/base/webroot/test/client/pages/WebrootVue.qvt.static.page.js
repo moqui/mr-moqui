@@ -629,6 +629,19 @@ test("a list's columns: default priorities, a column's need, and the columns a r
         [true, true, true, false, false, true]);
 });
 
+test("a link has a number of the screen's data as the server reads it in the user's locale, and a text as it is", () => {
+    const link = () => qvt.helpers.url("/a", { weight: 1.234, code: "1.234", sizes: [7.125, "x"] }, { page: 2 });
+    const before = [moqui.thousandSeparator, moqui.decimalSeparator];
+    try {
+        moqui.setNumberSeparators("de-DE");
+        assert.equal(link(), "/a?page=2&weight=1.2340&code=1.234&sizes=7.1250&sizes=x");
+        moqui.setNumberSeparators("en-US");
+        assert.equal(link(), "/a?page=2&weight=1.234&code=1.234&sizes=7.125&sizes=x");
+    } finally {
+        [moqui.thousandSeparator, moqui.decimalSeparator] = before;
+    }
+});
+
 test("the helpers a template calls", () => {
     const mq = qvt.helpers;
     assert.equal(mq.str(null), "");

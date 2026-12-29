@@ -37,13 +37,45 @@ package_name() {
     esac
 }
 
+# The README.txt's part on starting: a first start, which makes the seal, the database and the first administrator, or
+# with a database in the archive ($1 not empty) the unsealing of the one it has.
+archive_readme_start() {
+    if [ -n "$1" ]; then
+        cat <<'EOF'
+
+Start
+  A production server starts sealed and opens no port until it is unsealed. Run ./moqui at a terminal and
+  it asks for the passphrase of its seal, the one of the server this archive was made from.
+EOF
+        return 0
+    fi
+    cat <<'EOF'
+
+First start
+  1. To make the first administrator in the browser, put this line in a file named .env in this directory:
+       moqui_conf__user_facade__login__initial_admin_enabled=true
+  2. Run ./moqui at a terminal. A production server starts sealed and opens no port until its keys are
+     made: it asks for a new passphrase, then shows five recovery shares, once. Any three of them open it
+     without the passphrase, so write them down and keep them off this server.
+  3. It makes its database and loads the first data, which takes about a minute. Unless MoquiConf.xml says
+     otherwise it then listens on every address: HTTPS on port 8443, with a self-signed certificate the
+     browser warns of, and SSH on port 2222.
+  4. Open https://localhost:8443/Login and choose Create Initial Admin Account. From another machine it
+     also asks for the setup secret, which is in log/moqui.log on the line "No user account exists yet".
+     Then take the line out of .env.
+  Each later start asks for the passphrase. To run it as a service, unsealed by a TPM or by an operator:
+  https://github.com/moqui/mr-moqui/blob/master/docs/Run-Deploy.md
+EOF
+}
+
 # README.txt of an archive. $1 file, $2 directory name, $3 binary, $4 package, $5 conf, then the runtime entries.
 archive_readme() {
-    local file=$1 name=$2 bin=$3 package=$4 conf=$5 commit version entry list='' secrets=''
+    local file=$1 name=$2 bin=$3 package=$4 conf=$5 commit version entry list='' secrets='' database=''
     shift 5
     for entry in "$@"; do
         list="$list ${entry#"$name"/}"
         [ "$entry" != "$name/.env" ] || secrets=1
+        [ "$entry" != "$name/db" ] || ! archive_has_database || database=1
     done
     commit=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || commit=
     if [ -n "$commit" ] && [ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null)" ]; then
@@ -66,6 +98,7 @@ Run
   Edit it for this host, or choose another conf with --conf or MOQUI_CONF.
 
   With the embedded Postgres, the first start unpacks it from the binary into install/postgres/.
+$(archive_readme_start "$database")
 
 Contents
   moqui, $(if [ -n "${ARCHIVE_ML_HELPER:-}" ]; then printf '%s, ' "$(basename "$ARCHIVE_ML_HELPER")"; fi)MoquiConf.xml, README.txt, LICENSE.md, and from the runtime:$list
@@ -135,6 +168,41 @@ archive_excludes() {
             *) printf '%s\n' "*/$line" "*/$line/*" ;;
         esac
     done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
+}
+
+# Whether archive-excludes.txt leaves out the path $1, relative to its component's directory (or to conf/).
+archive_leaves_out() {
+    local path=$1 line
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            '' | '#'*) ;;
+            */) case $path/ in "$line"*) return 0 ;; esac ;;
+            '*'*) case $path in *"${line#\*}") return 0 ;; esac ;;
+            *) case /$path/ in */"$line"/*) return 0 ;; esac ;;
+        esac
+    done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
+    return 1
+}
+
+# archive-excludes.txt as rsync's exclude patterns for a copy of components/ (or of conf/), one a line.
+archive_rsync_excludes() {
+    local line
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in
+            '' | '#'*) ;;
+            */) printf '%s\n' "/*/*/$line" ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done <"$ROOT/crates/moqui-embedded/archive-excludes.txt"
+}
+
+# The entries of runtime/ that ./moq archive --no-data takes: the program's, with the downloads and save/ as their own
+# options say. A directory nobody listed stays out, and is named, unless --with-dir names it.
+archive_program_entry() {
+    case $1 in
+        components | conf | README.md | opensearch* | chromium* | save) return 0 ;;
+    esac
+    return 1
 }
 
 # The SHA-256 of the file $1, in sha256sum's format with the file's base name.
@@ -245,7 +313,7 @@ archive_binary() {
 
 # Whether the ML helper $1 packaged has candle's Vulkan, said; one without it is refused except on macOS (Metal is its
 # GPU) or with --cpu-ml-helper (ARCHIVE_CPU_ML_HELPER), so a release does not ship a CPU-only helper by accident
-# (plans/Candle-Vulkan.md VK3).
+# (plans/archive/Candle-Vulkan.md VK3).
 archive_ml_helper_vulkan() {
     local helper=$1
     ml_helper_vulkan_system && ! dry_run || return 0
@@ -261,7 +329,7 @@ $(ml_helper_glslc_hint)"
 
 # ========== the ML helpers' downloads ==========
 
-# The helpers' downloads (plans/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
+# The helpers' downloads (plans/archive/Candle-Vulkan.md §6, RH5): with --ml-helper-downloads, beside the archive, one for each
 # ML helper beside the binary $2 (the default one, and the CUDA one when it was built), each moqui-ml-helper-<version>-
 # <os>-<arch>-<kind>.tar.gz (.zip on Windows) with its .sha256, in the directory $1; $3 force. A helper on its own: for
 # a GPU in another machine (moqui-ml-helper serve), or beside a server built without glslc. With $4 (check), before
@@ -571,9 +639,10 @@ EOF
 }
 
 task_archive() {
-    local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev=''
+    local file='' conf=$PRODUCTION_CONF force='' with_save='' no_data='' named='' tgz='' with_tests='' with_dev='' no_downloads=''
     local no_gpl_helper='' ml_downloads=''
     local binary='' conf_given='' took
+    local -a with_dirs=()
     ARCHIVE_CPU_ML_HELPER=
     ARCHIVE_ML_NOTICES=
     ARCHIVE_ML_CUDA_TOOLKIT=
@@ -614,6 +683,13 @@ task_archive() {
             --cpu-ml-helper) ARCHIVE_CPU_ML_HELPER=1 ;;
             --ml-helper-downloads) ml_downloads=1 ;;
             --no-data) no_data=1 ;;
+            --with-dir)
+                [ $# -ge 2 ] || die "--with-dir needs the name of an entry of $(rel "$RUNTIME_DIR")"
+                with_dirs+=("$2")
+                shift
+                ;;
+            --with-dir=*) with_dirs+=("${1#--with-dir=}") ;;
+            --no-downloads) no_downloads=1 ;;
             -f | --force) force=1 ;;
             -*) die "unknown option $1" ;;
             *)
@@ -625,8 +701,8 @@ task_archive() {
         shift
     done
     if [ -n "$binary" ]; then
-        [ -z "$tgz$with_save$no_data$conf_given" ] ||
-            die "--binary writes the binary alone; --tgz, --with-save, --no-data and --conf are for a runtime archive"
+        [ -z "$tgz$with_save$no_data$no_downloads$conf_given" ] && [ ${#with_dirs[@]} -eq 0 ] ||
+            die "--binary writes the binary alone; --tgz, --with-save, --no-data, --with-dir, --no-downloads and --conf are for a runtime archive"
         if [ -n "$with_tests$with_dev" ]; then
             [ -z "$OPT_EMBED" ] || [ "$OPT_EMBED" = all ] || die "--with-tests and --with-dev build in --embed all"
             OPT_EMBED=all
@@ -634,7 +710,16 @@ task_archive() {
         archive_binary "$file" "$force" "$no_gpl_helper" "$ml_downloads"
         return
     fi
-    local out name
+    local out name dir
+    for dir in ${with_dirs[@]+"${with_dirs[@]}"}; do
+        [ -n "$no_data" ] || die "--with-dir is for --no-data: without it all of $(rel "$RUNTIME_DIR") goes in"
+        case $dir in
+            '' | . | .. | */*) die "--with-dir takes the name of an entry of $(rel "$RUNTIME_DIR"), not '$dir'" ;;
+            db | txlog | .env* | cert | log | tmp | install) die "--no-data leaves out $dir, and --with-dir does not put it in" ;;
+            save) die "--with-save puts in save/" ;;
+        esac
+        [ -e "$RUNTIME_DIR/$dir" ] || die "--with-dir $dir: no $(rel "$RUNTIME_DIR/$dir")"
+    done
     if [ -n "$tgz" ]; then
         out=$(archive_path "$file" .tgz)
     else
@@ -695,7 +780,7 @@ task_archive() {
     fi
 
     # The archive's own files take the place of runtime entries with their names.
-    local entry base
+    local entry base left=''
     local -a entries excludes
     entries=()
     for entry in "$RUNTIME_DIR"/* "$RUNTIME_DIR"/.[!.]*; do
@@ -705,21 +790,39 @@ task_archive() {
             log | tmp | install | .git | moqui | moqui-ml-helper | moqui-gpl-helper | moqui-gpl-helper.exe | \
                 moqui-gpl-helper-SOURCE-OFFER.txt | MoquiConf.xml | README.txt | LICENSE.md) continue ;;
             save) [ -n "$with_save" ] || continue ;;
-            db | txlog | .env | cert) [ -z "$no_data" ] || continue ;;
+            # models: the built-in engine's, tens of GB an instance downloads as it needs them
+            opensearch* | chromium* | models) [ -z "$no_downloads" ] || continue ;;
         esac
+        if [ -n "$no_data" ] && ! archive_program_entry "$base"; then
+            case " ${with_dirs[*]-} " in
+                *" $base "*) ;;
+                *)
+                    left="$left${left:+, }$base"
+                    continue
+                    ;;
+            esac
+        fi
         entries+=("$name/$base")
     done
-    excludes=("$name/cert/dev-ca/signer" "$name/cert/dev-ca/signer/*" "$name/cert/dev-ca/*.key" "$name/cert/dev-ca/.*" "$name/db/install" "$name/db/install/*" "$name/opensearch/logs/*" "$name/opensearch/pid")
+    excludes=("$name/cert/dev-ca/signer" "$name/cert/dev-ca/signer/*" "$name/cert/dev-ca/*.key" "$name/cert/dev-ca/.*" "$name/db/install" "$name/db/install/*" "$name/db/reload-save-old" "$name/db/reload-save-old/*" "$name/opensearch/logs/*" "$name/opensearch/pid")
     while IFS= read -r entry; do excludes+=("$entry"); done < <(archive_excludes "$name")
-    [ -z "$no_data" ] || excludes+=("$name/opensearch/data/*")
+    # a copy of .env beside a conf or in a component is an instance's secrets too
+    [ -z "$no_data" ] || excludes+=("$name/opensearch/data/*" "$name/*/.env" "$name/*/.env.*")
     # A production archive carries no tests, plans and dev set unless asked (plans/archive/Components-Dir.md 3.6): each
-    # component's test/ (its suites, agent replays and load scripts), plan/ and plans/, the test set, and the dev set.
+    # component's test/ (its suites, agent replays and load scripts), plan/ and plans/, the test set, and the dev set. Its
+    # hemp/ goes in: the documentation of what is built, which applications may read.
     # Named one by one, since a wildcard would also take a directory of that name deeper in a component.
-    local set component part dir
+    local set component part
     ARCHIVE_LEFT_OUT=
+    if [ -n "$no_downloads" ]; then
+        ARCHIVE_LEFT_OUT=" the downloads (OpenSearch, Chromium and the local models: --no-downloads),"
+    elif [ -n "$no_data" ]; then
+        ARCHIVE_LEFT_OUT=" the local models (models: --no-data),"
+    fi
+    [ -z "$no_data" ] || ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the instance's data and secrets (--no-data),"
     if [ -z "$with_dev" ]; then
         excludes+=("$name/$DEV_SET" "$name/$DEV_SET/*")
-        ARCHIVE_LEFT_OUT=" the dev set ($DEV_SET; --with-dev keeps it),"
+        ARCHIVE_LEFT_OUT="$ARCHIVE_LEFT_OUT the dev set ($DEV_SET; --with-dev keeps it),"
     fi
     if [ -z "$with_tests" ]; then
         excludes+=("$name/$TEST_SET" "$name/$TEST_SET/*")
@@ -745,6 +848,14 @@ task_archive() {
         if [ -e "$RUNTIME_DIR/db/seal.json" ]; then
             seal_left=1
         fi
+    fi
+
+    if [ -n "$no_data" ]; then
+        [ -z "$left" ] || info "Left out as data of this instance (--no-data; --with-dir NAME puts one in): $left"
+        # conf/ goes in whole, as an instance's own conf is kept there: what is not the program's is named
+        local own
+        own=$(git -C "$RUNTIME_DIR" ls-files --others -- conf 2>/dev/null | grep -Ev '(^|/)\.env' | tr '\n' ' ')
+        [ -z "$own" ] || warn "the archive holds these files of conf/, which the repository does not have: $own"
     fi
 
     # Beside the archive, so the binary is linked or copied onto the disk the archive goes to.
@@ -820,6 +931,12 @@ archive_write() {
         for pattern in "${excludes[@]}"; do
             tar_excludes+=("--exclude=$pattern")
         done
+        if [ "$MOQ_UNAME" = Darwin ]; then
+            # BSD tar otherwise stores an AppleDouble file (._name) for each file with macOS extended attributes, which
+            # every other tar unpacks beside it
+            export COPYFILE_DISABLE=1
+            tar_excludes+=(--no-xattrs)
+        fi
         # The exclusions go before the files, as GNU tar wants them.
         run_cmd tar -czf "$part" "${tar_excludes[@]}" -C "$stage/top" "${top[@]}" -C "$stage/rt" "${entries[@]}"
         status=$?
@@ -889,9 +1006,10 @@ The file goes in the current directory unless named elsewhere, with .zip (or .tg
 the name lacks it; a name ending in .tgz or .tar.gz means --tgz. A directory gets the default
 name inside it. The archive also leaves out .git, the target/ of component crates, OpenSearch
 logs, pid files, and any copy of the GPL helper in the runtime. A production archive carries no tests, plans or dev tools: it leaves out each
-component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/ and
-plans/, and the test set, components/test, unless --with-tests, and the dev set, components/dev,
-unless --with-dev. The database is copied as files, so the embedded Postgres must be stopped;
+component's test/ (its regression and acceptance suites, agent replays and load scripts), plan/
+and plans/, and the test set, components/test, unless --with-tests, and the dev set, components/dev,
+unless --with-dev. Each component's hemp/ goes in: the requirements and designs of what it does, which
+document it and which applications may read. The database is copied as files, so the embedded Postgres must be stopped;
 an OpenSearch daemon with a pid file is stopped for the copy and started again after. Needs zip,
 or tar and gzip.
   ./moq archive
@@ -932,8 +1050,14 @@ $EMBED_OPTIONS_HELP
       --with-tests     Keep each component's test/, plan/ and plans/, and the test set (an archive for a
                        staging server that runs moqui test or client specs against itself)
       --with-dev       Keep the dev set (the dev tools still load only on a dev instance)
-      --no-data        Leave out the instance data and secrets: runtime/db, the OpenSearch data,
-                       runtime/txlog, runtime/.env and runtime/cert
+      --no-data        Leave out the instance data and secrets: of runtime/ only components/, conf/ and
+                       the programs downloaded there (OpenSearch without its data, Chromium) go in, and
+                       every other entry (db, .env, cert, git, terminal, models, sftp, the exports and
+                       any other directory) is left out and named, as is a .env or .env.* file deeper in
+      --with-dir NAME  With --no-data, put in this entry of runtime/ too, such as a directory of the
+                       site's own; may be given more than once
+      --no-downloads   Leave out what this machine downloaded into the runtime: OpenSearch, Chromium
+                       and the local models (a release's archive, the same whoever makes it)
       --no-gpl-helper  Leave the GPL helper and its source offer out, and do not build it; also
                        MOQ_PACKAGE_GPL_HELPER=0
       --cpu-ml-helper  Package an ML helper built without candle's Vulkan (no glslc), which

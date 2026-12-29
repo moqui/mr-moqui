@@ -39,8 +39,6 @@ pub mod postgres;
 pub mod sim;
 #[cfg(any(feature = "mysql", feature = "postgres"))]
 mod statement_lru;
-#[cfg(feature = "embedded-postgres")]
-mod xmlshim;
 
 /// `remaining` in whole milliseconds for a server statement timeout. Both servers read 0 as no limit, so a remainder
 /// under a millisecond is 1, and a remainder of zero, a deadline that has already passed, is an error.

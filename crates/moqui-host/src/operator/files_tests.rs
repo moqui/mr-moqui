@@ -30,7 +30,8 @@ fn runtime(label: &str, conf: &str) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("db")).unwrap();
     std::fs::write(dir.join("MoquiConf.xml"), conf).unwrap();
-    dir
+    // as the factory names it: the seals open in this process are kept by directory, and a Mac's temporary one is a link
+    std::fs::canonicalize(dir).unwrap()
 }
 
 /// With no server: `status` and `init` over a runtime's dev seal (the rekey off it, with its recovery shares) and
@@ -70,6 +71,37 @@ fn the_seal_commands_run_on_the_files_and_the_server_ones_say_they_need_it() {
         let refused = files.call(request).unwrap_err().to_string();
         assert!(
             refused.contains(named) && refused.contains("acts on a running server") && refused.contains("moqui"),
+            "{refused}"
+        );
+    }
+    // keyring-reset too works on the database, once the loss is accepted
+    let reset = |force: bool| {
+        let request = json!({"command": "keyring-reset", "name": "all", "force": force});
+        let (refused, lines) = super::super::commands::tests::audited(|| files.call(request).unwrap_err());
+        // recorded once it is accepted, though the runtime did not open
+        let resets = lines.iter().filter(|line| line.contains("keyring-reset all")).count();
+        assert_eq!(resets, usize::from(force), "{lines:?}");
+        refused.to_string()
+    };
+    assert!(reset(false).contains("--accept"), "{}", reset(false));
+    // it opens the runtime, whose seal is still open in this process from the `init` above, and then the database
+    assert!(reset(true).contains("there is no database"), "{}", reset(true));
+    // end-links and secret accept work on the runtime's database, which this runtime has none of, and make none
+    for request in [
+        json!({"command": "end-links", "kinds": ["sessions"], "dry_run": true, "reason": "a restore"}),
+        json!({"command": "secret-accept", "name": "all"}),
+    ] {
+        let (refused, lines) = super::super::commands::tests::audited(|| files.call(request.clone()).unwrap_err());
+        let refused = refused.to_string();
+        // the accept is recorded though the runtime did not open
+        let accepts: Vec<_> = lines.iter().filter(|line| line.contains("secret accept all")).collect();
+        assert_eq!(
+            accepts.len(),
+            usize::from(request["command"] == "secret-accept"),
+            "{lines:?}"
+        );
+        assert!(
+            !refused.contains("acts on a running server") && !dir.join("db/embedded/data").exists(),
             "{refused}"
         );
     }

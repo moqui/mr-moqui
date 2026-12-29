@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- Database servers not managed here (store#DatabaseHost), each served by its kind's create#Database. The admin login is
     the database-credential item DatabaseHost:<id>:admin of its vault, leased by the provision that makes a database on
     it. -->
+<!-- hemp: tools:outline/InstanceSetup -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Database Hosts" default-menu-index="5">
 
@@ -27,6 +28,7 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <container-dialog id="StoreDatabaseHostDialog" button-text="New database host">
+            <!-- hemp: tools:outline/InstanceSetup#eu5zt -->
             <form-single name="StoreDatabaseHost" transition="storeDatabaseHost">
                 <field name="databaseHostId"><default-field title="Id"><text-line size="30"/></default-field></field>
                 <field name="instanceKindId"><default-field title="Kind">
@@ -40,6 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
             </form-single>
         </container-dialog>
 
+        <!-- hemp: tools:outline/InstanceSetup#eu5zt -->
         <form-list name="DatabaseHostList" list="databaseHostList" skip-form="true">
             <field name="databaseHostId"><default-field title="Id"><display/></default-field></field>
             <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>

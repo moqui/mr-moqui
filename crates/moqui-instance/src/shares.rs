@@ -182,9 +182,22 @@ pub struct SentShare {
     pub delivery: Delivery,
 }
 
-/// Keep a share set the instance sent (see the module doc). Refused whole: a link key that is not the one pinned, a
-/// delivery it did not sign, one to someone who is not a holder now or not to their active key, two to one holder, or
-/// a delivery id taken.
+/// The most share sets, and the most seal bundles, taken of one instance in a day ([`DAY_MILLIS`]): an instance makes one
+/// at its start and one after each rekey or rotate-root.
+const KEPT_A_DAY: usize = 10;
+const DAY_MILLIS: i64 = 24 * 60 * 60_000;
+
+/// What became of a share set ([`record_shares`]) that is right in itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Recorded {
+    Kept,
+    /// Past [`KEPT_A_DAY`], and why: the same set is taken later, so the instance sends it again.
+    Later(String),
+}
+
+/// Keep a share set the instance sent (see the module doc), at most [`KEPT_A_DAY`] in a day. Refused whole: a link key
+/// that is not the one pinned, a delivery it did not sign, one to someone who is not a holder now or not to their active
+/// key, two to one holder, or a delivery id taken.
 pub fn record_shares(
     facade: &EntityFacade,
     instance_id: &str,
@@ -192,7 +205,7 @@ pub fn record_shares(
     set_id: &str,
     threshold: u32,
     shares: &[SentShare],
-) -> Result<(), LibError> {
+) -> Result<Recorded, LibError> {
     let _authz = authz_off();
     let mut row = instance(facade, instance_id)?;
     let link = managed::pinned_link_key(link_public, &field(&row, "linkKeyHash"))
@@ -201,6 +214,23 @@ pub fn record_shares(
         return Err(fail(
             "a share set has an id of at most 40 characters and at least one share",
         ));
+    }
+    let since = moqui_core::user::now_millis() - DAY_MILLIS;
+    let lately: std::collections::BTreeSet<String> = rows(facade, SHARE, "appInstanceId", instance_id)?
+        .iter()
+        .filter(|share| {
+            share
+                .get("sentDate")
+                .and_then(moqui_core::user::value_millis)
+                .is_some_and(|sent| sent > since)
+        })
+        .map(|share| field(share, "setId"))
+        .collect();
+    if lately.len() >= KEPT_A_DAY {
+        return Ok(Recorded::Later(format!(
+            "AppInstance {instance_id} sent {KEPT_A_DAY} share sets in a day, and this manager takes no more: the last one \
+             stands, and a new one is taken a day after the first of them"
+        )));
     }
     // each index once, from 1 to the count, and a threshold the shares can meet
     let count = u32::try_from(shares.len()).unwrap_or(u32::MAX);
@@ -288,7 +318,7 @@ pub fn record_shares(
         "Instances: AppInstance {instance_id} sent its recovery share set {set_id}: {} shares, {threshold} to unseal",
         shares.len()
     );
-    Ok(())
+    Ok(Recorded::Kept)
 }
 
 /// A holder's confirmation, as the instance checks it.
@@ -530,19 +560,22 @@ const MAX_BUNDLE: usize = 1024 * 1024;
 
 /// Deposit `instance_id`'s recovery bundle (`export-seal`'s text: wrapped values only) as an operational item of its
 /// environment's vault, `AppInstance:{id}:sealBundle:{time}`, when it is a bundle and not the one deposited last (a new
-/// one after a rekey or rotate-root); its SHA-256 and the date are kept on the instance's row. None when it was
-/// deposited already.
+/// one after a rekey or rotate-root), whatever time it says it was made at; its SHA-256 without that time and the date are
+/// kept on the instance's row. None when it was deposited already. At most [`KEPT_A_DAY`] in a day.
 pub fn deposit_seal_bundle(facade: &EntityFacade, instance_id: &str, bundle: &str) -> Result<Option<String>, LibError> {
     let _authz = authz_off();
     if bundle.is_empty() || bundle.len() > MAX_BUNDLE {
         return Err(fail(format!("a seal bundle is 1 byte to {MAX_BUNDLE} bytes")));
     }
-    let parsed: serde_json::Value =
+    let mut parsed: serde_json::Value =
         serde_json::from_str(bundle).map_err(|_| fail("the seal bundle is not a bundle (not JSON)"))?;
     if parsed["format"] != json!(moqui_core::seal::export::BUNDLE_FORMAT) {
         return Err(fail("the seal bundle is not a moqui-seal-bundle"));
     }
-    let hash = hex(&<sha2::Sha256 as sha2::Digest>::digest(bundle.as_bytes()));
+    if let Some(parts) = parsed.as_object_mut() {
+        parts.remove("created");
+    }
+    let hash = hex(&<sha2::Sha256 as sha2::Digest>::digest(parsed.to_string().as_bytes()));
     let mut row = instance(facade, instance_id)?;
     if field(&row, "sealBundleHash") == hash {
         return Ok(None);
@@ -556,7 +589,28 @@ pub fn deposit_seal_bundle(facade: &EntityFacade, instance_id: &str, bundle: &st
             ))
         })?;
     let stamp = moqui_core::user::now_millis();
-    let binding = format!("AppInstance:{instance_id}:sealBundle:{stamp}");
+    let bindings = format!("AppInstance:{instance_id}:sealBundle:");
+    let lately = find(facade, "moqui.security.vault.VaultItem")?
+        .eq("vaultId", Value::string(&vault_id))
+        .condition(moqui_core::entity::Condition::like(
+            "bindingKey",
+            Value::string(format!("{bindings}%")),
+        ))
+        .select_field("bindingKey")
+        .list()?
+        .into_values()
+        .iter()
+        .filter_map(|item| field(item, "bindingKey").strip_prefix(&bindings)?.parse::<i64>().ok())
+        .filter(|made| *made > stamp - DAY_MILLIS)
+        .count();
+    if lately >= KEPT_A_DAY {
+        return Err(fail(format!(
+            "{KEPT_A_DAY} seal bundles of AppInstance {instance_id} were deposited in a day, and no more is: look why it \
+             makes new ones; its next is deposited a day after the first of them (or keep one by hand: `moqui \
+             operator export-seal` on its host)"
+        )));
+    }
+    let binding = format!("{bindings}{stamp}");
     let name = format!("{instance_id} seal bundle");
     let body = zeroize::Zeroizing::new(
         json!({ "v": 1, "type": "note", "name": name, "fields": { "text": bundle } }).to_string(),

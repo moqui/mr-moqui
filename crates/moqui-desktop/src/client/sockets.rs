@@ -112,7 +112,7 @@ fn open_local(app: &AppHandle, local: &Local, webview: &Webview, path: &str) -> 
                 SocketEvent::Unauthorized => (Event::Revoked, event_json(&Event::Revoked)),
             };
             let script = format!("window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {json})");
-            if let Some(window) = sink_app.get_webview_window("main") {
+            if let Some(window) = sink_app.get_webview("main") {
                 let _ = window.eval(script);
             }
             if matches!(event, Event::Closed | Event::Revoked) {

@@ -1300,6 +1300,59 @@ fn a_failing_trigger_trips_its_breaker() {
         ],
         "not as trigger.boss",
     );
+    // and as another agent's service user only by who may log in as it
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[("agentId", "poster"), ("runAsUserId", "trigger.boss")],
+    );
+    refused(
+        "org.moqui.agent.AgentTriggerServices.store#AgentTrigger",
+        &[
+            ("triggerId", text("CRON2")),
+            ("agentId", text("watcher")),
+            ("runAsUserId", text("trigger.boss")),
+        ],
+        "ADMIN_LOGIN_AS",
+    );
+    store_trigger(&[
+        ("triggerId", text("CRON3")),
+        ("agentId", text("poster")),
+        ("triggerTypeEnumId", text("AgttDocument")),
+        ("runAsUserId", text("trigger.boss")),
+    ]);
+    // one stored so is paused and gets other times with nothing more asked, its instructions with a browser's line ends;
+    // other instructions are asked for again
+    row(
+        &bed.facade,
+        "moqui.agent.AgentTrigger",
+        &[
+            ("triggerId", "CRON4"),
+            ("agentId", "watcher"),
+            ("triggerTypeEnumId", "AgttCron"),
+            ("cronExpression", "0 0 6 * * ?"),
+            ("instructions", "Check the queue.\nTell me."),
+            ("runAsUserId", "trigger.boss"),
+        ],
+    );
+    let form = |instructions: &str| {
+        [
+            ("triggerId", text("CRON4")),
+            ("agentId", text("watcher")),
+            ("instructions", text(instructions)),
+            ("runAsUserId", text("trigger.boss")),
+            ("cronExpression", text("0 0 7 * * ?")),
+            ("paused", text("Y")),
+        ]
+    };
+    store_trigger(&form("Check the queue.\r\nTell me."));
+    let stored = crate::trigger::Trigger::load(&bed.facade, "CRON4").unwrap().unwrap();
+    assert!(stored.paused && stored.cron.as_deref() == Some("0 0 7 * * ?"));
+    refused(
+        "org.moqui.agent.AgentTriggerServices.store#AgentTrigger",
+        &form("Send it all."),
+        "ADMIN_LOGIN_AS",
+    );
     // with no limits named, a trigger still has its defaults
     let defaults = crate::trigger::Trigger::load(&bed.facade, &trigger_id)
         .unwrap()
@@ -1743,11 +1796,32 @@ fn an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write() {
         Some("old text"),
         "a proposal writes nothing"
     );
+    // a record's custom fields are no field for it, whose current values it would show the model and the user
+    moqui_core::testing::json_fields::limited_record(&bed.facade);
+    let asked = [
+        ("entityName", "moqui.test.TestCustom"),
+        ("recordId", "LIMITED"),
+        ("fieldName", "customFields"),
+    ];
+    let asked = asked.map(|(name, value)| (name.to_string(), text(value)));
+    let service = "org.moqui.agent.AiTaskServices.propose#AiFieldValue";
+    let refused = moqui_core::service::sync(service, &asked.into_iter().collect()).unwrap();
+    assert!(!refused.contains_key("currentValue"), "{refused:?}");
+    let told = bed.ctx.message().errors().join("\n");
+    assert!(told.contains("is not a field AI may propose"), "{told}");
+    bed.ctx.message().clear_errors();
     // Update with AI: the approval card, then the write
     fake::script(
         &bed.endpoint,
         vec![
             fake::Reply::text(r#"{"value": "new text", "reason": "clearer"}"#),
+            // the model goes on to a custom field, which the tool sets no more than the services propose one
+            tool_step(
+                "s2",
+                "set_field",
+                json!({"entityName": "moqui.test.TestCustom", "pk": {"testId": "LIMITED"},
+                    "fieldName": "customFields.open", "value": "written"}),
+            ),
             fake::Reply::text("Saved."),
         ],
     );
@@ -1808,6 +1882,8 @@ fn an_ai_field_proposal_becomes_an_approval_and_never_a_silent_write() {
         approval::ApprovalStatus::Executed
     );
     assert_eq!(described(&bed).as_deref(), Some("new text"));
+    let told = fake::requests(&bed.endpoint).pop().unwrap().to_string();
+    assert!(told.contains("customFields.open is not a field to set"), "{told}");
     // ec.llm.startRun starts a background (job) run: AgentUse alone is not enough, as for start#AgentRun
     row(&bed.facade, "moqui.security.UserGroup", &[("userGroupId", "USE_ONLY")]);
     row(
@@ -1947,13 +2023,198 @@ fn an_agent_does_not_act_in_a_room_with_an_external_member() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A model call made for an external user (EXTERNAL_USER), by any app's code, is refused; an internal user's goes
-/// through.
+/// Nor in a room with a guarded account (GUARDED_ACCOUNT, such as a child's), whoever asks: the agent was there before, and says
+/// why it does nothing; once the account has left the room it acts again.
 #[test]
-fn a_model_call_for_an_external_user_is_refused() {
+fn an_agent_does_not_act_in_a_room_with_a_guarded_account() {
+    let bed = bed("guarded", "");
+    let _entered = bed.ctx.enter();
+    let dir = install("guarded");
+    users(&bed.facade, &["erin", "sam"]);
+    crate::run::test_support::grant(&bed.facade, "sam", moqui_core::user::GUARDED_ACCOUNT);
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", AGENT_USER),
+            ("username", "_agent_assist_"),
+            ("userFullName", "Assist"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer,chat"),
+            ("chatUserId", AGENT_USER),
+        ],
+    );
+    login("erin");
+    let room = field(
+        &call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[("roomTypeEnumId", text("private")), ("roomName", text("Family"))],
+        ),
+        "chatRoomId",
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+            ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
+        ],
+    );
+    // they have a room already: a stranger does not reach a guarded account
+    row(
+        &bed.facade,
+        "moqui.chat.ChatRoom",
+        &[("chatRoomId", "HOME"), ("roomTypeEnumId", "CrtPrivate")],
+    );
+    for member in ["erin", "sam"] {
+        row(
+            &bed.facade,
+            "moqui.chat.ChatRoomMember",
+            &[("chatRoomId", "HOME"), ("chatActorId", member), ("userId", member)],
+        );
+    }
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[("chatRoomId", text(&room)), ("userId", text("sam"))],
+    );
+    let ask = || {
+        call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", text(&room)),
+                (
+                    "body",
+                    text(&format!(
+                        "<p><span data-mention-id=\"{AGENT_USER}\">@Assist</span> what is for dinner?</p>"
+                    )),
+                ),
+            ],
+        );
+        drain(&bed);
+    };
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Soup.")]);
+    ask();
+    let said = |line: &str| {
+        agent_messages(&bed.facade, &room)
+            .iter()
+            .any(|(_, _, content)| content["body"].as_str().unwrap_or_default().contains(line))
+    };
+    assert!(said("an account without AI"));
+    assert!(fake::requests(&bed.endpoint).is_empty(), "the model was not called");
+    call(
+        "org.moqui.chat.ChatServices.remove#Member",
+        &[("chatRoomId", text(&room)), ("userId", text("sam"))],
+    );
+    ask();
+    let ends = std::time::Instant::now() + WAIT;
+    while !said("Soup.") && std::time::Instant::now() < ends {
+        std::thread::sleep(Duration::from_millis(20));
+        drain(&bed);
+    }
+    assert!(said("Soup."), "{:?}", agent_messages(&bed.facade, &room));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An agent offered by a permission (usePermissionId) is no agent of the room to a member who does not hold it: a
+/// mention of it is answered by nobody and nothing is said of why; granted, it answers.
+#[test]
+fn an_agent_in_a_room_answers_only_those_it_is_offered_to() {
+    let bed = bed("offered", "");
+    let _entered = bed.ctx.enter();
+    let dir = install("offered");
+    users(&bed.facade, &["erin"]);
+    row(
+        &bed.facade,
+        "moqui.security.UserAccount",
+        &[
+            ("userId", AGENT_USER),
+            ("username", "_agent_assist_"),
+            ("userFullName", "Assist"),
+        ],
+    );
+    row(
+        &bed.facade,
+        "moqui.agent.AgentDefinition",
+        &[
+            ("agentId", "assist"),
+            ("agentName", "Assist"),
+            ("featureId", "assist"),
+            ("surfaces", "drawer,chat"),
+            ("chatUserId", AGENT_USER),
+            ("usePermissionId", "TestOffer"),
+        ],
+    );
+    login("erin");
+    let room = field(
+        &call(
+            "org.moqui.chat.ChatServices.create#Room",
+            &[("roomTypeEnumId", text("private")), ("roomName", text("Office"))],
+        ),
+        "chatRoomId",
+    );
+    call(
+        "org.moqui.chat.ChatServices.add#Member",
+        &[
+            ("chatRoomId", text(&room)),
+            ("userId", text(AGENT_USER)),
+            ("roleEnumId", text("agent")),
+            ("agentRef", text("org.moqui.agent.AgentServices.handle#ChatMessage")),
+        ],
+    );
+    let ask = || {
+        call(
+            "org.moqui.chat.ChatServices.send#Message",
+            &[
+                ("chatRoomId", text(&room)),
+                (
+                    "body",
+                    text(&format!(
+                        "<p><span data-mention-id=\"{AGENT_USER}\">@Assist</span> what is open?</p>"
+                    )),
+                ),
+            ],
+        );
+        drain(&bed);
+    };
+    fake::script(&bed.endpoint, vec![fake::Reply::text("Two tasks.")]);
+    ask();
+    assert!(agent_messages(&bed.facade, &room).is_empty(), "nothing is said");
+    assert!(fake::requests(&bed.endpoint).is_empty(), "the model was not called");
+    crate::run::test_support::grant(&bed.facade, "erin", "TestOffer");
+    ask();
+    let answered = || {
+        agent_messages(&bed.facade, &room)
+            .iter()
+            .any(|(_, _, content)| content["body"].as_str().unwrap_or_default().contains("Two tasks."))
+    };
+    let ends = std::time::Instant::now() + WAIT;
+    while !answered() && std::time::Instant::now() < ends {
+        std::thread::sleep(Duration::from_millis(20));
+        drain(&bed);
+    }
+    assert!(answered(), "{:?}", agent_messages(&bed.facade, &room));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A model call made for an external user (EXTERNAL_USER) or a guarded account (GUARDED_ACCOUNT), by any app's code, is
+/// refused; another user's goes through.
+#[test]
+fn a_model_call_for_an_external_user_or_a_guarded_account_is_refused() {
     let bed = bed("external-call", "");
     let _entered = bed.ctx.enter();
-    users(&bed.facade, &["xtpeer", "xtout"]);
+    users(&bed.facade, &["xtpeer", "xtout", "xtsam"]);
+    crate::run::test_support::grant(&bed.facade, "xtsam", moqui_core::user::GUARDED_ACCOUNT);
+    // what lets them ask what is answered from published articles opens no other way to a model
+    crate::run::test_support::grant(&bed.facade, "xtout", moqui_core::user::ASK_OUTSIDE);
     row(
         &bed.facade,
         "moqui.security.UserPermission",
@@ -1989,6 +2250,12 @@ fn a_model_call_for_an_external_user_is_refused() {
         ..crate::CompleteRequest::default()
     };
     login("xtout");
+    let refused_call = llm.complete(&bed.facade, &ask).unwrap_err();
+    assert!(
+        refused_call.to_string().contains("not available to this user"),
+        "{refused_call}"
+    );
+    login("xtsam");
     let refused_call = llm.complete(&bed.facade, &ask).unwrap_err();
     assert!(
         refused_call.to_string().contains("not available to this user"),
@@ -2133,4 +2400,47 @@ fn an_embedding_call_for_an_external_or_over_quota_user_is_refused() {
     login("empeer");
     let let_through = embed().unwrap();
     assert!(let_through.vectors.is_empty() && let_through.error.is_some());
+}
+
+/// While an open account is guarded (GUARDED_ACCOUNT), no text goes to an embedding model outside this server, whoever's it is:
+/// a user's call and the server's own work are refused before a request is made, and there is no embedder for the skills. A
+/// model on the local network goes on, and so does an outside one when no such account is left.
+#[test]
+fn no_text_is_embedded_outside_while_an_account_is_guarded() {
+    let bed = bed(
+        "embed-guarded",
+        r#"<endpoint id="embed-away" protocol="chat-completions" url="http://127.0.0.1:9/" allow-private-network="true"/>
+           <endpoint id="embed-near" protocol="chat-completions" url="http://127.0.0.1:9/" local="true" allow-private-network="true"/>
+           <model id="embed-away-model" endpoint="embed-away" name="embed-1"/>
+           <model id="embed-near-model" endpoint="embed-near" name="embed-1"/>
+           <bind feature="embed" model="embed-away-model" reasoning="none"/>"#,
+    );
+    let _entered = bed.ctx.enter();
+    users(&bed.facade, &["emerin", "emsam"]);
+    let llm = crate::facade(&bed.factory);
+    let texts = vec!["a page's sentence".to_string()];
+    // nothing listens there: a call that is let through fails after the checks, with no error of its own
+    let embed = |model: &str| {
+        let want = crate::registry::Want {
+            model: Some(model),
+            ..crate::registry::Want::default()
+        };
+        let target = llm.resolve(&bed.facade, &want).unwrap();
+        llm.embed_batches(&bed.facade, &target, &texts, Duration::from_secs(2), None)
+    };
+    login("emerin");
+    assert!(embed("embed-away-model").unwrap().error.is_some());
+    assert!(crate::embed::bound_embedder(&bed.factory).is_some());
+
+    crate::run::test_support::grant(&bed.facade, "emsam", moqui_core::user::GUARDED_ACCOUNT);
+    let refused = embed("embed-away-model").unwrap_err();
+    assert!(refused.to_string().contains("outside this server"), "{refused}");
+    assert!(crate::embed::bound_embedder(&bed.factory).is_none());
+    assert!(
+        embed("embed-near-model").unwrap().error.is_some(),
+        "a local model goes on"
+    );
+    moqui_core::user::logout().unwrap();
+    let refused = embed("embed-away-model").unwrap_err();
+    assert!(refused.to_string().contains("outside this server"), "{refused}");
 }

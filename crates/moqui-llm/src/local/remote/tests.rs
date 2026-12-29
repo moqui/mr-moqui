@@ -119,6 +119,28 @@ fn until(what: &str, mut done: impl FnMut() -> bool) {
 }
 
 #[test]
+fn catalog_memory_is_only_used_without_a_placement_from_the_helper() {
+    let scratch = Scratch::new("catalog-fit");
+    let engine = RemoteEngine::with_spawn(
+        scratch.config(),
+        scratch.conf("auto", None),
+        in_process(EngineHooks::default()),
+    );
+    let spec = scratch.spec();
+    for available in [123, 456] {
+        let report = engine.fit_report_with(&spec, || Memory {
+            total_bytes: Some(1024),
+            available_bytes: Some(available),
+        });
+        assert_eq!((report.total, report.free), (Some(1024), Some(available)));
+    }
+    assert_eq!(engine.spawns(), 0);
+    embed(&engine, &spec);
+    engine.fit_report_with(&spec, || panic!("the running helper supplies the placement"));
+    engine.shutdown();
+}
+
+#[test]
 fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
     let scratch = Scratch::new("idle");
     // the model stays loaded once its session is let go (at 0 minutes it is unloaded then)
@@ -135,7 +157,12 @@ fn an_idle_helper_is_stopped_and_started_again_at_the_next_need() {
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     assert!(engine.helper().1, "started at the first open");
     assert_eq!(engine.loaded().len(), 1, "its status: the model loaded");
-    // with no session or call, it is stopped after its idle time
+    // past its idle time it runs on while it holds the model, which stays to its own idle unload
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(engine.helper().1, "a loaded model keeps it");
+    assert_eq!(engine.loaded().len(), 1);
+    // with no model, session or call, it is stopped
+    assert_eq!(engine.unload(&scratch.spec().id), 1);
     until("stopped idle", || !engine.helper().1 && engine.spawns() == 0);
     assert!(engine.loaded().is_empty());
     // and started again at the next need
@@ -238,6 +265,14 @@ fn a_changed_files_location_starts_the_helper_again_configured_with_it() {
     assert_eq!(stale_for_files(&current, std::slice::from_ref(&own), &kept), None);
 }
 
+// This program's revision, as a binary has it from moqui-embedded-data: the helper's own here, so both are of one build.
+moqui_core::built_in::submit! {
+    moqui_core::built_in::BuiltIn {
+        framework_file: |_| None,
+        revision: || Some(moqui_ml_helper::REVISION),
+    }
+}
+
 /// A helper of this server's build says so; one of another build (a helper left from an older `./moq build`) is used,
 /// since its protocol agrees, and its difference names both builds and how to rebuild it.
 #[test]
@@ -267,7 +302,7 @@ fn a_helper_of_another_build_is_used_and_said_to_differ() {
     let difference = engine.build_difference().expect("another build");
     assert!(difference.contains("revision 0123456789abcdef-older"), "{difference}");
     assert!(
-        difference.contains(&format!("revision {}", moqui_core::build_info::GIT_REVISION)),
+        difference.contains(&format!("revision {}", moqui_core::build_info::git_revision())),
         "{difference}"
     );
     assert!(
@@ -440,7 +475,7 @@ impl Spawn for Silent {
     }
 }
 
-/// plans/Candle-Vulkan.md V6: a helper of protocol 4 that never says its ready status after the configure is not taken
+/// plans/archive/Candle-Vulkan.md V6: a helper of protocol 4 that never says its ready status after the configure is not taken
 /// as ready, and is killed when its wait is over; one of protocol 3, which says none, is ready at once.
 #[test]
 fn a_helper_that_never_says_it_is_ready_is_killed_and_one_before_version_4_is_not_waited_for() {
@@ -491,10 +526,16 @@ fn a_helper_that_never_says_it_is_ready_is_killed_and_one_before_version_4_is_no
 #[test]
 fn asks_of_an_idle_helper_hold_its_stop_off_only_while_they_wait() {
     let scratch = Scratch::new("asks");
+    // A real memory probe (vm_stat on macOS) can take longer than the polling interval under load.
+    // Keep the helper calls real but give the idle thread a predictable gap between them.
+    let hooks = EngineHooks {
+        memory: Arc::new(|_| Memory::default()),
+        ..EngineHooks::default()
+    };
     let engine = RemoteEngine::with_spawn(
         scratch.config(),
         scratch.conf("auto", Some(Duration::from_millis(300))),
-        in_process(EngineHooks::default()),
+        in_process(hooks),
     );
     assert_eq!(embed(&engine, &scratch.spec()), vec![vec![3.0, 1.0]]);
     // a page asking the status and a fit every 50 ms does not keep it
@@ -591,7 +632,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
     assert_eq!(held_on(DeviceKind::Cpu, Some(&cuda)), HeldOn::Cpu);
     assert_eq!(held_on(DeviceKind::Cuda(0), Some(&cuda)), HeldOn::Gpu);
     assert_eq!(held_on(DeviceKind::Cuda(1), Some(&cuda)), HeldOn::Cpu);
-    // a helper with Vulkan (the default helper, plans/Candle-Vulkan.md V6) runs it named or for device auto
+    // a helper with Vulkan (the default helper, plans/archive/Candle-Vulkan.md V6) runs it named or for device auto
     let vulkan = hello(&["cpu", "vulkan"], DeviceKind::Vulkan(0));
     assert_eq!(held_on(DeviceKind::Vulkan(0), Some(&vulkan)), HeldOn::Gpu);
     assert_eq!(held_on(DeviceKind::Auto, Some(&vulkan)), HeldOn::Gpu);
@@ -672,7 +713,7 @@ fn a_helpers_devices_say_where_weights_are_held() {
 }
 
 /// `moqui models` reads an integrated GPU's probe from the record the helper keeps, for the helper's revision, so it
-/// takes the device the helper's auto does (plans/Candle-Vulkan.md VK4).
+/// takes the device the helper's auto does (plans/archive/Candle-Vulkan.md VK4).
 #[test]
 fn a_reader_takes_the_probe_from_the_record_for_the_helpers_revision() {
     use moqui_ml_meta::device_probe::{verdict, ProbeKey, PROBE_VERSION};

@@ -30,7 +30,15 @@ function attempt(name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => call(name, parameters || {})) || {}
+        // The send registers a worker. Replay must be authorized by the real app grant.
+        if (name.endsWith(".send#Compose") || parameters?.operation === "send#Compose") {
+            ec.artifactExecution.push(root, "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+            try {
+                out = call(name, parameters) || {}
+            } finally {
+                ec.artifactExecution.pop()
+            }
+        } else out = sys(() => call(name, parameters || {})) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -661,6 +669,106 @@ feature("uploads are limited: a small chunk other than the last, and more open u
         open[0].errors == ""
         open[1].errors.includes("At most 1 uploads")
         big.errors.includes("MB of uploads")
+    }
+})
+
+// The scan of the joined file (docs/security/Attack-Surface-Files.md, "The malware scan"): the EICAR test string is split over
+// two chunks, so neither has it. In two halves here too, so that no scanner takes the repository for infected.
+feature("with a malware scanner set, an upload is complete only once its joined file passed", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const scanner = ec.factory.getTool("MalwareScanner")
+        const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"]
+        const send = (uploadId, parts, only) => {
+            const total = parts.join("").length
+            let offset = 0
+            let out = null
+            parts.forEach((text, i) => {
+                if (only == null || only === i)
+                    out = request(
+                        "Inbox/Compose/uploadChunk",
+                        {
+                            uploadId,
+                            offset: String(offset),
+                            total: String(total),
+                            fileName: "x.bin",
+                            chunk: uploadedFile("x.bin", text)
+                        },
+                        "post"
+                    )
+                offset += text.length
+            })
+            return out
+        }
+        const complete = uploadId => request("Inbox/Compose/uploadStatus", {uploadId}, null).json
+        return withConf("client-sync@upload-min-chunk-bytes", "4", () => {
+            const scanned = withConf("resource-facade/malware-scan@address", scanner.start(), () => {
+                const bad = send("sync-scan-bad", EICAR)
+                const badLeft = complete("sync-scan-bad")
+                scanner.stop()
+                const down = send("sync-scan-ok", ["Hello", "World"])
+                const waiting = complete("sync-scan-ok")
+                scanner.start()
+                // the last chunk again, all of it held
+                const again = send("sync-scan-ok", ["Hello", "World"], 1)
+                return {bad, badLeft, down, waiting, again}
+            })
+            const before = scanner.connections()
+            const off = send("sync-scan-off", EICAR)
+            return Object.assign(scanned, {off, contacted: scanner.connections() - before})
+        })
+    },
+    then({bad, badLeft, down, waiting, again, off, contacted}) {
+        bad.errors.includes("the check for malware found something in it")
+        !bad.json.complete
+        badLeft.found == false
+        down.status == 503
+        JSON.stringify(down.json).includes("could not be checked for malware just now")
+        waiting.found == true && waiting.received == 10 && waiting.complete == false
+        again.json.complete == true
+        contacted == 0
+        off.json.complete == true
+    }
+})
+
+// v5.0.0-14.2.8 and v5.0.0-5.2.5 (docs/security/proofs/): a mail's attachments come in chunks, and a chunk is no picture and no
+// archive, so the joined file is held to the settings. What each takes off or refuses is proved in moqui-core's arrival_tests.rs.
+feature("a file sent in chunks is held to the deployer's rules once it is whole", {
+    when() {
+        ec.user.internalLoginUser(OWNER)
+        const block = (name, data) => `\0\0\0${String.fromCharCode(data.length)}${name}${data}crc.`
+        const picture = extra => "\x89PNG\r\n\x1a\n" + block("IHDR", "\0\0\0\x01\0\0\0\x01\x08\0\0\0\0") + extra + block("IDAT", "pixel") + block("IEND", "")
+        // a tar of one entry of a kind: "0" a file, "2" a symbolic link
+        const tar = kind => {
+            const head = sum => `b${"\0".repeat(99)}0000644\0${"0000000\0".repeat(2)}${"0".repeat(11)}\0${"0".repeat(11)}\0${sum}${kind}` +
+                `${kind === "2" ? "/etc/passwd" : ""}`.padEnd(100, "\0") + "ustar\x0000".padEnd(255, "\0")
+            const sum = Array.from(head(" ".repeat(8))).reduce((total, char) => total + char.charCodeAt(0), 0)
+            return head(sum.toString(8).padStart(6, "0") + "\0 ") + "\0".repeat(1024)
+        }
+        const send = (uploadId, text) => {
+            const parts = [text.slice(0, 20), text.slice(20)]
+            const out = parts.map((part, i) => attempt(SYNC + "upload#Chunk", {uploadId, offset: i * 20, total: text.length,
+                fileName: "x.bin", chunk: uploadedFile("x.bin", part, "application/octet-stream", true)})).pop()
+            const status = attempt(SYNC + "get#UploadStatus", {uploadId})
+            const taken = status.complete ? attempt(SYNC + "take#Upload", {uploadId}) : {}
+            return {errors: out.errors, found: status.found, complete: status.complete, size: taken.fileSize}
+        }
+        const all = at => ({photo: send("sync-photo-" + at, picture(block("tEXt", "Author\0Pat"))), link: send("sync-link-" + at, tar("2")),
+            file: send("sync-file-" + at, tar("0"))})
+        return withConf("client-sync@upload-min-chunk-bytes", "4", () => ({
+            plain: picture("").length,
+            off: all("off"),
+            on: withConf("resource-facade/uploads@remove-image-metadata", "true", () =>
+                withConf("resource-facade/uploads@refuse-archive-links", "true", () => all("on")))
+        }))
+    },
+    then({plain, off, on}) {
+        off.photo.complete && off.photo.size > plain
+        off.link.complete && off.file.complete
+        on.photo.complete && on.photo.size == plain
+        on.link.errors.includes("it holds links to other files")
+        on.link.found == false
+        on.file.complete && on.file.size == off.file.size
     }
 })
 

@@ -48,6 +48,10 @@
     "text": "flowchart LR\n    center[[\"Orders\"]]"
   },
   {
+    "doc": "service/shop/OrderServices/count-Orders.md#1",
+    "text": "flowchart LR\n    center[[\"count#35;Orders\"]]"
+  },
+  {
     "doc": "service/shop/OrderServices/create-Order.md#1",
     "text": "flowchart LR\n    center[[\"create#35;Order\"]]\n    subgraph used_by_1[\"Screens (1)\"]\n        direction TB\n        used_by_1_1[\"Orders\"]\n    end\n    used_by_1 --> center\n    subgraph used_by_2[\"ECA rules (1)\"]\n        direction TB\n        used_by_2_1[\"OrderServices.secas\"]\n    end\n    used_by_2 --> center\n    subgraph used_by_3[\"REST APIs (1)\"]\n        direction TB\n        used_by_3_1[\"shop\"]\n    end\n    used_by_3 --> center\n    subgraph uses_1[\"Services (1)\"]\n        direction TB\n        uses_1_1[\"define#35;OrderInfo\"]\n    end\n    center --> uses_1\n    subgraph uses_2[\"Entities (1)\"]\n        direction TB\n        uses_2_1[\"ShopOrder\"]\n    end\n    center --> uses_2"
   },
@@ -61,6 +65,6 @@
   },
   {
     "doc": "service/shop/README.md#1",
-    "text": "classDiagram\n    class OrderServices[\"OrderServices\"] {\n        +define_OrderInfo()\n        +create_Order()\n        +get_Order()\n    }\n    class define_OrderInfo[\"define#35;OrderInfo\"] {\n        <<interface>>\n    }\n    define_OrderInfo <|.. OrderServices"
+    "text": "classDiagram\n    class OrderServices[\"OrderServices\"] {\n        +define_OrderInfo()\n        +create_Order()\n        +get_Order()\n        +count_Orders()\n    }\n    class define_OrderInfo[\"define#35;OrderInfo\"] {\n        <<interface>>\n    }\n    define_OrderInfo <|.. OrderServices"
   }
 ]

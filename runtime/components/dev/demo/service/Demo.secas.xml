@@ -17,35 +17,108 @@ along with this software (see the LICENSE.md file). If not, see
     and update#PartyUserAccount go through update#UserAccount. Any active sign-in factor makes the login ask for a
     second one, so creating a factor is refused too. -->
 <secas xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-eca.xsd">
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedPassword" service="org.moqui.impl.UserServices.update#Password" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedResetPassword" service="org.moqui.impl.UserServices.reset#Password" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedAccount" service="org.moqui.impl.UserServices.update#UserAccount" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange"
                 in-map="Object.assign({}, context, {accountUpdate: true, changes: Object.assign({}, context)})"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedDisable" service="org.moqui.impl.UserServices.disable#UserAccount" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorEmail" service="org.moqui.impl.UserServices.create#UserAuthcFactorEmail" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorSms" service="org.moqui.impl.UserServices.create#UserAuthcFactorSms" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedFactorTotp" service="org.moqui.impl.UserServices.create#UserAuthcFactorTotp" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSetupTotp" service="org.moqui.impl.UserServices.setup#UserAuthcFactorTotp" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSingleUseCodes" service="org.moqui.impl.UserServices.create#SingleUseAuthcCodes" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
     </seca>
+    <!-- hemp: demo:process/KeepSharedLogin -->
     <seca id="DemoSharedSingleUseFactor" service="org.moqui.impl.UserServices.create#SingleUseAuthcFactor" when="pre-service">
         <actions><service-call name="demo.DemoServices.refuse#SharedAccountChange" in-map="context"/></actions>
+    </seca>
+
+    <!-- The public sites (README.md, "The public sites"; demo/PublicText.js): text a visitor gives for them is replaced by a
+        generated post, in a preview and when it is published. Patterns, as the add-ons' services are not in every checkout. -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoGeneratedForumText" service="mantle\.forum\.ForumServices\.(preview|publish)#CaseReply|mantle\.forum\.ForumServices\.(preview|publish|update)#Post|mantle\.forum\.ForumServices\.(store#Draft|create#Conversation)"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js')
+                .generate(parameters, {drop:['attachmentIds', 'tags', 'poll', 'sourceFormat']})</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoGeneratedIssueText" service="mantle\.smithy\.Smithy(IssueServices\.(create|update)#Issue|ReviewServices\.(create#ReviewComment|(create|update)#MergeRequest|submit#Review))"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js')
+                .generate(parameters, {drop:['attachmentIds', 'sourceFormat']})</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoGeneratedReviewComment" service="mantle\.smithy\.SmithyReviewServices\.post#ReviewComment"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').generate(parameters, {title:null, input:false})</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoGeneratedReviewReply" service="mantle\.product\.StoreMerchandisingServices\.reply#Review"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js')
+                .generate(parameters, {body:'replyText', title:null, input:false})</script></actions>
+    </seca>
+    <!-- and what no generated text stands in for is refused: the forum's places and files, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedForum" service="mantle\.forum\.ForumServices\.(store#Category|store#Tag|merge#Tag|stage#Attachment|link#Discussion)|mantle\.forum\.ImportServices\.(stage|run|activate|import)#[A-Za-z]+"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- a topic is closed, pinned or moved, not renamed, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedTopicTitle" service="mantle\.forum\.ModerationServices\.apply#TopicAction" name-is-pattern="true" when="pre-service">
+        <condition><expression>input?.title</expression></condition>
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- a site, its pages, menus and themes, and a theme's preview, which anyone with its link opens on the Shop's host, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedSite" service="mantle\.public\.SiteServices\.(create#Site|update#Site|store#Profile|store#Mounts|create#Invitation|publish#SitePage)|mantle\.public\.ThemeServices\.(publish#Theme|restore#ThemeRelease|import#Theme|assign#ThemeTemplate|publish#SiteNavigation|create#ThemePreview)"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- what the Shop sells and the reviews it shows, -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedShop" service="mantle\.product\.StoreMerchandisingServices\.(publish#StoreProducts?|store#StoreCategory|move#StoreCategory|decide#Review|moderate#Review)|mantle\.product\.ContentServices\.(store|upload|restore)#Catalog[A-Za-z]+"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- and the community's groups, repositories, releases, issues made of a task and merge requests. The ones the framework
+        calls after another change (ensure#Issue, handle#MergeRequestEvent) only leave the community as it is. -->
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedSmithy" service="mantle\.smithy\.SmithyIssueServices\.(ensure#Issue|store#(Label|Milestone)|convert#TopicToIssue|file#MailReport)|mantle\.smithy\.SmithyReviewServices\.(handle#MergeRequestEvent|merge#MergeRequest|fork#Repository|commit#File)|mantle\.smithy\.Smithy(Site|Import|Agreement)?Services\.(create|update|store|request|rename|transfer|add|start|run|declare)#[A-Za-z]+"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js').refuse()</script></actions>
+    </seca>
+    <!-- hemp: demo:process/KeepPublicSites -->
+    <seca id="DemoRefusedMergeRequest" service="org\.moqui\.git\.GitReviewServices\.(create|update|merge)#MergeRequest|org\.moqui\.git\.GitReviewServices\.submit#MergeRequestReview|org\.moqui\.git\.GitServices\.update#GitRepository"
+            name-is-pattern="true" when="pre-service">
+        <actions><script>ec.resource.script('component://demo/service/demo/PublicText.js')
+                .refuseRepository(parameters.repositoryId, parameters.mergeRequestId)</script></actions>
     </seca>
 </secas>

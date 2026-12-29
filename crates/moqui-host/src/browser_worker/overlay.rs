@@ -90,7 +90,8 @@ pub(crate) const FOCUS_FN: &str = r#"function () {
 }"#;
 
 /// An expression for the isolated world: find `text` (case-insensitive) in the page's visible text, scroll its
-/// element into view and outline it briefly. Answers the element's text around it, or null.
+/// element into view and outline it briefly. Answers the element's text around it, or null. What a read leaves out
+/// ([`super::axtree::KEPT_MARK`]) is not looked at.
 #[must_use]
 pub(crate) fn find_expression(text: &str) -> String {
     let needle = serde_json::Value::String(text.to_lowercase()).to_string();
@@ -102,7 +103,7 @@ pub(crate) fn find_expression(text: &str) -> String {
     const value = node.nodeValue || '';
     if (!value.toLowerCase().includes(needle)) continue;
     const el = node.parentElement;
-    if (!el || !el.getClientRects().length) continue;
+    if (!el || !el.getClientRects().length || el.closest('[data-picture-kept]')) continue;
     el.scrollIntoView({{ block: 'center', behavior: 'instant' }});
     return value.trim().slice(0, 200);
   }}

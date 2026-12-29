@@ -13,6 +13,8 @@ OPT_EMBED_CHROMIUM=
 OPT_CONF=
 OPT_NOBUILD=
 OPT_LOCATION=
+# The last --https-port's number, empty for off or none: apply_run_env gives it as the port of the URLs too.
+OPT_HTTPS_PORT=
 OPT_PROPS=()
 OPT_REST=()
 
@@ -48,6 +50,7 @@ parse_run_opts() {
     OPT_CONF=
     OPT_NOBUILD=
     OPT_LOCATION=
+    OPT_HTTPS_PORT=
     OPT_PROPS=()
     OPT_REST=()
     while [ $# -gt 0 ]; do
@@ -99,9 +102,13 @@ parse_run_opts() {
                     https_port=${arg#--https-port=}
                 fi
                 case $https_port in
-                    off) OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false") ;;
+                    off)
+                        OPT_HTTPS_PORT=
+                        OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=false")
+                        ;;
                     '' | *[!0-9]*) die "https port '$https_port' is not a number or off" ;;
                     *)
+                        OPT_HTTPS_PORT=$https_port
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_port=$https_port")
                         OPT_PROPS+=("moqui_conf__webapp_list__webapp__WEBROOT__https_listen_enabled=true")
                         ;;
@@ -232,7 +239,7 @@ embed_features() {
     [ -z "$OPT_EMBED_CHROMIUM" ] || printf ',embed-chromium'
 }
 
-# Where the program archives a build embeds are kept, as crates/moqui-embedded/build.rs finds them: MOQUI_EMBED_CACHE,
+# Where the program archives a build embeds are kept, as crates/moqui-embedded-data/build.rs finds them: MOQUI_EMBED_CACHE,
 # else moqui/embed in the user's cache directory.
 embed_cache_dir() {
     if [ -n "${MOQUI_EMBED_CACHE:-}" ]; then
@@ -318,12 +325,7 @@ build_binary() {
         --features "$(package_features "$package")$(embed_features)")
     local -a addons
     local addon
-    while IFS= read -r addon; do addons+=("$addon"); done \
-        < <(component_crate_dirs "$RUNTIME_DIR/$ADDON_SET" "$RUNTIME_DIR/$TEST_SET")
-    # A dev component crate other than the framework's own (which crates/moqui links) needs the generated crate too.
-    while IFS= read -r addon; do
-        framework_dev_crate "$addon" || { addons+=("$addon"); }
-    done < <(component_crate_dirs "$ROOT/runtime/$DEV_SET")
+    while IFS= read -r addon; do addons+=("$addon"); done < <(app_crate_dirs)
     if [ ${#addons[@]} -eq 0 ]; then
         run_cmd cargo build "${package_args[@]}" -p moqui "$@" >&2 || die "cargo build failed"
         return
@@ -335,20 +337,75 @@ build_binary() {
         manifest=$(win_path "$manifest")
         target_dir=$(win_path "$target_dir")
     fi
+    check_crate_sources "$manifest" "$app/Cargo.lock"
     run_cmd cargo build "${package_args[@]}" --manifest-path "$manifest" --target-dir "$target_dir" "$@" >&2 \
         || die "cargo build failed"
+}
+
+# Before a build that links component crates: every crate its lock ($2, brought up to date with the manifest $1) names is
+# from crates.io or a git repository that deny.toml's [sources] allows, so a component's own dependency brings in no other
+# source without the deployer naming it there (OWASP ASVS 15.2.4). cargo metadata downloads crates and runs none of them.
+check_crate_sources() {
+    if dry_run; then
+        show_cmd cargo metadata --format-version 1 --manifest-path "$1"
+        return
+    fi
+    [ -f "$ROOT/deny.toml" ] || die "no deny.toml, which names the sources the crates of a build may come from"
+    cargo metadata --format-version 1 --manifest-path "$1" >/dev/null || die "cargo could not resolve the component crates"
+    local refused
+    refused=$(awk '
+        # deny.toml: the quoted repositories of allow-git, one a line
+        FNR == NR {
+            sub(/#.*/, "")
+            if ($0 ~ /^allow-git *=/) inside = 1
+            if (inside && match($0, /"[^"]+"/)) allowed["git+" substr($0, RSTART + 1, RLENGTH - 2)]
+            if (inside && $0 ~ /\]/) inside = 0
+            next
+        }
+        $1 == "name" { gsub(/"/, "", $3); name = $3 }
+        $1 == "source" {
+            gsub(/"/, "", $3)
+            from = $3
+            sub(/[?#].*/, "", from)
+            sub(/\.git$/, "", from)
+            if (from != "registry+https://github.com/rust-lang/crates.io-index" && !(from in allowed)) print name " from " $3
+        }' "$ROOT/deny.toml" "$2") || die "could not read the sources in $2"
+    [ -z "$refused" ] || die "crates from a source that deny.toml does not name (allow-git under [sources]; add it only if you expect it):
+$refused"
 }
 
 # The Postgres archive a package with embedded Postgres embeds (crates/moqui-drivers/build.rs): downloaded and stripped of
 # psql by scripts/pg-payload.sh strip the first time, unless MOQUI_PG_ARCHIVE names one.
 ensure_pg_archive() {
     local payload=$ROOT/scripts/pg-payload.sh archive
-    [ -z "${MOQUI_PG_ARCHIVE:-}" ] && [ -x "$payload" ] || return 0
-    archive=$("$payload" path) || die "could not find where the Postgres archive is kept"
-    [ ! -f "$archive" ] || return 0
-    [ "${CARGO_NET_OFFLINE:-}" != true ] || die "offline build needs $archive"
-    info "The embedded Postgres archive is not there yet; getting it ($(rel "$payload") strip)" >&2
-    run_cmd "$payload" strip >&2 || die "could not get the embedded Postgres archive"
+    [ -x "$payload" ] || return 0
+    if [ -z "${MOQUI_PG_ARCHIVE:-}" ]; then
+        archive=$("$payload" path) || die "could not find where the Postgres archive is kept"
+        if [ ! -f "$archive" ]; then
+            [ "${CARGO_NET_OFFLINE:-}" != true ] || die "offline build needs $archive"
+            info "The embedded Postgres archive is not there yet; getting it ($(rel "$payload") strip)" >&2
+            run_cmd "$payload" strip >&2 || die "could not get the embedded Postgres archive"
+        fi
+    fi
+    ensure_pgvector "$payload"
+}
+
+# pgvector for the embedded Postgres (docs/data/Vector-Search.md): scripts/pg-payload.sh pgvector builds it beside the Postgres
+# archive the first time, which takes a few seconds. A build without it still works, with no vector search on the embedded
+# database, so a machine that cannot build it (no make, no C compiler, no network) gets a warning and goes on.
+# MOQUI_PGVECTOR=0 turns the step off; MOQUI_PGVECTOR_ARCHIVE names the file (one built elsewhere, or where to build it).
+ensure_pgvector() {
+    local payload=$1 file
+    [ "${MOQUI_PGVECTOR:-1}" != 0 ] || return 0
+    file=${MOQUI_PGVECTOR_ARCHIVE:-$("$payload" pgvector-path)} || return 0
+    [ ! -f "$file" ] || return 0
+    if [ "${CARGO_NET_OFFLINE:-}" = true ] && [ -z "${MOQUI_PGVECTOR_SRC:-}" ]; then
+        warn "offline build without the pgvector source: the embedded Postgres is built without vector search" >&2
+        return 0
+    fi
+    info "pgvector for the embedded Postgres is not built yet; building it ($(rel "$payload") pgvector)" >&2
+    run_cmd "$payload" pgvector >&2 \
+        || warn "pgvector did not build: the embedded Postgres is built without vector search (MOQUI_PGVECTOR=0 skips this step)" >&2
 }
 
 ensure_js() {
@@ -385,6 +442,15 @@ component_crate_dirs() {
             [ -f "$dir/component.xml" ] && [ -f "$dir/Cargo.toml" ] && printf '%s\n' "$dir"
         done
     done
+}
+
+# Components that require the generated application crate in addition to the workspace.
+app_crate_dirs() {
+    local addon
+    component_crate_dirs "$RUNTIME_DIR/$ADDON_SET" "$RUNTIME_DIR/$TEST_SET"
+    while IFS= read -r addon; do
+        framework_dev_crate "$addon" || printf '%s\n' "$addon"
+    done < <(component_crate_dirs "$ROOT/runtime/$DEV_SET")
 }
 
 # Whether the component crate in $1 is one of the framework's dev components, tracked in this repository and linked
@@ -474,7 +540,7 @@ write_app_crate() {
     if ! dry_run; then
         mkdir -p "$app/src" || die "could not create $(rel "$app")"
     fi
-    for crate in moqui-lib moqui-db moqui-entity moqui-core moqui-llm moqui-git moqui-mail moqui-report moqui-collab moqui-tools moqui-calc moqui-maps moqui-audio moqui-rtc moqui-sip moqui-channels moqui-xmpp moqui-dav moqui-devkit moqui-embedded moqui-drivers moqui-vault moqui-vault-server moqui-instance moqui-tui moqui-host; do
+    for crate in moqui-lib moqui-db moqui-entity moqui-core moqui-llm moqui-git moqui-mail moqui-report moqui-collab moqui-tools moqui-calc moqui-maps moqui-audio moqui-rtc moqui-sip moqui-channels moqui-xmpp moqui-dav moqui-devkit moqui-embedded moqui-embedded-data moqui-drivers moqui-vault moqui-vault-server moqui-instance moqui-tui moqui-host; do
         unoptimized+=$'\n'"[profile.dev.package.$crate]"$'\n'"opt-level = 0"$'\n'"debug = true"$'\n'
     done
     write_if_changed "$app/Cargo.toml" "# Generated by ./moq build from the component crates in runtime. Written again on each build; do not edit.
@@ -504,16 +570,17 @@ lite = [\"moqui-host/lite\", \"tui\"]
 enterprise = [\"moqui-host/enterprise\", \"tui\"]
 maximal = [\"moqui-host/maximal\", \"tui\"]
 inbound-smtp = [\"moqui-host/inbound-smtp\"]
-embed-production = [\"moqui-host/embed-production\"]
-embed-all = [\"moqui-host/embed-all\"]
-embed-opensearch = [\"moqui-host/embed-opensearch\"]
-embed-chromium = [\"moqui-host/embed-chromium\"]
+embed-production = [\"moqui-embedded-data/production\"]
+embed-all = [\"moqui-embedded-data/all\"]
+embed-opensearch = [\"moqui-embedded-data/opensearch\"]
+embed-chromium = [\"moqui-embedded-data/chromium\"]
 tui = [\"moqui-host/tui\"${tui_features}]
 devtools = [\"moqui-host/devtools\"${devtools_features}]
 
 [dependencies]
 moqui-host = { path = \"$root_toml/crates/moqui-host\", default-features = false }
 moqui-core = { path = \"$root_toml/crates/moqui-core\", default-features = false }
+moqui-embedded-data = { path = \"$root_toml/crates/moqui-embedded-data\" }
 ${deps}
 # The global allocator, as crates/moqui has it (src/main.rs); not on MSVC.
 [target.'cfg(not(target_env = \"msvc\"))'.dependencies]
@@ -534,9 +601,10 @@ $(root_patch_table)
 # members, so they are named.
 ${unoptimized}"
     write_if_changed "$app/src/lib.rs" "// Generated by ./moq build. Written again on each build; do not edit. The component crates, each named so that its
-// submit_component! entry stays in a binary that calls link().
+// submit_component! entry stays in a binary that calls link(), and the built-in runtime files.
 
-${uses}
+${uses}use moqui_embedded_data as _;
+
 /// Keeps the component crates named above in the binary that calls it.
 pub fn link() {}"
     write_if_changed "$app/src/main.rs" "// Generated by ./moq build. Written again on each build; do not edit. The same as crates/moqui/src/main.rs with
@@ -636,6 +704,10 @@ apply_run_env() {
     for prop in "${OPT_PROPS[@]}"; do
         export_var "${prop%%=*}" "${prop#*=}"
     done
+    # the port of the URLs and of the redirect to https, as a default of the start: over the conf files, while a -D, the
+    # environment and runtime/.env win in any spelling (a proxy's port kept there)
+    [ -z "$OPT_HTTPS_PORT" ] ||
+        export_var moqui_conf_default__webapp_list__webapp__WEBROOT__https_port "$OPT_HTTPS_PORT"
 }
 
 # A target directory of its own ($1) for a helper's cargo build, made with the cache directory tag cargo writes in one
@@ -776,7 +848,7 @@ gpl_helper_ffmpeg() {
     prefix=$ROOT/target/gpl-helper/ffmpeg-$version
     info "FFmpeg $version for the GPL helper's media subcommand, in $(rel "$prefix") (built once, again when its pins move)" >&2
     if ! run_cmd mkdir -p "$prefix" ||
-        ! run_cmd env BUILD_JOBS="${CARGO_BUILD_JOBS:-4}" bash "$script" ${cache[@]+"${cache[@]}"} "$prefix" >&2; then
+        ! run_cmd env BUILD_JOBS="${CARGO_BUILD_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.logicalcpu 2>/dev/null || echo 4)}" bash "$script" ${cache[@]+"${cache[@]}"} "$prefix" >&2; then
         gpl_helper_no_media "$explicit" "FFmpeg for the GPL helper did not build ($(rel "$script") $(rel "$prefix"))"
         return 0
     fi
@@ -961,6 +1033,24 @@ gpl_helper_patches() {
     done
 }
 
+# Set the entries of the patched crates in the helper's Cargo.lock, in the directory $1, as the patches have them: the
+# version of the crates in the directory $2 (their workspace's) and no source. The lock pins them at the version of the
+# mr-moqui commit the helper's Cargo.toml names, and cargo takes a patch of another version (0.1.0-rc1, 0.1.1) for none:
+# with a warning it builds that commit's protocol crates, or offline fails. Nothing without a lock or a version.
+gpl_helper_lock_crates() {
+    local dir=$1 crates=$2 version lock
+    [ -f "$dir/Cargo.lock" ] || return 0
+    version=$(sed -n '/^\[workspace\.package\]/,/^\[/s/^version *= *"\([^"]*\)".*/\1/p' "$crates/../Cargo.toml" 2>/dev/null | head -1)
+    [ -n "$version" ] || return 0
+    lock=$(awk -v version="$version" -v names=" moqui-mesh $GPL_HELPER_PATCHED_CRATES " '
+        /^\[\[package\]\]/ { patched = 0 }
+        /^name = "/ { name = $3; gsub(/["\r]/, "", name); patched = index(names, " " name " ") > 0 }
+        patched && /^version = "/ { print "version = \"" version "\""; next }
+        patched && /^source = "/ { next }
+        { print }' "$dir/Cargo.lock") || return 1
+    write_if_changed "$dir/Cargo.lock" "$lock"
+}
+
 # Make sure of the GPL helper's clone, helpers/mr-gpl-helper: there already (in a source release, its tree as exported),
 # else cloned from mr-gpl-helper's repository (https, no credentials prompt; in a git worktree from the main checkout's
 # clone when it has one). $1 is explicit when the helper was asked for: a failure then stops. Otherwise a failure, or an
@@ -984,6 +1074,10 @@ gpl_helper_clone() {
     # from the main checkout's clone, its master branch, whatever that clone has checked out
     local -a branch=()
     [ -z "$source" ] || branch=(--branch master)
+    # a release's pipeline (a v tag's) takes the helper at the same tag, not its default branch (SEC-SUP-202)
+    if [ -z "$source" ] && [ "${MOQUI_CI_EVENT:-}" = tag ] && [ -n "${MOQUI_CI_REF:-}" ]; then
+        branch=(--branch "${MOQUI_CI_REF#refs/tags/}")
+    fi
     if ! run_cmd env GIT_TERMINAL_PROMPT=0 GIT_ASKPASS= git -c credential.helper= clone --quiet \
         ${branch[@]+"${branch[@]}"} "${source:-$GPL_HELPER_URL}" "$dir" >&2; then
         gpl_helper_failed "$explicit" "could not clone the GPL helper, ${source:-$GPL_HELPER_URL}, into $(rel "$dir")"
@@ -1058,8 +1152,12 @@ build_gpl_helper() {
         ffmpeg_stamp="$ffmpeg $(cat "$ffmpeg/.build-ffmpeg-stamp" 2>/dev/null || true)"
         if [ "$(cat "$ffmpeg_used" 2>/dev/null || true)" != "$ffmpeg_stamp" ]; then
             info "FFmpeg changed since the GPL helper's last build: cleaning ffmpeg-sys-next" >&2
-            (cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
-                "${patches[@]}" -p ffmpeg-sys-next) >&2 ||
+            (
+                [ -z "$restore" ] || dry_run || trap "gpl_helper_restore_lock $(printf %q "$dir")" EXIT
+                dry_run || gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
+                cd "$dir" && run_cmd cargo clean --profile "$profile" --target-dir "$(win_path "$target_dir")" \
+                    "${patches[@]}" -p ffmpeg-sys-next
+            ) >&2 ||
                 warn "could not clean ffmpeg-sys-next in $(rel "$target_dir"); a stale FFmpeg may be linked"
         fi
     fi
@@ -1081,8 +1179,11 @@ build_gpl_helper() {
             # Only an EXIT trap: bash runs it when a signal kills the subshell too (checked on bash 3.2.57 and 5.3, INT
             # and TERM), and the subshell still dies of the signal, so a Ctrl-C stops ./moq build as well. A trap on INT
             # or TERM would turn that death into a plain exit, and the build would go on.
+            # The directory is written into it: bash runs it with this function's locals gone, where $dir is a caller's
+            # (./moq archive has one of its own).
             (
-                [ -z "$restore" ] || trap 'gpl_helper_restore_lock "$dir"' EXIT
+                [ -z "$restore" ] || trap "gpl_helper_restore_lock $(printf %q "$dir")" EXIT
+                gpl_helper_lock_crates "$dir" "$ROOT/crates" || exit 1
                 cd "$dir" || exit 1
                 if [ "$media" != plain ]; then
                     # FFMPEG_DIR would make ffmpeg-sys-next link FFmpeg's own libraries without the codec libraries
@@ -1140,7 +1241,7 @@ build_gpl_helper() {
 # moqui-ml-helper (crates/moqui-ml-helper), the built-in engine's program, which a package with the ml feature starts
 # and supervises (plans/archive/ML-Helper.md H1; docs/Build-Test.md, The ML helpers): the default helper beside every
 # such package's moqui (Metal and Accelerate on macOS; candle's Vulkan elsewhere where glslc is found,
-# plans/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
+# plans/archive/Candle-Vulkan.md V6), and on request the CUDA build, moqui-ml-helper-cuda (candle's CUDA), which ml@helper auto
 # looks for beside it.
 
 # Whether the package $1 has the built-in engine (moqui-host's ml feature): Maximal, Debug and Enterprise; not Lite.
@@ -1200,7 +1301,7 @@ ml_helper_glslc_missing() {
 }
 
 # glslc, the GLSL to SPIR-V compiler candle's Vulkan shaders are compiled with when the helper builds
-# (plans/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
+# (plans/archive/Candle-Vulkan.md VK2): the candidate (ml_helper_glslc_candidate) when it runs and compiles a compute shader
 # (ml_helper_glslc_compiles). Nothing else: one that does not run, or does not compile, is none (ml_helper_glslc_warning
 # says which). One without an optional extension still builds Vulkan, less the variants that need it
 # (ml_helper_glslc_partial says which).
@@ -1349,7 +1450,7 @@ ml_helper_cuda_check() {
 # Build the default helper for the package $1 with the profile of its moqui, in the workspace's target directory, so
 # it lands beside moqui at target/<package>/moqui-ml-helper: with candle's Vulkan (--features vulkan, GLSLC naming the
 # glslc found) where glslc is found and the system is not macOS, else without it after a warning, the build going on
-# (plans/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
+# (plans/archive/Candle-Vulkan.md VK2, VK3): a glslc that does not compile a compute shader is none, checked before cargo runs,
 # and one without an optional extension is said (ml_helper_glslc_partial); then $2... are
 # the cargo arguments of ./moq build, of which only those ml_helper_cargo_args keeps go to it. A failure stops the
 # build.

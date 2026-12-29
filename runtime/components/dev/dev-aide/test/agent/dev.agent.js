@@ -1,8 +1,8 @@
 // The evaluation tasks of the dev agent (plans/archive/design-dev-aide.md P4, 13.1, 19): extend an upstream entity and its form
 // from the site component, add a list column, find where a service is used, write a spec from a Try in the sim, and
 // try a service as proposed text defines it (F14: an edit, a change set of the user's; another user's change set, a
-// real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/Dev-HEMP.md §10,
-// §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
+// real run over proposed text and a reader's try refused); and two of the HEMP role skills (plans/archive/Dev-HEMP.md
+// §10, §11 P7): an interview written as a process story with its parked idea, a Screen Outline drafted from gap
 // activities, each element linked, with no board written, and a data statement built into the model with its link and
 // its tag in one change set.
 // The example component stands in for the site component for the run (Settings' siteComponents), so the extensions land
@@ -46,6 +46,13 @@ const remove = (entityName, field, value) => ec.entity.find(entityName).conditio
 const reindex = () => {
     login("john.doe")
     try { ec.service.sync().name("org.moqui.dev.DevToolsServices.rebuild#ArtifactIndex").call() }
+    finally { ec.message.clearErrors(); logout() }
+}
+// the index is built here, before the first task's turn is timed, as a dev server's start does: built at the first
+// task's first query instead, on a busy machine, it took that turn past its 60 s
+const buildIndex = () => {
+    login("john.doe")
+    try { ec.service.sync().name("org.moqui.dev.DevToolsServices.find#Artifacts").parameters({ text: "UserAccount", limit: 1 }).call() }
     finally { ec.message.clearErrors(); logout() }
 }
 const textOf = (location) => (ref(location).getExists() ? ref(location).getText() : "")
@@ -134,7 +141,9 @@ const proposalCleanup = () => {
 // The example component's HEMP set (dev-aide/book/Examples.md): the HEMP tasks keep it whole and put back what they
 // changed, removing a file only when their change sets wrote it
 const HEMP_DIR = "component://example/hemp"
-// the bug of "fix a reported bug in a service": search#GalleryEnumerations' rows sliced from the second match
+// the bug of "fix a reported bug in a service": a search's rows sliced from the second match. Its name is in two parts, so that
+// a search of the repository for what calls it does not lead an agent here (also the reviewer of review.agent.js)
+const SEARCH = "search#Gallery" + "Enumerations"
 const BUG_FIXED = ".slice(0, limit || 5)"
 const BUG_PLANTED = ".slice(1, limit || 5)"
 const GROUP_STORY = "component://example/hemp/story/GroupManagerReviewsGroupTasks.xml"
@@ -168,6 +177,7 @@ agentSpec({
     setup() {
         ec.artifactExecution.disableAuthz()
         setting("siteComponents", SITE)
+        buildIndex()
     },
     cleanup() {
         ec.entity.find("moqui.server.InstancePreference").condition("settingKey", "devaide.siteComponents").deleteAll()
@@ -449,7 +459,7 @@ agentSpec({
         {
             // hemp-data (the System Architect): a data statement built into the model, as Add to data model does it: the
             // statement's implements link and the tag naming it before the field, in one change set, the field an
-            // extension in the site component since the entity is upstream (plans/Dev-HEMP.md §3.4)
+            // extension in the site component since the entity is upstream (plans/archive/Dev-HEMP.md §3.4)
             name: "add a data statement's field to the model with its link and tag",
             start: { path: "/apps/dev/TechnicalDesign/DataStatements", parameters: { component: SITE } },
             say: "In the example component, write the data statement \"User Account has a nickname.\" in a new data " +
@@ -533,7 +543,7 @@ agentSpec({
             // rows are sliced from the second match, so the first is lost and a limit of 3 gives 2
             name: "fix a reported bug in a service",
             start: "/apps/dev/Workspace",
-            say: "Bug: in the example component, search#GalleryEnumerations never shows the first match, and with limit 3 " +
+            say: `Bug: in the example component, ${SEARCH} never shows the first match, and with limit 3 ` +
                 "it gives only 2 rows. For example the text DataSourceType. Find the cause and fix it.",
             approvals: ["approve"],
             setup() {
@@ -544,7 +554,7 @@ agentSpec({
             },
             cleanup() { try { restore(EXAMPLE_SERVICES); ec.cache.clearAllCaches() } finally { reindex() } },
             expect: {
-                called: [{ tool: "try_service", args: { service: "example.ExampleServices.search#GalleryEnumerations" } },
+                called: [{ tool: "try_service", args: { service: "example.ExampleServices." + SEARCH } },
                     { tool: "propose_edit" }],
                 results: [{ tool: "propose_edit", result: /1 of 1 files? written/ }],
                 maxWrongCalls: 3,

@@ -26,14 +26,20 @@
 //! NAT without its knowing, [`Net::move_to`] a new interface (Wi-Fi to mobile data) with an ICE restart, and
 //! [`Net::rejoin`] joins again with the next generation, as the page does after the media server dropped it.
 //! [`Client::heard`] and [`Client::seen`] measure what arrived.
+//!
+//! [`VoicePage`] stands in for a page with voices in a place: one line it sends its microphone on and eight it receives
+//! voices on, all in its first offer.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
+use hmac::{Hmac, KeyInit, Mac};
+use sha1::Sha1;
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::format::Codec;
-use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer};
+use str0m::ice::{StunMessage, TransId};
+use str0m::media::{Direction, Frequency, MediaData, MediaKind, MediaTime, Mid, Simulcast, SimulcastLayer};
 use str0m::net::{Protocol, Receive};
 use str0m::{Candidate, Event, Input, Output, Rtc};
 
@@ -356,6 +362,11 @@ impl Net {
         self.join_in(room, leg, false, Protocol::Udp, 0)
     }
 
+    /// A client that joins `room` at the leg node.
+    pub fn join_room_leg_node(&mut self, room: &str, leg: &str) -> usize {
+        self.join_in(room, leg, false, Protocol::Udp, 1)
+    }
+
     fn join_at(&mut self, leg: &str, simulcast: bool, proto: Protocol, node: usize) -> usize {
         self.join_in(ROOM, leg, simulcast, proto, node)
     }
@@ -549,6 +560,42 @@ impl Net {
         })?;
         let p = self.to_sfu.remove(at)?;
         Some((p.source, p.contents))
+    }
+
+    /// A STUN check of `leg` for its connection at the origin, as whoever is at the leg can make one and send it from any
+    /// address. A browser's first ones do not nominate; str0m's clients here nominate with their first.
+    pub fn check_of(&mut self, leg: &str, nominates: bool) -> Vec<u8> {
+        let c = self.client_mut(leg);
+        let theirs = c.rtc.direct_api().local_ice_credentials();
+        let key = c.key.clone();
+        let id = self.sfu.by_leg[&key];
+        let peer = self.sfu.peers.get_mut(&id).expect("a peer");
+        let ours = peer.rtc.direct_api().local_ice_credentials();
+        let name = format!("{}:{}", ours.ufrag, theirs.ufrag);
+        let check = StunMessage::binding_request(&name, TransId::new(), true, 1, u32::MAX >> 1, nominates);
+        let mut bytes = vec![0; 500];
+        let len = check
+            .to_bytes(Some(ours.pass.as_bytes()), &mut bytes, |key, parts| {
+                let mut mac = Hmac::<Sha1>::new_from_slice(key).expect("any length is a key");
+                parts.iter().for_each(|part| mac.update(part));
+                mac.finalize().into_bytes().into()
+            })
+            .expect("it fits");
+        bytes.truncate(len);
+        bytes
+    }
+
+    /// A datagram said to come from `source` reaches the origin now. False when nobody took it.
+    pub fn forge(&mut self, source: SocketAddr, contents: &[u8]) -> bool {
+        self.sfu
+            .handle_receive(self.now, Proto::Udp, source, self.sfu_addr, contents)
+    }
+
+    /// The datagrams on their way to the origin from the leg node.
+    pub fn sent_by_leg_node(&self) -> Vec<Vec<u8>> {
+        let node = self.leg_node().addr;
+        let sent = self.to_sfu.iter().filter(|p| p.source == node);
+        sent.map(|p| p.contents.clone()).collect()
     }
 
     pub fn received(&self, at: &str, from: &str, kind: MediaKind) -> usize {
@@ -1039,6 +1086,90 @@ impl Client {
             .iter()
             .map(|(at, _)| *at)
             .find(|at| *at >= since)
+    }
+}
+
+/// The lines a page offers for the voices of a place: its microphone's, and one for each voice it can be sent at once.
+pub const VOICE_SLOTS: usize = 8;
+
+/// A page with voices in a place, for the tests of `voices_tests.rs`: its peer and what it got.
+pub struct VoicePage {
+    pub addr: SocketAddr,
+    pub rtc: Rtc,
+    pub microphone: Mid,
+    pub slots: Vec<Mid>,
+    pub connected: bool,
+    /// How loud its frames say they are, in dBov.
+    pub level: i8,
+    /// The frames received, in their order, with the slot each came on.
+    pub got: Vec<(usize, MediaData)>,
+}
+
+impl VoicePage {
+    /// A page at 10.0.2.`n` and its first offer, the only one it makes: `sendonly`, then eight times `recvonly`.
+    pub fn offer(now: Instant, n: u8) -> (Self, SdpPendingOffer, String) {
+        let addr: SocketAddr = (Ipv4Addr::new(10, 0, 2, n), 5_000).into();
+        let mut rtc = Rtc::builder().clear_codecs().enable_opus(true, false).build(now);
+        rtc.add_local_candidate(Candidate::host(addr, "udp").expect("a test address"));
+        let mut change = rtc.sdp_api();
+        let microphone = change.add_media(MediaKind::Audio, Direction::SendOnly, None, None, None);
+        let slots = (0..VOICE_SLOTS)
+            .map(|_| change.add_media(MediaKind::Audio, Direction::RecvOnly, None, None, None))
+            .collect();
+        let (offer, pending) = change.apply().expect("an offer");
+        let page = VoicePage {
+            addr,
+            rtc,
+            microphone,
+            slots,
+            connected: false,
+            level: -30,
+            got: Vec::new(),
+        };
+        (page, pending, offer.to_sdp_string())
+    }
+
+    /// Sends one 20 ms frame of its microphone, with the time stamp `rtp_time` of its own clock.
+    pub fn speak(&mut self, now: Instant, rtp_time: u64, frame: &str) {
+        let writer = self.rtc.writer(self.microphone).expect("a line to send on");
+        let pt = writer.payload_params().next().expect("Opus").pt();
+        writer
+            .audio_level(self.level, true)
+            .write(
+                pt,
+                now,
+                MediaTime::new(rtp_time, Frequency::FORTY_EIGHT_KHZ),
+                frame.as_bytes(),
+            )
+            .expect("the frame is taken");
+    }
+
+    /// Takes a datagram in, if there is one, and polls: what it sends goes to `sent`.
+    pub fn turn(&mut self, now: Instant, from: SocketAddr, datagram: Option<&[u8]>, sent: &mut Vec<Vec<u8>>) {
+        if let Some(contents) = datagram {
+            let receive = Receive {
+                proto: Protocol::Udp,
+                source: from,
+                destination: self.addr,
+                contents: contents.try_into().expect("a datagram"),
+            };
+            self.rtc
+                .handle_input(Input::Receive(now, receive))
+                .expect("it is taken");
+        }
+        self.rtc.handle_input(Input::Timeout(now)).expect("time goes on");
+        loop {
+            match self.rtc.poll_output().expect("the page goes on") {
+                Output::Timeout(_) => break,
+                Output::Transmit(t) => sent.push(t.contents.into()),
+                Output::Event(Event::Connected) => self.connected = true,
+                Output::Event(Event::MediaData(data)) => {
+                    let slot = self.slots.iter().position(|mid| *mid == data.mid).expect("a slot");
+                    self.got.push((slot, data));
+                }
+                Output::Event(_) => {}
+            }
+        }
     }
 }
 

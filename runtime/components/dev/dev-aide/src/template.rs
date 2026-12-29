@@ -17,6 +17,7 @@
 //! template. The rules for the component template, its placeholders, kinds and parts, are in
 //! `runtime/components/dev/README.md`; `./moq component-create` follows the same ones.
 
+// hemp: dev-aide:outline/Repositories
 use std::path::{Path, PathBuf};
 
 use moqui_lib::error::Error as LibError;

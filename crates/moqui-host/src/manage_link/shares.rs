@@ -135,6 +135,7 @@ pub(crate) fn make_set(
     let mut id = [0_u8; 8];
     OsRng.fill(&mut id);
     let set_id = format!("rs-{}", hex(&id));
+    let link_fingerprint = managed::link_fingerprint(link_key.verifying_key().as_bytes());
     let of = u32::try_from(shares.len()).map_err(|_| "too many shares".to_string())?;
     let mut request = proto::SharesRequest {
         set_id: set_id.clone(),
@@ -144,6 +145,7 @@ pub(crate) fn make_set(
     };
     let mut kept = ShareSet {
         set_id: set_id.clone(),
+        link_fingerprint: link_fingerprint.clone(),
         threshold,
         shares: Vec::new(),
         refused: false,
@@ -153,6 +155,7 @@ pub(crate) fn make_set(
         let value = ShareValue {
             instance_id: instance_id.to_string(),
             instance_name: String::new(),
+            link_fingerprint: link_fingerprint.clone(),
             set_id: set_id.clone(),
             index,
             of,
@@ -225,14 +228,14 @@ pub(crate) fn take_confirmations(
         let (Some(key), Some(digest)) = (key, digest) else {
             continue;
         };
-        match managed::verify_confirmation(
-            &key,
+        let kept = managed::ConfirmedShare {
             instance_id,
-            &set.set_id,
-            share.index,
-            &digest,
-            &confirmation.signature,
-        ) {
+            link_fingerprint: &set.link_fingerprint,
+            set_id: &set.set_id,
+            index: share.index,
+            digest: &digest,
+        };
+        match managed::verify_confirmation(&key, &kept, &confirmation.signature) {
             Ok(()) => {
                 share.confirmed = true;
                 taken += 1;
@@ -251,6 +254,47 @@ pub(crate) fn take_confirmations(
         }
     }
     taken
+}
+
+/// Why a share set may go to the holders now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Due {
+    /// The held shares of an automatic init, which no holder has yet.
+    Held,
+    /// The seal has recovery shares, none is held, and no set ever went to the holders: the held ones were lost to a
+    /// restart or a seal, or an operator has them. A new split goes to the holders, who keep a managed instance's.
+    NeverSent,
+    /// The set that went was refused for good or under another link key (the instance paired again: its holders filed
+    /// the key before), or a holder of it may have been replaced.
+    Replaced,
+}
+
+/// Whether a share set may be due, with `set` the one that went to the holders, shares `held` by the seal, and a seal
+/// of `count` recovery shares (0: it has none); `check_holders` when the holders of a set that went are looked at.
+pub(crate) fn due(set: Option<&ShareSet>, held: bool, count: usize, check_holders: bool) -> Option<Due> {
+    match set {
+        None if held => Some(Due::Held),
+        None => (count > 0).then_some(Due::NeverSent),
+        Some(set) if set.refused && held => Some(Due::Held),
+        Some(set) => (set.refused || check_holders).then_some(Due::Replaced),
+    }
+}
+
+/// The shares of the set that is due for `why`: the held ones only while no holder has one of them; otherwise a new
+/// split, which the seal keeps, and drops held ones for, once the manager took its deliveries.
+pub(crate) fn split_for(managed: &dyn super::commands::Managed, why: Due) -> Result<Vec<Zeroizing<String>>, String> {
+    match why {
+        Due::Held => managed
+            .held_shares()
+            .ok_or_else(|| "the ones held since the first start were read on the operator socket".to_string()),
+        Due::NeverSent | Due::Replaced => managed.prepare_new_shares(),
+    }
+}
+
+/// Whether `set` went to its holders under another link key than `fingerprint`, the instance's now: they check an unseal
+/// key of a sealed start against the key they filed, so they need a set signed with this one.
+pub(crate) fn link_changed(set: &ShareSet, fingerprint: &str) -> bool {
+    !set.link_fingerprint.eq_ignore_ascii_case(fingerprint)
 }
 
 /// Whether a holder of `set` is no longer among `holders` with the key it was sent to: replaced, so a new set is due.

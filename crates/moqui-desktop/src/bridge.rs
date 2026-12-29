@@ -20,7 +20,7 @@
 //! node's loopback origin; the webroot client calls it where a browser would show a Web Notification or open a window.
 //! The commands are declared in the app manifest (`build.rs`), so every app command is checked against the ACL, and
 //! the only capability that grants them is the one [`node_started`] adds for the node's exact origin on the main
-//! window. Nothing here reads or writes a path the page names, or runs a program but the system's URL opener.
+//! window. Nothing here reads or writes a path the page names, or runs a program named by the page.
 //!
 //! Saving a file is Chromium's download: a download link, an export link or an attachment response asks for a place
 //! with the save dialog ([`on_download`]), with the page's cookies, streamed to disk; a notification says when it is
@@ -39,12 +39,13 @@ pub(crate) const SCRIPT: &str = include_str!("bridge.js");
 
 /// The permissions of the node's origin: the app commands of `build.rs` (`allow-` and the command with `-` for `_`),
 /// and the notification plugin's permission check, which its `window.Notification` stand-in asks on every page.
-const PERMISSIONS: [&str; 16] = [
+const PERMISSIONS: [&str; 17] = [
     "allow-notify",
     "allow-notify-clear",
     "allow-set-counts",
     "allow-set-presence",
     "allow-open-external",
+    "allow-desktop-print",
     "allow-node-setup-secret",
     "allow-secure-screen",
     "allow-capture-sources",
@@ -108,6 +109,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             set_counts,
             set_presence,
             open_external,
+            crate::printing::host::desktop_print,
             node_setup_secret,
             secure_screen,
             crate::capture::capture_sources,
@@ -129,6 +131,8 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::client_remove_account,
             moqui_client_tauri::client_open_remote,
             moqui_client_tauri::client_take_open,
+            moqui_client_tauri::client_require_sign_in,
+            moqui_client_tauri::client_sign_in_closed,
             crate::client::windows::open_in_shell,
             moqui_client_tauri::client_sso_providers,
             moqui_client_tauri::client_sso_start,
@@ -145,6 +149,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             moqui_client_tauri::outbox_mesh,
             moqui_client_tauri::client_mesh,
             moqui_client_tauri::client_lan,
+            moqui_client_tauri::client_release,
             moqui_client_tauri::draft_get,
             moqui_client_tauri::draft_list,
             moqui_client_tauri::draft_put,
@@ -210,6 +215,7 @@ pub(crate) fn setup(builder: tauri::Builder) -> tauri::Builder {
             crate::browser::chrome::browser_share,
             crate::browser::chrome::browser_assist,
             crate::browser::chrome::browser_passkey,
+            crate::browser::chrome::browser_link,
             crate::browser::chrome::browser_fill_add_site,
             crate::browser::chrome::browser_fill_unlock,
             crate::browser::chrome::browser_fill_profile,
@@ -295,7 +301,7 @@ pub(crate) fn focus_script(focused: bool) -> String {
 
 /// Tell the main window's page whether the user sees it (focused, not hidden to the tray).
 pub(crate) fn tell_focus(app: &AppHandle, focused: bool) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         if let Err(err) = window.eval(focus_script(focused)) {
             tracing::debug!("The window was not told of its focus: {err}");
         }
@@ -312,7 +318,7 @@ pub(crate) fn open_in_page(app: &AppHandle, link: &str) {
         crate::client::open_page(app, &url);
         return;
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_webview("main") {
         let quoted = serde_json::to_string(url.as_str()).unwrap_or_else(|_| "\"/\"".to_string());
         let _ = window.eval(format!(
             "window.moqui && window.moqui.openLink ? window.moqui.openLink({quoted}) : (window.location.href = {quoted})"
@@ -431,7 +437,7 @@ pub(crate) fn set_counts(app: AppHandle, counts: HashMap<String, f64>) {
         let _ = tray.set_title(badge(total).as_deref());
         let _ = tray.set_tooltip(Some(tooltip(state.0, state.1)));
     }
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         // macOS and Linux; Windows has an overlay icon instead, not set here
         let _ = window.set_badge_count((total > 0).then(|| total.min(i64::MAX as u64) as i64));
     }

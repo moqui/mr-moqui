@@ -31,15 +31,16 @@ use moqui_core::rust_service;
 
 use super::file::Event;
 use super::queue::{self, RunRequest};
+use super::trust;
 use super::{
-    engine, field, field_value, int, is_yes, long, millis, JOB_RUN, JOB_STEP, PIPELINE_RUN, RUNNER_USAGE, RUN_ARTIFACT,
-    TEST_FAILURE,
+    engine, field, field_value, int, is_yes, long, millis, status_value, word_of, JOB_RUN, JOB_STEP, PIPELINE_RUN,
+    RUNNER_USAGE, RUN_ARTIFACT, TEST_FAILURE,
 };
 use crate::values::map;
 use crate::GitProvider;
 
 mod deploys;
-mod pools;
+pub(crate) mod pools;
 mod secrets;
 
 #[cfg(test)]
@@ -141,6 +142,11 @@ fn provider() -> Option<GitProvider> {
 /// Whether the caller may do `action` on the repository: with authorization disabled, or by its rights.
 fn may(repository_id: &str, action: &str) -> bool {
     authz_disabled() || crate::server::permitted(repository_id, action)
+}
+
+/// [`may`], where the answer only decides what is told and refuses nothing: no refusal is recorded.
+fn may_unrecorded(repository_id: &str, action: &str) -> bool {
+    authz_disabled() || crate::server::permitted_unrecorded(repository_id, action)
 }
 
 /// The error of a repository the caller may not act on: not found when it may not view it either.
@@ -253,10 +259,13 @@ fn run_value(run: &EntityValue) -> Value {
         copy("ownerId"),
         ("trusted", Value::Bool(is_yes(run, "trusted"))),
         ("protectedRef", Value::Bool(is_yes(run, "protectedRef"))),
+        ("outsideRef", Value::Bool(is_yes(run, "outsideRef"))),
         ("hidden", Value::Bool(is_yes(run, "hidden"))),
         copy("approvalState"),
-        copy("approvedByUserId"),
+        ("approvedByUserId", field_value(run, "decidedByUserId")),
+        ("approvedDate", field_value(run, "decidedDate")),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(run))),
         copy("statusMessage"),
         ("environmentId", field_value(run, "gitCiEnvironmentId")),
         copy("retryOfRunId"),
@@ -299,6 +308,7 @@ fn job_value(run: &EntityValue, job: &EntityValue) -> Value {
         copy("runnerId"),
         copy("image"),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(job))),
         copy("statusMessage"),
         copy("exitCode"),
         copy("timeoutMinutes"),
@@ -389,7 +399,8 @@ fn queued_list(runs: &[queue::Queued]) -> Value {
                     ("pipelineRunId", Value::string(&run.pipeline_run_id)),
                     ("runNum", int(run.run_num)),
                     ("pipelineName", Value::string(&run.pipeline_name)),
-                    ("statusId", Value::string(&run.status)),
+                    ("statusId", status_value(PIPELINE_RUN, &run.status)),
+                    ("statusCode", Value::string(&run.status)),
                 ])
             })
             .collect(),
@@ -507,6 +518,9 @@ fn find_pipeline_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
             find = find.eq(name, Value::string(value));
         }
     }
+    if let Some(word) = text(parameters, "statusCode") {
+        find = find.eq("statusId", status_value(PIPELINE_RUN, word));
+    }
     let rows = find.order_by("runNum", true).limit(5000).list()?;
     let visible: Vec<&EntityValue> = rows
         .iter()
@@ -518,7 +532,7 @@ fn find_pipeline_runs(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let index = usize::try_from(number(parameters, "pageIndex", 0).max(0)).unwrap_or(0);
     let page: Vec<Value> = visible
         .iter()
-        .skip(index * size)
+        .skip(index.saturating_mul(size))
         .take(size)
         .map(|run| run_value(run))
         .collect();
@@ -535,7 +549,7 @@ fn get_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     };
     let run_id = field(&run, "pipelineRunId").unwrap_or_default();
     let repository = field(&run, "repositoryId").unwrap_or_default();
-    let can_update = may(&repository, "update");
+    let can_update = may_unrecorded(&repository, "update");
     let _rows = crate::rows_guard();
     let rows = facade
         .find(JOB_RUN)?
@@ -591,7 +605,7 @@ fn get_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 copy("stepSeq"),
                 copy("stepName"),
                 copy("command"),
-                copy("statusId"),
+                copy("statusCode"),
                 copy("exitCode"),
                 copy("firstChunkSeq"),
                 copy("startedDate"),
@@ -712,6 +726,7 @@ fn get_job_log(parameters: &Parameters, facade: &EntityFacade) -> Out {
         ("logBytes", int(read.log_bytes)),
         ("finished", Value::Bool(read.finished)),
         ("statusId", field_value(&job, "statusId")),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(&job))),
     ]))
 }
 
@@ -997,6 +1012,10 @@ fn run_pipeline(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error("pipelines are not on here: there is no enabled runner pool");
         return none();
     }
+    if !queue::on_for(facade, &repository)? {
+        add_error(queue::off_for(&repository));
+        return none();
+    }
     let runs = queue::queue(&provider, facade, &request)?;
     let Some(run) = runs.first() else {
         add_error(format!("{ref_name} has no pipeline {pipeline} with the manual event"));
@@ -1005,7 +1024,8 @@ fn run_pipeline(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(out([
         ("pipelineRunId", Value::string(&run.pipeline_run_id)),
         ("runNum", int(run.run_num)),
-        ("statusId", Value::string(&run.status)),
+        ("statusId", status_value(PIPELINE_RUN, &run.status)),
+        ("statusCode", Value::string(&run.status)),
     ]))
 }
 
@@ -1030,7 +1050,9 @@ fn run_to_change(
 }
 
 /// `rerun#PipelineRun`: a new run of the same pipeline for the same commit and event, as the caller: the file is
-/// read again, and the run is trusted or not as the first was decided (a fork's merge request stays untrusted).
+/// read again, and trust is decided again by the caller's update right, but that a merge request's run whose commits
+/// came from elsewhere (a fork, a push for review) stays untrusted. Of a protected ref it has the ref's secrets only
+/// when the ref vouches for the commit ([`trust::vouched_for`]), and says so when it does not.
 /// Needs the update right. Out: `pipelineRunId`, `runNum`, `statusId`.
 fn rerun_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(run) = run_to_change(facade, parameters, "running a pipeline again", false)? else {
@@ -1069,15 +1091,33 @@ fn rerun_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     } else if request.merge_request_id.is_some() && !is_yes(&run, "trusted") {
         request.pushed_for_review = true;
     }
+    request.outside_ref = {
+        let _rows = crate::rows_guard();
+        trust::is_protected(facade, &request.repository_id, event, &request.ref_name)?
+            && !trust::vouched_for(&provider, &run)?
+    };
+    if !queue::on_for(facade, &request.repository_id)? {
+        add_error(queue::off_for(&request.repository_id));
+        return none();
+    }
     let runs = queue::queue(&provider, facade, &request)?;
     let Some(next) = runs.first() else {
         add_error("the commit no longer has that pipeline");
         return none();
     };
+    if request.outside_ref {
+        crate::service::add_message(format!(
+            "Run {} is given no secrets: {} is protected, and the run it repeats was not, or its commit is no longer \
+             there. Run the pipeline for the branch or tag as it is now for one that is.",
+            next.run_num,
+            crate::server::short_ref(&request.ref_name)
+        ));
+    }
     Ok(out([
         ("pipelineRunId", Value::string(&next.pipeline_run_id)),
         ("runNum", int(next.run_num)),
-        ("statusId", Value::string(&next.status)),
+        ("statusId", status_value(PIPELINE_RUN, &next.status)),
+        ("statusCode", Value::string(&next.status)),
     ]))
 }
 
@@ -1088,7 +1128,10 @@ fn cancel_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     };
     match engine::cancel_run(facade, &field(&run, "pipelineRunId").unwrap_or_default()) {
-        Ok(()) => Ok(out([("statusId", Value::string("cancelled"))])),
+        Ok(()) => Ok(out([
+            ("statusId", status_value(PIPELINE_RUN, "cancelled")),
+            ("statusCode", Value::string("cancelled")),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -1096,8 +1139,9 @@ fn cancel_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     }
 }
 
-/// `retry#JobRun`: run an ended job again in its run. Needs the update right. Out: `jobRunId` (the new attempt),
-/// `statusId`.
+/// `retry#JobRun`: run an ended job again in its run. Needs the update right. A job of a protected run has its ref's
+/// secrets again, so only while the ref vouches for the commit ([`trust::vouched_for`]). Out: `jobRunId` (the new
+/// attempt), `statusId`.
 fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some((job, run)) = job_of(facade, parameters)? else {
         return none();
@@ -1108,14 +1152,29 @@ fn retry_job_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     }
     // the application's check is asked again: a run it would refuse or hold now is not run again
-    if let Err(why) = super::queue::check_again(&run) {
+    if let Err(why) = super::queue::check_again(facade, &run) {
         add_error(why);
         return none();
+    }
+    if is_yes(&run, "protectedRef") {
+        let Some(provider) = provider() else { return none() };
+        let vouched = {
+            let _rows = crate::rows_guard();
+            trust::vouched_for(&provider, &run)?
+        };
+        if !vouched {
+            add_error(format!(
+                "{} no longer has the commit of this run: run the pipeline for the branch or tag as it is now",
+                crate::server::short_ref(&field(&run, "refName").unwrap_or_default())
+            ));
+            return none();
+        }
     }
     match engine::retry_job(facade, &field(&job, "gitJobRunId").unwrap_or_default()) {
         Ok(id) => Ok(out([
             ("jobRunId", Value::string(id)),
-            ("statusId", Value::string("queued")),
+            ("statusId", status_value(JOB_RUN, "queued")),
+            ("statusCode", Value::string("queued")),
         ])),
         Err(err) => {
             add_caught(err.message(), &err);
@@ -1130,9 +1189,13 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let Some(run) = run_to_change(facade, parameters, "approving a pipeline run", false)? else {
         return none();
     };
+    let repository = field(&run, "repositoryId").unwrap_or_default();
+    if !queue::on_for(facade, &repository)? {
+        add_error(queue::off_for(&repository));
+        return none();
+    }
     // a run with a job in an environment that requires approval: a maintainer's (the delete right), and never the
     // approval of who triggered it, the pusher of its commit (plans/Dogfood.md §8.4, §8.6)
-    let repository = field(&run, "repositoryId").unwrap_or_default();
     let specs: Vec<serde_json::Value> =
         engine::current_jobs(facade, &field(&run, "pipelineRunId").unwrap_or_default())?
             .iter()
@@ -1162,7 +1225,8 @@ fn approve_pipeline_run(parameters: &Parameters, facade: &EntityFacade) -> Out {
         current_user(),
     ) {
         Ok(()) => Ok(out([
-            ("statusId", Value::string("queued")),
+            ("statusId", status_value(JOB_RUN, "queued")),
+            ("statusCode", Value::string("queued")),
             ("approvalState", Value::string("approved")),
         ])),
         Err(err) => {
@@ -1214,7 +1278,7 @@ fn get_runner_usage(parameters: &Parameters, facade: &EntityFacade) -> Out {
     let running = match &scope {
         (Some(repository), _) => facade
             .find(JOB_RUN)?
-            .eq("statusId", Value::string("running"))
+            .eq("statusId", status_value(JOB_RUN, "running"))
             .eq("repositoryId", Value::string(repository))
             .count()?,
         _ => 0,

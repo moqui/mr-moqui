@@ -445,7 +445,7 @@ async fn queue_once(
 /// Runs a delegated service in the current context, its errors taken out of it: its answer, or what went wrong.
 fn delegated(service: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, String> {
     ExecutionContext::with_current(|ec| ec.message().push_errors());
-    let called = moqui_core::service::sync(service, parameters);
+    let called = moqui_core::edge::delegate::sync_for_owner(service, parameters);
     let errors = ExecutionContext::with_current(|ec| {
         let mut messages = ec.message();
         let errors = messages.errors().join("; ");

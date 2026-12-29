@@ -217,6 +217,9 @@ feature("box headers retain their title beside wrapping phone actions and name t
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css">
             <link rel="stylesheet" href="/libs/material-icons/material-icons.css">
             <link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
+            <div class="m-record-title"><div class="row q-gutter-x-sm">
+                <span class="text-caption">ID-01</span><h5>Record title</h5>
+            </div></div>
             <m-container-box title="Model default"><template #toolbar>
                 <q-btn label="Test"></q-btn><q-btn label="Probe Capabilities"></q-btn>
                 <q-btn label="Calls"></q-btn><q-btn label="All Models"></q-btn>
@@ -234,6 +237,9 @@ feature("box headers retain their title beside wrapping phone actions and name t
         })
         assert(desktop.titleWidth > 100)
         assert.equal(desktop.sameRow, true, 'desktop actions stay alongside the title')
+        const titleGap = page.evaluate(() => document.querySelector('.m-record-title h5').getBoundingClientRect().left
+            - document.querySelector('.m-record-title .text-caption').getBoundingClientRect().right)
+        assert(titleGap > 0, 'record headings preserve the gutter after the identifier')
         page.setViewport(390, 844)
         page.waitFor(() => document.documentElement.clientWidth === 390)
         const phone = page.evaluate(() => {

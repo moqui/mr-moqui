@@ -113,7 +113,7 @@ const CHAT: &str = r"
   // the next caller gets the conversations it keeps
   reset(model) { return model; },
   generate(model, messages, opts, onToken) {
-    const last = messages[messages.length - 1].content;
+    const last = opts.seed === undefined ? messages[messages.length - 1].content : String(opts.seed);
     if (last === 'deaf') for (;;) onToken('x');
     const earlier = opts.cache ? model.seen.get(opts.cache) || 0 : 0;
     if (opts.cache) model.seen.set(opts.cache, messages.length);
@@ -348,7 +348,13 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     assert!(engine.engine().files_locations().is_empty());
     let refused = embed(&engine).unwrap_err();
     assert_eq!(refused.code(), "notDownloaded", "{refused}");
-    assert!(refused.message().contains("has no files to read") && refused.message().contains("is not there"));
+    // the caller is told no path; the Built-in page says why
+    assert!(refused.message().contains("has no files to read") && !refused.message().contains(&own_text));
+    assert!(engine
+        .store()
+        .files_refused("tiny-embed")
+        .unwrap()
+        .contains("is not there"));
     assert!(
         !engine.status(&embedder).downloaded,
         "the store's files are not read in its place"
@@ -369,7 +375,12 @@ fn a_catalog_models_own_files_location_is_read_and_given_to_the_helper() {
     let refused = embed(&engine).unwrap_err();
     // named as resolved (macOS's /etc is /private/etc)
     let etc = format!("system's {}", std::fs::canonicalize("/etc").unwrap().display());
-    assert!(refused.message().contains(&etc), "{refused}");
+    assert!(
+        refused.message().contains("has no files to read") && !refused.message().contains(&etc),
+        "{refused}"
+    );
+    let why = engine.store().files_refused("tiny-embed").unwrap();
+    assert!(why.contains(&etc), "{why}");
     assert!(
         engine.engine().files_locations().is_empty(),
         "nothing more for the helper to read"
@@ -495,6 +506,15 @@ fn a_chat_model_streams_its_reply_keeps_a_conversation_and_reports_its_context()
     );
     let reply = engine.chat(&chat, &second, &mut |_| true, &within()).unwrap();
     assert_eq!((reply.input, reply.cached), (30, 10));
+    // The evaluation updates the model row between runs. A warm script sees each
+    // new session seed even if the request reuses the same conversation.
+    for seed in [7, 8, 0, 7] {
+        let mut seeded = chat.clone();
+        seeded.api_config = Some(serde_json::json!({"seed": seed}));
+        let reply = engine.chat(&seeded, &second, &mut |_| true, &within()).unwrap();
+        assert_eq!(reply.cached, 30);
+        assert_eq!(reply.text, seed.to_string());
+    }
     // a caller that stops it ends the call well
     let mut got = 0;
     let reply = engine
@@ -641,7 +661,7 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
 
     let never = scratch.engine("never", Arc::new(MemoryFetch::default()));
     let refused = never.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap_err();
-    assert!(refused.message().contains("copy its files into"), "{refused}");
+    assert!(refused.message().contains("copies its files into"), "{refused}");
     never.shutdown();
 
     let mut served = MemoryFetch::default();
@@ -661,7 +681,12 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
     let vectors = auto.embed(&embedder, &texts, EmbedKind::Query, &within()).unwrap();
     assert_eq!(vectors, [vec![101.0, 1.0, 0.0, 0.0]]);
 
-    // a fetch that fails is reported, and not tried again at once
+    auto.shutdown();
+
+    // The tiny models share CONFIG. Use a fresh store so verified file reuse cannot satisfy
+    // the classifier's request. A failed fetch is reported and not tried again at once.
+    let empty = Scratch::new("missing-download");
+    let auto = empty.engine("auto", Arc::new(MemoryFetch::default()));
     let classifier = model("classify-model", "tiny-classify");
     let first = auto
         .classify(&classifier, "x", &["a".to_string()], None, None, &within())
@@ -673,7 +698,15 @@ fn a_model_not_downloaded_says_how_its_files_arrive_and_auto_fetches_it_in_the_b
             .classify(&classifier, "x", &["a".to_string()], None, None, &within())
             .unwrap_err();
         if again.message().contains("its download failed") {
-            assert!(again.message().contains("404"), "{again}");
+            // why is on the Built-in page
+            let Some(FetchState::Failed {
+                message,
+                retry_in: Some(_),
+            }) = auto.fetch_state("tiny-classify")
+            else {
+                panic!("the fetch failed, to be tried again");
+            };
+            assert!(message.contains("404"), "{message}");
             break;
         }
         assert!(Instant::now() < until, "the failed fetch was not reported: {again}");
@@ -772,7 +805,7 @@ fn a_call_waiting_for_a_session_thread_ends_at_its_deadline_or_cancel() {
         )
         .unwrap_err();
     assert_eq!(late.code(), "timeout", "{late}");
-    assert!(late.message().contains("queue"), "{late}");
+    assert!(late.message().contains("ran out of time"), "{late}");
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "not the 60 s queue timeout: {:?}",
@@ -836,7 +869,15 @@ fn a_failed_automatic_fetch_backs_off_and_a_hash_mismatch_is_not_fetched_again()
         std::thread::sleep(Duration::from_millis(10));
     };
     assert!(refused.message().contains("not tried again until"), "{refused}");
-    assert!(refused.message().contains("SHA-256"), "{refused}");
+    // why is on the Built-in page
+    let Some(FetchState::Failed {
+        message,
+        retry_in: None,
+    }) = engine.fetch_state("tiny-embed")
+    else {
+        panic!("the fetch failed for good");
+    };
+    assert!(message.contains("SHA-256"), "{message}");
     for _ in 0..3 {
         let _ = engine.embed(&embedder, &texts, EmbedKind::Query, &within());
     }
@@ -927,9 +968,72 @@ fn the_engine_stopping_is_not_built_in_its_helper_ending_a_failure_and_a_queue_w
         local_error(&error(ErrorKind::Busy("waited".into())), &past, false).code(),
         "timeout"
     );
+    // that it waited in the queue is on the Built-in page
+    assert!(last_failure("m").unwrap().contains("waited"));
     assert_eq!(
         local_error(&error(ErrorKind::Busy("full".into())), &call, false).code(),
         "failed"
+    );
+}
+
+#[test]
+fn a_models_failure_is_a_plain_sentence_for_its_caller_and_its_detail_is_kept_for_the_built_in_page() {
+    let call = within();
+    let of = |model: &str, kind| {
+        let error = SessionError {
+            model: model.to_string(),
+            mode: Mode::Embed,
+            kind,
+        };
+        local_error(&error, &call, false).message().to_string()
+    };
+    let stack = "TypeError: x is null\n    at embed (/srv/moqui/ml/told-embed.js:12)";
+    assert_eq!(
+        of("told-script", ErrorKind::Script(stack.into())),
+        "model told-script failed"
+    );
+    let load = of(
+        "told-load",
+        ErrorKind::Load("/srv/moqui/runtime/models/a.gguf: no such file".into()),
+    );
+    assert_eq!(load, "model told-load did not load");
+    let closed = of(
+        "told-closed",
+        ErrorKind::Closed("it ended (its last log lines: a | b)".into()),
+    );
+    assert!(
+        closed.contains("try again") && !closed.contains("log lines"),
+        "{closed}"
+    );
+    assert!(last_failure("told-script").unwrap().contains("told-embed.js:12"));
+    assert!(last_failure("told-load").unwrap().contains("a.gguf"));
+    assert_eq!(last_failure("told-nothing"), None);
+    // a refusal of what was asked, and a queue that is full, say why
+    let refused = format!("Error: {}not a PNG\n    at a.js:1", moqui_ml_proto::image::REFUSED);
+    let refused = of("told-image", ErrorKind::Script(refused));
+    assert_eq!(moqui_ml_proto::image::refusal(&refused), Some("not a PNG"));
+    assert!(of("told-busy", ErrorKind::Busy("4 calls wait".into())).contains("4 calls wait"));
+    assert_eq!(last_failure("told-image"), None);
+    let refused = format!(
+        "Error: {}the model has no voice 'x' (the voices are a, b)\n    at a.js:1",
+        moqui_ml_proto::types::REQUEST_REFUSED
+    );
+    let error = |kind| SessionError {
+        model: "told-voice".to_string(),
+        mode: Mode::Tts,
+        kind,
+    };
+    let told = local_error(&error(ErrorKind::Script(refused.clone())), &call, false);
+    assert_eq!(
+        (told.code(), told.message()),
+        ("invalid", "the model has no voice 'x' (the voices are a, b)")
+    );
+    assert_eq!(last_failure("told-voice"), None);
+    // the same words among the last lines of a helper's log are no refusal
+    let ended = local_error(&error(ErrorKind::Closed(format!("it ended: {refused}"))), &call, false);
+    assert!(
+        ended.message().contains("the built-in engine's helper ended"),
+        "{ended}"
     );
 }
 
@@ -1161,7 +1265,7 @@ fn a_familys_variants_are_tried_gpu_first_then_cpu() {
 }
 
 /// The framework's speech families (plans/archive/ML-Helper.md H3, H7): on CUDA and Vulkan the 1.7B variants first
-/// (plans/Candle-Vulkan.md V5); on an integrated GPU, where neither 1.7B keeps up, the smaller; with no GPU, the 0.6B
+/// (plans/archive/Candle-Vulkan.md V5); on an integrated GPU, where neither 1.7B keeps up, the smaller; with no GPU, the 0.6B
 /// on the CPU.
 #[test]
 fn a_family_passes_over_a_variant_on_a_device_it_does_not_keep_up_on() {
@@ -1341,19 +1445,23 @@ fn a_familys_choice_follows_the_gpus_memory() {
     engine.shutdown();
 }
 
-/// A model named plainly, set to a device that does not open, stays an error naming the device and the setting.
+/// Held by the tests that fail `tiny-tts` on its device: the last failure of a model is the process's.
+static TTS_FAILURE: Mutex<()> = Mutex::new(());
+
+/// A model named plainly, set to a device that does not open, stays an error, and the Built-in page names the device and
+/// the setting.
 #[test]
 fn a_plain_model_on_a_device_that_does_not_open_is_an_error_saying_so() {
+    let _held = lock(&TTS_FAILURE);
     let scratch = Scratch::new("family-plain");
     family_catalog(&scratch);
     let engine = engine_claiming(&scratch, "cuda", Vec::new());
     let error = speak_all(&engine, &model("plain", "tiny-tts")).unwrap_err();
     assert_eq!(error.code(), "notBuiltIn", "{error}");
+    let why = last_failure("tiny-tts").unwrap();
     assert!(
-        error
-            .message()
-            .contains("set to run on cuda:0 (ml@device), which does not open here"),
-        "{error}"
+        why.contains("set to run on cuda:0 (ml@device), which does not open here"),
+        "{why}"
     );
     engine.shutdown();
 }
@@ -1444,6 +1552,7 @@ fn a_familys_plan_takes_each_variants_own_device() {
 /// End to end: a GPU variant whose row says `cpu` is passed over on the GPU, so the fallback is the next variant's.
 #[test]
 fn a_variant_whose_row_says_cpu_is_not_tried_on_the_gpu() {
+    let _held = lock(&TTS_FAILURE);
     let scratch = Scratch::new("family-row-cpu");
     family_catalog(&scratch);
     let row = LocalModelRow {
@@ -1705,4 +1814,116 @@ fn a_familys_variant_may_go_to_another_gpu_unless_one_is_set() {
     assert!(may(None, auto, gpu) && may(Some(auto), auto, gpu));
     assert!(!may(None, auto, DeviceKind::Cpu) && !may(None, gpu, gpu));
     assert!(!may(Some(DeviceKind::Cuda(1)), auto, DeviceKind::Cuda(1)));
+}
+
+/// The files of a model that were found to be the catalog's are not read whole again, by the next server either, while they
+/// are the files they were; Check the files reads them anew and names one that is not the catalog's.
+#[test]
+fn files_found_to_be_the_catalogs_are_not_read_again() {
+    use moqui_ml_meta::store::checked::Checks;
+    let scratch = Scratch::new("checked");
+    scratch.downloaded("tiny-embed");
+    let record = scratch.0.join("db/ml-checked.json");
+    let engine = || {
+        let checks = Checks::with_settled(record.clone(), Duration::ZERO);
+        scratch
+            .engine("ask", Arc::new(MemoryFetch::default()))
+            .with_checks(checks)
+    };
+    let embedder = model("embed-model", "tiny-embed");
+    let first = engine();
+    assert_eq!(first.files_checked("tiny-embed"), None);
+    first
+        .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+        .unwrap();
+    let Some(checked) = first.files_checked("tiny-embed") else {
+        // a file system that tells no identity: every file is checked at each load
+        return;
+    };
+    let next = engine();
+    assert_eq!(
+        next.files_checked("tiny-embed"),
+        Some(checked),
+        "kept for the next server"
+    );
+    let spec = next.spec(&embedder, Mode::Embed).unwrap();
+    assert_eq!(next.checked_files(&spec).len(), 1);
+    assert_eq!(next.check_files("tiny-embed", &within()).unwrap(), Vec::<String>::new());
+    assert!(next.files_checked("tiny-embed").unwrap() > checked, "read anew");
+    // other bytes in its place
+    scratch.write("models/tiny-embed/config.json", b"{\"hidden_size\": 5}");
+    assert!(next.checked_files(&spec).is_empty());
+    assert_eq!(next.check_files("tiny-embed", &within()).unwrap(), ["config.json"]);
+    assert_eq!(next.files_checked("tiny-embed"), None);
+}
+
+/// A model that is loaded ahead is loaded once: those who ask for it again, and a call that comes meanwhile, wait for that load.
+#[test]
+fn a_load_ahead_is_one_for_all_who_wait_for_it() {
+    let scratch = Scratch::new("ahead");
+    scratch.downloaded("tiny-embed");
+    let begins = "function load(weights, conf) {";
+    let slow = EMBED.replacen(
+        begins,
+        &format!("{begins} const until = Date.now() + 700; while (Date.now() < until) {{}}"),
+        1,
+    );
+    assert_ne!(slow, EMBED);
+    scratch.write("fw/ml/tiny_embed.js", slow.as_bytes());
+    let engine = scratch.engine("ask", Arc::new(MemoryFetch::default()));
+    let embedder = model("embed-model", "tiny-embed");
+    assert!(!engine.in_memory(&embedder));
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| engine.load(&embedder, &within()).unwrap());
+        }
+        while lock(&engine.loads).is_empty() && !engine.in_memory(&embedder) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let texts = ["a".to_string()];
+        assert_eq!(
+            engine
+                .embed(&embedder, &texts, EmbedKind::Document, &within())
+                .unwrap()
+                .len(),
+            1
+        );
+    });
+    let loaded = engine.engine().loaded();
+    assert_eq!((loaded.len(), loaded[0].busy + loaded[0].idle), (1, 1), "{loaded:?}");
+    assert!(engine.in_memory(&embedder) && lock(&engine.loads).is_empty());
+    while !engine.idle("tiny-embed") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(engine.unload("tiny-embed"), 1);
+    std::thread::sleep(JUST_OPENED + Duration::from_millis(600));
+    assert!(!engine.in_memory(&embedder), "it was unloaded");
+    // a plain call loads it again: it is not in memory until that is done
+    engine
+        .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+        .unwrap();
+    while !engine.idle("tiny-embed") {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(JUST_OPENED);
+    assert_eq!(engine.unload("tiny-embed"), 1);
+    std::thread::sleep(Duration::from_millis(600));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            engine
+                .embed(&embedder, &["a".to_string()], EmbedKind::Document, &within())
+                .unwrap()
+        });
+        while lock(&engine.opens)["tiny-embed"].opening == 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!engine.in_memory(&embedder), "a call loads it");
+    });
+    let missing = model("m", "tiny-classify");
+    assert!(matches!(
+        engine.load(&missing, &within()),
+        Err(LocalError::NotDownloaded(_))
+    ));
+    assert!(lock(&engine.loads).is_empty());
 }

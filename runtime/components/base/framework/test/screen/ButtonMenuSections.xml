@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
+<!-- The ButtonMenuSections spec's screen (test only, never mounted): a button-menu of a link, a loop over three rows that writes
+    a dialog for two of them, a section whose condition does not hold, and an included section. -->
+<screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
+        require-authentication="false" default-menu-title="Button menu sections">
+    <transition name="act" method="post"><default-response type="none"/></transition>
+    <actions><set field="rows" from="[{id:'Hold', shown:true}, {id:'Lost', shown:false}, {id:'Void', shown:true}]"/></actions>
+    <widgets>
+        <button-menu text="More">
+            <link url="act" text="Copy it" link-type="hidden-form"/>
+            <section-iterate name="Rows" list="rows" entry="row">
+                <widgets>
+                    <section name="RowShown" condition="row.shown"><widgets>
+                        <container-dialog id="Dialog${row.id}" button-text="${row.id} it" title="${row.id}">
+                            <label text="About ${row.id}"/>
+                            <link url="act" text="Inside ${row.id}" link-type="hidden-form"/>
+                        </container-dialog>
+                    </widgets></section>
+                </widgets>
+            </section-iterate>
+            <section name="NeverShown" condition="rows.length &gt; 9"><widgets><label text="Never"/></widgets></section>
+            <section-include name="MenuPart" location="component://framework/test/screen/ButtonMenuPart.xml"/>
+        </button-menu>
+    </widgets>
+</screen>

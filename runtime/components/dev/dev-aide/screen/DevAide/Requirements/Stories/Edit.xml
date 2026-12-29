@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- Stories › Edit, the story editor (plans/Dev-HEMP.md 5, H34, H17; Coarchy's EditProcessStoryV3 and Full Edit): a
+<!-- Stories › Edit, the story editor (plans/archive/Dev-HEMP.md 5, H34, H17; Coarchy's EditProcessStoryV3 and Full Edit): a
     story's rows (get#HempStory) in a form-list, each activity edited in its row (actors, condition, action, phase) and
     saved with no dialog, a new activity added in the last row; on each row Move up and down and, in More, Add below,
     Paragraph below, Paste below, an alternate flow, the detailed story (Edit/Detail.xml), the activity's objectives
@@ -31,6 +31,8 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="findActor"/>
     <parameter name="findText"/>
     <parameter name="findState"/>
+    <!-- Y: only the activities with a link that is changed since -->
+    <parameter name="findChanged"/>
     <!-- an activity's id: only its row and its alternate flows (a link to the activity, HempScreens.js storyUrl) -->
     <parameter name="onlyActivity"/>
 
@@ -39,18 +41,34 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- the row's own edit, or the new row's activity added at the end (of its period) -->
     <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
-    <transition name="saveActivity">
+    <transition name="saveActivity" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
-            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: conditionText || '', action: actionText || '', phase: phase || ''}
+            // a sentence is one line, also when Enter broke it in the row
+            const line = text => String(text || '').replace(/\s+/g, ' ').trim()
+            const values = {component, rootId, story, hash, actors: lib.actorsText(actorIds), condition: line(conditionText), action: line(actionText), phase: phase || ''}
             if (key) lib.write('update#HempActivity', Object.assign({activityId: key}, values))
             else if (!String(actionText || '').trim()) ec.message.addError('Write what the actor does (the action) to add an activity')
-            else lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+            else {
+                // a sentence typed whole in the action, with no actor picked, says who does it and when; the message says who was
+                // read from it, since a text may begin with an actor's name and mean something else (Customer orders are exported)
+                let read = ''
+                if (!values.actors) {
+                    const told = lib.read('get#HempStory', {component, rootId, story})
+                    const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(values.action, told.actors || [])
+                    if (words.actors.length && words.action && !(words.condition && values.condition)) {
+                        Object.assign(values, {actors: words.actors.join(' '), condition: words.condition || values.condition, action: words.action})
+                        read = words.actors.map(id => told.actors.find(actor => actor.id == id).name).join(', ')
+                    }
+                }
+                lib.write('add#HempActivity', Object.assign({period: period || ''}, values))
+                if (read && !ec.message.hasError()) ec.message.addMessage(ec.resource.expand('Who does it was read from the text: ${actors}', '', {actors: read}), 'info')
+            }
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveRow">
+    <transition name="moveRow" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('move#HempRow', {component, rootId, story, hash, key, direction})
@@ -58,7 +76,27 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="addBreak">
+    <!-- a row dragged in the tree, under parentKey (a period, or an activity for its alternate flow) after previousSiblingId;
+         and a step moved in the lanes, after the row previousSiblingId shows, its first actor the lane it is put in -->
+    <!-- hemp: dev-aide:outline/StoryEditor#et5rq -->
+    <transition name="placeRow" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('story', story, {component, rootId, hash, itemId: key, parentId: parentKey, previousSiblingId})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <!-- hemp: dev-aide:outline/StoryEditor#el8wz -->
+    <transition name="placeStep" method="post">
+        <actions><script><![CDATA[
+            ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
+                .place('story', story, {component, rootId, hash, itemId: key, previousSiblingId, actor: laneActor || ''})
+            ]]></script></actions>
+        <default-response url="."/>
+        <error-response url="."/>
+    </transition>
+    <transition name="addBreak" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('add#HempBreak', {component, rootId, story, hash, after: after || '', period: period || ''})
@@ -67,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/StoryEditor#evjgx -->
-    <transition name="deleteRows">
+    <transition name="deleteRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.ids(keys)
@@ -77,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreActivity">
+    <transition name="restoreActivity" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('restore#HempActivity', {component, rootId, story, hash, activityId})
@@ -86,7 +124,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- the clipboard (per user, in memory): Cut and Copy put the selected activities on it, Paste puts it below a row -->
-    <transition name="cutRows">
+    <transition name="cutRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -99,7 +137,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="copyRows">
+    <transition name="copyRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -112,7 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="paste">
+    <transition name="paste" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('paste#HempActivities', {component, rootId, story, hash, after: after || '', period: period || ''})
@@ -120,13 +158,13 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="clearClipboard">
+    <transition name="clearClipboard" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('clear#HempClipboard', {})
             ]]></script></actions>
         <default-response url="."/>
     </transition>
-    <transition name="copyTo">
+    <transition name="copyTo" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -137,7 +175,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="moveTo">
+    <transition name="moveTo" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
@@ -148,13 +186,19 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="splitRows">
+    <transition name="splitRows" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const selected = lib.activityIds(keys)
             if (!selected.length) ec.message.addError('Select the activities of the detailed story')
             else {
-                const made = lib.write('split#HempActivities', {component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''})
+                // a title that begins with actors of the selected activities, as a sentence of a story does, says who does the
+                // high-level activity; any other is its action as it is (Customer Returns, of the clerk's activities), theirs all
+                const told = lib.read('get#HempStory', {component, rootId, story})
+                const actors = new Set((told.rows || []).filter(row => selected.includes(row.id)).flatMap(row => String(row.actors || '').split(/\s+/)))
+                const words = ec.resource.script('component://dev-aide/service/org/moqui/devaide/Boards.js').wordsOf(detailTitle || '', told.actors || [])
+                const activity = words.actors.length && words.actors.every(id => actors.has(id)) && words.action ? {actors: words.actors.join(' '), condition: words.condition, action: words.action} : {}
+                const made = lib.write('split#HempActivities', Object.assign({component, rootId, story, hash, activityIds: selected, title: detailTitle, name: detailName || ''}, activity))
                 if (!ec.message.hasError()) ec.message.addMessage('The activities are now the detailed story ' + made.reference, 'success')
             }
             ]]></script></actions>
@@ -163,7 +207,7 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- the story's own: its title and description, its name (Rename rewrites every link and tag to it), a time flow's
         periods, and a new actor for its rows -->
-    <transition name="updateStory">
+    <transition name="updateStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempStory', {component, rootId, story, hash, title: storyTitle || '', description: storyDescription || ''})
@@ -171,7 +215,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteStory">
+    <transition name="deleteStory" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('delete#HempStory', {component, rootId, story, hash})
@@ -181,7 +225,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="renameStory">
+    <transition name="renameStory" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const moved = lib.write('move#HempFile', {component, rootId, hash, path: 'story/' + story, name: newName || ''})
@@ -190,7 +234,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."><parameter name="story" from="renamed"/></default-response>
         <error-response url="."/>
     </transition>
-    <transition name="addPeriod">
+    <transition name="addPeriod" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('add#HempPeriod', {component, rootId, story, hash, name: periodName || '', after: afterPeriod || ''})
@@ -198,7 +242,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removePeriod">
+    <transition name="removePeriod" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('remove#HempPeriod', {component, rootId, story, hash, name: periodName || ''})
@@ -206,7 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createActor">
+    <transition name="createActor" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('create#HempActor', {component, rootId, hash: actorsHash || '', name: actorName || '', nature: nature || '', description: actorDescription || ''})
@@ -221,22 +265,29 @@ along with this software (see the LICENSE.md file). If not, see
             const pick = lib.picker(component, rootId)
             storyName = String(story || '')
             storyRead = storyName ? lib.read('get#HempStory', {component: pick.component, rootId: pick.rootId, story: storyName,
-                actor: findActor || '', text: findText || '', state: findState || ''}) : {}
+                actor: findActor || '', text: findText || '', state: findState || '',
+                changedOnly: findChanged === 'Y'}) : {}
             hempHead = lib.head(pick, storyRead, '', 'Process Story')
             hasStory = !!storyName && !storyRead.error
             mayWrite = hasStory && !storyRead.readOnly
             timeFlow = storyRead.kind === 'time-flow'
             focusActivity = hasStory ? String(onlyActivity || '') : ''
-            filtered = !!(findActor || findText || findState || focusActivity)
+            filtered = !!(findActor || findText || findState || findChanged || focusActivity)
             // the commits naming each activity, from every root's history (H21): a list on the row, never a state
             storyCommits = hasStory ? lib.commitsOf(storyRead.reference) : {commits: {}, truncated: false}
-            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits) : []
+            // a row that passes the filters keeps its number in the story
+            const whole = hasStory && (findActor || findText || findState || findChanged)
+                ? lib.read('get#HempStory', {component: pick.component, rootId: pick.rootId, story: storyName}) : storyRead
+            editRows = hasStory ? lib.editorRows(storyRead, mayWrite, filtered, storyCommits.commits, whole) : []
             const focused = focusActivity ? lib.activityRows(editRows, focusActivity) : null
             if (focused) editRows = focused.rows
-            filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added and pasted with no filter.'
+            filteredText = focused ? focused.text : 'Only the activities that pass the filters: rows are added, pasted and dragged with no filter.'
             showCommits = editRows.some(row => row.commitCount)
             storyHash = storyRead.hash || ''
             showState = editRows.some(row => row.state)
+            showPages = editRows.some(row => (row.pages || []).length)
+            storyPages = lib.pageLinks(storyRead.pages, hempHead.component, hempHead.rootId)
+            anyChanged = editRows.some(row => row.changed)
             stateChoices = lib.stateOptions(editRows, findState)
             actorChoices = (storyRead.actors || []).map(actor => ({value: actor.id, label: actor.name}))
             periodChoices = (storyRead.periods || []).map(period => ({value: period, label: period}))
@@ -247,9 +298,10 @@ along with this software (see the LICENSE.md file). If not, see
                 clipboard.component + ':story/' + clipboard.story + (clipboard.mode === 'cut' ? ': Paste moves them' : ': Paste adds copies') : ''
             hasClipboard = !!clipboard.mode && clipboardItems.length > 0
             editParams = {component: hempHead.component, rootId: hempHead.rootId, story: storyName, hash: storyHash,
-                findActor: findActor || '', findText: findText || '', findState: findState || '', onlyActivity: focusActivity}
+                findActor: findActor || '', findText: findText || '', findState: findState || '', findChanged: findChanged || '',
+                onlyActivity: focusActivity}
             componentOptions = pick.options
-            viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View') : ''
+            viewUrl = hasStory ? lib.storyUrl(storyName, hempHead.component, 'View', hempHead.rootId) : ''
             ]]></script>
     </actions>
     <widgets>
@@ -275,8 +327,8 @@ along with this software (see the LICENSE.md file). If not, see
 
         <section name="StoryEdit" condition="hasStory"><widgets>
             <!-- the story's header: its title and kind, View, and its own actions in More -->
-            <container style="row items-center q-mx-sm q-mb-xs" id="StoryHeader">
-                <container style="col">
+            <container style="row items-center q-gutter-x-sm q-mb-xs" id="StoryHeader">
+                <container style="col-xs-12 col-sm">
                     <label text="${storyRead.title || storyName}" type="h5" style="q-my-none"/>
                     <label text="${timeFlow ? 'Time flow: activities by period' : 'Process Story'} · ${storyRead.reference}" style="text-caption m-muted"/>
                 </container>
@@ -337,8 +389,19 @@ along with this software (see the LICENSE.md file). If not, see
                 </button-menu>
             </container>
             <label type="p" text="${storyRead.description}" style="m-muted" condition="storyRead.description"/>
+            <!-- the pages written for the story (its documents links, made in Implementation › Documentation) -->
+            <section name="StoryPages" condition="storyPages.length"><widgets>
+                <container style="row items-center q-gutter-sm q-mx-sm q-mb-xs" id="StoryPages">
+                    <label text="Documented in" style="m-muted"/>
+                    <section-iterate name="StoryPageLinks" list="storyPages" entry="page"><widgets>
+                        <link url="${page.url}" url-type="plain" text="${page.name}" link-type="anchor" condition="page.url"/>
+                        <label text="${page.name}" condition="!page.url"/>
+                    </widgets></section-iterate>
+                </container>
+            </widgets></section>
 
-            <!-- the filters: an actor, a text in the sentence, and the derived state where the rows have one -->
+            <!-- the filters: an actor, a text in the sentence, the derived state where the rows have one, and the links that are
+                changed since where there are any -->
             <!-- hemp: dev-aide:outline/StoryEditor#eir2g -->
             <form-single name="StoryFilter" transition=".">
                 <field name="component" from="editParams.component"><default-field><hidden/></default-field></field>
@@ -350,13 +413,16 @@ along with this software (see the LICENSE.md file). If not, see
                 <field name="findState"><conditional-field condition="showState || findState" title="State"><drop-down allow-empty="true">
                     <list-options list="stateChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
                     <default-field><hidden/></default-field></field>
+                <field name="findChanged"><conditional-field condition="anyChanged || findChanged" title="Links"><drop-down allow-empty="true">
+                    <option key="Y" text="changed since"/></drop-down></conditional-field>
+                    <default-field><hidden/></default-field></field>
                 <field name="submitButton"><default-field title="Find"><submit/></default-field></field>
-                <field-layout><field-row-big><field-ref name="findActor"/><field-ref name="findText"/><field-ref name="findState"/><field-ref name="submitButton"/></field-row-big></field-layout>
+                <field-layout><field-row-big><field-ref name="findActor"/><field-ref name="findText"/><field-ref name="findState"/><field-ref name="findChanged"/><field-ref name="submitButton"/></field-row-big></field-layout>
             </form-single>
             <section name="Filtered" condition="filtered"><widgets>
                 <container style="row items-center q-gutter-sm">
                     <label text="${filteredText}" style="m-muted"/>
-                    <link url="." text="Show every row" link-type="anchor" parameter-map="{component: editParams.component, rootId: editParams.rootId, story: storyName, findActor: '', findText: '', findState: '', onlyActivity: ''}"/>
+                    <link url="." text="Show every row" link-type="anchor" parameter-map="{component: editParams.component, rootId: editParams.rootId, story: storyName, findActor: '', findText: '', findState: '', findChanged: '', onlyActivity: ''}"/>
                 </container>
             </widgets></section>
 
@@ -379,10 +445,13 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
 
             <label type="p" text="No activities yet: write the first in the last row (an actor, and what the actor does)." style="m-muted"
-                    condition="!(storyRead.rows || []).length" id="StoryEmpty"/>
+                    condition="!(storyRead.rows || []).length &amp;&amp; !filtered" id="StoryEmpty"/>
+            <label type="p" text="No activity passes the filters." style="m-muted" condition="filtered &amp;&amp; !editRows.length"/>
             <!-- the rows: an activity edited in its row and saved with Save, the last row adds one -->
             <!-- hemp: dev-aide:outline/StoryEditor#ey3l5 -->
-            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false">
+            <!-- beside the list, which selects rows and adds them: the same rows as a tree, dragged to another place, an activity
+                 with its alternate flow; and as lanes, a lane an actor (H35), whose arrows follow from the order of the rows -->
+            <form-list name="StoryRows" list="editRows" transition="saveActivity" paginate="false" views="list,tree,lanes">
                 <hidden-parameters parameter-map="editParams"/>
                 <row-selection id-field="key" parameter="keys" list-mode="true" condition="mayWrite">
                     <action><form-single name="CutRows" transition="cutRows">
@@ -412,7 +481,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </drop-down></default-field></field>
                             <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
                                 <dynamic-options transition="rowChoices" min-length="0"
-                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}" server-search="false"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
                             </drop-down></default-field></field>
                             <field name="submitButton"><default-field title="Copy"><submit/></default-field></field>
                         </form-single>
@@ -432,7 +501,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </drop-down></default-field></field>
                             <field name="after"><default-field title="Below the row" tooltip="At the end when empty"><drop-down allow-empty="true">
                                 <dynamic-options transition="rowChoices" min-length="0"
-                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
+                                    parameter-map="{component: editParams.component, rootId: editParams.rootId}" server-search="false"><depends-on field="toComponent"/><depends-on field="toStory"/></dynamic-options>
                             </drop-down></default-field></field>
                             <field name="submitButton"><default-field title="Move"><submit
                                     confirmation="Move the selected activities? They keep their ids, and every link and tag to them is rewritten."/></default-field></field>
@@ -446,7 +515,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <field name="story" from="storyName"><default-field><hidden/></default-field></field>
                             <field name="hash" from="storyHash"><default-field><hidden/></default-field></field>
                             <field name="detailTitle"><default-field title="Title"
-                                    tooltip="The detailed story's title, which is also the high-level activity that takes the activities' place"><text-line size="50"/></default-field></field>
+                                    tooltip="The detailed story's title, which is also the high-level activity in the activities' place, done by their actors; a sentence (Packer packs the shipment) names those of them it begins with"><text-line size="50"/></default-field></field>
                             <field name="detailName"><default-field title="File name" tooltip="Made from the title when empty"><text-line size="30"/></default-field></field>
                             <field name="submitButton"><default-field title="Make detailed story"><submit/></default-field></field>
                         </form-single>
@@ -460,6 +529,11 @@ along with this software (see the LICENSE.md file). If not, see
                                 confirmation="Delete the selected rows? A deleted activity is kept, marked deleted, and can be restored."/></default-field></field>
                     </form-single></action>
                 </row-selection>
+                <view-tree key-fields="key" parent-field="parentKey" child-count-field="childCount" max-level="3"
+                        transition="placeRow" move-condition="mayWrite &amp;&amp; !filtered"/>
+                <view-lanes key-fields="key" lane-field="laneActor" card-title-field="stepText" number-field="number"
+                        card-fields="withActors,stepState" badge-field="stepChanged" divider-field="lineText" next-field="next" transition="placeStep"
+                        create-screen="AddActivity?fromLanes=Y" create-title="Add an activity" move-condition="mayWrite &amp;&amp; !filtered"/>
 
                 <field name="key"><default-field><hidden/></default-field></field>
                 <field name="number"><default-field title="#"><display/></default-field></field>
@@ -473,27 +547,58 @@ along with this software (see the LICENSE.md file). If not, see
                         <list-options list="actorChoices" key="${value}" text="${label}"/></drop-down></conditional-field>
                     <default-field title="Actors"><display text="${actorNames || ''}"/></default-field></field>
                 <field name="conditionText" from="condition">
+                    <!-- a saved row shows all of its words; the add row is one line, which Enter adds -->
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Condition"><text-area rows="1" cols="22" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Condition"><text-line size="25"/></conditional-field>
                     <default-field title="Condition"><display/></default-field></field>
                 <field name="actionText" from="action">
+                    <conditional-field condition="editable &amp;&amp; rowKind != 'new'" title="Action"><text-area rows="1" cols="40" autogrow="true"/></conditional-field>
                     <conditional-field condition="editable" title="Action"><text-line size="45"/></conditional-field>
                     <conditional-field condition="rowKind == 'break'" title="Action"><display text="(paragraph break)" style="m-muted"/></conditional-field>
                     <conditional-field condition="rowKind == 'period'" title="Action"><display text="Period: ${period}" style="text-weight-bold"/></conditional-field>
                     <conditional-field condition="rowKind == 'supporting'" title="Action"><display text="Supporting document: ${text}"/></conditional-field>
-                    <default-field title="Action"><display/></default-field></field>
+                    <!-- the terminal's tree and lanes read a field's text here -->
+                    <default-field title="Action"><display text="${lineText || action || ''}"/></default-field></field>
                 <field name="phase">
                     <conditional-field condition="editable" title="Phase"><text-line size="8"/></conditional-field>
                     <default-field title="Phase"><display/></default-field></field>
                 <field name="stateLabel" hide="!showState"><default-field title="State"><display/></default-field></field>
+                <!-- a mark beside the state, which it never changes: how many links to it were made from other words -->
+                <field name="changedMark" hide="!anyChanged" priority="1">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="Changed_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
                 <field name="detailText">
                     <conditional-field condition="detailUrl" title="Detailed story"><link url="${detailUrl}" url-type="plain" text="${detailText}" link-type="anchor"/></conditional-field>
-                    <default-field title="Detailed story"><display text=""/></default-field></field>
+                    <default-field title="Detailed story"><display/></default-field></field>
                 <!-- the commits whose message names the activity in an Activity: line (H21), listed in a dialog -->
                 <field name="commitsText" hide="!showCommits">
                     <conditional-field condition="commitCount" title="Commits"><dynamic-dialog id="Commits_${domKey}" button-text="${commitsText}"
                             title="The commits that deliver this activity" transition="Commits" type="default"
                             parameter-map="Object.assign({activity: activityReference}, editParams)"/></conditional-field>
                     <default-field title="Commits"><display text=""/></default-field></field>
+                <field name="pagesText" hide="!showPages">
+                    <default-field title="Documented in"><section-iterate name="Pages" list="pageLinks || []" entry="page"><widgets>
+                        <link url="${page.url}" url-type="plain" text="${page.name}" link-type="anchor" condition="page.url"/>
+                        <label text="${page.name}" condition="!page.url"/>
+                    </widgets></section-iterate></default-field></field>
+                <!-- a step's card in the lanes: its number, condition and action, which open its detailed story, who else does it, its
+                     state and the mark Changed since; and what a line across the lanes says (in no column, below) -->
+                <field name="laneActor"><default-field title="Lane"><display text="${laneName || ''}"/></default-field></field>
+                <field name="stepText">
+                    <conditional-field condition="detailUrl" title="Step"><link url="${detailUrl}" url-type="plain" text="${stepText}" link-type="anchor"
+                            tooltip="Open its detailed story ${detailText}"/></conditional-field>
+                    <default-field title="Step"><display/></default-field></field>
+                <field name="withActors"><default-field title="With"><display/></default-field></field>
+                <field name="stepState" from="stateLabel"><default-field title="State"><display/></default-field></field>
+                <field name="stepChanged" from="changed || ''">
+                    <conditional-field condition="changed" title="Changed"><dynamic-dialog id="StepChanged_${domKey}" button-text="Changed since (${changed})" icon="sym_o_history" type="warning"
+                            title="Changed since" tooltip="What was made from this activity before it was reworded" transition="Changed"
+                            parameter-map="Object.assign({reference: activityReference}, editParams)"/></conditional-field>
+                    <!-- the terminal reads a badge from here -->
+                    <default-field title="Changed"><display text="${changedText || ''}"/></default-field></field>
+                <field name="lineText"><default-field title="Line"><display/></default-field></field>
                 <field name="submitButton">
                     <conditional-field condition="rowKind == 'new'" title="Add"><submit/></conditional-field>
                     <conditional-field condition="editable" title="Save"><submit/></conditional-field>
@@ -508,7 +613,7 @@ along with this software (see the LICENSE.md file). If not, see
                                 condition="rowKind == 'new'" parameter-map="Object.assign({period: period}, editParams)"/>
                         <link url="paste" text="Paste" tooltip="The clipboard at the end" link-type="hidden-form"
                                 condition="rowKind == 'new' &amp;&amp; hasClipboard" parameter-map="Object.assign({period: period}, editParams)"/>
-                        <!-- Trace: the Artifact Browser on the activity, what it came from and what it led to (plans/Dev-HEMP.md §6) -->
+                        <!-- Trace: the Artifact Browser on the activity, what it came from and what it led to (plans/archive/Dev-HEMP.md §6) -->
                         <link url="${traceUrl}" url-type="plain" text="Trace" link-type="anchor" condition="traceUrl"
                                 tooltip="The Artifact Browser on the activity: what it came from and what it led to"/>
                         <button-menu text="" icon="more_horiz" condition="mayWrite &amp;&amp; rowKind != 'new'">
@@ -534,9 +639,25 @@ along with this software (see the LICENSE.md file). If not, see
                     </container>
                 </default-field></field>
 
+                <!-- the list's and the tree's columns: all but the lanes' own fields -->
+                <columns>
+                    <column><field-ref name="number"/></column>
+                    <column><field-ref name="period"/></column>
+                    <column><field-ref name="actorIds"/></column>
+                    <column><field-ref name="conditionText"/></column>
+                    <column><field-ref name="actionText"/></column>
+                    <column><field-ref name="phase"/></column>
+                    <column><field-ref name="stateLabel"/></column>
+                    <column><field-ref name="changedMark"/></column>
+                    <column><field-ref name="detailText"/></column>
+                    <column><field-ref name="commitsText"/></column>
+                    <column><field-ref name="pagesText"/></column>
+                    <column><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
+                </columns>
                 <columns type="mobile">
-                    <column><field-ref name="number"/><field-ref name="actorIds"/><field-ref name="actionText"/></column>
-                    <column><field-ref name="conditionText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                    <column><field-ref name="number"/><field-ref name="changedMark"/><field-ref name="conditionText"/><field-ref name="actorIds"/><field-ref name="actionText"/><field-ref name="submitButton"/></column>
+                    <column><field-ref name="rowActions"/></column>
                 </columns>
             </form-list>
 

@@ -34,7 +34,9 @@ use crate::context::{Error, ExecutionContext};
 use crate::entity::{EntityFacade, EntityValue};
 use crate::script;
 
-fn facade() -> Result<EntityFacade, Error> {
+use super::url::ScreenUrlInfo;
+
+pub(super) fn facade() -> Result<EntityFacade, Error> {
     ExecutionContext::with_current(|ec| ec.factory().entity())
         .flatten()
         .ok_or_else(|| Error::new("no entity facade is installed"))
@@ -71,8 +73,7 @@ fn user_id() -> Option<String> {
 }
 
 /// Template source that expands to `text` itself: `script::expand` keeps `\${` as the literal `${`, and a `\` before
-/// anything else is already literal. User text that goes into a template, such as a saved find's description in a
-/// scheduled email subject, goes through this so it is never run.
+/// anything else is already literal. User text that goes into a template goes through this so it is never run.
 pub(crate) fn template_literal(text: &str) -> String {
     text.replace("${", "\\${")
 }
@@ -374,7 +375,8 @@ pub(crate) fn user_default_find_id(screen_location: &str) -> Result<Option<Strin
 }
 
 /// The newest `ScreenScheduled` of a saved find for the user, else for one of the user's groups, as
-/// `ScreenForm.getFormListFindScreenScheduled`: `{renderMode, cronExpression, cronDescription}`, or None.
+/// `ScreenForm.getFormListFindScreenScheduled`: `{renderMode, cronExpression, cronDescription}`, or None. Under an app root
+/// with page parameters, one of the page's values: a find is scheduled for each of them on its own.
 ///
 /// # Errors
 ///
@@ -385,12 +387,16 @@ pub(crate) fn form_list_find_screen_scheduled(find_id: &str) -> Result<Option<Va
     };
     let facade = facade()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
-    let all = facade
+    let page = super::with_current_render(|state| super::root_parameters::query(&state.url_info)).unwrap_or_default();
+    let all: Vec<EntityValue> = facade
         .find("moqui.screen.ScreenScheduled")?
         .eq("formListFindId", Value::string(find_id))
         .order_by("screenScheduledId", true)
         .list()?
-        .into_values();
+        .into_values()
+        .into_iter()
+        .filter(|row| text(row, "pageParameters") == page)
+        .collect();
     let mut scheduled = all.iter().find(|row| text(row, "userId") == user).cloned();
     if scheduled.is_none() {
         let groups = crate::user::current_user_groups()?;
@@ -450,6 +456,34 @@ fn split_form_location(posted: &str, screen_location: &str) -> Option<FormLocati
     })
 }
 
+/// The names a `skip-fields` text has as written. Those of a `${}` part are not among them: which it skips goes by who
+/// reads the list, so the find asks when it runs, for each reader of a shared find.
+fn written_names(text: &str) -> Vec<String> {
+    let mut written = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        written.push_str(&rest[..start]);
+        let expression = &rest[start + 1..];
+        let mut depth = 0_u32;
+        let end = expression.find(|ch: char| {
+            match ch {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            depth == 0
+        });
+        rest = end.map_or("", |end| &expression[end + 1..]);
+    }
+    written.push_str(rest);
+    written
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The fields of a form-list a saved find records, as `makeFormListFindFields`: each field (not the header submit, nor
 /// a `skip-fields` one) with a value, an operator, a period, or a from or thru value in the context.
 fn find_fields(form: &moqui_lib::node::MNode) -> Vec<moqui_lib::object::ValueMap> {
@@ -457,7 +491,7 @@ fn find_fields(form: &moqui_lib::node::MNode) -> Vec<moqui_lib::object::ValueMap
         .first_named("entity-find")
         .and_then(|find| find.first_named("search-form-inputs"))
         .and_then(|inputs| inputs.attribute("skip-fields"))
-        .map(|text| text.split(',').map(|name| name.trim().to_string()).collect())
+        .map(|text| written_names(&text))
         .unwrap_or_default();
     let mut out = Vec::new();
     for field in form.named_iter("field") {
@@ -544,7 +578,7 @@ fn assembled_form(screen_location: &str, form_name: &str) -> Result<MNode, Error
     } else {
         super::form::assemble(&screens, &factory, &def, form_name)?
     };
-    form.node()
+    super::form::with_custom_fields(&def, form, None)?.node()
 }
 
 /// Whether the user saved the find (`FormListFindUser`).
@@ -571,7 +605,7 @@ fn find_by_group(facade: &EntityFacade, find_id: &str) -> Result<bool, Error> {
 
 /// The `formSaveFind` transition, as `processFormSavedFind`: returns the saved find to show next, if any. It needs a
 /// user, and a find is scheduled or made a default only by a user it belongs to, directly or through a group.
-pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<String>, Error> {
+pub(crate) fn process_saved_find(transition_screen: &str, info: &ScreenUrlInfo) -> Result<Option<String>, Error> {
     let facade = facade()?;
     let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
     let Some(user) = user_id() else {
@@ -595,7 +629,7 @@ pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<Strin
         return delete_find(&facade, &user, &find_id, existing.is_some());
     }
     if context_has("ScheduleFind") {
-        return schedule_find(&facade, &user, find_id, existing.as_ref());
+        return schedule_find(&facade, &user, find_id, existing.as_ref(), info);
     }
     if context_has("ClearDefault") {
         return clear_default(&facade, &user, &find_id);
@@ -646,7 +680,33 @@ pub(crate) fn process_saved_find(transition_screen: &str) -> Result<Option<Strin
     save_find(&facade, &user, find_id, existing, &form)
 }
 
-/// `DeleteFind`: drop the user's link to the find and default, and the find itself once no user or group has it.
+/// Delete the schedules of a saved find, the user's or everyone's: they would go on sending, and they keep the find from
+/// being deleted. Each schedule's row is locked before its lock record is deleted, the order of render#ScheduledScreen.
+fn delete_schedules(facade: &EntityFacade, find_id: &str, user: Option<&str>) -> Result<(), Error> {
+    let mut find = facade
+        .find("moqui.screen.ScreenScheduled")?
+        .eq("formListFindId", Value::string(find_id));
+    if let Some(user) = user {
+        find = find.eq("userId", Value::string(user));
+    }
+    for schedule in find
+        .order_by("screenScheduledId", false)
+        .for_update(true)
+        .list()?
+        .into_values()
+    {
+        delete_all(
+            facade,
+            "moqui.screen.ScreenScheduledLock",
+            &[("screenScheduledId", &text(&schedule, "screenScheduledId"))],
+        )?;
+        schedule.delete(facade)?;
+    }
+    Ok(())
+}
+
+/// `DeleteFind`: drop the user's link to the find, their default and their schedules of it, and the find itself, with
+/// what is left of it for anyone, once no user or group has it.
 fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -> Result<Option<String>, Error> {
     if !exists {
         add_error(&format!("Saved find with ID {find_id} not found, not deleting"));
@@ -666,6 +726,7 @@ fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -
         return Ok(None);
     };
     mine.delete(facade)?;
+    delete_schedules(facade, find_id, Some(user))?;
     let users = rows(
         facade,
         "moqui.screen.form.FormListFindUser",
@@ -677,12 +738,15 @@ fn delete_find(facade: &EntityFacade, user: &str, find_id: &str, exists: bool) -
         &[("formListFindId", find_id)],
     )?;
     if users.is_empty() && groups.is_empty() {
-        delete_all(
-            facade,
+        // a user who had it through a group since removed may still have a schedule or a default of it
+        delete_schedules(facade, find_id, None)?;
+        for entity in [
+            "moqui.screen.form.FormListFindUserDefault",
             "moqui.screen.form.FormListFindField",
-            &[("formListFindId", find_id)],
-        )?;
-        delete_all(facade, "moqui.screen.form.FormListFind", &[("formListFindId", find_id)])?;
+            "moqui.screen.form.FormListFind",
+        ] {
+            delete_all(facade, entity, &[("formListFindId", find_id)])?;
+        }
     }
     Ok(None)
 }
@@ -696,6 +760,7 @@ fn schedule_find(
     user: &str,
     find_id: String,
     existing: Option<&EntityValue>,
+    info: &ScreenUrlInfo,
 ) -> Result<Option<String>, Error> {
     let Some(find) = existing else {
         add_error(&format!("Saved find with ID {find_id} not found, not scheduling"));
@@ -740,16 +805,21 @@ fn schedule_find(
         ("noResultsAbort", "Y".to_string()),
         ("cronExpression", cron),
         ("emailTemplateId", "SCREEN_RENDER".to_string()),
+        // the description is the user's text: render#ScheduledScreen replaces this date expression and expands nothing
         (
             "emailSubject",
             format!(
                 "{} ${{ec.l10n.format(ec.user.nowTimestamp, null)}}",
-                template_literal(&text(find, "description"))
+                text(find, "description")
             ),
         ),
         ("userId", user.to_string()),
     ] {
         scheduled.set(name, Value::string(value));
+    }
+    let page = super::root_parameters::query(info);
+    if !page.is_empty() {
+        scheduled.set("pageParameters", Value::string(page));
     }
     scheduled.create(facade)?;
     ExecutionContext::with_current(|ec| ec.message().add_message("Saved find scheduled to send by email"));
@@ -1319,4 +1389,21 @@ pub(crate) fn screen_document(screen_location: &str) -> Result<ScreenDocument, E
     let rendered = crate::script::template::TemplateRegistry::of(&factory)
         .render_location_default(&factory, &location, None, "")?;
     Ok(ScreenDocument::Text(rendered))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::written_names;
+
+    #[test]
+    fn the_names_a_list_skips_for_everyone_are_those_written_out() {
+        assert_eq!(written_names("expiry, onlyOnHand"), ["expiry", "onlyOnHand"]);
+        assert_eq!(
+            written_names("expiry,onlyOnHand${shown ? '' : ',cost,amount'}"),
+            ["expiry", "onlyOnHand"]
+        );
+        assert_eq!(written_names("${of({a: 1}) ? '' : 'cost'},note"), ["note"]);
+        assert!(written_names("${skipFields}").is_empty());
+        assert!(written_names("").is_empty());
+    }
 }

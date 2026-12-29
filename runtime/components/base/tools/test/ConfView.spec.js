@@ -2,7 +2,7 @@
 // conf names the file and line of each value, its class, and the default conf's comments, with secrets masked; a check
 // of an edited conf file previews each change with its class; the file services need CONF_EDIT (an ADMIN without it is
 // refused where john.doe, in ADMIN_ADV, is not), and a save is refused for the default conf and for a file changed since
-// it was read. No file is written here: the write and the reload of a save are checked in
+// it was read. No file is written here: the write and the reload of a save, and its question for a recent sign-in, are in
 // crates/moqui-devkit/src/deploy/conf_edit_tests.rs and crates/moqui-core/src/context/conf_reload/view_tests.rs.
 // The screens render once in each of their modes: View.qvue and View's tui tree, Edit.qvue and EditTui.
 // Run: ./moq test tools --spec ConfView
@@ -172,17 +172,35 @@ feature("the conf file services need CONF_EDIT, which john.doe has through ADMIN
     }
 })
 
-feature("a save is refused for the default conf and for a file changed since it was read", {
+feature("a save is refused for the default conf and for a file changed since it was read; the terminal's form takes the password", {
     when() {
         const view = call("get#ConfView").out.view
         const file = editableFile(view)
         const text = String(call("get#ConfFile", {fileIndex: file.index}).out.text || "")
+        // the terminal's form, whose password makes an old sign-in recent before the save
+        const form = password => {
+            const parameters = {fileIndex: String(file.index), fileText: text, expectedHash: "not-the-hash", password}
+            const out = ec.screen.makeTest().rootScreen(systemRoot).render("Conf/EditTui/saveFile", parameters, "post")
+            ec.message.clearErrors()
+            return out.errorMessages.join(" | ")
+        }
+        signedInAgo(10)
+        const wrongPassword = form("not-it")
+        const recentAfter = () => ec.service.sync().name("org.moqui.sso.RecentAuthServices.check#RecentAuth").call().recent
+        const recentAfterWrong = recentAfter()
+        const rightPassword = form("moqui")
         return {
+            wrongPassword,
+            recentAfterWrong,
+            rightPassword,
+            recentAfterRight: recentAfter(),
             defaultConf: call("save#ConfFile", {fileIndex: 0, text, expectedHash: "x"}).errors,
             stale: call("save#ConfFile", {fileIndex: file.index, text, expectedHash: "not-the-hash"}).errors
         }
     },
     then(found) {
+        found.wrongPassword.includes("not valid") && found.recentAfterWrong === false
+        found.rightPassword.includes("changed since it was read") && found.recentAfterRight === true
         found.defaultConf.includes("The default conf is not saved here")
         found.stale.includes("changed since it was read")
     }
@@ -220,10 +238,11 @@ feature("the Settings and Edit tabs render in their modes", {
             editTui,
             editor,
             textField: find(tree, node => node.t == "field" && node.name == "fileText") || {},
+            passwordField: find(tree, node => node.t == "field" && node.name == "password") || {},
             checkProblems: Array.from(JSON.parse(String(checked.output || "{}")).problems || [])
         }
     },
-    then({view, viewTui, edit, editTui, editor, textField, checkProblems}) {
+    then({view, viewTui, edit, editTui, editor, textField, passwordField, checkProblems}) {
         view.errors == ""
         view.output.includes("Merged in this order")
         viewTui.errors == ""
@@ -241,6 +260,8 @@ feature("the Settings and Edit tabs render in their modes", {
         editor.props.check == "checkText"
         editor.props.text.includes("moqui-conf")
         textField.w.kind == "hidden"
+        // an edit may take longer than a sign-in is recent, so the form has the password to save with
+        passwordField.w.kind == "password"
         checkProblems.some(problem => problem.severity == "error" && problem.line > 0)
     }
 })

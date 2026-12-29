@@ -128,6 +128,29 @@ spec({
     }
 })
 
+feature("an owner's conditional grant needs the owner parameter even when probing", {
+    when() {
+        return as(ownerId, () => {
+            const file = "org.moqui.resource.FileServices."
+            const report = "org.moqui.report.ReportServices."
+            return {
+                lookup: ec.artifactExecution.isPermittedOwn(file + "find#OwnedDrives", "AT_SERVICE", "view"),
+                transfer: ec.artifactExecution.isPermittedOwn(file + "transfer#DriveOwner", "AT_SERVICE", "all"),
+                missing: invoke(file + "find#OwnedDrives"),
+                wrongOwner: invoke(report + "find#OwnedSchedules", {userId: heirId}),
+                ownSchedules: invoke(report + "find#OwnedSchedules", {userId: ownerId})
+            }
+        })
+    },
+    then({lookup, transfer, missing, wrongOwner, ownSchedules}) {
+        lookup == false
+        transfer == false
+        missing.error.includes("User ID") && missing.error.includes("cannot be empty")
+        wrongOwner.error.includes("not authorized for AT_SERVICE")
+        ownSchedules.error == ""
+    }
+})
+
 feature("a shared drive is its owner's to see and moves only with DRIVE_OWNER_CHANGE, to an enabled internal account", {
     when() {
         const F = "org.moqui.resource.FileServices."
@@ -163,7 +186,7 @@ feature("a shared drive is its owner's to see and moves only with DRIVE_OWNER_CH
     then({own, peek, take, closed, external, personal, notContract, moved, drive, heirMember, contract}) {
         own.error == "" && own.resourceList.length == 1
         own.resourceList[0].resourceId == P + "SHARED" && own.resourceList[0].transferable == true
-        peek.error.includes("DRIVE_OWNER_CHANGE") && take.error.includes("DRIVE_OWNER_CHANGE")
+        peek.error.includes("not authorized for AT_SERVICE") && take.error.includes("not authorized for AT_SERVICE")
         closed.error.includes("not enabled") && external.error.includes("external user")
         personal.error.includes("not a shared drive")
         notContract.error.includes("does not carry")
@@ -204,7 +227,7 @@ feature("a shared mail account moves to an enabled account with EMAIL_ACCOUNT_OW
     },
     then({listed, peek, personal, closed, moved, account, own}) {
         listed.error == "" && listed.resourceList.map(row => row.resourceId).join() == P + "MAIL_SHARED"
-        peek.error.includes("EMAIL_ACCOUNT_OWNER_CHANGE")
+        peek.error.includes("not authorized for AT_SERVICE")
         personal.error.includes("not a shared account") && closed.error.includes("not enabled")
         moved.error == "" && moved.transferred == true
         account.ownerUserId == heirId && own.ownerUserId == ownerId

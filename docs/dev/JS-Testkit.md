@@ -91,6 +91,14 @@ Once per file, and it may be left out. A second call, or a field not listed here
 `setupSpec`, `cleanupSpec`, `setup` and `cleanup` get no argument. A failed `setupSpec` fails the spec and skips
 every feature. `ec.message` is cleared after `setupSpec`.
 
+For an isolated domain fixture, sign in and call `ec.artifactExecution.disableAuthz()` in the server spec itself,
+outside an artifact. Nested synchronous work by that user can inherit a fixture ALLOW when no ordinary grant or
+denial applies. Logging in as another user in the spec rebinds the fixture while the root disable is active.
+Enabling authorization ends it. For one operation, use `ec.service.sync().name(...).disableAuthz().call()`
+in the spec itself. Permission checks, narrowed credentials and queued calls require their own access.
+For a test of authorization,
+enable it before the operation and exercise the real user's roles and filters.
+
 ### `feature(name, {...})`
 
 A statement at the top level of the file; features run in the order they are written. A field not listed here is
@@ -232,6 +240,10 @@ A failed `assert` is an assertion failure, as a false condition is, not an error
 | `withProperty(name, value, fn)` | The property only while `fn` runs, then the value it had before; returns what `fn` returned. For a conf setting use `withConf` |
 | `setConf(selector, value)` | A conf attribute by its selector (`ssh-server@public-host`), set over the conf files as its environment name would set it ([Conf-Paths](../../plans/archive/Conf-Paths.md#1-paths-and-names)): `ec.factory.getConfValue` and the server's readers of the conf see it; `null` puts back what the files and the environment give. It holds for the rest of the spec |
 | `withConf(selector, value, fn)` | The attribute only while `fn` runs, then as it was before; returns what `fn` returned |
+| `withWithheld({permissions, artifactGroups, tools}, fn)` | `fn` with the signed-in user's session narrowed by what they would have turned off for agents ([Assist, Settings](../ai/Assist.md)), as a drawer or terminal run of theirs is; returns what `fn` returned. For an access token's narrowing sign in by one: `ec.user.loginUserKey(token, "git")` |
+| `signedInAgo(minutes = 0)` | The signed-in user signed in as by their password that many minutes ago (`null`: never), as an operation that asks for a recent sign-in counts it ([Recent-Auth](../security/Recent-Auth.md)): for a spec's user with no password. `ec.user.internalLoginUser` is no such sign-in, and one as another user takes it away; `login(...)` is one |
+| `closedFilters(fn)` | The entity filters that failed closed while `fn` ran, each entity and reason once: `[{entityName, message}]`. A filter that cannot be computed (a view with no alias of a field it reads) gives a find no records and refuses a write, and the server only logs it, so a spec that finds as a user under filters asks here. Those of its own thread, not of `parallel` |
+| `operatorCall(name, params, uid)` | A service as a `moqui operator` command of the system user `uid` (0) runs it: in a context of its own, with nobody signed in, authorization off and the mark `ec.user.operatorUid()` reads. It throws the service's errors |
 | `log` | `ec.logger`: `log.info(...)`, `log.warn(...)` |
 | `sleep(ms)` | Pause the spec's thread for `ms` milliseconds (at most a minute; a value that is not a finite number throws), as a client spec's `sleep`: between the looks of a loop that waits for work on another thread, such as a ServiceJob's run ([Pitfalls](#pitfalls)) |
 | `skip(reason)` | Skip the feature, or in `setupSpec` the spec ([Skipped and ignored](#skipped-and-ignored)) |
@@ -474,6 +486,22 @@ try {
 The capture is a tool of the framework (`moqui_core::notify::capture`, in `MoquiDefaultConf.xml`). Only the `moqui
 test` runner allows enabling it: on a server `enable()` throws, so no script there reads the notifications in transit.
 
+### A malware scanner
+
+`ec.factory.getTool("MalwareScanner")` is a stand-in for clamd, which finds the EICAR test string and nothing else, for a spec
+of files that come in with a scanner set ([Run-Deploy](../Run-Deploy.md#malware-scan)):
+
+```js
+const scanner = ec.factory.getTool("MalwareScanner")
+// in two halves, so that no scanner on a developer's machine takes the repository for infected
+const EICAR = ["X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR", "-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"].join("")
+withConf("resource-facade/malware-scan@address", scanner.start(), () => { /* what the scan refuses */ })
+```
+
+`start()` answers its address, `stop()` has it hang up on every client, as a scanner that is down, until the next `start()`,
+`slow(milliseconds)` has it take that long over each file, and `connections()` counts its clients. Only the `moqui test` runner allows it. For a client spec see `scanner` in
+[JS-Test-Client](JS-Test-Client.md#--serve).
+
 ## Agent specs
 
 `moqui test --agents` runs a component's agent tasks instead of its specs: the files `test/agent/*.agent.js`, each a
@@ -523,6 +551,7 @@ when the file loads.
 | `role` | The work the tasks stand for, which the summary reports apart: `nav` (navigation and app use), `dev` (development) or `analysis` (business and data analysis); `dev` for the `dev` agent's, `nav` otherwise |
 | `tasks` | The tasks, at least one, each with its own name |
 | `timeout`, `requires` | Seconds for a task, and build features the file needs |
+| `unread` | `true` writes its transcripts so that no word of them can be searched for (the first letter of each escaped; they play as any), for a spec whose agents read the repository that its recordings are in |
 | `setup()`, `cleanup()` | Around the file's tasks |
 
 | Task field | |
@@ -531,15 +560,15 @@ when the file loads.
 | `start` | The page the user is on: a path, or `{ path, parameters, title }` |
 | `user` | The user this task runs as, over the spec's |
 | `role` | The task's role, over the spec's |
-| `mode` | The mode its conversation starts in: `manual` (the default) or `plan` ([Assist, Modes](../ai/Assist.md#modes)) |
+| `mode` | The mode its conversation starts in: `manual` (the default), `plan` or `auto` ([Assist, Modes](../ai/Assist.md#modes)). In `auto` a write that Auto-approve judges calls the judge's bound model, in a replay too |
 | `say` | One message, or an array of messages, each a turn |
 | `attach` | The files the user attaches to the first message: a resource location (`component://tools/test/agent/images/delivery-note.png`) or a list, stored as the drawer stores them. On a live model not known to see images a task that attaches one is skipped |
 | `turns` | `[{ say, attach, expect }]`, with files and checks per turn, in place of `say` |
 | `approvals` | Scripted answers to the run's approvals, in order: `"approve"`, `{ edit: { field: value } }`, `{ reject: "feedback" }` (or `"reject"`) |
 | `answers` | The answers to the agent's questions, in order |
 | `expect` | The checks over the whole task (below) |
-| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`, each turn with the `calls`, `tokens` and `cost` of each model in `models`, its workers' included; `runs`, the agent's and its workers': `agentId`, `state`, `started` and `ended` in milliseconds, and `steps`, each with its `modelId` and the model it stood in for, `fellBackFrom`); `assert` fails it |
-| `setup()`, `cleanup()` | Around the task: the rows it needs, with `ec` and the spec helpers |
+| `verify(run)` | A function over what the run did (`answer`, `calls`, `held`, `questions`, `screen`, `turns`, each turn with the `calls`, `tokens` and `cost` of each model in `models`, its workers' included; `runs`, the agent's and its workers': `agentId`, `state`, `started` and `ended` in milliseconds, `tokens`, and `steps`, each with its `modelId` and the model it stood in for, `fellBackFrom`; a worker's also with how its `task` begins, its `calls` and its `answer`); `assert` fails it. A text or a list of texts it returns is told with the result, for what a task measures; `{ notes, failures }` tells the notes of a run that fails too |
+| `setup(about)`, `cleanup()` | Around the task: the rows it needs, with `ec` and the spec helpers. `about` is `{conversationId, userId, replay}`: the task's conversation, for what is to be its own (a worktree), and whether a recording is played |
 | `timeout`, `ignore` | Seconds for the task, and a reason not to run it |
 
 Each turn is a run in one conversation, sent with the `<context>` tail the drawer sends (the time and the page). The
@@ -617,7 +646,7 @@ How a Moqui Java Spock specification maps to a spec file, as used to port mr-man
   `new Date(effectiveTime + n)` converts to a time stamp.
 - A data-dependent service on a product another spec uses can see that spec's inventory and reservations when it runs
   after it; give a new spec its own stock or its own product.
-- The switches of `MailCapture`, `HttpFixtures` and `NotificationCapture` outlive the spec: reset or disable them in
+- The switches of `MailCapture`, `HttpFixtures`, `NotificationCapture` and `MalwareScanner` outlive the spec: reset or disable them in
   `cleanupSpec` or a `finally`.
 - A loop that waits for a ServiceJob's run (its `ServiceJobRun` row, or a row the job writes) pauses with `sleep(ms)`
   between its looks. `ec.factory.waitWorkerPoolEmpty` is no pause there: it waits for the service worker pool only, not

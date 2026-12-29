@@ -14,7 +14,8 @@
 
 //! The gate of a boot with no hook of its own when an operator is at its terminal (plans/archive/Sealed-Secrets.md
 //! §3.3): `moqui load` and the other commands that boot a runtime ask there for what the seal needs (a passphrase,
-//! recovery shares, the production seal of a runtime with the dev seal) instead of stopping. The `moqui` binary installs
+//! recovery shares, the production seal of a runtime with the dev seal) instead of stopping, and `moqui save-db` and
+//! `load-save`, which boot none, open the seal they read the cluster's passwords from with it. The `moqui` binary installs
 //! it when its standard input and error are terminals; a test, a service and a detached server never do, and boot
 //! unattended ([`super::open_unattended`]).
 

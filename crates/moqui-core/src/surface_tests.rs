@@ -51,13 +51,13 @@ fn the_report_names_each_key_file_on_disk_and_nothing_else() {
     runtime.write("cert/shop.example.key", "k");
     runtime.write("cert/shop.example.crt", "c");
     runtime.write("db/edge_member_key", "k");
-    runtime.write("conf/qz-private-key.pem", "k");
+    runtime.write("conf/legacy-private-key.pem", "k");
     runtime.write("db/instance_id", "not a key");
     let found = key_files(&runtime.0);
     let expected = [
         ("cert/erp.example/privkey.pem", "TLS private key"),
         ("cert/shop.example.key", "TLS private key (an operator's)"),
-        ("conf/qz-private-key.pem", "QZ Tray signing key"),
+        ("conf/legacy-private-key.pem", "private key"),
         ("db/edge_member_key", "edge link key of this cluster member"),
     ]
     .map(|(path, what)| KeyFile {

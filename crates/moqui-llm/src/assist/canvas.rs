@@ -385,10 +385,7 @@ fn mutation(caller: &Caller, params: &Params, canvas: &Canvas) -> Answer {
     // that write, names its hash. A write the model changed in between, or other values, has another hash.
     let hash = held.args_hash();
     if hash.is_empty() || params.text("confirm").as_deref() != Some(hash.as_str()) {
-        return Ok(
-            json!({"ok": false, "confirm": {"statement": statement, "method": held.method, "path": held.path,
-            "transition": held.held["transition"], "parameters": held.parameters, "argsHash": hash}}),
-        );
+        return Ok(json!({"ok": false, "confirm": held.confirm()}));
     }
     let agent_id = agent.agent_id.clone();
     let (canvas, approval_id) = update_data(caller, &canvas.artifact_id, canvas.version, |locked| {
@@ -445,13 +442,15 @@ pub(super) fn canvas_adjust(caller: &Caller, params: &Params) -> Answer {
         .text("clientMessageId")
         .unwrap_or_else(|| format!("adjust-{}-{}", canvas.artifact_id, run::now_millis()));
     // a similar change asked on another canvas before (AS28), looked for before this one is kept
-    let earlier = quietly(|| {
-        super::adjust::earlier_like(&caller.facade, &caller.user_id, &canvas.artifact_id, &request)
-    })
-    .unwrap_or_else(|error| {
-        tracing::warn!("the earlier canvas adjustments of {} could not be read: {error}", caller.user_id);
-        None
-    });
+    let earlier =
+        quietly(|| super::adjust::earlier_like(&caller.facade, &caller.user_id, &canvas.artifact_id, &request))
+            .unwrap_or_else(|error| {
+                tracing::warn!(
+                    "the earlier canvas adjustments of {} could not be read: {error}",
+                    caller.user_id
+                );
+                None
+            });
     let answer = canvas_turn(caller, params, &canvas, &text, &client_message_id)?;
     if let Err(error) = quietly(|| {
         super::adjust::remember(
@@ -479,7 +478,12 @@ fn repeated_adjust(caller: &Caller, canvas: &Canvas, request: &str) {
     let Some(anchor) = crate::memory::Anchor::parse(skill) else {
         return;
     };
-    if !crate::approval::lesson_gate_open(&caller.factory, &caller.facade, &caller.user_id, &canvas.conversation_id) {
+    if !crate::approval::lesson_gate_open(
+        &caller.factory,
+        &caller.facade,
+        &caller.user_id,
+        &canvas.conversation_id,
+    ) {
         return;
     }
     let trigger = format!("Repeated Adjust: {}", crate::prompt::one_line(request, 200));

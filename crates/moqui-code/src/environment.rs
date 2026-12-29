@@ -110,8 +110,8 @@ pub fn environment_id(facade: &EntityFacade, runtime: &Path) -> Result<String, E
     row.set("settingKey", Value::string(ID_SETTING));
     row.set("preferenceValue", Value::string(&id));
     row.set("changedDate", crate::support::stamp(crate::support::now_millis()));
-    // the server's own row, made on the first hello or descriptor of a caller who may not write settings
     let created = {
+        // the server's own row, as the reads above: the caller may be a socket's user, who has no authorization for it
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         row.create(facade)
     };

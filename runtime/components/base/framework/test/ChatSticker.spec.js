@@ -59,11 +59,13 @@ function makeUsers() {
         }
     })
     make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat stickers spec"})
-    make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat stickers spec"})
-    make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-        nameIsPattern: "Y", inheritAuthz: "Y"})
-    make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-        authzActionEnumId: "AUTHZA_ALL"})
+    ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat stickers spec"})
+        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+            nameIsPattern: "Y", inheritAuthz: "Y"})
+        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+            authzActionEnumId: "AUTHZA_ALL"})
+    })
     for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - DAY)})
     // the sticker admin: a group of its own with the permission
     make("moqui.security.UserGroup", {userGroupId: GROUP + "_ADMIN", description: "Chat stickers spec admins"})

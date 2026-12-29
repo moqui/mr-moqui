@@ -113,7 +113,7 @@ pub enum Op {
     Unwrap {
         at: Locator,
     },
-    /// Set the element's HEMP tag (plans/Dev-HEMP.md §3.4) to `refs`, each a reference with its component
+    /// Set the element's HEMP tag (plans/archive/Dev-HEMP.md §3.4) to `refs`, each a reference with its component
     /// (`my-site:outline/Pack#e3m9`): the nearest tag comment among its leading comments rewritten and any other
     /// removed, else `<!-- hemp: ... -->` put directly before it on a line of its own at its indent (the line broken
     /// when the element does not start one), the root element included.

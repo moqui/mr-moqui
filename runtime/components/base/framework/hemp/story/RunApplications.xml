@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Organization's people run their applications on MR Moqui"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The framework's summary story: what every application on it can count on, told from the people's
+        side. Each activity is told in its detailed story. The screens are the applications': System and Tools
+        (component tools), Comms (basic-comms), the web client (webroot), Dev AIDE (dev-aide); their stories name
+        these.</description>
+    <activity id="ani88" actors="User Administrator" detail="story/SignIn">
+        <action>sign in and look after how they do</action>
+    </activity>
+    <activity id="alkhi" actors="SecurityAdministrator" detail="story/AccessControl">
+        <action>decides who has access to what</action>
+    </activity>
+    <activity id="ay2lk" actors="VaultMember Operator" detail="story/Secrets">
+        <action>keep secrets and start the servers that need them</action>
+    </activity>
+    <break/>
+    <activity id="aqis1" actors="Administrator" detail="story/JobsAndServices">
+        <action>looks after the work that runs on its own</action>
+    </activity>
+    <activity id="aus8v" actors="User Administrator Operator" detail="story/WorkByTheClock">
+        <action>find done what is due</action>
+    </activity>
+    <activity id="aixcb" actors="Administrator PartnerSystem" detail="story/SystemMessages">
+        <action>exchange messages and records between systems</action>
+    </activity>
+    <activity id="awfoq" actors="Administrator PartnerSystem" detail="story/EntitySync">
+        <action>keep the data of two instances the same</action>
+    </activity>
+    <break/>
+    <activity id="aus7b" actors="User Correspondent" detail="story/Mail">
+        <action>write to each other by mail</action>
+    </activity>
+    <activity id="adgwy" actors="User Correspondent Host Guest" detail="story/CallRouting">
+        <action>talk to each other</action>
+    </activity>
+    <activity id="ac88t" actors="User Correspondent" detail="story/Chat">
+        <action>message each other</action>
+    </activity>
+    <activity id="asg9r" actors="User Reviewer" detail="story/FilesAndPages">
+        <action>keep files and pages together</action>
+    </activity>
+    <activity id="aqkr2" actors="User" detail="story/Notify">
+        <action>hears of what concerns them</action>
+    </activity>
+    <break/>
+    <activity id="ailk5" actors="Developer Reviewer" detail="story/GitHosting">
+        <action>develop in the repositories the instance hosts</action>
+    </activity>
+    <activity id="ay6k3" actors="User Agent Administrator" detail="story/AgentWork">
+        <action>get work done with agents</action>
+    </activity>
+    <activity id="abwm5" actors="DataSteward ReportRecipient User" detail="story/Reporting">
+        <action>decide from shared figures</action>
+    </activity>
+    <activity id="ayns5" actors="User Administrator" detail="story/MapsAndLocation">
+        <action>work with places</action>
+    </activity>
+    <activity id="asc18" actors="User" detail="story/PrintAndConvert">
+        <action>prints, exports and converts</action>
+    </activity>
+    <break/>
+    <activity id="akgml" actors="User Administrator" detail="story/ClientsAndEdge">
+        <action>work from anywhere, on any device</action>
+    </activity>
+    <activity id="ain1v" actors="Operator" detail="story/Telemetry">
+        <action>watches the servers and answers trouble</action>
+    </activity>
+    <activity id="aw2l5" actors="Operator Administrator" detail="story/Operate">
+        <action>set up, change and recover the instance</action>
+    </activity>
+</process-story>

@@ -29,6 +29,7 @@ use crate::decode::{Decoded, Decoder, MAX_PASTE};
 use crate::link::{Push, Pushes, Reply, ScreenLink};
 use crate::session::Session;
 use crate::theme::Theme;
+use crate::watch::Window;
 
 use super::encode::{osc52, Screen, ENTER, LEAVE, MOUSE_OFF, MOUSE_ON};
 use super::run::send;
@@ -53,6 +54,8 @@ pub enum SessionEvent {
     /// §5.1): the terminal setup is written again and the next frame whole, since the new terminal shows nothing of
     /// this one.
     Reattach,
+    /// The page a kept session is in was hidden, closed or shown again.
+    Window(Window),
     /// The channel closed: end without writing more.
     Close,
 }
@@ -226,6 +229,10 @@ fn run<L: ScreenLink + 'static, W: Write>(
                         out.write_all(MOUSE_ON)?;
                     }
                     screen.invalidate();
+                    changed = true;
+                }
+                SessionEvent::Window(window) => {
+                    view.session_mut().set_window(window);
                     changed = true;
                 }
                 SessionEvent::Close => return Ok(()),

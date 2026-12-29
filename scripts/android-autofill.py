@@ -92,7 +92,7 @@ HOST_SERVER = f"http://127.0.0.1:{opts.port}"
 SITE = f"http://localhost:{opts.site}"
 SITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../crates/moqui-desktop/acceptance/site")
 USERNAME = "vault.droid"
-PASSWORD = "VaultDroid1!!"
+PASSWORD = "Juniper-quartz-47!"
 # VaultAndroidFixtures' single-use codes, each good for one sign-in
 CODES = ["70320001", "70320002", "70320003", "70320004", "70320005", "70320006", "70320007", "70320008"]
 PASSPHRASE = "android autofill walk passphrase 2026"

@@ -218,6 +218,13 @@ object ChatNotifications {
         notify(context, "ring-not-opened", ROOM_ID, builder)
     }
 
+    /** A ring of `account` that came once it was over: a missed call of `caller`, one notice for the call. */
+    fun missedRing(context: Context, account: String, callSessionId: String, caller: String) {
+        ensureChannels(context)
+        val payload = JSONObject().put("tag", "missed-ring-$callSessionId")
+        showOther(context, account, payload, context.getString(R.string.chat_missed_call), caller, ChatRules.MISSED, once = true)
+    }
+
     private fun manager(context: Context) = NotificationManagerCompat.from(context)
 
     private fun allowed(context: Context): Boolean = manager(context).areNotificationsEnabled()
@@ -248,15 +255,19 @@ object ChatNotifications {
 
     /**
      * A test or a reminder of `account`, tagged by the account ([ChatRules.otherTag]) so its sign-out finds it; a tap opens
-     * `link` (a room link this app signed), else the app.
+     * `link` (a room link this app signed), else the app. `once`: shown again for the same thing it makes no sound.
      */
-    private fun showOther(context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String, link: String? = null) {
+    private fun showOther(
+        context: Context, account: String, payload: JSONObject, title: String, body: String?, channel: String,
+        link: String? = null, once: Boolean = false,
+    ) {
         if (!allowed(context)) return
         val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentIntent(openApp(context, link))
             .setAutoCancel(true)
+            .setOnlyAlertOnce(once)
         if (body != null) builder.setContentText(body).setStyle(NotificationCompat.BigTextStyle().bigText(body))
         val tag = ChatRules.otherTag(account, payload.optString("tag", "moqui-other").ifEmpty { "moqui-other" })
         val stamp = stampOf(payload)

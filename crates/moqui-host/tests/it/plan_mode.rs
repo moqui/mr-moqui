@@ -67,6 +67,18 @@ fn table() -> Vec<(&'static str, Does)> {
             Does::Elsewhere("a call's member's own: it takes one picture and changes nothing"),
         ),
         (
+            "make_image",
+            Does::Elsewhere("a picture kept with the conversation's step, and no record: moqui-llm imagine_tests.rs"),
+        ),
+        (
+            "make_video",
+            Does::Writes(vec![lazy("make_video", json!({"prompt": "A fox runs"}))]),
+        ),
+        (
+            "cancel_video",
+            Does::Writes(vec![lazy("cancel_video", json!({"llmVideoId": "NONE"}))]),
+        ),
+        (
             "page",
             Does::Elsewhere("it reads, points and goes in the user's own page: moqui-llm run/page_tests.rs"),
         ),
@@ -84,6 +96,11 @@ fn table() -> Vec<(&'static str, Does)> {
         ),
         ("describe_tools", Does::Reads(json!({"names": ["plan_enum_update"]}))),
         ("discover", Does::Reads(json!({}))),
+        // The Dev session owns no D1. These reach the document tools through run_tool in Plan
+        // and must fail for lack of a reference, never for attempting a write.
+        ("document_info", Does::Reads(lazy("document_info", json!({"ref":"D1"})))),
+        ("document_read", Does::Reads(lazy("document_read", json!({"ref":"D1"})))),
+        ("document_search", Does::Reads(lazy("document_search", json!({"ref":"D1","query":"amount"})))),
         ("find_tools", Does::Reads(json!({"text": "enumeration"}))),
         (
             "hosting",
@@ -122,6 +139,7 @@ fn table() -> Vec<(&'static str, Does)> {
             "container",
             Does::Writes(vec![json!({"command": "ls", "keep": ["**"]})]),
         ),
+        ("test_held", Does::Elsewhere("a test's, a call that lasts: dev_implement.rs")),
         ("test_keeps", Does::Elsewhere("a test's, for container: spec_runs.rs")),
         (
             "run_specs",
@@ -171,11 +189,8 @@ fn table() -> Vec<(&'static str, Does)> {
         (
             "vcs",
             Does::Writes(vec![
-                lazy(
-                    "vcs",
-                    json!({"action": "commit", "root": "my-site", "files": ["a.xml"], "summary": "x"}),
-                ),
-                lazy("vcs", json!({"action": "push", "root": "my-site"})),
+                json!({"action": "commit", "root": "my-site", "files": ["a.xml"], "summary": "x"}),
+                json!({"action": "push", "root": "my-site"}),
             ]),
         ),
         (
@@ -194,6 +209,8 @@ fn table() -> Vec<(&'static str, Does)> {
             "task_wait",
             Does::Elsewhere("an agent's with workers: it pauses until their tasks ended, and writes nothing"),
         ),
+        // a start keeps a row of its own, which says what to tell the agent of, and changes nothing else
+        ("watch", Does::Reads(lazy("watch", json!({"action": "list"})))),
         ("write_ui", Does::Writes(vec![json!({"run": "saveIt"})])),
     ]
 }
@@ -239,6 +256,7 @@ pub(crate) fn gate() -> crate::common::Gate {
         &[
             ("moqui_conf__instance__purpose", "dev"),
             ("moqui_conf__dev_aide__site_component", "my-site"),
+            ("moqui_conf__dev_aide__developed_default", "false"),
             // specs run on this machine, whatever engine it has
             ("moqui_conf__dev_aide__agent_container", "false"),
             ("moqui_conf__llm_facade__auto_approve__enabled", "true"),
@@ -853,7 +871,7 @@ fn tried_steps(factory: &Arc<ExecutionContextFactory>) {
                 ])),
                 attempt(json!([
                     update("PLAN_E1", "First"),
-                    lazy("vcs", json!({"action": "status"}))
+                    lazy("hosting", json!({"action": "status"}))
                 ])),
             ]),
             Reply::text("Here is the plan."),
@@ -1035,6 +1053,9 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
     let reads: Vec<(String, Json)> = table
         .iter()
         .filter_map(|(name, does)| match does {
+            Does::Reads(arguments) if arguments.get("parameters").is_some() => {
+                Some(("run_tool".into(), arguments.clone()))
+            }
             Does::Reads(arguments) => Some(((*name).to_string(), arguments.clone())),
             _ => None,
         })
@@ -1045,8 +1066,14 @@ fn an_agent_in_plan_writes_nothing_but_its_plan() {
         (RunState::Completed, reads.len()),
         "{results:?}"
     );
-    for ((tool, _), result) in reads.iter().zip(&results) {
+    for ((tool, arguments), result) in reads.iter().zip(&results) {
         assert!(!result.contains("plan_mode"), "{tool} was refused: {result}");
+        if arguments["name"]
+            .as_str()
+            .is_some_and(|name| name.starts_with("document_"))
+        {
+            assert!(result.contains("unavailable"), "{arguments}: {result}");
+        }
     }
 
     let mut made: Vec<(String, Json)> = Vec::new();

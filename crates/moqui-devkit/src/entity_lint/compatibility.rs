@@ -26,7 +26,7 @@ use std::io::Write;
 use std::path::Path;
 
 use moqui_db::dialect::{Dialect, Dialects};
-use moqui_db::model::{EntityDefinition, EntityModel};
+use moqui_db::model::{EntityDefinition, EntityModel, IndexDefinition, IndexMethod};
 use moqui_lib::error::Error;
 use serde::{Deserialize, Serialize};
 
@@ -94,6 +94,9 @@ struct Entity {
     table: String,
     rebuilt: bool,
     runtime: bool,
+    /// Marked `deprecated` in this release, so a later one may leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deprecated: bool,
     primary_key: Vec<String>,
     fields: BTreeMap<String, Column>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -117,6 +120,20 @@ struct Column {
     encrypted: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     blind_index: bool,
+    /// Marked `deprecated` in this release, so a later one may leave it out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    deprecated: bool,
+}
+
+impl Column {
+    /// What a database keeps of the column. The deprecation mark may come or go.
+    fn same_storage(&self, other: &Self) -> bool {
+        let unmarked = |column: &Self| Self {
+            deprecated: false,
+            ..column.clone()
+        };
+        unmarked(self) == unmarked(other)
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Clone)]
@@ -125,6 +142,11 @@ struct Index {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     unique: bool,
     fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    descending: Vec<String>,
+    /// `nulls-equal`, `method`, the `include-field`s and the conditions, as text: what else the index is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    options: Vec<String>,
 }
 
 /// A `one` relationship that makes a foreign key: its name, the related entity, the constraint name it gives and the
@@ -137,6 +159,23 @@ struct Relationship {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     fk_name: Option<String>,
     keys: Vec<(String, String)>,
+}
+
+fn index_options(index: &IndexDefinition) -> Vec<String> {
+    let mut options = Vec::new();
+    if index.nulls_equal {
+        options.push("nulls-equal".to_string());
+    }
+    if index.method != IndexMethod::Btree {
+        options.push(format!("method {:?}", index.method).to_lowercase());
+    }
+    options.extend(index.include.iter().map(|field| format!("include {field}")));
+    options.extend(index.conditions.iter().map(|c| {
+        format!("where {} {:?} {}", c.field_name, c.operator, c.value)
+            .trim_end()
+            .to_string()
+    }));
+    options
 }
 
 fn entity(model: &EntityModel, entity: &EntityDefinition) -> Result<Entity, Error> {
@@ -152,13 +191,16 @@ fn entity(model: &EntityModel, entity: &EntityDefinition) -> Result<Entity, Erro
                     required: field.is_pk || field.not_null,
                     encrypted: field.encrypt,
                     blind_index: field.blind_index,
+                    deprecated: field.deprecated,
                 },
             )
         })
         .collect();
     let mut indexes = BTreeMap::new();
     for index in &entity.indexes {
-        if let Some(f) = index.fields.iter().find(|f| !fields.contains_key(*f)) {
+        let named = index.fields.iter().chain(&index.include);
+        let mut named = named.chain(index.conditions.iter().map(|condition| &condition.field_name));
+        if let Some(f) = named.find(|f| !fields.contains_key(*f)) {
             return Err(Error::new(format!(
                 "{}.{}: unknown index field {f}",
                 entity.full_name, index.name
@@ -167,6 +209,8 @@ fn entity(model: &EntityModel, entity: &EntityDefinition) -> Result<Entity, Erro
         let definition = Index {
             unique: index.unique,
             fields: index.fields.clone(),
+            descending: index.descending.clone(),
+            options: index_options(index),
         };
         if indexes.insert(index.name.clone(), definition).is_some() {
             return Err(Error::new(format!(
@@ -193,6 +237,7 @@ fn entity(model: &EntityModel, entity: &EntityDefinition) -> Result<Entity, Erro
         table: entity.table_name.clone(),
         rebuilt: entity.rebuilt,
         runtime: entity.runtime,
+        deprecated: entity.deprecated,
         primary_key: entity.pk_field_names().into_iter().map(String::from).collect(),
         fields,
         indexes,
@@ -360,9 +405,21 @@ fn json<T: Serialize>(value: &T) -> Result<String, Error> {
 /// What a dialect makes of an entity: its indexes (none without `use-indexes`; a unique one plain without
 /// `use-indexes-unique`), its foreign keys and the indexes generated for them and for full-text fields.
 struct Made<'a> {
-    indexes: BTreeMap<&'a str, (bool, &'a [String])>,
+    indexes: BTreeMap<&'a str, (bool, &'a Index)>,
     foreign_keys: BTreeSet<&'a Relationship>,
     generated: BTreeSet<String>,
+}
+
+/// Whether the key or a declared index starts with the foreign key's fields, so it gets no index of its own
+/// (`moqui_db::sql::foreign_key_indexes`).
+fn covered(entity: &Entity, relationship: &Relationship) -> bool {
+    let keys: Vec<&str> = relationship.keys.iter().map(|(field, _)| field.as_str()).collect();
+    let leads = |fields: &[String]| fields.len() >= keys.len() && fields.iter().zip(&keys).all(|(a, b)| a == b);
+    leads(&entity.primary_key)
+        || entity.indexes.values().any(|index| {
+            let plain = |option: &String| option == "nulls-equal" || option.starts_with("include ");
+            index.descending.is_empty() && index.options.iter().all(plain) && leads(&index.fields)
+        })
 }
 
 fn made<'a>(entity: &'a Entity, ddl: &DdlOptions) -> Made<'a> {
@@ -370,12 +427,7 @@ fn made<'a>(entity: &'a Entity, ddl: &DdlOptions) -> Made<'a> {
         entity
             .indexes
             .iter()
-            .map(|(name, index)| {
-                (
-                    name.as_str(),
-                    (index.unique && ddl.use_indexes_unique, index.fields.as_slice()),
-                )
-            })
+            .map(|(name, index)| (name.as_str(), (index.unique && ddl.use_indexes_unique, index)))
             .collect()
     } else {
         BTreeMap::new()
@@ -391,6 +443,7 @@ fn made<'a>(entity: &'a Entity, ddl: &DdlOptions) -> Made<'a> {
             entity
                 .relationships
                 .iter()
+                .filter(|rel| !covered(entity, rel))
                 .map(|rel| format!("foreign key index of {}", rel.name)),
         );
     }
@@ -404,6 +457,19 @@ fn made<'a>(entity: &'a Entity, ddl: &DdlOptions) -> Made<'a> {
     }
 }
 
+/// The fields of `before` that `after` leaves out and may: each was already marked `deprecated` in the release of the
+/// snapshot, whose members then read it no more, and may be empty. The table keeps the column, so a field that may not
+/// be empty cannot go: the newer members' inserts would fail.
+fn retired<'a>(before: &'a Entity, after: &Entity) -> BTreeSet<&'a str> {
+    before
+        .fields
+        .iter()
+        .filter(|(name, column)| column.deprecated && !column.required && !after.fields.contains_key(*name))
+        .map(|(name, _)| name.as_str())
+        .collect()
+}
+
+/// Compare the model of a release with the model now. `errors` gets what a member of that release cannot work beside.
 pub(super) fn compare(previous: &Snapshot, current: &Snapshot) -> Report {
     let mut report = Report::default();
     let errors = &mut report.errors;
@@ -446,9 +512,19 @@ pub(super) fn compare(previous: &Snapshot, current: &Snapshot) -> Report {
                 continue;
             }
             let Some(after) = after else {
-                errors.insert(format!("{label}: removed entity"));
+                if before.deprecated {
+                    report.review.insert(format!("{label}: retired, its table stays"));
+                } else {
+                    errors.insert(format!("{label}: removed entity"));
+                }
                 continue;
             };
+            let gone = retired(before, after);
+            for field in &gone {
+                report
+                    .review
+                    .insert(format!("{label}.{field}: retired, its column stays"));
+            }
             if before.group != after.group || before.table != after.table {
                 errors.insert(format!("{label}: storage moved"));
             }
@@ -459,7 +535,8 @@ pub(super) fn compare(previous: &Snapshot, current: &Snapshot) -> Report {
                 ));
             }
             for (field, column) in &before.fields {
-                if after.fields.get(field) != Some(column) {
+                let kept = after.fields.get(field).is_some_and(|now| now.same_storage(column));
+                if !kept && !gone.contains(field.as_str()) {
                     errors.insert(format!("{label}.{field}: removed or changed column"));
                 }
             }
@@ -470,7 +547,8 @@ pub(super) fn compare(previous: &Snapshot, current: &Snapshot) -> Report {
             }
             let (was, now) = (made(before, &old.ddl), made(after, ddl));
             for (index, definition) in &was.indexes {
-                if now.indexes.get(index) != Some(definition) {
+                let on_gone = || before.indexes[*index].fields.iter().any(|f| gone.contains(f.as_str()));
+                if now.indexes.get(index) != Some(definition) && (now.indexes.contains_key(index) || !on_gone()) {
                     errors.insert(format!("{label}.{index}: removed or changed index"));
                 }
             }
@@ -485,10 +563,24 @@ pub(super) fn compare(previous: &Snapshot, current: &Snapshot) -> Report {
                     }
                 }
             }
+            let of_gone = |definition: &Relationship| definition.keys.iter().any(|(f, _)| gone.contains(f.as_str()));
             for definition in was.foreign_keys.difference(&now.foreign_keys) {
-                errors.insert(format!("{label}.{}: removed or changed foreign key", definition.name));
+                if !of_gone(definition) {
+                    errors.insert(format!("{label}.{}: removed or changed foreign key", definition.name));
+                }
             }
-            for index in was.generated.difference(&now.generated) {
+            // a foreign key that stays always has an index that starts with its fields, its own or another
+            // (`foreign_key_indexes`), and one that goes is reported above
+            let keys: BTreeSet<String> = before
+                .relationships
+                .iter()
+                .map(|definition| format!("foreign key index of {}", definition.name))
+                .collect();
+            for index in was
+                .generated
+                .difference(&now.generated)
+                .filter(|index| !keys.contains(*index))
+            {
                 errors.insert(format!("{label}: removed or changed generated {index}"));
             }
             for index in now.generated.difference(&was.generated) {

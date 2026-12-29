@@ -168,7 +168,7 @@ const WINDOWS_ZONES: &[(&str, &str)] = &[
     ("Line Islands Standard Time", "Pacific/Kiritimati"),
 ];
 
-/// An IANA zone by name, and the name to keep for it.
+/// An IANA zone by name, and the name to keep for it: the current one of an old name (`US/Central` is `America/Chicago`).
 fn iana(name: &str) -> Option<(String, TimeZone)> {
     let name = name.trim();
     if name.is_empty() {
@@ -177,7 +177,7 @@ fn iana(name: &str) -> Option<(String, TimeZone)> {
     if name.eq_ignore_ascii_case("Z") || name.eq_ignore_ascii_case("GMT") || name.eq_ignore_ascii_case("UTC") {
         return Some(("UTC".to_string(), TimeZone::UTC));
     }
-    let zone = TimeZone::get(name).ok()?;
+    let zone = moqui_core::l10n::zone_by_name(name)?;
     let kept = zone.iana_name().unwrap_or(name).to_string();
     Some((kept, zone))
 }
@@ -582,6 +582,8 @@ mod tests {
     fn tzids_resolve_by_iana_windows_and_path_names() {
         assert_eq!(zone_by_name("America/Chicago").unwrap().0, "America/Chicago");
         assert_eq!(zone_by_name("Central Standard Time").unwrap().0, "America/Chicago");
+        // an old name, on a machine without tzdata-legacy too
+        assert_eq!(zone_by_name("US/Central").unwrap().0, "America/Chicago");
         assert_eq!(zone_by_name("W. Europe Standard Time").unwrap().0, "Europe/Berlin");
         assert_eq!(
             zone_by_name("/mozilla.org/20050126_1/America/New_York").unwrap().0,

@@ -1,4 +1,4 @@
-// Records llama.cpp's Qwen4 vision tower for tests/qwen4_vision.rs (plans/Qwen4-Local.md, Vision): every named tensor of
+// Records llama.cpp's Qwen4 vision tower for tests/qwen4_vision.rs (plans/archive/Qwen4-Local.md, Vision): every named tensor of
 // an image's graph, the output and the decoder's positions. Built against a llama.cpp built with its shared libraries:
 //   g++ -O2 -o rec qwen4_vision.cpp -I$L/include -I$L/ggml/include -I$L/tools/mtmd -L$L/build/bin -lmtmd -lllama \
 //       -lggml -lggml-base -Wl,-rpath,$L/build/bin

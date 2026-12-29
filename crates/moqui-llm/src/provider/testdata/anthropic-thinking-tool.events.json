@@ -60,6 +60,7 @@
     },
     {
       "cache_write": 1630,
+      "cache_write_1h": 1000,
       "cached_input": 4096,
       "input": 5940,
       "output": 89,
@@ -105,6 +106,7 @@
     ],
     "usage": {
       "cache_write": 1630,
+      "cache_write_1h": 1000,
       "cached_input": 4096,
       "input": 5940,
       "output": 89,

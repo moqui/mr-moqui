@@ -1,7 +1,7 @@
 // A plain-text message (ChatServices.send#TextMessage), the chat_post tool an MCP client calls (docs/ai/Connect-Claude.md):
 // the text escaped with its paragraphs and lines kept, a thread reply, and refused in an encrypted room and to a
-// non-member. The rule for an agent (a room with outside members) is find#AgentHiddenRooms's, tested with an MCP
-// call in crates/moqui-llm/src/mcp/tests.rs.
+// non-member. The rule for an agent (a room with people from outside) is find#AgentHiddenRooms's: here for a room linked to
+// another network's group, and with an MCP call in crates/moqui-llm/src/mcp/tests.rs.
 // Run: ./moq test framework --spec ChatTextMessage
 const A = "CHAT_TXT_A"
 const B = "CHAT_TXT_B"
@@ -49,11 +49,13 @@ spec({
             }
         })
         make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat text messages spec"})
-        make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat text messages spec"})
-        make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
-            nameIsPattern: "Y", inheritAuthz: "Y"})
-        make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-            authzActionEnumId: "AUTHZA_ALL"})
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat text messages spec"})
+            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\..*", artifactTypeEnumId: "AT_SERVICE",
+                nameIsPattern: "Y", inheritAuthz: "Y"})
+            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                authzActionEnumId: "AUTHZA_ALL"})
+        })
         for (const userId of USERS) make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate: new Date(Date.now() - 86400000)})
         shared.team = room(A, {roomName: "Txt team", memberUserIdList: [B]})
     },
@@ -83,5 +85,29 @@ feature("plain text is escaped with its paragraphs and lines kept, threads; an e
         sealed.reasonCode == "encryptedRoom"
         outsider.errors != ""
         outsider.eventSeq == null
+    }
+})
+
+feature("a room linked to another network's group has people from outside from the link on, before one writes; its other rooms do not", {
+    when() {
+        const bridge = "CHAT_TXT_BRIDGE"
+        make("moqui.chat.ChatBridge", {chatBridgeId: bridge, typeEnumId: "CbtGroupMe", ownerUserId: A})
+        const link = (name, fields) => {
+            const chatRoomId = room(A, {roomName: "Txt " + name, memberUserIdList: [B]})
+            make("moqui.chat.ChatRoomBridge", Object.assign({chatRoomBridgeId: "CHAT_TXT_" + name, chatRoomId, chatBridgeId: bridge,
+                externalRoomId: "txt-" + name, directionEnumId: "CrbBoth", fromDate: new Date()}, fields))
+            return chatRoomId
+        }
+        const linked = link("LINKED", {})
+        const ended = link("ENDED", {thruDate: new Date()})
+        // one member's own link: a radio of B's that follows the room
+        const followed = link("FOLLOWED", {memberChatActorId: row("moqui.chat.ChatRoomMember", {chatRoomId: linked, userId: B}).chatActorId})
+        const reasons = sys(() => ec.service.sync().name(CHAT + "find#AgentHiddenRooms").parameters({chatRoomIdList: [shared.team, linked, ended, followed],
+            forAgent: true, forRead: false}).call()).reasonByRoom
+        return {linked, reasons}
+    },
+    then({linked, reasons}) {
+        reasons[linked] == "externalMembers"
+        Object.keys(reasons).join() == linked
     }
 })

@@ -21,11 +21,11 @@
 //!   most frequent of them), quoted as RFC 4180 has it: its geometry is the column named WKT, geometry, geom, the_geom,
 //!   shape or WKB (WKT, EWKT or hex WKB in it), or else the columns named latitude or lat and longitude, lon, lng or
 //!   long; its label and description the columns a GeoJSON feature's properties would give them (name, title, label;
-//!   description, desc), and the other columns are counted, not kept.
+//!   description, desc), and the other columns are noted, not kept.
 
-use serde_json::{Map, Value};
-
-use super::{wkb, Crs, OverlayError, Position, Raw, Reader};
+use super::{
+    columns_of, is_text_name, wkb, Crs, OverlayError, Position, Raw, Reader, DESCRIPTIONS, LABELS, OTHER_PROPERTIES,
+};
 
 /// The deepest GEOMETRYCOLLECTION nesting read.
 const MAX_NESTING: usize = 4;
@@ -42,64 +42,64 @@ enum Token<'a> {
     Comma,
 }
 
-/// A WKT text's tokens: words, numbers and the punctuation, nothing else.
-fn tokenize(text: &str) -> Result<Vec<Token<'_>>, String> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(first) = rest.chars().next() {
-        if first.is_whitespace() {
-            rest = &rest[first.len_utf8()..];
-            continue;
+/// The first token of a WKT text (a word, a number or the punctuation, nothing else) and the text after it; `None` at
+/// the end.
+fn token(text: &str) -> Result<(Option<Token<'_>>, &str), String> {
+    let rest = text.trim_start();
+    let Some(first) = rest.chars().next() else {
+        return Ok((None, rest));
+    };
+    let (token, used) = match first {
+        '(' | '[' => (Token::Open, 1),
+        ')' | ']' => (Token::Close, 1),
+        ',' => (Token::Comma, 1),
+        letter if letter.is_ascii_alphabetic() => {
+            let end = rest
+                .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                .unwrap_or(rest.len());
+            (Token::Word(&rest[..end]), end)
         }
-        let (token, used) = match first {
-            '(' | '[' => (Token::Open, 1),
-            ')' | ']' => (Token::Close, 1),
-            ',' => (Token::Comma, 1),
-            letter if letter.is_ascii_alphabetic() => {
-                let end = rest
-                    .find(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
-                    .unwrap_or(rest.len());
-                (Token::Word(&rest[..end]), end)
-            }
-            digit if digit.is_ascii_digit() || matches!(digit, '-' | '+' | '.') => {
-                let end = rest
-                    .find(|ch: char| !(ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E')))
-                    .unwrap_or(rest.len());
-                let number: f64 = rest[..end].parse().map_err(|_| {
-                    format!(
-                        "a number that does not read ({})",
-                        super::plain_text(&rest[..end], 30, false)
-                    )
-                })?;
-                (Token::Number(number), end)
-            }
-            other => return Err(format!("a character WKT does not have ({other})")),
-        };
-        out.push(token);
-        rest = &rest[used..];
-    }
-    Ok(out)
+        digit if digit.is_ascii_digit() || matches!(digit, '-' | '+' | '.') => {
+            let end = rest
+                .find(|ch: char| !(ch.is_ascii_digit() || matches!(ch, '-' | '+' | '.' | 'e' | 'E')))
+                .unwrap_or(rest.len());
+            let number: f64 = rest[..end].parse().map_err(|_| {
+                format!(
+                    "a number that does not read ({})",
+                    super::plain_text(&rest[..end], 30, false)
+                )
+            })?;
+            (Token::Number(number), end)
+        }
+        other => return Err(format!("a character WKT does not have ({other})")),
+    };
+    Ok((Some(token), &rest[used..]))
 }
 
-/// A WKT geometry's tokens read from the front.
+/// A WKT geometry read from the front, a token at a time: the token ahead and the text after it.
 struct Parser<'a> {
-    tokens: Vec<Token<'a>>,
-    at: usize,
+    ahead: Option<Token<'a>>,
+    rest: &'a str,
 }
 
 impl<'a> Parser<'a> {
-    fn next(&mut self) -> Option<Token<'a>> {
-        let token = self.tokens.get(self.at).copied();
-        self.at += 1;
-        token
+    fn new(text: &'a str) -> Result<Self, String> {
+        let (ahead, rest) = token(text)?;
+        Ok(Self { ahead, rest })
+    }
+
+    fn next(&mut self) -> Result<Option<Token<'a>>, String> {
+        let (ahead, rest) = token(self.rest)?;
+        self.rest = rest;
+        Ok(std::mem::replace(&mut self.ahead, ahead))
     }
 
     fn peek(&self) -> Option<Token<'a>> {
-        self.tokens.get(self.at).copied()
+        self.ahead
     }
 
     fn expect(&mut self, wanted: Token<'static>, what: &str) -> Result<(), String> {
-        match self.next() {
+        match self.next()? {
             Some(token) if token == wanted => Ok(()),
             _ => Err(format!("WKT that does not read: {what} expected")),
         }
@@ -107,14 +107,19 @@ impl<'a> Parser<'a> {
 
     /// A position: two to four numbers, the first two kept.
     fn position(&mut self) -> Result<Position, String> {
-        let mut numbers = Vec::with_capacity(4);
+        let mut position = [0.0; 2];
+        let mut count = 0;
         while let Some(Token::Number(number)) = self.peek() {
-            self.at += 1;
-            numbers.push(number);
+            self.next()?;
+            if let Some(ordinate) = position.get_mut(count) {
+                *ordinate = number;
+            }
+            count += 1;
         }
-        match numbers.as_slice() {
-            [x, y] | [x, y, _] | [x, y, _, _] => Ok([*x, *y]),
-            _ => Err("a WKT position that is not two to four numbers".to_string()),
+        if (2..=4).contains(&count) {
+            Ok(position)
+        } else {
+            Err("a WKT position that is not two to four numbers".to_string())
         }
     }
 
@@ -123,7 +128,7 @@ impl<'a> Parser<'a> {
         self.expect(Token::Open, "(")?;
         let mut out = vec![body(self)?];
         loop {
-            match self.next() {
+            match self.next()? {
                 Some(Token::Comma) => out.push(body(self)?),
                 Some(Token::Close) => return Ok(out),
                 _ => return Err("WKT that does not read: , or ) expected".to_string()),
@@ -142,7 +147,7 @@ impl<'a> Parser<'a> {
     /// A MULTIPOINT's point: `(x y)` or a bare `x y`.
     fn point_item(&mut self) -> Result<Position, String> {
         if self.peek() == Some(Token::Open) {
-            self.at += 1;
+            self.next()?;
             let point = self.position()?;
             self.expect(Token::Close, ")")?;
             Ok(point)
@@ -152,7 +157,7 @@ impl<'a> Parser<'a> {
     }
 
     fn geometry(&mut self, depth: usize) -> Result<Raw, String> {
-        let Some(Token::Word(kind)) = self.next() else {
+        let Some(Token::Word(kind)) = self.next()? else {
             return Err("WKT that does not start with a geometry type".to_string());
         };
         let kind = kind.to_ascii_uppercase();
@@ -176,7 +181,7 @@ impl<'a> Parser<'a> {
             .map_or(kind.clone(), str::to_string);
         if let Some(Token::Word(word)) = self.peek() {
             if matches!(word.to_ascii_uppercase().as_str(), "Z" | "M" | "ZM") {
-                self.at += 1;
+                self.next()?;
             }
         }
         if let Some(Token::Word(word)) = self.peek() {
@@ -229,12 +234,9 @@ pub(super) fn parse_wkt(text: &str) -> Result<(Option<u32>, Raw), String> {
         }
         None => (None, text),
     };
-    let mut parser = Parser {
-        tokens: tokenize(body)?,
-        at: 0,
-    };
+    let mut parser = Parser::new(body)?;
     let raw = parser.geometry(0)?;
-    if parser.at != parser.tokens.len() {
+    if parser.peek().is_some() {
         return Err("WKT with more after its geometry".to_string());
     }
     Ok((srid, raw))
@@ -280,7 +282,7 @@ impl Reader {
                 continue;
             }
             any = true;
-            self.number += 1;
+            self.next_feature()?;
             self.add_with_srid(parse_wkt(line), "", "")?;
         }
         if !any {
@@ -309,11 +311,7 @@ impl Reader {
             .iter()
             .map(|name| name.trim().to_string())
             .collect();
-        let column = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| headers.iter().position(|header| header.eq_ignore_ascii_case(name)))
-        };
+        let column = |names: &[&str]| columns_of(&headers, names).first().copied();
         let geometry = column(&GEOMETRY_COLUMNS);
         let point = column(&LONGITUDE_COLUMNS).zip(column(&LATITUDE_COLUMNS));
         if geometry.is_none() && point.is_none() {
@@ -327,8 +325,15 @@ impl Reader {
             .into_iter()
             .chain(point.into_iter().flat_map(|(lon, lat)| [lon, lat]))
             .collect();
+        let labels = columns_of(&headers, &LABELS);
+        let descriptions = columns_of(&headers, &DESCRIPTIONS);
+        let others: Vec<bool> = headers
+            .iter()
+            .enumerate()
+            .map(|(index, name)| !used.contains(&index) && !is_text_name(name))
+            .collect();
         for record in reader.records() {
-            self.number += 1;
+            self.next_feature()?;
             let record = match record {
                 Ok(record) => record,
                 Err(err) => {
@@ -336,16 +341,20 @@ impl Reader {
                     continue;
                 }
             };
-            let mut properties = Map::new();
-            for (index, value) in record.iter().enumerate() {
-                if used.contains(&index) || value.trim().is_empty() {
-                    continue;
-                }
-                if let Some(name) = headers.get(index) {
-                    properties.insert(name.clone(), Value::String(value.to_string()));
-                }
+            if record
+                .iter()
+                .zip(&others)
+                .any(|(value, other)| *other && !value.trim().is_empty())
+            {
+                self.count(OTHER_PROPERTIES);
             }
-            let (label, description) = self.pick_properties(Some(&properties));
+            let text = |columns: &[usize]| {
+                columns
+                    .iter()
+                    .filter_map(|column| record.get(*column))
+                    .find(|value| !value.trim().is_empty())
+                    .unwrap_or_default()
+            };
             let cell = |index: usize| record.get(index).unwrap_or_default().trim();
             let parsed = match (geometry, point) {
                 (Some(index), _) if !cell(index).is_empty() => {
@@ -362,7 +371,7 @@ impl Reader {
                 },
                 _ => Err("a row with no geometry".to_string()),
             };
-            self.add_with_srid(parsed, &label, &description)?;
+            self.add_with_srid(parsed, text(&labels), text(&descriptions))?;
         }
         Ok(())
     }

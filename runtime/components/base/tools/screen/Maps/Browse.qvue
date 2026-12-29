@@ -19,8 +19,9 @@ along with this software (see the LICENSE.md file). If not, see
     overlays and record layers, the user's own and shared overlays with Add overlay and Remove, each layer that is not
     shown named with Retry, and a cut feature list said), Saved views (Save view saves where the map is) and the selected
     feature's details (a place's or a record's, or an overlay's feature with its label and plain-text description and its
-    overlay; the record's links a registered route resolves; Save place, Remove place). Add overlay takes an upload or a file
-    chosen with the drive picker (pickerData, pickerFolder, pickerSearch: the formats an overlay reads only). Edit, on one of
+    overlay; the record's links a registered route resolves; Save place, Remove place). Add overlay takes an upload, the file
+    the page was opened with (fileSource, a parameter; added on the press of the button alone) or a file chosen with the drive
+    picker (pickerData, pickerFolder, pickerSearch: the formats an overlay reads only). Edit, on one of
     the user's own overlays drawn whole (their places among them), opens the Edit panel: m-map's editing (editCommand,
     edit-change: draw points, lines and areas, move the selected feature's vertices, delete it, give it a label and
     description as plain text; from the keyboard a vertex at the map's center), saved through saveOverlayEdit as a new version
@@ -51,7 +52,7 @@ along with this software (see the LICENSE.md file). If not, see
     share is sent from one device or page at a time, and Send from here (Send from this device in the app) takes it over
     on the server (sendFromHere), the one that sent it being refused as another device's (409 OTHER_DEVICE) and
     stopping. -->
-<template><div ref="frame" class="m-maps-browse column no-wrap" :class="fullscreen ? ($q.dark.isActive ? 'bg-dark' : 'bg-white') : ''">
+<template><div ref="frame" class="m-maps-browse column no-wrap m-page-fill" :class="fullscreen ? ($q.dark.isActive ? 'bg-dark' : 'bg-white') : ''">
     <div class="row items-center no-wrap q-gutter-x-xs q-px-sm q-py-xs q-ma-sm shadow-2" style="border-radius:28px">
         <div class="col" style="min-width:0;max-width:480px">
             <m-text-line v-model="query" name="mapsSearch" id="MapsSearch" :label="t('Place, address or coordinates')" @keyup.enter="runSearch"></m-text-line>
@@ -309,7 +310,8 @@ along with this software (see the LICENSE.md file). If not, see
                     <q-list dense>
                         <q-item v-for="entry in share.audience" :key="entry.audienceSeqId" class="q-px-none" :data-maps-audience="entry.audienceSeqId">
                             <q-item-section avatar style="min-width:28px"><q-icon :name="audienceIcon(entry)" size="xs"></q-icon></q-item-section>
-                            <q-item-section>{{entry.name}}</q-item-section>
+                            <q-item-section><q-item-label>{{entry.name}}</q-item-label>
+                                <q-item-label v-if="entry.peopleText" caption data-maps-people="true">{{entry.peopleText}}</q-item-label></q-item-section>
                             <q-item-section side>
                                 <div class="row no-wrap items-center">
                                     <q-btn v-if="entry.audienceTypeEnumId === 'LsaUserGroup'" dense flat no-caps size="sm" :label="t('Add the group again')"
@@ -422,7 +424,13 @@ along with this software (see the LICENSE.md file). If not, see
     <m-dialog v-model="addShown" :title="t('Add overlay')" width="480">
         <div>
             <div class="text-caption m-muted">{{t('A GeoJSON, TopoJSON, EsriJSON, GPX, KML, GML, WKT, WKB or CSV file, or a shapefile zipped with its .dbf and .prj, of at most 10 MB, in WGS84, Web Mercator or a registered projection (UTM, the British National Grid and others an administrator adds), converted to WGS84. It is kept in Maps/overlays of your files, checked, and drawn only by this server: links, icons and scripts in it are not followed.')}}</div>
-            <q-file v-model="addFile" dense outlined clearable :accept="OVERLAY_ACCEPT" :label="t('Upload a file')" class="q-mt-sm" id="MapsOverlayFile" @update:model-value="addOffer = false"></q-file>
+            <div v-if="addNote" class="text-negative q-mt-sm" id="MapsOverlayNote">{{addNote}}</div>
+            <div v-if="addSource" class="row items-center no-wrap q-mt-sm m-tonal text-primary q-pa-sm rounded-borders" id="MapsOverlaySource">
+                <q-icon name="sym_o_draft" size="sm" class="q-mr-sm"></q-icon>
+                <div class="col ellipsis">{{addSource.name}}<div class="text-caption">{{addSource.sizeText}}</div></div>
+                <q-btn flat dense round size="sm" icon="close" :aria-label="t('Clear')" @click="addSource = null; addOffer = false"></q-btn>
+            </div>
+            <q-file v-model="addFile" dense outlined clearable :accept="OVERLAY_ACCEPT" :label="t('Upload a file')" class="q-mt-sm" id="MapsOverlayFile" @update:model-value="addOffer = false; addSource = null"></q-file>
             <div v-if="picker.drives.length" class="q-mt-sm" id="MapsOverlayPicker">
                 <div class="text-caption m-muted">{{t('Or a file of a drive you may open')}}</div>
                 <div class="row items-center q-gutter-xs">
@@ -460,7 +468,7 @@ along with this software (see the LICENSE.md file). If not, see
             </div>
             <div class="row justify-end q-mt-md q-gutter-sm">
                 <q-btn flat dense no-caps :label="t('Cancel')" @click="addShown = false"></q-btn>
-                <q-btn dense unelevated no-caps color="primary" :label="t('Add overlay')" :loading="adding" :disable="!addFile && !addPick" @click="addOverlay"></q-btn>
+                <q-btn dense unelevated no-caps color="primary" :label="t('Add overlay')" :loading="adding" :disable="!addFile && !addPick && !addSource" @click="addOverlay"></q-btn>
             </div>
         </div>
     </m-dialog>
@@ -602,7 +610,7 @@ module.exports = {
     data() {
         return { effective: null, error: '', panel: '', query: '', results: [], postalCountries: [], postalCountry: null, postalNote: '', searching: false, searchNote: '', searchSequence: 0, savedPlaces: [], placesNote: '', placesSequence: 0, savedViews: [], hidden: {}, basemapId: '',
             view: null, lastView: null, marker: null, selected: null, mapPx: 480, canvasPx: 480, phone: false, fullscreen: false, saveShown: false,
-            saveName: '', saveShared: 'N', saving: false, restoreLastView: false, geocoder: null, overture: null, addShown: false, addFile: null, addPick: null,
+            saveName: '', saveShared: 'N', saving: false, restoreLastView: false, geocoder: null, overture: null, addShown: false, addFile: null, addPick: null, addSource: null, addNote: '', sourceAsked: '',
             addLabel: '', adding: false, addOffer: false, placeShown: false, placeName: '', OVERLAY_ACCEPT,
             editing: null, editState: { count: 0, dirty: false, selected: null, sketch: 0 }, editLabel: '', editDescription: '', editNotes: [],
             editSaving: false, editLoading: false, editStale: false,
@@ -749,7 +757,7 @@ module.exports = {
     },
     watch: {
         // another record or place: the layer choices start again from the profile's
-        parameters: { deep: true, handler(value, before) { if (JSON.stringify(value) !== JSON.stringify(before)) { this.hidden = {}; this.load(); } } },
+        parameters: { deep: true, handler(value, before) { if (JSON.stringify(value) !== JSON.stringify(before)) { this.hidden = {}; this.load(); this.askSource(); } } },
         // a share of the user's own that ended (stopped, past its end, or ended elsewhere) is no longer sent; the banners
         // above the map change its height
         postalCountries() { this.$nextTick(() => this.measure()); },
@@ -1079,15 +1087,27 @@ module.exports = {
         },
         // Add overlay: an upload, or a file chosen with the drive picker (pickerData, pickerFolder, pickerSearch: the drives the
         // user may open, their folders and files by name, only GeoJSON, GPX and KML files listed)
-        openAddOverlay() {
+        // fileSource: the file the page was opened with, or none
+        openAddOverlay(fileSource) {
+            const source = typeof fileSource === 'string' ? fileSource : '';
+            this.addSource = null; this.addNote = '';
             this.addFile = null; this.addPick = null; this.addLabel = ''; this.addOffer = false; this.addShown = true;
             this.picker = { drives: [], driveId: null, crumbs: [], rows: [], loading: true, text: '', searching: true };
-            this.request('pickerData').then((json) => {
+            this.request('pickerData', source ? { params: { fileSource: source } } : undefined).then((json) => {
+                // unless another file was chosen meanwhile
+                if (json.chosen && json.chosen.message) this.addNote = json.chosen.message;
+                else if (json.chosen && !this.addFile && !this.addPick) this.addSource = Object.assign({ fileSource: source }, json.chosen);
                 this.picker.drives = json.driveList || [];
                 this.picker.rows = json.recentList || [];
                 this.picker.loading = false;
                 if (json.personalDriveId && !this.picker.rows.length) this.pickerOpen(json.personalDriveId, '');
             }, () => { this.picker.loading = false; this.picker.drives = []; });
+        },
+        // the file of the page's link (fileSource): Add overlay opens with it once for each it is given
+        askSource() {
+            const source = String(this.parameters.fileSource || '');
+            if (source && source !== this.sourceAsked) this.openAddOverlay(source);
+            this.sourceAsked = source;
         },
         pickerOpen(driveId, path) {
             Object.assign(this.picker, { driveId, searching: false, loading: true });
@@ -1113,7 +1133,7 @@ module.exports = {
         },
         pickerClick(row) {
             if (row.isDirectory) this.pickerOpen(row.driveId || this.picker.driveId, row.path);
-            else { this.addPick = Object.assign({ driveId: this.picker.driveId }, row); this.addFile = null; this.addOffer = false; }
+            else { this.addPick = Object.assign({ driveId: this.picker.driveId }, row); this.addFile = null; this.addSource = null; this.addOffer = false; }
         },
         // the file is read on the server first: one that cannot be drawn is refused with its reason, nothing kept
         // a file too large to draw whole is refused with canGeneralize: the dialog then offers simplifying it on the server
@@ -1123,6 +1143,7 @@ module.exports = {
             const body = new FormData();
             if (this.addFile) body.append('overlayFile', this.addFile, this.addFile.name);
             else if (this.addPick) { body.append('driveId', this.addPick.driveId); body.append('path', this.addPick.path); }
+            else if (this.addSource) body.append('fileSource', this.addSource.fileSource);
             if (this.addLabel.trim()) body.append('label', this.addLabel.trim());
             if (generalize === true) body.append('generalize', 'true');
             this.request('addOverlay', { method: 'POST', params: body }).then((json) => {
@@ -1133,8 +1154,15 @@ module.exports = {
                     const message = json.generalizing ? t('Overlay added: it is drawn once this server has simplified it') + ' (' + json.featureCount + ' ' + t('features') + ').'
                         : t('Overlay added') + ': ' + json.featureCount + ' ' + t('features') + '.';
                     moqui.notifyMessages([{ type: left ? 'warning' : 'success', message: message + left }], null);
+                    // the parameters are another page's by now
+                    if (this.closed) return;
                     this.keepView();
-                    this.load();
+                    // opened to show a file ("Show on a map"), the page goes to the file's area, which the new parameters name:
+                    // they load the page again, and its view starts from them. The link's file is done with: a reload does not
+                    // ask for it again. A file added to a map the user is looking at leaves the view as it is
+                    const area = json.bounds ? this.extentParameter(json.bounds.join(',')) : null;
+                    if (this.parameters.fileSource) this.$root.setParameters(Object.assign({ fileSource: null }, area ? { extent: area.join(',') } : {}));
+                    else this.load();
                 } else {
                     this.addOffer = !!json.canGeneralize;
                     moqui.notifyMessages(null, [json.reason || t('The overlay was not added')]);
@@ -1326,7 +1354,16 @@ module.exports = {
         mergeRead(list, mineFailed, theirsFailed) {
             const before = this.effective ? this.effective.locationShares || [] : [];
             const own = (share) => share && share.role === 'owner';
-            return (mineFailed ? before.filter(own) : list.filter(own)).concat(theirsFailed ? before.filter((share) => !own(share)) : list.filter((share) => !own(share)));
+            // The first report may have answered while this read was in flight, before the map could
+            // subscribe. Only fill an empty owner row. A position in the read takes precedence.
+            const mine = mineFailed ? before.filter(own) : list.filter(own).map((share) => {
+                const state = this.sendState && this.sendState[share.shareId];
+                if (!state || !state.pendingLatest) return share;
+                const latest = state.pendingLatest;
+                delete state.pendingLatest;
+                return share.latest ? share : Object.assign({}, share, { latest });
+            });
+            return mine.concat((theirsFailed ? before : list).filter((share) => !own(share)));
         },
         // each latest position given this page's clock at the read (seenAt: when the server's ageSeconds says it was taken),
         // once: a configuration drawn or normalized again later keeps it, so a share that stopped reporting goes stale
@@ -1339,11 +1376,14 @@ module.exports = {
                 if (share && typeof share.xmppSeenAt !== 'number' && share.xmppAgeSeconds !== null && share.xmppAgeSeconds !== undefined
                         && Number.isFinite(xmppAge))
                     share = Object.assign({}, share, { xmppSeenAt: receivedAt - Math.max(0, xmppAge) * 1000 });
-                const latest = share && share.latest;
-                if (!latest || typeof latest.seenAt === 'number') return share;
-                const age = Number(latest.ageSeconds);
-                return Object.assign({}, share, { latest: Object.assign({}, latest, { seenAt: receivedAt - (Number.isFinite(age) ? Math.max(0, age) : 0) * 1000 }) });
+                if (!share || !share.latest) return share;
+                return Object.assign({}, share, { latest: this.stampLatest(share.latest, receivedAt) });
             });
+        },
+        stampLatest(latest, receivedAt) {
+            if (typeof latest.seenAt === 'number') return latest;
+            const age = Number(latest.ageSeconds);
+            return Object.assign({}, latest, { seenAt: receivedAt - (Number.isFinite(age) ? Math.max(0, age) : 0) * 1000 });
         },
         // after a read that did not fail: a share this page sends that the read does not list as the user's own (ended,
         // stopped elsewhere) is no longer sent; one started after the read was asked waits for the next read
@@ -1413,12 +1453,11 @@ module.exports = {
             const desktop = window.moquiDesktop;
             if (this.phoneApp) {
                 // the phone's maps app; OpenStreetMap only as its fallback and only while outside requests are on
-                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) window.open(this.osmUrl(share), '_blank', 'noopener'); });
+                Promise.resolve(desktop.openExternal(this.geoUri(share))).catch(() => { if (this.outsideAllowed) moqui.askOutside(this.osmUrl(share), () => window.open(this.osmUrl(share), '_blank', 'noopener')); });
                 return;
             }
             if (!this.directionsShown) return;
-            if (desktop && typeof desktop.openExternal === 'function') { Promise.resolve(desktop.openExternal(this.osmUrl(share))).catch(() => {}); return; }
-            window.open(this.osmUrl(share), '_blank', 'noopener');
+            moqui.openLink(this.osmUrl(share));
         },
         loadShareTargets() {
             if (this.shareTargets.loaded) return Promise.resolve();
@@ -1485,7 +1524,8 @@ module.exports = {
             }, () => null).then((shareId) => { this.shareSaving = false; return shareId; });
         },
         postShare(params) {
-            return this.request('createShare', { method: 'POST', params }).then((json) => {
+            // a guest link may ask who the user is, where a household says who gives one out
+            return this.request('createShare', { method: 'POST', params, reauth: true }).then((json) => {
                 if (!json.applied) { this.shareError = json.reason || t('Your location was not shared'); return null; }
                 this.shareMade = { shareId: json.shareId, thruDate: json.thruDate, linkUrl: json.linkUrl || null, linkPathOnly: !!json.linkPathOnly };
                 // shared by this page from now on, while it is open, at the share's precision and interval
@@ -1559,7 +1599,8 @@ module.exports = {
         },
         // an action on a share of the user's own, then the shares read again
         shareAction(name, params, done) {
-            return this.request(name, { method: 'POST', params }).then((json) => {
+            // a later end of a guest link may ask who the user is, as making one does
+            return this.request(name, { method: 'POST', params, reauth: name === 'extendShare' }).then((json) => {
                 if (!json.applied) { moqui.notifyMessages(null, [json.reason || t('That did not change the share')]); return; }
                 if (done) done(json);
                 this.refreshShares();
@@ -1570,10 +1611,14 @@ module.exports = {
             this.stopNative(share.shareId);
             this.shareAction('stopShare', { shareId: share.shareId }, () => moqui.notifyMessages([{ type: 'success', message: t('Sharing stopped') }], null));
         },
-        // Extend sends the new end alone, never the audience again
+        // Extend sends the new end alone, never the audience again; the app that sends the share learns that it was chosen
+        // on this phone, so it does not ask about it
         extendShare(share, hours) {
-            this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) },
-                (json) => moqui.notifyMessages([{ type: 'success', message: t('Shared until') + ' ' + this.untilText(json.thruDate) }], null));
+            return this.shareAction('extendShare', { shareId: share.shareId, thruDate: String(Date.now() + hours * 3600000) }, (json) => {
+                const native = this.nativeLocation();
+                if (native && typeof native.extended === 'function') native.extended(share.shareId);
+                moqui.notifyMessages([{ type: 'success', message: t('Shared until') + ' ' + this.untilText(json.thruDate) }], null);
+            });
         },
         addGroupAgain(share, entry) {
             this.shareAction('addGroupAgain', { shareId: share.shareId, userGroupId: entry.userGroupId }, (json) => {
@@ -1798,7 +1843,7 @@ module.exports = {
                     state.sentAt = fix.timestamp;
                     state.nextAt = now + interval;
                     if (this.sendNotes[shareId] && !state.serverTime) this.note(shareId, '');
-                    if (json.latest) this.showOwnLatest(shareId, json.latest);
+                    if (json.latest && this.sendState[shareId] === state) this.showOwnLatest(shareId, json.latest);
                 } else if (status === 429) state.nextAt = now + Math.max(1, Number(json.retryAfterSeconds) || 1) * 1000;
                 else if (status === 410 || status === 404) {
                     this.stopSending(shareId);
@@ -1827,8 +1872,15 @@ module.exports = {
         },
         // the user's own latest, as the audience reads it, put on this map without drawing it again
         showOwnLatest(shareId, latest) {
-            if (!this.effective) return;
-            const shares = (this.effective.locationShares || []).map((share) => (share.shareId === shareId ? this.stampShares([Object.assign({}, share, { latest })], Date.now())[0] : share));
+            const state = this.sendState && this.sendState[shareId];
+            if (!state || this.closed) return;
+            // Keep the server's answer (rounded for approximate sharing), never the browser's raw fix.
+            // A stop drops the send state and any position waiting for its row.
+            const position = this.stampLatest(latest, Date.now());
+            const shares = ((this.effective && this.effective.locationShares) || []).slice();
+            const index = shares.findIndex((share) => share.role === 'owner' && share.shareId === shareId);
+            if (index < 0) { state.pendingLatest = position; return; }
+            shares[index] = Object.assign({}, shares[index], { latest: position });
             this.effective = Object.assign({}, this.effective, { locationShares: shares });
         },
         toggleFullscreen() {
@@ -1838,12 +1890,10 @@ module.exports = {
         measure() {
             this.phone = window.innerWidth < 600;
             const holder = this.$refs.mapHolder;
-            const top = holder ? holder.getBoundingClientRect().top : 120;
-            // the shell's footer, when it is fixed over the page, is not the map's
-            const footer = !this.fullscreen && document.querySelector('.q-footer');
-            const below = footer ? footer.offsetHeight : 0;
+            const available = !holder ? window.innerHeight - 120 : this.fullscreen ?
+                window.innerHeight - holder.getBoundingClientRect().top : moqui.contentHeight(holder);
             const dock = this.$refs.dock;
-            this.mapPx = Math.max(180, Math.floor(window.innerHeight - top - below - (dock ? dock.offsetHeight : 56) - 8));
+            this.mapPx = Math.max(180, available - (dock ? dock.offsetHeight : 56));
             // Notices and the accessible list of points live outside the canvas. Keep a usable canvas
             // and scroll long lists within the map instead of pushing the panel controls off screen.
             const map = holder && holder.querySelector('.m-map');
@@ -1861,7 +1911,7 @@ module.exports = {
         this.measure();
         this.onResize = () => this.measure();
         if (window.ResizeObserver) {
-            this.mapSizeObserver = new ResizeObserver(() => this.measure());
+            this.mapSizeObserver = moqui.observeContent(this.$refs.frame, this.onResize);
             this.mapSizeObserver.observe(this.$refs.frame);
             this.mapSizeObserver.observe(this.$refs.dock);
             this.$watch(() => !!this.mapConfig, (ready) => this.$nextTick(() => {
@@ -1873,6 +1923,7 @@ module.exports = {
         this.onFullscreenChange = () => this.onFullscreen();
         document.addEventListener('fullscreenchange', this.onFullscreenChange);
         this.load();
+        this.askSource();
         this.loadViews();
         this.loadPreferences();
         // a sign-out forgets the shares this tab sends (forgetSending); the session they are kept with, as its hash

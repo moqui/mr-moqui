@@ -19,8 +19,8 @@
 //! them all. A replay binds the feature to a model
 //! of the scripted `fake` protocol on an endpoint of its own, with the recorded model's settings (prompt variant,
 //! result cap, list limit, screen size), so the tools answer as they did ([`Rows::replay_model`]). `--seed` goes to a
-//! Chat Completions model as `seed`, through its row's `apiConfigJson` beside the conf's own patch. Every row written is
-//! put back as it was when the run ends ([`Rows::restore`]).
+//! Chat Completions model or native Glimmer or Qwen4 through its row's `apiConfigJson` beside the conf's own patch.
+//! Every row written is put back as it was when the run ends ([`Rows::restore`]).
 
 use std::collections::BTreeMap;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -231,10 +231,75 @@ pub struct Target {
     pub model_id: String,
     /// The model's settings as `LlmModel` fields, for the transcript's header and a later replay.
     pub settings: Json,
-    /// The conf's `api-config` patch, when the protocol takes a seed (Chat Completions).
-    pub seed_base: Option<Json>,
+    /// The conf's `api-config` patch when this model takes an evaluation seed.
+    pub seed_base: Option<SeedBase>,
     /// Why it is sent no images ([`crate::registry::Target::sees_images`]): a task that attaches one needs them.
     pub blind: Option<String>,
+}
+
+/// The built-in engine merges these session options into each Generate request. Match
+/// the native chat scripts' random seed range so every seed survives the JSON/JS round trip.
+#[derive(Clone, Debug)]
+pub struct SeedBase {
+    options: Map<String, Json>,
+    /// A level's patch takes precedence over the model options. Keep all levels,
+    /// omitting their seeds for the run, only if one would override the run seed.
+    reasoning: Option<String>,
+    native: bool,
+}
+
+impl SeedBase {
+    fn for_model(protocol: ProtocolId, model: &ModelConf) -> Option<Self> {
+        let native = protocol == ProtocolId::Local
+            && matches!(
+                model.name.as_str(),
+                "muse-glimmer-1.5-30b-int4"
+                    | "nemochonk-nano-95b-a7b-preview-mxfp4_moe"
+                    | "nemochonk-nano-95b-a7b-concise-v2-q3_k"
+                    | "muse-glimmer-1.5-30b-gsq-rco-iq3_xxs"
+                    | "qwen4-35b-a3b-ud-q4_k_xl"
+                    | "qwen4-35b-a3b-ud-iq4_nl"
+                    | "qwen4-35b-a3b-ud-q3_k_xl"
+                    | "qwen4-35b-a3b-gsq-rco-iq3_s"
+            );
+        if !native && protocol != ProtocolId::ChatCompletions {
+            return None;
+        }
+        let reasoning = model
+            .reasoning
+            .values()
+            .any(|patch| patch.get("seed").is_some())
+            .then(|| {
+                let mut levels = Map::new();
+                for (level, patch) in &model.reasoning {
+                    let mut patch = patch.clone();
+                    if let Some(fields) = patch.as_object_mut() {
+                        fields.remove("seed");
+                    }
+                    levels.insert(level.as_str().to_string(), patch);
+                }
+                Json::Object(levels).to_string()
+            });
+        Some(Self {
+            options: model
+                .api_config
+                .as_ref()
+                .and_then(Json::as_object)
+                .cloned()
+                .unwrap_or_default(),
+            reasoning,
+            native,
+        })
+    }
+
+    fn options_for(&self, seed: u64) -> Result<Json, Error> {
+        if self.native && seed > u64::from(u32::MAX) {
+            return Err(Error::new("Native model evaluation seeds must fit in 32 bits"));
+        }
+        let mut options = self.options.clone();
+        options.insert("seed".to_string(), json!(seed));
+        Ok(Json::Object(options))
+    }
 }
 
 /// What [`live`] or [`cast`] found.
@@ -311,8 +376,7 @@ pub fn live(factory: &ExecutionContextFactory, profile: &str) -> Result<Live<Tar
     Ok(Live::Ready(Target {
         model_id: model.id.clone(),
         settings: settings(&model),
-        seed_base: (endpoint.protocol == ProtocolId::ChatCompletions)
-            .then(|| model.api_config.clone().unwrap_or_else(|| json!({}))),
+        seed_base: SeedBase::for_model(endpoint.protocol, &model),
         blind: registry
             .resolve_model(&model.id, ReasoningLevel::None)
             .map_or_else(|error| Some(error.to_string()), |target| why_blind(&target)),
@@ -533,26 +597,23 @@ impl Rows {
     ///
     /// # Errors
     ///
-    /// Returns an error when the row cannot be written.
+    /// Returns an error when the seed is outside the model's range or the row cannot be written.
     pub fn seed(
         &mut self,
         factory: &ExecutionContextFactory,
         model_id: &str,
-        base: &Json,
+        base: &SeedBase,
         seed: u64,
     ) -> Result<(), Error> {
         let facade = facade(factory)?;
-        let mut patch = base.as_object().cloned().unwrap_or_else(Map::new);
-        patch.insert("seed".to_string(), json!(seed));
-        let text = Json::Object(patch).to_string();
+        let text = base.options_for(seed)?.to_string();
+        let mut fields = vec![("modelId", model_id), ("apiConfigJson", text.as_str())];
+        if let Some(levels) = base.reasoning.as_deref() {
+            fields.push(("reasoningJson", levels));
+        }
         quietly(|| {
             self.save(&facade, MODEL, "modelId", model_id)?;
-            put(
-                &facade,
-                MODEL,
-                &[("modelId", model_id), ("apiConfigJson", &text)],
-                false,
-            )
+            put(&facade, MODEL, &fields, false)
         })
     }
 
@@ -714,6 +775,20 @@ fn agents_of(factory: &ExecutionContextFactory, feature: &str) -> Vec<AgentDef> 
         .collect()
 }
 
+/// The features of the agents that `agent_id` may give tasks to.
+pub fn worker_features_of(factory: &ExecutionContextFactory, agent_id: &str) -> Vec<String> {
+    let Ok(facade) = facade(factory) else {
+        return Vec::new();
+    };
+    let agent = quietly(|| AgentDef::load(&facade, agent_id)).ok().flatten();
+    let workers = agent.map(|agent| crate::tools::tasks::workers_of(&facade, &agent));
+    let workers = workers.unwrap_or_default();
+    workers
+        .iter()
+        .map(|worker| worker_feature(worker).to_string())
+        .collect()
+}
+
 /// The reasoning level a feature's calls are made at: that of `agent_id`, or with none of the agents whose feature it
 /// is when they are of one mind, which comes before its binding's ([`feature_reasoning`]).
 pub fn level_used(factory: &ExecutionContextFactory, feature: &str, agent_id: Option<&str>) -> ReasoningLevel {
@@ -818,3 +893,7 @@ pub fn endpoint_answers(endpoint: &EndpointConf) -> Result<(), String> {
     }
     Err(last)
 }
+
+#[cfg(test)]
+#[path = "profile_tests.rs"]
+mod tests;

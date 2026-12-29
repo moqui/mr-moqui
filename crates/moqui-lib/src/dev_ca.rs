@@ -159,10 +159,11 @@ impl ServerCertVerifier for LocalVerifier {
     }
 }
 
-/// Prefer ordinary platform verification and try the dev root only on loopback handshakes.
-pub fn platform_config() -> Result<Option<rustls::ClientConfig>, Error> {
+/// The verifier of [`platform_config`], for a client that checks more than it (the apps' key pin); none with no dev root.
+pub fn platform_verifier(
+    provider: &Arc<rustls::crypto::CryptoProvider>,
+) -> Result<Option<Arc<dyn ServerCertVerifier>>, Error> {
     let Some(cert) = root() else { return Ok(None) };
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let fail = |msg: String| Error::new(format!("dev CA client: {msg}"));
     let normal = rustls_platform_verifier::Verifier::new(provider.clone()).map_err(|e| fail(e.to_string()))?;
     let mut roots = rustls::RootCertStore::empty();
@@ -170,14 +171,24 @@ pub fn platform_config() -> Result<Option<rustls::ClientConfig>, Error> {
     let local = rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider.clone())
         .build()
         .map_err(|e| fail(e.to_string()))?;
+    Ok(Some(Arc::new(LocalVerifier {
+        normal: Arc::new(normal),
+        local,
+    })))
+}
+
+/// Prefer ordinary platform verification and try the dev root only on loopback handshakes.
+pub fn platform_config() -> Result<Option<rustls::ClientConfig>, Error> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let Some(verifier) = platform_verifier(&provider)? else {
+        return Ok(None);
+    };
+    let fail = |msg: String| Error::new(format!("dev CA client: {msg}"));
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| fail(e.to_string()))?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(LocalVerifier {
-            normal: Arc::new(normal),
-            local,
-        }))
+        .with_custom_certificate_verifier(verifier)
         .with_no_client_auth();
     Ok(Some(config))
 }

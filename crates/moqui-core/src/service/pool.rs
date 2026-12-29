@@ -34,7 +34,7 @@ use std::time::Duration;
 
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
-use moqui_lib::sync::{lock, wait, wait_timeout};
+use moqui_lib::sync::{lock, wait, wait_timeout, wait_timeout_while};
 
 use super::call::AsyncCall;
 use crate::context::{Error, ExecutionContext, ExecutionContextFactory};
@@ -52,6 +52,8 @@ const DEFAULT_JOB_POOL_CORE: usize = 2;
 const DEFAULT_JOB_POOL_MAX: usize = 8;
 /// How long a stop waits for job runs in progress before it leaves their threads (HL-026).
 const JOB_JOIN_WAIT: Duration = Duration::from_secs(30);
+/// What the threads still running get to end in when draining the queue took a stop's time.
+const JOIN_MIN_WAIT: Duration = Duration::from_secs(5);
 /// The job worker threads' name prefix.
 const JOB_THREAD: &str = "moqui-job-";
 /// The stack of a service, job, scheduler or reserved worker, declared to the script engine
@@ -202,6 +204,8 @@ struct Inline {
 pub(crate) struct Shared {
     pub(crate) state: Mutex<State>,
     pub(crate) wake: Condvar,
+    // A service completion must not wake the scheduler or idle workers.
+    empty: Condvar,
     pub(crate) tick_hook: Mutex<Vec<TickHook>>,
     pub(super) recovery: Mutex<super::workflow_recovery::Recovery>,
     pub(crate) workers: usize,
@@ -284,6 +288,50 @@ pub(crate) struct State {
     pub(crate) jobs_active: usize,
     /// Scheduler claims in progress. Manual submissions cannot spend these slots.
     pub(crate) jobs_reserved: usize,
+    /// The names of the jobs those run, once for each run ([`Shared::runs_of_a_job`]).
+    jobs_running: Vec<String>,
+}
+
+impl State {
+    fn runs_of(&self, job_name: &str) -> usize {
+        self.jobs_running.iter().filter(|running| *running == job_name).count()
+    }
+
+    /// Whether `job_name` has its `most` runs going or waiting for a worker: another would be held back for them.
+    pub(crate) fn at_its_share(&self, job_name: &str, most: usize) -> bool {
+        let waiting = self.jobs.iter().filter(|work| match work {
+            JobWork::Run(run) => run.job_name() == job_name,
+            JobWork::Rules(_) | JobWork::Wake(_) | JobWork::Recovery => false,
+        });
+        self.runs_of(job_name) + waiting.count() >= most
+    }
+
+    /// The first waiting work whose job has fewer than `most` runs going: a run past that keeps its place.
+    fn next_job(&mut self, most: usize) -> Option<JobWork> {
+        let at = self.jobs.iter().position(|work| match work {
+            JobWork::Run(run) => self.runs_of(run.job_name()) < most,
+            JobWork::Rules(_) | JobWork::Wake(_) | JobWork::Recovery => true,
+        })?;
+        self.jobs.remove(at)
+    }
+
+    /// The waiting work that job workers would take now, at most `most` runs of each job.
+    pub(crate) fn startable_jobs(&self, most: usize) -> usize {
+        let mut started: BTreeMap<&str, usize> = BTreeMap::new();
+        self.jobs
+            .iter()
+            .filter(|work| match work {
+                JobWork::Run(run) => {
+                    let runs = started
+                        .entry(run.job_name())
+                        .or_insert_with(|| self.runs_of(run.job_name()));
+                    *runs += 1;
+                    *runs <= most
+                }
+                JobWork::Rules(_) | JobWork::Wake(_) | JobWork::Recovery => true,
+            })
+            .count()
+    }
 }
 
 /// What a job worker runs.
@@ -299,10 +347,10 @@ pub(crate) enum JobWork {
 }
 
 pub(crate) enum Work {
-    Call(CallJob),
+    Call(Box<CallJob>),
     Job(Box<super::jobs::JobRun>),
     Closure(ClosureJob),
-    Rules(RulesJob),
+    Rules(Box<RulesJob>),
     #[cfg(test)]
     Task(Box<dyn FnOnce() + Send>),
 }
@@ -320,19 +368,20 @@ pub(crate) struct ClosureJob {
 /// rules run under.
 #[derive(Clone, Debug)]
 pub(crate) struct TxRules {
+    pub(crate) caller: super::queued_authz::Caller,
     pub(crate) service: String,
     pub(crate) when: String,
     pub(crate) parameters: BTreeMap<String, Value>,
     pub(crate) results: Option<BTreeMap<String, Value>>,
     pub(crate) authz: crate::user::RegisteredAuthz,
+    /// The keys of the rules still to run, kept in the outbox row after a run where they failed; None: all of them.
+    pub(crate) only: Option<Vec<String>>,
 }
 
 /// [`TxRules`] waiting for a service worker, with the caller they run as.
 pub(crate) struct RulesJob {
     rules: TxRules,
     factory: Arc<ExecutionContextFactory>,
-    user_name: Option<String>,
-    origin: Option<crate::context::AgentOrigin>,
     trace_context: Option<crate::telemetry::TraceContext>,
     /// The outbox row that keeps them until a run commits (HL-025); None for tx-rollback rules and a call outside the
     /// outbox's transaction.
@@ -344,15 +393,11 @@ impl RulesJob {
     pub(crate) fn from_outbox(
         rules: TxRules,
         factory: Arc<ExecutionContextFactory>,
-        user_name: Option<String>,
-        origin: Option<crate::context::AgentOrigin>,
         entry: super::outbox::OutboxEntry,
     ) -> Self {
         Self {
             rules,
             factory,
-            user_name,
-            origin,
             trace_context: None,
             outbox: Some(entry),
         }
@@ -363,15 +408,61 @@ type ClosureOut = Result<Box<dyn Any + Send>, Error>;
 type ClosureFn = Box<dyn FnOnce() -> ClosureOut + Send>;
 
 pub(crate) struct CallJob {
-    name: String,
-    parameters: BTreeMap<String, Value>,
+    call: CheckedCall,
     factory: Arc<ExecutionContextFactory>,
-    /// The user who made the call; the worker acts as them.
-    user_name: Option<String>,
-    /// The agent run the call was made in, which the worker works for too (the agent triggers' loop guard).
-    origin: Option<crate::context::AgentOrigin>,
     trace_context: Option<crate::telemetry::TraceContext>,
     reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
+    held: Option<HeldBy>,
+}
+
+/// What became of a held call that was submitted ([`super::HeldCall::submit`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeldEnd {
+    Ran,
+    /// Its service failed, or was refused before it began.
+    Failed,
+    /// It did not run on this server's queue: it is stored for later, or lost.
+    NotRun,
+}
+
+/// Told once what became of a held call, also when that is dropped.
+pub(super) struct HeldBy(Option<Box<dyn FnOnce(HeldEnd) + Send>>);
+
+impl HeldBy {
+    pub(super) fn new(told: impl FnOnce(HeldEnd) + Send + 'static) -> Self {
+        Self(Some(Box::new(told)))
+    }
+
+    fn tell(mut self, end: HeldEnd) {
+        if let Some(told) = self.0.take() {
+            told(end);
+        }
+    }
+}
+
+impl Drop for HeldBy {
+    fn drop(&mut self) {
+        if let Some(told) = self.0.take() {
+            told(HeldEnd::NotRun);
+        }
+    }
+}
+
+impl CallJob {
+    pub(super) fn held(
+        call: CheckedCall,
+        factory: Arc<ExecutionContextFactory>,
+        trace_context: Option<crate::telemetry::TraceContext>,
+        held: HeldBy,
+    ) -> Self {
+        Self {
+            call,
+            factory,
+            trace_context,
+            reply: None,
+            held: Some(held),
+        }
+    }
 }
 
 /// The agent run the current context works for, carried with async work so its writes keep their origin.
@@ -387,58 +478,40 @@ pub(crate) fn current_origin() -> Option<crate::context::AgentOrigin> {
             floor_scope: floor_scope.or(origin.floor_scope.clone()),
             ..origin
         }),
-        None => withheld.map(crate::context::AgentOrigin::narrowing_only),
+        None if withheld.is_some() || floor_scope.is_some() => Some(crate::context::AgentOrigin {
+            mesh_session: None,
+            agent_id: String::new(),
+            run_id: None,
+            withheld,
+            floor_scope,
+        }),
+        None => None,
     }
 }
 
 /// A fire-and-forget call already checked as its caller (`call::prepare_async`), with the caller it runs as.
 pub(crate) struct CheckedCall {
     pub(crate) name: String,
-    parameters: BTreeMap<String, Value>,
-    user_name: Option<String>,
-    origin: Option<crate::context::AgentOrigin>,
-}
-
-impl CheckedCall {
-    /// A call checked just now, by the current user and agent run.
-    pub(crate) fn new(name: String, parameters: BTreeMap<String, Value>) -> Self {
-        Self {
-            name,
-            parameters,
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
-        }
-    }
+    pub(crate) parameters: BTreeMap<String, Value>,
+    pub(crate) caller: super::queued_authz::Caller,
+    /// The caller waits for it and has a recent sign-in, which the worker's thread, with no session, answers with
+    /// ([`super::recent_auth::StartConfirmed`]).
+    pub(crate) confirmed: bool,
 }
 
 impl Work {
-    fn service(call: CheckedCall, factory: Arc<ExecutionContextFactory>) -> Self {
-        Work::Call(CallJob {
-            name: call.name,
-            parameters: call.parameters,
-            factory,
-            user_name: call.user_name,
-            origin: call.origin,
-            trace_context: crate::telemetry::capture(),
-            reply: None,
-        })
-    }
-
-    fn replied(
-        name: String,
-        parameters: BTreeMap<String, Value>,
+    fn service(
+        call: CheckedCall,
         factory: Arc<ExecutionContextFactory>,
-        reply: Sender<Result<BTreeMap<String, Value>, Error>>,
+        reply: Option<Sender<Result<BTreeMap<String, Value>, Error>>>,
     ) -> Self {
-        Work::Call(CallJob {
-            name,
-            parameters,
+        Work::Call(Box::new(CallJob {
+            call,
             factory,
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
             trace_context: crate::telemetry::capture(),
-            reply: Some(reply),
-        })
+            reply,
+            held: None,
+        }))
     }
 }
 
@@ -538,6 +611,28 @@ impl ServicePools {
             queued: state.queue.len(),
             queue_cap: shared.queue_cap,
         }
+    }
+
+    /// Wait for queued and active service work together, including work submitted by a running service.
+    pub(crate) fn wait_empty(&self, retry_limit: u32) -> bool {
+        const INTERVAL: Duration = Duration::from_millis(100);
+        if let Some(shared) = &self.shared {
+            let (state, _) = wait_timeout_while(&shared.empty, lock(&shared.state), INTERVAL * retry_limit, |state| {
+                state.active != 0 || !state.queue.is_empty()
+            });
+            return state.active == 0 && state.queue.is_empty();
+        }
+        // Inline work has no worker to signal completion. Keep the retry interval for a deferred drain.
+        for attempt in 0..=retry_limit {
+            self.run_pending();
+            if self.pending() == 0 {
+                return true;
+            }
+            if attempt < retry_limit {
+                std::thread::sleep(INTERVAL);
+            }
+        }
+        false
     }
 
     /// The scheduler pass counters, or `None` when the pool is idle or runs no job passes.
@@ -640,8 +735,8 @@ impl ServicePools {
     /// Run the tx rules of a service call on a service worker, as the current user and agent run, without waiting.
     /// Rules kept in the outbox row `outbox` stay there when the queue is full or the pool is stopping, and the
     /// scheduler runs them later (HL-025); others are stored as a queued job then, which the scheduler runs later (here
-    /// or on another member), and a failure to store them is logged with the service and phase. With no worker threads
-    /// they run now.
+    /// or on another member), and those that are not stored (a value under a secret's name is not) run now. With no
+    /// worker threads they run now.
     pub(crate) fn spawn_rules(
         &self,
         factory: &Arc<ExecutionContextFactory>,
@@ -651,8 +746,6 @@ impl ServicePools {
         let job = RulesJob {
             rules,
             factory: Arc::clone(factory),
-            user_name: crate::user::current_username().ok().flatten(),
-            origin: current_origin(),
             trace_context: crate::telemetry::capture(),
             outbox,
         };
@@ -674,7 +767,7 @@ impl ServicePools {
         let job = {
             let mut state = lock(&shared.state);
             if !state.stop && state.queue.len() < shared.queue_cap {
-                state.queue.push_back(Work::Rules(job));
+                state.queue.push_back(Work::Rules(Box::new(job)));
                 state.idle.wake_one();
                 return;
             }
@@ -683,7 +776,7 @@ impl ServicePools {
         if job.outbox.is_some() {
             left_in_outbox(&job, "the service worker queue is full or stopping");
         } else {
-            spill_rules(job, "the service worker queue is full or stopping");
+            spill_rules(job, "the service worker queue is full or stopping", false);
         }
     }
 
@@ -707,11 +800,9 @@ impl ServicePools {
     /// The call was refused, or recovery must pick it up because the pool is full.
     pub fn wake_workflow_service(&self, name: &str) -> Result<(), Error> {
         let factory = capture_factory()?;
-        let name = super::call::canonical(name);
-        let AsyncCall::Run(parameters) = super::call::prepare_async(&name, &BTreeMap::new())? else {
+        let AsyncCall::Run(call) = super::call::prepare_async(name, &BTreeMap::new())? else {
             return Ok(());
         };
-        let call = CheckedCall::new(name, parameters);
         if self.inline.is_some() {
             return self.submit_checked(&factory, call);
         }
@@ -719,10 +810,10 @@ impl ServicePools {
             return Err(Error::new("workflow pool is full"));
         };
         super::call::note_pending(&call.name);
-        let Work::Call(job) = Work::service(call, factory) else {
+        let Work::Call(job) = Work::service(call, factory, None) else {
             unreachable!()
         };
-        if !slot.submit(JobWork::Wake(Box::new(move || run_call(job)))) {
+        if !slot.submit(JobWork::Wake(Box::new(move || run_call(*job)))) {
             return Err(Error::new("workflow pool is stopping"));
         }
         Ok(())
@@ -783,10 +874,10 @@ impl ServicePools {
         let factory = capture_factory()?;
         // a value leased from a vault stays in its operation: never a queued call's parameter (Vault-Instances §3.7)
         crate::vault_hooks::refuse_leased(&format!("async call of {name}"), parameters).map_err(Error::from)?;
-        let AsyncCall::Run(parameters) = super::call::prepare_async(name, parameters)? else {
+        let AsyncCall::Run(call) = super::call::prepare_async(name, parameters)? else {
             return Ok(());
         };
-        self.submit_checked(&factory, CheckedCall::new(name.to_string(), parameters))
+        self.submit_checked(&factory, call)
     }
 
     /// Queue a call [`Self::submit`] checked, now or later (a call registered for the end of a transaction), with no
@@ -796,31 +887,45 @@ impl ServicePools {
         factory: &Arc<ExecutionContextFactory>,
         call: CheckedCall,
     ) -> Result<(), Error> {
-        super::call::note_pending(&call.name);
+        self.submit_job(CallJob {
+            call,
+            factory: Arc::clone(factory),
+            trace_context: crate::telemetry::capture(),
+            reply: None,
+            held: None,
+        })
+    }
+
+    /// [`Self::submit_checked`] of a call that nobody waits for.
+    pub(super) fn submit_job(&self, job: CallJob) -> Result<(), Error> {
+        super::call::note_pending(&job.call.name);
         if let Some(inline) = &self.inline {
-            lock(&inline.queue).push_back(Work::service(call, Arc::clone(factory)));
+            lock(&inline.queue).push_back(Work::Call(Box::new(job)));
             return Ok(());
         }
         let shared = self.running()?;
-        let call = {
+        let job = {
             let mut state = lock(&shared.state);
             // A stopping pool stores the call too: the database is still up while the queue drains (HL-025).
             if !state.stop && state.queue.len() < shared.queue_cap {
-                state.queue.push_back(Work::service(call, Arc::clone(factory)));
+                state.queue.push_back(Work::Call(Box::new(job)));
                 state.idle.wake_one();
                 return Ok(());
             }
-            call
+            job
         };
         // stored with its caller, as a queued call carries them
+        let CallJob {
+            call, factory, held, ..
+        } = job;
+        let _held = held;
         let name = call.name;
         super::jobs::persist_queued(
-            factory,
+            &factory,
             &super::jobs::QueuedCall {
                 service: name.clone(),
                 parameters: call.parameters,
-                user_name: call.user_name,
-                origin: call.origin,
+                caller: call.caller,
                 rules: None,
             },
         )
@@ -885,6 +990,7 @@ impl ServicePools {
         let Some(shared) = &self.shared else {
             return;
         };
+        let started = std::time::Instant::now();
         // On one of this pool's own workers, no other may be left to run the queue.
         let own = lock(&shared.handles)
             .iter()
@@ -892,7 +998,12 @@ impl ServicePools {
         drain(shared, if own { Duration::ZERO } else { limit });
         fail_pending(shared);
         let handles = std::mem::take(&mut *lock(&shared.handles));
-        join_all(handles);
+        let join_wait = if limit.is_zero() {
+            JOB_JOIN_WAIT
+        } else {
+            limit.saturating_sub(started.elapsed()).max(limit.min(JOIN_MIN_WAIT))
+        };
+        join_all_within(handles, join_wait);
     }
 
     fn running(&self) -> Result<&Arc<Shared>, Error> {
@@ -936,13 +1047,13 @@ impl Shared {
         parameters: &BTreeMap<String, Value>,
     ) -> Result<CallReceiver, Error> {
         let factory = capture_factory()?;
-        let parameters = match super::call::prepare_async(name, parameters)? {
-            AsyncCall::Run(parameters) => parameters,
+        let mut call = match super::call::prepare_async(name, parameters)? {
+            AsyncCall::Run(call) => call,
             AsyncCall::Skip(result) => return Ok(settled(Ok(result))),
         };
-        let parameters = &parameters;
+        call.confirmed = super::recent_auth::is_confirmed();
         if in_worker() {
-            return reserved(self, factory, name, parameters);
+            return reserved(self, factory, call);
         }
         let (tx, rx) = mpsc::channel();
         {
@@ -953,9 +1064,7 @@ impl Shared {
             if state.queue.len() >= self.queue_cap {
                 return Err(Error::new("service worker queue is full"));
             }
-            state
-                .queue
-                .push_back(Work::replied(name.to_string(), parameters.clone(), factory, tx));
+            state.queue.push_back(Work::service(call, factory, Some(tx)));
             state.idle.wake_one();
         }
         Ok(rx)
@@ -1070,6 +1179,7 @@ fn start(settings: Settings) -> Result<ServicePools, Error> {
     let shared = Arc::new(Shared {
         state: Mutex::new(State::default()),
         wake: Condvar::new(),
+        empty: Condvar::new(),
         tick_hook: Mutex::new(Vec::new()),
         recovery: Mutex::default(),
         workers: settings.workers,
@@ -1134,6 +1244,29 @@ fn spawn_job_worker(shared: &Arc<Shared>, index: usize) -> Result<JoinHandle<()>
         .map_err(|err| Error::new(format!("service job worker did not start: {err}")))
 }
 
+impl Shared {
+    /// The runs of one job that go at once: all the job workers but one, so a job many people start leaves a worker for
+    /// the others.
+    pub(crate) fn runs_of_a_job(&self) -> usize {
+        self.job_workers.saturating_sub(1).max(1)
+    }
+
+    /// Whether the job queue takes one more: a run of `job_name`, or tx rules with none. What a worker will take
+    /// (as [`Shared::job_slots`] counts it) and the runs held back for others of their own job have as many places each,
+    /// so a job started many times takes no place of a job that a worker would take. The places of the runs held back are
+    /// one number for all jobs.
+    pub(crate) fn job_room(&self, state: &State, job_name: Option<&str>) -> bool {
+        let most = self.runs_of_a_job();
+        let startable = state.startable_jobs(most) + state.jobs_reserved;
+        let ahead = if job_name.is_some_and(|name| state.at_its_share(name, most)) {
+            state.jobs.len() + state.jobs_reserved - startable
+        } else {
+            startable
+        };
+        ahead < self.job_queue_max.max(self.job_pool_max)
+    }
+}
+
 /// A job worker: scheduled job runs only, so a long job never holds a service worker, as Java's `jobWorkerPool`.
 fn job_loop(shared: Arc<Shared>) {
     loop {
@@ -1143,28 +1276,48 @@ fn job_loop(shared: Arc<Shared>) {
                 if state.stop {
                     return;
                 }
-                if let Some(run) = state.jobs.pop_front() {
+                if let Some(work) = state.next_job(shared.runs_of_a_job()) {
                     state.jobs_active += 1;
-                    break run;
+                    if let JobWork::Run(run) = &work {
+                        state.jobs_running.push(run.job_name().to_string());
+                    }
+                    break work;
                 }
                 state = wait(&shared.job_wake, state);
             }
         };
-        match run {
+        let name = match run {
+            JobWork::Run(run) => {
+                let name = run.job_name().to_string();
+                run_job_work(run);
+                Some(name)
+            }
+            JobWork::Rules(job) => {
+                run_rules(*job, true);
+                None
+            }
             JobWork::Wake(wake) => {
                 let _flag = WorkerFlag::enter();
                 if catch_unwind(AssertUnwindSafe(wake)).is_err() {
                     tracing::error!("workflow wake panicked; the committed operation remains recoverable");
                 }
+                None
             }
-            JobWork::Run(run) => run_job_work(run),
-            JobWork::Rules(job) => run_rules(*job, true),
             JobWork::Recovery => {
                 let _flag = WorkerFlag::enter();
                 super::workflow_recovery::run(&shared);
+                None
+            }
+        };
+        let mut state = lock(&shared.state);
+        state.jobs_active -= 1;
+        if let Some(at) = name.and_then(|name| state.jobs_running.iter().position(|running| *running == name)) {
+            state.jobs_running.swap_remove(at);
+            // a run of the job that kept its place may go now, beside the work this worker takes
+            if !state.jobs.is_empty() {
+                shared.job_wake.notify_all();
             }
         }
-        lock(&shared.state).jobs_active -= 1;
     }
 }
 
@@ -1249,19 +1402,23 @@ fn run_work(shared: &Shared, work: Work) {
     match work {
         Work::Job(run) => run_job_work(run),
         Work::Closure(job) => run_closure(shared, job),
-        Work::Rules(job) => run_rules(job, true),
+        Work::Rules(job) => run_rules(*job, true),
         other => {
             if let Some(job) = call_job(other) {
                 run_call(job);
             }
         }
     }
-    lock(&shared.state).active -= 1;
+    let mut state = lock(&shared.state);
+    state.active -= 1;
+    if state.active == 0 && state.queue.is_empty() {
+        shared.empty.notify_all();
+    }
 }
 
 fn call_job(work: Work) -> Option<CallJob> {
     match work {
-        Work::Call(job) => Some(job),
+        Work::Call(job) => Some(*job),
         Work::Job(_) | Work::Closure(_) | Work::Rules(_) => None,
         #[cfg(test)]
         Work::Task(task) => {
@@ -1287,15 +1444,10 @@ fn run_call(job: CallJob) {
         let _cleanup = WorkCleanup::new(Some(Arc::clone(&job.factory)));
         unwind_result(catch_unwind(AssertUnwindSafe(|| {
             let _flag = WorkerFlag::enter();
-            invoke(
-                &job.factory,
-                &job.name,
-                &job.parameters,
-                job.user_name.as_deref(),
-                job.origin.as_ref(),
-            )
+            invoke(&job.factory, &job.call, false)
         })))
     };
+    let end = end_of(&outcome);
     match job.reply {
         Some(reply) => {
             let _ = reply.send(outcome);
@@ -1303,60 +1455,72 @@ fn run_call(job: CallJob) {
         None => {
             // Nobody waits on a fire-and-forget call, so a failure is only visible here.
             if let Err(err) = outcome {
-                tracing::error!(service = %job.name, error = %err, "async service call failed");
+                tracing::error!(service = %job.call.name, error = %err, "async service call failed");
             }
         }
     }
+    if let Some(held) = job.held {
+        held.tell(end);
+    }
+}
+
+fn end_of<T>(outcome: &Result<T, Error>) -> HeldEnd {
+    if outcome.is_ok() {
+        HeldEnd::Ran
+    } else {
+        HeldEnd::Failed
+    }
+}
+
+/// Run `call` on this thread as a worker would, in a context and a transaction of its own, after the transaction it was
+/// registered in committed ([`super::call::OnEnd::CommitHere`]). The messages it leaves go to the context in place, whose
+/// user the change was made for. What it was to do is not part of the change any more, so a failure, thrown or left as an
+/// error message, is logged and is no error of the caller's.
+pub(super) fn run_here(factory: &Arc<ExecutionContextFactory>, call: &CheckedCall) {
+    let ctx = factory.new_context();
+    let outcome = unwind_result(catch_unwind(AssertUnwindSafe(|| {
+        invoke_in(&ctx, call, super::call::CallOptions::default())
+    })));
+    let mut held = std::mem::take(&mut *ctx.message());
+    if let Err(err) = outcome {
+        tracing::error!(service = %call.name, error = %err, "service call after the commit failed");
+    } else if !held.errors_string().is_empty() {
+        tracing::error!(service = %call.name, errors = %held.errors_string(), "service call after the commit left errors");
+    }
+    held.clear_errors();
+    ExecutionContext::with_current(|ec| ec.message().absorb(held));
 }
 
 fn invoke(
     factory: &Arc<ExecutionContextFactory>,
-    name: &str,
-    parameters: &BTreeMap<String, Value>,
-    user_name: Option<&str>,
-    origin: Option<&crate::context::AgentOrigin>,
+    call: &CheckedCall,
+    inline_future: bool,
 ) -> Result<BTreeMap<String, Value>, Error> {
-    let ctx = factory.new_context();
-    let _entered = ctx.enter();
-    if let Some(user_name) = user_name {
-        crate::user::internal_login_queued_user(user_name)?;
-    }
-    ctx.set_agent_origin(origin.cloned());
-    // As Java's `AsyncServiceInfo`: authorization was checked as the caller before the call was queued.
     let options = super::call::CallOptions {
-        disable_authz: true,
+        require_new_transaction: inline_future.then_some(true),
         ..super::call::CallOptions::default()
     };
-    super::call::sync_with(name, parameters, &options)
+    invoke_in(&factory.new_context(), call, options)
 }
 
-/// `callFuture()` on the inline executor: run now in a fresh context, as the caller, under a new
-/// transaction so the call does not join the caller's.
+fn invoke_in(
+    ctx: &ExecutionContext,
+    call: &CheckedCall,
+    options: super::call::CallOptions,
+) -> Result<BTreeMap<String, Value>, Error> {
+    let _entered = ctx.enter();
+    let _confirmed = super::recent_auth::StartConfirmed::enter(call.confirmed);
+    call.caller.invoke(ctx, &call.name, &call.parameters, options)
+}
+
+/// An inline future runs at once in a fresh context under a new transaction so it does not join the caller's.
 fn call_now(name: &str, parameters: &BTreeMap<String, Value>) -> Result<BTreeMap<String, Value>, Error> {
     let factory = capture_factory()?;
-    let parameters = match super::call::prepare_async(name, parameters)? {
-        AsyncCall::Run(parameters) => parameters,
+    let call = match super::call::prepare_async(name, parameters)? {
+        AsyncCall::Run(call) => call,
         AsyncCall::Skip(result) => return Ok(result),
     };
-    let parameters = &parameters;
-    let user_name = crate::user::current_username().ok().flatten();
-    let origin = current_origin();
-    // Checked as the caller above, so the call runs with authorization disabled, as on a worker.
-    let options = super::call::CallOptions {
-        require_new_transaction: Some(true),
-        disable_authz: true,
-        ..super::call::CallOptions::default()
-    };
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let ctx = factory.new_context();
-        let _entered = ctx.enter();
-        if let Some(user_name) = user_name.as_deref() {
-            crate::user::internal_login_queued_user(user_name)?;
-        }
-        ctx.set_agent_origin(origin);
-        super::call::sync_with(name, parameters, &options)
-    }));
-    unwind_result(result)
+    unwind_result(catch_unwind(AssertUnwindSafe(|| invoke(&factory, &call, true))))
 }
 
 /// One queued item on the inline executor. Mirrors [`run_work`] without the worker flag: a nested
@@ -1379,16 +1543,9 @@ fn run_inline(work: Work) {
         }
         Work::Call(job) => {
             let _trace = crate::telemetry::attach(job.trace_context.clone());
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                invoke(
-                    &job.factory,
-                    &job.name,
-                    &job.parameters,
-                    job.user_name.as_deref(),
-                    job.origin.as_ref(),
-                )
-            }));
+            let result = catch_unwind(AssertUnwindSafe(|| invoke(&job.factory, &job.call, false)));
             let outcome = unwind_result(result);
+            let end = end_of(&outcome);
             drop(cleanup);
             match job.reply {
                 Some(reply) => {
@@ -1396,9 +1553,12 @@ fn run_inline(work: Work) {
                 }
                 None => {
                     if let Err(err) = outcome {
-                        tracing::error!(service = %job.name, error = %err, "async service call failed");
+                        tracing::error!(service = %job.call.name, error = %err, "async service call failed");
                     }
                 }
+            }
+            if let Some(held) = job.held {
+                held.tell(end);
             }
         }
         Work::Closure(job) => {
@@ -1411,7 +1571,7 @@ fn run_inline(work: Work) {
             let _trace = crate::telemetry::attach(trace_context);
             let _ = reply.send(closure_outcome(catch_unwind(AssertUnwindSafe(run))));
         }
-        Work::Rules(job) => run_rules(job, false),
+        Work::Rules(job) => run_rules(*job, false),
         #[cfg(test)]
         Work::Task(task) => {
             let _ = catch_unwind(AssertUnwindSafe(task));
@@ -1430,16 +1590,11 @@ impl Drop for DrainFlag<'_> {
 fn reserved(
     shared: &Arc<Shared>,
     factory: Arc<ExecutionContextFactory>,
-    name: &str,
-    parameters: &BTreeMap<String, Value>,
+    call: CheckedCall,
 ) -> Result<CallReceiver, Error> {
     // A nested wait must not take a thread the pool cannot spare: at most one per worker.
     let slot = ReservedSlot::take(shared, shared.workers)?;
     let (tx, rx) = mpsc::channel();
-    let name = name.to_string();
-    let parameters = parameters.clone();
-    let user_name = crate::user::current_username().ok().flatten();
-    let origin = current_origin();
     let trace_context = crate::telemetry::capture();
     // The thread ends when the call does; its slot is held until then.
     crate::script::spawn_script_thread("moqui-reserved".to_string(), WORKER_STACK, move || {
@@ -1449,7 +1604,7 @@ fn reserved(
             let _cleanup = WorkCleanup::new(Some(Arc::clone(&factory)));
             unwind_result(catch_unwind(AssertUnwindSafe(|| {
                 let _flag = WorkerFlag::enter();
-                invoke(&factory, &name, &parameters, user_name.as_deref(), origin.as_ref())
+                invoke(&factory, &call, false)
             })))
         };
         let _ = tx.send(outcome);
@@ -1499,6 +1654,7 @@ fn fail_pending(shared: &Shared) {
     };
     shared.wake.notify_all();
     shared.job_wake.notify_all();
+    shared.empty.notify_all();
     for work in pending {
         fail_one(work);
     }
@@ -1512,17 +1668,17 @@ fn fail_pending(shared: &Shared) {
 }
 
 /// Work still queued when the pool stops. Fire-and-forget calls and tx rules are stored as queued jobs, which run
-/// on the next start or on another member (HL-025); a caller waiting for a result gets an error. What is not kept is
-/// logged by name.
+/// on the next start or on another member (HL-025); a caller waiting for a result gets an error. Tx rules that are not
+/// kept run now; any other work that is not is logged by name.
 fn fail_one(work: Work) {
     let stopped = Error::new("service worker pool is not running");
     match work {
         Work::Call(job) => match job.reply {
             Some(reply) => {
-                tracing::warn!(service = %job.name, "the service worker pool stopped before a waited-for call ran");
+                tracing::warn!(service = %job.call.name, "the service worker pool stopped before a waited-for call ran");
                 let _ = reply.send(Err(stopped));
             }
-            None => spill_call(job),
+            None => spill_call(*job),
         },
         Work::Closure(job) => {
             if let Some(what) = job.what {
@@ -1533,7 +1689,7 @@ fn fail_one(work: Work) {
         Work::Rules(job) if job.outbox.is_some() => {
             left_in_outbox(&job, "the service worker pool stopped before they ran")
         }
-        Work::Rules(job) => spill_rules(job, "the service worker pool stopped before they ran"),
+        Work::Rules(job) => spill_rules(*job, "the service worker pool stopped before they ran", true),
         Work::Job(run) => super::jobs::abandon(*run),
         #[cfg(test)]
         Work::Task(_) => {}
@@ -1651,8 +1807,6 @@ pub(super) fn run_rules(job: RulesJob, own_cleanup: bool) {
     let RulesJob {
         mut rules,
         factory,
-        user_name,
-        origin,
         trace_context,
         outbox,
     } = job;
@@ -1662,14 +1816,6 @@ pub(super) fn run_rules(job: RulesJob, own_cleanup: bool) {
         let _flag = own_cleanup.then(WorkerFlag::enter);
         let ctx = factory.new_context();
         let _entered = ctx.enter();
-        // As a job's user: a user that cannot be logged in is logged, and the rules still run, as before they carried
-        // the caller.
-        if let Some(user_name) = user_name.as_deref() {
-            if let Err(err) = crate::user::internal_login_queued_user(user_name) {
-                tracing::warn!(service = %rules.service, when = %rules.when, error = %err, "could not log in the user of tx rules");
-            }
-        }
-        ctx.set_agent_origin(origin);
         super::call::run_tx_rules(&factory, &mut rules, outbox.as_ref()).map(|()| BTreeMap::new())
     })));
     if let Err(err) = outcome {
@@ -1693,7 +1839,8 @@ pub(super) struct JobSlot<'a>(&'a Shared);
 impl Shared {
     pub(super) fn reserve_job_slot(&self) -> Option<JobSlot<'_>> {
         let mut state = lock(&self.state);
-        if state.stop || state.jobs_active + state.jobs.len() + state.jobs_reserved >= self.job_workers {
+        let busy = state.jobs_active + state.startable_jobs(self.runs_of_a_job()) + state.jobs_reserved;
+        if state.stop || busy >= self.job_workers {
             return None;
         }
         state.jobs_reserved += 1;
@@ -1710,7 +1857,7 @@ impl JobSlot<'_> {
             }
             state.jobs.push_back(work);
         }
-        self.0.job_wake.notify_one();
+        self.0.job_wake.notify_all();
         true
     }
 }
@@ -1721,54 +1868,58 @@ impl Drop for JobSlot<'_> {
     }
 }
 
-/// Store tx rules the queue could not take as a queued job. A failure loses them, so it is an error naming them.
-fn spill_rules(job: RulesJob, why: &str) {
+/// Store tx rules the queue could not take as a queued job. Those that are not stored (a call with a value under a
+/// secret's name, or no database to store it in) run now, on this thread: nothing else would run them. `own_cleanup` as
+/// [`run_rules`] has it.
+fn spill_rules(job: RulesJob, why: &str, own_cleanup: bool) {
     let RulesJob {
         rules,
         factory,
-        user_name,
-        origin,
-        trace_context: _,
-        outbox: _,
+        trace_context,
+        outbox,
     } = job;
     let (service, when) = (rules.service.clone(), rules.when.clone());
     let call = super::jobs::QueuedCall {
-        service: rules.service,
-        parameters: rules.parameters,
-        user_name,
-        origin,
+        service: rules.service.clone(),
+        parameters: rules.parameters.clone(),
+        caller: rules.caller.clone(),
         rules: Some(super::jobs::QueuedRules {
-            when: rules.when,
-            results: rules.results,
-            authz: rules.authz,
+            when: rules.when.clone(),
+            results: rules.results.clone(),
+            authz: rules.authz.clone(),
         }),
     };
     match super::jobs::persist_queued(&factory, &call) {
         Ok(()) => tracing::warn!(service = %service, when = %when, "{why}: the service tx rules are queued as a job"),
-        Err(err) => tracing::error!(
-            service = %service,
-            when = %when,
-            error = %err,
-            "{why}, and the service tx rules could not be queued as a job: they are not run"
-        ),
+        Err(err) => {
+            tracing::warn!(service = %service, when = %when, "{why}, and the service tx rules are not queued as a job, so they run now: {err}");
+            let job = RulesJob {
+                rules,
+                factory,
+                trace_context,
+                outbox,
+            };
+            run_rules(job, own_cleanup);
+        }
     }
 }
 
 /// Store a fire-and-forget call the stopping pool did not run as a queued job.
 fn spill_call(job: CallJob) {
     let CallJob {
-        name,
-        parameters,
+        call: CheckedCall {
+            name,
+            parameters,
+            caller,
+            ..
+        },
         factory,
-        user_name,
-        origin,
         ..
     } = job;
     let call = super::jobs::QueuedCall {
         service: name.clone(),
         parameters,
-        user_name,
-        origin,
+        caller,
         rules: None,
     };
     match super::jobs::persist_queued(&factory, &call) {
@@ -1789,37 +1940,35 @@ fn stop_joined(shared: &Shared, handles: Vec<JoinHandle<()>>) {
 }
 
 fn join_all(handles: Vec<JoinHandle<()>>) {
-    let deadline = std::time::Instant::now() + JOB_JOIN_WAIT;
+    join_all_within(handles, JOB_JOIN_WAIT);
+}
+
+fn join_all_within(handles: Vec<JoinHandle<()>>, wait: Duration) {
+    let deadline = std::time::Instant::now() + wait;
     for handle in handles {
-        // A job can run for hours: a stop waits for it only so long, so an orchestrator's kill does not find the
-        // locks of every running job still held. One left running keeps its lock, which its next start takes over.
-        if handle.thread().name().is_some_and(|name| name.starts_with(JOB_THREAD)) {
-            while !handle.is_finished() && std::time::Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
-            if !handle.is_finished() {
-                tracing::warn!(
-                    "service job thread {} still running after {} seconds of shutdown; not waiting for it",
-                    name_of(&handle),
-                    JOB_JOIN_WAIT.as_secs()
-                );
-                continue;
-            }
+        if handle.thread().id() == thread::current().id() {
+            std::mem::forget(handle);
+            continue;
         }
-        join_one(handle);
+        // A service worker or job can block on a slow external call: a stop waits only within its
+        // shutdown budget so restarts do not hang past the orchestrator's stop timeout.
+        while !handle.is_finished() && std::time::Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if !handle.is_finished() {
+            tracing::warn!(
+                "service thread {} still running after {} ms of shutdown; not waiting for it",
+                name_of(&handle),
+                wait.as_millis()
+            );
+            continue;
+        }
+        let _ = handle.join();
     }
 }
 
 fn name_of(handle: &JoinHandle<()>) -> String {
     handle.thread().name().unwrap_or("(unnamed)").to_string()
-}
-
-fn join_one(handle: JoinHandle<()>) {
-    if handle.thread().id() == thread::current().id() {
-        std::mem::forget(handle);
-        return;
-    }
-    let _ = handle.join();
 }
 
 #[cfg(test)]
@@ -1924,12 +2073,11 @@ mod tests {
         let status = pools.status();
         assert_eq!((status.queued, status.active), (0, 2));
         super::run_work(&shared, work);
+        assert!(!pools.wait_empty(0), "the first task is still active");
+        assert!(!pools.wait_empty(1), "the blocked task outlasts the wait");
         release_tx.send(()).unwrap();
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while pools.status().active > 0 && std::time::Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(pools.status().active, 0);
+        assert!(pools.wait_empty(50));
+        assert!(pools.wait_empty(0));
     }
 
     /// Three workers that ran a script and then wait more than [`IDLE_RUNTIME`]: one lets its runtime go, and two
@@ -2102,5 +2250,27 @@ mod tests {
         let pools = ServicePools::idle();
         assert_eq!(pools.call(|| Ok::<_, crate::context::Error>(4)).unwrap(), 4);
         assert!(pools.call(|| Err::<(), _>(crate::context::Error::new("nope"))).is_err());
+    }
+
+    #[test]
+    fn shutdown_does_not_hang_on_a_blocked_worker_thread() {
+        let pools = ServicePools::bounded(1, 4);
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        pools
+            .submit_task(move || {
+                started_tx.send(()).unwrap();
+                let _ = release_rx.recv_timeout(Duration::from_secs(30));
+            })
+            .unwrap();
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let started = std::time::Instant::now();
+        pools.shutdown_within(Duration::from_millis(100));
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "shutdown hung on blocked worker for {:?}",
+            started.elapsed()
+        );
+        let _ = release_tx.send(());
     }
 }

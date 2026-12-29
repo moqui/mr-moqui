@@ -89,6 +89,8 @@ pub struct GitRule {
     ref_type: Option<String>,
     default_branch_only: bool,
     run_on_error: bool,
+    /// How long the transaction of a run after the change may take; the transaction manager's default when `None`.
+    transaction_timeout: Option<std::time::Duration>,
     condition: String,
     actions: String,
     actions_source: Option<moqui_lib::error::SourceLocation>,
@@ -140,6 +142,11 @@ pub(super) fn git_rule_from(node: &MNode) -> Result<GitRule, Error> {
         ref_type: node.attribute("ref-type").filter(|text| !text.trim().is_empty()),
         default_branch_only: node.attribute_is("default-branch-only", "true"),
         run_on_error: node.attribute_is("run-on-error", "true"),
+        transaction_timeout: node
+            .attribute("transaction-timeout")
+            .and_then(|seconds| seconds.trim().parse().ok())
+            .filter(|seconds| *seconds > 0)
+            .map(std::time::Duration::from_secs),
         condition: super::rule_actions::first_condition(node),
         actions: node
             .first_named("actions")
@@ -267,9 +274,11 @@ pub fn run_git_rules(
         };
         let ran = match transactions {
             Some(transactions) => transactions
-                .run(crate::transaction::TransactionAttribute::ForceNew, None, || {
-                    body().map_err(moqui_lib::error::Error::from)
-                })
+                .run(
+                    crate::transaction::TransactionAttribute::ForceNew,
+                    rule.transaction_timeout,
+                    || body().map_err(moqui_lib::error::Error::from),
+                )
                 .map_err(Error::from),
             None => body(),
         };
@@ -308,4 +317,26 @@ pub fn install_with_secas(
     xml: &str,
 ) {
     eca_rules::install(factory, eca_rules::from_xml(seca_xml, "").with_git(xml));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule's transaction takes as long as it says; without a number of its own, the transaction manager's default.
+    #[test]
+    fn a_rule_says_how_long_its_transaction_may_take() {
+        let timeout = |attribute: &str| {
+            let text = format!(r#"<giteca rule-name="R" event="ref-update"{attribute}/>"#);
+            let node = MNode::parse_text("giteca", &text).unwrap();
+            git_rule_from(&node).unwrap().transaction_timeout
+        };
+        assert_eq!(
+            timeout(r#" transaction-timeout="1800""#),
+            Some(std::time::Duration::from_secs(1800))
+        );
+        for none in ["", r#" transaction-timeout="0""#, r#" transaction-timeout="long""#] {
+            assert_eq!(timeout(none), None);
+        }
+    }
 }

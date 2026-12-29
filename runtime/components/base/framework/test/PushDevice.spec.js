@@ -15,7 +15,7 @@ const TOKEN_PREFIX = "pushdevice-spec-"
 const TOKEN_URI = "https://oauth2.pushdevice-spec.invalid/token"
 const FCM_BASE = "https://fcm.pushdevice-spec.invalid"
 const SEND_URL = FCM_BASE + "/v1/projects/demo-project/messages:send"
-// the QZ signer's RSA test key (crates/moqui-lib/testdata/qz-test-key-pkcs8.pem)
+// the shared RSA test key (crates/moqui-lib/testdata/rsa-test-key-pkcs8.pem)
 const KEY = [
     "-----BEGIN PRIVATE KEY-----",
     "MIIEvwIBADANBgkqhkiG9w0BAQEFAASCBKkwggSlAgEAAoIBAQC6yj4GKhXZtCnO",
@@ -87,10 +87,10 @@ function deviceKey(deviceName) {
     return {key, hash}
 }
 // A POST to a /qapps transition with the device's key in its login_key header, as the app sends it: the JSON answer.
-function post(transition, parameters, key) {
+function post(transition, parameters, key, method = "post") {
     let test = ec.screen.makeTest().rootScreen(WEBROOT)
     if (key) test = test.header("login_key", key)
-    const str = test.render("qapps/" + transition, parameters || {}, "post")
+    const str = test.render("qapps/" + transition, parameters || {}, method)
     ec.message.clearErrors()
     let json = null
     try {
@@ -140,7 +140,7 @@ feature("an app signed in with its device key registers its FCM token, tied to t
         const phone = deviceKey("Push spec phone")
         const first = register(TOKEN_PREFIX + "one", phone.key)
         const stored = row(TOKEN_PREFIX + "one")
-        const config = post("clientConfig", {}, phone.key).json
+        const config = post("clientConfig", {}, phone.key, "get").json
         const second = register(TOKEN_PREFIX + "two", phone.key)
         return {phone, first, stored, config, second, old: row(TOKEN_PREFIX + "one"), now: row(TOKEN_PREFIX + "two")}
     },
@@ -397,6 +397,38 @@ feature("a ring goes to FCM as a high-priority data message, and a token FCM ans
     }
 })
 
+feature("the push of a call that rings opens that call", {
+    when() {
+        setConf("push/fcm@service-account", ACCOUNT)
+        setConf("push/fcm@base-url", FCM_BASE)
+        const node = {instanceId: "PUSHDEVICE_SPEC_NODE"}
+        register(TOKEN_PREFIX + "call", deviceKey("Push spec called phone").key)
+        http.enable()
+        http.add(tokenAnswer)
+        http.add(fcmAnswer(200, {name: "projects/demo-project/messages/4"}))
+        const services = "org.moqui.call.CallServices."
+        try {
+            sys(() => call(services + "register#MediaNode", {...node, mediaAddress: "127.0.0.1:10000"}))
+            ec.user.internalLoginUser("pushdevice.spec.other")
+            const {callSessionId} = sys(() => call(services + "start#Call", {calleeUserIdList: [JOHN]}))
+            ec.factory.waitWorkerPoolEmpty(100)
+            const pushed = http
+                .requests()
+                .filter(request => request.url == SEND_URL)
+                .map(request => JSON.parse(request.body).message.data)
+            sys(() => call(services + "leave#Call", {callSessionId}))
+            return {callSessionId, ring: pushed.find(data => data.kind == "ring")}
+        } finally {
+            sys(() => ec.entity.find("moqui.call.CallMediaNode").condition(node).deleteAll())
+        }
+    },
+    then({callSessionId, ring}) {
+        callSessionId != null
+        ring.callSessionId == callSessionId
+        ring.link.startsWith("/qapps/") && ring.link.endsWith("/Calls/Call?callSessionId=" + callSessionId)
+    }
+})
+
 // plans/archive/Comms-Messaging.md §7.2 rule 5, §7.4 (steps 2d, 2h): the app's push keys (here the RFC 8291 example's), a
 // notification sealed to them with no readable text through Google (COM-UI-031), and a UnifiedPush endpoint
 const UA_PUBLIC = "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
@@ -487,7 +519,8 @@ feature("a ring's end goes to the apps only; a message FCM refuses, or an FCM ou
         // FCM down: tried three times for the first device, the second not tried, neither counted against
         http.clear()
         http.add(tokenAnswer)
-        http.add(fcmAnswer(503, {error: {code: 503, status: "UNAVAILABLE"}}))
+        // Exercise all three attempts without waiting for the default exponential backoff.
+        http.add({...fcmAnswer(503, {error: {code: 503, status: "UNAVAILABLE"}}), headers: {"Retry-After": "0"}})
         const down = sendPush({})
         const downTries = http.requests().filter(request => request.url == SEND_URL).length
         return {ended, endedBody, rejected, rejectedTries, down, downTries, a: row(TOKEN_PREFIX + "a"), b: row(TOKEN_PREFIX + "b")}
@@ -572,8 +605,13 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             ec.user.logoutLocal()
             ec.user.internalLoginUser("john.doe")
             ec.user.loginUserKey(phone.key)
-            return post("clientConfig", {}, phone.key).json.server.features.speech
+            return post("clientConfig", {}, phone.key, "get").json.server.features.speech
         }
+        // No seeded group holds LlmGatewayUse. Temporarily remove that seal during fixture
+        // setup and cleanup only, leaving it in place for every clientConfig request.
+        const selector = "user-facade/authz@sealed-permissions"
+        const sealed = ec.factory.getConfValue(selector).split(",")
+        const fixture = action => withConf(selector, sealed.filter(id => id !== "LlmGatewayUse").join(","), () => sys(action))
         const group = "PUSHDEVICE_SPEC_GATEWAY"
         const client = "PUSHDEVICE_SPEC_GATEWAY"
         const make = (entity, fields) => {
@@ -582,7 +620,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             value.create()
             return value
         }
-        const clear = () => sys(() => {
+        const clear = () => fixture(() => {
             ec.entity.find("moqui.llm.LlmApiClient").condition("llmApiClientId", client).deleteAll()
             ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", group).deleteAll()
             ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", group).deleteAll()
@@ -593,7 +631,7 @@ feature("clientConfig offers the gateway's speech only where the gateway takes t
             const off = speechOf()
             return withConf("llm-facade/gateway@enabled", "true", () => {
                 const unpermitted = speechOf()
-                sys(() => {
+                fixture(() => {
                     make("moqui.security.UserGroup", {userGroupId: group, description: "Push device spec gateway"})
                     make("moqui.security.UserGroupMember", {userGroupId: group, userId: JOHN, fromDate: 0})
                     make("moqui.security.UserGroupPermission", {userGroupId: group, userPermissionId: "LlmGatewayUse", fromDate: 0})

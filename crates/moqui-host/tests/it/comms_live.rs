@@ -149,7 +149,7 @@ fn start_call_legs(factory: &Arc<ExecutionContextFactory>, callee: &str) -> (Str
     });
     let context = factory.new_context();
     let _entered = context.enter();
-    let password = "Comms-live-77!";
+    let password = "Lagoon-quartz-77!";
     let created = crate::rtc::call(
         "org.moqui.impl.UserServices.create#UserAccount",
         &[
@@ -477,6 +477,7 @@ fn a_busy_turn_listener_is_opened_by_the_retry_on_the_same_server() {
         std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
         "the TCP listener opened"
     );
+    assert!(gate.server.tcp_ports().contains(&port), "the server names it");
     assert_eq!(gate.server.turn_address(), Some(at), "the same server");
     assert!(!udp_free(relayed.port()), "the allocation's relay is kept");
     assert!(

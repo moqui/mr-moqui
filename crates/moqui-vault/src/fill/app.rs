@@ -236,8 +236,38 @@ pub fn known_browser(package: &str, certificates: &[String]) -> bool {
         })
 }
 
+/// What a browser says of the connection its page came over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Connection {
+    Https,
+    Http,
+    /// The browser named the site and not its scheme.
+    Unknown,
+}
+
+impl Connection {
+    /// Of the scheme a request names: only a stated `https` is https.
+    pub fn of(web_scheme: Option<&str>) -> Self {
+        match web_scheme {
+            Some("https") => Connection::Https,
+            Some("http") => Connection::Http,
+            _ => Connection::Unknown,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Connection::Https => "https",
+            Connection::Http => "http",
+            Connection::Unknown => "unknown",
+        }
+    }
+}
+
 /// The sign-ins for an app's request (§3.12): for a known browser that names its site, the items for that site
-/// ([`super::sign_in`], https; the browser's frame is its top document); else the items for the app itself.
+/// ([`super::sign_in`]), of the scheme it says; where it says none, those of the https site, and the picker says that
+/// the connection is not known before the person picks one ([`Connection::Unknown`]); else the items for the app itself. The site is that of the page or frame whose fields
+/// the request fills, and no other's (`AutofillRules.kt` `inFocus`), so it is the top document and the frame here.
 pub fn for_request(
     package: &str,
     certificates: &[String],
@@ -247,9 +277,10 @@ pub fn for_request(
 ) -> Vec<Candidate> {
     match trusted_web_domain(package, certificates, web_domain) {
         Some(domain) => {
-            let scheme = match web_scheme {
-                Some("http") => "http",
-                _ => "https",
+            let connection = Connection::of(web_scheme);
+            let scheme = match connection {
+                Connection::Http => "http",
+                Connection::Https | Connection::Unknown => "https",
             };
             let url = format!("{scheme}://{domain}/");
             super::sign_in(&url, &url, items)

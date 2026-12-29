@@ -1333,6 +1333,23 @@ fn a_rule_is_tried_on_recent_mail_without_acting() {
         ],
     );
     assert_eq!(ids(&unsaved), ["R3", "R2"]);
+    // ASVS 1.3.12: a pattern is matched in linear time, by the matcher that takes no look-around, so one is refused when the
+    // rule is saved or tried (with a script's RegExp it would be taken, and a pattern such as (a+)+$ not end)
+    let pattern = |value: &str| {
+        [
+            ("emailAccountId", text(&account)),
+            ("conditionList", conditions(&[("subject", "matches", value)])),
+        ]
+    };
+    assert_eq!(ids(&ok("test#EmailRule", &pattern(r"^INVOICE \d$"))), ["R3", "R1"]);
+    assert_eq!(ids(&ok("test#EmailRule", &pattern("(e+)+$"))), Vec::<String>::new());
+    // an escaped angle bracket is the character, as it was, not the start of a word
+    assert_eq!(ids(&ok("test#EmailRule", &pattern(r"\<invoice"))), Vec::<String>::new());
+    refused(
+        "test#EmailRule",
+        &pattern("invoice(?= 3)"),
+        "is not a regular expression",
+    );
     refused(
         "test#EmailRule",
         &[

@@ -96,7 +96,7 @@ fn telemetry_deferred_refresh_keeps_stable_ids_and_ordinary_write_visibility() {
         backend.get_document(&mapping, "retry-stable").unwrap().unwrap()["body"],
         Value::string("retried replacement")
     );
-    backend.checked("POST", &format!("{index}/_refresh"), None).unwrap();
+    backend.refresh(&mapping).unwrap();
     let page = backend.search(&mappings, &SearchRequest::new(Query::MatchAll)).unwrap();
     assert_eq!(page.total, 2, "retry must replace one stable id, not duplicate it");
     assert_eq!(page.hits.iter().filter(|hit| hit.id == "retry-stable").count(), 1);
@@ -362,6 +362,36 @@ fn query_strings_compile_to_query_string_and_nested() {
         json!([{"combinedName.keyword": {"order": "desc", "missing": "_last", "mode": "max", "unmapped_type": "keyword"}}])
     );
     assert_eq!(body["track_total_hits"], json!(true));
+}
+
+#[test]
+fn words_that_leave_fields_out_name_the_other_fields() {
+    let mapping = sales();
+    let words = |names: &[&str]| {
+        let fields = TextFields::AllBut(names.iter().map(ToString::to_string).collect());
+        query_json(
+            &mapping,
+            &Query::Text {
+                terms: "12".into(),
+                fields,
+                kind: TextMatch::Prefix,
+            },
+        )
+    };
+    let query = words(&["itemSaleTotal", "issuances"]);
+    let fields = &query["query_string"]["fields"];
+    let expected = [
+        "orderId",
+        "productId",
+        "itemTypeEnumId",
+        "placedDate",
+        "statusId",
+        "combinedName",
+    ];
+    assert_eq!(fields, &json!(expected));
+    assert!(words(&["itemSaleTotal"])
+        .to_string()
+        .contains("issuances.issuedSaleTotal"));
 }
 
 #[test]

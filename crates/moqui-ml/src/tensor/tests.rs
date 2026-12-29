@@ -182,7 +182,7 @@ fn a_cat_with_empty_parts_is_held_to_candles_rules() {
 }
 
 /// i32 and i16 tensors are made and cast where they are, whole or empty: on candle's CUDA and Metal by their own fills and
-/// casts (upstream's #3870 and #4229 and the fork's own, plans/Candle-Upstream.md D), an empty one on Metal through the
+/// casts (upstream's #3870 and #4229 and the fork's own, plans/archive/Candle-Upstream.md D), an empty one on Metal through the
 /// host; the values are candle's CPU's either way.
 #[test]
 fn i32_and_i16_tensors_are_made_and_cast_on_their_device() {

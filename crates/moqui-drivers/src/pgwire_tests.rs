@@ -392,11 +392,19 @@ fn an_idle_connection_the_server_closed_reads_as_closed() {
     }
 }
 
-/// A server (or a proxy in the path) that asks for the password in clear text over plain TCP gets no password: the
-/// connect fails before a password message is written (plans/archive/Vault-Instances.md M1 review: an admin login would cross
+/// A server (or a proxy in the path) that asks for the password in clear text or as an MD5 digest over plain TCP gets
+/// neither: the connect fails before a password message is written (plans/archive/Vault-Instances.md M1 review: an admin login would cross
 /// the network in the clear).
 #[test]
-fn a_cleartext_password_is_not_sent_over_plain_tcp() {
+fn a_cleartext_or_md5_password_is_not_sent_over_plain_tcp() {
+    // AuthenticationCleartextPassword, and AuthenticationMD5Password with its salt
+    let md5 = [&5_i32.to_be_bytes()[..], b"salt"].concat();
+    for (asked, named) in [(3_i32.to_be_bytes().to_vec(), "clear text"), (md5, "MD5 digest")] {
+        refused_over_plain_tcp(asked, named);
+    }
+}
+
+fn refused_over_plain_tcp(asked: Vec<u8>, named: &str) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = std::thread::spawn(move || {
@@ -405,7 +413,7 @@ fn a_cleartext_password_is_not_sent_over_plain_tcp() {
         tcp.read_exact(&mut len).unwrap();
         let mut startup = vec![0u8; u32::from_be_bytes(len) as usize - 4];
         tcp.read_exact(&mut startup).unwrap();
-        tcp.write_all(&message(b'R', &3_i32.to_be_bytes())).unwrap();
+        tcp.write_all(&message(b'R', &asked)).unwrap();
         // whatever comes back before the client closes
         let mut rest = Vec::new();
         let _ = tcp.read_to_end(&mut rest);
@@ -420,12 +428,10 @@ fn a_cleartext_password_is_not_sent_over_plain_tcp() {
     let refused = Wire::connect(&endpoint, "moqui", "moqui", Some("the-admin-password"), None)
         .err()
         .unwrap();
-    assert!(refused.message().contains("clear text"), "{refused}");
+    assert!(refused.message().contains(named), "{refused}");
+    // no password message, so neither the password nor a digest of it: at most the client's Terminate as it closes
     let rest = server.join().unwrap();
-    assert!(
-        !rest.windows(18).any(|window| window == b"the-admin-password"),
-        "{rest:?}"
-    );
+    assert!(rest.is_empty() || rest == message(b'X', &[]), "{rest:?}");
 }
 
 #[test]

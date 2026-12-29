@@ -14,6 +14,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: agent-code:interface/AgentSocket agent-code:process/RunCommand -->
     <service verb="dispatch" noun="Command" type="rust" location="moqui_code::services::dispatch_command"
             transaction="ignore">
         <description>Run one Agent Code command (plans/agent-code/02-Orchestration.md section 1) for the current user,

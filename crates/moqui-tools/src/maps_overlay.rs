@@ -17,14 +17,17 @@
 //! shapefile), at a resource location or given as text or bytes, read and checked there and answered as a sanitized
 //! GeoJSON FeatureCollection in WGS84 with its feature count, bounds, CRS and notes. It writes nothing. It reads any
 //! location it is given, so no group is granted it: the overlay services (MapOverlays.js) call it after their own
-//! check of the caller's drive access.
+//! check of the caller's drive access. Large files are read in turns ([`Turns`]).
 
 use std::collections::BTreeMap;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use moqui_lib::error::Error as LibError;
 use moqui_lib::geo::overlay::{convert_overlay_with, OverlayFormat, OverlayLimits};
 use moqui_lib::geo::proj::Registry;
 use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::sync::{lock, wait_timeout};
 
 use moqui_core::context::ExecutionContext;
 use moqui_core::entity::EntityFacade;
@@ -34,6 +37,94 @@ use crate::group_db::{flag, text, Out};
 /// The largest overlay when the caller names none, and the window a file is read in.
 const DEFAULT_MAX_BYTES: u64 = 10 * 1024 * 1024;
 const READ_WINDOW: usize = 1024 * 1024;
+
+/// The size from which a file is read in a turn, and what each byte of a zip counts for, as its members are larger.
+const LARGE_BYTES: usize = 1024 * 1024;
+const ZIP_BYTES: usize = 16;
+/// The large files read at once on this server: a file's document may take many times its size in memory.
+const AT_ONCE: usize = 2;
+/// The large files of one user, and of all, that are read or wait: a map gets its several large overlays one after
+/// another, and requests of other kinds keep workers.
+const MOST_OF_A_USER: usize = 6;
+const MOST: usize = 10;
+/// How long a file waits for its turn before its reader is told to try again.
+const TURN_WAIT: Duration = Duration::from_secs(20);
+
+/// The turns large files are read in: [`AT_ONCE`] together, of different users.
+struct Turns {
+    state: Mutex<TurnState>,
+    freed: Condvar,
+}
+
+/// The users whose files are read now, and those whose files wait, a user once for each file.
+struct TurnState {
+    reading: Vec<String>,
+    waiting: Vec<String>,
+}
+
+static TURNS: Turns = Turns::new();
+
+impl Turns {
+    const fn new() -> Self {
+        Self {
+            state: Mutex::new(TurnState {
+                reading: Vec::new(),
+                waiting: Vec::new(),
+            }),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// A turn for a file of `user_id`'s, held until it is dropped; `None` when too many wait already, or none came free
+    /// within `patience`.
+    fn take(&self, user_id: &str, patience: Duration) -> Option<Turn<'_>> {
+        let until = Instant::now() + patience;
+        let mut state = lock(&self.state);
+        let of_user = |users: &[String]| users.iter().filter(|other| *other == user_id).count();
+        if state.reading.len() + state.waiting.len() >= MOST
+            || of_user(&state.reading) + of_user(&state.waiting) >= MOST_OF_A_USER
+        {
+            return None;
+        }
+        state.waiting.push(user_id.to_string());
+        let mut is_free = state.reading.len() < AT_ONCE && of_user(&state.reading) == 0;
+        while !is_free {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            state = wait_timeout(&self.freed, state, left).0;
+            is_free = state.reading.len() < AT_ONCE && of_user(&state.reading) == 0;
+        }
+        remove_one(&mut state.waiting, user_id);
+        if !is_free {
+            return None;
+        }
+        state.reading.push(user_id.to_string());
+        Some(Turn {
+            turns: self,
+            user_id: user_id.to_string(),
+        })
+    }
+}
+
+struct Turn<'t> {
+    turns: &'t Turns,
+    user_id: String,
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        remove_one(&mut lock(&self.turns.state).reading, &self.user_id);
+        self.turns.freed.notify_all();
+    }
+}
+
+fn remove_one(users: &mut Vec<String>, user_id: &str) {
+    if let Some(at) = users.iter().position(|other| other == user_id) {
+        users.swap_remove(at);
+    }
+}
 
 pub(crate) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
     use moqui_core::rust_service;
@@ -153,9 +244,10 @@ pub(crate) const FORMATS_READ: &str = "GeoJSON, TopoJSON, EsriJSON, GPX, KML, GM
 /// `convert#Overlay`. In: `location`, `text` or `bytes` (one of them), `format` (an MLF_ enum ID, or by `fileName`'s
 /// extension), `maxBytes`, `maxFeatures`, `summaryOnly` (no `geojson` text). Out: `valid`; when not, `reasonCode` and
 /// `reason` (FORMAT_UNKNOWN, NOT_FOUND, NOT_READ, NOT_TEXT, or the reader's: TOO_LARGE, NOT_PARSED, NOT_FORMAT,
-/// CRS_UNSUPPORTED, TOO_MANY_FEATURES, NO_FEATURES); when it is, `format`, `featureCount`, `rejectedCount`, `bounds`
-/// [west, south, east, north], `crs` with `transform` (what converting it to WGS84 did, empty for WGS84), `notes`, `size`
-/// and `geojson`. A CRS of the projection registry ([`projection_registry`]) is converted, any other refused.
+/// CRS_UNSUPPORTED, TOO_MANY_FEATURES, NO_FEATURES; BUSY when a large file got no turn); when it is, `format`,
+/// `featureCount`, `rejectedCount`, `bounds` [west, south, east, north], `crs` with `transform` (what converting it to
+/// WGS84 did, empty for WGS84), `notes`, `size` and `geojson`. A CRS of the projection registry
+/// ([`projection_registry`]) is converted, any other refused.
 pub(crate) fn convert_overlay_service(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
@@ -193,6 +285,24 @@ pub(crate) fn convert_overlay_service(
             ),
         );
     }
+    let size = content.len().saturating_mul(if format == OverlayFormat::Shapefile {
+        ZIP_BYTES
+    } else {
+        1
+    });
+    let _turn = if size >= LARGE_BYTES {
+        let user_id = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        let Some(turn) = TURNS.take(&user_id, TURN_WAIT) else {
+            return refusal(
+                out,
+                "BUSY",
+                "the server is reading other large map files: try again in a moment",
+            );
+        };
+        Some(turn)
+    } else {
+        None
+    };
     let limits = OverlayLimits {
         max_bytes: usize::try_from(max_bytes).unwrap_or(usize::MAX),
         max_features: usize::try_from(max_features).unwrap_or(usize::MAX),
@@ -229,10 +339,11 @@ pub(crate) fn convert_overlay_service(
         Value::I64(i64::try_from(content.len()).unwrap_or(i64::MAX)),
     );
     if !flag(parameters, "summaryOnly") {
-        out.insert(
-            "geojson".to_string(),
-            Value::string(serde_json::to_string(&overlay.feature_collection()).unwrap_or_default()),
-        );
+        out.insert("geojson".to_string(), Value::string(overlay.geojson()));
     }
     Ok(out)
 }
+
+#[cfg(test)]
+#[path = "maps_overlay_tests.rs"]
+mod tests;

@@ -29,7 +29,8 @@
 //! with at most two posts at once to one host, a short connect timeout and a time budget per round, so a dead
 //! receiver holds up only its own configs. A failure waits 1 min, 5 min, 30 min, then 2 h, up to `max-attempts` in
 //! all; a row that never got through is failed and the next one goes. A task takes at most 10 configs and a caller 50;
-//! a config lasts 7 days, after which the thread removes it with its notifications (and delivered or failed
+//! a config goes with its waiting notifications once the access that asked for it has ended, looked at before each is
+//! made and before each is sent ([`super::access`]); it lasts 7 days, after which the thread removes it with its notifications (and delivered or failed
 //! notifications of that age), once an hour.
 
 use std::collections::{HashMap, VecDeque};
@@ -48,11 +49,13 @@ use serde_json::{json, Value as Json};
 use super::ops::{self, Ctx, Follow, Projector, TaskRow};
 use super::types::{self, A2aError, PushIn};
 use super::{Failure, Origin};
+use crate::agent_watch::endpoint;
+use crate::remote_member::{self, Kind};
 use crate::run::{self, in_tx, now_millis, quietly, stamp};
 use crate::{int_of, millis_of, text_of};
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
-use moqui_core::entity::{EntityFacade, EntityValue};
+use moqui_core::entity::{EntityFacade, EntityFind, EntityValue};
 
 const CONFIG: &str = "moqui.agent.AgentPushConfig";
 const DELIVERY: &str = "moqui.agent.AgentPushDelivery";
@@ -132,19 +135,19 @@ pub(crate) fn check_url(factory: &ExecutionContextFactory, url: &str) -> Result<
     if url.len() > 2000 {
         return Err(A2aError::invalid_params("the push URL is longer than 2000 characters"));
     }
+    if crate::remote::origin_of(url).is_none_or(|origin| origin.ends_with(":0")) {
+        return Err(A2aError::invalid_params(
+            "the port of the push URL must be a number from 1 to 65535",
+        ));
+    }
     let llm = crate::facade(factory);
     let conf = &llm.conf().a2a.push;
     let allowed = allowed_host(factory, &host);
     if scheme == "http" && !conf.allow_http && !allowed {
         return Err(A2aError::invalid_params("the push URL must be https"));
     }
-    if !allowed {
-        let internal = host == "localhost"
-            || host.ends_with(".localhost")
-            || moqui_lib::http::host_address(url).is_some_and(moqui_lib::http::internal_address);
-        if internal {
-            return Err(A2aError::invalid_params("the push URL must be a public address"));
-        }
+    if !allowed && crate::remote::named_internal(url, &host) {
+        return Err(A2aError::invalid_params("the push URL must be a public address"));
     }
     Ok(())
 }
@@ -153,32 +156,43 @@ pub(crate) fn check_url(factory: &ExecutionContextFactory, url: &str) -> Result<
 fn config_json(row: &EntityValue) -> Json {
     let mut config =
         json!({"id": text_of(row, "pushConfigId"), "taskId": text_of(row, "agentRunId"), "url": text_of(row, "url")});
-    if let Some(scheme) = settings(row).0.map(|(scheme, _)| scheme) {
+    let stored = stored_settings(row).unwrap_or(Json::Null);
+    if let Some(scheme) = settings(&stored).0.map(|(scheme, _)| scheme) {
         config["authentication"] = json!({"scheme": scheme});
     }
     config
 }
 
-/// The headers a config sends beside its authentication (`authenticationJson`'s `headers`, encrypted): a remote chat
-/// member's wake ([`enqueue`]), never an A2A client's config.
-fn extra_headers(row: &EntityValue) -> Vec<(String, String)> {
-    text_of(row, "authenticationJson")
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .and_then(|stored| stored.get("headers").and_then(Json::as_object).cloned())
+/// A config's stored settings (`authenticationJson`, encrypted): its authentication, headers, base URL and access; null
+/// when it has none.
+///
+/// # Errors
+///
+/// They could not be decrypted: nothing is sent, and the config is not taken for one with none.
+fn stored_settings(row: &EntityValue) -> Result<Json, Error> {
+    Ok(row
+        .secret_text("authenticationJson")?
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or(Json::Null))
+}
+
+/// The headers of a config's `stored` settings, sent beside its authentication: a wake's ([`enqueue`]), never an A2A
+/// client's config.
+fn extra_headers(stored: &Json) -> Vec<(String, String)> {
+    stored
+        .get("headers")
+        .and_then(Json::as_object)
         .map(|headers| {
             headers
-                .into_iter()
-                .filter_map(|(name, value)| value.as_str().map(|value| (name, value.to_string())))
+                .iter()
+                .filter_map(|(name, value)| value.as_str().map(|value| (name.clone(), value.to_string())))
                 .collect()
         })
         .unwrap_or_default()
 }
 
-/// A config's authentication and the base URL its links are made with (`authenticationJson`, encrypted).
-fn settings(row: &EntityValue) -> (Option<(String, Option<String>)>, Option<String>) {
-    let stored = text_of(row, "authenticationJson")
-        .and_then(|text| serde_json::from_str::<Json>(&text).ok())
-        .unwrap_or(Json::Null);
+/// The authentication of a config's `stored` settings, and the base URL its links are made with.
+fn settings(stored: &Json) -> (Option<(String, Option<String>)>, Option<String>) {
     let authentication = stored.get("scheme").and_then(Json::as_str).map(|scheme| {
         (
             scheme.to_string(),
@@ -189,6 +203,31 @@ fn settings(row: &EntityValue) -> (Option<(String, Option<String>)>, Option<Stri
         authentication,
         stored.get("baseUrl").and_then(Json::as_str).map(str::to_string),
     )
+}
+
+/// Whether the access that asked for a task's config still stands. A wake has a rule of its own ([`Owner::wanted`]).
+fn still_asked(factory: &ExecutionContextFactory, config: &EntityValue) -> Result<bool, Error> {
+    if Owner::of(config).is_some() {
+        return Ok(true);
+    }
+    let stored = stored_settings(config)?;
+    let user_id = text_of(config, "userId").unwrap_or_default();
+    super::access::Access::of_json(&user_id, stored.get("access")).stands(factory)
+}
+
+/// Remove a config with its notifications, its access having ended.
+fn drop_config(facade: &EntityFacade, config_id: &str) -> Result<(), Error> {
+    tracing::info!("the A2A push config {config_id} is removed: the access that asked for it has ended");
+    in_tx(facade, || {
+        for entity in [DELIVERY, CONFIG] {
+            facade
+                .find(entity)?
+                .eq("pushConfigId", Value::string(config_id))
+                .disable_authz()
+                .delete_all()?;
+        }
+        Ok(())
+    })
 }
 
 fn new_id() -> Result<String, Error> {
@@ -265,6 +304,9 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
                 settings["scheme"] = json!(scheme);
                 settings["credentials"] = json!(credentials);
             }
+            if let Some(credential) = ctx.caller.access().credential_json() {
+                settings["access"] = credential;
+            }
             row.set("authenticationJson", Value::string(settings.to_string()));
             row.update(facade)?;
             Ok(Ok(config_json(&row)))
@@ -274,9 +316,76 @@ pub(crate) fn create(ctx: &Ctx<'_>, task: &TaskRow, push: &PushIn) -> Result<Jso
     stored.map_err(Failure::A2a)
 }
 
-/// A post that is no task's update: a remote chat member's wake (docs/ai/Assist.md "Remote members"). It goes through
-/// the outbox as a task's notification does (the URL's checks, no redirect, an internal address refused at connect
-/// time, the retries), as a config of its own with one notification.
+/// What a post that is no task's update wakes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Owner {
+    /// A remote chat member, for this turn (`AgentPushConfig.remoteTurnId`).
+    Turn(String),
+    /// An agent outside, for a change of what it watches, at the endpoint of its connection (`agentWatchId`,
+    /// `wakeEndpointId`).
+    Watch { watch_id: String, endpoint_id: String },
+}
+
+/// How a wake that may go is sent, and for a watch the last change it is of.
+pub(crate) struct Wanted {
+    pub kind: Kind,
+    pub change_seq: i64,
+}
+
+impl Owner {
+    /// None for the config of a task.
+    fn of(config: &EntityValue) -> Option<Self> {
+        if let Some(turn_id) = text_of(config, "remoteTurnId") {
+            return Some(Self::Turn(turn_id));
+        }
+        Some(Self::Watch {
+            watch_id: text_of(config, "agentWatchId")?,
+            endpoint_id: text_of(config, "wakeEndpointId").unwrap_or_default(),
+        })
+    }
+
+    /// Whether its wake may still go to `url`, asked before each try; `None`: it may not.
+    fn wanted(
+        &self,
+        factory: &Arc<ExecutionContextFactory>,
+        facade: &EntityFacade,
+        url: &str,
+    ) -> Result<Option<Wanted>, Error> {
+        match self {
+            Self::Turn(turn_id) => {
+                let kind = remote_member::wake_still_wanted(facade, turn_id, url)?;
+                Ok(kind.map(|kind| Wanted { kind, change_seq: 0 }))
+            }
+            Self::Watch { watch_id, endpoint_id } => {
+                endpoint::still_wanted(factory, facade, watch_id, endpoint_id, url)
+            }
+        }
+    }
+
+    /// Why a wake that may not go any more was not sent.
+    fn unwanted(&self) -> &'static str {
+        match self {
+            Self::Turn(_) => "the turn ended, or the remote member's endpoint changed",
+            Self::Watch { .. } => {
+                "the watch or its connection ended, its wake endpoint changed, or another wake was of the same"
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for Owner {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Turn(turn_id) => write!(out, "turn {turn_id}"),
+            Self::Watch { watch_id, .. } => write!(out, "agent watch {watch_id}"),
+        }
+    }
+}
+
+/// A post that is no task's update: a remote chat member's wake (docs/ai/Assist.md "Remote members"), or that of an
+/// agent outside for what it watches (docs/ai/MCP.md "Being woken"). It goes through the outbox as a task's notification
+/// does (the URL's checks, no redirect, an internal address refused at connect time, the retries), as a config of its
+/// own with one notification.
 pub(crate) struct Outgoing<'a> {
     pub url: &'a str,
     /// Sent as `X-A2A-Notification-Token`.
@@ -286,8 +395,7 @@ pub(crate) struct Outgoing<'a> {
     /// Other headers.
     pub headers: &'a [(&'a str, &'a str)],
     pub payload: &'a Json,
-    /// The turn it wakes (`AgentPushConfig.remoteTurnId`).
-    pub remote_turn_id: &'a str,
+    pub owner: &'a Owner,
 }
 
 /// Put `outgoing` in the outbox: a config of no task and its one notification, due now. Out: the config's id, for
@@ -323,7 +431,13 @@ pub(crate) fn enqueue(
         config.set("url", Value::string(outgoing.url));
         config.set("token", outgoing.token.map_or(Value::Null, Value::string));
         config.set("authenticationJson", Value::string(settings.to_string()));
-        config.set("remoteTurnId", Value::string(outgoing.remote_turn_id));
+        match outgoing.owner {
+            Owner::Turn(turn_id) => config.set("remoteTurnId", Value::string(turn_id)),
+            Owner::Watch { watch_id, endpoint_id } => {
+                config.set("agentWatchId", Value::string(watch_id));
+                config.set("wakeEndpointId", Value::string(endpoint_id));
+            }
+        }
         config.set("createdDate", stamp(now_millis()));
         config.create(facade)?;
         let mut row = facade.make_value(DELIVERY)?;
@@ -345,7 +459,7 @@ pub(crate) fn enqueue(
 ///
 /// The rows cannot be read or written.
 pub(crate) fn send_now(
-    factory: &ExecutionContextFactory,
+    factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     config_id: &str,
 ) -> Result<bool, Error> {
@@ -362,6 +476,52 @@ pub(crate) fn send_now(
     };
     let conf = crate::facade(factory).conf().a2a.push.clone();
     deliver_one(factory, facade, &config, &row, &conf)
+}
+
+/// Fail what waits to be sent of the configs `config_ids`, the stored bodies redacted: what it would go to was changed or
+/// removed. Out: the configs of those it failed.
+///
+/// # Errors
+///
+/// The rows cannot be read or written.
+pub(crate) fn fail_waiting(facade: &EntityFacade, config_ids: Vec<Value>, why: &str) -> Result<Vec<String>, Error> {
+    let waiting = |find: EntityFind| {
+        find.condition(Condition::is_null("deliveredDate"))
+            .condition(Condition::is_null("failedDate"))
+            .disable_authz()
+    };
+    let mut failed = Vec::new();
+    if config_ids.is_empty() {
+        return Ok(failed);
+    }
+    let rows = waiting(
+        facade
+            .find(DELIVERY)?
+            .condition(Condition::is_in("pushConfigId", config_ids)),
+    )
+    .list()?;
+    for row in rows.values() {
+        let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
+        let ended = waiting(
+            facade
+                .find(DELIVERY)?
+                .eq("agentPushDeliveryId", Value::string(delivery_id)),
+        )
+        .update_all([
+            ("failedDate".to_string(), stamp(now_millis())),
+            ("lastError".to_string(), Value::string(why)),
+            (
+                "payloadJson".to_string(),
+                Value::string(remote_member::redact_tokens(
+                    &text_of(row, "payloadJson").unwrap_or_default(),
+                )),
+            ),
+        ])?;
+        if ended > 0 {
+            failed.push(text_of(row, "pushConfigId").unwrap_or_default());
+        }
+    }
+    Ok(failed)
 }
 
 /// `CreateTaskPushNotificationConfig`.
@@ -506,9 +666,9 @@ struct Pusher {
     state: Mutex<PushState>,
 }
 
-/// Start the push thread of this node, once, while the A2A server is on, or the MCP server, whose remote chat members
-/// are woken through the outbox ([`enqueue`]): a [`tick`] every second until the factory goes. A round that fails is
-/// logged and the next one tries again.
+/// Start the push thread of this node, once, while the A2A server is on, or the MCP server, whose remote chat members and
+/// watching agents outside are woken through the outbox ([`enqueue`]): a [`tick`] every second until the factory goes. A
+/// round that fails is logged and the next one tries again.
 pub fn start(factory: &Arc<ExecutionContextFactory>) {
     if !(super::enabled(factory) || crate::mcp::enabled(factory)) || factory.entity().is_none() {
         return;
@@ -685,7 +845,7 @@ fn project(factory: &ExecutionContextFactory, facade: &EntityFacade, state: &mut
 const PUSHED: [&str; 3] = ["run.state", "worker.waiting", "worker.ended"];
 
 /// The outbox rows of a config's [`PUSHED`] events after `cursor`. Out: the new cursor, or `None` when the config is
-/// gone.
+/// gone, or goes now with the access that asked for it.
 fn project_config(
     factory: &ExecutionContextFactory,
     facade: &EntityFacade,
@@ -701,6 +861,10 @@ fn project_config(
     else {
         return Ok(None);
     };
+    if !still_asked(factory, &config)? {
+        drop_config(facade, config_id)?;
+        return Ok(None);
+    }
     let created = config.get("createdDate").and_then(millis_of).unwrap_or(0);
     let events = facade
         .find(RUN_EVENT)?
@@ -711,7 +875,7 @@ fn project_config(
         .limit(PROJECT_PAGE)
         .disable_authz()
         .list()?;
-    let base_url = settings(&config)
+    let base_url = settings(&stored_settings(&config)?)
         .1
         .unwrap_or_else(|| super::card::base_url(factory, &Origin::default()));
     let mut projector = Projector::new(Follow::of(task, &base_url));
@@ -851,7 +1015,7 @@ pub(crate) fn due_heads(waiting: &[Waiting], now: i64) -> Vec<Waiting> {
 }
 
 /// The head row of `config_id`, when there is one and it is due.
-fn head_of(facade: &EntityFacade, config_id: &str, now: i64) -> Result<Option<EntityValue>, Error> {
+pub(crate) fn head_of(facade: &EntityFacade, config_id: &str, now: i64) -> Result<Option<EntityValue>, Error> {
     let head = facade
         .find(DELIVERY)?
         .eq("pushConfigId", Value::string(config_id))
@@ -1011,8 +1175,8 @@ fn deliver(factory: &Arc<ExecutionContextFactory>, facade: &EntityFacade, deadli
 }
 
 /// Send one row when it is due and this node claims it. Out: whether it got through.
-fn deliver_one(
-    factory: &ExecutionContextFactory,
+pub(crate) fn deliver_one(
+    factory: &Arc<ExecutionContextFactory>,
     facade: &EntityFacade,
     config: &EntityValue,
     row: &EntityValue,
@@ -1026,6 +1190,13 @@ fn deliver_one(
     {
         return Ok(false);
     }
+    // what cannot be read leaves the notification for its next round
+    if !still_asked(factory, config)? {
+        drop_config(facade, &text_of(config, "pushConfigId").unwrap_or_default())?;
+        return Ok(false);
+    }
+    let stored = stored_settings(config)?;
+    let token = config.secret_text("token")?;
     let delivery_id = text_of(row, "agentPushDeliveryId").unwrap_or_default();
     let attempts = int_of(row, "attemptCount").unwrap_or(0);
     let timeout = Duration::from_secs(conf.timeout.max(1));
@@ -1040,8 +1211,11 @@ fn deliver_one(
             .disable_authz()
             .one()?;
         let Some(mut row) = row else { return Ok(0) };
-        let delivered = row.get("deliveredDate").is_some_and(|value| !value.is_null());
-        if delivered || int_of(&row, "attemptCount").unwrap_or(0) != attempts {
+        // failed meanwhile: what it was for changed
+        let ended = ["deliveredDate", "failedDate"]
+            .iter()
+            .any(|field| row.get(field).is_some_and(|value| !value.is_null()));
+        if ended || int_of(&row, "attemptCount").unwrap_or(0) != attempts {
             return Ok(0);
         }
         if row
@@ -1064,21 +1238,21 @@ fn deliver_one(
         return Ok(false);
     }
     let url = text_of(config, "url").unwrap_or_default();
-    // a remote chat member's wake: only while its turn is open and its endpoint is still on at this URL; its stored
-    // body keeps no live token once it is delivered or fails for good
-    let remote_turn = text_of(config, "remoteTurnId");
+    // a wake: only while what it is for is open and its endpoint is still on at this URL; its stored body keeps no live
+    // token once it is delivered or fails for good
+    let owner = Owner::of(config);
     let redacted = || {
-        Value::string(crate::remote_member::redact_tokens(
+        Value::string(remote_member::redact_tokens(
             &text_of(row, "payloadJson").unwrap_or_default(),
         ))
     };
-    let mut routine = false;
-    if let Some(turn_id) = &remote_turn {
-        let wanted = match crate::remote_member::wake_still_wanted(facade, turn_id, &url) {
+    let mut wanted = None;
+    if let Some(owner) = &owner {
+        let asked = match owner.wanted(factory, facade, &url) {
             Ok(wanted) => wanted,
             // a read that failed leaves the wake for its next try, its attempt not counted
             Err(error) => {
-                tracing::error!("whether the wake of turn {turn_id} may go could not be read: {error}");
+                tracing::error!("whether the wake of {owner} may go could not be read: {error}");
                 in_tx(facade, || {
                     facade
                         .find(DELIVERY)?
@@ -1090,7 +1264,7 @@ fn deliver_one(
                 return Ok(false);
             }
         };
-        let Some(kind) = wanted else {
+        if asked.is_none() {
             in_tx(facade, || {
                 facade
                     .find(DELIVERY)?
@@ -1098,17 +1272,16 @@ fn deliver_one(
                     .disable_authz()
                     .update_all([
                         ("failedDate".to_string(), stamp(now_millis())),
-                        (
-                            "lastError".to_string(),
-                            Value::string("the turn ended, or the remote member's endpoint changed"),
-                        ),
+                        ("lastError".to_string(), Value::string(owner.unwanted())),
                         ("payloadJson".to_string(), redacted()),
                     ])
             })?;
-            crate::remote_member::wake_failed(facade, turn_id)?;
+            if let Owner::Turn(turn_id) = owner {
+                remote_member::wake_failed(facade, turn_id)?;
+            }
             return Ok(false);
-        };
-        routine = kind == crate::remote_member::Kind::Routine;
+        }
+        wanted = asked;
     }
     let open = scheme_host(&url).is_some_and(|(_, host)| allowed_host(factory, &host));
     let mut call = client(open)
@@ -1116,13 +1289,13 @@ fn deliver_one(
         .header("A2A-Version", types::VERSION)
         .text("application/json", text_of(row, "payloadJson").unwrap_or_default())
         .timeout(timeout);
-    if let Some(token) = text_of(config, "token") {
+    if let Some(token) = token {
         call = call.header("X-A2A-Notification-Token", token);
     }
-    if let (Some((scheme, Some(credentials))), _) = settings(config) {
+    if let (Some((scheme, Some(credentials))), _) = settings(&stored) {
         call = call.header("Authorization", format!("{scheme} {credentials}"));
     }
-    for (name, value) in extra_headers(config) {
+    for (name, value) in extra_headers(&stored) {
         call = call.header(&name, value);
     }
     let mut traced = moqui_core::outbound::ClientCall::start("POST", &url);
@@ -1146,14 +1319,12 @@ fn deliver_one(
     };
     let max_attempts = i64::from(conf.max_attempts.max(1));
     // a routine's fire is sent again only when it cannot have started a session (remote_member::routine_may_retry)
-    let no_retry = routine
-        && error.is_some()
-        && !crate::remote_member::routine_may_retry(
-            status,
-            outcome.as_ref().err().is_some_and(moqui_lib::http::never_sent),
-        );
+    let never_sent = outcome.as_ref().err().is_some_and(moqui_lib::http::never_sent);
+    let routine = wanted.as_ref().is_some_and(|wanted| wanted.kind == Kind::Routine);
+    let no_retry = routine && error.is_some() && !remote_member::routine_may_retry(status, never_sent);
+    let may_have_started = no_retry && remote_member::routine_may_have_started(status, never_sent);
     let error = error.map(|text| {
-        if no_retry {
+        if may_have_started {
             format!("{text}; not sent again: the routine may have started a session")
         } else {
             text
@@ -1171,14 +1342,29 @@ fn deliver_one(
                 .and_then(|(_, value)| value.trim().parse::<i64>().ok())
         })
         .map(|seconds| seconds.clamp(0, 86_400) * 1000);
-    let gives_up = attempt >= max_attempts || no_retry;
+    let of_watch = matches!(owner, Some(Owner::Watch { .. }));
+    let gives_up = attempt >= max_attempts || no_retry || (of_watch && endpoint::refuses(status));
+    let mut paused = None;
     in_tx(facade, || {
+        // before the row says that it is over: another wake of the watch waits for that
+        if let (Some(Owner::Watch { watch_id, endpoint_id }), Some(wanted)) = (&owner, &wanted) {
+            let came = match &error {
+                None => endpoint::Came::Delivered,
+                Some(text) if !gives_up => endpoint::Came::Again { text },
+                Some(text) => endpoint::Came::Failed {
+                    text,
+                    status,
+                    may_have_started,
+                },
+            };
+            paused = endpoint::came_of(facade, (watch_id, endpoint_id), &delivery_id, wanted.change_seq, came)?;
+        }
         let mut fields = vec![(
             "lastStatus".to_string(),
             status.map_or(Value::Null, |status| Value::I64(i64::from(status))),
         )];
         let ends = error.is_none() || gives_up;
-        if ends && remote_turn.is_some() {
+        if ends && owner.is_some() {
             fields.push(("payloadJson".to_string(), redacted()));
         }
         match &error {
@@ -1201,10 +1387,13 @@ fn deliver_one(
             .update_all(fields)
     })?;
     // a remote member's wake that failed for good closes its turn: the next message for the member is a new turn
-    if let (Some(turn_id), Some(_)) = (&remote_turn, &error) {
+    if let (Some(Owner::Turn(turn_id)), Some(_)) = (&owner, &error) {
         if gives_up {
-            crate::remote_member::wake_failed(facade, turn_id)?;
+            remote_member::wake_failed(facade, turn_id)?;
         }
+    }
+    if let Some(paused) = paused {
+        endpoint::say_paused(factory, &paused);
     }
     match error {
         None => Ok(true),

@@ -15,6 +15,7 @@ along with this software (see the LICENSE.md file). If not, see
 <!-- The global Constitution for reading: where it comes from, its title and provenance, each rule with its description and
     references in a chosen language (a reference opens in the app's reference dialog when its origin is trusted). An
     editor starts the instance's own document here (Customize) or goes back to the shipped one (Reset). -->
+<!-- hemp: tools:outline/Constitution -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Rules" default-menu-index="1">
     <parameter name="locale"/>
@@ -57,12 +58,14 @@ along with this software (see the LICENSE.md file). If not, see
             <container-dialog id="CustomizeDialog" button-text="Customize" icon="sym_o_edit" type="primary" width="560"
                     title="Customize the Constitution" condition="canEdit &amp;&amp; cons.customized != 'Y'">
                 <label text="This instance gets its own copy of the shipped Constitution, which you can then edit. Organizations with their own document keep it." type="p"/>
+                <!-- hemp: tools:outline/Constitution#eqeqn -->
                 <form-single name="CustomizeForm" transition="customize">
                     <field name="submitButton"><default-field title="Customize"><submit/></default-field></field></form-single>
             </container-dialog>
             <container-dialog id="ResetDialog" button-text="Reset" icon="sym_o_restart_alt" type="danger" width="560"
                     title="Use the shipped Constitution" condition="canEdit &amp;&amp; cons.customized == 'Y'">
                 <label text="This instance's own Constitution is removed and the shipped one applies to every agent run that starts from now on. The trusted reference origins stay as they are." type="p"/>
+                <!-- hemp: tools:outline/Constitution#eqeqn -->
                 <form-single name="ResetForm" transition="reset">
                     <field name="expectedHash" from="cons.globalHash"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Use the shipped Constitution"><submit type="danger"/></default-field></field></form-single>

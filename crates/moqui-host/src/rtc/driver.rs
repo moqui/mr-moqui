@@ -24,10 +24,21 @@
 //! the room's other nodes too (kind `roomFrame`), and the origin passes a leg node's on to the other leg nodes. A link
 //! that is lost puts the leg node's legs on the reconnect path (`mediaLost`); one the origin refused sends them back to
 //! the call's node (`note#MediaEvent` `relayRefused`) the same way; one the origin closed (the call ended) ends them.
+//! Each node keeps which legs of a room are connected, from the `participant` frames, and tells a leg that joins; a
+//! leg node asks the origin too (`participantQuery`), as a leg connected there before the room was linked. As a link goes
+//! down, the legs heard of over it are no longer connected here.
+//!
+//! What a leg last said of itself is kept with the room for the life of the call ([`Said`]): its `mute`, and its raised
+//! hand with its place in the order the hands went up (`handOrder`), which the call's media node alone gives, so that
+//! every page has the same. A leg that joins later is told both of each leg connected, and everyone again of one that
+//! comes back. A leg node sends its legs' hands to the call's node and tells nobody before that node has answered.
 //!
 //! The direct path (plans/archive/Comms-Messaging.md §8.3 item 15): a leg bound for it has a route here and no SFU peer; its
 //! `peer` frames go to the room's other direct leg only ([`peer_frame`]), and the room's frames (`mute`, notices) reach it
 //! as any leg's do. Its first `join` with an offer, when the call moves to the media server, makes its SFU peer.
+//!
+//! The voices of places (`place_voices.rs`) have a thread and an engine of their own, and here only the socket: a datagram
+//! that is theirs, or none of the calls', is handed on ([`PlaceVoices`]).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
@@ -40,11 +51,14 @@ use std::time::{Duration, Instant};
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::notify::{TopicMessage, RTC_SIGNAL};
 use moqui_lib::object::Value;
-use moqui_rtc::{Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source};
+use moqui_rtc::{
+    is_of_link, Layer, LegKey, Proto, RelayMessage, RelayRole, Sfu, SfuConfig, SfuError, SfuEvent, SfuOutput, Source,
+};
 use serde_json::{json, Value as Json};
 
 use super::media::Media;
-use super::tcp::{self, Streams};
+use super::place_voices::{OfCalls, PlaceVoices};
+use super::tcp::{self, Frame, Streams};
 use super::{Command, NoticeKind};
 
 /// Revokes a leg's TURN credential (the embedded TURN server, when there is one).
@@ -54,6 +68,13 @@ pub(super) type Revoke = Box<dyn Fn(&str) + Send>;
 const MAX_WAIT: Duration = Duration::from_millis(5);
 /// The largest datagram read.
 const DATAGRAM: usize = 2_048;
+/// The commands, and the datagrams of ICE-TCP connections, taken in one turn at most: each turn then runs the media,
+/// sends what is due and takes the UDP datagrams that came, at most [`UDP_A_TURN`].
+const COMMANDS_A_TURN: usize = 64;
+const TCP_A_TURN: usize = 4;
+/// Many, so that those of a leg that floods, which the SFU drops at once ([`SfuConfig::leg_packets_per_second`]), are out of
+/// the socket's buffer before it is full and the others' are lost there.
+const UDP_A_TURN: usize = 64;
 /// SDP larger than this is refused.
 const MAX_SDP: usize = 64 * 1024;
 /// The `mute`, `hand`, `reaction` and `unpublish` frames a leg may send at once, and how many a second it gets back
@@ -133,18 +154,76 @@ impl RelayBucket {
     }
 }
 
+/// What the legs of a room last said of themselves, kept until each leaves the call. A leg node (W7) keeps of another
+/// node's leg only what it said while that leg is connected: it hears nothing of it while its link is down, and is told
+/// again with the leg.
+#[derive(Default)]
+struct Said {
+    /// Each leg's last `mute`, as it was relayed.
+    mutes: BTreeMap<String, Json>,
+    /// The raised hands, each with its number.
+    hands: BTreeMap<String, u64>,
+    /// The hands raised in the call so far: the next one's number is one more, and none is given twice.
+    raised: u64,
+}
+
+impl Said {
+    /// The number of the hand `leg` raises: its own while it is up, else the next.
+    fn raise(&mut self, leg: &str) -> u64 {
+        if let Some(order) = self.hands.get(leg) {
+            return *order;
+        }
+        self.raised += 1;
+        self.hands.insert(leg.to_string(), self.raised);
+        self.raised
+    }
+
+    /// Keep what a relayed `mute` or `hand` frame says of the leg it is `from`; any other frame says nothing here.
+    fn keep(&mut self, frame: &Json) {
+        let Some(leg) = frame["from"].as_str() else {
+            return;
+        };
+        match frame["rtc"].as_str() {
+            Some("mute") => {
+                self.mutes.insert(leg.to_string(), frame.clone());
+            }
+            Some("hand") => match frame["handOrder"].as_u64().filter(|_| frame["raised"] == true) {
+                Some(order) => {
+                    self.hands.insert(leg.to_string(), order);
+                    self.raised = self.raised.max(order);
+                }
+                None => {
+                    self.hands.remove(leg);
+                }
+            },
+            _ => {}
+        }
+    }
+
+    /// The frames that tell of `leg`: its `mute`, and its hand while it is up.
+    fn of(&self, leg: &str) -> Vec<Json> {
+        let hand = self.hands.get(leg).map(|order| hand_frame(leg, Some(*order)));
+        self.mutes.get(leg).cloned().into_iter().chain(hand).collect()
+    }
+}
+
 struct Driver<'a> {
     factory: &'a Arc<ExecutionContextFactory>,
     own: String,
     sfu: Sfu,
     routes: HashMap<LegKey, LegRoute>,
     /// The ICE-TCP address browsers are told, and the connections' streams.
-    tcp: Option<(SocketAddr, Streams)>,
+    tcp: Option<(SocketAddr, Streams, Receiver<Frame>)>,
     revoke: Option<Revoke>,
     /// The consumers' taps and the injected legs.
     media: Media,
     /// The frames each leg gets when it joins: the rooms' recording and captions notices.
     notices: RoomNotices,
+    /// The legs of each room whose media is connected, here (`None`) and on the room's other nodes as their `participant`
+    /// frames told, with the node whose link told it: a leg that joins later is told of each.
+    connected: HashMap<String, BTreeMap<String, Option<String>>>,
+    /// What the legs of each room said of themselves: who is muted, whose hand is up.
+    said: HashMap<String, Said>,
     stages: HashMap<String, Json>,
     follows: HashMap<String, Json>,
     /// The rooms whose host let guests watch the Assist presenter.
@@ -154,6 +233,9 @@ struct Driver<'a> {
     origins: HashMap<String, String>,
     /// The most legs of one paired node's calls at once (`edge@call-legs-per-pairing`, E16); 0 for no cap.
     pairing_legs: usize,
+    voices: Arc<PlaceVoices>,
+    /// The addresses that are the calls' own, which no line is given.
+    of_calls: OfCalls,
 }
 
 /// The default of `edge@call-legs-per-pairing`: the legs at once of one local node's calls on an edge node's media node.
@@ -172,15 +254,16 @@ fn pairing_legs() -> usize {
 }
 
 /// The SFU's work counters ([`moqui_rtc::SfuStats`]) as the driver last copied them, for the telemetry gauges
-/// `moqui.rtc.sfu.*` (plans/archive/High-Level-Review.md HL-008): datagrams received and accepted, accept checks, drives, drive
+/// `moqui.rtc.sfu.*` (plans/archive/High-Level-Review.md HL-008): datagrams received, accepted and over a leg's allowance, accept checks, drives, drive
 /// passes and peer polls, each a running total. The driver owns the SFU, so it copies them at most once a second.
 #[derive(Default)]
-struct SfuGauges([std::sync::atomic::AtomicU64; 6]);
+struct SfuGauges([std::sync::atomic::AtomicU64; 7]);
 
 /// The gauge names, in the order of [`SfuGauges`].
-const SFU_GAUGES: [&str; 6] = [
+const SFU_GAUGES: [&str; 7] = [
     "moqui.rtc.sfu.received",
     "moqui.rtc.sfu.accepted",
+    "moqui.rtc.sfu.over_allowance",
     "moqui.rtc.sfu.accept_checks",
     "moqui.rtc.sfu.drives",
     "moqui.rtc.sfu.drive_passes",
@@ -213,6 +296,7 @@ impl SfuGauges {
         let values = [
             stats.received,
             stats.accepted,
+            stats.over_allowance,
             stats.accept_checks,
             stats.drives,
             stats.drive_passes,
@@ -229,16 +313,25 @@ impl SfuGauges {
 pub(super) fn run(
     factory: &Arc<ExecutionContextFactory>,
     socket: UdpSocket,
-    public: SocketAddr,
     own: String,
     commands: Receiver<Command>,
     revoke: Option<Revoke>,
+    voices: Arc<PlaceVoices>,
     stop: &AtomicBool,
 ) {
-    let config = SfuConfig {
+    let public = voices.public;
+    let mut config = SfuConfig {
         udp_candidates: vec![public],
         ..SfuConfig::default()
     };
+    let packets = moqui_core::context::conf_env::setting("media-server@leg-packets-per-second");
+    match packets.trim().parse() {
+        Ok(packets) => config.leg_packets_per_second = packets,
+        Err(_) => tracing::warn!(
+            "media-server@leg-packets-per-second \"{packets}\" is not a number: {} are taken",
+            config.leg_packets_per_second
+        ),
+    }
     let mut driver = Driver {
         factory,
         own,
@@ -248,12 +341,16 @@ pub(super) fn run(
         revoke,
         media: Media::default(),
         notices: RoomNotices::default(),
+        connected: HashMap::new(),
+        said: HashMap::new(),
         stages: HashMap::new(),
         follows: HashMap::new(),
         presenter_guests: std::collections::HashSet::new(),
         ink: HashMap::new(),
         origins: HashMap::new(),
         pairing_legs: pairing_legs(),
+        voices,
+        of_calls: OfCalls::default(),
     };
     let mut buf = vec![0u8; DATAGRAM];
     let gauges = SfuGauges::register(factory);
@@ -267,31 +364,54 @@ pub(super) fn run(
             copied = Instant::now();
         }
         let turn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            while let Ok(command) = commands.try_recv() {
+            // a bounded part of what waits, so that media goes on whatever comes in
+            let mut more = true;
+            for _ in 0..COMMANDS_A_TURN {
+                let Ok(command) = commands.try_recv() else {
+                    more = false;
+                    break;
+                };
                 if matches!(command, Command::Stop) {
                     return false;
                 }
                 driver.command(command);
             }
+            more |= driver.tcp_frames();
             driver.media.turn(&mut driver.sfu, Instant::now());
             let next = driver.flush(&socket);
             let next = driver.media.next_due().map_or(next, |due| due.min(next));
             let wait = next
                 .saturating_duration_since(Instant::now())
                 .clamp(Duration::from_millis(1), MAX_WAIT);
-            let _ = socket.set_read_timeout(Some(wait));
-            match socket.recv_from(&mut buf) {
-                Ok((n, source)) => {
-                    let now = Instant::now();
-                    driver.sfu.handle_receive(now, Proto::Udp, source, public, &buf[..n]);
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                    ) => {}
-                Err(e) => tracing::debug!("call media socket read failed: {e}"),
+            // with more waiting, only a UDP datagram already here is taken
+            if more {
+                let _ = socket.set_nonblocking(true);
+            } else {
+                let _ = socket.set_read_timeout(Some(wait));
             }
+            // the first is waited for, the rest are those already here
+            for _ in 0..UDP_A_TURN {
+                let received = socket.recv_from(&mut buf);
+                if !more {
+                    more = socket.set_nonblocking(true).is_ok();
+                }
+                match received {
+                    Ok((n, source)) => driver.udp_datagram(source, public, &buf[..n]),
+                    Err(e) => {
+                        if !matches!(
+                            e.kind(),
+                            ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                        ) {
+                            tracing::debug!("call media socket read failed: {e}");
+                        }
+                        break;
+                    }
+                }
+                if !more {
+                    break;
+                }
+            }
+            let _ = socket.set_nonblocking(false);
             let now = Instant::now();
             if now >= next {
                 driver.sfu.handle_timeout(now);
@@ -310,13 +430,51 @@ pub(super) fn run(
 }
 
 impl Driver<'_> {
+    fn udp_datagram(&mut self, source: SocketAddr, public: SocketAddr, data: &[u8]) {
+        let now = Instant::now();
+        // of a link to another media node, wherever it comes from: never a leg's nor a voice's
+        if is_of_link(data) {
+            self.sfu.handle_receive(now, Proto::Udp, source, public, data);
+            return;
+        }
+        let is_voice = self.voices.knows(Proto::Udp, source, data);
+        if is_voice || !self.sfu.handle_receive(now, Proto::Udp, source, public, data) {
+            self.voices.datagram(source, !self.of_calls.has(source, now), data);
+        } else {
+            self.of_calls.took(source, data, now);
+        }
+    }
+
+    /// Hands the SFU the next [`TCP_A_TURN`] datagrams of the ICE-TCP connections: whether more may wait.
+    fn tcp_frames(&mut self) -> bool {
+        for _ in 0..TCP_A_TURN {
+            let Some((addr, _, frames)) = &self.tcp else {
+                return false;
+            };
+            let (addr, Ok(frame)) = (*addr, frames.try_recv()) else {
+                return false;
+            };
+            let is_voice = self.voices.knows(Proto::Tcp, frame.conn.from, &frame.data);
+            if is_voice
+                || !self
+                    .sfu
+                    .handle_receive(Instant::now(), Proto::Tcp, frame.conn.from, addr, &frame.data)
+            {
+                self.voices.tcp_datagram(frame);
+            } else {
+                frame.done(true);
+            }
+        }
+        true
+    }
+
     /// Sends the SFU's datagrams and handles its events; the time of its next timeout.
     fn flush(&mut self, socket: &UdpSocket) -> Instant {
         loop {
             match self.sfu.poll_output() {
                 SfuOutput::Transmit(t) => {
                     if t.proto == Proto::Tcp {
-                        if let Some((_, streams)) = &self.tcp {
+                        if let Some((_, streams, _)) = &self.tcp {
                             tcp::send(streams, t.destination, &t.contents);
                         }
                     } else if let Err(e) = socket.send_to(&t.contents, t.destination) {
@@ -361,6 +519,43 @@ impl Driver<'_> {
                 frame,
                 notice,
             } => {
+                if self.sfu.room_ended(&room) {
+                    // on its way as the call ended: nothing of the room is kept again
+                    return;
+                }
+                if frame["rtc"] == "participantQuery" {
+                    // a leg node's leg joined: the legs connected here and on the other leg nodes
+                    let connected: Vec<&String> =
+                        self.connected.get(&room).into_iter().flat_map(BTreeMap::keys).collect();
+                    let said: Vec<Json> = connected.iter().flat_map(|leg| self.said_of(&room, leg)).collect();
+                    let answer = json!({"rtc":"participantState","leg":frame["leg"],"connected":connected,"said":said});
+                    self.send_node(&from, room_frame_body(&self.own, &from, &room, None, &answer, None));
+                    return;
+                }
+                if frame["rtc"] == "participantState" {
+                    let leg = frame["leg"].as_str().unwrap_or_default();
+                    let legs = frame["connected"].as_array().into_iter().flatten();
+                    let connected = self.connected.entry(room.clone()).or_default();
+                    for other in legs.filter_map(Json::as_str) {
+                        // the answer has this node's own legs too
+                        connected.entry(other.to_string()).or_insert_with(|| Some(from.clone()));
+                    }
+                    // of its own legs this node knows the last word, which may be on its way to the one that answers
+                    let own = |one: &Json| {
+                        one["from"]
+                            .as_str()
+                            .is_some_and(|leg| connected.get(leg) == Some(&None))
+                    };
+                    let said = self.said.entry(room.clone()).or_default();
+                    for one in frame["said"].as_array().into_iter().flatten().filter(|one| !own(one)) {
+                        said.keep(one);
+                    }
+                    let key = LegKey::new(&room, leg);
+                    if let Some(generation) = self.routes.get(&key).map(|r| r.generation) {
+                        self.connected_to(&key, generation);
+                    }
+                    return;
+                }
                 if frame["rtc"] == "followQuery" {
                     if let Some(latest) = self.follows.get(&room) {
                         let answer = json!({"rtc":"followState","leg":frame["leg"],"latest":latest});
@@ -424,20 +619,29 @@ impl Driver<'_> {
                         return;
                     }
                 }
+                if frame["rtc"] == "hand" {
+                    // a leg node's leg, to the call's node: numbered and told to all; from the call's node: told here
+                    let leg = frame["from"].as_str().unwrap_or_default().to_string();
+                    if self.origins.contains_key(&room) {
+                        self.tell_hand(&room, &leg, frame, Some(&from));
+                    } else {
+                        self.number_hand(&room, &leg, frame["raised"] == true);
+                    }
+                    return;
+                }
+                if frame["rtc"] == "mute" {
+                    self.said.entry(room.clone()).or_default().keep(&frame);
+                }
                 if let Some((kind, keep)) = notice {
                     self.notices.set(&room, kind, keep.then(|| frame.clone()));
                 }
+                self.note_participant(&room, &frame, Some(&from));
                 self.spread(&room, except.as_deref(), frame, notice, Some(&from));
             }
-            Command::TcpIn { from, data } => {
-                if let Some((addr, _)) = &self.tcp {
-                    let addr = *addr;
-                    self.sfu.handle_receive(Instant::now(), Proto::Tcp, from, addr, &data);
-                }
-            }
-            Command::Tcp { addr, streams } => {
+            Command::Tcp { addr, streams, frames } => {
                 self.sfu.set_tcp_candidates(vec![addr]);
-                self.tcp = Some((addr, streams));
+                self.voices.set_tcp(addr, Arc::clone(&streams));
+                self.tcp = Some((addr, streams, frames));
             }
             Command::CloseLeg { room, leg } => {
                 if let Some(revoke) = &self.revoke {
@@ -455,20 +659,20 @@ impl Driver<'_> {
                         json!({"rtc": "ended", "callLegId": leg, "reason": "left"}),
                     );
                 }
-                self.spread(
-                    &room,
-                    None,
-                    json!({"rtc": "participant", "callLegId": leg, "connected": false}),
-                    None,
-                    None,
-                );
+                // left the call, not only without its connection: what it said of itself goes with it
+                let gone = json!({"rtc": "participant", "callLegId": leg, "connected": false, "left": true});
+                self.note_participant(&room, &gone, None);
+                self.spread(&room, None, gone, None, None);
             }
             Command::Keyframes { room } => self.sfu.request_keyframes(Instant::now(), &room),
             Command::CloseRoom { room } => {
                 self.sfu.close_room(Instant::now(), &room);
                 self.media.room_closed(&room);
                 self.notices.room_closed(&room);
+                self.connected.remove(&room);
+                self.said.remove(&room);
                 self.stages.remove(&room);
+                self.presenter_guests.remove(&room);
                 self.follows.remove(&room);
                 self.ink.remove(&room);
                 self.origins.remove(&room);
@@ -502,8 +706,7 @@ impl Driver<'_> {
                 } else {
                     self.presenter_guests.remove(&room);
                 }
-                let browser = self.stages.get(&room).is_some_and(|f| f["stage"]["kind"] == "browser");
-                self.sfu.set_members_screen_only(&room, browser && !guests);
+                self.present_stage(&room);
             }
             Command::RoomNotice {
                 room,
@@ -731,8 +934,20 @@ impl Driver<'_> {
                             "message": "too many frames for the others in the call: wait a moment"});
                         return self.reply(&route, room, refused);
                     }
-                    if let Some(relay) = relayed_frame(op, leg, frame) {
-                        self.spread(room, Some(leg), relay, None, None);
+                    let relay = relayed_frame(op, leg, frame);
+                    match (relay, op, self.origins.get(room)) {
+                        // the call's media node numbers it, and tells this node's legs too
+                        (Some(relay), "hand", Some(origin)) => {
+                            self.send_node(origin, room_frame_body(&self.own, origin, room, None, &relay, None));
+                        }
+                        (Some(relay), "hand", None) => self.number_hand(room, leg, relay["raised"] == true),
+                        (Some(relay), ..) => {
+                            if op == "mute" {
+                                self.said.entry(room.to_string()).or_default().keep(&relay);
+                            }
+                            self.spread(room, Some(leg), relay, None, None);
+                        }
+                        (None, ..) => {}
                     }
                     Ok(None)
                 }
@@ -764,10 +979,9 @@ impl Driver<'_> {
             self.sfu.set_guest_video_recipient(&key, frame["boundGuest"] == true);
             // a newer stage of the join goes to the whole room, this leg with it
             let sent = frame.get("boundStage").is_some_and(|stage| self.stage(room, stage));
+            // Joining can create or replace the SFU room after the stage and its grant arrived.
+            self.present_stage(room);
             if let Some(stage) = self.stages.get(room) {
-                // Joining can create or replace the SFU room after the grant arrived.
-                self.sfu
-                    .set_presentation(room, screen_leg(stage), stage["stage"]["kind"] == "follow");
                 if !sent {
                     self.to_leg(&key, generation, stage.clone());
                 }
@@ -795,6 +1009,149 @@ impl Driver<'_> {
             for notice in self.notices.of(room) {
                 self.to_leg(&key, generation, notice);
             }
+            // the legs already connected: those this node knows, and on a leg node those the call's media node knows
+            // (a leg that connected before this node linked the room was told only to the nodes it had then)
+            self.connected_to(&key, generation);
+            // a page that comes back hears that its own hand is still up
+            if self.said.get(room).is_some_and(|said| said.hands.contains_key(leg)) {
+                self.tell_own_hand(&key);
+            }
+            if let Some(origin) = self.origins.get(room) {
+                let frame = json!({"rtc":"participantQuery","leg":leg});
+                self.send_node(origin, room_frame_body(&self.own, origin, room, None, &frame, None));
+            }
+        }
+    }
+
+    /// The hand of `leg` goes up or down, on the call's media node: it gets its number, and everyone is told.
+    fn number_hand(&mut self, room: &str, leg: &str, raised: bool) {
+        let said = self.said.entry(room.to_string()).or_default();
+        let order = raised.then(|| said.raise(leg));
+        self.tell_hand(room, leg, hand_frame(leg, order), None);
+    }
+
+    /// A hand with its number, kept and told to the room's legs, to those of its other nodes (but `from`), and to its own
+    /// page with no `from`, as that page's own state.
+    fn tell_hand(&mut self, room: &str, leg: &str, frame: Json, from: Option<&str>) {
+        self.said.entry(room.to_string()).or_default().keep(&frame);
+        self.tell_own_hand(&LegKey::new(room, leg));
+        self.spread(room, Some(leg), frame, None, from);
+    }
+
+    /// The page of the leg `key`, when it is here, hears of its own hand: its number, or that it is down.
+    fn tell_own_hand(&self, key: &LegKey) {
+        let Some(route) = self.routes.get(key) else { return };
+        let order = self.said.get(&*key.room).and_then(|said| said.hands.get(&*key.leg));
+        let mut frame = hand_frame(&key.leg, order.copied());
+        if let Some(o) = frame.as_object_mut() {
+            o.remove("from");
+        }
+        self.to_leg(key, route.generation, frame);
+    }
+
+    /// The frames that tell of `leg` in `room` ([`Said::of`]).
+    fn said_of(&self, room: &str, leg: &str) -> Vec<Json> {
+        self.said.get(room).map(|said| said.of(leg)).unwrap_or_default()
+    }
+
+    /// The `participant` frame of each other leg of the room connected now, to the leg `key`, each followed by what that
+    /// leg said of itself; and of the other leg of a call on the direct path, which no `participant` tells of, only that.
+    fn connected_to(&self, key: &LegKey, generation: u64) {
+        let Some(route) = self.routes.get(key).filter(|r| r.generation == generation) else {
+            return;
+        };
+        for other in self.connected.get(&*key.room).into_iter().flat_map(BTreeMap::keys) {
+            if other.as_str() != &*key.leg {
+                let frame = json!({"rtc": "participant", "callLegId": other, "connected": true, "to": &*key.leg});
+                self.reply(&route.route, &key.room, frame);
+                self.said_to(key, route, other);
+            }
+        }
+        let direct = |other: &LegKey, r: &LegRoute| r.direct && other.room == key.room && other.leg != key.leg;
+        for (other, _) in self.routes.iter().filter(|(other, r)| route.direct && direct(other, r)) {
+            self.said_to(key, route, &other.leg);
+        }
+    }
+
+    /// What `other` said of itself, to the leg `key` at `route`.
+    fn said_to(&self, key: &LegKey, route: &LegRoute, other: &str) {
+        for mut frame in self.said_of(&key.room, other) {
+            // `callLegId` names the leg it is of, as in a relayed frame
+            frame["to"] = json!(&*key.leg);
+            self.reply(&route.route, &key.room, frame);
+        }
+    }
+
+    /// A `participant` frame's leg is connected, or no longer, in the room's [`Self::connected`]: a leg of this node, or
+    /// one the node `from` told of.
+    fn note_participant(&mut self, room: &str, frame: &Json, from: Option<&str>) {
+        if frame["rtc"] != "participant" {
+            return;
+        }
+        let Some(leg) = frame["callLegId"].as_str() else {
+            return;
+        };
+        let mut forget = frame["left"] == true;
+        if frame["connected"] == true {
+            self.connected
+                .entry(room.to_string())
+                .or_default()
+                .insert(leg.to_string(), from.map(str::to_string));
+        } else {
+            if let Some(legs) = self.connected.get_mut(room) {
+                legs.remove(leg);
+                if legs.is_empty() {
+                    self.connected.remove(room);
+                }
+            }
+            forget |= from.is_some() && self.origins.contains_key(room);
+        }
+        if forget {
+            self.forget_said(room, leg);
+        }
+    }
+
+    fn forget_said(&mut self, room: &str, leg: &str) {
+        if let Some(said) = self.said.get_mut(room) {
+            said.mutes.remove(leg);
+            said.hands.remove(leg);
+        }
+    }
+
+    /// The room's link to `node` is gone: the legs that node told of are no longer connected here, which the legs here
+    /// and on the room's other nodes are told. Not `node` itself, which may have linked again and knows its own. A leg node
+    /// forgets what they said too: a hand that goes down meanwhile is not told here.
+    fn forget_legs_of(&mut self, room: &str, node: &str) {
+        let Some(legs) = self.connected.get_mut(room) else {
+            return;
+        };
+        let gone: Vec<String> = legs
+            .extract_if(.., |_, from| from.as_deref() == Some(node))
+            .map(|(leg, _)| leg)
+            .collect();
+        if legs.is_empty() {
+            self.connected.remove(room);
+        }
+        let leg_node = self.origins.get(room).is_some_and(|origin| origin == node);
+        for leg in gone {
+            if leg_node {
+                self.forget_said(room, &leg);
+            }
+            let frame = json!({"rtc": "participant", "callLegId": leg, "connected": false});
+            self.spread(room, None, frame, None, Some(node));
+        }
+    }
+
+    /// Tells the call's media node of the legs connected here, as this leg node's link to it is up: a new link in the
+    /// place of one still held there has it forget them ([`Self::forget_legs_of`]).
+    fn tell_origin_connected(&self, room: &str, node: &str) {
+        if self.origins.get(room).is_none_or(|origin| origin != node) {
+            return;
+        }
+        let own = self.connected.get(room).into_iter().flatten();
+        for (leg, _) in own.filter(|(_, from)| from.is_none()) {
+            let frame = json!({"rtc": "participant", "callLegId": leg, "connected": true});
+            self.send_node(node, room_frame_body(&self.own, node, room, Some(leg), &frame, None));
         }
     }
 
@@ -809,6 +1166,18 @@ impl Driver<'_> {
             let frame = json!({"rtc":"followQuery","leg":key.leg.as_ref()});
             self.send_node(origin, room_frame_body(&self.own, origin, room, None, &frame, None));
         }
+    }
+
+    /// The kept stage of `room` on its SFU room: whose screen is presented, and who gets it. The Assist presenter's
+    /// video reaches guests only when its host let them watch (plans/archive/Assist-Presenter.md §2.10).
+    fn present_stage(&mut self, room: &str) {
+        let Some(frame) = self.stages.get(room) else {
+            return;
+        };
+        let kind = &frame["stage"]["kind"];
+        self.sfu.set_presentation(room, screen_leg(frame), *kind == "follow");
+        let members_only = *kind == "browser" && !self.presenter_guests.contains(room);
+        self.sfu.set_members_screen_only(room, members_only);
     }
 
     /// A stage of the call services: kept and sent to the room's legs when it is newer than the one here (true).
@@ -840,13 +1209,8 @@ impl Driver<'_> {
         {
             self.follows.remove(room);
         }
-        self.sfu
-            .set_presentation(room, screen_leg(frame), frame["stage"]["kind"] == "follow");
-        // the Assist presenter's video reaches guests only when its host let them watch
-        // (plans/archive/Assist-Presenter.md §2.10)
-        let members_only = frame["stage"]["kind"] == "browser" && !self.presenter_guests.contains(room);
-        self.sfu.set_members_screen_only(room, members_only);
         self.stages.insert(room.to_string(), frame.clone());
+        self.present_stage(room);
         // The service sends to each participating media node after commit.
         self.to_room(room, None, frame.clone());
         true
@@ -967,13 +1331,13 @@ impl Driver<'_> {
             }
             SfuEvent::Connected { key, generation } => {
                 self.to_leg(&key, generation, json!({"rtc": "connected"}));
-                self.spread(
-                    &key.room,
-                    Some(&key.leg),
-                    json!({"rtc": "participant", "callLegId": &*key.leg, "connected": true}),
-                    None,
-                    None,
-                );
+                let connected = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": true});
+                self.note_participant(&key.room, &connected, None);
+                self.spread(&key.room, Some(&key.leg), connected, None, None);
+                // the pages forgot it while its connection was gone: they are told again what it had said
+                for frame in self.said_of(&key.room, &key.leg) {
+                    self.spread(&key.room, Some(&key.leg), frame, None, None);
+                }
                 super::note(
                     self.factory,
                     &key.room,
@@ -989,13 +1353,9 @@ impl Driver<'_> {
                 let current = self.routes.get(&key).is_some_and(|r| r.generation == generation);
                 if current {
                     self.to_leg(&key, generation, json!({"rtc": "mediaLost"}));
-                    self.spread(
-                        &key.room,
-                        Some(&key.leg),
-                        json!({"rtc": "participant", "callLegId": &*key.leg, "connected": false}),
-                        None,
-                        None,
-                    );
+                    let lost = json!({"rtc": "participant", "callLegId": &*key.leg, "connected": false});
+                    self.note_participant(&key.room, &lost, None);
+                    self.spread(&key.room, Some(&key.leg), lost, None, None);
                 }
             }
             SfuEvent::Track {
@@ -1027,7 +1387,10 @@ impl Driver<'_> {
                 self.to_room(&room, None, json!({"rtc": "activeSpeaker", "speaker": &*leg}));
             }
             SfuEvent::Relay { room, node, message } => self.send_relay(&room, &node, &message),
-            SfuEvent::RelayUp { room, node } => tracing::debug!("call {room}: relay link to {node} connected"),
+            SfuEvent::RelayUp { room, node } => {
+                tracing::debug!("call {room}: relay link to {node} connected");
+                self.tell_origin_connected(&room, &node);
+            }
             SfuEvent::RelayDown { room, node, reason } => self.relay_down(&room, &node, &reason),
             SfuEvent::Estimate { key, kbps } => {
                 let generation = self.routes.get(&key).map_or(0, |r| r.generation);
@@ -1047,15 +1410,17 @@ impl Driver<'_> {
 
     /// A room's link ended. For a leg node: lost, its legs reconnect (and link again), and a room with phone legs here
     /// links again at once; refused or unreachable (it never connected), they go back to the call's node as they
-    /// reconnect; closed by the origin (the call ended), they end. Nothing else is done for the others.
+    /// reconnect; closed by the origin (the call ended), they end. On either side the legs heard of over the link are no
+    /// longer connected; nothing else is done for the others.
     fn relay_down(&mut self, room: &str, node: &str, reason: &str) {
         let leg_node = self.origins.get(room).is_some_and(|origin| origin == node);
         tracing::info!("call {room}: relay link to {node} ended: {reason}");
+        if leg_node && reason == "ended" {
+            return self.command(Command::CloseRoom { room: room.to_string() });
+        }
+        self.forget_legs_of(room, node);
         if !leg_node {
             return;
-        }
-        if reason == "ended" {
-            return self.command(Command::CloseRoom { room: room.to_string() });
         }
         let pinned = reason.starts_with("refused") || reason == "unreachable";
         if reason != "lost" && !pinned {
@@ -1184,6 +1549,8 @@ impl Driver<'_> {
 
     /// A message to another node on `rtc-signal`, to that node only.
     fn send_node(&self, node: &str, body: Json) {
+        #[cfg(test)]
+        tests::sent_node(node, &body);
         let Some(facade) = self.factory.entity() else { return };
         let message = TopicMessage {
             origin_id: moqui_core::notify::origin_id().to_string(),
@@ -1278,6 +1645,15 @@ pub(super) fn relayed_frame(op: &str, leg: &str, frame: &Json) -> Option<Json> {
     o.insert("from".to_string(), Json::String(leg.to_string()));
     o.insert("callLegId".to_string(), Json::String(leg.to_string()));
     Some(relay)
+}
+
+/// The frame of the hand of `leg`: up with its number, or down.
+fn hand_frame(leg: &str, order: Option<u64>) -> Json {
+    let mut frame = json!({"rtc": "hand", "from": leg, "callLegId": leg, "raised": order.is_some()});
+    if let Some(order) = order {
+        frame["handOrder"] = json!(order);
+    }
+    frame
 }
 
 /// Whether a join with `generation` may replace what a leg holds here (its SFU peer's or its route's generation), as

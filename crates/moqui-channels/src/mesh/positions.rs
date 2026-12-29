@@ -118,7 +118,7 @@ pub fn advert(session: &Session, facade: &EntityFacade, key: &NodeKey) {
                 .unwrap_or_else(|| "taken".to_string())
         ),
         Some(Err(error)) => tracing::warn!("Mesh: an address's advert position was not filed: {error}"),
-        None => tracing::warn!("Mesh: an address's user {user} was not found"),
+        None => tracing::warn!("Mesh: an address's user {user} was not found, or their account is closed"),
     }
 }
 

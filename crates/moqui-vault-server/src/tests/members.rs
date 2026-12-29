@@ -25,8 +25,8 @@ use moqui_vault::vault::{self, Recipient, Signer};
 use serde_json::{json, Value as Json};
 
 use super::{
-    add_item, call, event_kinds, login, make_user, new_id, open_vault, setup, shared_vault, strong_login, sys, text,
-    Client,
+    add_item, call, event_kinds, login, make_user, new_id, open_vault, set_closed, setup, shared_vault, strong_login,
+    sys, text, Client,
 };
 
 /// The rotation `remover` makes to remove `removed`: the next entry, every item key rewrapped and each remaining
@@ -99,7 +99,7 @@ fn a_removed_member_has_no_wrap_and_a_write_at_the_old_key_version_is_refused() 
         .unwrap()
         .clone();
     let resealed = bob
-        .op(json!({ "op": "item_seal", "vault_id": vault_id, "item_id": first, "key_version": 1, "body": body.to_string() }))
+        .op(json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": first, "key_version": 1, "body": body.to_string() }))
         .unwrap();
     assert_eq!(resealed["new_item_key"], json!(true));
     bob.call(
@@ -159,7 +159,7 @@ fn a_removed_member_has_no_wrap_and_a_write_at_the_old_key_version_is_refused() 
 
     // a write at the old key version is refused, a new item too; at the new one it gets a new item key
     let old = alice
-        .op(json!({ "op": "item_seal", "vault_id": vault_id, "item_id": first, "key_version": 1, "body": "{}" }))
+        .op(json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": first, "key_version": 1, "body": "{}" }))
         .unwrap();
     let write = json!({ "vaultItemId": first, "expectedRevision": 2, "keyVersion": 1,
                         "wrappedItemKey": old["wrapped_item_key"], "bodyCipher": old["sealed_body"] });
@@ -495,4 +495,185 @@ fn a_demoted_managers_wraps_are_remade_in_the_same_change() {
     carol.check("alice");
     let opened = open_vault(&mut carol, &vault_id).unwrap();
     assert_eq!(opened["key_version"], json!(1));
+}
+
+/// A vault whose owner is removed counts for the manager who removed them, who can make room in it.
+#[test]
+fn a_removed_owners_vault_goes_to_the_manager_who_removed_them() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "manage")]);
+    open_vault(&mut bob, &vault_id).unwrap();
+    let removal = rotation(&mut bob, &vault_id, "alice");
+    bob.call("remove#VaultMember", removal).unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
+}
+
+/// An owner who no longer manages their vault hands it to the manager who demoted them, as a removal does.
+#[test]
+fn a_demoted_owners_vault_goes_to_the_manager_who_demoted_them() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "manage")]);
+    open_vault(&mut bob, &vault_id).unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("alice"));
+    let checks = bob.checks();
+    let members = json!([alice.member("write"), bob.member("manage")]);
+    let entry = bob
+        .op(
+            json!({ "op": "key_version_next", "entries": vault["entries"], "key_checks": checks, "members": members,
+                    "version": 1, "revision": 2 }),
+        )
+        .unwrap();
+    let to = |client: &Client| {
+        json!({ "op": "vault_key_wrap_member", "vault_id": vault_id, "key_version": 1, "member_user_id": client.user,
+                "member_key_id": client.key_id, "member_public": client.public, "key_checks": checks })
+    };
+    let (to_alice, to_bob) = (to(&alice), to(&bob));
+    let wrap = bob.op(to_alice).unwrap();
+    let rewrap = bob.op(to_bob).unwrap();
+    let demote = json!({ "vaultId": vault_id, "expectedRevision": vault["vault"]["revision"], "entry": entry,
+                         "wrap": wrap, "rewraps": [rewrap] });
+    // a manager whose account is closed manages nothing
+    login("bob");
+    set_closed(&facade, "bob", true);
+    let refused = call("add#VaultMember", demote.clone()).unwrap_err();
+    assert!(refused.contains("at least one manager"), "{refused}");
+    set_closed(&facade, "bob", false);
+    bob.call("add#VaultMember", demote).unwrap();
+    let vault = bob.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["vault"]["ownerUserId"], json!("bob"));
+}
+
+/// The vault notices of `user`, by their titles.
+fn notices(facade: &EntityFacade, user: &str) -> Vec<String> {
+    sys(|| {
+        let find = |entity: &str| facade.find(&format!("moqui.security.user.{entity}")).unwrap();
+        find("NotificationMessageUser")
+            .eq("userId", Value::string(user))
+            .list()
+            .unwrap()
+            .iter()
+            .filter_map(|row| {
+                find("NotificationMessage")
+                    .eq(
+                        "notificationMessageId",
+                        row.get("notificationMessageId").cloned().unwrap_or(Value::Null),
+                    )
+                    .eq("topic", Value::string("VaultMember"))
+                    .one()
+                    .unwrap()
+            })
+            .map(|row| super::super::common::field(&row, "titleText"))
+            .collect()
+    })
+}
+
+/// A member who leaves has nothing of the vault at once and its managers are told; the owner and the last manager
+/// cannot. The next removal takes them out of the signed list, and no other change is made before it.
+#[test]
+fn a_member_leaves_and_a_managers_removal_follows() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let mut carol = Client::new(&facade, "carol");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "write"), (&mut carol, "read")]);
+    let body = json!({ "v": 1, "type": "note", "name": "one", "fields": {} });
+    add_item(&mut alice, &vault_id, 1, &body);
+    let leave = |user: &str| {
+        strong_login(user, 0);
+        call("leave#Vault", json!({ "vaultId": vault_id }))
+    };
+    let owner = leave("alice").unwrap_err();
+    assert!(owner.contains("You own this vault"), "{owner}");
+
+    leave("bob").unwrap();
+    assert!(bob
+        .call("get#Vault", json!({ "vaultId": vault_id }))
+        .unwrap_err()
+        .contains("No vault"));
+    assert_eq!(bob.call("list#Vaults", json!({})).unwrap()["vaultList"], json!([]));
+    assert!(leave("bob").unwrap_err().contains("No vault"));
+    let told = notices(&facade, "alice");
+    assert!(told.len() == 1 && told[0].contains("bob Example left"), "{told:?}");
+    assert!(notices(&facade, "carol").is_empty());
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["leftUserIds"], json!(["bob"]));
+
+    // a new key whose list still names bob is refused; the removal of another member takes him out too
+    let mut kept = rotation(&mut alice, &vault_id, "carol");
+    assert!(alice
+        .call("remove#VaultMember", kept.clone())
+        .unwrap_err()
+        .contains("bob left this vault"));
+    kept["userId"] = json!("bob");
+    reopen(&mut alice);
+    open_vault(&mut alice, &vault_id).unwrap();
+    let removal = rotation(&mut alice, &vault_id, "bob");
+    alice.call("remove#VaultMember", removal).unwrap();
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    assert_eq!(vault["leftUserIds"], json!([]));
+    open_vault(&mut carol, &vault_id).unwrap();
+    assert!(event_kinds(&alice, &vault_id).contains(&"VeMemberLeft".to_string()));
+}
+
+/// A person whose account is closed shows so in the member list and their vaults' managers are told; they are sent
+/// nothing more.
+#[test]
+fn the_managers_are_told_of_a_members_closed_account() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut alice = Client::new(&facade, "alice");
+    let mut bob = Client::new(&facade, "bob");
+    let vault_id = shared_vault(&mut alice, &mut [(&mut bob, "read")]);
+    // of one user after a change, or of everyone by the daily check: told once either way
+    let tell = |parameters: Json| {
+        login("alice");
+        call("tell#VaultManagers", parameters).unwrap()["vaultCount"].clone()
+    };
+    assert_eq!(tell(json!({ "userId": "bob" })), json!(0));
+    assert_eq!(tell(json!({})), json!(0));
+    set_closed(&facade, "bob", true);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(tell(json!({ "userId": "bob" })), json!(0));
+    let told = notices(&facade, "alice");
+    assert!(
+        told.len() == 1 && told[0].contains("The account of bob Example") && told[0].contains("If it is still closed"),
+        "{told:?}"
+    );
+    set_closed(&facade, "bob", false);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(tell(json!({})), json!(0));
+    let told = notices(&facade, "alice");
+    assert!(told.iter().any(|title| title.contains("is open again")), "{told:?}");
+    set_closed(&facade, "bob", true);
+    assert_eq!(tell(json!({})), json!(1));
+    assert_eq!(notices(&facade, "alice").len(), 3);
+    let vault = alice.call("get#Vault", json!({ "vaultId": vault_id })).unwrap();
+    let closed: Vec<&Json> = vault["memberList"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|member| member["accountClosed"] == json!(true))
+        .map(|member| &member["userId"])
+        .collect();
+    assert_eq!(closed, [&json!("bob")]);
+    let checks = alice.checks();
+    let delivery = alice
+        .op(
+            json!({ "op": "delivery_send", "delivery_id": new_id("dlv"), "to_user_id": "bob", "to_key_id": bob.key_id,
+                    "to_public": bob.public, "purpose": "item", "value": "x", "key_checks": checks }),
+        )
+        .unwrap();
+    let refused = alice
+        .call("send#VaultDelivery", json!({ "delivery": delivery }))
+        .unwrap_err();
+    assert!(refused.contains("account is closed"), "{refused}");
 }

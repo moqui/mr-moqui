@@ -21,7 +21,8 @@
 //
 // The Offline screen's package transition sends the zip by ec.web.sendPinnedResourceResponse, its SHA-256 the strong tag,
 // by range, checking the owner on every request (packageAccess); a revision that is no longer the package's is 409, and
-// each download is recorded (MapPackageDownload) with the device's UserLoginKey when the request came signed in by one.
+// each download is recorded (MapPackageDownload) with the device's UserLoginKey when the request came signed in by one;
+// the account's Devices list shows each device's packages from those rows (devicePackages, get#DevicePackages).
 // The hourly clean (cleanPackages) removes the files of deleted packages and of packages not downloaded for
 // maps@package-keep-days.
 const PACKAGE = "moqui.maps.MapPackage"
@@ -63,9 +64,7 @@ const SPRITE_SUFFIXES = [".json", ".png", "@2x.json", "@2x.png"]
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
-const yes = value => value === true || value === "true" || value === "Y"
-const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+const {text, yes, refusal: refused, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const conf = selector => text(ec.factory.getConfValue(selector))
 const num = value => {
     if (value == null || value === "") return null
@@ -79,12 +78,6 @@ const millisOf = value => {
     const parsed = /^\d+$/.test(String(value)) ? Number(value) : Date.parse(String(value))
     return Number.isFinite(parsed) ? parsed : null
 }
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
 const maxBytes = () => (Number(conf("maps@package-max-bytes")) > 0 ? Number(conf("maps@package-max-bytes")) : DEFAULT_MAX_BYTES)
 const keepDays = () => (Number(conf("maps@package-keep-days")) > 0 ? Number(conf("maps@package-keep-days")) : DEFAULT_KEEP_DAYS)
 const userMaxBytes = () =>
@@ -778,6 +771,66 @@ function findPackages() {
     if (!text(ec.user.userId)) throw new Error(L("Sign in to read your offline maps"))
     const rows = Array.from(find(PACKAGE, {ownerUserId: ec.user.userId}).orderBy("-createdDate").limit(MAX_PACKAGES).list())
     return {packageList: rows.map(packageEntry)}
+}
+
+// ===== get#DevicePackages: the account's Devices list =====
+// The offline maps each of the signed-in user's devices downloaded (plans/archive/Maps-Offline.md §4): the user's own
+// downloads (MapPackageDownload) by a key of one of their own devices (get#UserDeviceKeys, which lists only theirs), of a
+// package they own that is still there, each package once a device at the newest revision it took, by name. A download
+// signed in otherwise (a browser) names no device and is not shown; another user's devices and downloads never are.
+function devicePackages() {
+    const userId = text(ec.user.userId)
+    if (!userId) return {devicePackageList: []}
+    const devices = probe("org.moqui.impl.UserServices.get#UserDeviceKeys", {}, null, false)
+    const keys = Array.from(devices?.deviceList || [])
+        .map(device => text(device.loginKey))
+        .filter(Boolean)
+    if (!keys.length) return {devicePackageList: []}
+    const downloads = Array.from(
+        ec.entity
+            .find(DOWNLOAD)
+            .condition("userId", userId)
+            .condition("userLoginKey", "in", keys)
+            .disableAuthz()
+            .useCache(false)
+            .list()
+    )
+    const packages = new Map(Array.from(find(PACKAGE, {ownerUserId: userId}).list()).map(row => [String(row.packageId), row]))
+    const byDevice = new Map()
+    for (const download of downloads) {
+        const row = packages.get(String(download.packageId))
+        if (!row) continue
+        const key = text(download.userLoginKey)
+        const held = byDevice.get(key) || new Map()
+        byDevice.set(key, held)
+        const revision = num(download.revision)
+        const known = held.get(String(row.packageId))
+        const last = millisOf(download.lastRequestDate) ?? millisOf(download.firstRequestDate)
+        // the newest revision the device took, and of one revision its last request
+        const newer = known && (known.revision > revision || (known.revision === revision && (known.lastRequestDate ?? 0) >= (last ?? 0)))
+        if (newer) continue
+        const packageRevision = num(row.revision)
+        held.set(String(row.packageId), {
+            packageId: String(row.packageId),
+            name: text(row.name),
+            revision,
+            packageRevision,
+            // built again since this device took it: the device holds the older revision until it downloads again
+            outdated: revision != null && packageRevision != null && revision < packageRevision,
+            lastRequestDate: last,
+            lastText: dateText(download.lastRequestDate ?? download.firstRequestDate)
+        })
+    }
+    return {
+        devicePackageList: keys
+            .filter(key => byDevice.has(key))
+            .map(key => ({
+                loginKey: key,
+                packageList: Array.from(byDevice.get(key).values()).sort(
+                    (left, right) => left.name.localeCompare(right.name) || left.packageId.localeCompare(right.packageId)
+                )
+            }))
+    }
 }
 
 // ===== build#Package: the MapPackageBuild job's run, as the owner =====
@@ -1597,6 +1650,7 @@ const operations = {
     cancelPackage,
     deletePackage,
     findPackages,
+    devicePackages,
     buildPackage,
     packageAccess,
     cleanPackages

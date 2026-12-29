@@ -92,7 +92,7 @@ Debian Policy 4.13 says a package should not use a convenience copy of code that
 | pdf.js | 6.4.299 | `libjs-pdf` 2.14.305 | needs a Debian update (large) |
 | Font Awesome | 4.7.0 | `fonts-font-awesome` 7.3.0, `fonts-fork-awesome` | move to Fork Awesome (4.7-compatible) or to FA 7 |
 | Material Icons | 1.13.14 | `fonts-material-design-icons-iconfont` | 1 |
-| Quasar, Tabulator, Tom Select, rrweb, SortableJS, OpenUI lang-core, qz-tray, Material Symbols, world-atlas | various | not packaged (`libjs-sortable` is old) | package each, or 2 from sources in the tarball |
+| Quasar, Tabulator, Tom Select, rrweb, SortableJS, OpenUI lang-core, Material Symbols, world-atlas | various | not packaged (`libjs-sortable` is old) | package each, or 2 from sources in the tarball |
 | matrix-sdk-crypto (WASM) | 18.9.0 | not packaged | build from its Rust source for wasm32 (its own crate tree), or make the feature optional |
 
 This is the second largest piece. The cheapest first step is to make the libraries that only some screens use optional in the Debian build, such as Mermaid, pdf.js, the matrix crypto, and rrweb. Each screen that uses one would then load it only when present. Quasar and Vue are the core and cannot be optional.
@@ -101,15 +101,15 @@ This is the second largest piece. The cheapest first step is to make the librari
 
 ### 5.1 What the developers asked for
 
-They asked for a build that keeps the embedded cluster management in the binary, but uses the binaries of Debian's `postgresql-18` package instead of the theseus archive. That is the Enterprise feature set plus embedded cluster management, without the archive. sid and forky both have `postgresql-18` 18.6-3, which matches our pinned 18.6.0, `postgresql-common` 293, and `postgresql-18-pgvector` 0.8.7.
+They asked for a build that keeps the embedded cluster management in the binary, but uses the binaries of Debian's `postgresql-18` package instead of the theseus archive. That is the Enterprise feature set plus embedded cluster management, without the archive. sid and forky both have `postgresql-18` 18.6-3, which is one release behind our pinned 18.7.0, `postgresql-common` 293, and `postgresql-18-pgvector` 0.8.7.
 
 ### 5.2 What the code does now
 
-`crates/moqui-drivers/src/embedded.rs` already runs the cluster from an install directory that it trusts and does not download into (`settings.installation_dir`, `trust_installation_dir = true`). The cluster listens on a Unix socket in its data directory with `listen_addresses` empty, so it does not collide with a system cluster on 5432. The archive comes in only through `include_bytes!` (`ARCHIVE`), `install()` (unpacking), `build.rs` (staging and the psql/readline check), and the libxml2 shim, which a Debian Postgres does not need.
+`crates/moqui-drivers/src/embedded.rs` already runs the cluster from an install directory that it trusts and does not download into (`settings.installation_dir`, `trust_installation_dir = true`). The cluster listens on a Unix socket in its data directory with `listen_addresses` empty, so it does not collide with a system cluster on 5432. The archive comes in only through `include_bytes!` (`ARCHIVE`), `install()` (unpacking) and `build.rs` (staging and the check of what the archive may not hold).
 
 ### 5.3 Changes
 
-- **Split the feature.** `embedded-postgres` would keep the cluster management. A new `bundled-postgres` feature would carry the archive, `build.rs` staging, `install()` and `xmlshim`. Lite and Maximal turn on both, and the Debian build turns on only `embedded-postgres`. Without `bundled-postgres`, the install directory comes from configuration with a build-time default: Debian's `/usr/lib/postgresql/18`, whose `bin/` has `initdb`, `pg_ctl` and `postgres`, and whose share directory is found by Postgres itself.
+- **Split the feature.** `embedded-postgres` would keep the cluster management. A new `bundled-postgres` feature would carry the archive, `build.rs` staging and `install()`. Lite and Maximal turn on both, and the Debian build turns on only `embedded-postgres`. Without `bundled-postgres`, the install directory comes from configuration with a build-time default: Debian's `/usr/lib/postgresql/18`, whose `bin/` has `initdb`, `pg_ctl` and `postgres`, and whose share directory is found by Postgres itself.
 - **Find the major at run time.** `SHIPPED_MAJOR` and `SHIPPED_VERSION` come from the build today. In the system build they come from the install directory (`bin/postgres --version`, or the `18` in the path).
 - **Major upgrades.** Debian moves to a new major in a later release, and `postgresql-common` leaves the old `postgresql-18` installed after a dist-upgrade. The code currently refuses a data directory of another major and does not run `pg_upgrade`. The Debian build needs one of these: Depends on `postgresql-18` exactly, changed in a deliberate upload that runs `pg_upgrade --link` from `/usr/lib/postgresql/18/bin` to the new major; or a `moqui db-upgrade` command that the postinst or the admin runs. The first is simpler and is what other Debian packages that pin a major do.
 - **The main cluster.** Installing `postgresql-18` makes and starts the `18/main` cluster unless `create_main_cluster = false` in `/etc/postgresql-common/createcluster.conf`. That is harmless to us, since we use a socket in our own data directory, but it is a second postmaster that an admin may not want. Document it in README.Debian. Do not edit `postgresql-common`'s conffile from our maintainer scripts; Policy forbids changing another package's conffile.

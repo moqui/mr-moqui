@@ -29,8 +29,8 @@
 // - a mail account's message (emailAccountId) is its sender's, in the Outbox of the mail client, which sends it again or takes
 //   it back; nothing here sends, settles or cancels it;
 // - a message a registered owner claims (moqui.server.MailOutcomeOwner: a component whose own ledger holds the attempts, such as
-//   Mantle's delivery ledger) is retried and reconciled by that owner's own service, with the owner's permission, or not at all;
-//   while an owner cannot be asked, no message is retried here;
+//   Mantle's delivery ledger) is retried and reconciled by that owner's own service, with the owner's permission, or not at all,
+//   and closed here only when the owner says it may be; while an owner cannot be asked, no message is retried here;
 // - any other stored message (a template's, sent by a service that keeps no ledger) is the mail service's own: a retry is
 //   send#EmailMessage of that same stored message, so its identity is kept and no second message is made.
 // Reading needs ADMIN_OPERATION_VIEW; with ADMIN_CONNECTION_VIEW alone (the integration administrator, who keeps the relays)
@@ -173,6 +173,7 @@ function ownerClaims(emailMessageIds) {
                 ownerStateText: text(claim.ownerStateText).slice(0, 120),
                 retryEligible: claim.retryEligible === true,
                 reconcileEligible: claim.reconcileEligible === true,
+                abandonEligible: claim.abandonEligible === true,
                 selfRetrying: claim.selfRetrying === true
             })
         }
@@ -219,7 +220,9 @@ function described(message, claim, unanswered, canManage, templates, userNames =
                 ? ec.l10n.localize("Its owner tries it again on its own.")
                 : settlement
                   ? ec.l10n.localize("Settled with its owner, which keeps its attempts: nothing is sent from here.")
-                  : ec.l10n.localize("Its owner keeps its attempts: nothing is sent from here.")
+                  : claim.abandonEligible
+                    ? ec.l10n.localize("It is not sent again from here: send it again from its own record, or close it.")
+                    : ec.l10n.localize("Its owner keeps its attempts: nothing is sent from here.")
         if (state === "uncertain" && !reconcileEligible) nextStep = ec.l10n.localize("Its owner reconciles it.")
     } else if (unanswered.length && (failed || state === "uncertain")) {
         // an owner that cannot be asked may hold this message: nothing is sent or settled here until it answers
@@ -266,10 +269,14 @@ function described(message, claim, unanswered, canManage, templates, userNames =
         ownerStateText: claim && !account ? claim.ownerStateText : null,
         retryEligible: canManage && retryEligible,
         reconcileEligible: canManage && reconcileEligible,
-        // a failed or uncertain message of the mail service's own may be closed, so it is not offered again; a settled one
-        // is already out of the way
+        // a failed or uncertain message of the mail service's own, or one whose owner says so, may be closed, so it is not
+        // offered again; a settled one is already out of the way
         abandonEligible:
-            canManage && !account && !claim && !unanswered.length && !settlement && (failed || state === "uncertain"),
+            canManage &&
+            !account &&
+            (claim ? claim.abandonEligible : !unanswered.length) &&
+            !settlement &&
+            (failed || state === "uncertain"),
         // an owner that cannot be asked may hold it: nothing of the mail service's own is acted on until it answers
         ownerUnavailable: !account && !claim && unanswered.length > 0,
         nextStep,
@@ -438,9 +445,10 @@ const answerOf = emailMessageId => {
     return {state: stateOf(after), revision: stamp(after)}
 }
 // An owner's own action on its message, by its registered service: its answer, read as data.
-function ownerAction(claim, emailMessageId, action, reason, key) {
+function ownerAction(claim, row, action, reason, key) {
     const asked = lib.callOwner(claim.recoverService, {
-        emailMessageId,
+        emailMessageId: row.emailMessageId,
+        expectedRevision: row.revision,
         ownerRef: claim.ownerRef,
         action,
         reason,
@@ -483,7 +491,7 @@ function retryMailOutcome(p) {
         if (row.signIn) return refused("SIGN_IN_MAIL", row.nextStep, {revision})
         if (row.ownerKind === "registered") {
             if (!row.retryEligible) return refused("OWNER_RETRIES", row.nextStep, {revision})
-            const done = ownerAction(claim, emailMessageId, "retry", lib.reasonText(p), key)
+            const done = ownerAction(claim, row, "retry", lib.reasonText(p), key)
             return Object.assign(done, answerOf(emailMessageId))
         }
         // the mail service's own: claimed first, at the revision read, then the same stored message is sent
@@ -569,9 +577,12 @@ function reconcileMailOutcome(p) {
         const owned = ownerRefusal(row, revision)
         if (owned) return owned
         if (row.ownerKind === "registered") {
-            if (resolution === "abandon" || !row.reconcileEligible) return refused("OWNER_RECONCILES", row.nextStep, {revision})
-            const done = ownerAction(claim, emailMessageId, settlements[resolution].ownerAction, reason, key)
-            if (!done.applied) return Object.assign(done, {revision})
+            if (resolution === "abandon" ? !row.abandonEligible : !row.reconcileEligible)
+                return refused("OWNER_RECONCILES", row.nextStep, {revision})
+            if (resolution !== "abandon") {
+                const done = ownerAction(claim, row, settlements[resolution].ownerAction, reason, key)
+                if (!done.applied) return Object.assign(done, {revision})
+            }
         } else if (resolution !== "abandon" && row.state !== "uncertain")
             return refused("NOT_UNCERTAIN", "Only a message that may have been sent is settled; this one was not sent", {
                 revision

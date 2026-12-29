@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The tools of the dev agent's workers (DevAideWorkerAgentData.xml has them and the last rule, which offers nothing else):
+    starting rows that an administrator may reorder or change (System > LLM > Tools > Policies), so seed-initial, as the dev
+    agent's are (DevAideAgentPolicyData.xml). An instance that had dev-aide before loads this file once. -->
+<entity-facade-xml type="seed-initial">
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_10" agentId="dev-explore" sequenceNum="10" toolPattern="artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_20" agentId="dev-explore" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_30" agentId="dev-explore" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_40" agentId="dev-explore" sequenceNum="40" toolPattern="vcs" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <!-- the rest of a result that was too long for an answer, and no screen or table that data reads too -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_50" agentId="dev-explore" sequenceNum="50" toolPattern="data:artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_10" agentId="dev-review" sequenceNum="10" toolPattern="artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_20" agentId="dev-review" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_30" agentId="dev-review" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_40" agentId="dev-review" sequenceNum="40" toolPattern="vcs" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_50" agentId="dev-review" sequenceNum="50" toolPattern="data:artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <!-- as reads: specs run in a container or on an unchanged tree, and a command brings no file back -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_60" agentId="dev-review" sequenceNum="60" toolPattern="run_specs" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_70" agentId="dev-review" sequenceNum="70" toolPattern="container" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <!-- the implementer writes in a worktree of its own: in Auto-approve its edits and commits there run free, as the manager's do
+        in its own. vcs refuses it a push, land and worktree, which leave that worktree; its merge_main merges its manager's head -->
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_10" agentId="dev-implement" sequenceNum="10" toolPattern="artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_20" agentId="dev-implement" sequenceNum="20" toolPattern="source" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_30" agentId="dev-implement" sequenceNum="30" toolPattern="check" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_40" agentId="dev-implement" sequenceNum="40" toolPattern="propose_edit" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_50" agentId="dev-implement" sequenceNum="50" toolPattern="try_service" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_55" agentId="dev-implement" sequenceNum="55" toolPattern="run_specs" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_57" agentId="dev-implement" sequenceNum="57" toolPattern="container" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_60" agentId="dev-implement" sequenceNum="60" toolPattern="vcs" classificationEnumId="AgclWrite" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_65" agentId="dev-implement" sequenceNum="65" toolPattern="skill" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_70" agentId="dev-implement" sequenceNum="70" toolPattern="data:artifact" classificationEnumId="AgclRead" approvalModeEnumId="AgamAsk"/>
+</entity-facade-xml>

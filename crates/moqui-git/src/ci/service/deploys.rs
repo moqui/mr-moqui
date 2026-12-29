@@ -16,7 +16,8 @@
 //! update right on the repository, approved or refused by an approver who is not the requester, cancelled by the
 //! requester or with the update right, read with the view right. A repository the caller does not view is not found,
 //! and so is its deployment. Why one failed (`errorText`, which may hold the target's own words) is read by a
-//! maintainer (the delete right) only. The moves are [`crate::ci::deploy`]'s.
+//! maintainer (the delete right) only. A refusal names no approver group, whoever is refused: `find#CiEnvironments` names
+//! an environment's to who maintains the repository. The moves are [`crate::ci::deploy`]'s.
 
 use std::collections::BTreeMap;
 
@@ -25,12 +26,13 @@ use moqui_core::rust_service;
 use moqui_lib::object::Value;
 
 use super::{
-    add_caught, add_error, authz_disabled, current_user, field_value, int, may, none, number, out, provider, refuse,
-    text,
+    add_caught, add_error, authz_disabled, current_user, field_value, int, may, may_unrecorded, none, number, out,
+    provider, refuse, status_value, text, word_of,
 };
 use super::{Out, Parameters};
 use crate::ci::file::Event;
 use crate::ci::{deploy, field, one, CI_ENVIRONMENT, DEPLOYMENT, PIPELINE_RUN};
+use crate::server::permitted_unrecorded;
 use crate::values::map;
 
 pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::RustServiceFn>) -> Result<(), String> {
@@ -39,6 +41,7 @@ pub(super) fn register(map: &mut BTreeMap<&'static str, moqui_core::extension::R
     rust_service!(map, cancel_git_deployment)?;
     rust_service!(map, find_git_deployments)?;
     rust_service!(map, get_git_deployment)?;
+    rust_service!(map, find_git_deployment_deciders)?;
     Ok(())
 }
 
@@ -230,7 +233,8 @@ fn request_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out
     )?;
     Ok(out([
         ("deploymentId", Value::string(&requested.deployment_id)),
-        ("statusId", Value::string(&requested.status)),
+        ("statusId", status_value(DEPLOYMENT, &requested.status)),
+        ("statusCode", Value::string(&requested.status)),
         (
             "pipelineRunId",
             requested.pipeline_run_id.map_or(Value::Null, Value::string),
@@ -269,8 +273,14 @@ fn environment_row(facade: &EntityFacade, deployment: &EntityValue) -> Option<En
 }
 
 /// Whether the caller approves `deployment`: an approver of its environment who did not ask for it, or the application
-/// (authorization disabled) for a requester other than its own user.
-fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), String> {
+/// (authorization disabled) for a requester other than its own user; and the application that keeps the repository takes
+/// the approver's decision. Why not, naming no group. `permitted` asks for a right on the repository:
+/// `crate::server::permitted` for a decision, `permitted_unrecorded` for what is told of one.
+fn may_decide(
+    facade: &EntityFacade,
+    deployment: &EntityValue,
+    permitted: fn(&str, &str) -> bool,
+) -> Result<(), String> {
     let repository = field(deployment, "repositoryId").unwrap_or_default();
     let user = current_user();
     if user.is_some() && user == field(deployment, "requestedByUserId") {
@@ -282,14 +292,38 @@ fn may_decide(facade: &EntityFacade, deployment: &EntityValue) -> Result<(), Str
     // managed instances: their environment's approver group too, the decider checked as themselves
     deploy::instance_approver(facade, deployment)?;
     let group = environment_row(facade, deployment).and_then(|environment| field(&environment, "approverUserGroupId"));
-    if deploy::approver_now(group.as_deref(), &repository) {
-        Ok(())
+    if deploy::approver_now(group.as_deref(), &repository, permitted) {
+        deploy::application_takes(&repository)
     } else {
-        Err(match group {
-            Some(group) => format!("deciding a deployment needs the approver group {group}"),
-            None => format!("deciding a deployment needs the delete right on repository {repository} (a maintainer)"),
+        Err(if group.is_some() {
+            "a deployment is decided only by members of the approver group its environment names".to_string()
+        } else {
+            format!("deciding a deployment needs the delete right on repository {repository} (a maintainer)")
         })
     }
+}
+
+/// `find#GitDeploymentDeciders`: which of `userIds` decide a deployment, by the rule `decide#GitDeployment` holds its
+/// caller to, whatever state it is in: for an application that offers the decision, with authorization disabled, since it
+/// tells of the rights of others. Out: `userIds`.
+fn find_git_deployment_deciders(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !authz_disabled() {
+        add_error("who decides a deployment is told to the application only (authorization disabled)");
+        return none();
+    }
+    let Some(deployment) = deployment_of(facade, parameters)? else {
+        return none();
+    };
+    let asked = match parameters.get("userIds") {
+        Some(Value::List(users)) => users.iter().map(moqui_lib::object::to_plain_string).collect(),
+        _ => Vec::new(),
+    };
+    let deciders = asked
+        .into_iter()
+        .filter(|user| deploy::user_decides(facade, &deployment, user, permitted_unrecorded))
+        .map(Value::string)
+        .collect();
+    Ok(out([("userIds", Value::List(deciders))]))
 }
 
 /// `decide#GitDeployment`: approve or refuse (`decision`, with a `reason`) a deployment whose pipeline passed and that
@@ -308,7 +342,7 @@ fn decide_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
             return none();
         }
     };
-    if let Err(why) = may_decide(facade, &deployment) {
+    if let Err(why) = may_decide(facade, &deployment, crate::server::permitted) {
         add_error(why);
         return none();
     }
@@ -322,7 +356,10 @@ fn decide_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
             .get("leaseApproval")
             .filter(|value| !matches!(value, Value::Null)),
     ) {
-        Ok(status) => Ok(out([("statusId", Value::string(status))])),
+        Ok(status) => Ok(out([
+            ("statusId", status_value(DEPLOYMENT, &status)),
+            ("statusCode", Value::string(status)),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -343,7 +380,10 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
         return none();
     }
     match deploy::cancel(facade, &deployment, current_user().as_deref()) {
-        Ok(()) => Ok(out([("statusId", Value::string(deploy::CANCELLED))])),
+        Ok(()) => Ok(out([
+            ("statusId", status_value(DEPLOYMENT, deploy::CANCELLED)),
+            ("statusCode", Value::string(deploy::CANCELLED)),
+        ])),
         Err(err) => {
             add_caught(err.message(), &err);
             none()
@@ -351,14 +391,38 @@ fn cancel_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out 
     }
 }
 
-/// A deployment as the services answer it; `errorText` only to a maintainer (`maintainer`).
-fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> Value {
-    let copy = |name: &'static str| (name, field_value(row, name));
-    let error_text = if maintainer {
-        field_value(row, "errorText")
-    } else {
-        Value::Null
+/// Whether the caller is given a deployment's lease: a maintainer, or who may approve it, by opening the lease.
+fn sees_lease(facade: &EntityFacade, row: &EntityValue, maintainer: bool) -> bool {
+    maintainer || (field(row, "leaseId").is_some() && may_decide(facade, row, permitted_unrecorded).is_ok())
+}
+
+/// What a `deployResult` tells whoever views the repository: whether it went through, of which component and commit. The
+/// rest (the problems the target reports, the instances and what was done on each) is about the target.
+fn public_result(result: &str) -> Value {
+    let Ok(result) = serde_json::from_str::<serde_json::Value>(result) else {
+        return Value::Null;
     };
+    let kept: serde_json::Map<String, serde_json::Value> = ["status", "component", "commitId"]
+        .into_iter()
+        .filter_map(|name| Some((name.to_string(), result.get(name)?.clone())))
+        .collect();
+    Value::string(serde_json::Value::Object(kept).to_string())
+}
+
+/// A deployment as the services answer it: `errorText`, `decisionNote` and all of `deployResult` only to a maintainer
+/// (`maintainer`), `leaseId` only with `lease` ([`sees_lease`]).
+fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool, lease: bool) -> Value {
+    let copy = |name: &'static str| (name, field_value(row, name));
+    let maintainers = |name: &str| {
+        if maintainer {
+            field_value(row, name)
+        } else {
+            Value::Null
+        }
+    };
+    // one decision on the row, answered as the approval or the refusal it was
+    let refused = crate::ci::word_of(row).as_deref() == Some("refused");
+    let decided = |name: &str, when: bool| if when { field_value(row, name) } else { Value::Null };
     let run_num = field(row, "pipelineRunId")
         .and_then(|id| one(facade, PIPELINE_RUN, "pipelineRunId", &id).ok().flatten())
         .and_then(|run| crate::ci::long(&run, "runNum"));
@@ -371,16 +435,32 @@ fn deployment_value(facade: &EntityFacade, row: &EntityValue, maintainer: bool) 
         copy("refName"),
         copy("componentName"),
         copy("statusId"),
+        ("statusCode", crate::ci::opt(crate::ci::word_of(row))),
         copy("pipelineRunId"),
         ("runNum", run_num.map_or(Value::Null, int)),
         copy("requestedByUserId"),
-        copy("approvedByUserId"),
-        copy("approvedDate"),
+        ("approvedByUserId", decided("decidedByUserId", !refused)),
+        ("approvedDate", decided("decidedDate", !refused)),
         copy("approvalRequired"),
-        copy("refusedByUserId"),
-        copy("leaseId"),
-        copy("deployResult"),
-        ("errorText", error_text),
+        ("refusedByUserId", decided("decidedByUserId", refused)),
+        copy("decidedDate"),
+        ("decisionNote", maintainers("decisionNote")),
+        (
+            "leaseId",
+            if lease {
+                field_value(row, "leaseId")
+            } else {
+                Value::Null
+            },
+        ),
+        (
+            "deployResult",
+            match field(row, "deployResult") {
+                Some(result) if !maintainer => public_result(&result),
+                _ => field_value(row, "deployResult"),
+            },
+        ),
+        ("errorText", maintainers("errorText")),
         copy("createdDate"),
         copy("startedDate"),
         copy("finishedDate"),
@@ -399,8 +479,8 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
         add_error(format!("repository {repository} not found"));
         return none();
     }
-    let maintainer = may(&repository, "delete");
-    let _rows = crate::rows_guard();
+    let maintainer = may_unrecorded(&repository, "delete");
+    let rows = crate::rows_guard();
     let filtered = || -> Result<_, moqui_lib::error::Error> {
         let mut find = facade.find(DEPLOYMENT)?.eq("repositoryId", Value::string(&repository));
         for (parameter, field_name) in [
@@ -412,19 +492,27 @@ fn find_git_deployments(parameters: &Parameters, facade: &EntityFacade) -> Out {
                 find = find.eq(field_name, Value::string(value));
             }
         }
+        if let Some(word) = text(parameters, "statusCode") {
+            find = find.eq("statusId", status_value(DEPLOYMENT, word));
+        }
         Ok(find)
     };
     let count = filtered()?.count()?;
     let size = number(parameters, "pageSize", 20).clamp(1, 100);
     let index = number(parameters, "pageIndex", 0).clamp(0, i64::from(u32::MAX));
-    let page: Vec<Value> = filtered()?
+    let page = filtered()?
         .order_by("createdDate", true)
         .order_by("deploymentId", true)
-        .offset(index * size)
+        .offset(index.saturating_mul(size))
         .limit(size)
-        .list()?
+        .list()?;
+    drop(rows);
+    let leases: Vec<bool> = page.iter().map(|row| sees_lease(facade, row, maintainer)).collect();
+    let _rows = crate::rows_guard();
+    let page: Vec<Value> = page
         .iter()
-        .map(|row| deployment_value(facade, row, maintainer))
+        .zip(leases)
+        .map(|(row, lease)| deployment_value(facade, row, maintainer, lease))
         .collect();
     Ok(out([
         ("deploymentList", Value::List(page)),
@@ -439,18 +527,19 @@ fn get_git_deployment(parameters: &Parameters, facade: &EntityFacade) -> Out {
         return none();
     };
     let repository = field(&deployment, "repositoryId").unwrap_or_default();
-    let state = field(&deployment, "statusId").unwrap_or_default();
-    let can_decide = state == deploy::WAITING_APPROVAL && may_decide(facade, &deployment).is_ok();
+    let state = word_of(&deployment).unwrap_or_default();
+    let can_decide = state == deploy::WAITING_APPROVAL && may_decide(facade, &deployment, permitted_unrecorded).is_ok();
     let mine = current_user().is_some() && current_user() == field(&deployment, "requestedByUserId");
-    let can_cancel = (mine || may(&repository, "update"))
+    let can_cancel = (mine || may_unrecorded(&repository, "update"))
         && (matches!(
             state.as_str(),
             deploy::REQUESTED | deploy::WAITING_PIPELINE | deploy::WAITING_APPROVAL
         ) || (state == deploy::DEPLOYING && field(&deployment, "startedDate").is_none()));
     let value = {
-        let maintainer = may(&repository, "delete");
+        let maintainer = may_unrecorded(&repository, "delete");
+        let lease = sees_lease(facade, &deployment, maintainer);
         let _rows = crate::rows_guard();
-        deployment_value(facade, &deployment, maintainer)
+        deployment_value(facade, &deployment, maintainer, lease)
     };
     Ok(out([
         ("deployment", value),

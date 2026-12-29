@@ -5,7 +5,8 @@
 // Delete; offline, the device's packages, opened from their manifest at the package path, the screen saying it is offline
 // and when the package was built, its sources as text; a search of the package's places, postal codes, Overture places
 // and (through the host) addresses within its region; a place saved as an outbox item with its clientRef; and the shell's
-// Maps entry, Browse when the server answers and the offline screen when it does not.
+// Maps entry, Browse when the server answers and the offline screen when it does not; and the shell's Apps and devices, each
+// device with the offline maps it downloaded (/qapps/clientDevices' packageList).
 spec({ server: false, timeout: 60 })
 
 browser.runInPage({

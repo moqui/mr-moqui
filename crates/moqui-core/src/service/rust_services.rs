@@ -67,6 +67,13 @@ pub(crate) fn get(location: &str) -> Option<RustServiceFn> {
     registry().get(location).copied()
 }
 
+/// Whether a function of the crate `name` is registered.
+pub(crate) fn has_crate(name: &str) -> bool {
+    registry()
+        .keys()
+        .any(|location| location.split("::").next() == Some(name))
+}
+
 fn registry() -> &'static BTreeMap<&'static str, RustServiceFn> {
     REGISTRY.get_or_init(build)
 }
@@ -75,9 +82,12 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
     let mut map = BTreeMap::new();
     let mut errors = Vec::new();
     for result in [
+        super::account_policy::register(&mut map),
         super::backup::register(&mut map),
         super::bucket::register(&mut map),
+        crate::document::register(&mut map),
         super::content::register(&mut map),
+        super::object_store::register(&mut map),
         super::expressions::register(&mut map),
         super::external_agent::register(&mut map),
         super::contacts::register(&mut map),
@@ -90,17 +100,20 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         #[cfg(feature = "xlsx")]
         super::spreadsheet::register(&mut map),
         super::shell::register(&mut map),
+        super::initial_admin::register(&mut map),
         super::user_keys::register(&mut map),
         super::recent_auth::register(&mut map),
         super::sign_in_policy::register(&mut map),
         super::protocol_admin::register(&mut map),
         super::web_protection::register(&mut map),
         super::keys::register(&mut map),
+        super::key_age::register(&mut map),
         super::secret_access::register(&mut map),
         super::listeners::register(&mut map),
         super::chat_keys::register(&mut map),
         super::chat::register(&mut map),
         super::call_media::register(&mut map),
+        super::room_call::register(&mut map),
         super::sip_credential::register(&mut map),
         super::speech::register(&mut map),
         super::chat_link::register(&mut map),
@@ -115,6 +128,7 @@ fn build() -> BTreeMap<&'static str, RustServiceFn> {
         super::edge::register(&mut map),
         super::client_lan::register(&mut map),
         super::clock_sync::register(&mut map),
+        crate::resource::malware::services::register(&mut map),
         super::edge_claims::register(&mut map),
         crate::llm_hooks::get().map_or(Ok(()), |hooks| (hooks.register_services)(&mut map)),
     ] {

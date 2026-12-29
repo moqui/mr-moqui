@@ -83,6 +83,11 @@ const ownerDrive = () =>
         .condition({ownerUserId: OWNER, driveKindEnumId: "RdkPersonal"})
         .disableAuthz()
         .one()
+// the owner's share of a path of their drive with the reader: a share works while its maker may edit the path
+const shareByOwner = (resourceShareId, path) => as(OWNER, () => {
+    ec.artifactExecution.disableAuthz()
+    make("moqui.resource.ResourceShare", {resourceShareId, driveId: ownerDrive().driveId, path, userId: READER, permissionEnumId: "RspView"})
+})
 const fileText = (drive, path) => {
     const ref = ec.resource.getLocationReference(drive.rootLocation + "/" + path)
     return ref.getExists() ? String(ref.getText()) : null
@@ -182,15 +187,7 @@ feature(
             out.owner = overlay(OWNER, state.overlayId)
             out.before = overlay(READER, state.overlayId)
             ec.artifactExecution.disableAuthz()
-            make("moqui.resource.ResourceShare", {
-                resourceShareId: SHARE,
-                driveId: ownerDrive().driveId,
-                path: "Maps/overlays",
-                userId: READER,
-                permissionEnumId: "RspView",
-                createdByUserId: OWNER,
-                createdDate: ec.user.nowTimestamp
-            })
+            shareByOwner(SHARE, "Maps/overlays")
             out.recentBefore = recentCount(READER)
             out.holder = overlay(READER, state.overlayId)
             out.readerList = as(READER, () => invoke(S + "find#Overlays").overlayList || [])
@@ -384,9 +381,28 @@ const wkbPoint = (lon, lat) => {
     return String.fromCharCode(...new Uint8Array(view.buffer))
 }
 
-feature("a delimited text and a binary WKB upload are read by their own readers", {
+feature("a delimited text and a binary WKB upload are read by their own readers, and a page's file is kept once it is found to draw", {
     when() {
+        // two files of a page of the owner's notes, added by Browse as the user
+        ec.user.internalLoginUser(usernameOf(OWNER))
+        const page = invoke("org.moqui.resource.WikiServices.update#WikiPage", {
+            wikiSpaceId: invoke("org.moqui.resource.WikiServices.ensure#UserNotesSpace").wikiSpaceId, pageName: "Walks", pageText: "Walks"})
+        const attach = file => invoke("org.moqui.resource.WikiServices.upload#WikiPageAttachment", {wikiPageId: page.wikiPageId, attachmentFile: file})
+        const attached = [attach(uploadedFile("pier.wkb", wkbPoint(-71.05, 42.35), "application/octet-stream", true)), attach(uploadedFile("not.gpx", "plain"))]
+        const add = (userId, attachment) => as(userId, () => JSON.parse(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+            .render("apps/maps/Browse/addOverlay", {fileSource: JSON.stringify({kind: "wiki", wikiPageId: page.wikiPageId, attachment})}, "post").output || "{}"))
+        const added = {errors: [page, ...attached].map(out => out.error).join(""), pier: add(OWNER, "pier.wkb"), not: add(OWNER, "not.gpx"),
+            other: add(OTHER, "pier.wkb"), none: add(OWNER, "none.wkb")}
+        // Add overlay names the file within the limit of an overlay, not of what Assist reads
+        const chosen = () => as(OWNER, () => JSON.parse(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml")
+            .render("apps/maps/Browse/pickerData", {fileSource: JSON.stringify({kind: "wiki", wikiPageId: page.wikiPageId, attachment: "pier.wkb"})}, "get").output || "{}").chosen)
+        added.chosen = withConf("resource-facade/document-reader@max-bytes", "10", chosen)
+        added.over = withConf("maps@overlay-max-bytes", "10", chosen)
+        const kept = name => ec.resource.getLocationReference(ownerDrive().rootLocation + "/Maps/overlays/" + name).getExists()
+        ec.artifactExecution.disableAuthz()
+        added.kept = [kept("pier.wkb"), kept("not.gpx")]
         return as(OWNER, () => ({
+            added,
             csv: invoke(S + "store#Overlay", {file: uploadedFile("stops.csv", "name,lat,lon,route\nNorth,42.37,-71.05,1\nSouth,42.33,-71.06,1\n")}),
             wkb: invoke(S + "store#Overlay", {file: uploadedFile("spot.wkb", wkbPoint(-71.06, 42.36), "application/octet-stream", true)}),
             gpkg: invoke(S + "store#Overlay", {file: uploadedFile("layers.gpkg", "SQLite format 3")})
@@ -397,6 +413,15 @@ feature("a delimited text and a binary WKB upload are read by their own readers"
         out.csv.notes.some(note => note.includes("other properties"))
         out.wkb.applied == true && out.wkb.featureCount == 1
         out.gpkg.reasonCode == "FORMAT_UNKNOWN" && out.gpkg.reason.includes("GeoPackage")
+        out.added.errors == ""
+        out.added.pier.applied == true && out.added.pier.featureCount == 1
+        out.added.pier.bounds == [-71.05, 42.35, -71.05, 42.35]
+        out.added.chosen.name == "pier.wkb"
+        out.added.over.message.includes("too large")
+        out.added.not.applied == false && out.added.not.reasonCode == "NOT_PARSED"
+        out.added.kept == [true, false]
+        // another user's page and a file that is not there read the same
+        out.added.other.reasonCode == "NOT_FOUND" && out.added.other.reason == out.added.none.reason
     }
 })
 
@@ -541,15 +566,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         const drive = ownerDrive()
         out.archive = !!out.row.tilesPath && ec.resource.getLocationReference(drive.rootLocation + "/" + out.row.tilesPath).getExists()
         // a holder of the file's share reads its tiles, and may not simplify it (no file of theirs can go beside it)
-        make("moqui.resource.ResourceShare", {
-            resourceShareId: FILE_SHARE,
-            driveId: drive.driveId,
-            path: "Maps/overlays/many.geojson",
-            userId: READER,
-            permissionEnumId: "RspView",
-            createdByUserId: OWNER,
-            createdDate: ec.user.nowTimestamp
-        })
+        shareByOwner(FILE_SHARE, "Maps/overlays/many.geojson")
         out.holder = tile(READER, out.listed.tileUrl, "0/0/0")
         const pick = {driveId: drive.driveId, path: "Maps/overlays/many.geojson", generalize: true}
         out.notWritable = withConf("maps@max-features", "2", () => as(READER, () => invoke(S + "store#Overlay", pick)))
@@ -566,6 +583,18 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
             .setAll({overlayId: out.added.overlayId, statusId: "MotRunning", tilesJobRunId: FAKE_RUN})
             .update()
         out.running = withConf("maps@max-features", "2", () => as(OWNER, () => invoke(S + "store#Overlay", pick)))
+        // with a second file of theirs being simplified a third waits for one to end, and is not kept
+        ec.artifactExecution.disableAuthz()
+        const second = ec.entity.makeValue("moqui.maps.MapOverlay")
+        second.setAll({ownerUserId: OWNER, driveId: drive.driveId, path: "Maps/overlays/second.geojson", label: "Second"})
+        second.setSequencedIdPrimary()
+        second.create()
+        make("moqui.maps.MapOverlayTiles", {overlayId: second.overlayId, statusId: "MotPending", tilesJobRunId: FAKE_RUN})
+        out.third = withConf("maps@max-features", "2", () =>
+            as(OWNER, () => invoke(S + "store#Overlay", {file: uploadedFile("third.geojson", geojson(3)), generalize: true}))
+        )
+        ec.artifactExecution.disableAuthz()
+        out.thirdKept = fileText(drive, "Maps/overlays/third.geojson") !== null
         ec.artifactExecution.disableAuthz()
         ec.entity.find("moqui.service.job.ServiceJobRun").condition("jobRunId", FAKE_RUN).deleteAll()
         out.ended = as(OWNER, () => invoke("org.moqui.maps.MapSourceServices.cancel#OverlayTiles", {overlayId: out.added.overlayId}))
@@ -586,6 +615,7 @@ feature("a file too large to draw whole is offered simplifying, and its tiles ar
         out.notWritable.reasonCode == "TILES_NOT_WRITABLE"
         out.revoked.status == 404
         out.running.reasonCode == "TILES_RUNNING"
+        out.third.applied == false && out.third.reasonCode == "TILES_RUNNING" && out.thirdKept == false
         out.ended.applied == true && out.endedRow.tilesStatusId == "MotCancelled"
     }
 })

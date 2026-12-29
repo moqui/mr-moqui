@@ -147,7 +147,7 @@ fn actions(facade: &EntityFacade, instance_id: &str) -> Vec<(String, String)> {
             .map(|row| {
                 (
                     crate::common::field(row, "actionEnumId"),
-                    crate::common::field(row, "statusEnumId"),
+                    crate::common::field(row, "statusId"),
                 )
             })
             .collect()
@@ -402,6 +402,88 @@ fn a_provision_makes_dependencies_first_deposits_its_items_and_puts_no_secret_in
     provisions_on(FakeEngine::podman(), "podman");
 }
 
+/// A fake engine has no listener for handover. Preserve the running instance and report a
+/// recoverable pairing failure without exposing any of the three generated secrets.
+#[test]
+fn a_helper_provision_installs_private_files_and_survives_an_unavailable_manager() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "helper", FakeEngine::docker());
+    let id = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_name: "helper-one".into(),
+            instance_image_id: "MlHelperVulkan".into(),
+            helper_gpu: "render:129:992".into(),
+            ..NewInstance::default()
+        },
+    );
+    login(&fleet.vault.maker.user);
+    let mut services = BTreeMap::new();
+    crate::register_services(&mut services).unwrap();
+    let params = |id: &str| {
+        BTreeMap::from([
+            ("appInstanceId".to_string(), Value::string(id)),
+            ("actionEnumId".to_string(), Value::string("IatProvision")),
+        ])
+    };
+    let dependent = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_name: "needs-helper".into(),
+            instance_image_id: "Postgres18".into(),
+            ..NewInstance::default()
+        },
+    );
+    create(
+        &facade,
+        crate::common::INSTANCE_DEPENDENCY,
+        json!({
+            "appInstanceId":dependent, "dependencyRole":"helper", "dependsOnInstanceId":id
+        }),
+    );
+    for target in [&id, &dependent] {
+        for service in [
+            "request_instance_action",
+            "provision_app_instance",
+            "init_instance_container",
+        ] {
+            let run = services[format!("moqui_instance::services::{service}").as_str()];
+            let refused = run(&params(target), &facade).unwrap_err();
+            assert!(refused.message().contains("ML_MODEL_ADMIN"), "{refused}");
+        }
+    }
+    assert!(fleet.engine.requests().is_empty());
+    assert!(sys(crate::provision::may_pair), "internal jobs retain their authority");
+    create(
+        &facade,
+        "moqui.security.UserGroupPermission",
+        json!({"userGroupId":"IT_helper","userPermissionId":"ML_MODEL_ADMIN","fromDate":0}),
+    );
+    login(&fleet.vault.maker.user);
+    let provision = services["moqui_instance::services::provision_app_instance"];
+    let outcome = provision(&params(&id), &facade).unwrap();
+    let report = moqui_lib::object::to_plain_string(&outcome["report"]);
+    assert!(report.contains("pairing not confirmed"), "{report}");
+    let body = fleet.body_of(&id);
+    let host = &body["HostConfig"];
+    assert_eq!(host["Devices"][0]["PathOnHost"], "/dev/dri/renderD129");
+    assert_eq!(host["Mounts"].as_array().unwrap().len(), 2);
+    let files = fleet.secret_files();
+    for (secret, file) in [
+        ("helper-admin", "helper-admin"),
+        ("helper-inference", "helper-inference"),
+        ("tls", "tls.key"),
+    ] {
+        assert_eq!(deposited(&facade, &format!("AppInstance:{id}:{secret}")), "VwDeposit");
+        let value = std::str::from_utf8(&files[&(id.clone(), file.to_string())]).unwrap();
+        assert!(!value.is_empty() && !report.contains(value) && !body.to_string().contains(value));
+    }
+    let certificate = field_of(&facade, INSTANCE, "appInstanceId", &id, "tlsCertificate");
+    assert!(!certificate.is_empty());
+    assert_eq!(files[&(id, "tls.crt".to_string())], certificate.as_bytes());
+}
+
 /// A failed provision is undone, all of it: its containers and volumes removed, its deposits withdrawn; then it runs
 /// again. A user or database there already on the server is refused and named, and undone the same way.
 #[test]
@@ -576,10 +658,14 @@ fn a_provision_that_opens_items_needs_a_lease_or_machine_access() {
     let binding = "DatabaseHost:dbhost-lease:admin".to_string();
     let plan = crate::plan::build(&facade, &app).unwrap();
     assert_eq!(plan.lease_bindings, std::slice::from_ref(&binding));
-    // the lease says where the login goes, which the approver reads
-    assert_eq!(
-        plan.operation,
-        "provision AppInstance app-lease; DatabaseHost:dbhost-lease:admin to lease.db.test:5432"
+    // the lease says where the login goes and which container is made where, which the approver reads
+    let made = "provision AppInstance app-lease; DatabaseHost:dbhost-lease:admin to lease.db.test:5432, container \
+                app-lease of ";
+    assert!(plan.operation.starts_with(made), "{}", plan.operation);
+    assert!(
+        plan.operation.contains(" on InstanceHost host-lease at 127.0.0.1:"),
+        "{}",
+        plan.operation
     );
 
     // no lease, no machine access: refused, and nothing is deposited or sent to the host
@@ -623,6 +709,7 @@ fn a_provision_that_opens_items_needs_a_lease_or_machine_access() {
         &fleet.vault.vault_id,
         false,
         &plan.lease_bindings,
+        &crate::plan::places(&plan.destinations),
         &plan.operation,
         Some(&lease_id),
     )
@@ -797,13 +884,7 @@ fn an_action_asked_from_a_screen_waits_for_its_lease_then_runs() {
     fleet.vault.approve(&lease_id);
     let until = std::time::Instant::now() + Duration::from_secs(10);
     let status = loop {
-        let status = field_of(
-            &facade,
-            ACTION,
-            "instanceActionId",
-            &requested.action_id,
-            "statusEnumId",
-        );
+        let status = field_of(&facade, ACTION, "instanceActionId", &requested.action_id, "statusId");
         // a waiting action is running once its lease opens, then done
         let busy = status == crate::actions::WAITING || status == crate::actions::RUNNING;
         if !busy || std::time::Instant::now() > until {
@@ -832,15 +913,7 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     let lease_id = requested.lease_id.clone().unwrap();
     fleet.vault.approve(&lease_id);
     login(&fleet.vault.maker.user);
-    let status = || {
-        field_of(
-            &facade,
-            ACTION,
-            "instanceActionId",
-            &requested.action_id,
-            "statusEnumId",
-        )
-    };
+    let status = || field_of(&facade, ACTION, "instanceActionId", &requested.action_id, "statusId");
     std::thread::sleep(Duration::from_millis(500));
     // its lease is open, and nothing ran: the request has not committed
     assert_eq!(status(), crate::actions::WAITING);
@@ -869,6 +942,150 @@ fn a_waiting_action_starts_once_its_request_commits_and_runs_as_who_asked() {
     assert!(
         !ran.is_empty() && ran.iter().all(|user| *user == fleet.vault.maker.user),
         "{ran:?}"
+    );
+}
+
+/// The instances of two environments share no network on a host, however alike the environments' ids are.
+#[test]
+fn an_environment_has_a_network_of_its_own() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "net.a", FakeEngine::docker());
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        json!({ "environmentId": "env-net_a", "environmentTypeEnumId": "IetDemo", "vaultId": fleet.vault.vault_id }),
+    );
+    let postgres = |environment: &str, name: &str| {
+        let given = NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: name.to_string(),
+            environment_id: environment.to_string(),
+            instance_host_id: fleet.host.clone(),
+            ..NewInstance::default()
+        };
+        sys(|| create_instance(&facade, &given)).unwrap()
+    };
+    let network = |id: &str| field_of(&facade, INSTANCE, "appInstanceId", id, "networkName");
+    let first = postgres("env-net.a", "pg-net1");
+    let second = postgres("env-net_a", "pg-net2");
+    assert_eq!(network(&first), "moqui-env_net_a");
+    assert!(network(&second).starts_with("moqui-env_net_a-"), "{}", network(&second));
+    let other = postgres("env-net.a", "pg-net3");
+    assert_eq!(network(&other), network(&first));
+    assert_eq!(network(&postgres("env-net_a", "pg-net4")), network(&second));
+    for id in [&first, &second] {
+        crate::provision::provision(&facade, &registry, id, None).unwrap();
+    }
+    assert!(fleet
+        .engine
+        .networks()
+        .is_superset(&[network(&first), network(&second)].into()));
+    // a network the host has already is taken only when it is the environment's own
+    let third = postgres("env-net_a", "pg-net5");
+    let taken = network(&first);
+    super::set_instance(&facade, &third, &[("networkName", Value::string(&taken))]);
+    let refused = crate::provision::provision(&facade, &registry, &third, None).unwrap_err();
+    assert!(refused.message().contains("networkTaken"), "{refused}");
+    // an environment stays on the network its instances have, also once the plain name is free
+    super::set_instance(&facade, &third, &[("networkName", Value::string(network(&second)))]);
+    for id in [&first, &other] {
+        super::set_instance(&facade, id, &[("networkName", Value::string("moqui-elsewhere"))]);
+    }
+    assert_eq!(network(&postgres("env-net_a", "pg-net6")), network(&second));
+}
+
+/// A removal asks for the lock of the database user its provision made, and never waits for it: an approver opens the
+/// lease of the server's admin login, or the environment's machine access does at once.
+#[test]
+fn a_removed_instances_database_user_is_locked() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "lock", FakeEngine::docker());
+    let app = on_database_host(&facade, &mut fleet, "lock", "app-lock", "lock.db.test");
+    let second = on_database_host(&facade, &mut fleet, "lock", "app-lock2", "lock.db.test");
+    let registry = lease::registry(ctx.factory());
+    for id in [&app, &second] {
+        let lease_id = approved_lease(&facade, &mut fleet, &registry, id);
+        crate::provision::provision(&facade, &registry, id, Some(&lease_id)).unwrap();
+    }
+    let locked = |user: &str| {
+        recorded_for("lock.db.test:5432")
+            .sql
+            .iter()
+            .any(|sql| sql == &format!("ALTER ROLE {user} NOLOGIN"))
+    };
+    let lock_action = |id: &str| {
+        let found: Vec<_> = sys(|| {
+            crate::common::rows(&facade, ACTION, "appInstanceId", id)
+                .unwrap()
+                .into_iter()
+                .filter(|row| crate::common::field(row, "actionEnumId") == "IatLockDatabase")
+                .collect()
+        });
+        let row = found.first().expect("a lock was asked for");
+        (
+            crate::common::field(row, "instanceActionId"),
+            crate::common::field(row, "leaseId"),
+        )
+    };
+    // an instance that is there keeps its user
+    let refused = crate::actions::request(ctx.factory(), &facade, &registry, &app, "lock-database", false).unwrap_err();
+    assert!(refused.message().contains("is not removed"), "{refused}");
+
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &app, "databaseUser");
+    let outcome = sys(|| crate::lifecycle::act(&facade, &registry, &app, "remove", None, false)).unwrap();
+    assert_eq!(
+        field_of(&facade, INSTANCE, "appInstanceId", &app, "desiredStateEnumId"),
+        "IdsRemoved"
+    );
+    let (action, lease_id) = lock_action(&app);
+    assert!(
+        outcome.report.iter().any(|line| line.contains(&lease_id)),
+        "{:?}",
+        outcome.report
+    );
+    assert!(!locked(&user), "its lease is not open yet");
+    fleet.vault.approve(&lease_id);
+    login(&fleet.vault.maker.user);
+    let status = || field_of(&facade, ACTION, "instanceActionId", &action, "statusId");
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    while (status() == crate::actions::WAITING || status() == crate::actions::RUNNING)
+        && std::time::Instant::now() < until
+    {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(status(), crate::actions::DONE);
+    assert!(locked(&user));
+
+    // under machine access it is locked with the removal
+    let binding = "DatabaseHost:dbhost-lock:admin".to_string();
+    let grant = moqui_vault_server::machine::ask_grant(
+        &registry,
+        &facade,
+        &fleet.environment,
+        &fleet.vault.vault_id,
+        std::slice::from_ref(&binding),
+    )
+    .unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &fleet.environment,
+        &[("machineAccess", "Y")],
+    );
+    let user = field_of(&facade, INSTANCE, "appInstanceId", &second, "databaseUser");
+    sys(|| crate::lifecycle::act(&facade, &registry, &second, "remove", None, false)).unwrap();
+    assert!(locked(&user));
+    assert_eq!(
+        field_of(&facade, ACTION, "instanceActionId", &lock_action(&second).0, "statusId"),
+        crate::actions::DONE
     );
 }
 
@@ -920,4 +1137,186 @@ fn stop_start_and_remove_go_through_the_host_type_and_the_reconcile_job_observes
     for verb in ["IatProvision", "IatStop", "IatStart", "IatRemove"] {
         assert!(verbs.contains(&verb.to_string()), "{verbs:?}");
     }
+}
+
+/// A removal that stopped once the container was gone is finished by asking for it again. What it kept is named when the
+/// instance is provisioned again, which takes none of it, pins nothing of the old container, and leaves it removed when it
+/// fails.
+#[test]
+fn a_removed_instance_is_provisioned_again_as_a_new_one() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "again", FakeEngine::docker());
+    create(
+        &facade,
+        "moqui.server.instance.InstanceImage",
+        json!({ "instanceImageId": "BrokenPg", "instanceKindId": "postgres", "imageName": "broken" }),
+    );
+    let pg = fleet.instance(
+        &facade,
+        NewInstance {
+            instance_image_id: "Postgres18".to_string(),
+            instance_name: "pg-again".to_string(),
+            ..NewInstance::default()
+        },
+    );
+    login(&fleet.vault.maker.user);
+    let registry = lease::registry(ctx.factory());
+    let of = |name: &str| field_of(&facade, INSTANCE, "appInstanceId", &pg, name);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+
+    // as a removal that failed after the container went leaves it
+    let container = of("instanceUuid");
+    fleet.engine.host().remove_container(&container, false).unwrap();
+    super::set_instance(
+        &facade,
+        &pg,
+        &[("instanceUuid", Value::Null), ("linkKeyHash", Value::string("fp-old"))],
+    );
+    sys(|| crate::lifecycle::act(&facade, &registry, &pg, "remove", None, false)).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRemoved".into(), String::new())
+    );
+
+    let refused = || {
+        let refused = crate::provision::provision(&facade, &registry, &pg, None).unwrap_err();
+        assert_eq!(of("desiredStateEnumId"), "IdsRemoved");
+        refused.message().to_string()
+    };
+    assert!(refused().contains("depositKept"), "{}", refused());
+    sys(|| {
+        for item in crate::common::rows(
+            &facade,
+            "moqui.security.vault.VaultItem",
+            "vaultId",
+            &fleet.vault.vault_id,
+        )
+        .unwrap()
+        {
+            item.delete(&facade).unwrap();
+        }
+    });
+    assert!(refused().contains("volumeKept"), "{}", refused());
+    for (volume, _) in fleet.engine.volumes() {
+        fleet.engine.host().remove_volume(&volume).unwrap();
+    }
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "BrokenPg")],
+    );
+    // what the removed one deposited stays noted: by it the database user it left is found
+    let deposited_at = || {
+        let secret = "moqui.server.instance.AppInstanceSecret";
+        field_of(&facade, secret, "appInstanceId", &pg, "depositedDate")
+    };
+    let before = deposited_at();
+    assert!(!before.is_empty());
+    assert!(refused().contains("unwell"), "{}", refused());
+    assert_eq!(deposited_at(), before);
+
+    set_row(
+        &facade,
+        INSTANCE,
+        "appInstanceId",
+        &pg,
+        &[("instanceImageId", "Postgres18")],
+    );
+    super::set_instance(&facade, &pg, &[("linkKeyHash", Value::string("fp-old"))]);
+    crate::provision::provision(&facade, &registry, &pg, None).unwrap();
+    assert_eq!(
+        (of("desiredStateEnumId"), of("linkKeyHash")),
+        ("IdsRunning".into(), String::new())
+    );
+}
+
+/// An action whose lease is over, with nothing left that waits for it, is marked failed by the reconcile job, and one
+/// whose lease has time goes on waiting.
+#[test]
+fn an_action_that_nothing_waits_for_any_more_is_marked_failed() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let fleet = fleet(&facade, "left", FakeEngine::docker());
+    let now = moqui_core::user::now_millis();
+    let waiting = |lease: &str, expires: i64| {
+        create(
+            &facade,
+            "moqui.security.vault.VaultLease",
+            json!({ "leaseId": lease, "vaultId": fleet.vault.vault_id, "expireMillis": expires }),
+        );
+        create(
+            &facade,
+            ACTION,
+            json!({ "instanceActionId": format!("A-{lease}"), "appInstanceId": "any", "actionEnumId": "IatLockDatabase",
+                    "statusId": crate::actions::WAITING, "leaseId": lease, "startDate": now }),
+        );
+    };
+    waiting("lease-over", now - 3_600_000);
+    waiting("lease-open", now + 3_600_000);
+    sys(|| crate::reconcile::reconcile(&facade)).unwrap();
+    let of = |lease: &str, name: &str| field_of(&facade, ACTION, "instanceActionId", &format!("A-{lease}"), name);
+    assert_eq!(of("lease-over", "statusId"), crate::actions::FAILED);
+    assert!(of("lease-over", "report").contains("Ask for the action again"));
+    assert!(!of("lease-over", "endDate").is_empty());
+    assert_eq!(of("lease-open", "statusId"), crate::actions::WAITING);
+}
+
+#[test]
+fn helper_recovery_is_internal_bound_to_the_environment_and_retries_partial_deposits() {
+    use crate::services::deposit_ml_helper_recovery;
+    use moqui_core::seal::{file, secrets, Keeper, Mode, SealConf};
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let dir = std::env::temp_dir().join(super::new_id("moqui-helper-recovery"));
+    std::fs::create_dir(&dir).unwrap();
+    let keeper = Keeper::open(&file::path_in(&dir), SealConf::with_purpose("dev")).unwrap();
+    keeper.start(Mode::Unattended).unwrap();
+    ctx.factory().set_seal_keeper(std::sync::Arc::new(keeper));
+    let fleet = fleet(&facade, "recover", FakeEngine::docker());
+    login(&fleet.vault.maker.user);
+    let id = "worker";
+    let base = "https://worker:8090";
+    let entity = "moqui.llm.LlmHelper";
+    create(
+        &facade,
+        entity,
+        json!({"helperId":id,"baseUrl":base,"environmentId":fleet.environment,"state":"pairing"}),
+    );
+    let mut p = BTreeMap::from([
+        ("helperId".to_string(), Value::string(id)),
+        ("environmentId".to_string(), Value::string(&fleet.environment)),
+    ]);
+    assert!(deposit_ml_helper_recovery(&p, &facade).is_err());
+    let pending = |params: &BTreeMap<String, Value>| sys(|| deposit_ml_helper_recovery(params, &facade));
+    let admin = secrets::random_password().unwrap();
+    let infer = secrets::random_password().unwrap();
+    secrets::put_named(&secrets::helper_key_name(id, base, "admin"), &admin).unwrap();
+    assert!(pending(&p).is_err());
+    secrets::put_named(&secrets::helper_key_name(id, base, "inference"), &infer).unwrap();
+    let answer = pending(&p).unwrap();
+    assert_eq!(answer, pending(&p).unwrap());
+    let Some(Value::List(bindings)) = answer.get("recoveryBindings") else {
+        panic!("missing bindings")
+    };
+    assert_eq!(bindings.len(), 2);
+    for binding in bindings {
+        let binding = moqui_lib::object::to_plain_string(binding);
+        assert_eq!(deposited(&facade, &binding), "VwDeposit");
+        let cipher = field_of(&facade, ITEM, "bindingKey", &binding, "bodyCipher");
+        for key in [&admin, &infer] {
+            assert!(!binding.contains(key.as_str()) && !cipher.contains(key.as_str()));
+        }
+    }
+    p.insert("appInstanceId".to_string(), Value::string("elsewhere"));
+    assert!(pending(&p).is_err());
+    p.remove("appInstanceId");
+    p.insert("environmentId".to_string(), Value::string("elsewhere"));
+    assert!(pending(&p).is_err());
+    p.insert("environmentId".to_string(), Value::string(&fleet.environment));
+    set_row(&facade, entity, "helperId", id, &[("state", "ready")]);
+    assert!(pending(&p).is_err());
+    std::fs::remove_dir_all(dir).unwrap();
 }

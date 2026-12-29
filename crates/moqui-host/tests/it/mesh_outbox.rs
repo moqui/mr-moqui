@@ -22,7 +22,6 @@
 
 #![cfg(all(unix, feature = "embedded-postgres", feature = "channels"))]
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -120,8 +119,8 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
     let mine = mesh.add(FakeRadioConfig::named("Mine")).unwrap();
     mesh.introduce(&hq, &mine);
 
-    // the server's radio, on loopback TCP, and a room of john.doe's
-    let room = {
+    // the server's radio, on loopback TCP
+    {
         let factory = gate.server.factory();
         let context = factory.new_context();
         let _entered = context.enter();
@@ -162,15 +161,7 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
                 row.create(&facade).unwrap();
             }
         }
-        moqui_core::user::internal_login_user("john.doe").unwrap();
-        // as the app's Chat would make it; the test's context has no screen's authorization
-        let _authz = context.disable_authz();
-        let mut parameters = BTreeMap::new();
-        parameters.insert("roomTypeEnumId".to_string(), Value::string("private"));
-        parameters.insert("roomName".to_string(), Value::string("Ops by mesh"));
-        let out = moqui_core::service::sync("org.moqui.chat.ChatServices.create#Room", &parameters).unwrap();
-        out.get("chatRoomId").map(to_plain_string).unwrap()
-    };
+    }
     // the bridge layer's worker starts the new bridge at its next round, as storing a radio wakes it
     moqui_core::service::chat_bridge::wake(gate.server.factory());
     // the bridge layer starts the bridge and the coordinator takes its radio (15-second passes)
@@ -236,7 +227,44 @@ fn an_apps_message_goes_by_its_mesh_radio_and_is_one_message_once_ip_returns() {
         .filter(|root| root.as_str() != moqui_client::offline::DEFAULT_COMMS_ROOT)
         .unwrap_or_else(|| "/apps/BasicComms".to_string());
 
-    // linked by the code sent from the radio
+    // a form of a page of the app, as the shell sends it
+    let post = |path: &str, form: &str| {
+        let body = client
+            .proxy()
+            .send(
+                &base,
+                Some(&key),
+                moqui_client::SHELL_ORIGIN,
+                moqui_client::proxy::Request {
+                    method: "POST".to_string(),
+                    path: path.to_string(),
+                    headers: vec![(
+                        "Content-Type".to_string(),
+                        "application/x-www-form-urlencoded".to_string(),
+                    )],
+                    body: form.as_bytes().to_vec(),
+                },
+            )
+            .unwrap()
+            .body()
+            .unwrap();
+        String::from_utf8_lossy(&body).into_owned()
+    };
+
+    // a room of john.doe's, made in the app's Chat
+    let made = post(
+        &format!("{comms_root}/Chat/createRoom"),
+        "roomTypeEnumId=private&roomName=Ops+by+mesh",
+    );
+    let room = serde_json::from_str::<Json>(&made)
+        .ok()
+        .and_then(|made| made["chatRoomId"].as_str().map(str::to_string))
+        .unwrap_or_else(|| panic!("no room made: {made}"));
+
+    // the user confirms who they are, as the shell asks before linking; then linked by the code sent from the radio
+    let confirmed = post("/ReAuth/password", "password=moqui");
+    let confirmed: Json = serde_json::from_str(&confirmed).unwrap();
+    assert_eq!(confirmed["reauthenticated"], true, "{confirmed}");
     let linked = moqui_client::mesh::link(&client, host.as_ref(), ACCOUNT).unwrap();
     assert!(
         !linked["chatAddressId"].as_str().unwrap_or_default().is_empty(),

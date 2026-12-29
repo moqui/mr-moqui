@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use super::{shell, Editor, Joined, Overlay, Session, Timer};
 use crate::components::{Act, ComponentState};
 use crate::edit::{self, Limits};
-use crate::forms::FocusKind;
+use crate::forms::{ComponentInfo, FocusKind};
 use crate::keys::{Key, KeyPress, KeyScheme};
 use crate::layout::{Shown, TreeMark, TreeRow};
 use crate::link::{LinkCall, LinkError, RawBody};
@@ -280,22 +280,28 @@ impl Session {
             }
         }
         let components: Vec<String> = self.index.components.keys().filter(|id| inside(id)).cloned().collect();
+        let mut restored = false;
         for id in components {
             if within.is_some() && self.components.contains_key(&id) {
                 continue;
             }
             if fresh || !self.components.contains_key(&id) {
-                let state = self.restored_state(&id).unwrap_or_default();
-                self.components.insert(id.clone(), state);
+                let state = self.restored_state(&id);
+                restored |= state.is_some();
+                self.components.insert(id.clone(), state.unwrap_or_default());
             }
             self.request_component(&id);
             self.schedule_component(&id);
         }
+        if restored {
+            self.follow_editors();
+        }
     }
 
-    /// A component's state as its screen had it when Back left it, for the same component: where it was (its row, mode,
-    /// closed rows, parameters), not a read that was in flight, which the load after it asks for again. A row past the
-    /// end of what that load brings is clamped where the component draws or takes a key (report's `clamp_row`).
+    /// A component's state as its screen had it when Back left it, or a code editor's in a container whose screen came
+    /// again, for the same component: where it was (its row, mode, closed rows, parameters), not a read that was in
+    /// flight, which the load after it asks for again. A row past the end of what that load brings is clamped where the
+    /// component draws or takes a key (report's `clamp_row`).
     fn restored_state(&mut self, id: &str) -> Option<ComponentState> {
         let (name, mut state) = self.restoring.remove(id)?;
         if self.index.components.get(id).is_none_or(|info| info.name != name) {
@@ -889,12 +895,13 @@ impl Session {
             self.joined.clear();
             self.frames_out.clear();
         }
+        self.watch_channel(on);
     }
 
     /// The frames to send now, in order: the joins of the topics the components on screen want and the session has
     /// not joined (or joined with another frame, as a sheet opened again with a new client: its old leave first), the
-    /// frames the components asked to send, then the leaves of the topics no component wants any more. Empty while
-    /// the loop sends no frames.
+    /// frames the components asked to send, the leaves of the topics no component wants any more, and which parts of the
+    /// screen are watched, when that is new. Empty while the loop sends no frames.
     pub fn take_frames(&mut self) -> Vec<serde_json::Value> {
         if !self.frames {
             return Vec::new();
@@ -937,6 +944,10 @@ impl Session {
                 out.push(had.leave);
             }
         }
+        // the parts first: a form is shared by one who shows it
+        out.extend(self.watch_say());
+        self.together_step(Instant::now());
+        out.append(&mut self.frames_out);
         out
     }
 
@@ -984,6 +995,39 @@ impl Session {
                         .is_some_and(|item| item.name == form)
             })
             .map(|item| item.id.clone())
+    }
+
+    /// The form field that a component writes its text to: a code editor's.
+    pub(super) fn editor_field(&self, info: &ComponentInfo) -> Option<String> {
+        let prop = |name: &str| info.props[name].as_str().unwrap_or("");
+        (info.name == "code")
+            .then(|| self.component_form_field(prop("form"), prop("field")))
+            .flatten()
+    }
+
+    /// The code editors bound to a form field show what the field holds ([`crate::components::code::follow`]): after a
+    /// reload, whose edits stay in the fields, and after an answer that keeps, takes or gives up a field's text.
+    pub(super) fn follow_editors(&mut self) {
+        // after a save the fields have the text from before it until the screen comes again, which its parents may do first
+        let is_coming = self.lanes.busy(&Purpose::Level);
+        for (id, info) in &self.index.components {
+            let Some(key) = self.editor_field(info) else {
+                continue;
+            };
+            let edited = self.edits.is_dirty(&key).then(|| self.edits.get(&key));
+            let text = info.props["text"].as_str().unwrap_or("");
+            // a field that came without the editor's text, or was saved while the screen stayed, says nothing of the props'
+            if edited.is_none() && (is_coming || self.edits.get(&key) != text.replace("\r\n", "\n")) {
+                continue;
+            }
+            if let Some(state) = self.components.get_mut(id) {
+                crate::components::code::follow(&info.props, state, edited);
+            } else if edited.is_some() {
+                let mut state = ComponentState::default();
+                crate::components::code::follow(&info.props, &mut state, edited);
+                self.components.insert(id.clone(), state);
+            }
+        }
     }
 
     // ---- a wizard ----
@@ -1053,9 +1097,9 @@ impl Session {
 
     // ---- the row editor ----
 
-    /// `e` or Enter on a row with fields: the row's fields in a dialog, saved with Enter or Ctrl+S as the row's form, or
-    /// as the list's multi form with every row. In a list that posts nowhere, the row's click-to-edit values, each saved
-    /// by its own editor.
+    /// `e` or Enter on a row with fields: the row's fields in a dialog, saved with Enter (Ctrl+S where Enter breaks a
+    /// line) as the row's form, or as the list's multi form with every row. In a list that posts nowhere, the row's
+    /// click-to-edit values, each saved by its own editor.
     pub(super) fn edit_row(&mut self) {
         let Some(list) = self.target_list() else {
             return;

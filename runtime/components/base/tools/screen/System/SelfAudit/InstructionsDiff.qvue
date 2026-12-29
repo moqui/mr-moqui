@@ -1,0 +1,33 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The shipped instructions of the self audit and the site's own as a diff (m-diff-view), read from the transition texts. -->
+<template><div>
+    <p v-if="error" role="alert" class="text-negative">{{error}}</p>
+    <m-diff-view v-if="ready && texts" :original="texts.shippedText" :modified="texts.instructionText" file-name="self-audit.md" height="40vh"></m-diff-view>
+</div></template>
+
+<script>
+module.exports = {
+    name: 'SelfAuditInstructionsDiff',
+    data() { return { texts: null, ready: false, error: null }; },
+    async mounted() {
+        try {
+            const response = await fetch(this.$root.appRootPath + '/apps/system/SelfAudit/InstructionsDiff/texts', { credentials: 'same-origin' });
+            if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+            this.texts = await response.json();
+            this.ready = true;
+        } catch (err) { this.error = String(err.message || err); }
+    }
+};
+</script>

@@ -16,7 +16,8 @@
 //! the SIP engine (failed digests, moqui-sip) and the XMPP server (failed SASL, moqui-xmpp). Scanners probe a listener
 //! for weak credentials; `limit` failures from one address within `window` block that address for `block`, and
 //! everything it sends is then dropped without an answer. The account a scanner names is never locked,
-//! which would let it lock users out. Sans-IO: the caller passes the time.
+//! which would let it lock users out. A sign-in started and never finished counts apart, [`UNFINISHED_PER_FAILURE`] of
+//! them for one failure. Sans-IO: the caller passes the time.
 //!
 //! An IPv6 source counts as its /64 (one subscriber's network, which a scanner can rotate through freely), and an
 //! IPv4-mapped one as its IPv4 address. The table is bounded: when it is full, sources not blocked go first, then the
@@ -62,8 +63,14 @@ pub enum Failure {
     StillBlocked,
 }
 
+/// How many sign-ins left unfinished weigh as one failure: a client that tries one mechanism after another, or a phone
+/// that loses its connection in the middle of a sign-in, leaves a few, also several of them behind one address.
+pub const UNFINISHED_PER_FAILURE: u32 = 10;
+
 struct Entry {
     count: u32,
+    /// Sign-ins started and not finished, in the same window.
+    unfinished: u32,
     first: Instant,
     blocked_until: Option<Instant>,
 }
@@ -120,6 +127,16 @@ impl SourceGuard {
 
     /// A failed sign-in (a digest, a SASL exchange) from `source` at `now`.
     pub fn failure(&mut self, source: IpAddr, now: Instant) -> Failure {
+        self.count(source, now, true)
+    }
+
+    /// A sign-in from `source` that was started and is given up unfinished at `now`: [`GuardPolicy::limit`] times
+    /// [`UNFINISHED_PER_FAILURE`] of them in the window block it.
+    pub fn unfinished(&mut self, source: IpAddr, now: Instant) -> Failure {
+        self.count(source, now, false)
+    }
+
+    fn count(&mut self, source: IpAddr, now: Instant, finished: bool) -> Failure {
         let source = key_of(source);
         if self.is_blocked(source, now) {
             return Failure::StillBlocked;
@@ -130,19 +147,28 @@ impl SourceGuard {
         let policy = self.policy;
         let entry = self.entries.entry(source).or_insert(Entry {
             count: 0,
+            unfinished: 0,
             first: now,
             blocked_until: None,
         });
         if now.duration_since(entry.first) > policy.window {
             entry.count = 0;
+            entry.unfinished = 0;
             entry.first = now;
         }
-        entry.count += 1;
-        if entry.count >= policy.limit.max(1) {
+        let limit = policy.limit.max(1);
+        let (count, limit) = if finished {
+            (&mut entry.count, limit)
+        } else {
+            (&mut entry.unfinished, limit.saturating_mul(UNFINISHED_PER_FAILURE))
+        };
+        *count += 1;
+        let count = *count;
+        if count >= limit {
             entry.blocked_until = Some(now + policy.block);
             Failure::Blocked
         } else {
-            Failure::Counted(entry.count)
+            Failure::Counted(count)
         }
     }
 
@@ -164,6 +190,7 @@ impl SourceGuard {
                 }
                 let entry = self.entries.entry(source).or_insert(Entry {
                     count: 0,
+                    unfinished: 0,
                     first: until,
                     blocked_until: None,
                 });
@@ -417,13 +444,25 @@ impl SourceSlots {
     ///
     /// [`SlotRefused`] when every slot is held, or the source holds its share.
     pub fn take(&self, source: IpAddr) -> Result<SourceSlot, SlotRefused> {
+        self.take_within(source, self.inner.per_source.load(Ordering::SeqCst))
+    }
+
+    /// A slot for a connection from `source`, a trusted proxy the clients of many come through: no share holds for it.
+    ///
+    /// # Errors
+    ///
+    /// [`SlotRefused::Full`] when every slot is held.
+    pub fn take_proxied(&self, source: IpAddr) -> Result<SourceSlot, SlotRefused> {
+        self.take_within(source, 0)
+    }
+
+    fn take_within(&self, source: IpAddr, per_source: usize) -> Result<SourceSlot, SlotRefused> {
         let key = key_of(source);
         let mut state = crate::sync::lock(&self.inner.state);
         if state.held >= self.inner.total.load(Ordering::SeqCst) {
             return Err(SlotRefused::Full);
         }
         let from_source = state.by_source.get(&key).copied().unwrap_or(0);
-        let per_source = self.inner.per_source.load(Ordering::SeqCst);
         if per_source > 0 && from_source >= per_source {
             return Err(SlotRefused::Source);
         }

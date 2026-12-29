@@ -54,6 +54,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "reasoningLevel",
     "surfaces",
     "startPath",
+    "screenPaths",
     "maxSteps",
     "maxToolCalls",
     "maxTokens",
@@ -69,6 +70,7 @@ pub(crate) const FIELDS: &[&str] = &[
     "a2aSkillsJson",
     "disabled",
     "usePermissionId",
+    "isListed",
     "sessionMaxTokens",
     "sessionMaxCost",
     "sessionCapMaxTokens",
@@ -78,6 +80,7 @@ pub(crate) const FIELDS: &[&str] = &[
 pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Result<(), String> {
     rust_service!(map, store_agent_definition)?;
     rust_service!(map, get_agent_models)?;
+    rust_service!(map, stop_agent_watch)?;
     Ok(())
 }
 
@@ -132,6 +135,19 @@ fn get_agent_models(parameters: &Parameters, facade: &EntityFacade) -> Out {
     Ok(BTreeMap::from([("modelList".to_string(), Value::List(rows.collect()))]))
 }
 
+/// `stop#AgentWatch`: end what an agent watches for changes; its agent is not told.
+fn stop_agent_watch(parameters: &Parameters, facade: &EntityFacade) -> Out {
+    if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
+        add_error("this needs the AgentAdmin permission");
+        return Ok(BTreeMap::new());
+    }
+    let watch_id = parameters.get("agentWatchId").map(to_plain_string).unwrap_or_default();
+    if !crate::agent_watch::end(facade, &watch_id, crate::agent_watch::EndReason::Stopped)? {
+        add_error(format!("there is no watch {watch_id} that is on"));
+    }
+    Ok(BTreeMap::new())
+}
+
 /// What makes an agent read content other people wrote (plans/archive/LLM-A2A-Assist2.md AS27): it answers A2A or MCP clients,
 /// it is a chat member, a remote A2A agent or MCP server lets it call it, or a document trigger starts it. Such an agent
 /// may not write Vue SFC canvases, which run the code it writes as the user (the worker renderer is not built).
@@ -160,10 +176,10 @@ pub(crate) fn untrusted_sources(
         ("moqui.agent.AgentMcpServer", "it calls remote MCP servers"),
     ] {
         let rows = facade.find(entity)?.disable_authz().list()?;
-        let names_it = rows.values().iter().any(|row| {
-            text_of(row, "allowedAgents")
-                .is_some_and(|names| list_of(&names).iter().any(|name| *name == "*" || *name == agent_id))
-        });
+        let names_it = rows
+            .values()
+            .iter()
+            .any(|row| crate::allowed_agents::allows(facade, row, &agent_id));
         if names_it {
             sources.push(what.to_string());
         }
@@ -331,7 +347,7 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
             }
             plain
         }
-        "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" => flag(text)?,
+        "localOnly" | "exposeA2a" | "exposeMcp" | "disabled" | "isListed" => flag(text)?,
         "startPath" => {
             let plain = text.starts_with('/')
                 && !text.starts_with("//")
@@ -346,6 +362,20 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
                 return Err(format!("startPath is a path on this server such as /apps, not {text}"));
             }
             text.to_string()
+        }
+        "screenPaths" => {
+            let mut paths: Vec<String> = Vec::new();
+            for name in list_of(text) {
+                let path = crate::screen::path_prefix(name)
+                    .filter(|path| !path.chars().any(|c| c.is_whitespace() || c == ',' || c == '%'))
+                    .ok_or_else(|| {
+                        format!("screenPaths are paths of screens on this server such as /apps/Warehouse, not {name}")
+                    })?;
+                if !paths.contains(&path) {
+                    paths.push(path);
+                }
+            }
+            paths.join(",")
         }
         "instructionsLocation" | "planInstructionsLocation" => {
             // read into every prompt of the agent: a component's Markdown file, never a file or database location
@@ -381,9 +411,9 @@ pub(crate) fn normalized(field: &str, text: &str) -> Result<Option<String>, Stri
 
 /// `store#AgentDefinition` (AgentAdmin): make or change an agent. A field left out keeps its value, one given empty
 /// takes its default. Refused, with nothing stored: a field the runtime would not read as written ([`normalized`]), a
-/// role group or user that does not exist, a run-as or chat user other than the caller without `ADMIN_LOGIN_AS` or
-/// holding access the caller lacks, a new agent's id that is not a plain name, and a row changed since the
-/// `lastUpdatedStamp` the editor read. An agent is disabled, not deleted. Out `agentId` and `created`.
+/// role group, permission or user that does not exist, a run-as or chat user other than the caller without
+/// `ADMIN_LOGIN_AS` or holding access the caller lacks, a new agent's id that is not a plain name, and a row changed
+/// since the `lastUpdatedStamp` the editor read. An agent is disabled, not deleted. Out `agentId` and `created`.
 fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out {
     if !moqui_core::user::has_permission("AgentAdmin").unwrap_or(false) {
         add_error("this needs the AgentAdmin permission");
@@ -479,15 +509,8 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         if user == caller {
             continue;
         }
-        // its jobs, triggers and chat replies act as that account, so naming another is Login as (SEC-TLS-109)
-        if !moqui_core::user::has_permission("ADMIN_LOGIN_AS").unwrap_or(false) {
-            problems.push(format!(
-                "{field}: an agent that acts as another account than yours needs ADMIN_LOGIN_AS"
-            ));
-            continue;
-        }
-        if let Some(reason) = moqui_core::user::held_beyond(&user)? {
-            problems.push(format!("{field}: the agent may not act as {user}: {reason}"));
+        if let Some(problem) = act_as_problem(&user)? {
+            problems.push(format!("{field}: {problem}"));
         }
     }
     // a presenter profile (plans/archive/Assist-Presenter.md §2.1, D22): a chat user to join the call as, and a run-as
@@ -505,15 +528,20 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         if text_of(&row, "chatUserId").is_none() {
             problems.push("a presenter needs chatUserId, the member it joins the call as".to_string());
         }
-        if let Some(permission) = text_of(&row, "usePermissionId") {
-            let found = facade
-                .find("moqui.security.UserPermission")?
-                .eq("userPermissionId", Value::string(&permission))
-                .count()?;
-            if found == 0 {
-                problems.push(format!("usePermissionId: there is no permission {permission}"));
-            }
+    }
+    // whom any agent is offered to: a permission nobody can hold would hide it from everyone
+    if let Some(permission) = text_of(&row, "usePermissionId") {
+        let found = facade
+            .find("moqui.security.UserPermission")?
+            .eq("userPermissionId", Value::string(&permission))
+            .count()?;
+        if found == 0 {
+            problems.push(format!("usePermissionId: there is no permission {permission}"));
         }
+    }
+    let agent = crate::run::AgentDef::of(&row);
+    if let Some(start) = agent.start_path.as_deref().filter(|path| !agent.may_be_at(path)) {
+        problems.push(format!("startPath: {start} is not under one of screenPaths"));
     }
     for worker in text_of(&row, "allowedWorkers")
         .as_deref()
@@ -575,6 +603,18 @@ fn store_agent_definition(parameters: &Parameters, facade: &EntityFacade) -> Out
         ("agentId".to_string(), Value::string(agent_id)),
         ("created".to_string(), Value::Bool(created)),
     ]))
+}
+
+/// Why the current user may not have an agent act as `user`, another account than theirs; `None` when they may. Its jobs,
+/// triggers and chat replies act as that account, so naming it is Login as: `ADMIN_LOGIN_AS`, and an account holding
+/// nothing the user lacks (SEC-TLS-109).
+pub(crate) fn act_as_problem(user: &str) -> Result<Option<String>, Error> {
+    if !moqui_core::user::has_permission("ADMIN_LOGIN_AS").unwrap_or(false) {
+        return Ok(Some(
+            "an agent that acts as another account than yours needs ADMIN_LOGIN_AS".to_string(),
+        ));
+    }
+    Ok(moqui_core::user::held_beyond(user)?.map(|reason| format!("the agent may not act as {user}: {reason}")))
 }
 
 #[cfg(test)]

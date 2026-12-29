@@ -16,6 +16,7 @@
 //! what is edited when there is one, else the component's own (`entity/MySiteEntities.xml`,
 //! `data/MySiteSeedData.xml`, `screen-extend/<path>`, `service/MySite.secas.xml`), made on the view's first save.
 
+// hemp: dev-aide:outline/Repositories
 use std::path::Path;
 
 use serde::Serialize;
@@ -78,8 +79,8 @@ pub(crate) fn site_file(
 }
 
 /// [`site_file`]'s choice in the component whose directory in `root` is `component_path`: the HEMP services' Add to
-/// data model (plans/Dev-HEMP.md §7.3) picks the entities file of the design's own component, a worktree's included, by
-/// the entity modeler's rule.
+/// data model (plans/archive/Dev-HEMP.md §7.3) picks the entities file of the design's own component, a worktree's
+/// included, by the entity modeler's rule.
 pub(crate) fn file_in(
     root: &Root,
     component_path: &str,
@@ -141,6 +142,14 @@ pub(crate) fn site_path(context: &Context, relative: &str) -> Option<SiteFile> {
         path,
         component: component.name.clone(),
     })
+}
+
+/// The site's `screen-extend` of the screen at `location`: the file the framework reads for it, the short path where only
+/// that is there ([`moqui_core::screen::screen_extend_path`]).
+pub(crate) fn extension_of(context: &Context, location: &str) -> Option<SiteFile> {
+    let (root, component) = site_component(context)?;
+    let relative = moqui_core::screen::screen_extend_path(&root.path.join(&component.path), location);
+    site_path(context, &relative)
 }
 
 /// Where a file at `path` opens in the Workspace: its root and its path there, and whether it is the site's.

@@ -5,7 +5,7 @@
 // account screens, while the full name changes as before. An empty value clears a stored one, and is a change like any
 // other: it does not re-enable such an account or lift its address rule.
 // Run: ./moq test tools --spec UsersRest
-const PASSWORD = "Users-rest-spec-7!"
+const PASSWORD = "Lagoon-quartz-7!"
 const ADMIN = "USERSREST_SPEC_ADMIN"
 const OTHER = "USERSREST_SPEC_OTHER"
 const SEALED = "USERSREST_SPEC_SEALED"
@@ -40,19 +40,23 @@ spec({
                 make(ACCOUNT, {userId, username: username(userId), userFullName: "Users rest " + userId.slice(17),
                     emailAddress: username(userId) + "@example.com", currentPassword: ec.user.hashPassword(PASSWORD),
                     passwordHashType: "argon2", passwordSalt: "", passwordBase64: "N", disabled: "N", requirePasswordChange: "N"})
-            make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: ADMIN, fromDate: 0})
-            // a sealed permission ADMIN does not hold
-            make("moqui.security.UserGroup", {userGroupId: SEALED_GROUP, description: "Users rest spec sealed"})
-            make("moqui.security.UserGroupPermission", {userGroupId: SEALED_GROUP, userPermissionId: "SQL_RUNNER_WEB", fromDate: 0})
-            make("moqui.security.UserGroupMember", {userGroupId: SEALED_GROUP, userId: SEALED, fromDate: 0})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.UserGroupMember", {userGroupId: "ADMIN", userId: ADMIN, fromDate: 0})
+                // a sealed permission ADMIN does not hold
+                make("moqui.security.UserGroup", {userGroupId: SEALED_GROUP, description: "Users rest spec sealed"})
+                make("moqui.security.UserGroupPermission", {userGroupId: SEALED_GROUP, userPermissionId: "SQL_RUNNER_WEB", fromDate: 0})
+                make("moqui.security.UserGroupMember", {userGroupId: SEALED_GROUP, userId: SEALED, fromDate: 0})
+            })
         })
         ec.user.internalLoginUser(username(ADMIN))
     },
     cleanupSpec() {
         ec.user.logoutUser()
         sys(() => {
-            ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [ADMIN, OTHER, SEALED]).deleteAll()
-            ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", SEALED_GROUP).deleteAll()
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                ec.entity.find("moqui.security.UserGroupMember").condition("userId", "in", [ADMIN, OTHER, SEALED]).deleteAll()
+                ec.entity.find("moqui.security.UserGroupPermission").condition("userGroupId", SEALED_GROUP).deleteAll()
+            })
             ec.entity.find("moqui.security.UserGroup").condition("userGroupId", SEALED_GROUP).deleteAll()
         })
     }
@@ -87,7 +91,7 @@ feature("an empty value given for a stored sign-in field is a change, refused on
     when() {
         sys(() => {
             const row = ec.entity.find(ACCOUNT).condition("userId", SEALED).one()
-            row.setFields({disabled: "Y", ipAllowed: "10.9.8.7"}, true, null, null)
+            row.setFields({disabled: "Y", ipAllowed: "10.9.8.7", requirePasswordChange: "Y"}, true, null, null)
             row.update()
         })
         return {
@@ -102,5 +106,6 @@ feature("an empty value given for a stored sign-in field is a change, refused on
         unforced.status != 200
         account(SEALED).disabled == "Y"
         account(SEALED).ipAllowed == "10.9.8.7"
+        account(SEALED).requirePasswordChange == "Y"
     },
 })

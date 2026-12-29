@@ -2,7 +2,8 @@
 <!-- This software is in the public domain under CC0 1.0 Universal plus a Grant of Patent License. -->
 <!-- Real-user monitoring from a signed-in qvt page (js/WebrootRum.js, telemetry/browser): /rum/traces and /rum/logs take
     OTLP/JSON spans and logs, /rum/replay masked rrweb replay chunks. The session and its CSRF token are checked as for any
-    post; the services replace the page's identity with the session's and hold each post to the browser limits. Neither a
+    post; the services replace the page's identity with the session's and hold each post to the browser limits. An answer has the
+    level and the tracing that hold for the user now, so an open page stops when they were turned off elsewhere. Neither a
     request span (the host skips /rum/) nor artifact spans are written for these, so reporting does not report itself. -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" track-artifact-hit="false" standalone="true" default-menu-include="false">
@@ -12,7 +13,7 @@
                 const out = ec.service.sync().name('org.moqui.monitor.MonitorServices.receive#BrowserTelemetry')
                         .parameters({signal: 'traces', bodyText: ec.web.parameters._requestBodyText || ''}).disableAuthz().call()
                 if (ec.message.hasError()) { const errors = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonError(400, errors) }
-                else ec.web.sendJsonResponse(out && out.rejected ? {partialSuccess: {rejectedSpans: String(out.rejected)}} : {})
+                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing, optedOut: out.optedOut}, out.rejected ? {partialSuccess: {rejectedSpans: String(out.rejected)}} : {}))
             }
             ]]></script></actions>
         <default-response type="none"/>
@@ -23,7 +24,7 @@
                 const out = ec.service.sync().name('org.moqui.monitor.MonitorServices.receive#BrowserTelemetry')
                         .parameters({signal: 'logs', bodyText: ec.web.parameters._requestBodyText || ''}).disableAuthz().call()
                 if (ec.message.hasError()) { const errors = ec.message.errorsString; ec.message.clearErrors(); ec.web.sendJsonError(400, errors) }
-                else ec.web.sendJsonResponse(out && out.rejected ? {partialSuccess: {rejectedLogRecords: String(out.rejected)}} : {})
+                else ec.web.sendJsonResponse(Object.assign({level: out.level, tracing: out.tracing, optedOut: out.optedOut}, out.rejected ? {partialSuccess: {rejectedLogRecords: String(out.rejected)}} : {}))
             }
             ]]></script></actions>
         <default-response type="none"/>

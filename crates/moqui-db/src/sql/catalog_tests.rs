@@ -36,6 +36,9 @@ fn conf_types_match_the_catalog_spelling() {
         ("BIGINT", "bigint(20)"),
         ("INTEGER", "int(11)"),
         ("INT UNSIGNED", "int(10) unsigned"),
+        ("JSONB", "jsonb"),
+        // MariaDB's JSON
+        ("JSON", "longtext"),
     ] {
         assert!(same_sql_type(expected, actual), "{expected} against {actual}");
     }
@@ -45,6 +48,7 @@ fn conf_types_match_the_catalog_spelling() {
         ("TIMESTAMP", "timestamp with time zone"),
         ("TEXT", "character varying(4095)"),
         ("CHAR(1)", "varchar(1)"),
+        ("LONGTEXT", "json"),
     ] {
         assert!(!same_sql_type(expected, actual), "{expected} against {actual}");
     }

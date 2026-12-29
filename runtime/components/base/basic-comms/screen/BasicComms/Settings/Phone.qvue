@@ -117,7 +117,7 @@ module.exports = {
             for (let n = 1; n <= this.maxRings; n++) list.push({ value: String(n), label: n + ' (' + n * this.ringSecondsEach + ' s)' });
             return list;
         },
-        greetingUrl() { return this.url('greeting') + '?v=' + this.stamp; }
+        greetingUrl() { return moqui.withPageParameters(this.url('greeting') + '?v=' + this.stamp); }
     },
     mounted() { this.load(); },
     beforeUnmount() { this.release(); },

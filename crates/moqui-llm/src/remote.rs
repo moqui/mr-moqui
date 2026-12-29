@@ -232,7 +232,7 @@ pub fn check_url(url: &str, allow_private: bool) -> Result<(), String> {
 }
 
 /// Whether the host of `url` is internal as written: an internal address, `localhost` or a `*.localhost` name.
-fn named_internal(url: &str, host: &str) -> bool {
+pub(crate) fn named_internal(url: &str, host: &str) -> bool {
     let host = host.trim_end_matches('.');
     host == "localhost"
         || host.ends_with(".localhost")
@@ -331,7 +331,7 @@ pub(crate) fn client(allow_private: bool) -> &'static RestClient {
     let slot = if allow_private { &PRIVATE } else { &PUBLIC };
     slot.get_or_init(|| {
         RestClient::new()
-            .deny_internal_addresses(!allow_private)
+            .private_network(allow_private)
             .redirects(0, false)
             .connect_timeout(CONNECT_TIMEOUT)
             .max_response_bytes(BODY_CAP)
@@ -574,14 +574,6 @@ pub(crate) fn open(address: &Address, call: Call<'_>) -> Result<Opened, String> 
         headers: opened.headers,
         body: String::from_utf8_lossy(&bytes).into_owned(),
     }))
-}
-
-/// Whether a comma list of agent ids (`allowedAgents`) lets `agent_id` use a remote: `*` is every agent, empty none.
-pub fn agent_allowed(list: Option<&str>, agent_id: &str) -> bool {
-    list.unwrap_or_default()
-        .split(',')
-        .map(str::trim)
-        .any(|item| item == "*" || (!item.is_empty() && item == agent_id))
 }
 
 /// A name part of a remote tool name: letters, digits, `-` and `_`, no `__` (the separator), never empty.
@@ -883,6 +875,9 @@ fn store_row(
             row.set(*field, param(parameters, field).map_or(Value::Null, Value::string));
         }
     }
+    let agents = parameters
+        .contains_key("allowedAgents")
+        .then(|| crate::allowed_agents::set_indicator(&mut row, param(parameters, "allowedAgents").as_deref()));
     let url = text_of(&row, url_field);
     // a card read from the old URL is not the new one's
     if entity == REMOTE_A2A && existing.as_ref().and_then(|row| text_of(row, url_field)) != url {
@@ -925,6 +920,9 @@ fn store_row(
     } else {
         row.create(facade)?;
     }
+    if let Some(agents) = agents {
+        crate::allowed_agents::store(facade, &row, &agents)?;
+    }
     if moved && entity == MCP_SERVER {
         let tokens = facade.find(MCP_USER_TOKEN)?.eq(key_field, Value::string(&id)).list()?;
         cleared |= !tokens.is_empty();
@@ -953,7 +951,6 @@ fn store_remote_agent(parameters: &Parameters, facade: &EntityFacade) -> Out {
             "remoteName",
             "description",
             "cardUrl",
-            "allowedAgents",
             "allowPrivateNetwork",
             "timeoutSeconds",
             "disabled",
@@ -974,7 +971,6 @@ fn store_mcp_server(parameters: &Parameters, facade: &EntityFacade) -> Out {
             "description",
             "url",
             "perUserAuth",
-            "allowedAgents",
             "allowPrivateNetwork",
             "timeoutSeconds",
             "disabled",
@@ -1162,6 +1158,26 @@ fn test_out(ok: bool, message: &str, more: Vec<(&str, Value)>) -> BTreeMap<Strin
 mod tests {
     use super::*;
 
+    /// A remote agent's or MCP server's row that allows the private network is held to the deployer's list all the same.
+    #[test]
+    fn a_row_that_allows_the_private_network_is_held_to_the_outbound_list() {
+        moqui_lib::net::install_outbound_hosts(|| {
+            moqui_core::context::conf_env::setting("resource-facade@outbound-hosts")
+        });
+        for (hosts, listed) in [("agent.example.com", false), ("127.0.0.1", true)] {
+            let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+                &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+                moqui_core::service::ServicePools::idle(),
+                moqui_core::context::framework_dir(),
+            );
+            let _entered = context.enter();
+            // nothing listens there: a call that goes out fails to connect
+            let err = client(true).get("http://127.0.0.1:1/mcp").send(false).unwrap_err();
+            let refused = err.message().contains("resource-facade@outbound-hosts");
+            assert_eq!(refused, !listed, "{hosts}: {err}");
+        }
+    }
+
     #[test]
     fn an_admin_url_is_checked_for_internal_addresses_however_written() {
         assert!(check_url("https://agent.example.com/.well-known/agent-card.json", false).is_ok());
@@ -1276,9 +1292,5 @@ mod tests {
         assert!(!link_allowed("http://idp.example.com/login", &private));
         assert!(!link_allowed("javascript:alert(1)", &private));
         assert_eq!(link_host("https://IdP.example.com:8443/x?y"), "idp.example.com:8443");
-        assert!(agent_allowed(Some("assist, other"), "other"));
-        assert!(agent_allowed(Some("*"), "any"));
-        assert!(!agent_allowed(Some(""), "assist"));
-        assert!(!agent_allowed(None, "assist"));
     }
 }

@@ -29,15 +29,15 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use moqui_lib::object::{HostObject, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, MutexGuard};
 
 use super::conditions::{comparison, condition_in, date_range_condition, now_timestamp, timestamp_of};
 use super::{entity_facade, host_texts, method, Call, HostClass, HostError, Method, Path, Ret};
-use crate::entity::{EntityFacade, EntityFind, EntityList, EntityValue};
+use crate::entity::{Condition, EntityFacade, EntityFind, EntityList, EntityValue, QueryTexts};
 
 /// An entity value a script and the context stack share by reference.
 pub(crate) type EntityCell = Mutex<EntityValue>;
@@ -59,10 +59,33 @@ pub(super) static PATHS: &[Path] = &[
         &TEMP_RESET_SEQUENCED_ID_PRIMARY,
     ),
     Path::function("ec.entity.getDataDocuments", &super::conditions::GET_DATA_DOCUMENTS),
+    Path::function("ec.entity.vectorStatus", &super::vectors::VECTOR_STATUS),
+    Path::function("ec.entity.vectorFields", &super::vectors::VECTOR_FIELDS),
+    Path::function("ec.entity.setVector", &super::vectors::SET_VECTOR),
+    Path::function("ec.entity.embedPendingVectors", &super::vectors::EMBED_PENDING_VECTORS),
+    Path::function("ec.entity.vectorBacklog", &super::vectors::VECTOR_BACKLOG),
+    Path::function("ec.entity.addJsonKeyIndex", &ADD_JSON_KEY_INDEX),
+    Path::function("ec.entity.dropJsonKeyIndex", &DROP_JSON_KEY_INDEX),
+    Path::function("ec.entity.getCustomFields", &super::custom_fields::GET_CUSTOM_FIELDS),
+    Path::function(
+        "ec.entity.getCustomFieldEntityNames",
+        &super::custom_fields::ENTITY_NAMES,
+    ),
+    Path::function(
+        "ec.entity.customFieldAuditCondition",
+        &super::custom_fields::AUDIT_CONDITION,
+    ),
+    Path::function("ec.entity.watchRecord", &super::watch::WATCH_RECORD),
+    Path::function("ec.entity.noteChanged", &super::watch::NOTE_CHANGED),
+    Path::function("ec.entity.getWatchers", &super::watch::GET_WATCHERS),
+    Path::function("ec.entity.getLastChange", &super::watch::GET_LAST_CHANGE),
+    Path::function("ec.entity.clearWatches", &super::watch::CLEAR_WATCHES),
     Path::object("ec.entity.conditionFactory", &super::conditions::CONDITION_FACTORY),
 ];
 
 static FIND_FN: Method = method!("ec.entity", "find", [Text], None, leaf, find);
+static ADD_JSON_KEY_INDEX: Method = method!("ec.entity", "addJsonKeyIndex", [Text, Text], add_json_key_index);
+static DROP_JSON_KEY_INDEX: Method = method!("ec.entity", "dropJsonKeyIndex", [Text, Text], drop_json_key_index);
 // a generated <entity-find-one>, one crossing for its chain (plans/archive/Profiling3.md S3b)
 static FIND_ONE_XML: Method = method!(
     "ec.entity",
@@ -105,12 +128,13 @@ pub(crate) static FIND: HostClass = HostClass {
         method!(
             "EntityFind",
             "condition",
-            [Value, OptValue, OptValue],
+            [Conditions, OptValue, OptValue],
             None,
             leaf,
             condition
         ),
         method!("EntityFind", "orderBy", [Value], None, leaf, order_by),
+        method!("EntityFind", "orderByKey", [], None, leaf, order_by_key),
         method!(
             "EntityFind",
             "conditionToField",
@@ -164,7 +188,16 @@ pub(crate) static FIND: HostClass = HostClass {
             leaf,
             result_set_concurrency
         ),
-        method!("EntityFind", "havingCondition", [Value], None, leaf, having_condition),
+        method!(
+            "EntityFind",
+            "havingCondition",
+            [Conditions],
+            None,
+            leaf,
+            having_condition
+        ),
+        method!("EntityFind", "nearest", [Text, OptValue], None, leaf, nearest),
+        method!("EntityFind", "nearestScores", [], None, leaf, nearest_scores),
         method!(
             "EntityFind",
             "searchFormMap",
@@ -482,6 +515,7 @@ pub(crate) static ENTITY_VALUE: HostClass = HostClass {
             value_is_field_modified
         ),
         method!("EntityValue", "isModified", [], None, leaf, value_is_modified),
+        method!("EntityValue", "isUnreadable", [Text], None, leaf, value_is_unreadable),
         method!(
             "EntityValue",
             "getOriginalDbValue",
@@ -614,6 +648,23 @@ fn sequenced_id_primary(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::from(id))
 }
 
+/// `ec.entity.addJsonKeyIndex(entityName, fieldName)`: the index for ranges and order of one key of a json field
+/// (`customFields.weight:number-decimal`), made online. False when the database did not make it, which is logged.
+fn add_json_key_index(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity, key) = (call.text_or_empty(0), call.text_or_empty(1));
+    Ok(Ret::from(
+        entity_facade()?.add_json_key_index(&entity, &key).map_err(lib)?,
+    ))
+}
+
+/// `ec.entity.dropJsonKeyIndex(entityName, fieldName)`: drops what `addJsonKeyIndex` made.
+fn drop_json_key_index(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let (entity, key) = (call.text_or_empty(0), call.text_or_empty(1));
+    Ok(Ret::from(
+        entity_facade()?.drop_json_key_index(&entity, &key).map_err(lib)?,
+    ))
+}
+
 /// `ec.entity.getDatabaseConfName(entityName)`: the database an entity's group is on, as `postgres`.
 fn get_database_conf_name(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let name = call.text_or_empty(0);
@@ -643,7 +694,9 @@ pub(crate) struct FindState {
     /// `None` only while the find runs: a nested script that reaches the same builder then is refused, not blocked.
     find: Mutex<Option<EntityFind>>,
     /// The SQL the find ran, shared with its clones.
-    query_texts: Arc<Mutex<Vec<String>>>,
+    query_texts: QueryTexts,
+    /// The scores of the rows the last `list()` of a nearest find returned, in the rows' order.
+    scores: Mutex<Vec<f64>>,
 }
 
 impl FindState {
@@ -651,6 +704,7 @@ impl FindState {
         FindState {
             query_texts: find.query_texts(),
             find: Mutex::new(Some(find)),
+            scores: Mutex::new(Vec::new()),
         }
     }
 
@@ -712,6 +766,96 @@ fn string_arg(value: &Value) -> Result<String, HostError> {
     }
 }
 
+/// `body` over the definition of the find's entity, with the engine lent (as `find` lends it): the definition of an
+/// entity defined at run time may be read from rows.
+fn with_find_entity<T>(
+    call: &mut Call<'_>,
+    find: &EntityFind,
+    body: impl Fn(&moqui_db::model::EntityDefinition) -> Result<T, moqui_lib::error::Error>,
+) -> Result<T, HostError> {
+    let facade = entity_facade()?;
+    let mut read = None;
+    call.ops.lend(&mut || {
+        read = Some(facade.with_entity(find.entity_name(), |entity, _, _| body(entity)));
+    })?;
+    read.ok_or_else(|| HostError::message("entity fields were not read"))?
+        .map_err(lib)
+}
+
+/// How a map's conditions go on a find: [`EntityFind::condition_from_map`] or [`EntityFind::having`].
+type AddCondition = fn(EntityFind, Condition) -> EntityFind;
+
+/// `find` with the conditions of a map a script gives it: its entries that are fields, or keys of a json one, in their
+/// order. A name that is neither is left out, as a map may carry others, and noted for a bulk change to refuse. A json
+/// field given a value is an error: no condition compares one, and the find would be wider than the caller meant.
+fn with_map(
+    call: &mut Call<'_>,
+    find: EntityFind,
+    entries: moqui_lib::object::ValueMap,
+    add: AddCondition,
+) -> (EntityFind, Result<(), HostError>) {
+    // which of the entries are fields: no set of every field name made per call (plans/archive/Profiling3.md W8)
+    let known: Result<Vec<bool>, HostError> = with_find_entity(call, &find, |entity| {
+        entries
+            .iter()
+            .map(|(name, value)| {
+                if !value.is_null() && entity.is_json_field(name) {
+                    return Err(moqui_db::json_field::compared_whole(name));
+                }
+                Ok(entity.can_read(name))
+            })
+            .collect()
+    });
+    let made = known.and_then(|known| {
+        let mut conditions = Vec::new();
+        let mut unknown = Vec::new();
+        for ((name, value), is_field) in entries.into_iter().zip(known) {
+            if is_field {
+                conditions.push(comparison(&name, "equals", value).map_err(lib)?);
+            } else {
+                unknown.push(name);
+            }
+        }
+        Ok((conditions, unknown))
+    });
+    match made {
+        Ok((conditions, unknown)) => (conditions.into_iter().fold(find, add).leave_out_names(unknown), Ok(())),
+        Err(err) => (find, Err(err)),
+    }
+}
+
+/// `find` with a condition for each field of its entity the context has. The context holds whatever the services and
+/// forms before the find put in it, a record's custom fields among them, so a json field is left out, and noted for a
+/// bulk change to refuse.
+fn with_context(call: &mut Call<'_>, find: EntityFind, add: AddCondition) -> (EntityFind, Result<(), HostError>) {
+    // the script's values written back first, as `ec.context` is read
+    let fields = call.ops.flush(super::FlushBefore::Keep).and_then(|()| {
+        with_find_entity(call, &find, |entity| {
+            Ok(entity
+                .field_names()
+                .into_iter()
+                .map(|name| (name.to_string(), entity.is_json_field(name)))
+                .collect::<Vec<_>>())
+        })
+    });
+    let made = fields.and_then(|fields| {
+        let mut conditions = Vec::new();
+        let mut whole = None;
+        for (field, json) in fields {
+            match crate::script::context_value(&field) {
+                Some(value) if json && !value.is_null() => whole = Some(field),
+                Some(value) if !json => conditions.push(comparison(&field, "equals", value).map_err(lib)?),
+                _ => {}
+            }
+        }
+        Ok((conditions, whole))
+    });
+    match made {
+        Ok((conditions, whole)) => (conditions.into_iter().fold(find, add).read_input(whole), Ok(())),
+        Err(err) => (find, Err(err)),
+    }
+}
+
 fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let first = call.value_or_null(0);
     // `condition(field, operator, value)`: the operator is a name Java's factory knows, an empty one is equals.
@@ -725,7 +869,7 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         return chain(call, |find| find.condition(condition));
     }
     if !call.passed(1) {
-        if first.is_null() {
+        if first.is_null() && !matches!(call.arg(0), super::Arg::WholeContext) {
             return chain(call, |find| find);
         }
         if let Some(condition) = condition_in(&first) {
@@ -739,53 +883,33 @@ fn condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
         let condition = comparison(&field, "equals", call.value_or_null(1)).map_err(lib)?;
         return chain(call, |find| find.condition_field(condition));
     }
-    let entries = match &first {
-        Value::List(_) => IndexMap::default(),
-        other => crate::script::value_map(other)
-            .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?,
+    add_map(call, &first, EntityFind::condition_from_map)
+}
+
+/// The find with a condition for each field in `given`, a map or a record, or null for the context, read from the stack.
+fn add_map(call: &mut Call<'_>, given: &Value, add: AddCondition) -> Result<Ret, HostError> {
+    let entries = match given {
+        Value::Null => None,
+        // a list has no names, so nothing of it would be a condition, and the find would be of every row
+        Value::List(_) => {
+            return Err(HostError::message(
+                "an entity find's condition takes a map or a condition, not a list: make one of the list with \
+                 ec.entity.conditionFactory.makeCondition(list)",
+            ))
+        }
+        other => Some(
+            crate::script::value_map(other)
+                .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?,
+        ),
     };
-    // A map such as `context` carries names that are not fields. Only fields (a view's aliases) apply. The definition
-    // of an entity defined at run time may be read from rows, so it is read with the engine lent (`find`).
-    let facade = entity_facade()?;
-    let (state, mut find) = take_find(call)?;
-    // which of the entries are fields, in their order: no set of every field name made per call
-    // (plans/archive/Profiling3.md W8)
-    let mut fields = None;
-    let lent = call.ops.lend(&mut || {
-        fields = Some(facade.with_entity(find.entity_name(), |entity, _, _| {
-            Ok(entries.keys().map(|key| entity.has_field(key)).collect())
-        }));
-    });
-    let known: Result<Vec<bool>, HostError> = lent.and_then(|()| {
-        fields
-            .ok_or_else(|| HostError::message("entity fields were not read"))?
-            .map_err(lib)
-    });
-    let known = match known {
-        Ok(known) => known,
-        Err(err) => {
-            put_back(&state, find);
-            return Err(err);
-        }
+    let (state, find) = take_find(call)?;
+    // a find a map fails for is as it was
+    let (find, made) = match entries {
+        Some(entries) => with_map(call, find, entries, add),
+        None => with_context(call, find, add),
     };
-    let mut failed = None;
-    for ((key, value), is_field) in entries.into_iter().zip(known) {
-        if !is_field {
-            continue;
-        }
-        match comparison(&key, "equals", value) {
-            Ok(condition) => find = find.condition_from_map(condition),
-            Err(err) => {
-                failed = Some(err);
-                break;
-            }
-        }
-    }
     put_back(&state, find);
-    match failed {
-        Some(err) => Err(lib(err)),
-        None => Ok(Ret::This),
-    }
+    made.map(|()| Ret::This)
 }
 
 /// Field names given as comma separated text or, as Java also takes them, a list: one comma separated text.
@@ -812,11 +936,7 @@ fn condition_to_field(call: &mut Call<'_>) -> Result<Ret, HostError> {
         )));
     };
     chain(call, |find| {
-        find.condition(crate::entity::Condition::compare_fields(
-            field.as_str(),
-            op,
-            other.as_str(),
-        ))
+        find.condition(Condition::compare_fields(field.as_str(), op, other.as_str()))
     })
 }
 
@@ -838,6 +958,11 @@ fn order_by(call: &mut Call<'_>) -> Result<Ret, HostError> {
         }
         find
     })
+}
+
+/// The primary key as the order: a read with no order of its own gives its rows in the same order each time.
+fn order_by_key(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    chain(call, EntityFind::order_by_key)
 }
 
 /// The integer of a `limit` or `offset` argument, `what`. A number is itself. Text is what an entity-find's
@@ -1015,9 +1140,37 @@ fn select_form_fields(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// read may run a nested script (an authorization filter, a definition made from rows).
 fn list(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let (state, find) = take_find(call)?;
+    if find.nearest_query().is_some() {
+        // a nearest find always reads the database; its scores stay with the builder for `nearestScores()`
+        let mut found = None;
+        let lent = call.ops.lend(&mut || found = Some(find.nearest_list()));
+        put_back(&state, find);
+        lent?;
+        let (rows, scores) = found
+            .ok_or_else(|| HostError::message("entity find did not run"))?
+            .map_err(lib)?;
+        *lock(&state.scores) = scores;
+        return Ok(Ret::Value(list_of(rows)));
+    }
     let found = run_lent(call, &find, EntityFind::list_from_cache, EntityFind::list);
     put_back(&state, find);
     Ok(Ret::Value(list_of(found?)))
+}
+
+/// `nearest(field, options)`: the find reads the rows nearest to a text or a vector in the entity's vector field
+/// `field`, nearest first, among the rows its conditions leave (docs/data/Vector-Search.md). `options` is the text, the
+/// vector (an array of numbers), or `{text | vector, limit, minScore}`.
+fn nearest(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let query = super::vectors::nearest_query(&call.text_or_empty(0), &call.value_or_null(1))?;
+    chain(call, |find| find.nearest(query))
+}
+
+/// `nearestScores()`: the score of each row the last `list()` of a nearest find returned (cosine similarity, 1 for
+/// the same direction), in the rows' order; empty before a run.
+fn nearest_scores(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let state = call.this::<FindState>()?;
+    let scores = lock(&state.scores).iter().map(|score| Value::F64(*score)).collect();
+    Ok(Ret::Value(Value::List(scores)))
 }
 
 /// `one()`, a leaf as [`list`].
@@ -1077,49 +1230,18 @@ fn find_one_xml(call: &mut Call<'_>) -> Result<Ret, HostError> {
         super::refuse_locked_authz()?;
         find = find.disable_authz();
     }
-    let auto = match call.arg(2) {
-        super::Arg::WholeContext => {
-            // the script's values written back first, as `ec.context` is read
-            call.ops.flush(super::FlushBefore::Keep)?;
-            let fields: Vec<String> = facade
-                .with_entity(find.entity_name(), |entity, _, _| {
-                    Ok(entity.field_names().into_iter().map(str::to_string).collect())
-                })
-                .map_err(lib)?;
-            let mut entries = moqui_lib::object::ValueMap::default();
-            for field in fields {
-                if let Some(value) = crate::script::context_value(&field) {
-                    entries.insert(field, value);
-                }
-            }
-            Some(entries)
-        }
-        _ => {
-            let value = call.value_or_null(2);
-            if value.is_null() {
-                None
-            } else {
-                let entries = crate::script::value_map(&value)
-                    .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?;
-                // a map such as `context` carries names that are not fields: only fields apply
-                let known: Vec<bool> = facade
-                    .with_entity(find.entity_name(), |entity, _, _| {
-                        Ok(entries.keys().map(|key| entity.has_field(key)).collect())
-                    })
-                    .map_err(lib)?;
-                Some(
-                    entries
-                        .into_iter()
-                        .zip(known)
-                        .filter(|(_, field)| *field)
-                        .map(|(entry, _)| entry)
-                        .collect(),
-                )
-            }
-        }
-    };
-    for (field, value) in auto.into_iter().flatten() {
-        find = find.condition_from_map(comparison(&field, "equals", value).map_err(lib)?);
+    let auto = call.value_or_null(2);
+    let whole_context = matches!(call.arg(2), super::Arg::WholeContext);
+    if whole_context || !auto.is_null() {
+        let (filled, made) = if whole_context {
+            with_context(call, find, EntityFind::condition_from_map)
+        } else {
+            let entries = crate::script::value_map(&auto)
+                .ok_or_else(|| HostError::message("entity condition needs a field and a value"))?;
+            with_map(call, find, entries, EntityFind::condition_from_map)
+        };
+        made?;
+        find = filled;
     }
     if let Some(fields) = crate::script::value_map(&call.value_or_null(3)) {
         for (field, value) in fields {
@@ -1170,8 +1292,7 @@ fn count(call: &mut Call<'_>) -> Result<Ret, HostError> {
 /// `getQueryTextList()`: the SQL the find ran, without its bound values; there after the find was used up.
 fn get_query_text_list(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let state = call.this::<FindState>()?;
-    let texts = lock(&state.query_texts).clone();
-    Ok(Ret::from(texts))
+    Ok(Ret::from(state.query_texts.list()))
 }
 
 /// `getLimit()`: the limit of the find, or null. Does not use the find up.
@@ -1228,13 +1349,17 @@ fn purge(call: &mut Call<'_>) -> Result<Ret, HostError> {
     Ok(Ret::Value(Value::I64(purged.deleted)))
 }
 
-/// A condition on an aggregate alias of a view-entity. A null condition is skipped.
+/// A condition on aggregate aliases of a view-entity: one made by the factory, or a map as `condition(map)` takes it. A
+/// null condition is skipped.
 fn having_condition(call: &mut Call<'_>) -> Result<Ret, HostError> {
-    let condition = condition_in(&call.value_or_null(0));
-    chain(call, |find| match condition {
-        Some(condition) => find.having(condition),
-        None => find,
-    })
+    let given = call.value_or_null(0);
+    if given.is_null() && !matches!(call.arg(0), super::Arg::WholeContext) {
+        return chain(call, |find| find);
+    }
+    match condition_in(&given) {
+        Some(condition) => chain(call, |find| find.having(condition)),
+        None => add_map(call, &given, EntityFind::having),
+    }
 }
 
 /// `searchFormMap(inputFields, defaultParameters, skipFields, defaultOrderBy, paginate, genericInput)`; `genericInput`
@@ -2125,6 +2250,14 @@ fn value_is_field_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {
     let field = call.text_or_empty(0);
     let modified = val(&cell).is_field_modified(&field);
     Ok(modified.into())
+}
+
+/// `value.isUnreadable(field)`: whether the field is encrypted and could not be decrypted ([`EntityValue::is_unreadable`]).
+fn value_is_unreadable(call: &mut Call<'_>) -> Result<Ret, HostError> {
+    let cell = this_cell(call)?;
+    let field = call.text_or_empty(0);
+    let unreadable = val(&cell).is_unreadable(&field);
+    Ok(unreadable.into())
 }
 
 fn value_is_modified(call: &mut Call<'_>) -> Result<Ret, HostError> {

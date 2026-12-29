@@ -37,8 +37,13 @@ mod vaults;
 const SERVICES: &str = "org.moqui.security.VaultServices.";
 
 pub(super) fn setup() -> (ExecutionContext, EntityFacade) {
+    setup_with("")
+}
+
+/// [`setup`] with a conf of the test's own.
+pub(super) fn setup_with(conf: &str) -> (ExecutionContext, EntityFacade) {
     let ctx = ExecutionContextFactory::test_context_in(
-        "",
+        conf,
         moqui_core::service::ServicePools::idle(),
         moqui_core::context::framework_dir(),
     );
@@ -60,6 +65,21 @@ pub(super) fn make_user(facade: &EntityFacade, user_id: &str) {
         row.set("username", Value::string(user_id));
         row.set("userFullName", Value::string(format!("{user_id} Example")));
         row.create(facade).unwrap();
+    });
+}
+
+/// Closes the account of `user`, or opens it again.
+pub(super) fn set_closed(facade: &EntityFacade, user: &str, closed: bool) {
+    sys(|| {
+        let mut row = facade
+            .find("moqui.security.UserAccount")
+            .unwrap()
+            .eq("userId", Value::string(user))
+            .one()
+            .unwrap()
+            .unwrap();
+        row.set("disabled", Value::string(if closed { "Y" } else { "N" }));
+        row.update(facade).unwrap();
     });
 }
 
@@ -237,7 +257,7 @@ pub(super) fn add_item(client: &mut Client, vault_id: &str, key_version: u64, bo
     let item_id = new_id("item");
     let sealed = client
         .op(
-            json!({ "op": "item_seal", "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
+            json!({ "op": "item_seal", "revision": 1, "vault_id": vault_id, "item_id": item_id, "key_version": key_version,
                     "body": body.to_string() }),
         )
         .unwrap();

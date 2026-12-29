@@ -33,6 +33,11 @@ const REPORT = "org.moqui.report.ReportServices."
 // (crates/moqui-calc/src/profile.rs); made in setupSpec, since an authorization row is seen once its transaction commits
 const PROFILE = "specgrid"
 const PROFILE_GROUP = "SPEC_CALCGRID_PROFILE"
+// a group that reads under that profile, and authors under another that offers nothing; the outsider is of it, and
+// john.doe, who shares a document with it
+const READERS = "SPEC_CALCGRID_READERS"
+const FILES = "specfiles"
+const FILES_GROUP = "SPEC_CALCGRID_FILES"
 
 spec({
     setupSpec() {
@@ -43,33 +48,43 @@ spec({
         row.create()
         ec.entity.makeValue("moqui.security.UserAccount").setAll({userId: PEER_ID, username: PEER, userFullName: "Spec CalcGrid Peer"}).create()
         ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: SHARE_GROUP, description: "Spec CalcGrid share"}).create()
-        for (const [userGroupId, userId] of [["ADMIN", PEER_ID], [SHARE_GROUP, PEER_ID], [SHARE_GROUP, "EX_JOHN_DOE"]])
+        ec.entity.makeValue("moqui.security.UserGroup").setAll({userGroupId: READERS, description: "Spec CalcGrid readers"}).create()
+        for (const [userGroupId, userId] of [["ADMIN", PEER_ID], [SHARE_GROUP, PEER_ID], [SHARE_GROUP, "EX_JOHN_DOE"], [READERS, "EX_JOHN_DOE"], [READERS, OUTSIDER_ID]])
             ec.entity.makeValue("moqui.security.UserGroupMember").setAll({userGroupId, userId, fromDate: ec.user.nowTimestamp}).create()
         ec.entity.makeValue("moqui.security.ArtifactGroup").setAll({artifactGroupId: PROFILE_GROUP, description: "Spec CalcGrid profile"}).create()
         for (const [artifactName, inheritAuthz] of [["org.moqui.calc.profile." + PROFILE, "Y"], ["org.moqui.calc.entity.moqui.basic.Enumeration", "N"]])
             ec.entity.makeValue("moqui.security.ArtifactGroupMember").setAll({artifactGroupId: PROFILE_GROUP, artifactName, nameIsPattern: "N",
                 artifactTypeEnumId: "AT_SERVICE", inheritAuthz}).create()
-        ec.entity.makeValue("moqui.security.ArtifactAuthz").setAll({artifactAuthzId: PROFILE_GROUP, userGroupId: SHARE_GROUP, artifactGroupId: PROFILE_GROUP,
-            authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_VIEW"}).create()
+        ec.entity.makeValue("moqui.security.ArtifactGroup").setAll({artifactGroupId: FILES_GROUP, description: "Spec CalcGrid files"}).create()
+        ec.entity.makeValue("moqui.security.ArtifactGroupMember").setAll({artifactGroupId: FILES_GROUP, artifactName: "org.moqui.calc.profile." + FILES,
+            nameIsPattern: "N", artifactTypeEnumId: "AT_SERVICE", inheritAuthz: "Y"}).create()
+        for (const [artifactAuthzId, userGroupId, artifactGroupId, authzActionEnumId] of [[PROFILE_GROUP, SHARE_GROUP, PROFILE_GROUP, "AUTHZA_VIEW"],
+            [READERS, READERS, PROFILE_GROUP, "AUTHZA_VIEW"], [FILES_GROUP, READERS, FILES_GROUP, "AUTHZA_ALL"], [READERS + "_APP", READERS, "CALC_GRID", "AUTHZA_ALL"]])
+            ec.entity.makeValue("moqui.security.ArtifactAuthz").setAll({artifactAuthzId, userGroupId, artifactGroupId, authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId}).create()
         ec.artifactExecution.enableAuthz()
     },
     cleanupSpec() {
         // a document a failed feature left shared with the group goes first
         // each on its own: one already gone adds an error, which would stop the next delete
         const left = ["spec-calcgrid-revoke", "spec-calcgrid-revoke-board", "spec-calcgrid-params-board", "spec-calcgrid-ds", "spec-calcgrid-params",
-            "spec-calcgrid-charts-board", "spec-calcgrid-charts", "spec-calcgrid-upload", "spec-calcgrid-planted"]
+            "spec-calcgrid-charts-board", "spec-calcgrid-charts", "spec-calcgrid-upload", "spec-calcgrid-alone", "spec-calcgrid-planted"]
+        left.push("spec-calcgrid-shared")
         for (let at = 0; at < 9; at++) left.push("spec-calcgrid-ds-" + at)
         for (const definitionId of left) {
             ec.service.sync().name("org.moqui.report.ReportServices.delete#Definition").parameters({definitionId}).disableAuthz().call()
             ec.message.clearErrors()
         }
         ec.artifactExecution.disableAuthz()
-        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", PROFILE_GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", PROFILE_GROUP).deleteAll()
-        ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", PROFILE_GROUP).deleteAll()
+        ec.entity.find("moqui.security.ArtifactAuthz").condition("artifactAuthzId", "in", [PROFILE_GROUP, READERS, READERS + "_APP", FILES_GROUP]).deleteAll()
+        for (const artifactGroupId of [PROFILE_GROUP, FILES_GROUP]) {
+            ec.entity.find("moqui.security.ArtifactGroupMember").condition("artifactGroupId", artifactGroupId).deleteAll()
+            ec.entity.find("moqui.security.ArtifactGroup").condition("artifactGroupId", artifactGroupId).deleteAll()
+        }
         ec.entity.find("moqui.security.UserGroupMember").condition("userId", PEER_ID).deleteAll()
-        ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", SHARE_GROUP).deleteAll()
-        ec.entity.find("moqui.security.UserGroup").condition("userGroupId", SHARE_GROUP).deleteAll()
+        for (const userGroupId of [SHARE_GROUP, READERS]) {
+            ec.entity.find("moqui.security.UserGroupMember").condition("userGroupId", userGroupId).deleteAll()
+            ec.entity.find("moqui.security.UserGroup").condition("userGroupId", userGroupId).deleteAll()
+        }
         ec.entity.find("moqui.security.UserAccount").condition("userId", "in", [OUTSIDER_ID, PEER_ID]).deleteAll()
         ec.artifactExecution.enableAuthz()
     }
@@ -80,6 +95,8 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const opened = call("calcOpen", {sourceJson: JSON.stringify(source), columnsJson: JSON.stringify(["enumId", "description", "enumTypeId"]),
             sortJson: JSON.stringify([{field: "enumId", dir: "asc"}])}, "post")
         const roomId = opened.json.roomId
+        const preview = ec.service.sync().name("org.moqui.resource.DocumentServices.read#Document")
+            .parameter("source", {kind: "sheet", roomId}).call()
         const sheet = (opened.json.sheets || [])[0] || {}
         const cells = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
         const texts = (cells.json.texts || []).map(text => text.row + ":" + text.column + "=" + text.text)
@@ -90,15 +107,18 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         const outsider = ec.service.sync().name("org.moqui.calc.CalcServices.get#CalcCells").parameters({roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3}).disableAuthz().call() || {}
         const others = {blockJson: outsider.blockJson, errors: ec.message.getErrorsString()}
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         call("calcClose", {roomId}, "post")
         const closed = call("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 3, height: 3})
-        return {opened, sheet, cells, texts, tooMany, exported, others, closed}
+        return {opened, sheet, cells, texts, tooMany, exported, others, closed, preview}
     },
-    then({opened, sheet, cells, texts, tooMany, exported, others, closed}) {
+    then({opened, sheet, cells, texts, tooMany, exported, others, closed, preview}) {
         opened.status == 200
         !opened.json.errors
         !!opened.json.roomId
+        preview.result.parts.some(p => p.text.includes("Enumeration"))
+        !preview.result.parts.some(p => p.text.includes(opened.json.roomId))
         sheet.name == "Enumeration"
         sheet.data === true
         sheet.columns == 3
@@ -115,7 +135,7 @@ feature("an entity opens as the data sheet of a workbook, read a rectangle at a 
         exported.status == 200
         !others.blockJson
         others.errors.includes("ROOM_GONE")
-        String(closed.json.errors).includes("ROOM_GONE")
+        closed.json.reasonCodes.includes("ROOM_GONE")
     },
 })
 
@@ -221,19 +241,25 @@ feature("CalcGrid in Dashboards: an administrator has the Tools app's own access
         try { scheduling = JSON.parse(String(ec.screen.makeTest().rootScreen("component://webroot/screen/webroot.xml").render("apps/dashboards/CalcGrid/calcAccess", {}, null).output || "")) } catch (e) { scheduling = {} }
         ec.user.internalLoginUser(OUTSIDER)
         const outsider = ec.resource.script("component://tools/template/CalcGrid.js").access()
-        login("john.doe")
+        // CalcGrid's own grant, with none of the report engine's, saves a document as well
+        const granted = JSON.parse(String(ec.screen.makeTest().rootScreen("component://tools/screen/Dashboards/CalcGrid.xml").render("calcAccess", {}, null).output || "{}"))
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
         // the screen's terminal render, its list and a sheet, is crates/moqui-host's monitor_tui test's
         ec.message.clearErrors()
-        return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}
+        return {access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider, granted}
     },
-    then({access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider}) {
+    then({access, entityNames, opened, cellTexts, underProfile, notHeld, slowAt, scheduling, outsider, granted}) {
         access.status == 200
         access.json.tools === true
         access.json.canAuthor === true
         access.json.canShare === true
+        access.json.canSave === true
         scheduling.canSchedule === true
         scheduling.schedulesPath == "/apps/dashboards/Schedules"
         outsider.canSchedule === false
+        granted.canSchedule === false
+        granted.canSave === true
         outsider.schedulesPath == null
         opened.json.slowMs == 250
         slowAt == 40
@@ -313,7 +339,8 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
             sortJson: JSON.stringify([{field: "enumId", dir: "asc"}])}, "post")
         const roomId = opened.json.roomId
         const edit = (ops) => call("calcEdit", {roomId, opsJson: JSON.stringify(ops)}, "post")
-        const edited = edit([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Summary"},
+        // a new document has a sheet to type in beside its data sheet
+        const edited = edit([{op: "renameSheet", sheet: 1, name: "Summary"},
             {op: "input", sheet: 1, row: 1, column: 1, value: "=COUNTA(Enumeration[enumId])"},
             {op: "input", sheet: 1, row: 2, column: 1, value: "Artifact types"},
             {op: "style", sheet: 1, row: 2, column: 1, width: 1, height: 1, path: "font.b", value: "true"}])
@@ -362,10 +389,35 @@ feature("the workbook is edited beside its data sheet: a formula over the data, 
     },
 })
 
+feature("a new document has a sheet to type in, over data or blank, and a blank one is saved and opened again", {
+    when() {
+        const ask = (name, parameters) => ec.service.sync().name("org.moqui.calc.CalcServices." + name).parameters(parameters).call() || {}
+        const over = ask("open#CalcDocument", {source})
+        ask("close#CalcDocument", {roomId: over.roomId})
+        const blank = ask("open#CalcDocument", {blank: true, title: "Blank"})
+        ask("edit#CalcDocument", {roomId: blank.roomId, ops: [{op: "input", sheet: 0, row: 1, column: 1, value: "=2*21"}]})
+        const saved = ask("save#CalcDocument", {roomId: blank.roomId, definitionId: "spec-calcgrid-blank", title: "Blank"})
+        ask("close#CalcDocument", {roomId: saved.roomId})
+        const again = ask("open#CalcDocument", {definitionId: "spec-calcgrid-blank"})
+        const block = JSON.parse(String(ask("get#CalcCells", {roomId: again.roomId, sheet: 0, row: 1, column: 1, width: 1, height: 1}).blockJson))
+        ask("close#CalcDocument", {roomId: again.roomId})
+        ec.service.sync().name("org.moqui.report.ReportServices.delete#Definition").parameters({definitionId: "spec-calcgrid-blank"}).call()
+        const named = opened => Array.from(opened.sheets || []).map(sheet => sheet.name + (sheet.data ? "*" : "")).join(",")
+        return {over: named(over), blank: named(blank), again: named(again), text: ((block.texts || [])[0] || {}).text, errors: ec.message.errorsString || ""}
+    },
+    then({over, blank, again, text, errors}) {
+        errors == ""
+        over == "Enumeration*,Sheet1"
+        blank == "Sheet1"
+        again == "Sheet1"
+        text == "42"
+    },
+})
+
 feature("a saved document is edited together: one room, edits in its log as typed, each person's own undo, the others' places, discarded edits", {
     when() {
         const opened = call("calcOpen", {sourceJson: JSON.stringify(source), columnsJson: JSON.stringify(["enumId", "description"])}, "post")
-        call("calcEdit", {roomId: opened.json.roomId, opsJson: JSON.stringify([{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Notes"}])}, "post")
+        call("calcEdit", {roomId: opened.json.roomId, opsJson: JSON.stringify([{op: "renameSheet", sheet: 1, name: "Notes"}])}, "post")
         // saved, the scratch room is the document's room, under a new id
         const saved = call("calcSave", {roomId: opened.json.roomId, title: "Together", definitionId: "spec-calcgrid-together"}, "post")
         const roomId = saved.json.roomId
@@ -407,6 +459,8 @@ feature("a saved document is edited together: one room, edits in its log as type
         !saved.json.errors
         String(roomId).startsWith("d")
         roomId != opened.json.roomId
+        // the document's log begins on its own, and the view that saved is told where: it had edit 1 of its scratch room
+        saved.json.seq === 0
         !edited.json.errors
         edited.json.shared === true
         edited.json.seq == 1
@@ -489,6 +543,73 @@ feature("a saved document is scheduled as its workbook: an Excel file with its d
         values["Summary!A1"] == dataRows
         preview.contentType == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         String(preview.filename).endsWith(".xlsx")
+    },
+})
+
+feature("a workbook over SQL goes out on its schedule with nobody to ask, and who keeps its SQL or sends it now signed in a moment ago", {
+    when() {
+        const id = "spec-calcgrid-sql", location = "runtime://tmp/spec-calcgrid-sql.xlsx"
+        const S = "org.moqui.report.ReportServices."
+        setConf("report@save-roots", "runtime://tmp/")
+        const tell = (name, parameters) => {
+            const out = ec.service.sync().name(S + name).parameters(parameters).call() || {}
+            const told = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            return {out, told}
+        }
+        const sys = (work) => {
+            const was = ec.artifactExecution.disableAuthz()
+            try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() }
+        }
+        const sql = (text) => ({type: "sql", db: "", sql: text})
+        signedInAgo(0)
+        const opened = call("calcOpen", {sourceJson: JSON.stringify(sql("SELECT ENUM_ID FROM ENUMERATION WHERE ENUM_TYPE_ID = 'ArtifactType'"))}, "post")
+        const saved = call("calcSave", {roomId: opened.json.roomId, title: "Spec SQL", definitionId: id}, "post")
+        call("calcClose", {roomId: opened.json.roomId}, "post")
+        const stored = (tell("get#Definition", {definitionId: id}).out || {}).definition
+        const schedule = tell("create#Schedule", {definitionId: id, cronExpression: "0 * * * * ?", saveToLocation: location})
+        const screenScheduledId = schedule.out.screenScheduledId
+        const file = () => {
+            const reference = ec.resource.getLocationReference(location), there = reference.exists
+            if (there) reference.delete()
+            return there
+        }
+        // another session, whose sign-in is an hour old and which opened no SQL Runner
+        ec.user.logoutUser()
+        login("john.doe")
+        signedInAgo(60)
+        const body = (text) => Object.assign({}, stored.body, {dataSheets: Array.from(stored.body.dataSheets).map(sheet => Object.assign({}, sheet, {source: sql(text)}))})
+        const old = {
+            scheduled: sys(() => tell("run#ScheduledReport", {screenScheduledId})), file: file(),
+            sent: tell("send#Report", {screenScheduledId}), noFile: !file(),
+            written: tell("save#Definition", {definition: Object.assign({}, stored, {body: body("SELECT USERNAME FROM USER_ACCOUNT")})}),
+            copied: tell("copy#Definition", {definitionId: id, newDefinitionId: id + "-copy"}),
+            // the SQL it has is kept with no question
+            titled: tell("save#Definition", {definition: Object.assign({}, stored, {title: "Spec SQL, renamed"})})
+        }
+        signedInAgo(1)
+        const recent = {sent: tell("send#Report", {screenScheduledId}), file: file()}
+        sys(() => {
+            for (const occurrence of ec.entity.find("moqui.report.ReportOccurrence").condition("screenScheduledId", screenScheduledId).list())
+                ec.entity.find("moqui.report.ReportRecipientDelivery").condition("reportOccurrenceId", occurrence.reportOccurrenceId).deleteAll()
+            for (const entity of ["moqui.report.ReportOccurrence", "moqui.screen.ScreenScheduledLock", "moqui.report.ReportSchedule", "moqui.screen.ScreenScheduled"])
+                ec.entity.find(entity).condition("screenScheduledId", screenScheduledId).deleteAll()
+        })
+        call("calcDelete", {definitionId: id}, "post")
+        ec.message.clearErrors()
+        return {saved, schedule, old, recent}
+    },
+    then({saved, schedule, old, recent}) {
+        const asked = (result) => result.told.includes("sign in again")
+        !saved.json.errors
+        schedule.told == ""
+        old.scheduled.told == "" && old.scheduled.out.sent === true
+        old.file
+        asked(old.sent) && old.noFile
+        asked(old.written) && asked(old.copied)
+        old.titled.told == ""
+        recent.sent.told == "" && recent.sent.out.sent === true
+        recent.file
     },
 })
 
@@ -699,9 +820,10 @@ feature("a document's chart is a dashboard panel by its stable id: its labels an
 // A workbook uploaded under a profile (plans/archive/IronCalc-DB2.md CG4.4): the workbook its sheets and formulas, an
 // entity the profile offers its data sheet, filled as the author reads it; its formulas over the data (a table it did
 // not have, a sheet it did not have) read those rows, and so does the saved document opened again. A workbook with a
-// sheet of the data sheet's name is refused (its rows would stand below the data), and under a profile a workbook comes
-// with a source.
-feature("a workbook uploaded under a profile is the overlay of a new document over an offered entity, its formulas over the data sheet", {
+// sheet of the data sheet's name is refused (its rows would stand below the data). A workbook alone opens for an author
+// under the profile and is saved: one who authors under every profile (john.doe), and one who does under a profile of their
+// own and only reads under this one, for whom that right counts there alone.
+feature("a workbook uploaded under a profile is an author's document, over an offered entity or alone; an author under another profile is a reader here", {
     when() {
         const CALC = "org.moqui.calc.CalcServices."
         const ask = (verbNoun, parameters) => {
@@ -714,7 +836,7 @@ feature("a workbook uploaded under a profile is the overlay of a new document ov
         // beside a sheet of other data, written as an xlsx
         const workbook = (entityName, formulas) => {
             const room = ask("open#CalcDocument", {source: {type: "entity", entityName}}).out.roomId
-            ask("edit#CalcDocument", {roomId: room, ops: [{op: "addSheet"}, {op: "renameSheet", sheet: 1, name: "Summary"}]
+            ask("edit#CalcDocument", {roomId: room, ops: [{op: "renameSheet", sheet: 1, name: "Summary"}]
                 .concat(formulas.map((value, at) => ({op: "input", sheet: 1, row: at + 1, column: 1, value})))})
             const bytes = ask("export#CalcDocument", {roomId: room}).out.contentBytes
             ask("close#CalcDocument", {roomId: room})
@@ -742,24 +864,74 @@ feature("a workbook uploaded under a profile is the overlay of a new document ov
         const sheetNames = Array.from(uploaded.sheets || []).map(sheet => sheet.name + (sheet.data ? "*" : ""))
         const read = summary(uploaded)
         // saved, closed and opened again under the profile: the formulas still read the data
-        const saved = ask("save#CalcDocument", {roomId: uploaded.roomId, profileId: PROFILE, definitionId: "spec-calcgrid-upload", title: "Uploaded summary"})
+        const saved = ask("save#CalcDocument", {roomId: uploaded.roomId, profileId: PROFILE, definitionId: "spec-calcgrid-upload", title: "Uploaded summary", userGroupId: READERS})
         ask("close#CalcDocument", {roomId: saved.out.roomId})
         const again = ask("open#CalcDocument", {definitionId: "spec-calcgrid-upload", profileId: PROFILE})
         const readAgain = summary(again.out)
         ask("close#CalcDocument", {roomId: again.out.roomId})
-        ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-upload"}).call()
-        ec.message.clearErrors()
+        // and one over no data, shared the same way
+        const typed = ask("open#CalcDocument", {blank: true}).out.roomId
+        const input = value => [{op: "input", sheet: 0, row: 1, column: 1, value}]
+        ask("edit#CalcDocument", {roomId: typed, ops: input("1000")})
+        const shared = ask("save#CalcDocument", {roomId: typed, definitionId: "spec-calcgrid-shared", title: "Typed", userGroupId: READERS}).out
         // refused: a sheet of the data sheet's name, no source under a profile, a file that is not a workbook
         const named = ask("open#CalcDocument", {profileId: PROFILE, source, workbookBytes: workbook("moqui.basic.Enumeration", ["=1"]), workbookName: "named.xlsx"})
         const alone = ask("open#CalcDocument", {profileId: PROFILE, workbookBytes: own, workbookName: "alone.xlsx"})
+        ask("close#CalcDocument", {roomId: alone.out.roomId})
         const garbage = ask("open#CalcDocument", {profileId: PROFILE, source, workbookBytes: new Uint8Array([80, 75, 3, 4, 1, 2, 3]), workbookName: "bad.xlsx"})
         ec.context.put("file", uploadedFile("none.xlsx", ""))
         const empty = template.upload()
         ec.context.remove("file")
         ec.message.clearErrors()
-        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty}
+        // a reader under this profile who authors under their own, whatever artifact authorization is asked of the services
+        const theirs = (verbNoun, parameters) => {
+            const out = ec.service.sync().name(CALC + verbNoun).parameters(parameters).disableAuthz().call() || {}
+            const errors = ec.message.hasError() ? ec.message.getErrorsString() : ""
+            ec.message.clearErrors()
+            return {out, errors}
+        }
+        ec.user.internalLoginUser(OUTSIDER)
+        const reader = {held: theirs("get#CalcProfiles", {}).out}
+        reader.refused = [
+            theirs("open#CalcDocument", {profileId: PROFILE, workbookBytes: own, workbookName: "alone.xlsx"}),
+            theirs("open#CalcDocument", {profileId: PROFILE, blank: true}),
+            theirs("open#CalcDocument", {profileId: FILES, workbookLocation: "runtime://conf/MoquiDevConf.xml"})
+        ].map(one => one.errors + (one.out.roomId || ""))
+        const mine = theirs("open#CalcDocument", {profileId: FILES, workbookBytes: own, workbookName: "alone.xlsx"})
+        reader.kept = theirs("save#CalcDocument", {roomId: mine.out.roomId, profileId: FILES, definitionId: "spec-calcgrid-alone", title: "Alone"})
+        theirs("close#CalcDocument", {roomId: reader.kept.out.roomId})
+        const back = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-alone", profileId: FILES})
+        reader.mayChange = [mine.out.canChange, back.out.canChange]
+        reader.back = Array.from(back.out.sheets || []).map(sheet => sheet.name).join(",")
+        reader.ownChange = theirs("edit#CalcDocument", {roomId: back.out.roomId, profileId: FILES, ops: input("mine")}).errors
+        theirs("close#CalcDocument", {roomId: back.out.roomId})
+        ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-alone"}).disableAuthz().call()
+        ec.message.clearErrors()
+        reader.opened = {asValues: mine.out.asValues, lost: Array.from(mine.out.lost || []), leftOut: Array.from(mine.out.leftOut || [])}
+        // a CSV is a workbook of one sheet, read in the process a stranger's file is
+        const csv = theirs("open#CalcDocument", {profileId: FILES, workbookBytes: new Uint8Array(Array.from("id;cost\n007;1.50").map(char => char.charCodeAt(0))),
+            workbookName: "ids.csv"}).out
+        reader.csv = JSON.parse(theirs("get#CalcCells", {roomId: csv.roomId, profileId: FILES, sheet: 0, row: 2, column: 1, width: 2, height: 1}).out.blockJson).texts
+            .map(cell => cell.text).concat(csv.sheets[0].name).join()
+        theirs("close#CalcDocument", {roomId: csv.roomId})
+        // the documents shared with them open under either profile, and they change them under neither: not the one over data
+        // that their own profile does not offer, nor the one over no data, which is another's
+        reader.changes = [["upload", PROFILE], ["upload", FILES], ["shared", FILES]].map(([name, profileId]) => {
+            const {roomId, canChange, whyReadOnly} = theirs("open#CalcDocument", {definitionId: "spec-calcgrid-" + name, profileId}).out
+            const answers = [`${!!roomId} ${canChange} ${whyReadOnly || ""}`].concat([["edit", {ops: input("theirs")}], ["revert", {}], ["save", {title: "Theirs"}]]
+                .map(([verb, more]) => theirs(verb + "#CalcDocument", {roomId, profileId, ...more}).errors))
+            theirs("close#CalcDocument", {roomId})
+            return answers.join("; ")
+        })
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        signedInAgo()
+        reader.left = JSON.parse(ask("get#CalcCells", {roomId: shared.roomId, sheet: 0, row: 1, column: 1, width: 1, height: 1}).out.blockJson).texts[0].text
+        ask("close#CalcDocument", {roomId: shared.roomId})
+        for (const name of ["upload", "shared"]) ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId: "spec-calcgrid-" + name}).call()
+        ec.message.clearErrors()
+        return {expectedRows: (expected.out.sheets || [])[0].dataRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}
     },
-    then({expectedRows, uploaded, sheetNames, read, saved, readAgain, named, alone, garbage, empty}) {
+    then({expectedRows, uploaded, sheetNames, read, saved, again, readAgain, named, alone, garbage, empty, reader}) {
         !uploaded.errors
         uploaded.title == "Summary book"
         sheetNames.join(",") == "EnumerationType,Summary,Enumeration*"
@@ -770,10 +942,92 @@ feature("a workbook uploaded under a profile is the overlay of a new document ov
         readAgain[0] == String(expectedRows)
         named.errors.includes("sheet named Enumeration")
         !named.out.roomId
-        alone.errors.includes("opened over the data")
+        alone.errors == ""
+        !!alone.out.roomId
+        reader.held.canAuthor === false
+        // the one that offers nothing is last, whatever its id: with none chosen they read under the first
+        Array.from(reader.held.profiles).map(held => held.profileId + " " + held.canAuthor).join() == PROFILE + " false," + FILES + " true"
+        reader.refused.join("|") == "Not available|Not available|Not available"
+        reader.kept.errors == ""
+        reader.back == "EnumerationType,Summary"
+        reader.csv == "007,1.50,ids"
+        reader.opened.asValues === false
+        reader.opened.lost.length + reader.opened.leftOut.length == 0
+        reader.ownChange == ""
+        // the room says so as it opens, and why to one who authors under that access
+        reader.changes[0] == "true false ; Not available; Not available; Not available"
+        reader.changes[1].startsWith("true false ") && reader.changes[1].split("only its authors change it").length == 5
+        reader.changes[2].startsWith("true false ") && reader.changes[2].split("belongs to someone else").length == 5
+        reader.mayChange.join() == "true,true" && again.out.canChange === true && !again.out.whyReadOnly
+        reader.left == "1,000" || reader.left == "1000"
         !!garbage.errors
         !garbage.out.roomId
         !!empty.errors
+    },
+})
+
+// A person opens a file that Assist may not open itself, one of a records drive here. No tool, transition or service of an
+// agent reads or changes the sheet, whatever a request says of it, while the person works on. Saved as a document it is
+// under that document's readers, as a file written from it is under the drive's.
+feature("a sheet opened from a file that Assist may not open is refused to an agent, until its person saves it as a document", {
+    when() {
+        const page = "/apps/dashboards/CalcGrid", definitionId = "spec-calcgrid-records"
+        const drives = {open: "SPEC_CALCGRID_OPEN", kept: "SPEC_CALCGRID_REC"}
+        const admin = work => { const was = ec.artifactExecution.disableAuthz(); try { return work() } finally { if (!was) ec.artifactExecution.enableAuthz() } }
+        const file = driveId => ec.resource.getLocationReference("dbresource://drive/spec/" + driveId + "/pay.csv")
+        admin(() => {
+            for (const [name, driveKindEnumId] of [["open", "RdkShared"], ["kept", "RdkRecords"]]) {
+                ec.entity.makeValue("moqui.resource.ResourceDrive").setAll({driveId: drives[name], driveName: "Spec " + name, driveKindEnumId,
+                    rootLocation: "dbresource://drive/spec/" + drives[name], ownerUserId: ec.user.userId, createdDate: ec.user.nowTimestamp}).create()
+                file(drives[name]).putText("name,pay\nAna,4321\n")
+            }
+        })
+        const openFile = (name, more) => dashboardsCall("calcOpenFile", {fileSource: JSON.stringify({kind: "drive", driveId: drives[name], path: "pay.csv"}), ...more}, "post").json
+        const tool = (name, parameters, options) => { try { return JSON.stringify(agentTool(page, name, parameters, options)) } catch (e) { return String(e.message) } }
+        const program = (transition, parameters) =>
+            String(ec.screen.makeTest().agent().rootScreen("component://tools/screen/Dashboards.xml").render("CalcGrid/" + transition, parameters, null).output || "")
+        // an agent's ways to a room: its tools, a document it is given, a screen it has open; one post of its own waits for the user
+        // here, and is refused by the same look at the room (crates/moqui-calc/src/service_tests.rs)
+        const asAgent = roomId => {
+            const document = ec.service.sync().name("org.moqui.resource.DocumentServices.read#Document").parameters({source: {kind: "sheet", roomId}}).call()
+            const cell = {roomId, sheet: 0, row: 2, column: 2, width: 1, height: 1, keptFromAgents: "false"}
+            const told = [tool("sheet_read", {roomId}), tool("sheet_edit", {roomId, seq: 0, cells: [{range: "pay!C1", rows: [["x"]]}]}, {preview: true}),
+                program("calcState", cell), program("calcCells", cell), program("calcContent", cell)]
+            ec.message.clearErrors()
+            return {document, told}
+        }
+        try {
+            const open = openFile("open"), kept = openFile("kept", {keptFromAgents: "false"})
+            // only too large for the document reader is no such file
+            const large = withConf("resource-facade/document-reader@max-bytes", "4", () => openFile("open"))
+            const seen = asAgent(open.roomId), refused = asAgent(kept.roomId), roomId = kept.roomId
+            const opsJson = JSON.stringify([{op: "input", sheet: 0, row: 3, column: 1, value: "Bo"}])
+            refused.told.push(tool("sheet_save", {roomId}, {preview: true}), program("calcExport", {roomId, json: "true"}))
+            // the person's own work goes on
+            const edited = dashboardsCall("calcEdit", {roomId, opsJson}, "post").json
+            const own = Array.from(dashboardsCall("calcCells", {roomId, sheet: 0, row: 1, column: 1, width: 2, height: 3}).json.texts || []).map(text => text.text).join()
+            const saved = ec.service.sync().name("org.moqui.calc.CalcServices.save#CalcDocument").parameters({roomId, definitionId, title: "Pay"}).call()
+            const after = {state: dashboardsCall("calcState", {roomId: saved.roomId}).json, read: tool("sheet_read", {roomId: saved.roomId})}
+            for (const one of [open.roomId, large.roomId, saved.roomId]) dashboardsCall("calcClose", {roomId: one}, "post")
+            return {open, kept, large, seen, refused, edited, own, after}
+        } finally {
+            ec.service.sync().name(REPORT + "delete#Definition").parameters({definitionId}).disableAuthz().call()
+            ec.message.clearErrors()
+            admin(() => { for (const driveId of Object.values(drives)) { file(driveId).delete(); ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", driveId).deleteAll() } })
+        }
+    },
+    then({open, kept, large, seen, refused, edited, own, after}) {
+        open.keptFromAgents === false && large.keptFromAgents === false
+        seen.told.filter(text => text.includes("not shared with AI")).length == 0 && seen.told[0].includes("4321") && !seen.document.reasonCode
+        // the page is told, so that it tells Assist nothing of the sheet
+        kept.keptFromAgents === true && edited.keptFromAgents === true
+        refused.told.length == 7
+        refused.told.filter(text => !text.includes("This sheet is not shared with AI")) == []
+        refused.told.filter(text => /4321|Ana|pay.csv/.test(text)) == []
+        refused.document.reasonCode == "unavailable" && !refused.document.result
+        !edited.errors
+        own == "name,pay,Ana,4321,Bo"
+        after.state.keptFromAgents === false && after.read.includes("4321")
     },
 })
 
@@ -905,14 +1159,14 @@ feature("a member whose scope changed leaves a saved document's room: on a viewp
     then({saved, first, polled, reopened, inScope, refreshed, framed, afterFrame}) {
         !saved.json.errors
         String(first).startsWith("d")
-        String(polled.json.errors).includes("ROOM_GONE")
+        polled.json.reasonCodes.includes("ROOM_GONE")
         !reopened.json.errors
         reopened.json.roomId != first
         !inScope.json.errors
-        String(refreshed.json.errors).includes("ROOM_GONE")
+        refreshed.json.reasonCodes.includes("ROOM_GONE")
         framed.includes('"name":"enumId"')
         // back in the scope of the room it left: the frame's leaving is why it is gone
-        String(afterFrame.json.errors).includes("ROOM_GONE")
+        afterFrame.json.reasonCodes.includes("ROOM_GONE")
     },
 })
 
@@ -937,7 +1191,15 @@ feature("a share taken away ends the other person's open editing and frames at o
             ec.message.clearErrors()
             return read
         }
-        const asPeer = body => { ec.user.internalLoginUser(PEER); try { return body() } finally { ec.message.clearErrors(); login("john.doe") } }
+        const asPeer = body => {
+            ec.user.internalLoginUser(PEER)
+            try {
+                return body()
+            } finally {
+                ec.message.clearErrors()
+                assert.ok(ec.user.internalLoginUser("john.doe"))
+            }
+        }
         const out = {saved, owner}
         // a dashboard of the other person's with the range on it: rendered, its range panel's refusal is that panel's
         const board = "spec-calcgrid-revoke-board"
@@ -995,14 +1257,14 @@ feature("a share taken away ends the other person's open editing and frames at o
         before.frame.frame.includes("saved value")
         !before.edit.json.errors
         !unshared.json.errors
-        String(after.edit.json.errors).includes("ROOM_GONE")
+        after.edit.json.reasonCodes.includes("ROOM_GONE")
         String(after.open.json.errors).includes("may not read definition")
         after.frame.frame == "null"
         after.frame.errors.includes("may not read definition")
         !reopened.json.errors
         left.frame.frame == "null"
         left.frame.errors.includes("may not read definition")
-        String(left.cells.json.errors).includes("ROOM_GONE")
+        left.cells.json.reasonCodes.includes("ROOM_GONE")
         !mine.errors
         mine.saved == "saved value"
         mine.second == "second editor"

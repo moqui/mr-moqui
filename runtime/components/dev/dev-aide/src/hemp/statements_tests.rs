@@ -12,8 +12,8 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Data Statements and Add to data model on texts (plans/Dev-HEMP.md §7.3). The tags are built from `TAG`, so that
-//! the index's line scan of this file does not read them as Dev AIDE's own.
+//! Data Statements and Add to data model on texts (plans/archive/Dev-HEMP.md §7.3). The tags are built from `TAG`, so
+//! that the index's line scan of this file does not read them as Dev AIDE's own.
 
 use std::path::PathBuf;
 

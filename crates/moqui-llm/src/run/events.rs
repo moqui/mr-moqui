@@ -63,6 +63,7 @@ pub const LIVE_TYPES: &[&str] = &[
     "reasoning.delta",
     "tool.args",
     "tool.output",
+    "auto.loading",
     "canvas.delta",
     "status",
 ];

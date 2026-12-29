@@ -21,7 +21,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::{basic_convert, Value};
 
 use super::facade::EntityFacade;
-use super::value::EntityValue;
+use super::value::{EntityValue, FieldMap};
 
 mod changes;
 
@@ -512,10 +512,11 @@ impl EntityFacade {
         }
         let mut value = EntityValue::make(self, DB_RESOURCE)?;
         value.set("resourceId", Value::string(&node.id));
-        value.set("parentResourceId", parent.map_or(Value::Null, Value::string));
+        value.set("parentResourceId", parent.as_deref().map_or(Value::Null, Value::string));
         value.set("filename", Value::string(new_name));
         value.set("isFile", Value::string(if node.is_file { "Y" } else { "N" }));
         value.update(self)?;
+        self.note_listing(parent.as_deref());
         self.forget_made(&node.id);
         Ok(())
     }
@@ -658,7 +659,7 @@ impl EntityFacade {
     /// made; so the node is read again after and the oldest taken.
     fn make_directory(&self, parent: Option<&str>, name: &str) -> Result<Node, Error> {
         let lately_made = self.made_directories();
-        let mut held: Option<std::sync::MutexGuard<'_, Vec<MadeDirectory>>> = None;
+        let mut held: Option<moqui_lib::sync::MutexGuard<'_, Vec<MadeDirectory>>> = None;
         let made =
             self.transactions_for(DB_RESOURCE)?
                 .run(crate::transaction::TransactionAttribute::ForceNew, None, || {
@@ -700,6 +701,14 @@ impl EntityFacade {
             // made, or made lately by another thread, but not seen by this transaction (a snapshot from before it)
             (None, Ok((id, _))) => Ok(Node { id, is_file: false }),
             (None, Err(error)) => Err(error),
+        }
+    }
+
+    /// Have the next find of a file kept in the database read it there: a transaction with a cache answers a find by the
+    /// whole key from the row it read before, which another may have written since. Its own writes stay.
+    pub fn forget_files_read(&self) {
+        for entity in [DB_RESOURCE, DB_FILE] {
+            crate::entity::cache::forget_frame_reads(self, entity);
         }
     }
 
@@ -862,6 +871,26 @@ impl EntityFacade {
         }
     }
 
+    /// Tell the tabs that list the directory `parent` that a node came into it ([`Self::watch_listing`]), since one new there
+    /// is no record they read. The root's listing is not watched. A write stands when it cannot be told.
+    fn note_listing(&self, parent: Option<&str>) {
+        let Some(parent) = parent.filter(|_| self.watches().noting()) else {
+            return;
+        };
+        if let Err(error) = super::watch::note_changed(self, DB_FILE, &listing_key(parent), None) {
+            tracing::warn!("dbresource: those who list DbResource {parent} are not told of its change: {error}");
+        }
+    }
+
+    /// The part of a page being made shows what the directory `parent` holds. A directory has no `DbResourceFile` row, so
+    /// that entity with its id stands for the listing. Its `DbResource` row does not: every read of a path through the
+    /// directory reads that.
+    fn watch_listing(&self, parent: Option<&str>) {
+        if let Some(parent) = parent {
+            super::watch::read::record(self, DB_FILE, &listing_key(parent), None);
+        }
+    }
+
     /// A new `DbResource` row under `parent`, its id.
     fn create_node(&self, parent: Option<&str>, filename: &str, is_file: bool) -> Result<String, Error> {
         let mut value = EntityValue::make(self, DB_RESOURCE)?;
@@ -877,6 +906,7 @@ impl EntityFacade {
         value.set("filename", Value::string(filename));
         value.set("isFile", Value::string(if is_file { "Y" } else { "N" }));
         value.create(self)?;
+        self.note_listing(parent);
         Ok(id)
     }
 
@@ -1258,6 +1288,11 @@ fn past_payload(mime: Option<&str>, current: &str, next: &str, old: &[u8], new: 
         return whole();
     }
     (true, patch.into_bytes())
+}
+
+/// The key that stands for the listing of the directory `id` ([`EntityFacade::watch_listing`]).
+fn listing_key(id: &str) -> FieldMap {
+    std::iter::once(("resourceId".into(), Value::string(id))).collect()
 }
 
 fn text_of(value: Option<&Value>) -> Option<String> {

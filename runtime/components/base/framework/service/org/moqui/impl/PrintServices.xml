@@ -48,6 +48,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="jobId" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/PrintDocument -->
     <service verb="print" noun="Document" type="rust" location="moqui_core::service::tools::print_document">
         <description>Create a moqui.basic.print.PrintJob record and send it to the specified NetworkPrinter.
             The body is Rust (crates/moqui-core/src/service/tools.rs).</description>
@@ -75,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="resourceLocation" required="true"/>
         </in-parameters>
     </service>
+    <!-- hemp: framework:process/PrintDocument -->
     <service verb="print" noun="ScreenDocument" type="rust" location="moqui_core::service::tools::print_screen_document">
         <description>The body is Rust (crates/moqui-core/src/service/tools.rs). The screen renders as html-print and
             PdfRenderer makes the PDF; without a Chromium binary the call reports that PDF is not available.</description>
@@ -91,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
     </service>
 
+    <!-- hemp: framework:process/PrintDocument -->
     <service verb="send" noun="PrintJob">
         <in-parameters><parameter name="printJobId" required="true"/></in-parameters>
         <actions>

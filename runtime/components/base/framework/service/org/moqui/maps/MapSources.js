@@ -12,7 +12,7 @@
 // for every request. Storage not known to read by range is refused (STORAGE_NOT_RANGED), as is an archive whose header
 // (read#ArchiveHeader, two small reads) a map cannot draw or whose tiles are not of the layer's format. The drive the
 // location is under when it is registered is recorded (driveId, shown in Configuration); access is decided by the drive it
-// is under at each request.
+// is under at each request, and one registered in a drive that is under none now is refused until it is registered again.
 //
 // The transition's URL names the layer and the revision. On every request (GET, HEAD, each range) the layer is resolved and
 // the caller checked, writing nothing (no ResourceRecent): the layer enabled and registered, its viewPermission, its
@@ -73,7 +73,7 @@ const DISK_ROOT = "runtime://maps/"
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const refusal = (reasonCode, reason, status) => ({ok: false, reasonCode, reason, status: status || 404})
 const find = (entity, conditions) =>
     ec.entity
@@ -204,12 +204,15 @@ function probe(name, parameters) {
     }
     return out
 }
-// Whether the current user may read the location by its storage's own access: the drive it is under, else a git
-// repository's view; a location outside both is the installation's (true)
-function storageAllows(location) {
+// Whether the current user may read the layer's archive by its storage's own access: the drive it is under, else a git
+// repository's view; a location outside both is the installation's (true), but not one registered in a drive (driveId)
+// that is removed since or has another root: nothing says who may read it until it is registered again
+function storageAllows(layer) {
     if (!text(ec.user.userId)) return false
+    const location = layer.resourceLocation
     const drive = driveOf(location)
     if (drive) return driveLevel(drive) >= 1
+    if (text(layer.driveId)) return false
     if (schemeOf(location) === "git") {
         // the repository's own grants, as the git server decides a clone (not what the frames below would inherit), asked
         // with authorization on whatever the caller's state
@@ -241,7 +244,7 @@ function check(layer, layerId, revision) {
         const provider = one(PROVIDER, {providerId: layer.providerId})
         if (!provider || provider.disabled === "Y") return refusal("PROVIDER_DISABLED", L("its provider is not enabled"), 404)
     }
-    if (!text(ec.user.userId) || !storageAllows(layer.resourceLocation))
+    if (!text(ec.user.userId) || !storageAllows(layer))
         return refusal("SOURCE_NOT_PERMITTED", L("its archive is not shared with you"), 403)
     if (revision !== null && text(revision) !== text(layer.sourceRevision))
         return refusal("REVISION_CHANGED", L("the archive has a newer registered revision: load the map again"), 409)
@@ -447,8 +450,7 @@ function limitNotes(location, size, driveId) {
     return notes
 }
 const plainAttribution = html =>
-    String(html || "")
-        .replace(/<[^>]*>/g, " ")
+    StringUtilities.stripTags(String(html || ""), " ")
         .replace(/&copy;/g, "©")
         .replace(/&amp;/g, "&")
         .replace(/\s+/g, " ")
@@ -642,7 +644,7 @@ function registerCogUrl(layer, refused) {
 
 // register#ArchiveLayer
 function register(p) {
-    const refused = (reasonCode, reason, extra) => Object.assign({applied: false, reasonCode, reason}, extra || {})
+    const {refusal: refused} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
     if (!canConfigure() || !canChangeConfiguration())
         return refused("PERMISSION_DENIED", L("Changing the maps configuration is not available to you"))
     const layerId = text(p.layerId)
@@ -1242,6 +1244,9 @@ function readiness(p) {
         throw ec.resource
             .script("component://framework/service/org/moqui/Refusals.js")
             .denied("PERMISSION_DENIED: ADMIN_OVERVIEW_VIEW is required")
+    return {checks: archiveChecks()}
+}
+function archiveChecks() {
     const layers = Array.from(
         ec.entity
             .find(LAYER_SOURCE)
@@ -1278,7 +1283,7 @@ function readiness(p) {
             reasonCode: "NO_ARCHIVES",
             message: L("No map archive is registered: maps draw from a provider or the country outlines")
         })
-    return {checks}
+    return checks
 }
 
 const operations = {sourceAccess, archiveTile, register, findArchives, readiness}
@@ -1287,6 +1292,8 @@ const operations = {sourceAccess, archiveTile, register, findArchives, readiness
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown map source operation " + op)
         return operations[op](parameters || {})
     },
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    archiveChecks,
     // for the effective configuration (MapConfig.js)
     servedUrl,
     tileUrl,

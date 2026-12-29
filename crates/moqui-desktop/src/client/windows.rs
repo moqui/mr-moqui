@@ -42,7 +42,7 @@ use super::{Client, APP_ORIGIN, SHELL_ORIGIN};
 /// The shell's commands, as `allow-<command>` (build.rs), the sockets, the node page bridge's, the offline map
 /// packages' (plans/archive/Maps-Offline.md §2.4), speech on the device (plans/archive/Machine-Learning.md §2.10), and
 /// the notification plugin's check its `window.Notification` makes.
-const SHELL_PERMISSIONS: [&str; 57] = [
+const SHELL_PERMISSIONS: [&str; 60] = [
     "allow-client-state",
     "allow-client-sign-in",
     "allow-client-send-code",
@@ -52,6 +52,8 @@ const SHELL_PERMISSIONS: [&str; 57] = [
     "allow-client-remove-account",
     "allow-client-open-remote",
     "allow-client-take-open",
+    "allow-client-require-sign-in",
+    "allow-client-sign-in-closed",
     "allow-client-sso-providers",
     "allow-client-sso-start",
     "allow-client-sso-cancel",
@@ -67,6 +69,7 @@ const SHELL_PERMISSIONS: [&str; 57] = [
     "allow-outbox-mesh",
     "allow-client-mesh",
     "allow-client-lan",
+    "allow-client-release",
     "allow-draft-get",
     "allow-draft-list",
     "allow-draft-put",
@@ -103,9 +106,10 @@ const SHELL_PERMISSIONS: [&str; 57] = [
 ];
 
 /// An app window's: the sockets of its page, the screen share picker of a call in it (capture.rs), the outbox and drafts of its account (which reach nothing its requests do
-/// not), the vault module the app runs for its account (V5), and the notification plugin's check its
+/// not), the vault module the app runs for its account (V5), the ask for its account's sign-in, and the notification plugin's check its
 /// `window.Notification` makes.
-const APP_PERMISSIONS: [&str; 24] = [
+const APP_PERMISSIONS: [&str; 26] = [
+    "allow-client-require-sign-in",
     "allow-socket-open",
     "allow-socket-send",
     "allow-socket-close",
@@ -121,6 +125,7 @@ const APP_PERMISSIONS: [&str; 24] = [
     "allow-draft-remove",
     "allow-file-save",
     "allow-open-in-shell",
+    "allow-desktop-print",
     "allow-vault-call",
     "allow-vault-memory",
     "allow-capture-sources",
@@ -166,7 +171,7 @@ pub(crate) struct DesktopShell {
 
 impl ShellHost for DesktopShell {
     fn show_shell(&self, url: &Url) {
-        if let Some(window) = self.app.get_webview_window("main") {
+        if let Some(window) = self.app.get_webview("main") {
             if let Err(err) = window.navigate(url.clone()) {
                 tracing::error!("The shell did not load: {err}");
             }
@@ -180,6 +185,27 @@ impl ShellHost for DesktopShell {
 
     fn open_remote(&self, path: &str) -> Result<(), String> {
         open_remote(&self.app, path)
+    }
+
+    /// While the page's own window is in front, so that a page left open behind others brings the main window over
+    /// nothing; and with no call in the shell, which the sign-in would end. The window is asked for as a window: the
+    /// main one, which has the web tabs' webviews beside the shell's, is no "webview window" (`crate::show_main`).
+    fn may_show_sign_in(&self, page: &str) -> bool {
+        let in_front = self
+            .app
+            .get_window(page)
+            .and_then(|window| window.is_focused().ok())
+            .unwrap_or(false);
+        in_front && crate::tools::call::live_json_of(&self.app).is_null()
+    }
+
+    fn back_to_page(&self, page: &str, _path: &str) {
+        self.show_shell(&moqui_client_tauri::shell_url(None, None));
+        if let Some(window) = self.app.get_webview_window(page) {
+            if let Err(err) = window.set_focus() {
+                tracing::debug!("The window that asked for a sign-in is not in front: {err}");
+            }
+        }
     }
 
     fn open_external(&self, url: &Url) {
@@ -207,8 +233,16 @@ impl ShellHost for DesktopShell {
     /// Clear the shell window's HTTP cache and cookies, where the server's answers the shell showed may be kept: its
     /// own profile's only, as the app windows' and the web tabs' are their accounts' own.
     fn clear_http_cache(&self) {
-        if let Some(window) = self.app.get_webview_window(super::SHELL_WINDOW) {
-            if let Err(err) = window.clear_all_browsing_data() {
+        if let Some(client) = self.app.try_state::<Client>() {
+            let accounts = moqui_lib::sync::lock(client.core.accounts());
+            let kept = accounts.list().iter().map(|acc| acc.id.clone()).collect::<Vec<_>>();
+            drop(accounts);
+            // An in-flight print can be awaiting a native prompt. Do not block the UI thread.
+            let app = self.app.clone();
+            tauri::async_runtime::spawn_blocking(move || crate::printing::host::forget_removed(&app, &kept));
+        }
+        if let Some(webview) = self.app.get_webview(super::SHELL_WINDOW) {
+            if let Err(err) = webview.clear_all_browsing_data() {
                 tracing::error!("The shell's HTTP cache was not cleared: {err}");
             }
         }
@@ -242,8 +276,8 @@ pub(crate) fn notify_pages(app: &AppHandle, account: &str, event: &Value) {
     }
     let script = format!("window.__moquiOutboxEvent && window.__moquiOutboxEvent({event})");
     for label in labels {
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.eval(script.clone());
+        if let Some(webview) = app.get_webview(&label) {
+            let _ = webview.eval(script.clone());
         }
     }
 }
@@ -329,9 +363,9 @@ const SHELL_SCREENS: [&str; 7] = [
 ];
 
 /// Whether the server's `path` (`/qapps/...` or `/apps/...`, with its query, a `.qvt`, `.qvue` or `.qjs` ending as
-/// Root.qvue takes it) is a comms screen the shell shows, under the account's comms app at `comms_root`
-/// (`calls.appRoot`, `/qapps/BasicComms` or an app's own such as `/qapps/Comms`).
-pub(crate) fn shown_in_shell(path: &str, comms_root: &str) -> bool {
+/// Root.qvue takes it) is a comms screen the shell shows, under one of the account's comms apps at
+/// `comms_roots` (`/qapps/BasicComms` or an app's own such as `/qapps/Comms`); the shell shows it under its own (Root.qvue `route`).
+pub(crate) fn shown_in_shell(path: &str, comms_roots: &[String]) -> bool {
     let under_apps = |text: &str| {
         text.strip_prefix("/qapps/")
             .or_else(|| text.strip_prefix("/apps/"))
@@ -343,13 +377,14 @@ pub(crate) fn shown_in_shell(path: &str, comms_root: &str) -> bool {
         .find_map(|ext| bare.strip_suffix(ext))
         .unwrap_or(bare)
         .trim_end_matches('/');
-    let (Some(screen), Some(root)) = (under_apps(bare), under_apps(comms_root.trim().trim_end_matches('/'))) else {
+    let Some(screen) = under_apps(bare) else {
         return false;
     };
-    screen
-        .strip_prefix(root.as_str())
-        .and_then(|rest| rest.strip_prefix('/'))
-        .is_some_and(|rest| SHELL_SCREENS.contains(&rest))
+    comms_roots
+        .iter()
+        .filter_map(|root| under_apps(root.trim().trim_end_matches('/')))
+        .filter_map(|root| screen.strip_prefix(root.as_str())?.strip_prefix('/'))
+        .any(|rest| SHELL_SCREENS.contains(&rest))
 }
 
 /// Where a server page opened from the OS, a notification or the shell goes.
@@ -362,8 +397,8 @@ enum PageGoes {
     AppWindow,
 }
 
-fn page_goes(path: &str, comms_root: &str, signed_in: bool) -> PageGoes {
-    if shown_in_shell(path, comms_root) {
+fn page_goes(path: &str, comms_roots: &[String], signed_in: bool) -> PageGoes {
+    if shown_in_shell(path, comms_roots) {
         PageGoes::Shell { poke: signed_in }
     } else {
         PageGoes::AppWindow
@@ -390,24 +425,29 @@ pub(crate) fn open_page(app: &AppHandle, url: &Url) {
     };
     let current = client.core.current();
     let signed_in = current.as_ref().is_some_and(|(_, key)| key.is_some());
-    let root = current.map_or_else(
-        || moqui_client::offline::DEFAULT_COMMS_ROOT.to_string(),
-        |(account, _)| client.core.comms_root_of(&account.id),
-    );
-    match page_goes(&path, &root, signed_in) {
+    let roots = comms_roots(&client, current.as_ref().map(|(account, _)| account.id.as_str()));
+    match page_goes(&path, &roots, signed_in) {
         PageGoes::Shell { poke } => keep_for_shell(app, path, poke),
         PageGoes::AppWindow => super::open_link(app, url),
     }
+}
+
+/// The comms apps of `account`; the default one for none.
+fn comms_roots(client: &Client, account: Option<&str>) -> Vec<String> {
+    account.map_or_else(
+        || vec![moqui_client::offline::DEFAULT_COMMS_ROOT.to_string()],
+        |id| client.core.comms_roots_of(id),
+    )
 }
 
 /// Keep `path` for the shell to take (`client_take_open`), poke a shell that shows a signed-in account to take it now, and
 /// show the main window.
 fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
     if let Some(state) = app.try_state::<ClientState>() {
-        *moqui_lib::sync::lock(&state.open_pending) = Some(path);
+        state.keep_open(path);
     }
     if poke {
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(window) = app.get_webview("main") {
             if let Err(err) = window.eval(SHELL_POKE) {
                 tracing::warn!("The shell was not told of a link: {err}");
             }
@@ -417,10 +457,10 @@ fn keep_for_shell(app: &AppHandle, path: String, poke: bool) {
 }
 
 /// Whether an app window of `window_account` may have the shell show `path`: a comms screen the shell shows, under that
-/// account's comms app at `comms_root`, while that account is the one the shell shows (`current`).
+/// account's comms apps at `comms_roots`, while that account is the one the shell shows (`current`).
 fn shell_path_for(
     path: &str,
-    comms_root: &str,
+    comms_roots: &[String],
     window_account: Option<&str>,
     current: Option<&str>,
 ) -> Result<(), String> {
@@ -430,14 +470,14 @@ fn shell_path_for(
     if current != Some(account) {
         return Err("This window's account is not the one the main window shows: switch to it there first".to_string());
     }
-    if !shown_in_shell(path, comms_root) {
+    if !shown_in_shell(path, comms_roots) {
         return Err(format!("The main window does not show {path}"));
     }
     Ok(())
 }
 
 /// An app window's "Open in Chat" or "Open in the app's Calls" (an encrypted room or call, whose crypto device is the
-/// shell's): `path`, a comms screen the shell shows under the window's account's comms app, shown in the main window, for
+/// shell's): `path`, a comms screen the shell shows under a comms app of the window's account, shown in the main window, for
 /// that account only while it is current.
 #[tauri::command(async)]
 pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: String) -> Result<(), String> {
@@ -450,11 +490,8 @@ pub(crate) fn open_in_shell(app: AppHandle, webview: tauri::Webview, path: Strin
     let current = client.core.current();
     let signed_in = current.as_ref().is_some_and(|(_, key)| key.is_some());
     let current_id = current.map(|(account, _)| account.id);
-    let root = window_account.as_deref().map_or_else(
-        || moqui_client::offline::DEFAULT_COMMS_ROOT.to_string(),
-        |id| client.core.comms_root_of(id),
-    );
-    shell_path_for(&path, &root, window_account.as_deref(), current_id.as_deref())?;
+    let roots = comms_roots(&client, window_account.as_deref());
+    shell_path_for(&path, &roots, window_account.as_deref(), current_id.as_deref())?;
     keep_for_shell(&app, path, signed_in);
     Ok(())
 }
@@ -590,6 +627,7 @@ pub(crate) fn old_browser_folders(root: &Path, kept: &[String]) -> Vec<PathBuf> 
 /// Delete the profiles of accounts removed since the last run (Chromium's folder is `<cache>/<identifier>/cef`,
 /// tauri-runtime-cef's default, which this app does not change); one that will not go is logged and the rest go on.
 pub(crate) fn forget_old_profiles(app: &AppHandle, kept: &[String]) {
+    crate::printing::host::forget_removed(app, kept);
     let root = match app.path().app_cache_dir() {
         Ok(cache) => cache.join("cef"),
         Err(err) => {
@@ -636,7 +674,7 @@ pub(crate) fn open_remote(app: &AppHandle, path: &str) -> Result<(), String> {
     // since an app window last opened, which this one clears once (bridge.js)
     let cleared = app
         .try_state::<ClientState>()
-        .map(|state| std::mem::take(&mut moqui_lib::sync::lock(&state.cleared).app))
+        .map(|state| state.take_cleared_for_app())
         .unwrap_or_default();
     let script = app_window_script(&account.id, &cleared)?;
     let title = if account.server_name.is_empty() {

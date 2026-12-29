@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The story editor's Commits of an activity dialog (plans/Dev-HEMP.md 3.5, H21): the commits of every root's history
+<!-- The story editor's Commits of an activity dialog (plans/archive/Dev-HEMP.md 3.5, H21): the commits of every root's history
     whose message has the line "Activity: <the activity>" (VcsServices.get#ActivityCommits, read by whole line), newest
     first, whoever made them: Publish, an agent or a terminal. A list only: a commit is not walked by the trace and
     changes no state. -->

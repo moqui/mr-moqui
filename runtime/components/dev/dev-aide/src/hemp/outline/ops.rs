@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The operations on a Screen Outline's text (plans/Dev-HEMP.md §7.2): the outline's title and description, its
+//! The operations on a Screen Outline's text (plans/archive/Dev-HEMP.md §7.2): the outline's title and description, its
 //! sections, their elements and the elements' fields, each added, edited and moved up and down among its live
 //! siblings, one operation a submit given the hash the outline was read at.
 
@@ -25,7 +25,10 @@ use moqui_lib::xml_edit::{Locator, Op, OutlineNode, Position};
 use super::{edit_of, fresh_id, name_of, nonempty, opt, outline_path, save, with_id, ELEMENT_KINDS};
 use crate::hemp::changes::{self, FileChange};
 use crate::hemp::items::{add_item, new_file_text, set_child_text};
-use crate::hemp::{apply, at_path, attr, child, esc, file_ref, find_id, name_of_title, outline_of, read_file, set_of};
+use crate::hemp::place::text::{put, Spot, Unit};
+use crate::hemp::{
+    apply, at_path, attr, child, esc, file_ref, find_id, name_of_title, outline_of, read_file, says_already, set_of,
+};
 use crate::tier::Tier;
 use crate::workspace::{text, Context};
 
@@ -99,7 +102,7 @@ fn set_attr(text: &str, path: &[usize], name: &str, value: &str) -> Result<Strin
 }
 
 /// `text` with the element at `path`'s child `name` (one of `order`) set to `value`, put in after the children of
-/// `order` before it when it is not there, removed for an empty value.
+/// `order` before it when it is not there, removed for an empty value; what it says already is left as it is written.
 fn set_ordered_text(text: &str, path: &[usize], name: &str, value: &str, order: &[&str]) -> Result<String, LibError> {
     let outline = outline_of(text)?;
     let node = node_at(&outline, path)?;
@@ -109,15 +112,11 @@ fn set_ordered_text(text: &str, path: &[usize], name: &str, value: &str, order: 
             at: Locator::Path(element.path.clone()),
         },
         (None, true) => return Ok(text.to_string()),
-        (Some(element), false) => {
-            if element.text.as_deref() == Some(value) {
-                return Ok(text.to_string());
-            }
-            Op::SetText {
-                at: Locator::Path(element.path.clone()),
-                text: value.to_string(),
-            }
-        }
+        (Some(_), false) if says_already(node, name, value) => return Ok(text.to_string()),
+        (Some(element), false) => Op::SetText {
+            at: Locator::Path(element.path.clone()),
+            text: value.to_string(),
+        },
         (None, false) => {
             let xml = format!("<{name}>{}</{name}>", esc(value));
             let preceding = &order[..order.iter().position(|item| *item == name).unwrap_or(0)];
@@ -448,20 +447,16 @@ pub(crate) fn move_item_text(text: &str, id: &str, up: bool) -> Result<String, L
             node.name
         )));
     };
-    let op = if up {
-        Op::Move {
-            at: Locator::Path(node.path.clone()),
-            to: Locator::Path(other.path.clone()),
-            position: Position::Before,
-        }
-    } else {
-        Op::Move {
-            at: Locator::Path(other.path.clone()),
-            to: Locator::Path(node.path.clone()),
-            position: Position::Before,
-        }
-    };
-    apply(text, &[op])
+    // the lower of the two goes before the upper
+    let (lower, upper) = if up { (node, other) } else { (other, node) };
+    put(
+        text,
+        &Unit {
+            parent: parent_path.to_vec(),
+            run: lower.path.last().copied().into_iter().collect(),
+        },
+        &Spot::Before(upper.path.clone()),
+    )
 }
 
 /// `create#HempOutline`: a Screen Outline, `outline/<name>.xml` (the name made from the title when none is given),
@@ -659,7 +654,15 @@ fn move_outline_item(
         other => return Err(LibError::new(format!("{other} is no direction: up or down"))),
     };
     let new = move_item_text(&loaded.text, &text(parameters, "itemId"), up)?;
-    save(&context, &set, &path, &loaded, new)
+    changes::commit(
+        &context,
+        vec![FileChange::moved_in(
+            &set.root_id,
+            &set.relative(&path),
+            &loaded.hash,
+            new,
+        )],
+    )
 }
 
 #[cfg(test)]

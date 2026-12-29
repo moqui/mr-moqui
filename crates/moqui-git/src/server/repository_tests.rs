@@ -22,7 +22,7 @@ use std::io::Read;
 
 use moqui_lib::object::Value;
 
-use super::hosting_tests::{call, entry, get, grant_entities, list, ok, s, text_of, Work};
+use super::hosting_tests::{call, entry, get, grant_entities, list, ok, refusals, s, text_of, Work};
 use super::tests::{
     create, define, fixture_in, fixture_with, git_available, http, http_server, settled, user, Fixture, PASSWORD,
     READER, WRITER,
@@ -175,6 +175,11 @@ fn usage_is_current_after_a_push_and_a_deleted_repository_is_gone() {
     );
     // a user who may not view a repository is told nothing of it
     assert!(usage(&fixture, STRANGER, "depot").is_none());
+    assert_eq!(
+        refusals(&fixture, "depot", STRANGER),
+        0,
+        "left out of a list, not refused"
+    );
 
     // what a repository gathers: a path it had, a rule, a webhook, a status, a merge request, an LFS lock
     for path in ["team/depot", "team/store"] {

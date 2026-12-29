@@ -65,7 +65,7 @@ use super::proto::{
 use crate::meshcore::ConnectOptions;
 use crate::network::{
     ChannelRef, DirectSend, Identity, LinkStatus, MeshContact, MeshError, MeshEvent, MeshNetwork, NetworkId,
-    NetworkTraits, NodeKey, NodeKind, RadioSettings, RadioState,
+    NetworkTraits, NodeKey, NodeKind, PacketMark, RadioSettings, RadioState,
 };
 
 /// The wait for the hello's answer, at least (the helper answers at once).
@@ -366,9 +366,18 @@ impl State {
         self.nodes.insert(contact.address.clone(), (contact, count));
     }
 
+    /// A node has one key: what `address` was known by before is forgotten when `key` is reported or heard there, so
+    /// nothing for the holder of the earlier key goes to it.
+    fn one_key(&mut self, key: &str, address: &str) {
+        self.addresses.retain(|known, at| {
+            known == key || !matches!(at, KeyAddress::Pkc(at) | KeyAddress::Listed(at) if at == address)
+        });
+    }
+
     /// A key the node list puts on `address`: unless a `pkc` message put it somewhere, and refused when the list puts
     /// it on another node too.
     fn list_key(&mut self, key: &str, address: &str) {
+        self.one_key(key, address);
         let next = match self.addresses.get(key) {
             Some(KeyAddress::Pkc(_) | KeyAddress::Ambiguous) => return,
             Some(KeyAddress::Listed(known)) if known != address => KeyAddress::Ambiguous,
@@ -380,6 +389,7 @@ impl State {
 
     /// A key a `pkc` message came with, from `address`: it wins.
     fn pkc_key(&mut self, key: &str, address: &str) {
+        self.one_key(key, address);
         self.cap_addresses();
         self.addresses
             .insert(key.to_string(), KeyAddress::Pkc(address.to_string()));
@@ -739,7 +749,8 @@ impl Shared {
         }
     }
 
-    /// A message received: direct (with its sender's key only when `pkc`), or on a channel.
+    /// A message received: direct (with its sender's key only when `pkc`), or on a channel. It is marked by what its
+    /// packet carries: the sender's time, else the packet's id, else nothing (a helper that leaves the id out).
     fn message(&self, message: proto::Message) {
         let Some(from) = number_of(&message.from) else {
             tracing::debug!("{}: a message from an address not read", self.link.label());
@@ -750,6 +761,11 @@ impl Shared {
             .or(message.received_at)
             .and_then(|secs| u32::try_from(secs).ok())
             .unwrap_or_else(now_secs);
+        let mark = match (message.sent_at, message.packet_id) {
+            (Some(secs), _) if u32::try_from(secs).is_ok() => PacketMark::SenderTime,
+            (_, Some(id)) if id != 0 => PacketMark::Id(id),
+            _ => PacketMark::None,
+        };
         match message.channel {
             Some(channel) => self.push(MeshEvent::Channel {
                 channel: match channel {
@@ -758,6 +774,7 @@ impl Shared {
                 },
                 from: Some(from),
                 sent_at,
+                mark,
                 text: message.text,
                 hops: message.hops,
                 snr: message.snr,
@@ -781,6 +798,7 @@ impl Shared {
                     from,
                     sender_key,
                     sent_at,
+                    mark,
                     text: message.text,
                     hops: message.hops,
                     snr: message.snr,
@@ -1090,6 +1108,7 @@ impl MeshNetwork for HelperNetwork {
             to: address,
             text: text.to_string(),
             want_ack: true,
+            public_key: (to.0.len() == 32).then(|| to.to_hex()),
         }))?;
         match self
             .shared

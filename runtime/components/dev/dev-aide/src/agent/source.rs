@@ -23,10 +23,11 @@ use moqui_lib::xml_edit::{Doc, Kind};
 use moqui_llm::run::context::TurnContext;
 use moqui_llm::tools::format::{cut, ToolError};
 use moqui_llm::tools::schema::{object, Property};
-use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolSpec};
+use moqui_llm::tools::{caps, title, AgentTool, Classification, ToolOutcome, ToolPolicy, ToolSpec};
 use serde_json::{json, Value as Json};
 
-use super::{arg, file, session_allows, session_context, NamedFile};
+use super::agents_file::{self, reads_files};
+use super::{arg, file, named_roots, not_read, redirected, session_context, NamedFile};
 use crate::roots::RootKind;
 use crate::tier::Tier;
 use crate::workspace::{self, Context, Search};
@@ -70,6 +71,51 @@ impl Default for SourceTool {
 impl AgentTool for SourceTool {
     fn spec(&self) -> &ToolSpec {
         &self.0
+    }
+
+    fn workspace_document(
+        &self,
+        user: &str,
+        conversation: &str,
+        selection: &Json,
+    ) -> Option<moqui_core::document::Source> {
+        use std::io::Read;
+        let context = super::context_in(conversation, user, Tier::View).ok()?;
+        let root = selection["rootId"].as_str()?;
+        let path = selection["path"].as_str()?;
+        if root.contains([':', '/', '\\']) || root.trim() != root || path.starts_with(['/', '\\']) || path.contains(':')
+        {
+            return None;
+        }
+        // Apply the same worktree redirection and exclusions as source. Do not read a special file.
+        let named = file(&context, &format!("{root}:{path}")).ok()?;
+        if !named.path.is_file() {
+            return None;
+        }
+        let name = named.path.file_name()?.to_str()?.to_string();
+        let mut bytes = Vec::new();
+        const MAX: u64 = 16 * 1024 * 1024;
+        std::fs::File::open(named.path)
+            .ok()?
+            .take(MAX + 1)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > MAX as usize {
+            return None;
+        }
+        let mime = if std::str::from_utf8(&bytes).is_ok() && !bytes.contains(&0) {
+            "text/plain"
+        } else {
+            "application/octet-stream"
+        }
+        .to_string();
+        let version = moqui_core::resource::blob::blob_id(&bytes);
+        Some(moqui_core::document::Source {
+            name,
+            mime,
+            version,
+            bytes,
+        })
     }
 
     fn title(&self, args: &Json) -> Option<String> {
@@ -161,10 +207,37 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
             None => directory(&context, &named, from, to, cap),
         };
     }
-    let text = std::fs::read_to_string(&named.path)
-        .map_err(|err| ToolError::new("not_read", format!("{}: {err}", named.shown)))?;
+    let conversation = ctx.run.map(|run| run.conversation_id.as_str());
+    read(&context, &named, args, artifact_line, conversation, cap)
+}
+
+/// A file's answer: its lines (a range, or an artifact's element at `artifact_line`), its outline, or its lines with a
+/// grep's text, as `args` asks, within `cap` characters; with what the conversation `conversation` was not told of the
+/// `AGENTS.md` above it.
+fn read(
+    context: &Context,
+    named: &NamedFile<'_>,
+    args: &Json,
+    artifact_line: Option<u32>,
+    conversation: Option<&str>,
+    cap: usize,
+) -> Result<Json, ToolError> {
+    let number = |key: &str| {
+        args.get(key)
+            .and_then(Json::as_u64)
+            .and_then(|number| usize::try_from(number).ok())
+    };
+    let from = number("from").unwrap_or(1).max(1);
+    let to = number("to");
+    let grep = arg(args, "grep");
+    let text = std::fs::read_to_string(&named.path).map_err(|err| not_read(context, named, &err))?;
+    // an AGENTS.md that is not its owner's is the repository's authors' text, each page of it marked; one in a folder the
+    // conversation was not told of is named with the answer
+    let authors = is_authors(context, named.root, &named.relative, &text);
+    let nested =
+        conversation.and_then(|conversation| agents_file::nested(context, conversation, named.root, &named.relative));
     let site = named.root.side_of(&named.relative);
-    let status = git_status(&context, named.root, &named.relative);
+    let status = git_status(context, named.root, &named.relative);
     let line_count = text.lines().count();
     let mut out = json!({
         "file": named.shown, "side": site,
@@ -175,7 +248,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         let (matches, found) = grep_lines(&text, grep, around);
         out["matches"] = json!(matches);
         Page::of(&found, from, to, cap).put(&mut out, "results");
-        return Ok(out);
+        return Ok(with_nested(marked(out, authors), nested));
     }
     if args.get("outline").and_then(Json::as_bool).unwrap_or(false) {
         let lines = outline(&text, 4);
@@ -184,7 +257,7 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         if let Some(more) = page.more("lines of the outline") {
             out["more"] = json!(more);
         }
-        return Ok(out);
+        return Ok(with_nested(marked(out, authors), nested));
     }
     let (from, to) = match artifact_line {
         Some(line) => {
@@ -199,7 +272,39 @@ fn run(ctx: &TurnContext<'_>, args: &Json) -> Result<Json, ToolError> {
         .map(|(index, line)| format!("{:>5}  {line}", index + 1))
         .collect();
     Page::of(&numbered, from, to, cap).put(&mut out, "lines");
-    Ok(out)
+    Ok(with_nested(marked(out, authors), nested))
+}
+
+/// Whether a file's text `read` is the repository's authors' and not its owner's instructions: an `AGENTS.md` whose root's
+/// are not followed, or that is not the text committed at the head of the main tree.
+fn is_authors(context: &Context, root: &crate::roots::Root, relative: &str, read: &str) -> bool {
+    agents_file::is_agents_file(relative) && !agents_file::is_owners(context, root, relative, read)
+}
+
+/// An answer whose text is the repository's authors' ([`is_authors`]): what it shows of the file, each page or each grep's,
+/// is marked as theirs, and the answer says so.
+fn marked(mut out: Json, authors: bool) -> Json {
+    if !authors {
+        return out;
+    }
+    for key in ["text", "outline"] {
+        let shown = match &out[key] {
+            Json::String(text) => text.clone(),
+            Json::Array(lines) => lines.iter().filter_map(Json::as_str).collect::<Vec<_>>().join("\n"),
+            _ => continue,
+        };
+        out[key] = json!(moqui_llm::prompt::untrusted("repository authors", &shown));
+    }
+    out["untrusted"] = json!(agents_file::UNTRUSTED);
+    out
+}
+
+/// `out` with the note of the `AGENTS.md` files that a call reached and the conversation was not told of.
+fn with_nested(mut out: Json, nested: Option<String>) -> Json {
+    if let Some(nested) = nested {
+        out["agentsFiles"] = json!(nested);
+    }
+    out
 }
 
 /// The lines of one answer: as many of the lines asked for as fit it.
@@ -268,10 +373,7 @@ impl Page {
 
 /// The roots this session may read, as `file` names them.
 fn roots(context: &Context) -> Json {
-    let roots: Vec<Json> = context
-        .roots
-        .iter()
-        .filter(|root| root.hosted_branch.is_none() && session_allows(context, root).is_ok())
+    let roots: Vec<Json> = named_roots(context)
         .map(|root| {
             let components: Vec<&str> = root
                 .components
@@ -282,6 +384,123 @@ fn roots(context: &Context) -> Json {
         })
         .collect();
     json!({"roots": roots, "next": "name a file or a folder as root:path or component://<component>/<path>"})
+}
+
+/// The most folders at the top of a root that a worker's task names.
+const TOP_FOLDERS: usize = 16;
+
+/// The roots a worker reads, as `source` with nothing named answers them and with the folders at the top of each: in the
+/// first message of a worker of Dev Assist, which would else guess how a file of its task is named.
+struct Placed;
+
+impl moqui_llm::tools::tasks::TaskAdds for Placed {
+    fn adds(
+        &self,
+        _ctx: &TurnContext<'_>,
+        _worker_id: &str,
+    ) -> Result<Option<moqui_llm::tools::tasks::Added>, ToolError> {
+        Ok(None)
+    }
+
+    /// Only for a worker that reads files, and with nothing when the roots cannot be read: they are an aid.
+    fn starts(
+        &self,
+        ctx: &TurnContext<'_>,
+        worker_id: &str,
+    ) -> Result<Option<moqui_llm::tools::tasks::Added>, ToolError> {
+        if !ctx.caps.has(caps::DEV) {
+            return Ok(None);
+        }
+        let context = match session_context(ctx, Tier::View) {
+            Ok(context) => context,
+            Err(error) => {
+                tracing::warn!(
+                    "the roots for a task of {worker_id} could not be read: {}",
+                    error.instruction
+                );
+                return Ok(None);
+            }
+        };
+        match ToolPolicy::load(&context.facade, worker_id) {
+            Ok(policy) if reads_files(&policy) => {}
+            Ok(_) => return Ok(None),
+            Err(error) => {
+                tracing::error!("the tool rules of {worker_id} could not be read for its task's roots: {error}");
+                return Ok(None);
+            }
+        }
+        let roots: Vec<RootTold> = named_roots(&context)
+            .map(|root| RootTold {
+                id: root.id.clone(),
+                folders: top_folders(&context, redirected(&context, root)),
+                components: root.components.iter().map(|component| component.name.clone()).collect(),
+            })
+            .collect();
+        Ok((!roots.is_empty()).then(|| moqui_llm::tools::tasks::Added {
+            text: told(&roots),
+            said: String::new(),
+        }))
+    }
+}
+
+moqui_llm::submit_task_adds!(&Placed);
+
+/// A root as a worker's task names it.
+struct RootTold {
+    id: String,
+    folders: Vec<String>,
+    components: Vec<String>,
+}
+
+/// The folders at the top of `root` that the tools open, not the hidden ones, by name, at most [`TOP_FOLDERS`] and `…`
+/// for more.
+fn top_folders(context: &Context, root: &crate::roots::Root) -> Vec<String> {
+    let mut folders: Vec<String> = std::fs::read_dir(&root.path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.starts_with('.') && context.resolve(root, name).is_ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    folders.sort();
+    if folders.len() > TOP_FOLDERS {
+        folders.truncate(TOP_FOLDERS);
+        folders.push("…".to_string());
+    }
+    folders
+}
+
+/// The roots in a worker's task.
+fn told(roots: &[RootTold]) -> String {
+    let example = roots
+        .iter()
+        .find_map(|root| Some(format!(" ({}:{}/…)", root.id, root.folders.first()?)))
+        .unwrap_or_default();
+    let mut text = format!(
+        "Where you read: the Workspace's roots, each with the folders at its top. Name a file as root:path{example}, or one \
+         of a loaded component as component://<component>/<path>."
+    );
+    for root in roots {
+        let folders: Vec<String> = root
+            .folders
+            .iter()
+            .map(|name| {
+                if name == "…" {
+                    name.clone()
+                } else {
+                    format!("{name}/")
+                }
+            })
+            .collect();
+        text.push_str(&format!("\n- {}: {}", root.id, folders.join(" ")));
+        if !root.components.is_empty() {
+            text.push_str(&format!(" (components {})", root.components.join(", ")));
+        }
+    }
+    text
 }
 
 /// `root:path` of a directory.
@@ -364,7 +583,16 @@ fn search(
         out["truncated"] = json!("there are more matches: search a folder further down, or a longer text");
     }
     Page::of(&lines, from, to, cap).put(&mut out, "results");
-    Ok(out)
+    // a match in an AGENTS.md that is not its owner's marks the page
+    let authors = found.iter().filter_map(|hit| hit["path"].as_str()).any(|path| {
+        agents_file::is_agents_file(path)
+            && context
+                .resolve(named.root, path)
+                .ok()
+                .and_then(|resolved| std::fs::read_to_string(resolved.path).ok())
+                .is_none_or(|read| is_authors(context, named.root, path, &read))
+    });
+    Ok(marked(out, authors))
 }
 
 /// How many lines of `text` hold `grep` (case ignored), and those lines with `around` lines on each side, numbered from

@@ -18,6 +18,7 @@
 //! and `GIT_OPTIONAL_LOCKS=0` for reads so status polling never takes the index lock from the developer's terminal. One
 //! write at a time per repository; reads in parallel; reads time out after 15 s and network commands after 300 s.
 
+// hemp: dev-aide:outline/Changes dev-aide:outline/History
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -100,7 +101,7 @@ impl Output {
             let message = Some(self.stderr.trim())
                 .filter(|text| !text.is_empty())
                 .unwrap_or_else(|| self.stdout.trim());
-            Err(Error::new(format!("git {what}: {message}")))
+            Err(Error::new(format!("git {what}: {}", crate::vcs::hide_logins(message))))
         }
     }
 }
@@ -397,6 +398,49 @@ impl Git {
             left.extend(found.map(|known| known.path));
         }
         Ok(left)
+    }
+
+    /// Of `relatives` in the repository at `repo`, those whose `linguist-generated` attribute is set or true as the head
+    /// of its main tree has its attributes committed: files their generator writes whole, never edited. A worktree's own
+    /// `.gitattributes`, committed on its branch or not, and the main tree's uncommitted one count for nothing, so no agent
+    /// marks a file of its own so. None when git does not say.
+    #[must_use]
+    pub fn generated(&self, repo: &Path, relatives: &[&str]) -> HashSet<String> {
+        if relatives.is_empty() {
+            return HashSet::new();
+        }
+        let list: String = relatives.iter().map(|path| format!("{path}\0")).collect();
+        let args = [
+            "check-attr",
+            "-z",
+            "--stdin",
+            "--source=main-worktree/HEAD",
+            "linguist-generated",
+        ];
+        match self.run(repo, Mode::Read, &args, &[], Some(&list)) {
+            Ok(out) if out.success() => {
+                let parts: Vec<&str> = out.stdout.split('\0').collect();
+                parts
+                    .chunks(3)
+                    .filter(|part| part.len() == 3 && (part[2] == "set" || part[2] == "true"))
+                    .map(|part| part[0].to_string())
+                    .collect()
+            }
+            Ok(out) => {
+                tracing::warn!("Dev AIDE: git check-attr in {}: {}", repo.display(), out.stderr.trim());
+                HashSet::new()
+            }
+            Err(err) => {
+                tracing::warn!("Dev AIDE: git check-attr in {}: {err}", repo.display());
+                HashSet::new()
+            }
+        }
+    }
+
+    /// [`Self::generated`] of one path.
+    #[must_use]
+    pub fn is_generated(&self, repo: &Path, relative: &str) -> bool {
+        self.generated(repo, &[relative]).contains(relative)
     }
 
     /// A read whose failure is an error.
@@ -784,7 +828,7 @@ pub fn with_trailer(message: &str, task: Option<&str>) -> String {
     with_trailers(message, task, &[])
 }
 
-/// The key of the trailer that names an activity a commit delivers (plans/Dev-HEMP.md H21, §3.5):
+/// The key of the trailer that names an activity a commit delivers (plans/archive/Dev-HEMP.md H21, §3.5):
 /// `Activity: my-site:story/FulfilOrder#a7k2`, one a line.
 pub const ACTIVITY_KEY: &str = "Activity: ";
 
@@ -812,7 +856,7 @@ fn trailer_form(line: &str) -> bool {
 /// again. The `Key: value` lines go in one last
 /// paragraph, joining one the message ends with when every line of it has that form; a closing keyword (`Fixes #12`)
 /// has a paragraph of its own before it, since git's trailer parsing reads no paragraph that has a line not of that
-/// form (plans/Dev-HEMP.md §12).
+/// form (plans/archive/Dev-HEMP.md §12).
 #[must_use]
 pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -> String {
     let message = message.trim_end();
@@ -856,7 +900,7 @@ pub fn with_trailers(message: &str, task: Option<&str>, activities: &[String]) -
 /// The activities a commit message names: each line of its body (the subject left out) that is `Activity: ` and a
 /// value, whole, from its first character, so an indented line is no trailer, and the value whole, so `#a7k` is not
 /// `#a7k2`. Not git's trailer parsing, which reads nothing of a paragraph with a line such as `Fixes #12`, and not
-/// `git log --grep`, which matches a part of a line (plans/Dev-HEMP.md §3.5).
+/// `git log --grep`, which matches a part of a line (plans/archive/Dev-HEMP.md §3.5).
 #[must_use]
 pub fn activity_lines(message: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();

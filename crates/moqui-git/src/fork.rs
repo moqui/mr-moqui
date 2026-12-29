@@ -28,6 +28,7 @@ use std::collections::HashSet;
 
 use gix::ObjectId;
 
+use super::diff::WalkLimits;
 use super::store::{RefEdit, RefOutcome};
 use super::{fs, rows_guard, text, GitProvider, RepositoryKind, GIT_REPOSITORY};
 use moqui_core::context::Error;
@@ -205,8 +206,10 @@ impl GitProvider {
             // relative to the fork's own objects directory, as git reads it, so the two move together
             let own = std::fs::canonicalize(fork.path.join("objects"))
                 .map_err(|err| Error::new(format!("the objects of the new git repository {repository_id}: {err}")))?;
-            std::fs::write(&alternates, format!("{}\n", relative_path(&own, &objects).display()))
-                .map_err(|err| Error::new(format!("cannot write {}: {err}", alternates.display())))?;
+            crate::durable::replace(
+                &alternates,
+                format!("{}\n", relative_path(&own, &objects).display()).as_bytes(),
+            )?;
         }
         let opened = self.open(fork)?;
         let edits: Vec<RefEdit> = refs
@@ -228,7 +231,7 @@ impl GitProvider {
         let head = opened
             .store
             .read_ref(&super::ops::branch_ref(&opened.definition.branch))?;
-        self.remember_head(repository_id, head, None);
+        self.remember_head(repository_id, head);
         self.copy_lfs_rows(source_id, repository_id)?;
         self.refresh(repository_id);
         Ok(refs.len())
@@ -308,9 +311,9 @@ impl GitProvider {
             None => None,
         };
         let to_tree = super::ops::read_commit(store, &head)?.tree;
-        let changes = super::diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree))?;
+        let changes = super::diff::tree_changes(store, from_tree.as_ref(), Some(&to_tree), &WalkLimits::COMPARE)?;
         let mut linked = 0;
-        for change in changes.iter().take(5000) {
+        for change in changes.files.iter().take(5000) {
             let Some((mode, blob)) = change.new else { continue };
             if mode.is_tree() || store.object_size(&blob)?.is_none_or(|size| size > MAX_POINTER) {
                 continue;

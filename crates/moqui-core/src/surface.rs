@@ -72,8 +72,8 @@ pub fn report(factory: &ExecutionContextFactory) -> Json {
 }
 
 /// The key files under `runtime`: a TLS private key in `cert/` (`privkey.pem`, which ACME wrote before its keys were
-/// served from their rows, or an operator's `*.key`), a cluster member's edge link key file `db/edge_member_key`, and
-/// the QZ Tray signing key `qz-private-key.pem` in `conf/` or `classes/`. Each is a usable key on disk, against
+/// served from their rows, or an operator's `*.key`), a cluster member's edge link key file `db/edge_member_key`,
+/// and loose `*-private-key.pem` files in `conf/` or `classes/`. Each is a usable key on disk, against
 /// plans/archive/Sealed-Secrets.md §3.1; its secret belongs in the seal's store. Sorted by path.
 #[must_use]
 pub fn key_files(runtime: &Path) -> Vec<KeyFile> {
@@ -94,17 +94,25 @@ pub fn key_files(runtime: &Path) -> Vec<KeyFile> {
             what,
         });
     }
-    for (relative, what) in [
-        ("db/edge_member_key", "edge link key of this cluster member"),
-        ("conf/qz-private-key.pem", "QZ Tray signing key"),
-        ("classes/qz-private-key.pem", "QZ Tray signing key"),
-    ] {
-        let path = runtime.join(relative);
-        if path.is_file() {
-            found.push(KeyFile {
-                path: shown(runtime, &path),
-                what,
-            });
+    let edge = runtime.join("db/edge_member_key");
+    if edge.is_file() {
+        found.push(KeyFile {
+            path: shown(runtime, &edge),
+            what: "edge link key of this cluster member",
+        });
+    }
+    // Retired integrations can leave keys behind on upgraded installations. Report names only.
+    for dir in ["conf", "classes"] {
+        let Ok(entries) = std::fs::read_dir(runtime.join(dir)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy().ends_with("-private-key.pem") && entry.path().is_file() {
+                found.push(KeyFile {
+                    path: shown(runtime, &entry.path()),
+                    what: "private key",
+                });
+            }
         }
     }
     found.sort_by(|left, right| left.path.cmp(&right.path));

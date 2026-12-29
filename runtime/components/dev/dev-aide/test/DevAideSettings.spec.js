@@ -47,6 +47,11 @@ spec({
 
 feature("set#Setting stores the site components as an instance preference that get#Roots reads", {
     when() {
+        // a setting of the instance asks for a recent sign-in, after what is refused anyway
+        signedInAgo(6)
+        const asked = call("set#Setting", {settingName: "siteComponents", settingValue: "spec-stale"})
+        const refused = row()?.preferenceValue
+        signedInAgo(1)
         const set = call("set#Setting", {settingName: "siteComponents", settingValue: " spec-site, spec-other "})
         const stored = row()?.getMap()
         const roots = call("get#Roots")
@@ -59,9 +64,10 @@ feature("set#Setting stores the site components as an instance preference that g
                 .call()
         )
         ec.message.clearErrors()
-        return {set, stored: stored, after: row()?.preferenceValue, roots, unknown, generic, user: ec.user.userId}
+        return {asked, refused, set, stored: stored, after: row()?.preferenceValue, roots, unknown, generic, user: ec.user.userId}
     },
-    then({set, stored, after, roots, unknown, generic, user}) {
+    then({asked, refused, set, stored, after, roots, unknown, generic, user}) {
+        asked.errors.includes("Confirm it is you") && refused != "spec-stale"
         set.errors == ""
         stored.preferenceValue == "spec-site, spec-other"
         stored.changedByUserId == user
@@ -71,5 +77,32 @@ feature("set#Setting stores the site components as an instance preference that g
         unknown.errors.includes("is not a Dev AIDE setting")
         generic.every(out => out.reasonCode == "NOT_REGISTERED")
         after == "spec-site, spec-other"
+    }
+})
+
+feature("Settings names, for a root whose AGENTS.md is followed, the branch whose text that is", {
+    when() {
+        signedInAgo(1)
+        const {out} = call("get#Roots", {instructions: true})
+        const page = ec.screen.makeTest().rootScreen("component://dev-aide/screen/DevAide.xml").render("Settings", {}, null)
+        return {
+            git: out.gitAvailable,
+            labels: out.roots.map(root => root.label),
+            followed: out.roots.map(root => root.followed).filter(Boolean),
+            information: out.roots.filter(root => root.instructionsTrusted === false).every(root => !root.followed),
+            without: call("get#Roots").out.roots.some(root => root.followed),
+            page: page.getOutput(),
+            errors: page.getErrorMessages()
+        }
+    },
+    then({git, labels, followed, information, without, page, errors}) {
+        !git || followed.length > 0
+        followed.every(({branch, there, review}) => (branch || review) && typeof there == "boolean")
+        information
+        !without
+        errors.length == 0
+        page.includes("Followed now")
+        labels.every(label => page.includes(label))
+        followed.every(({branch}) => !branch || page.includes(branch))
     }
 })

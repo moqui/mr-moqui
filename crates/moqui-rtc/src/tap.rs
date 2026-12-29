@@ -25,12 +25,18 @@
 //! when a leg leaves the room ([`TapEvent::Left`]), in order with the leg's frames, so a recorder can end the leg's
 //! tracks and a mixer let its decoder go.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use crate::allowance::Allowance;
 use crate::sfu::Source;
+
+/// The frames of one leg a [`QueueTap`] takes in a second, all its tracks and layers together: many times what a browser
+/// sends (50 of audio, 60 of each video layer), and few enough that a leg that floods leaves the queue to the others.
+const LEG_FRAMES_PER_SECOND: u32 = 1_000;
 
 /// The kind of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -42,6 +48,8 @@ pub enum Kind {
 /// A frame as a tap sees it.
 #[derive(Debug)]
 pub struct TapFrame<'a> {
+    /// When it came.
+    pub at: Instant,
     /// The publishing leg.
     pub leg: &'a Arc<str>,
     pub kind: Kind,
@@ -134,6 +142,7 @@ pub enum Kinds {
 pub struct TapStats {
     delivered: AtomicU64,
     dropped: AtomicU64,
+    over_allowance: AtomicU64,
 }
 
 impl TapStats {
@@ -145,6 +154,11 @@ impl TapStats {
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
+
+    /// Frames of a leg that sent more than [`LEG_FRAMES_PER_SECOND`], left out: the consumer is not behind for them.
+    pub fn over_allowance(&self) -> u64 {
+        self.over_allowance.load(Ordering::Relaxed)
+    }
 }
 
 /// A tap that copies each frame into a bounded queue, dropping (and counting) what does not fit.
@@ -154,6 +168,7 @@ pub struct QueueTap {
     stats: Arc<TapStats>,
     /// Legs that left while the queue was full, sent before the next frame so none is lost.
     left: Vec<Arc<str>>,
+    allowances: HashMap<Arc<str>, Allowance>,
     closed: bool,
 }
 
@@ -167,6 +182,7 @@ impl QueueTap {
             tx,
             stats: stats.clone(),
             left: Vec::new(),
+            allowances: HashMap::new(),
             closed: false,
         };
         (tap, TapReceiver { rx, stats })
@@ -199,6 +215,15 @@ impl MediaTap for QueueTap {
         if self.closed || (self.kinds == Kinds::Audio && frame.kind != Kind::Audio) {
             return;
         }
+        // the name is copied for a leg's first frame only
+        if !self.allowances.contains_key(frame.leg) {
+            self.allowances.insert(frame.leg.clone(), Allowance::default());
+        }
+        let within = self.allowances.get_mut(frame.leg);
+        if within.is_some_and(|leg| !leg.take(LEG_FRAMES_PER_SECOND, frame.at)) {
+            self.stats.over_allowance.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         if !self.flush_left() {
             if !self.closed {
                 self.stats.dropped.fetch_add(1, Ordering::Relaxed);
@@ -220,6 +245,7 @@ impl MediaTap for QueueTap {
         if self.closed {
             return;
         }
+        self.allowances.remove(leg);
         self.left.push(leg.clone());
         self.flush_left();
     }

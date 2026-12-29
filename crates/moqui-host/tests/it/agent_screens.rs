@@ -37,7 +37,8 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_lib::object::{to_plain_string, Value};
 use moqui_llm::provider::fake::{self, Step};
 use moqui_llm::screen::{
-    self, ApprovalGrant, BrowserForm, BrowserState, OpenSpec, ScreenCommand, ScreenError, ScreenSessions,
+    self, ApprovalGrant, BrowserForm, BrowserState, OpenSpec, PendingWrite, PostedOrigin, ScreenCommand, ScreenError,
+    ScreenSessions,
 };
 use serde_json::json;
 
@@ -58,6 +59,8 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.basic.EnumerationType enumTypeId="AGT_SCREEN" description="Before"/>
     <moqui.basic.EnumerationType enumTypeId="AGT_OTHER" description="Another record"/>
     <moqui.basic.EnumerationType enumTypeId="AGT_DELETE" description="To delete"/>
+    <moqui.agent.AgentDefinition agentId="ags-kept" agentName="Kept" featureId="assist" surfaces="drawer"
+        screenPaths="/qapps/agentscreens/Kept"/>
     <moqui.agent.AgentToolExposure toolName="delete_enum_type" serviceName="delete#moqui.basic.EnumerationType"
         title="Remove an enumeration type" lockVersion="1"/>
     <moqui.agent.AgentToolPolicy agentToolPolicyId="ASSIST_5" agentId="assist" sequenceNum="5" toolPattern="delete_enum_type" allowDestructive="Y"/>
@@ -138,6 +141,11 @@ const EDIT: &str = r#"<screen require-authentication="true" default-menu-title="
 const OTHER: &str = r#"<screen require-authentication="true" default-menu-title="Other">
     <agent-tool name="type_delete" title="Delete a type"><service-call name="delete#moqui.basic.EnumerationType"/></agent-tool>
     <widgets><label text="the other screen"/></widgets>
+</screen>"#;
+
+/// The screen of an agent kept to it, with a link that leads out.
+const KEPT: &str = r#"<screen require-authentication="true" default-menu-title="Kept">
+    <widgets><label text="the kept screen"/><link url="../Other" text="Look elsewhere"/></widgets>
 </screen>"#;
 
 /// Services whose preview must reach nothing outside the sim: one writes a row and deletes a file, one writes a row and
@@ -240,6 +248,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
         ("components/addon/agentscreens/screen/AgentScreens.xml", SCREEN),
         ("components/addon/agentscreens/screen/AgentScreens/Edit.xml", EDIT),
         ("components/addon/agentscreens/screen/AgentScreens/Other.xml", OTHER),
+        ("components/addon/agentscreens/screen/AgentScreens/Kept.xml", KEPT),
         ("components/addon/agentscreens/screen/AgentScreens/Decide.xml", DECIDE),
         (
             "components/addon/agentscreens/service/agentscreens/AgentScreensServices.xml",
@@ -251,6 +260,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     let sessions = screen::sessions().expect("the host installs the screen sessions");
     held_and_approved(&factory, sessions.as_ref());
     run_on_a_fresh_link(&factory, sessions.as_ref());
+    a_refused_write_is_not_ok(&factory, sessions.as_ref());
     lookups_run_fenced(&factory, sessions.as_ref());
     synced_and_followed(sessions.as_ref());
     a_run_uses_the_screen_tool(&factory);
@@ -276,6 +286,7 @@ fn agent_screen_sessions_hold_writes_sync_in_and_follow() {
     a_header_login_session_never_decides(&factory, address);
     a_preview_reaches_nothing_outside_the_sim(&factory);
     narrowed_sessions_and_sims(&factory, sessions.as_ref());
+    an_agent_kept_to_a_screen_is_told_nothing_of_others(&factory);
 }
 
 /// A save is held, the row unchanged; the held request with a tampered field is refused, with the approved hash it
@@ -318,6 +329,12 @@ fn held_and_approved(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Scre
     assert_eq!(
         (write.changes[0].original.as_str(), write.changes[0].proposed.as_str()),
         ("Before", "After")
+    );
+    assert_eq!(
+        record_of(&write),
+        Some(("AGT_SCREEN", PostedOrigin::Hidden)),
+        "{:?}",
+        write.posted
     );
     assert_eq!(
         saved.state.values["EditEnumType"]["description"], "After",
@@ -384,6 +401,12 @@ fn held_and_approved(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Scre
     assert!(sessions.find(OWNER, "AGS_C1").is_none());
 }
 
+/// The record a held write names besides its changes, with where that comes from.
+fn record_of(write: &PendingWrite) -> Option<(&str, PostedOrigin)> {
+    let record = write.posted.iter().find(|posted| posted.field == "enumTypeId")?;
+    Some((record.value.as_str(), record.origin))
+}
+
 /// The session is gone (reaped, another node): the approved write runs on a link of its own.
 fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn ScreenSessions) {
     let id = sessions.open(&spec("AGS_C4", false)).unwrap();
@@ -392,6 +415,7 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
             &id,
             OWNER,
             &ScreenCommand {
+                go: Some(format!("{PATH}/Edit?enumTypeId=AGT_SCREEN")),
                 set: vec![("Description".to_string(), "Fresh".to_string())],
                 press: Some("Save".to_string()),
                 ..command()
@@ -399,6 +423,12 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
         )
         .unwrap();
     let write = saved.held.unwrap_or_else(|| panic!("held: {}", saved.text));
+    assert_eq!(
+        record_of(&write),
+        Some(("AGT_SCREEN", PostedOrigin::Address)),
+        "{:?}",
+        write.posted
+    );
     sessions.close(&id);
     assert!(sessions.find(OWNER, "AGS_C4").is_none());
     let grant = ApprovalGrant {
@@ -414,6 +444,38 @@ fn run_on_a_fresh_link(factory: &Arc<ExecutionContextFactory>, sessions: &dyn Sc
     let done = sessions.execute_approved(&id, OWNER, &write, &grant).unwrap();
     assert!(done.ok, "{}", done.text);
     assert_eq!(description(factory), "Fresh", "the approved write ran with no session");
+}
+
+/// An approved write that the service refuses is not told as saved, by the session that held it or by a link of its own.
+fn a_refused_write_is_not_ok(factory: &Arc<ExecutionContextFactory>, sessions: &dyn ScreenSessions) {
+    let before = description(factory);
+    let id = sessions.open(&spec("AGS_C5", false)).unwrap();
+    let saved = sessions
+        .command(
+            &id,
+            OWNER,
+            &ScreenCommand {
+                go: Some(format!("{PATH}/Edit?enumTypeId=AGT_SCREEN")),
+                set: vec![("Description".to_string(), "<b>After</b>".to_string())],
+                press: Some("Save".to_string()),
+                ..command()
+            },
+        )
+        .unwrap();
+    let write = saved.held.unwrap_or_else(|| panic!("held: {}", saved.text));
+    let grant = ApprovalGrant {
+        approval_id: "AGS_AP3".to_string(),
+        args_hash: write.args_hash.clone(),
+        agent_id: "assist".to_string(),
+        run_id: None,
+    };
+    for session in [id.as_str(), "gone"] {
+        let done = sessions.execute_approved(session, OWNER, &write, &grant).unwrap();
+        assert!(done.text.contains("--- error"), "{session}: {}", done.text);
+        assert!(!done.ok, "{session}: {}", done.text);
+    }
+    assert_eq!(description(factory), before);
+    sessions.close(&id);
 }
 
 /// A drop-down's lookup transition with actions and no `read-only` answers its choices rather than being held; one
@@ -1442,4 +1504,94 @@ fn narrowed_sessions_and_sims(factory: &Arc<ExecutionContextFactory>, sessions: 
     withhold::set_withheld(Some(Arc::new(off)));
     assert!(!holds(), "the sim of a narrowed context");
     withhold::set_withheld(None);
+}
+
+/// An agent with `screenPaths`: a go elsewhere, a press that leads elsewhere and the palette over its own screen answer
+/// with where it may be and nothing of what is there, in the result, the events and the kept state; it goes back by a
+/// go.
+fn an_agent_kept_to_a_screen_is_told_nothing_of_others(factory: &Arc<ExecutionContextFactory>) {
+    let call = |id: &str, arguments: serde_json::Value| {
+        fake::Reply::steps(vec![
+            Step::Tool {
+                id: id.to_string(),
+                name: "screen".to_string(),
+                arguments: arguments.to_string(),
+                pieces: 1,
+            },
+            Step::Finish("tool_calls".to_string()),
+        ])
+    };
+    let kept = format!("{PATH}/Kept");
+    fake::clear(ENDPOINT);
+    fake::script(
+        ENDPOINT,
+        vec![
+            call("k1", json!({"go": format!("{PATH}/Other")})),
+            call("k2", json!({"go": kept})),
+            call("k3", json!({"do": "Look elsewhere"})),
+            call("k4", json!({"go": kept})),
+            // no screen at all, which is not said either
+            call("k5", json!({"go": format!("{PATH}/Nowhere")})),
+            call("k6", json!({"key": "Ctrl+K"})),
+            fake::Reply::text("That is all."),
+        ],
+    );
+    let context = factory.new_context();
+    let _entered = context.enter();
+    let started = moqui_llm::run::start_run(
+        factory,
+        &moqui_llm::run::StartRequest {
+            user_id: OWNER.to_string(),
+            agent_id: "ags-kept".to_string(),
+            text: "Look around".to_string(),
+            surface: moqui_llm::prompt::Surface::Drawer,
+            ..moqui_llm::run::StartRequest::default()
+        },
+    )
+    .unwrap();
+    let state = moqui_llm::run::wait_for(factory, &started.run_id, WAIT).unwrap();
+    assert_eq!(state, RunState::Completed);
+    let sent = fake::requests(ENDPOINT);
+    let results: Vec<String> = sent.last().unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|message| message["role"] == "tool")
+        .map(|message| message["text"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(results.len(), 6, "{results:?}");
+    for at in [0, 2, 4, 5] {
+        assert!(
+            results[at].contains("works only in the screens under /qapps/agentscreens/Kept"),
+            "{at}: {results:?}"
+        );
+    }
+    for at in [1, 3] {
+        assert!(results[at].contains("the kept screen"), "{at}: {results:?}");
+    }
+    assert!(
+        !results.iter().any(|text| text.contains("the other screen")),
+        "{results:?}"
+    );
+
+    let _authz = context.disable_authz();
+    let facade = factory.entity().unwrap();
+    let events = moqui_llm::run::events::stored_after(&facade, &started.run_id, 0, 1000).unwrap();
+    let followed: Vec<String> = events
+        .iter()
+        .filter(|event| event.event_type.starts_with("ui."))
+        .map(|event| event.payload.to_string())
+        .collect();
+    assert!(
+        !followed.iter().any(|payload| payload.contains("agentscreens/Other")),
+        "{followed:?}"
+    );
+    let conversation = row_of(
+        factory,
+        "moqui.agent.AgentConversation",
+        "conversationId",
+        &started.conversation_id,
+    )
+    .unwrap();
+    assert!(field(&conversation, "screenStateJson").contains("/Kept"));
 }

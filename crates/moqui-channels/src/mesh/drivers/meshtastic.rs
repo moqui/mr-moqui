@@ -53,7 +53,7 @@ use moqui_mesh::{
     AckModel, AirtimeSource, ChannelRef, ConnectOptions, MeshNetwork, NetworkId, NetworkTraits, NodeKey, RadioSettings,
 };
 
-use super::{Driver, HeardPosition, RadioDriver, RadioReport};
+use super::{Driver, HeardPosition, RadioDriver, RadioReport, Synced};
 use crate::mesh::radio::{check_host, public_hosts_allowed, RadioRow, Reach};
 
 /// The adapter's name.
@@ -189,6 +189,7 @@ impl Driver for MeshtasticDriver {
         let spawn = self.spawn.clone().unwrap_or_else(|| {
             Arc::new(CommandSpawn {
                 program: helper_command(),
+                env: Vec::new(),
             })
         });
         let launch = HelperLaunch {
@@ -276,7 +277,8 @@ impl RadioDriver for HelperNetwork {
         bridge: &BridgeInfo,
         wanted: &[String],
         _before: &HashMap<String, ChannelRef>,
-    ) -> HashMap<String, ChannelRef> {
+        _ended: &[String],
+    ) -> Synced {
         let channels = self.list_channels();
         let mut found = HashMap::new();
         for room in wanted {
@@ -290,7 +292,11 @@ impl RadioDriver for HelperNetwork {
                 ),
             }
         }
-        found
+        Synced {
+            whole: found.len() == wanted.len(),
+            slots: found,
+            no_slot: Vec::new(),
+        }
     }
 
     fn public_channel(&self) -> Option<ChannelRef> {

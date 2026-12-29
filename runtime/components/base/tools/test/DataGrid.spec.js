@@ -31,6 +31,23 @@ feature("the terminal shows a page of the entity's rows, each with its record fo
     },
 })
 
+// The record page shows every field of any entity, but for what is secret: the password of an account is one.
+feature("a record page shows no password hash, and no grid filters when it was not opened from a grid", {
+    when() {
+        const selectedEntity = "moqui.security.UserAccount"
+        const {userId, currentPassword} = ec.entity.find(selectedEntity).condition("userId", ec.user.userId).disableAuthz().one()
+        const {output, status} = tools().render("Data/Record", {selectedEntity, userId}, null)
+        return {secret: String(currentPassword || ""), status, out: String(output), userId}
+    },
+    then({secret, status, out, userId}) {
+        status == 200
+        out.includes(userId)
+        secret.length > 20
+        !out.includes(secret)
+        !out.includes("gridFilters=")
+    }
+})
+
 // TOOL-UI-003: the Grid's header filters come to Record as gridFilters and go back to the Grid by Back to Find, and only there.
 feature("a record opened from a filtered grid goes back to it filtered", {
     expect() {
@@ -47,8 +64,6 @@ feature("a record opened from a filtered grid goes back to it filtered", {
         kept.length == 2
         // a related record's Edit link opens another entity, which does not take these filters
         !/href="[^"]*Record\?[^"]*gridFilters/.test(out)
-        const plain = String(tools().render("Data/Record", { selectedEntity: "moqui.basic.Enumeration", enumId: "GEOT_COUNTRY" }, null).output)
-        !plain.includes("gridFilters=")
     },
 })
 
@@ -58,7 +73,7 @@ feature("opening an entity in the grid puts it first in the user's recent entiti
         const recent = ec.resource.script("component://tools/template/ToolsRecent.js")
         const before = ec.user.getPreference(recent.KEY)
         const open = entityName => {
-            const result = tools().render("Data/Grid/gridColumns", {sourceJson: JSON.stringify({type: "entity", entityName})}, null)
+            const result = tools().render("Data/Grid/gridColumns", {sourceJson: JSON.stringify({type: "entity", entityName})}, "post")
             return {status: result.status, text: String(result.output || "")}
         }
         // a full list of other names, so the cap and the order are both seen

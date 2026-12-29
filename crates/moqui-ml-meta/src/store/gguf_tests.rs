@@ -76,11 +76,13 @@ fn gguf(entries: &[(&str, V<'_>)]) -> Vec<u8> {
 #[test]
 fn a_chat_models_working_memory_comes_from_its_metadata() {
     let dir = Scratch::new("gguf");
+    let template = "{% for message in messages %}".repeat(200);
     let path = dir.write(
         "tiny.gguf",
         &gguf(&[
             ("general.architecture", V::Str("qwen3")),
             ("tokenizer.ggml.tokens", V::Strs(&["a", "b", "<|im_end|>"])),
+            ("tokenizer.chat_template", V::Str(&template)),
             ("qwen3.block_count", V::U32(1)),
             ("qwen3.attention.head_count", V::U32(4)),
             ("qwen3.attention.head_count_kv", V::U32(2)),
@@ -183,6 +185,27 @@ fn the_quantized_bytes_are_the_tables_quantized_tensors() {
     let path = dir.write("ok.gguf", &with_tensors(3, &meta, &tensors, 4096));
     assert_eq!(quantized_bytes(&path), Some(1024 / 32 * 34 + 512 / 256 * 144));
     assert_eq!(quantized_bytes_except(&path, &["k", "x"]), Some(1024 / 32 * 34));
+}
+
+#[test]
+fn nemochonk_counts_mxfp4_experts() {
+    let dir = Scratch::new("gguf-nemochonk");
+    let tensors: [(&str, &[u64], u32); 1] = [("blk.3.ffn_up_exps.weight", &[64, 3, 4], 39)];
+    let path = dir.write("nemochonk.gguf", &with_tensors(3, &[], &tensors, 4096));
+    assert_eq!(quantized_bytes(&path), Some(2 * 3 * 4 * 17));
+}
+
+#[test]
+fn glimmer_mixed_quantization_counts_iq1_s_and_q2_0_but_skips_dense_embeddings() {
+    let dir = Scratch::new("gguf-glimmer");
+    let tensors: [(&str, &[u64], u32); 3] = [
+        ("token_embd.weight", &[256, 2], 30),
+        ("blk.0.attn_q.weight", &[256, 3], 19),
+        ("blk.1.ffn_up.weight", &[64, 2], 42),
+    ];
+    let path = dir.write("glimmer.gguf", &with_tensors(3, &[], &tensors, 4096));
+    assert_eq!(quantized_bytes(&path), Some(3 * 50 + 2 * 18));
+    assert_eq!(quantized_bytes_except(&path, &["blk.1.ffn_up.weight"]), Some(3 * 50));
 }
 
 /// A crafted or foreign table is refused, never read past the file nor counted past it.

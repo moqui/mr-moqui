@@ -180,7 +180,7 @@ pub fn snapshot(facade: &EntityFacade, user_id: &str, thread_id: &str) -> Result
                 "resolvedAt":date(&approval,"decisionDate"),
                 "target": text_of(&approval, "targetName"),
                 "input": json_of(&approval, "argumentsJson"),
-                "createdAt": date(&approval, "createdDate"),
+                "createdAt": date(&approval, "requestedDate"),
             }));
         }
     }

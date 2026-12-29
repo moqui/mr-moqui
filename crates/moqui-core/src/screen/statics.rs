@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
 use moqui_lib::codec::{fnv1a, fnv1a_extend};
+use moqui_lib::format;
 use moqui_lib::node::MNode;
 use moqui_lib::object::Value;
 
@@ -47,8 +48,6 @@ pub fn server_static_cache_control() -> String {
     web::conf_header("screen-server-static", "Cache-Control").unwrap_or_else(|| "private, no-store".to_string())
 }
 const COMPILER_LOCATION: &str = "component://webroot/screen/webroot/libs/vue/compiler-dom.cjs.js";
-const STATIC_MODULE_SOURCE: &str =
-    include_str!("../../../../runtime/components/base/framework/template/screen/ScreenQvtStatic.js");
 /// The keys the renderer sets for a paginated list, after the list name.
 pub const PAGE_SUFFIXES: [&str; 6] = [
     "Count",
@@ -138,6 +137,11 @@ fn structure_reasons(
                     "auto-fields-entity" | "auto-widget-entity" if expression(child.attribute("entity-name")) => {
                         reasons.push(format!(
                             "form {name} takes its fields from an entity named by an expression"
+                        ));
+                    }
+                    super::custom_fields::ELEMENT => {
+                        reasons.push(format!(
+                            "form {name} takes the custom fields that the user of a render sees"
                         ));
                     }
                     "auto-fields-service" | "auto-widget-service" if expression(child.attribute("service-name")) => {
@@ -253,7 +257,9 @@ fn identity(def: &ScreenDef) -> u64 {
         hash = fnv1a_extend(hash, source.location.as_bytes());
         hash = fnv1a_extend(hash, &source.modified.unwrap_or(0).to_le_bytes());
     }
-    fnv1a_extend(hash, STATIC_MODULE_SOURCE.as_bytes())
+    // without the module nothing renders, so its absence changes no validator a client could have
+    let module = crate::built_in::framework_text("template/screen/ScreenQvtStatic.js").unwrap_or_default();
+    fnv1a_extend(hash, module.as_bytes())
 }
 
 /// The compiler's text, read once for the factory.
@@ -654,7 +660,25 @@ fn json_error(status: u16, message: &str) {
     web::send_json_error(status, message);
 }
 
-fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
+fn without_custom_fields(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value as Json;
+    match value {
+        Json::Object(entries) => Json::Object(
+            entries
+                .into_iter()
+                .filter(|(key, value)| !(key == moqui_db::json_field::CUSTOM_FIELDS && value.is_object()))
+                .map(|(key, value)| (key, without_custom_fields(value)))
+                .collect(),
+        ),
+        Json::Array(items) => Json::Array(items.into_iter().map(without_custom_fields).collect()),
+        other => other,
+    }
+}
+
+/// The data of a static screen or form. A record in it is a plain map, so its `customFields` are left out, as from
+/// `ec.web.sendJsonResponse`: whose limits apply is not known.
+fn send_json(body: serde_json::Value, extra: Vec<(String, String)>) {
+    let body = without_custom_fields(body);
     let mut headers = vec![
         ("Content-Type".to_string(), "application/json".to_string()),
         ("Cache-Control".to_string(), "private, no-store".to_string()),
@@ -664,8 +688,27 @@ fn send_json(body: &serde_json::Value, extra: Vec<(String, String)>) {
     web::send_bytes_with_headers(
         web::output_status(),
         headers,
-        serde_json::to_vec(body).unwrap_or_else(|_| b"{}".to_vec()),
+        serde_json::to_vec(&body).unwrap_or_else(|_| b"{}".to_vec()),
     );
+}
+
+/// `value` as the package has it ([`script::template::unwrap_json`]). The page cannot tell a decimal, which is text there,
+/// from a code or a name, so a link or a form it makes sends the text as it is: the text is the one to send
+/// ([`crate::l10n::sent_text`]), `1.2340` for 1.234 where the user's locale would read that as 1,234.
+fn package_json(value: &Value) -> serde_json::Value {
+    let may_have_decimal = matches!(
+        value,
+        Value::Decimal(_) | Value::List(_) | Value::Map(_) | Value::Object(_)
+    );
+    let locale = if may_have_decimal {
+        crate::l10n::locale()
+    } else {
+        String::new()
+    };
+    if !format::groups_with_point(&locale) {
+        return script::template::unwrap_json(value);
+    }
+    script::template::unwrap_json_with(value, &|number| format::sent_decimal(number.to_string(), &locale))
 }
 
 /// The context as plain JSON: an entity value is its map, a decimal a string, and what has no plain form (a find, a file) is left out.
@@ -678,7 +721,7 @@ fn unwrap_context() -> serde_json::Map<String, serde_json::Value> {
         {
             continue;
         }
-        out.insert(key, script::template::unwrap_json(&value));
+        out.insert(key, package_json(&value));
     }
     out
 }
@@ -692,7 +735,7 @@ fn unwrap_map(map: &moqui_lib::object::ValueMap) -> serde_json::Value {
         {
             continue;
         }
-        out.insert(key.clone(), script::template::unwrap_json(value));
+        out.insert(key.clone(), package_json(value));
     }
     serde_json::Value::Object(out)
 }
@@ -749,9 +792,10 @@ fn editable_options(state: &RenderState, widget: &MNode) -> Option<(String, serd
 }
 
 pub fn is_lookup(widget: &MNode) -> bool {
-    let dynamic = widget
-        .first_named("dynamic-options")
-        .is_some_and(|node| !node.attribute_is("server-search", "true"));
+    let dynamic = widget.first_named("dynamic-options").is_some_and(|node| {
+        let written = node.attribute("server-search");
+        !moqui_lib::form_defaults::server_search(written.as_deref(), super::defaults::v2())
+    });
     widget.first_named("entity-options").is_some() || widget.first_named("list-options").is_some() || dynamic
 }
 
@@ -802,7 +846,7 @@ fn single_form_extras(
                 match outcome {
                     Ok(()) => {
                         if let Some(value) = script::context_value(&target) {
-                            extras.insert(target, script::template::unwrap_json(&value));
+                            extras.insert(target, package_json(&value));
                         }
                     }
                     Err(err) => tracing::warn!("set {target} in field {field_name} of {name}: {err}"),
@@ -816,9 +860,20 @@ fn single_form_extras(
     Ok(extras)
 }
 
-/// Resolve one widget's lookups into `out`. A failed lookup is logged and the widget keeps no options.
-fn plain_temporal(widget: &MNode) -> Result<Option<(String, Value)>, Error> {
-    if !matches!(widget.name().as_str(), "hidden" | "display" | "display-entity") {
+/// The text of a widget's value that the page cannot make of the package, which has a decimal as text, under the key
+/// `plainValue` of `ScreenQvtStatic.js` reads: what a hidden input or a display sends of a date or time, or of a number
+/// the user's locale would read as another ([`crate::l10n::sent_text`]), and a number as a text-line shows it. None where
+/// the package's own value is that text.
+fn widget_text(state: &RenderState, widget: &MNode) -> Result<Option<(String, Value)>, Error> {
+    let name = widget.name();
+    let sent = matches!(name.as_str(), "hidden" | "display" | "display-entity");
+    // a number input shows the plain number, which the package has, and one with ac-transition is a drop-down of it
+    let shown = matches!(name.as_str(), "text-line" | "lookup")
+        && widget.attribute("input-type").as_deref() != Some("number")
+        && widget
+            .attribute("ac-transition")
+            .is_none_or(|transition| transition.is_empty());
+    if !sent && !shown {
         return Ok(None);
     }
     let Some(field) = widget.parent().and_then(|sub| sub.parent()) else {
@@ -826,18 +881,27 @@ fn plain_temporal(widget: &MNode) -> Result<Option<(String, Value)>, Error> {
     };
     let field = lit_of(&field, false);
     let value = sri::get_field_value(&field, "")?;
-    if !matches!(value, Value::Date(_) | Value::Time(_) | Value::Timestamp(_)) {
+    let temporal = matches!(value, Value::Date(_) | Value::Time(_) | Value::Timestamp(_));
+    let number = matches!(value, Value::Decimal(_) | Value::F64(_) | Value::I32(_) | Value::I64(_));
+    if !number && !(temporal && sent) {
+        return Ok(None);
+    }
+    let lit = lit_of(widget, true);
+    let text = if sent {
+        sri::get_field_value_plain_string(&field, &widget.attribute("default-value").unwrap_or_default(), true)?
+    } else {
+        sri::get_field_value_string(state, &lit)?
+    };
+    if number && text == moqui_lib::object::to_plain_string(&value) {
         return Ok(None);
     }
     Ok(Some((
-        disable_key(&lit_of(widget, true)).replace("mqDisable_", "mqPlain_"),
-        Value::String(sri::get_field_value_plain_string(
-            &field,
-            &widget.attribute("default-value").unwrap_or_default(),
-        )?),
+        disable_key(&lit).replace("mqDisable_", "mqPlain_"),
+        Value::String(text),
     )))
 }
 
+/// Resolve one widget's lookups into `out`. A failed lookup is logged and the widget keeps no options.
 fn collect_widget(
     state: &RenderState,
     widget: &MNode,
@@ -847,12 +911,12 @@ fn collect_widget(
     widget_index: usize,
     out: &mut serde_json::Map<String, serde_json::Value>,
 ) {
-    match plain_temporal(widget) {
+    match widget_text(state, widget) {
         Ok(Some((key, value))) => {
-            out.insert(key, script::template::unwrap_json(&value));
+            out.insert(key, package_json(&value));
         }
         Ok(None) => {}
-        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "plain field value unavailable"),
+        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "field text unavailable"),
     }
     if widget.has_name("link") {
         out.insert(
@@ -958,7 +1022,7 @@ fn screen_package(
     package.retain(|name, _| allowed.contains(name));
     let mut body = serde_json::Value::Object(package);
     web::strip_credential_parameters(&mut body);
-    send_json(&body, Vec::new());
+    send_json(body, Vec::new());
     Ok(())
 }
 
@@ -1069,7 +1133,7 @@ fn node_wants_pass_through(
 /// only by the list views, which read the fields they name), the form's fields and their `_display` texts, the
 /// `client-context` of its `row-actions`, and what `m-static-form-list` and the list views read of a row outside the
 /// template: [`ROW_CLIENT_READS`], the row's availability key, its row-selection id field, and the fields its views
-/// name (`view-board`, `view-calendar`, `view-tree`), with their `_display` texts.
+/// name (`view-board`, `view-calendar`, `view-tree`, `view-lanes`), with their `_display` texts.
 fn row_names(reads: &BTreeSet<String>, node: &MNode) -> BTreeSet<String> {
     let mut names = reads.clone();
     names.extend(ROW_CLIENT_READS.iter().map(|name| (*name).to_string()));
@@ -1079,7 +1143,13 @@ fn row_names(reads: &BTreeSet<String>, node: &MNode) -> BTreeSet<String> {
         .iter()
         .filter_map(|field| field.attribute("name"))
         .collect();
-    for element in ["row-selection", "view-board", "view-calendar", "view-tree"] {
+    for element in [
+        "row-selection",
+        "view-board",
+        "view-calendar",
+        "view-tree",
+        "view-lanes",
+    ] {
         for found in node.children_named(element) {
             for (attribute, value) in found.attributes() {
                 if attribute.ends_with("-field") || attribute.ends_with("-fields") {
@@ -1271,7 +1341,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         for (suffix, header) in PAGE_SUFFIXES.iter().zip(PAGE_HEADERS) {
             let key = format!("{}{suffix}", instance.list_name);
             if let Some(value) = script::context_value(&key) {
-                body.insert(key, script::template::unwrap_json(&value));
+                body.insert(key, package_json(&value));
                 headers.push((header.to_string(), moqui_lib::object::to_plain_string(&value)));
             }
         }
@@ -1285,7 +1355,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
         for suffix in HEADER_SUFFIXES {
             let key = format!("{field_name}{suffix}");
             if let Some(value) = script::context_value(&key).filter(|value| !value.is_null()) {
-                body.insert(key, script::template::unwrap_json(&value));
+                body.insert(key, package_json(&value));
             }
         }
     }
@@ -1339,8 +1409,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
     }
     for key in ["orderByField", "pageIndex", "pageSize", "formListFindId"] {
         if let Some(value) = script::context_value(key).filter(|value| !value.is_null()) {
-            body.entry(key.to_string())
-                .or_insert_with(|| script::template::unwrap_json(&value));
+            body.entry(key.to_string()).or_insert_with(|| package_json(&value));
         }
     }
     // Lookups of the widgets in the columns, in the scope of the screen.
@@ -1356,7 +1425,7 @@ fn form_package(state: &RenderState, def: &ScreenDef, name: &str, reads: &BTreeS
     }
     let mut body = serde_json::Value::Object(body);
     web::strip_credential_parameters(&mut body);
-    send_json(&body, headers);
+    send_json(body, headers);
     Ok(())
 }
 
@@ -1581,12 +1650,12 @@ fn row_widget_extras(
         }
         return Ok(());
     }
-    match plain_temporal(widget) {
+    match widget_text(state, widget) {
         Ok(Some((key, value))) => {
             extras.insert(key, value);
         }
         Ok(None) => {}
-        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "plain field value unavailable"),
+        Err(error) => tracing::error!(%error, form = form_name, field = field_name, "field text unavailable"),
     }
     if widget.has_name("link") {
         extras.insert(disable_key(&lit_of(widget, true)), Value::Bool(disabled(state, widget)));
@@ -1869,8 +1938,8 @@ fn inline_children(
 
 mod report;
 pub(crate) use report::{
-    record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static, report_ineligible,
-    report_template, set_expression,
+    not_run, record_ast, record_note, record_wrapped, report_active, report_failure, report_forces_static,
+    report_ineligible, report_template, set_expression,
 };
 pub use report::{
     static_report, static_reports_for_files, FileReport, ReportGuard, StaticReport, Violation, WidgetCheck,

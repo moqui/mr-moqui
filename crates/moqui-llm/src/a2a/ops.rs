@@ -307,7 +307,7 @@ fn status_message(task: &TaskRow, base_url: &str, pauses: &Pauses) -> Option<Jso
                 let view = pauses.approvals.get(&reference)?;
                 let text = format!(
                     "Waiting for the owner's approval in Moqui: {}. The task goes on by itself once they decide at {url}",
-                    view.summary()
+                    view.said()
                 );
                 Some(agent(
                     format!("{run_id}-approval-{reference}"),
@@ -572,19 +572,19 @@ pub struct Sent {
     pub config: SendConfig,
 }
 
-/// The agents the caller may call over A2A now: those the server exposes ([`super::card::exposed_agents`]) that the
-/// caller's `LlmApiClient` allows.
+/// The agents the caller may call over A2A now: those the server exposes ([`super::card::exposed_agents`]) that are
+/// offered to the caller and that their `LlmApiClient` allows.
 fn callable_agents(ctx: &Ctx<'_>) -> Result<Vec<(AgentDef, EntityValue)>, Failure> {
     let exposed = super::card::exposed_agents(&ctx.facade).map_err(|error| Failure::of(&error, "the agent lookup"))?;
     Ok(exposed
         .into_iter()
-        .filter(|(agent, _)| ctx.caller.allows(&agent.agent_id))
+        .filter(|(agent, _)| ctx.caller.allows(&agent.agent_id) && agent.offered_to(&ctx.caller.user_id))
         .collect())
 }
 
 /// Refuse a message to `agent_id` (the agent of a context or a task the caller has) unless the caller may call it
-/// over A2A now: an agent withdrawn from A2A (`exposeA2a` off, disabled, no longer serving `a2a`) or not allowed by
-/// the caller's client takes no more messages, whatever was started with it before.
+/// over A2A now: an agent withdrawn from A2A (`exposeA2a` off, disabled, no longer serving `a2a`), not offered to the
+/// caller or not allowed by their client takes no more messages, whatever was started with it before.
 fn check_callable(ctx: &Ctx<'_>, agent_id: &str) -> Result<(), Failure> {
     if callable_agents(ctx)?
         .iter()
@@ -866,7 +866,7 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
     let paused = task.run.state.is_paused();
     let kind = match task.run.pause_kind.filter(|_| paused) {
         // it goes on by itself, and a message ends the wait
-        None | Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker) => "AgikMessage",
+        None | Some(PauseKind::Wait | PauseKind::Page | PauseKind::Worker | PauseKind::Watch) => "AgikMessage",
         // a remote's link (Auth, 13.12) is answered Done or Cancel as a question is
         Some(PauseKind::Question | PauseKind::Budget | PauseKind::Auth) => "AgikAnswer",
         Some(PauseKind::RemoteTask) => "AgikRemote",
@@ -898,7 +898,9 @@ fn continue_task(ctx: &Ctx<'_>, task_id: &str, message: &InMessage) -> Result<Ta
                 message.data.as_ref(),
                 None,
                 Some(&message.message_id),
-            )
+            )?;
+            // input under a narrow credential drives the task no wider than a task it starts
+            run::narrow::narrow_by_input(&ctx.facade, task_id, &ctx.caller.user_id)
         })
     });
     if let Err(error) = added {

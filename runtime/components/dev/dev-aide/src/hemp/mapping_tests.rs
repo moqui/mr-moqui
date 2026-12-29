@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Data Mapping on texts (plans/Dev-HEMP.md §7.3).
+//! Data Mapping on texts (plans/archive/Dev-HEMP.md §7.3).
 
 use super::*;
 use crate::hemp::outline_of;

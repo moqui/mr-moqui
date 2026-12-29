@@ -122,9 +122,10 @@ fn a_commit_is_written_to_a_plain_directory() {
         &store,
         Some(&ops::read_commit(&store, &first).unwrap().tree),
         Some(&ops::read_commit(&store, &second).unwrap().tree),
+        &super::super::diff::WalkLimits::WHOLE,
     )
     .unwrap();
-    let paths: Vec<String> = changes.into_iter().map(|change| change.path).collect();
+    let paths: Vec<String> = changes.files.into_iter().map(|change| change.path).collect();
     assert_eq!(paths, ["component.xml"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

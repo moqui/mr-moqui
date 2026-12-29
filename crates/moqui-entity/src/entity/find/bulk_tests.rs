@@ -170,6 +170,31 @@ fn a_purge_commits_each_chunk_apart_from_the_callers_transaction() {
     assert_eq!(count(&facade, "bulk"), 0);
 }
 
+/// A create-only entity (the audit log) refuses every delete but the purge made for its retention.
+#[test]
+fn only_the_retention_purge_deletes_from_a_create_only_entity() {
+    const LOG: &str = "moqui.entity.EntityAuditLog";
+    let (facade, _tape) = seeded(0);
+    for id in ["A1", "A2", "A3"] {
+        let mut row = facade.make_value(LOG).unwrap();
+        row.set("auditHistorySeqId", Value::string(id));
+        row.set("changedEntityName", Value::string(TEST));
+        row.create(&facade).unwrap();
+    }
+    let log = || facade.find(LOG).unwrap().eq("changedEntityName", Value::string(TEST));
+    let refused = |err: Error| assert!(err.to_string().contains("create-only"), "{err}");
+    refused(log().purge(None).unwrap_err());
+    refused(log().delete_all().unwrap_err());
+    refused(log().one().unwrap().unwrap().delete(&facade).unwrap_err());
+    assert_eq!(log().count().unwrap(), 3);
+    let purged = log()
+        .condition(moqui_db::sql::Condition::less("auditHistorySeqId", Value::string("A3")))
+        .purge_create_only(None)
+        .unwrap();
+    assert_eq!((purged.deleted, purged.failed_chunks), (2, 0));
+    assert_eq!(log().count().unwrap(), 1);
+}
+
 const MEMBER: &str = "moqui.entity.view.DbViewEntityMember";
 
 fn member(facade: &EntityFacade, alias: &str, join_from: Option<&str>) -> crate::entity::EntityValue {

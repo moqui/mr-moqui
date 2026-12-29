@@ -1,6 +1,6 @@
 // A meeting grants access to the board opened in it, on behalf of the person who opened it.
 // The signed-in wiki page, its history and other files in the wiki space have their own grants.
-const find = (name, map) => ec.entity.find(name).disableAuthz().condition(map)
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const call = (name, params) => ec.service.sync().name(name).parameters(params).disableAuthz().call() || {}
 const denied = () => ({canView:false, canEdit:false})
 function grant(p) {
@@ -42,7 +42,7 @@ function file(p) {
         const link = call('org.moqui.call.CallServices.check#CallLinkToken', {token:p.token})
         const identity = call('org.moqui.call.CallServices.get#GuestBoardIdentity', {credential:p.credential})
         const actual = identity.callLinkId && find('moqui.call.CallLink', {callLinkId:identity.callLinkId}).one()
-        if (!link.valid || !actual || actual.tokenHash !== ec.user.singleUseCodeHash(String(p.token))) {
+        if (!link.valid || !actual || !System.secretEquals(ec.user.singleUseCodeHash(String(p.token)), actual.tokenHash)) {
             return {denied:true}
         }
         const state = call('org.moqui.call.CallServices.get#GuestState', {credential:p.credential})

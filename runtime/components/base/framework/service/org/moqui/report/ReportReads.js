@@ -58,6 +58,7 @@ const RECIPIENT_PAGE = 20
 const RECIPIENT_PAGE_MAX = 100
 const NAMED_MAX = 500
 const SCREEN_SCHEDULE_MAX = 200
+const {toMillis: millis} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const text = value => (value == null ? "" : String(value))
 const plainName = value => /^[A-Za-z0-9_]{1,64}$/.test(text(value))
@@ -77,10 +78,13 @@ function rows(entityName, conditions) {
 }
 
 // ===== get#BusinessDataset =====
-// A field's name in the document: its alias, or the last part of its path (business.rs field_alias).
+// A key of a json field at the end of a path, with its type or not: customFields.weight:number-decimal
+const JSON_KEY = /(?:^|:)[A-Za-z0-9_]+\.([a-z][A-Za-z0-9]*)(?::[a-z-]+)?$/
+// A field's name in the document: its alias, or the last part of its path, a json field's key alone (business.rs
+// field_alias).
 function fieldName(field) {
     const path = text(field.fieldPath)
-    return text(field.fieldNameAlias) || (path.includes(":") ? path.split(":").pop() : path)
+    return text(field.fieldNameAlias) || JSON_KEY.exec(path)?.[1] || path.split(":").pop()
 }
 function documentFields(dataDocumentId) {
     return rows("moqui.entity.document.DataDocumentField", {dataDocumentId})
@@ -92,7 +96,7 @@ function documentFields(dataDocumentId) {
             functionName: text(field.functionName),
             sequenceNum: field.sequenceNum ?? null,
             // a path that is not relationship and field names is an expression, which only its component writes
-            expression: !/^[A-Za-z0-9_:]+$/.test(text(field.fieldPath))
+            expression: !/^[A-Za-z0-9_:]*$/.test(text(field.fieldPath).replace(JSON_KEY, ""))
         }))
         .sort((a, b) => (a.sequenceNum ?? 999) - (b.sequenceNum ?? 999) || text(a.fieldSeqId).localeCompare(text(b.fieldSeqId)))
 }
@@ -296,8 +300,8 @@ function findReportRecipients(p) {
                 ? find.condition(
                       cf.makeCondition(
                           [
-                              cf.makeCondition("userFullName", "like", "%" + term + "%").ignoreCase(),
-                              cf.makeCondition("username", "like", "%" + term + "%").ignoreCase()
+                              cf.makeCondition("userFullName", "contains", term).ignoreCase(),
+                              cf.makeCondition("username", "contains", term).ignoreCase()
                           ],
                           "or"
                       )
@@ -359,9 +363,6 @@ function findShareGroups(p) {
 }
 
 // ===== find#ScreenSchedules =====
-// a timestamp is text of epoch milliseconds in a script (docs/dev/JS-Globals.md)
-const millis = value =>
-    value == null || value === "" ? null : /^-?\d+$/.test(String(value)) ? Number(value) : Date.parse(String(value))
 // find#ScreenSchedules: the screen schedules the caller set up for themselves (userId the caller, a screen path and no
 // report definition; a report schedule is list#Schedules'), one of them with screenScheduledId, each with its saved
 // find's description and whether the group it names is sent to (only through a registered ReportLegacyAdapter of its
@@ -430,12 +431,46 @@ function findScreenSchedules(p) {
     }
 }
 
+// ===== find#FiringAlerts =====
+// find#FiringAlerts: the alert rules that are firing now, of those the caller reads and whose state is theirs to know. Both
+// are the engine's answers as the caller (list#Definitions, get#AlertState); nothing is read past them here. A shipped
+// rule is a template with no state, and a paused one is not evaluated: its last state says nothing of now. hiddenComponents
+// and businessOnly leave out what a mount of the alert screens does not list (template/ReportAlerts.js in Tools).
+function findFiringAlerts(p) {
+    signedIn()
+    const ask = (name, parameters) =>
+        ec.service.sync().name("org.moqui.report.ReportServices." + name).parameters(parameters).call() || {}
+    const hidden = Array.from(p.hiddenComponents || [])
+    const alerts = []
+    for (const definition of Array.from(ask("list#Definitions", {definitionType: "alert"}).definitions || [])) {
+        if (definition.readOnly || definition.body?.paused || hidden.includes(definition.component)) continue
+        const state = ask("get#AlertState", {definitionId: definition.id})
+        if (!state.available || (p.businessOnly && !state.business)) continue
+        const firing = Array.from(state.instances || []).filter(instance => instance.state === "Firing")
+        if (!firing.length) continue
+        const since = firing.map(instance => instance.stateSince).filter(time => time != null)
+        alerts.push({
+            definitionId: definition.id,
+            title: text(definition.title) || definition.id,
+            own: !!state.own,
+            ownerName: state.ownerName || null,
+            business: !!state.business,
+            firingCount: firing.length,
+            firingSince: since.length ? Math.min(...since.map(Number)) : null
+        })
+    }
+    // the one that fires longest first
+    alerts.sort((a, b) => (a.firingSince ?? Infinity) - (b.firingSince ?? Infinity) || a.title.localeCompare(b.title))
+    return {alerts, alertCount: alerts.length}
+}
+
 const operations = {
     getBusinessDataset,
     getBusinessDatasetOptions,
     findReportRecipients,
     findShareGroups,
-    findScreenSchedules
+    findScreenSchedules,
+    findFiringAlerts
 }
 ;({
     execute: (op, parameters) => {

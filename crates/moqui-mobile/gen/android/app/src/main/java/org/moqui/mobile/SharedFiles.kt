@@ -59,18 +59,7 @@ object SharedFiles {
         dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
         var total = 0L
         for (uri in uris.take(ShareRules.FILES_MAX)) {
-            val authority = uri.authority
-            val info = authority?.takeIf { !it.contains('@') }?.let {
-                try {
-                    context.packageManager.resolveContentProvider(it, 0)
-                } catch (err: Exception) {
-                    null
-                }
-            }
-            if (ShareRules.refused(uri.scheme, authority, context.packageName, info?.packageName, holdsReadPermission(context, info, uri))) {
-                Log.w(TAG, "Share: a shared address is refused: ${uri.scheme}://$authority")
-                continue
-            }
+            if (!taken(context, uri)) continue
             val resolver = context.contentResolver
             val type = (resolver.getType(uri) ?: "application/octet-stream").lowercase()
             val name = try {
@@ -109,6 +98,29 @@ object SharedFiles {
             out.put(JSONObject().put("path", file.absolutePath).put("name", ShareRules.name(name)).put("contentType", type))
         }
         return out
+    }
+
+    /**
+     * Whether an address another app gave, in a share or as the answer of a page's file field, may be read for it
+     * ([ShareRules.refused], with [picked] for the latter); a refused one is logged by its scheme and authority only.
+     */
+    fun taken(context: Context, uri: Uri, picked: Boolean = false): Boolean {
+        val authority = uri.authority
+        // UserHandle.getUserId, which is not public
+        val ownUser = android.os.Process.myUid() / 100_000
+        val here = authority?.let { ShareRules.userOf(it) }?.takeIf { (user, _) -> user == null || user == ownUser }?.second
+        val info = here?.let {
+            try {
+                context.packageManager.resolveContentProvider(it, 0)
+            } catch (err: Exception) {
+                null
+            }
+        }
+        val refused = ShareRules.refused(
+            uri.scheme, authority, context.packageName, info?.packageName, holdsReadPermission(context, info, uri), ownUser, picked
+        )
+        if (refused) Log.w(TAG, "An address another app gave is refused: ${uri.scheme}://$authority")
+        return !refused
     }
 
     /**

@@ -98,6 +98,7 @@ fn dirs() -> JobDirs {
         inputs: vec!["/job/in".to_string()],
         work: "/job/work".to_string(),
         max_input_bytes: None,
+        max_output_bytes: None,
     }
 }
 

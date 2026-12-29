@@ -389,7 +389,7 @@ impl Boms<'_> {
         row.insert("sequenceNum".into(), sequence);
         row.insert("instruction".into(), source["instruction"].clone());
         row.insert("substitutionRuleEnumId".into(), Value::string("BsrNone"));
-        row.insert("state".into(), Value::string("draft"));
+        row.insert("statusId".into(), Value::string("PbiDraft"));
         row.insert("removeOnRelease".into(), Value::string("N"));
         row.insert("legacyAssocKey".into(), assoc_id(key)?);
         row.insert("changeReason".into(), Value::string("Imported from Java's legacy BOM"));

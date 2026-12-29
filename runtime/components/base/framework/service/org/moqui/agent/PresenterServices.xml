@@ -18,6 +18,7 @@ along with this software (see the LICENSE.md file). If not, see
     (src/presenter/services.rs) under its presenter feature. A refusal adds an error and answers a reasonCode. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/PresentInCall -->
     <service verb="start" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::start_presenter_session" outside-effect="process">
         <description>A host of the call starts a presenter with a profile they may use (AgentUse and the profile's
             usePermissionId). Refused: presenterOff (calls/presenter@enabled), notFound (not a host of the call, or no such
@@ -41,6 +42,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/PresentInCall -->
     <service verb="end" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::end_presenter_session" outside-effect="process">
         <description>A host of the call, or an AgentAdmin, ends the presenter: its browser closes, its queue is dropped,
             its running request cancelled and its web session ended.</description>
@@ -51,6 +53,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="reasonCode"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/PresentInCall -->
     <service verb="pause" noun="PresenterSession" type="rust" location="moqui_host::presenter::services::pause_presenter_session">
         <description>A host of the call or a director pauses the presenter: it stops acting at once, its running request
             is cancelled, and the picture stays. Only a host resumes it.</description>
@@ -92,6 +95,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="statusId"/><parameter name="reasonCode"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/PresentInCall -->
     <service verb="request" noun="Presenter" type="rust" location="moqui_host::presenter::services::request_presenter">
         <description>A request of a host or a director, queued; one runs at a time, each as its requester in their own
             conversation with the profile (D25). A director's mention of the presenter in the call's room is one too.</description>

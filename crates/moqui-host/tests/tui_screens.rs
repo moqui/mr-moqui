@@ -62,6 +62,7 @@ const GALLERY: &[&str] = &[
     "RecordFiles",
     "Search",
     "Handheld",
+    "Lanes",
     "NavCards",
 ];
 
@@ -342,6 +343,12 @@ fn drive_tools(link: &HostLink) {
         view.session().path(),
         view.session().message()
     );
+    // Giving access asks for a recent sign-in (docs/security/Recent-Auth.md), which the terminal's user gives here.
+    focus(&mut view, "ConfirmSignInDialog");
+    view.on_key(&press(Key::Enter));
+    type_text(&mut view, "moqui");
+    view.on_key(&KeyPress::with_ctrl(Key::Char('s')));
+    assert!(!view.session().message_is_error(), "{}", view.session().message());
     let groups = |view: &AppView<HostLink>| view.session().list("UserGroupList").map_or(0, |list| list.rows.len());
     let before = groups(&view);
     focus(&mut view, "AddGroupMemberDialog");
@@ -367,13 +374,14 @@ fn drive_tools(link: &HostLink) {
                 .unwrap_or_default()
         })
         .collect();
-    // The list shows a group's name, the drop-down "name [ID]". One the user has already is refused, its grant
-    // overlapping the open one.
+    // The list shows "name - " before a group's link, the drop-down "name [ID]". One the user has already is refused, its
+    // grant overlapping the open one.
     let at = choices
         .iter()
         .position(|choice| {
-            let shows = |name: &String| choice.label == format!("{name} [{}]", choice.value);
-            !choice.value.is_empty() && !taken.iter().any(shows)
+            let id = format!(" [{}]", choice.value);
+            let name = choice.label.strip_suffix(&id).unwrap_or(&choice.label);
+            !choice.value.is_empty() && !taken.iter().any(|shown| shown.starts_with(name))
         })
         .expect("a group the user is not in");
     for _ in 0..at {
@@ -461,19 +469,16 @@ fn drive_tools(link: &HostLink) {
     assert!(lone_error(view.session().model()).is_none());
     // A link to a transition that leaves a message: the message comes with the screen the transition goes back to.
     let mut view = AppView::with_session(
-        classic_session("/apps/system/Cache/CacheList/clearCache?cacheName=l10n.message"),
+        classic_session("/apps/tools/Database/Tables/countRows?tableName=enumeration"),
         link.clone(),
     );
     view.run_requests();
+    assert!(view.session().path().ends_with("Tables"), "{}", view.session().path());
+    // "enumeration: 3,807 rows"; a count that failed says "Could not count the rows of enumeration: ..."
+    let message = view.session().message().trim();
     assert!(
-        view.session().path().ends_with("CacheList"),
-        "{}",
-        view.session().path()
-    );
-    assert!(
-        view.session().message().contains("Cleared cache l10n.message"),
-        "{}",
-        view.session().message()
+        message.starts_with("enumeration: ") && message.ends_with(" rows"),
+        "{message}"
     );
 }
 
@@ -552,6 +557,7 @@ fn log_in_with_a_code_and_from_an_address(factory: &Arc<ExecutionContextFactory>
                 account.set("ipAllowed", Value::string(ip));
             }
             account.create(&facade).unwrap_or_else(|err| panic!("{id}: {err}"));
+            common::put_in_a_group(&facade, id);
         }
         let mut factor = facade
             .make_value("moqui.security.UserAuthcFactor")
@@ -1340,6 +1346,8 @@ fn column_xs(model: &ScreenModel, canvas: u16) -> Vec<u16> {
 fn grant_gate(factory: &Arc<ExecutionContextFactory>) {
     let context = factory.new_context();
     let _entered = context.enter();
+    // The fixture must hold the administrative grant it assigns, even during setup.
+    moqui_core::user::internal_login_user("john.doe").expect("fixture administrator");
     let _authz = context.disable_authz();
     let facade = factory.entity().expect("entity facade");
     let mut group = facade

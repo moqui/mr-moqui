@@ -42,7 +42,8 @@ along with this software (see the LICENSE.md file). If not, see
     <activity id="ax2sz" actors="BusinessAnalyst ExpertUser"><action>review whether each overlap description is really an
         overlap</action></activity>
     <activity id="a1p1m" actors="BusinessAnalyst">
-        <condition>If an issue found is satisfied by another part of the existing system or another way of using it</condition>
+        <condition>If an issue found is satisfied by another part of the existing system or another way of using
+            it</condition>
         <action>modifies the overlap description</action>
     </activity>
     <activity id="azu6t" actors="BusinessAnalyst">

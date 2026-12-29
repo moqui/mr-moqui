@@ -167,7 +167,9 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     let context = factory.new_context();
     let _entered = context.enter();
     moqui_core::user::internal_login_user("john.doe").unwrap();
+    // half past a minute: the metrics are counted by the minute, and one written on its edge may be of the one before
     let now = jiff::Timestamp::now().as_millisecond();
+    let now = now - now % MINUTE - MINUTE / 2;
     let released = now - 40 * MINUTE;
 
     // shop 2.0 fails on shop-a only; cart 2.0 and pay 2.0 fail on both their instances.
@@ -229,7 +231,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     let escalated = actions(&shop);
     assert_eq!(
         (escalated[0]["action"].as_str(), escalated[0]["statusId"].as_str()),
-        (Some("escalate"), Some("Succeeded")),
+        (Some("escalate"), Some("RcaSucceeded")),
         "{escalated:?}"
     );
 
@@ -254,7 +256,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
             proposed["target"].as_str(),
             proposed["statusId"].as_str()
         ),
-        (Some("isolate-instance"), Some("shop-a"), Some("AwaitingApproval")),
+        (Some("isolate-instance"), Some("shop-a"), Some("RcdAwaitingApproval")),
         "{proposed}"
     );
     assert_eq!(proposed["blastRadius"], "1 of 3 instances");
@@ -293,7 +295,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
             ("recoveryAdapterId", "IN_PROCESS"),
             ("scopeKey", "forged"),
             ("idempotencyKey", "forged"),
-            ("statusId", "Persisted"),
+            ("statusId", "RcaPersisted"),
         ] {
             forged.set(name, Value::string(value));
         }
@@ -314,7 +316,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         .into_iter()
         .find(|row| row["actionId"] == "FORGED")
         .unwrap();
-    assert_eq!(forged["statusId"], "Failed", "{forged}");
+    assert_eq!(forged["statusId"], "RcaFailed", "{forged}");
     {
         let _authz = context.disable_authz();
         // out of the way of the approved action's checks below
@@ -336,19 +338,20 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         .into_iter()
         .find(|row| row["action"] == "isolate-instance")
         .unwrap();
-    assert_eq!(isolated["statusId"], "Succeeded");
+    assert_eq!(isolated["statusId"], "RcaSucceeded");
     assert_eq!(
         call(
             "org.moqui.monitor.MonitorServices.get#Incident",
             json!({"incidentId": shop})
         )["incident"]["statusId"],
-        "Mitigating"
+        "MicMitigating"
     );
 
     // Two minutes on, the service is healthy: verified, and the incident is watched.
     let later = now + 3 * MINUTE;
     let mut healthy = Vec::new();
-    for step in 0..4 {
+    // every minute up to the pass, as the action took effect at the time of day, at any second of its minute
+    for step in -1..4 {
         for instance in ["shop-b", "shop-c"] {
             healthy.extend(minute("shop", "2.0", instance, later - step * MINUTE, 200, 0));
         }
@@ -366,7 +369,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
             "org.moqui.monitor.MonitorServices.get#Incident",
             json!({"incidentId": shop})
         )["incident"]["statusId"],
-        "Monitoring"
+        "MicMonitoring"
     );
     // Reverting brings the instance back.
     call(
@@ -407,7 +410,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     // The default policy escalated the incident already, inside the cooldown: only observing is left.
     assert_eq!(
         (held["action"].as_str(), held["statusId"].as_str()),
-        (Some("observe"), Some("Blocked")),
+        (Some("observe"), Some("RcdBlocked")),
         "{held}"
     );
     assert!(
@@ -427,7 +430,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
             rollback["target"].as_str(),
             rollback["statusId"].as_str()
         ),
-        (Some("rollback"), Some("1.0"), Some("Approved")),
+        (Some("rollback"), Some("1.0"), Some("RcdApproved")),
         "{rollback}"
     );
     // The first request failed; the next pass tries again with the same idempotency key.
@@ -435,7 +438,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         .into_iter()
         .find(|row| row["action"] == "rollback")
         .unwrap();
-    assert_eq!(action["statusId"], "Persisted", "{action}");
+    assert_eq!(action["statusId"], "RcaPersisted", "{action}");
     call("org.moqui.monitor.MonitorServices.run#Recovery", json!({}));
     let action = actions(&cart)
         .into_iter()
@@ -443,7 +446,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         .unwrap();
     assert_eq!(
         (action["statusId"].as_str(), action["externalId"].as_str()),
-        (Some("Running"), Some("deploy-7")),
+        (Some("RcaRunning"), Some("deploy-7")),
         "{action}"
     );
     let sent = seen.lock().unwrap().clone();
@@ -481,7 +484,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         .into_iter()
         .find(|row| row["action"] == "rollback")
         .unwrap();
-    assert_eq!(action["statusId"], "Succeeded", "{action}");
+    assert_eq!(action["statusId"], "RcaSucceeded", "{action}");
 
     // No telemetry since the rollback: not verified, and after twice the verify time, Inconclusive.
     let effective = jiff::Timestamp::now().as_millisecond();
@@ -513,12 +516,12 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     call("org.moqui.monitor.MonitorServices.run#Recovery", json!({}));
     let of = |incident: &Json, name: &str| actions(incident).into_iter().find(|row| row["action"] == name);
     let restart = of(&pay, "restart").expect("a restart");
-    assert_eq!(restart["statusId"], "AwaitingOperator", "{restart}");
+    assert_eq!(restart["statusId"], "RcaAwaitingOperator", "{restart}");
     call(
         "org.moqui.monitor.MonitorServices.complete#RecoveryAction",
         json!({"actionId": restart["actionId"], "outcome": "done", "note": "restarted"}),
     );
-    assert_eq!(of(&pay, "restart").unwrap()["statusId"], "Succeeded");
+    assert_eq!(of(&pay, "restart").unwrap()["statusId"], "RcaSucceeded");
 
     // The service fails as before after the restart: Failed, escalated, and the incident is not recovered.
     let mut failing = Vec::new();
@@ -536,7 +539,7 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
         "org.moqui.monitor.MonitorServices.get#Incident",
         json!({"incidentId": pay}),
     );
-    assert_eq!(incident["incident"]["statusId"], "Mitigating", "{incident}");
+    assert_eq!(incident["incident"]["statusId"], "MicMitigating", "{incident}");
     let evidence = |summary: &str| {
         call(
             "org.moqui.monitor.MonitorServices.get#Incident",
@@ -554,13 +557,13 @@ fn recovery_decides_waits_for_approval_acts_through_its_adapters_and_verifies() 
     let rollback = of(&pay, "rollback").expect("a rollback after the failed restart");
     assert_eq!(
         (rollback["statusId"].as_str(), rollback["target"].as_str()),
-        (Some("AwaitingOperator"), Some("1.0")),
+        (Some("RcaAwaitingOperator"), Some("1.0")),
         "{rollback}"
     );
     context.set_effective_time(Some(start + 7 * MINUTE));
     call("org.moqui.monitor.MonitorServices.run#Recovery", json!({}));
     let rollback = of(&pay, "rollback").unwrap();
-    assert_eq!(rollback["statusId"], "TimedOut", "{rollback}");
+    assert_eq!(rollback["statusId"], "RcaTimedOut", "{rollback}");
     assert!(
         rollback["verificationStatus"].is_null(),
         "a timed-out action is not verified: {rollback}"

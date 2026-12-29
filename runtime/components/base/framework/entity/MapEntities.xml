@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
         as NetworkPrinter is the printer kind's): its secret is write-only and never in map JSON, an exported row or a
         browser; a change of its endpoint clears the secret and asks for a new test; it is enabled only by a passing test.
         So the seeded OpenFreeMap row starts disabled, and a fresh install makes no outside request. -->
+    <!-- hemp: framework:data-statement/Map#dnefv -->
     <entity entity-name="MapProvider" package="moqui.maps" use="configuration" cache="true">
         <field name="providerId" type="id" is-pk="true"/>
         <field name="providerKindEnumId" type="id"/>
@@ -108,6 +109,7 @@ along with this software (see the LICENSE.md file). If not, see
         GPX or KML file) or a same-origin file of this server, with its format, CRS, bounds, zoom, style, attribution and
         the edition it was registered at. A dynamic layer names a registered adapter (MapAdapter) that checks the viewer's
         access on each viewport query; no layer carries a service name, query or path a browser sends back. -->
+    <!-- hemp: framework:data-statement/Map#dnefv -->
     <entity entity-name="MapLayer" package="moqui.maps" use="configuration" cache="true">
         <field name="layerId" type="id" is-pk="true"/>
         <field name="layerName" type="text-medium"/>
@@ -260,7 +262,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="mapProfileId" type="id" is-pk="true"/>
         <field name="profileName" type="text-medium"/>
         <field name="description" type="text-medium"/>
-        <field name="basemapLayerId" type="id"/>
+        <field name="basemapLayerId" type="id"><description>Empty: the profile is drawn over the installation's default profile
+            (its basemap, projection and view), and has layers and overrides of its own</description></field>
         <field name="centerLongitude" type="number-float"/><field name="centerLatitude" type="number-float"/>
         <field name="zoom" type="number-decimal"/>
         <field name="minLongitude" type="number-float"/><field name="minLatitude" type="number-float"/>
@@ -316,6 +319,7 @@ along with this software (see the LICENSE.md file). If not, see
         read-only. isPlaces Y is the user's saved places, the GeoJSON file Maps/places.geojson of their personal drive
         (store#Place). Removing the row leaves the file. Its owner may edit it on the map (P4b, store#OverlayEdit): the edit
         is a new version of the GeoJSON file, or of name.edited.geojson beside a file of another format (sourcePath). -->
+    <!-- hemp: framework:data-statement/Map#daneo -->
     <entity entity-name="MapOverlay" package="moqui.maps" use="transactional" cache="never">
         <field name="overlayId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id"/>
@@ -409,6 +413,7 @@ along with this software (see the LICENSE.md file). If not, see
         built, and downloaded as one zip file by the Offline screen's package transition. A package is its owner's alone:
         it is never shared, and every request for it checks the owner. Update builds it again as a new revision; the old
         file is removed once the new one is ready. -->
+    <!-- hemp: framework:data-statement/Map#dvr6x -->
     <entity entity-name="MapPackage" package="moqui.maps" use="transactional" cache="never">
         <field name="packageId" type="id" is-pk="true"/>
         <field name="ownerUserId" type="id"/>
@@ -528,7 +533,8 @@ along with this software (see the LICENSE.md file). If not, see
         first), then the rows of no app, never another app's (a HOME dialog does not link into BOSS for a user of both); the
         first whose urlTemplate every placeholder of is in the link's parameters and whose screenLocation the user's own
         grants open (isPermittedOwn, view). A key no row resolves is left out silently. The row adds no right: the screen
-        opened checks the user again. -->
+        opened checks the user again. A component also keeps the addresses of its pages here, by keys of its own, and reads them by
+        MapRoutes.js rowsOf and firstRoute (Mantle's record/RecordRoutes.js, whose keys begin page.). -->
     <entity entity-name="MapRoute" package="moqui.maps" use="configuration" cache="true">
         <field name="mapRouteId" type="id" is-pk="true"/>
         <field name="routeKey" type="id"/>
@@ -555,6 +561,7 @@ along with this software (see the LICENSE.md file). If not, see
         its import updates the same rows. The seed's identity, parser, license and attribution are in data/MapsData.xml
         (seed); urlTemplate, archiveMember, sourceYear and priority, which an administrator may change, in
         data/MapsSetupData.xml (seed-initial), so a reload of the seed does not undo an edit. -->
+    <!-- hemp: framework:data-statement/Map#d4yvh -->
     <entity entity-name="GeoDataSet" package="moqui.maps" use="configuration" cache="true">
         <field name="dataSetId" type="id" is-pk="true"/>
         <field name="sourceKey" type="id"><description>At most 12 characters (a point ID is the Geo's ID, _ and this, within
@@ -666,6 +673,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" title="GeoDataImport" related="moqui.basic.StatusItem" short-alias="status"/>
         <relationship type="one-nofk" related="moqui.service.job.ServiceJobRun" short-alias="jobRun"/>
         <relationship type="one" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="Queue" related="moqui.maps.GeoDataImport">
+            <key-map field-name="queueId" related="geoDataImportId"/></relationship>
         <index name="MAPS_IMPORT_SET"><index-field name="dataSetId"/><index-field name="countryGeoId"/></index>
         <index name="MAPS_IMPORT_QUEUE"><index-field name="queueId"/></index>
         <seed-data>

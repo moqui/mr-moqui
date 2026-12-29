@@ -256,7 +256,7 @@ impl Scope<'_> {
             return Ok(None);
         };
         let entity = self.model.entity(&member.entity_name)?;
-        if entity.has_field(field_name) {
+        if entity.can_read(field_name) {
             return Ok(Some(member.entity_alias.clone()));
         }
         Ok(None)
@@ -273,13 +273,13 @@ impl Scope<'_> {
                     ))
                 })?;
                 let entity = self.model.entity(&member.entity_name)?;
-                let java_type = entity.java_type_of(field_name).ok_or_else(|| {
+                let java_type = entity.read_type_of(field_name)?.ok_or_else(|| {
                     Error::new(format!("field {field_name} not found in entity {}", entity.full_name))
                 })?;
                 Ok((FieldRef::aliased(entity_alias, field_name), java_type.to_string()))
             }
             None => {
-                let java_type = self.view.java_type_of(field_name).ok_or_else(|| {
+                let java_type = self.view.read_type_of(field_name)?.ok_or_else(|| {
                     Error::new(format!(
                         "field {field_name} not found in entity {}",
                         self.view.full_name

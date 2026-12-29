@@ -70,20 +70,22 @@ spec({
             const make = (entity, fields) => ec.entity.makeValue(entity).setFields(fields, true, null, null).createOrUpdate()
             make("moqui.security.UserAccount", {userId: PLAIN, username: "chat.cmd.plain", userFullName: "Plain Commander", disabled: "N"})
             make("moqui.security.UserGroup", {userGroupId: GROUP, description: "Chat commands spec"})
-            make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat commands spec"})
-            make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\.ChatServices\\..*",
-                artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "Y", inheritAuthz: "Y"})
-            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
-                authzActionEnumId: "AUTHZA_ALL"})
-            make("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "CHAT_COMMAND", fromDate: new Date(Date.now() - 60000)})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: PLAIN, fromDate: new Date(Date.now() - 60000)})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: "EX_JOHN_DOE", fromDate: new Date(Date.now() - 60000)})
-            // a user of chat with no CHAT_COMMAND: the chat services only
-            make("moqui.security.UserAccount", {userId: NONE, username: "chat.cmd.none", userFullName: "No Commands", disabled: "N"})
-            make("moqui.security.UserGroup", {userGroupId: GROUP + "_NONE", description: "Chat commands spec, no commands"})
-            make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP + "_NONE", userGroupId: GROUP + "_NONE", artifactGroupId: GROUP,
-                authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
-            make("moqui.security.UserGroupMember", {userGroupId: GROUP + "_NONE", userId: NONE, fromDate: new Date(Date.now() - 60000)})
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: GROUP, description: "Chat commands spec"})
+                make("moqui.security.ArtifactGroupMember", {artifactGroupId: GROUP, artifactName: "org\\.moqui\\.chat\\.ChatServices\\..*",
+                    artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "Y", inheritAuthz: "Y"})
+                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP, userGroupId: GROUP, artifactGroupId: GROUP, authzTypeEnumId: "AUTHZT_ALWAYS",
+                    authzActionEnumId: "AUTHZA_ALL"})
+                make("moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "CHAT_COMMAND", fromDate: new Date(Date.now() - 60000)})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: PLAIN, fromDate: new Date(Date.now() - 60000)})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP, userId: "EX_JOHN_DOE", fromDate: new Date(Date.now() - 60000)})
+                // a user of chat with no CHAT_COMMAND: the chat services only
+                make("moqui.security.UserAccount", {userId: NONE, username: "chat.cmd.none", userFullName: "No Commands", disabled: "N"})
+                make("moqui.security.UserGroup", {userGroupId: GROUP + "_NONE", description: "Chat commands spec, no commands"})
+                make("moqui.security.ArtifactAuthz", {artifactAuthzId: GROUP + "_NONE", userGroupId: GROUP + "_NONE", artifactGroupId: GROUP,
+                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
+                make("moqui.security.UserGroupMember", {userGroupId: GROUP + "_NONE", userId: NONE, fromDate: new Date(Date.now() - 60000)})
+            })
             // a bridge with no adapter in this build: its sender is not verified
             make("moqui.chat.ChatBridge", {chatBridgeId: BRIDGE, typeEnumId: "CbtSms", adapterName: "chat-command-spec-missing",
                 name: "Spec unverified line", statusId: "CbsDisabled"})
@@ -130,10 +132,26 @@ feature("registered commands from any session; the command line closed to a line
         const room = sys(() => ec.entity.find("moqui.chat.ChatRoom").condition("chatRoomId", shared.room).one())
         const last = sys(() => ec.entity.find("moqui.chat.ChatEvent").condition("chatRoomId", shared.room).condition("senderUserId", NODE)
             .orderBy("-eventSeq").limit(1).list()[0])
+        const audit = auditOf(shared.room)
+        // the room followed from another network: a line of a local session and its answer stay here
+        const linked = sys(() => {
+            const mapping = ec.entity.makeValue("moqui.chat.ChatRoomBridge")
+            mapping.setSequencedIdPrimary()
+            mapping.setFields({chatRoomId: shared.room, chatBridgeId: BRIDGE, externalRoomId: "follow:spec", directionEnumId: "CrbBoth",
+                fromDate: new Date()}, true, null, null).create()
+            return mapping
+        })
+        say("john.doe", shared.room, "status")
+        const sent = sys(() => {
+            const count = ec.entity.find("moqui.chat.ChatBridgeDelivery").condition("chatRoomId", shared.room).count()
+            linked.delete()
+            return Number(count)
+        })
         return {help, status, js, shell, unknown, snippet: room.lastMessageSnippet, content: JSON.parse(last.contentJson || "{}"),
-            audit: auditOf(shared.room)}
+            audit, sent}
     },
-    then({help, status, js, shell, unknown, snippet, content, audit}) {
+    then({help, status, js, shell, unknown, snippet, content, audit, sent}) {
+        sent === 0
         help.includes("status: the server, the instance, and you")
         help.includes("jobs [failed]")
         !help.includes("service <name> [json]")
@@ -145,7 +163,7 @@ feature("registered commands from any session; the command line closed to a line
         // what a command read is in the room only: no snippet in the room list, a push or the search index
         snippet == "Command answer"
         content.privateText === true
-        audit.some(row => row.commandLine == "js refused: not from a place the command line is open to" && row.exitStatus === 2)
+        audit.some(row => row.commandLine == "js refused: not from a place or a session the command line is open to" && row.exitStatus === 2)
         audit.some(row => row.commandLine == "status" && row.username == "john.doe" && row.clientIp == "chat" && row.exitStatus === 0)
         audit.some(row => row.commandLine == "frobnicate (unknown)")
     }
@@ -159,14 +177,17 @@ feature("with the place rule met, service and js run as at the prompt, audited o
         const js = sayHere("EX_JOHN_DOE", shared.room, "js 6 * 7")
         // ChatBridge.configJson is encrypted: no origin gets it in a chat answer
         const sealed = sayHere("EX_JOHN_DOE", shared.room, "entity moqui.chat.ChatBridge")
+        // a view that gives no encrypted field is read as any other
+        const view = sayHere("EX_JOHN_DOE", shared.room, 'entity moqui.security.UserGroupAndMember {"userId": "EX_JOHN_DOE"}')
         const audit = auditOf(shared.room).slice(before)
-        return {help, service, js, sealed, audit}
+        return {help, service, js, sealed, view, audit}
     },
-    then({help, service, js, sealed, audit}) {
+    then({help, service, js, sealed, view, audit}) {
         help.includes("service <name> [json]")
         service.includes("org.moqui.chat.ChatCommandServices.run#Jobs")
         js.trim() == "42"
         sealed == REFUSED
+        view.includes("userGroupId")
         // the prompt's audit, of kind chat, one row a command: the service's name and the code's digest, never its
         // arguments or the code
         audit.filter(row => row.commandLine == "service org.moqui.chat.ChatCommandServices.find#ChatCommands" && row.username == "john.doe"

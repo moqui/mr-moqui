@@ -8,12 +8,13 @@ import android.content.Intent
 
 /**
  * The carrier call notification's Decline and End ([SimCallNotifications]), not exported: only the app's own
- * notification reaches it. An emergency callback is never declined ([SimCallStore.decline]).
+ * notification reaches it. A Decline is for the call it names alone; an emergency callback is never declined
+ * ([SimCallStore.decline]).
  */
 class SimCallActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
-            DECLINE -> SimCallStore.decline(null)
+            DECLINE -> SimCallStore.decline(intent.getStringExtra(EXTRA_CALL), null)
             END -> SimCallStore.end()
         }
     }
@@ -21,5 +22,6 @@ class SimCallActionReceiver : BroadcastReceiver() {
     companion object {
         const val DECLINE = "org.moqui.simdialer.DECLINE"
         const val END = "org.moqui.simdialer.END"
+        const val EXTRA_CALL = "org.moqui.simdialer.CALL"
     }
 }

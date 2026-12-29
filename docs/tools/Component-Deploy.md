@@ -61,8 +61,9 @@ Secrets are masked as `••••••`: an attribute the conf schema marks s
 attribute matches. The terminal shows the same tree. Viewing needs the `ADMIN` group (`get#ConfView`).
 
 **Edit** changes one conf file at a time. Choose the file, or open it from a source on Settings, which goes to its
-line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has. The editor is the framework's
-XML code editor:
+line. Reading and saving need the sealed `CONF_EDIT` permission, which `ADMIN_ADV` has, and saving a sign-in in the last five
+minutes ([Recent sign-in](../security/Recent-Auth.md)): the page asks and saves what was typed; the terminal's form has the
+password for it. The editor is the framework's XML code editor:
 
 - completion comes from `mr-moqui-conf.xsd`;
 - the gutter marks each element's class: **L** live (in effect when saved), **A** apply (built again when saved) and
@@ -113,7 +114,7 @@ an `http-port` waits whole.
 | `webapp`: `root-screen`, `token-route`, servlets, filters, listeners, the request and login actions, `before-shutdown` | apply |
 | `webapp`: `web-protection` rules (rate limits, bans, rules); the guard keeps its clients and their connections | apply |
 | `webapp`: `web-protection` `connections` and `requests` (listener limits) | restart |
-| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, host and CORS attributes | live |
+| `webapp`: `error-screen`, `public-site`, `response-header`, `session-config` timeout, absolute-hours and max-per-user, host and CORS attributes | live |
 | `webapp`: the listeners' switches, ports and addresses (`http-listen-enabled`, `http-listen-port`, `https-listen-enabled`, `https-listen-port`, `http-bind`, `grpc-listen-enabled`, `grpc-listen-port`, `grpc-listen-bind`); the listener registry starts, stops or binds each again | apply |
 | `webapp`: the ports of generated URLs (`http-port`, `https-port`), `https-enabled`, `trusted-proxies`, `client-ip-header`, `transfer-workers`, `after-startup`, session `flush` and `max` | restart |
 | the switches of the services carried on the web listeners: `webapp`'s `endpoint` `enabled` (`/notws`, `/termws`, `/agentws`, an endpoint added whole), `dav-server@enabled`, `git-server@http-enabled`, `llm-facade/mcp@server-enabled`, `llm-facade/a2a@enabled`, `llm-facade/gateway@enabled`, `channels@webhooks-enabled`, `xmpp-server@websocket-enabled`; each route reads its switch on each request, and the `routes` hook ends the open sockets and streams of one turned off | apply |
@@ -123,7 +124,7 @@ an `http-port` waits whole.
 | `cache-list`: a changed or removed `cache` | restart |
 | `resource-facade`: `template-renderer` | apply |
 | `resource-facade`: `resource-reference` | restart |
-| `artifact-execution-facade`, `user-facade`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide`, `smtp-server@arc-trusted-sealers`, `edge@smtp-tunnel-host`, `xmpp-server`'s caps (`pep-max-bytes`, `block-max-jids`, `push-max-registrations`, `turn-per-hour`) and the rest of `xmpp-server/upload`, `media-server@cascade-enabled`, `media-server/turn-server`'s `credential-hours` and `external-urls`, `sip-server/limits`' `edge-blocks-per-hour` and `edge-alerts-per-hour` | live |
+| `artifact-execution-facade`, `user-facade`, `telemetry/private-path`, `screen-facade/pdf`, `service-file`, `report`, `terminal`, `email-client`, `dav-server`, `git-server` request settings, `dev-aide`, `smtp-server@arc-trusted-sealers`, `edge@smtp-tunnel-host`, `xmpp-server`'s caps (`pep-max-bytes`, `block-max-jids`, `push-max-registrations`, `turn-per-hour`) and the rest of `xmpp-server/upload`, `media-server@cascade-enabled`, `media-server/turn-server`'s `credential-hours` and `external-urls`, `sip-server/limits`' `edge-blocks-per-hour` and `edge-alerts-per-hour` | live |
 | `ssh-server`: `enabled`, `port`, `host`, `access`, the session limits, `sftp-max-file`, `git-password-auth`, `git-any-account` and the four sub-service flags; `cluster-member`: `listen`, `https-port`, `bind-address`; `smtp-server` but `arc-trusted-sealers`; `edge`: `ssh-tunnel-port`, `ssh-tunnel-host`, `xmpp-port`, `xmpp-tls-port`, `xmpp-host`; `xmpp-server`: `enabled`, `domain`, `rooms-domain`, `upload-domain`, the ports and hosts, the `s2s-*` settings and `dialback-secret` (a change starts it again), `resume-seconds`, `fast-token-days`, `turn-enabled`, `routed-rate`, `routed-burst`, `scram-decoy-key`, `upload@url`, `upload@max-bytes`; `media-server`: `enabled`, `port`, `host`, `tcp-port`, `public-address` (a change starts it again); `media-server/turn-server`: `enabled`, `port`, `tls-port`, `tls443-host`, `host`, `public-host`, `relay-ports`, `auth-secret` (a change starts a new server), `allowed-peers`, `max-allocations`, `max-kbps` (in place); `sip-server`: `enabled`, the ports and hosts, `tls-ca-file`, `rtp-ports`, `rtp-host`, `public-address`, `domain`, the flood caps of `limits` and the `registrar` (a change starts the engine again) | apply |
 | `cluster-member`: `lone-check-seconds` | live |
 | `tools`, the rest of `telemetry`, `logging`, `transaction-facade`, `entity-facade`, `database-list`, `search-facade`, the rest of `llm-facade`, `service-facade` pools and `service-type`, `ssh-server`'s other settings (`public-host`, `public-port`, `sftp-root`), the rest of `cluster-member`, the rest of `edge`, `pass-authority`'s `grpc-enabled` and `grpc-insecure`, `dev-reload`, `component-list` | restart |
@@ -182,11 +183,18 @@ again, each file in its own transaction. A rerun is safe: a record that is there
 `DeployedComponentHistory` keeps each load. **Remove** leaves a deployed component out at the next start: its directory
 moves to `.removed/` beside it. What it loaded stays until the restart, and its tables and data stay after. A working
 clone with changes that are not committed, or commits not pushed, is not removed at first: the screen lists the changes
-and asks again with **Remove Anyway**, which moves the clone aside with its changes.
+and asks again with **Remove Anyway**, which moves the clone aside with its changes. The access token kept for its fetches
+is deleted, so a later deploy from the same repository asks for it again.
 
 The services are `scan#Components`, `preview#ComponentLoad`, `load#Component` (`mode` now, restart or restart-now,
 `dataTypes`), `load#ComponentData` (`componentName`, `dataTypes`) and `remove#Component` (`confirmDirty`; out `dirty`
-with the changes when it did not remove a working clone). Each needs the `ADMIN` group.
+with the changes when it did not remove a working clone). Each needs the `ADMIN` group, and loading data of a type other
+than seed, seed-initial and install (demo data, whose accounts and grants are examples) needs `COMPONENT_DEPLOY` as well.
+A person is asked for a sign-in in the last five minutes ([Recent sign-in](../security/Recent-Auth.md)) to load, load data,
+deploy, update or remove, not to preview, so none of these is done with an API key: a pipeline uses
+[an attested deploy](#the-gate). The command line (`moqui load`) and a start have no such checks.
+On a production instance demo data also needs `confirmDemoData`: without it these services name the demo accounts and load
+nothing ([Run-Deploy](../Run-Deploy.md#data-and-the-first-start)).
 
 The Dev AIDE's Repositories page does the same preview after **Get** or **Clone**: when nothing in the component waits
 for a restart it offers **Load**, which runs `load#Component`; otherwise it says the component loads after a restart,
@@ -206,8 +214,14 @@ component:
 A developer can edit and commit in a working clone. The written files of the other two are output: an update replaces
 them.
 
-**Fetch and Preview** fetches the branch and writes its files to `.staging-<name>` beside where they go, where
-discovery does not see them. It shows the same preview a load shows. A staged component then has three actions:
+**Fetch and Preview** fetches the branch and writes its files to a directory of their own beside where they go
+(`.staging-<name>-<random>`, which the component's row names), where discovery does not see them. A deploy puts in place the
+files of the commit it checked. A preview, a deploy, an update, a removal and a discard of one component run one at a
+time across the cluster: one that finds another under way waits ten seconds and is then refused, and so is an update when
+the component is at another commit than the one it was compared with. Directories that a fetch left are deleted at the
+start once they are a day old. A fetch by the `git` command (the clone storage) ends when an https server says nothing for
+15 minutes, or when an ssh connection is gone for two. It shows the same preview a load shows. A staged component then has
+three actions:
 
 - **Deploy** moves the files into place and loads the component, as Load does.
 - **At Next Start** moves them into place for the next start.
@@ -240,11 +254,48 @@ instance, a host at a loopback, private or link-local address is refused too. Si
 a fetch, as they stop every fetch. The access token is kept encrypted on the GitRepository and the
 `DeployedComponent` row. A working clone sends the token as an HTTP header and never writes it into the clone's conf.
 
+On a production instance the server looks up the name of an `ssh://` host itself and connects to the address it checked, so an
+alias of `~/.ssh/config`, or a name that only a jump host knows, is refused with that reason: give the host's own name or
+address. The host key is looked up under the name in the `known_hosts` of the server's user (`[host]:port` when the port is
+not 22). The operator's own `ssh` command for git (`GIT_SSH_COMMAND`, `core.sshCommand` or `GIT_SSH`), one with a deploy
+key for example, is kept and gets `-o` options at its end, so it must take OpenSSH's. A `url.<base>.insteadOf` rule of the
+machine's git configuration does not send a fetch elsewhere. The remotes of [git repositories](../interfaces/Git-Hosting.md)
+are fetched the same way.
+
+A working clone follows a redirect of the URL, as a renamed repository has, but each address on the way is checked as the
+first is, and the token is not sent to another host: give the new URL when the repository moved to one. The other two
+storages follow none, and their error says where the URL redirects to, to store that one. Files kept in Git LFS stay as their pointers in every storage.
+
 The services are `preview#ComponentDeploy` (`url`, `branch`, `storage`, `directory`, `username`, `accessToken`),
 `deploy#Component` (`mode` now, restart or restart-now), `discard#ComponentDeploy`, `preview#ComponentUpdate` and
 `update#Component` (`mode` now or restart-now), and for a source server's deployment `deploy#AttestedComponent`
-(`attestation`, `signature`, `dataTypes`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
+(`attestation`, `signature`; out `componentName`, `commitId`, `deployStatus`, `deploymentId`, `report`),
 below.
+
+### Refusals and faults
+
+The load and deploy services record what stopped them by its kind
+([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)), as the git services
+do ([Git-Hosting, Error codes](../interfaces/Git-Hosting.md#error-codes)). The error is made with its kind where it is
+decided (`deploy::refused`), and a report that failed keeps the kind of what failed it (`LoadReport::failure`, not in
+its JSON).
+
+- **A refusal, a 400 a client does not retry.** `BadRequest`: a URL that is not deployed from, a name no deploy takes,
+  a directory that is not a component directory, an attestation that is not accepted, is too old, is addressed to
+  another server or is not one. `NotFound`: a component that is not found, not loaded, not staged or not deployed from
+  git. `Conflict`: a component loaded or deployed already, a directory that exists, the gate and
+  `component-deploy@enabled`, sim mode, a clone asked to move other than by a fast-forward, an
+  attestation no newer than the last one or of another repository, branch or commit, and a refusal of the preview.
+  `NotFound` too: a repository or branch the git remote does not have. `Unprocessable`: a branch that holds no
+  component, and a build with no git.
+- **An authorization refusal, a 403.** `Unauthorized`: a user without the `COMPONENT_DEPLOY` permission, and a git
+  remote that asks for a token none was given for, or refuses the one given.
+- **A fault, a 500 a client may try again.** A file or directory that could not be moved or written, a database error,
+  the `git` command failing or missing, entities or a conf that could not be applied, a `DeployedComponent` row
+  that names a directory not the component's own, and a fetch that failed otherwise (a connection, a broken pack).
+
+An error another crate made keeps its kind (`deploy::caught`): a fetch's is `moqui-git`'s, which reads it from gix's
+error. The texts are as before, and so are a preview's `refusals` and a report's `problems`.
 
 ## The gate
 
@@ -258,8 +309,9 @@ deployment, [Pipelines](../interfaces/Pipelines.md#deployments)). In its conf:
 </component-deploy>
 ```
 
-and in `runtime/.env` a secret of at least 32 characters (`openssl rand -hex 32`):
-`moqui_conf__component_deploy__attestation_secret=...`. Give the same secret to the source server as its environment's
+and a secret of at least 32 characters (`openssl rand -hex 32`),
+`moqui_conf__component_deploy__attestation_secret=...`, in the server's environment (`/etc/moqui/environment` of the
+package) or kept by `moqui operator secret put`. A server whose seal is not `dev` ignores a secret in `runtime/.env`. Give the same secret to the source server as its environment's
 token, an item of the environment's operational vault (`GitCiEnvironment:<environmentId>:targetToken`, an API key whose
 `secret` field holds it; [Pipelines](../interfaces/Pipelines.md#deployments)), with this server's base URL (one of
 `public-urls`) as the environment's `targetUrl`. A server the source manages needs none of this: it is deployed to over
@@ -341,13 +393,16 @@ over the manager link, not by an attestation posted to its REST:
     `InstanceEnvironment` deploys (`repositoryId`, required), from that CI environment's `cloneUrl`, at a commit its
     pipeline passed; an image at the source repository and revision its `InstanceImage` records (`sourceRepositoryId`,
     `sourceRevision`, written by the pipeline that built it), never a commit a caller names. A major version of
-    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure.
+    Postgres, MySQL or OpenSearch is refused: that upgrade is the kind's own procedure. An image is deployed by its
+    name and tag as the row and the action show them, with no digest compared: what the registry has under that tag when
+    the host pulls it is what runs. A new `imageName` on the row empties the two, as they were of the old one. An `imageName` with a digest (`name@sha256:...`) names the bytes.
   - **Approval.** What it opens of the vault (a host's client key, a registry login, a replaced container's secret
     files, a database's admin login for its backup) is leased, and approving the deploy is opening that lease, unless
     the environment has machine access; a deploy's lease is never approved by its requester. With an approver group,
     a deploy by hand that opens nothing waits for another member's `approve#InstanceDeploy` (Approve on the action),
-    unless the environment is `singlePersonDeploy`. The caller is checked (INSTANCE_ADMIN and the group) before any
-    authorization is turned off.
+    unless the environment is `singlePersonDeploy`. The action says what each instance becomes, and only that runs: when
+    an image's row or the environment's instances were changed since, the deploy fails and is asked for again. The
+    caller is checked (INSTANCE_ADMIN and the group) before any authorization is turned off.
   - **The roll.** A change that touches a database backs it up first (the database kind's `backup#DatabaseInstance`,
     into the server's `-backups` volume, as `file.partial` renamed once whole, at most `manage@backup-wait-seconds`).
     Then one instance at a time: a cluster member is drained over the link, waited for until it reports itself drained
@@ -364,8 +419,9 @@ over the manager link, not by an attestation posted to its REST:
   with the registry login of the image it was, when the host no longer has it), and is refused when the instance's
   schema hash, read from its link now and recorded then, is not the same, or was not known (an mr-moqui instance
   reports it over its link, and the manager keeps it at each link and status): a schema change is not rolled back
-  (restore the backup the deploy made instead). The instance action `rollback` (`IatRollback`, which Monitor's recovery can ask for) is the
-  rollback of the instance's last deploy. A rollout paused in Monitor (the environment's `rolloutPausedDate`) stops a
+  (restore the backup the deploy made instead). The instance action `rollback` (`IatRollback`) is the rollback of the
+  instance's last deploy, and waits for another member as any deploy by hand does; Monitor's recovery runs it on its
+  approved decision, or alone where the environment allows automatic recovery. A rollout paused in Monitor (the environment's `rolloutPausedDate`) stops a
   roll before its next instance; a new container reports its image's version (`telemetry@service-version`) for
   Monitor's Releases.
 

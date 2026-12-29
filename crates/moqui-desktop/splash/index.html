@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- The window while the node starts; the host then sends it to the node's /qapps, or back here with ?failed=<message>
+<!-- The window while the node starts (with ?first, while it makes its database); the host then sends it to the node's /qapps, or back here with ?failed=<message>
      when the node does not start or ends (src/splash.rs). Restart calls the host's restart_node, which only this page
      may call (capabilities/splash.json). With ?unlock the node's seal waits on the person (src/node/unlock.rs): the
      page reads what to ask with node_unlock_shown and answers with node_unlock_answer, so no secret is in the URL. -->
@@ -42,6 +42,10 @@
     <form id="unlock" autocomplete="off"></form>
 </main>
 <script>
+    // the first start on this computer makes the database, which takes longer than any other (src/splash.rs)
+    const starting = new URLSearchParams(location.search).has('first')
+        ? 'Setting up the database. This is done the first time only and can take a minute…' : 'Starting the node…';
+    document.getElementById('status').textContent = starting;
     window.moquiStartFailed = function (message) {
         document.getElementById('status').textContent = 'The node did not start, or it stopped.';
         const error = document.getElementById('error');
@@ -72,7 +76,7 @@
     function answer(value) {
         unlock.style.display = 'none';
         document.getElementById('status').style.display = '';
-        document.getElementById('status').textContent = 'Starting the node…';
+        document.getElementById('status').textContent = starting;
         window.__TAURI_INTERNALS__.invoke('node_unlock_answer', {answer: value}).catch(function (err) {
             document.getElementById('status').textContent = String(err);
             unlock.style.display = 'block';
@@ -130,10 +134,12 @@
                     note.textContent = written ? ' Saved.' : '';
                 }).catch(function (err) { note.textContent = ' ' + err; });
             }});
-            unlock.append(el('h1', {textContent: 'Recovery shares'}),
-                el('p', {textContent: 'This computer\'s OS wallet keeps the passphrase of the node\'s sealed data. If the ' +
-                    'wallet is lost (another computer, a reset), any ' + shown.threshold + ' of these shares open it. ' +
-                    'Keep them away from this computer, and from each other: they are not shown again.'}),
+            const again = shown.again ? [el('p', {textContent: 'The recovery shares were not marked as saved last time, so ' +
+                'this is a new set. It replaces any you saw before.'})] : [];
+            unlock.append(el('h1', {textContent: 'Recovery shares'}), ...again,
+                el('p', {textContent: 'If you lose the passphrase or reset this computer\'s wallet, any ' +
+                    shown.threshold + ' of these shares can open the node. Save them separately, away from this ' +
+                    'computer. You won\'t see them again after you continue.'}),
                 el('pre', {textContent: shown.shares.join('\n')}),
                 el('p', {}, [save, note]),
                 el('p', {}, [saved, el('label', {htmlFor: 'saved', textContent: ' I have saved them', style: 'display: inline'})]),

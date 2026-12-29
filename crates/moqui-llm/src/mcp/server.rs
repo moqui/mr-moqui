@@ -27,7 +27,7 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::web::origin::SiteOrigin;
 
 /// The methods whose `Mcp-Name` header must name `params.name` (or `params.uri`).
-const NAMED: [&str; 3] = ["tools/call", "resources/read", "prompts/get"];
+const NAMED: [&str; 4] = ["tools/call", "resources/read", "prompts/get", "events/poll"];
 
 /// The Server Card's schema.
 const CARD_SCHEMA: &str = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json";
@@ -424,6 +424,48 @@ pub fn read_body(
     }))
 }
 
+/// Hold an OAuth access token to the key its grant is `bound_to` (RFC 9449 §7): it is taken under the `DPoP` scheme
+/// alone (`token`), with a proof that key signed for this request and this token and that was not used before. A token
+/// bound to no key is taken only while the settings do not require one.
+fn check_proof(
+    request: &HttpRequest,
+    base: &str,
+    token: Option<&str>,
+    bound_to: Option<&str>,
+    required: bool,
+) -> Result<(), String> {
+    let (token, bound_to) = match (token, bound_to) {
+        (None, None) if !required => return Ok(()),
+        (_, None) => return Err("the access token is bound to no key: connect again with DPoP".to_string()),
+        (None, Some(_)) => return Err("the access token is bound to a key: send it with a DPoP proof".to_string()),
+        (Some(token), Some(bound_to)) => (token, bound_to),
+    };
+    let proofs: Vec<&str> = request.headers_named("dpop").collect();
+    let [proof] = proofs.as_slice() else {
+        return Err("one DPoP proof is needed".to_string());
+    };
+    let url = super::oauth::resource_url(base);
+    let accepted = super::oauth::dpop(
+        proof,
+        &request.method,
+        &url,
+        Some(token),
+        moqui_core::user::now_millis(),
+    )
+    .map_err(|why| format!("the DPoP proof is refused: {why}"))?;
+    if accepted.thumbprint != bound_to {
+        return Err("the DPoP proof is signed with another key than the token's".to_string());
+    }
+    match accepted.once.take() {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("the DPoP proof was used already".to_string()),
+        Err(error) => {
+            tracing::error!("whether a DPoP proof was used before could not be told: {error}");
+            Err("the DPoP proof could not be checked".to_string())
+        }
+    }
+}
+
 /// Log the request's user in.
 ///
 /// # Errors
@@ -432,18 +474,12 @@ pub fn read_body(
 /// `AgentUse`.
 pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) -> Result<Caller, McpError> {
     let base_url = super::base_url(factory, &request.origin);
-    let bearer = request
-        .header("authorization")
-        .map(str::trim_start)
-        .is_some_and(|header| {
-            header
-                .get(..7)
-                .is_some_and(|scheme| scheme.eq_ignore_ascii_case("bearer "))
-        });
+    let bearer = request.authorization("Bearer").is_some();
+    let dpop = request.authorization("DPoP");
     let unauthenticated = |message: &str, invalid: bool| {
         McpError::new(401, code::UNAUTHENTICATED, message).header(
             "www-authenticate",
-            super::www_authenticate(factory, &base_url, invalid && bearer),
+            super::www_authenticate(factory, &base_url, invalid && (bearer || dpop.is_some())),
         )
     };
     // a key of the mcp scope (an OAuth access token) signs in here alone
@@ -467,6 +503,7 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
     };
     // an OAuth access token counts only while its grant is live (and OAuth is on), and brings the grant's access level
     let mut read_only = false;
+    let mut connection = crate::agent_watch::outside::id_of(&credential);
     if moqui_core::user::session::narrow_scope().as_deref() == Some(moqui_core::user::MCP_KEY_SCOPE) {
         let crate::gateway::Credential::LoginKey(hash) = &credential else {
             return Err(unauthenticated("the credentials are not valid", true));
@@ -489,7 +526,23 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
                 true,
             ));
         };
+        let required = super::oauth::Settings::of(factory).require_dpop;
+        if let Err(why) = check_proof(request, &base_url, dpop, access.bound_to.as_deref(), required) {
+            let _ = moqui_core::user::logout();
+            return Err(McpError::new(401, code::UNAUTHENTICATED, why.clone()).header(
+                "www-authenticate",
+                format!(
+                    "DPoP realm=\"mcp\", error=\"invalid_dpop_proof\", algs=\"{}\", resource_metadata=\"{}\"",
+                    super::oauth::ALGORITHMS.join(" "),
+                    super::oauth::resource_metadata_url(&base_url)
+                ),
+            ));
+        }
         read_only = access.read_only;
+        connection = crate::agent_watch::outside::id_of_grant(&access.grant_id);
+    } else if dpop.is_some() {
+        let _ = moqui_core::user::logout();
+        return Err(unauthenticated("the credentials are no token bound to a key", true));
     }
     let permitted = |permission: &str| moqui_core::user::has_permission(permission).unwrap_or(false);
     if !permitted("McpServerUse") || !permitted("AgentUse") {
@@ -518,6 +571,8 @@ pub fn authenticate(factory: &ExecutionContextFactory, request: &HttpRequest) ->
         user_id,
         base_url,
         read_only,
+        connection,
+        scope: moqui_core::user::session::narrow_scope(),
     })
 }
 
@@ -553,6 +608,8 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
             | "resources/list"
             | "resources/templates/list"
             | "resources/read"
+            | "events/list"
+            | "events/poll"
     ) {
         return Answer::Reply(
             McpError::new(404, code::METHOD_NOT_FOUND, format!("Method not found: {}", rpc.method))
@@ -575,6 +632,8 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
         "prompts/get" => now(super::prompts::get(factory, &caller, &rpc.params)),
         "resources/list" => now(super::resources::list(factory, &caller, &rpc.params)),
         "resources/templates/list" => now(super::resources::templates(factory, &rpc.params)),
+        "events/list" => now(super::watch::list_events(factory, &caller, &rpc.params)),
+        "events/poll" => now(super::watch::poll_events(factory, &caller, &rpc.params)),
         "resources/read" => now(super::resources::read(factory, &caller, &rpc.params)),
         _ => {
             let id = rpc.id.clone();
@@ -582,7 +641,7 @@ pub fn serve(factory: &Arc<ExecutionContextFactory>, request: &HttpRequest) -> A
                 Ok(super::tools::Called::Now(result)) => Answer::Reply(result_reply(&id, result)),
                 Ok(super::tools::Called::Wait(wait)) => Answer::Later {
                     user_id: caller.user_id.clone(),
-                    finish: Box::new(move |_stop: crate::a2a::Stop<'_>| result_reply(&id, wait())),
+                    finish: Box::new(move |stop: crate::a2a::Stop<'_>| result_reply(&id, wait(stop))),
                 },
                 Err(error) => Answer::Reply(error.reply(Some(&id))),
             }
@@ -610,10 +669,14 @@ pub fn discover(factory: &ExecutionContextFactory) -> Json {
         "supportedVersions".to_string(),
         json!(super::supported_versions(factory)),
     );
-    result.insert(
-        "capabilities".to_string(),
-        json!({"tools": {}, "prompts": {}, "resources": {}}),
-    );
+    let mut capabilities = json!({"tools": {}, "prompts": {}, "resources": {}});
+    if factory
+        .entity()
+        .is_some_and(|facade| crate::agent_watch::enabled(&facade))
+    {
+        capabilities["extensions"] = json!({super::watch::EVENTS: {}});
+    }
+    result.insert("capabilities".to_string(), capabilities);
     let instructions = instructions(factory);
     if !instructions.is_empty() {
         result.insert("instructions".to_string(), json!(instructions));
@@ -631,7 +694,7 @@ pub fn server_card(base_url: &str, versions: &[String]) -> Json {
     json!({
         "$schema": CARD_SCHEMA,
         "name": "org.moqui/moqui",
-        "version": env!("CARGO_PKG_VERSION"),
+        "version": super::SHOWN_VERSION,
         "title": "Moqui",
         "description": "The apps of a Moqui server as tools: screens, search, data and the services it exposes",
         "websiteUrl": "https://www.moqui.org",

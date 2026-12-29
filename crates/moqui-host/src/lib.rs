@@ -60,6 +60,10 @@ use moqui_maps as _;
 // The business messaging channels (the sms chat bridge adapter), the same way.
 #[cfg(feature = "channels")]
 use moqui_channels as _;
+// The built-in runtime files and the revision, for the tests alone: a binary names the crate itself (crates/moqui), so
+// that an edit to a runtime file or a commit does not compile this one again.
+#[cfg(test)]
+use moqui_embedded_data as _;
 
 // Certificates by ACME from System › Certificates (plans/archive/Edge-Node2.md §4.8), with the HTTPS listener.
 #[cfg(feature = "axum")]
@@ -77,9 +81,12 @@ mod conf_cmd;
 // `moqui models`: the built-in engine's catalog, store and hardware report (plans/archive/Machine-Learning.md §2.3)
 mod detach;
 mod devtools_cmd;
+mod dump_seal;
 #[cfg(feature = "tui")]
 #[doc(hidden)]
 pub mod devtools_remote;
+#[cfg(any(unix, all(windows, feature = "vault")))]
+mod echo;
 pub mod edge;
 #[cfg(feature = "edge")]
 pub mod edge_link;
@@ -189,10 +196,15 @@ pub mod tui_remote;
 // `moqui term`: read and drive terminal sessions on a running server (plans/archive/Terminal-Fancy2.md §4.3)
 #[cfg(all(feature = "devtools", feature = "tui"))]
 mod term_cli;
+// `moqui watch`: wait until a page, a sheet, a screen or a record of a running server changes
 pub mod types;
 pub mod usage;
-// The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine and
-// the notification socket.
+#[cfg(all(feature = "devtools", feature = "tui"))]
+mod watch_cli;
+// The request-worker handoff of the SSH server, the SMTP listener, the XMPP server, the edge link, the SIP engine,
+// the notification socket and the terminal.
+#[cfg(any(feature = "axum", feature = "ssh", feature = "xmpp", feature = "edge"))]
+mod scan;
 #[cfg(any(
     feature = "axum",
     feature = "ssh",
@@ -200,7 +212,7 @@ pub mod usage;
     feature = "xmpp",
     feature = "edge",
     feature = "sip",
-    all(feature = "devtools", feature = "tui")
+    feature = "tui"
 ))]
 mod worker;
 
@@ -209,6 +221,10 @@ mod cluster_notify;
 // whether the kernel's clock is synchronized (plans/archive/Chat-Mesh.md §4.2), read where a server boots
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
 mod clock_sync;
+#[cfg(any(feature = "axum", feature = "tui"))]
+mod recheck;
+#[cfg(any(feature = "axum", feature = "tui"))]
+pub use recheck::set_recheck_for_tests;
 // The `moqui>` command line: SSH's admin shell, and the browser terminal's on a dev instance (devtools).
 #[cfg(any(feature = "ssh", all(feature = "devtools", feature = "tui")))]
 mod command;
@@ -246,6 +262,8 @@ mod listeners;
 mod llm;
 #[cfg(feature = "axum")]
 mod notws;
+#[cfg(feature = "axum")]
+mod oldest_client;
 // the listener list and its busy ports; the check itself runs only where a server boots
 mod port_check;
 #[cfg(feature = "rtc")]
@@ -485,6 +503,22 @@ impl Server {
         }
     }
 
+    /// The TCP ports of every listener of the startup report that is bound now, as the listener registry last published
+    /// them; none once the server stops. Not those of a program the server started, such as its database.
+    #[must_use]
+    pub fn tcp_ports(&self) -> Vec<u16> {
+        #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+        {
+            self.factory
+                .as_ref()
+                .and_then(|factory| factory.extension_if_present::<listeners::Addresses>())
+                .map(|addresses| addresses.tcp_ports())
+                .unwrap_or_default()
+        }
+        #[cfg(not(all(feature = "axum", any(feature = "postgres", feature = "mysql"))))]
+        Vec::new()
+    }
+
     /// The SSH server's address while it runs (`ssh-server@enabled` true and bound; it binds again and stops while the
     /// server runs), when this build has the `ssh` feature.
     #[must_use]
@@ -505,7 +539,7 @@ impl Server {
         #[cfg(feature = "inbound-smtp")]
         {
             let factory = self.factory.as_ref()?;
-            *lock(&factory.extension(|_| smtp::SmtpAddress::default()).0)
+            factory.extension(|_| smtp::SmtpAddress::default()).get()
         }
         #[cfg(not(feature = "inbound-smtp"))]
         {
@@ -833,6 +867,17 @@ pub fn load_save(
     db::embedded::load_save(&runtime_framework_dirs().0, dir.as_ref(), dump.as_ref())
 }
 
+/// The runtime directory of `save-db` or `load-save`, with its seal opened where it can be ([`dump_seal::open`]).
+fn runtime_with_open_seal() -> std::path::PathBuf {
+    let (runtime, framework) = runtime_framework_dirs();
+    if moqui_core::seal::file::path_in(&runtime).exists() {
+        // before the seal is read or an operator is asked (plans/archive/Sealed-Secrets.md §3.5)
+        moqui_core::seal::memory::harden_process();
+    }
+    dump_seal::open(&runtime, &framework, moqui_core::seal::terminal::gate());
+    runtime
+}
+
 /// The option of `save-db` (`--recipient <age1...>`) or `load-save` (`--identity <file>`, `-` for stdin) after its two
 /// paths: the recipient's text, or the identity file's (plans/archive/Security-Review.md SEC-CLI-114).
 fn backup_key_option(command: &str, rest: &[String]) -> Result<Option<String>, moqui_lib::error::Error> {
@@ -871,7 +916,8 @@ fn backup_key_option(command: &str, rest: &[String]) -> Result<Option<String>, m
 /// The process entry of a moqui binary: [`dispatch`] on the command line arguments, the line it returns printed, and
 /// exit status 1 with the error on stderr when it fails. The detached child of `moqui serve` writes that error on
 /// stdout, which is the pipe its parent is reading. A binary that links component crates names each one
-/// (`use my_component as _;`) so its `submit_component!` entry is kept.
+/// (`use my_component as _;`) so its `submit_component!` entry is kept, and moqui-embedded-data the same way for its
+/// built-in runtime files.
 pub fn main() {
     process_started();
     declare_main_stack();
@@ -879,6 +925,9 @@ pub fn main() {
     if let Some(status) = terminal_helper(&args) {
         std::process::exit(status);
     }
+    // a command that opens a seal, with an operator or none, is no more open to its user's other processes than a
+    // server (plans/archive/Sealed-Secrets.md §3.5)
+    moqui_core::seal::memory::harden_at_open();
     // at a terminal, a boot asks there for what the seal needs instead of stopping (plans/archive/Sealed-Secrets.md §3.3)
     #[cfg(unix)]
     operator::terminal::install();
@@ -900,13 +949,18 @@ pub fn main() {
 /// it and answer its exit status, else `None`. `term-exec` becomes the program of a host session on its pty, and
 /// answers only when it could not; `term-hold` is the holder of host sessions (`term::hold`), which outlives the
 /// server; `browser-worker` runs the presenter's browsers (plans/archive/Assist-Presenter.md §2.2); `calc-try` tries an
-/// agent's edit of a sheet, where it can be ended (`moqui_calc::apart`). Every binary that
-/// hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
+/// agent's edit of a sheet, where it can be ended (`moqui_calc::apart`); `parse` reads one file that someone else wrote
+/// (`moqui_core::apart`). Every binary that hosts a server calls this before anything else: [`main`], and the Desktop app's, whose node in process starts its
 /// own executable. It takes no conf and starts no runtime.
 pub fn terminal_helper(args: &[String]) -> Option<i32> {
     #[cfg(feature = "xlsx")]
-    moqui_calc::apart::offer();
+    {
+        moqui_calc::apart::offer();
+        moqui_calc::book::offer_apart();
+    }
+    moqui_core::apart::offer();
     match args.first().map(String::as_str) {
+        Some(moqui_core::apart::MODE) => Some(moqui_core::apart::serve()),
         #[cfg(feature = "xlsx")]
         Some(moqui_calc::apart::MODE) => Some(moqui_calc::apart::serve()),
         #[cfg(all(feature = "tui", feature = "devtools", unix))]
@@ -1050,7 +1104,7 @@ where
         [command, dir, file, rest @ ..] if command == "save-db" => {
             let recipient = backup_key_option(command, rest)?;
             db::embedded::save_db_to(
-                &runtime_framework_dirs().0,
+                &runtime_with_open_seal(),
                 dir.as_ref(),
                 file.as_ref(),
                 recipient.as_deref(),
@@ -1060,7 +1114,7 @@ where
         [command, dir, file, rest @ ..] if command == "load-save" => {
             let identity = backup_key_option(command, rest)?;
             db::embedded::load_save_with(
-                &runtime_framework_dirs().0,
+                &runtime_with_open_seal(),
                 dir.as_ref(),
                 file.as_ref(),
                 identity.as_deref(),
@@ -1187,6 +1241,10 @@ where
             devtools_cmd::dispatch_autodoc(rest)?;
             Ok(None)
         }
+        [command, rest @ ..] if command == "surface" => {
+            devtools_cmd::dispatch_surface(rest)?;
+            Ok(None)
+        }
         [command, rest @ ..] if command == "term" => {
             #[cfg(all(feature = "devtools", feature = "tui"))]
             {
@@ -1201,6 +1259,24 @@ where
                 let _ = rest;
                 Err(moqui_lib::error::Error::new(
                     "moqui term is not built into this host: it is in the Maximal (default) and Debug packages (the \
+                     devtools feature)",
+                ))
+            }
+        }
+        [command, rest @ ..] if command == "watch" => {
+            #[cfg(all(feature = "devtools", feature = "tui"))]
+            {
+                let code = watch_cli::dispatch(rest)?;
+                if code != 0 {
+                    std::process::exit(code);
+                }
+                Ok(None)
+            }
+            #[cfg(not(all(feature = "devtools", feature = "tui")))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "moqui watch is not built into this host: it is in the Maximal (default) and Debug packages (the \
                      devtools feature)",
                 ))
             }
@@ -1273,6 +1349,21 @@ where
                 ))
             }
         }
+        [command, rest @ ..] if command == "journey" => {
+            #[cfg(feature = "test-client")]
+            {
+                moqui_core::seal::set_test_run();
+                test_client::dispatch_journey(rest)?;
+                Ok(None)
+            }
+            #[cfg(not(feature = "test-client"))]
+            {
+                let _ = rest;
+                Err(moqui_lib::error::Error::new(
+                    "moqui journey: this build has no journey runner (the test-client feature, which every package has)",
+                ))
+            }
+        }
         [command, rest @ ..] if command == "import-snapshot" => {
             #[cfg(feature = "embedded-postgres")]
             {
@@ -1332,6 +1423,10 @@ where
         }
         [command, flag, rest @ ..] if command == "lint" && flag == "--screens" && rest.len() <= 1 => {
             dispatch_lint_screens(rest.first().map(String::as_str))?;
+            Ok(None)
+        }
+        [command, flag, rest @ ..] if command == "lint" && flag == "--report-defaults" && rest.len() <= 1 => {
+            dispatch_report_defaults(rest.first().map(String::as_str))?;
             Ok(None)
         }
         [command, flag] if command == "lint" && flag == "--groovy" => Err(usage::command_usage("lint")),
@@ -1443,14 +1538,15 @@ fn dispatch_types(args: &[String]) -> Result<(), moqui_lib::error::Error> {
 fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
     let owned = path.map(std::path::PathBuf::from);
     let paths: Vec<std::path::PathBuf> = owned.into_iter().collect();
-    // A factory with no threads and no database, entered so a `type="rust"` location a linked component binds resolves
-    // as it does in a server. With no runtime to boot (a lone file), only the built-in locations resolve.
+    // A factory with no threads and no database, for the artifacts only as the other commands that read files boot
+    // (devtools_cmd::model_only_in), entered so a `type="rust"` location a linked component binds resolves as it does in
+    // a server. With no runtime to boot (a lone file), only the built-in locations resolve.
     let (runtime, framework) = runtime_framework_dirs();
     let booted = moqui_core::context::ExecutionContextFactory::boot_with_options(
         &runtime,
         &framework,
         moqui_core::context::BootOptions {
-            executor: moqui_core::context::Executor::Inline,
+            artifacts_only: true,
             ..moqui_core::context::BootOptions::default()
         },
     );
@@ -1458,14 +1554,17 @@ fn dispatch_lint(path: Option<&str>) -> Result<(), moqui_lib::error::Error> {
         Ok(factory) => {
             let context = factory.new_context();
             let _entered = context.enter();
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
         Err(err) => {
             tracing::warn!("Linting without a factory, so only built-in rust service locations resolve: {err}");
-            moqui_core::service::check(&paths)
+            moqui_core::service::check_with_notes(&paths)
         }
     };
-    let failures = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let (failures, notes) = checked.map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    for note in &notes {
+        println!("{note}");
+    }
     for failure in &failures {
         println!("{failure}");
     }
@@ -1518,6 +1617,24 @@ fn dispatch_lint_screens(report: Option<&str>) -> Result<(), moqui_lib::error::E
     )))
 }
 
+/// `moqui lint --report-defaults [report-file]`: the sites where the form defaults of Big-Reviews1 4.3 answer otherwise
+/// with the new defaults than with the old ([`moqui_devkit::form_defaults`]), paths relative to the working directory.
+fn dispatch_report_defaults(report: Option<&str>) -> Result<(), moqui_lib::error::Error> {
+    let (runtime, framework) = runtime_framework_dirs();
+    let roots = qvt_report::component_roots(&runtime, &framework);
+    let found = moqui_devkit::form_defaults::report_defaults(&roots)
+        .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let base = std::env::current_dir().unwrap_or_default();
+    let text = found.render(&base);
+    match report {
+        Some(path) => std::fs::write(path, &text).map_err(|err| moqui_lib::error::Error::new(format!("{path}: {err}"))),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
+    }
+}
+
 /// `name=value` arguments for [`load_data`], matching `Moqui.loadData`.
 ///
 /// `data_types` is `None` when `types` was omitted. That selects `seed`, `seed-initial`, and `install`.
@@ -1534,6 +1651,8 @@ pub struct LoadFlags {
     pub disable_audit_log: bool,
     pub disable_fk_create: bool,
     pub disable_data_feed: bool,
+    /// Load demo data into an instance whose purpose is production.
+    pub confirm_demo_data: bool,
     /// Extra service files registered before the load. Not a CLI flag. The path must not contain `/service/`.
     pub service_files: Vec<std::path::PathBuf>,
     /// After the data, build a dev instance's artifact index into the database (moqui-devkit `index`). Not a CLI flag:
@@ -1551,8 +1670,8 @@ pub struct LoadReport {
     pub empty_db_loaded: bool,
     pub enumeration: i64,
     pub user_group_permission: i64,
-    /// `moqui.test.TestFts` existed after `check_tables` and before any data file.
-    pub test_fts_before_load: bool,
+    /// The tables were made, [`FIRST_TABLE`] among them, after `check_tables` and before any data file.
+    pub tables_before_load: bool,
     /// How many times `UserSecurityChecks` ran during the load. The security ECAs fire on each
     /// `UserGroupMember` and `UserGroupPermission` write, so seed data makes this positive.
     pub security_checks: u64,
@@ -1594,6 +1713,7 @@ pub fn parse_load_args(args: &[impl AsRef<str>]) -> Result<LoadFlags, moqui_lib:
             "disableAuditLog" => flags.disable_audit_log = parse_bool(name, value)?,
             "disableFkCreate" => flags.disable_fk_create = parse_bool(name, value)?,
             "disableDataFeed" => flags.disable_data_feed = parse_bool(name, value)?,
+            "confirmDemoData" => flags.confirm_demo_data = parse_bool(name, value)?,
             _ => return Err(moqui_lib::error::Error::new(format!("unknown load flag {name}"))),
         }
     }
@@ -1642,8 +1762,44 @@ fn load_options(flags: &LoadFlags) -> moqui_core::entity::load_feed::LoadOptions
         disable_fk_create: flags.raw || flags.disable_fk_create,
         timeout: flags.timeout_seconds.map(std::time::Duration::from_secs),
         restrict_sensitive_entities: false,
+        demo_data: if flags.confirm_demo_data {
+            moqui_core::entity::load_feed::DemoData::Confirmed
+        } else {
+            moqui_core::entity::load_feed::DemoData::Ask
+        },
         ..Default::default()
     }
+}
+
+/// Demo data in the load of `locations` into a production instance that nobody confirmed: `moqui load` ends with a warning
+/// that names its accounts before anything loads, and the first start of a server, with nobody to ask, leaves it out
+/// and says so in the log.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+fn ask_for_demo_data(
+    facade: &moqui_core::entity::EntityFacade,
+    locations: &[&String],
+    options: &mut moqui_core::entity::load_feed::LoadOptions,
+    startup: bool,
+) -> Result<(), moqui_lib::error::Error> {
+    let found = moqui_core::entity::load_feed::demo_data_to_confirm(options, || {
+        for location in locations {
+            // a file that does not read is reported by the load itself
+            let _ = moqui_core::entity::load_feed::load_entity_data(facade, location, options);
+        }
+        Ok(())
+    })?;
+    let Some(found) = found else {
+        return Ok(());
+    };
+    let warning = found.warning();
+    if startup {
+        tracing::warn!("{warning} It is not loaded at the first start: tools@demo-data-confirmed=true in the conf of a demo server loads it");
+        options.demo_data = moqui_core::entity::load_feed::DemoData::LeftOut;
+        return Ok(());
+    }
+    Err(moqui_lib::error::Error::new(format!(
+        "{warning} Nothing was loaded. Add confirmDemoData=true to load it, or name the data types to load without demo (types=seed,seed-initial,install)"
+    )))
 }
 
 /// Where a datasource's database is, for the log: the embedded cluster's directory, or the server the conf names.
@@ -1720,8 +1876,13 @@ fn load_embedded(
         runtime_dir.display(),
         framework_dir.display()
     );
-    let factory = moqui_core::context::ExecutionContextFactory::boot_with_framework(&runtime_dir, &framework_dir)
-        .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
+    let options = moqui_core::context::BootOptions {
+        test_confs: TEST_CONFS.load(std::sync::atomic::Ordering::Relaxed),
+        ..moqui_core::context::BootOptions::default()
+    };
+    let factory =
+        moqui_core::context::ExecutionContextFactory::boot_with_options(&runtime_dir, &framework_dir, options)
+            .map_err(|err| moqui_lib::error::Error::new(err.to_string()))?;
     if REFUSE_UNSEALED_LOAD.load(std::sync::atomic::Ordering::SeqCst)
         && moqui_core::seal::secrets::unsealed_without_crypt_pass(&factory)
     {
@@ -1734,8 +1895,8 @@ fn load_embedded(
     log_files_attached(&factory);
     embedded_files::check(&factory, false);
     let opened_at = std::time::Instant::now();
-    let opened = crate::db::entity_db::transactional_conf(&factory).and_then(|mut conf| {
-        crate::db::entity_db::embedded_password(&factory, &mut conf, cluster_dir)?;
+    let opened = crate::db::entity_db::transactional_conf(&factory).and_then(|conf| {
+        let passwords = crate::db::entity_db::embedded_passwords(&factory, &conf, cluster_dir)?;
         let pool = load_pool(&conf.pool);
         let install = crate::db::embedded::shared_install_dir(&runtime_dir, cluster_dir);
         tracing::info!(
@@ -1745,7 +1906,7 @@ fn load_embedded(
             datasource_target(&conf, cluster_dir)
         );
         let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(&factory);
-        crate::db::entity_db::open(conf, cluster_dir, &install, connections).map(|db| (db, pool))
+        crate::db::entity_db::open(conf, cluster_dir, passwords, &install, connections).map(|db| (db, pool))
     });
     if opened.is_ok() {
         tracing::info!(
@@ -1803,6 +1964,8 @@ fn load_with_factory(
             None
         }
     };
+    // the embedders of the entities' vector fields (docs/data/Vector-Search.md); a profile with none takes search's
+    crate::search::attach_vector_embedders(factory, &facade);
     factory.init_tools().map_err(moqui_lib::error::Error::from)?;
     // Data-loading services may issue documents, including work delivered by their commit workers.
     let _pdf = install_pdf(factory);
@@ -1982,8 +2145,9 @@ fn serve_thread(
     if matches!(bind, ListenBind::Property) {
         moqui_devkit::index::start(&factory);
     }
-    // The dev-aide gives its users code execution as this process's user (plans/archive/design-dev-aide.md 15): say so when a
-    // web listener that is turned on (HTTP, HTTPS, or both, on the address they share) is reachable from other machines.
+    // A dev instance's demo accounts have known passwords, and the dev-aide gives its users code execution as this
+    // process's user (plans/archive/design-dev-aide.md 15): say so when a web listener that is turned on (HTTP, HTTPS, or
+    // both, on the address they share) is reachable from other machines.
     let https_on = matches!(bind, ListenBind::Property)
         && moqui_core::context::conf_env::switch_on(&moqui_core::context::conf_env::webroot_setting(
             "https-listen-enabled",
@@ -1997,29 +2161,22 @@ fn serve_thread(
             (false, false) => None,
         }
     });
-    if let Some(exposed) = exposed.filter(|_| {
-        moqui_core::devtools::is_dev_instance()
-            && factory
-                .components()
-                .iter()
-                .any(|component| component.name == "dev-aide")
-    }) {
-        if factory.conf_setting("dev-aide", "shared") == "true" {
-            tracing::info!(
-                "Dev AIDE in shared mode (a team dev server) on {}: network git commands are off until an admin enables them",
-                address.map_or(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), |address| address.ip)
-            );
-        } else {
-            tracing::warn!(
-                "Dev AIDE is loaded and {exposed} not bound to the loopback address: anyone who can sign in with a \
-                 Dev AIDE permission can run code as this server's user. Set the webroot webapp's http-bind to \
-                 127.0.0.1, or dev-aide shared=\"true\" for a team dev server"
-            );
-        }
+    if let Some(exposed) = exposed.filter(|_| moqui_core::devtools::is_dev_instance()) {
+        warn_reachable_dev_instance(&factory, &exposed);
     }
     // While no account exists, the setup secret that creates the first administrator from another machine (SEC-WEB-08)
     if !matches!(bind, ListenBind::None) {
         moqui_core::user::log_initial_admin_setup(&factory);
+        moqui_core::user::log_sign_in_settings(&factory);
+    }
+    // Encrypted values left in a format of Moqui Java, which are refused by default: an error names the setting and the
+    // rewrap. In the background, and not for a server a test starts on a port of its own.
+    if !matches!(bind, ListenBind::Address(_)) {
+        if let Some(facade) = factory.entity() {
+            if let Err(err) = moqui_core::seal::v2_only::start_old_values_check(facade) {
+                tracing::warn!("The check for encrypted values in a format of Moqui Java did not start: {err}");
+            }
+        }
     }
     // the topics peers posted, over the cluster port (open or not now) or the SSH channel
     let posts = std::sync::Arc::clone(&process.cluster_posts);
@@ -2092,6 +2249,37 @@ fn serve_thread(
     }
 
     listened
+}
+
+/// The warning of a dev instance other machines reach: its web listener (`exposed`, "the HTTPS listener on 0.0.0.0 is")
+/// is not on the loopback address, where the dev conf has it. The demo data's accounts and, where Dev AIDE is loaded,
+/// what its users can do are named; a team dev server (`dev-aide@shared`) is reached by design and is told what is off.
+#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+fn warn_reachable_dev_instance(factory: &moqui_core::context::ExecutionContextFactory, exposed: &str) {
+    let dev_aide = factory
+        .components()
+        .iter()
+        .any(|component| component.name == "dev-aide");
+    let shared = dev_aide && factory.conf_setting("dev-aide", "shared") == "true";
+    tracing::warn!(
+        "This is a dev instance and {exposed} not bound to the loopback address, so other machines can reach it. The \
+         demo data's accounts have known passwords{}. {}",
+        if dev_aide {
+            ", and anyone who can sign in with a Dev AIDE permission can run code as this server's user"
+        } else {
+            ""
+        },
+        if shared {
+            "Disable those accounts or change their passwords"
+        } else {
+            "Set the webroot webapp's http-bind to 127.0.0.1, or disable those accounts or change their passwords first"
+        }
+    );
+    if shared {
+        tracing::info!(
+            "Dev AIDE in shared mode (a team dev server): network git commands are off until an admin enables them"
+        );
+    }
 }
 
 /// The web bind address and optional HTTP port, shared by listener startup and the preflight checks.
@@ -2192,9 +2380,10 @@ enum Listeners {
 #[cfg(all(not(unix), feature = "axum", any(feature = "postgres", feature = "mysql")))]
 static NO_SOCKET_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Set by `moqui test`: a server this process boots (`moqui test --serve`) merges each component's `test/MoquiConf.xml`,
-/// as the test factory does ([`moqui_core::context::BootOptions::test_confs`]).
-#[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+/// Set by `moqui test`: the load of its database and a server this process boots (`moqui test --serve`) merge each
+/// component's `test/MoquiConf.xml`, as the test factory does ([`moqui_core::context::BootOptions::test_confs`]), so the
+/// tables of the entities a test conf loads are made too.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
 static TEST_CONFS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
@@ -2245,8 +2434,8 @@ fn boot_server_factory(
     embedded_files::check(&factory, true);
     // Tool checks before the database: which Chromium PDF uses, or why there is none.
     let pdf = install_pdf(&factory);
-    let mut conf = crate::db::entity_db::transactional_conf(&factory)?;
-    crate::db::entity_db::embedded_password(&factory, &mut conf, &cluster_dir)?;
+    let conf = crate::db::entity_db::transactional_conf(&factory)?;
+    let passwords = crate::db::entity_db::embedded_passwords(&factory, &conf, &cluster_dir)?;
     // `(request cap + service cap) * 2` must fit in `max - reserve`; check_serve_caps below says so.
     let pool = conf.pool.clone();
     let install = crate::db::embedded::shared_install_dir(&runtime_dir, &cluster_dir);
@@ -2258,7 +2447,7 @@ fn boot_server_factory(
         datasource_target(&conf, &cluster_dir)
     );
     let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(&factory);
-    let db = crate::db::entity_db::open(conf, &cluster_dir, &install, connections)?;
+    let db = crate::db::entity_db::open(conf, &cluster_dir, passwords, &install, connections)?;
     tracing::info!(
         "DataSource transactional opened in {:.3} seconds",
         db_started.elapsed().as_secs_f64()
@@ -2285,6 +2474,8 @@ fn boot_server_factory(
             None
         }
     };
+    // the embedders of the entities' vector fields (docs/data/Vector-Search.md); a profile with none takes search's
+    crate::search::attach_vector_embedders(&factory, &facade);
     #[cfg(feature = "embedded-postgres")]
     crate::db::backup::install(
         &facade,
@@ -2427,6 +2618,8 @@ fn boot_server_factory(
     #[cfg(feature = "edge")]
     edge_link::member_key::MemberKey::publish_before_start(&factory);
     moqui_core::cluster::start(&factory).map_err(moqui_lib::error::Error::from)?;
+    // rows still under the keys from before a new root key, once this member sees the cluster's others
+    moqui_core::seal::settle::start(&factory);
     if let Some(instance) = moqui_core::cluster::instance_id(&factory) {
         moqui_core::telemetry::for_factory(&factory).set_instance_id(instance);
     }
@@ -2698,10 +2891,14 @@ pub fn build_features() -> Vec<&'static str> {
         ("sip", cfg!(feature = "sip")),
         ("xmpp", cfg!(feature = "xmpp")),
         ("edge", cfg!(feature = "edge")),
-        ("embed-production", cfg!(feature = "embed-production")),
-        ("embed-all", cfg!(feature = "embed-all")),
-        ("embed-opensearch", cfg!(feature = "embed-opensearch")),
-        ("embed-chromium", cfg!(feature = "embed-chromium")),
+        // what moqui-embedded-data was built with (crates/moqui's embed-* features)
+        (
+            "embed-production",
+            moqui_embedded::level() == moqui_embedded::Level::Production,
+        ),
+        ("embed-all", moqui_embedded::level() == moqui_embedded::Level::All),
+        ("embed-opensearch", moqui_embedded::programs::opensearch().is_some()),
+        ("embed-chromium", moqui_embedded::programs::chromium().is_some()),
     ]
     .into_iter()
     .filter_map(|(name, built)| built.then_some(name))
@@ -2779,6 +2976,10 @@ fn should_load_data(existing: i64, flags: &LoadFlags, startup: bool) -> bool {
     }
 }
 
+/// A table every data load writes: with it missing the entity files or the database were not the ones meant.
+#[cfg(any(feature = "postgres", feature = "mysql"))]
+const FIRST_TABLE: &str = "moqui.basic.Enumeration";
+
 #[cfg(any(feature = "postgres", feature = "mysql"))]
 fn load_in_context(
     framework_dir: &std::path::Path,
@@ -2805,28 +3006,29 @@ fn load_in_context(
     );
     // As Java, `startup-add-missing` checks every table now; without it a table is made on first use when
     // `runtime-add-missing` is on, or is left to the database.
-    let test_fts_before_load = if startup_add_missing {
-        let entities = entity_names(framework_dir, &facade.entity_dirs(), &factory_served_groups())?;
-        if !entities.iter().any(|name| name == "moqui.test.TestFts") {
-            return Err(moqui_lib::error::Error::new(
-                "framework entity list has no moqui.test.TestFts",
-            ));
+    let tables_before_load = if startup_add_missing {
+        let mut dirs = facade.entity_dirs();
+        dirs.extend(facade.entity_files().iter().cloned());
+        let entities = entity_names(framework_dir, &dirs, &factory_served_groups())?;
+        if !entities.iter().any(|name| name == FIRST_TABLE) {
+            return Err(moqui_lib::error::Error::new(format!(
+                "framework entity list has no {FIRST_TABLE}"
+            )));
         }
         let refs: Vec<&str> = entities.iter().map(String::as_str).collect();
         tracing::info!("Checking tables for {} framework entities", refs.len());
         facade.check_tables(&refs)?;
-        let test_fts_before_load = facade.table_exists("moqui.test.TestFts")?;
-        if !test_fts_before_load {
-            return Err(moqui_lib::error::Error::new(
-                "moqui.test.TestFts was not created before the seed load",
-            ));
+        if !facade.table_exists(FIRST_TABLE)? {
+            return Err(moqui_lib::error::Error::new(format!(
+                "{FIRST_TABLE} was not created before the seed load"
+            )));
         }
         true
     } else {
         tracing::info!("Not checking tables at startup, startup-add-missing is not set for group transactional");
         false
     };
-    let options = load_options(flags);
+    let mut options = load_options(flags);
     let mut records = 0_u64;
     let mut failed_files = Vec::new();
     let load_started = std::time::Instant::now();
@@ -2836,6 +3038,7 @@ fn load_in_context(
         .map_or_else(|| "seed,seed-initial,install".to_string(), |types| types.join(","));
     let existing = entity_count(facade, "moqui.basic.Enumeration")?;
     if let Some(location) = &flags.location {
+        ask_for_demo_data(facade, &[location], &mut options, startup)?;
         tracing::info!("Loading entity data from location {location}, data types: {types}");
         records = records.saturating_add(load_one(facade, location, &options, &mut failed_files)?);
     } else if should_load_data(existing, flags, startup) {
@@ -2859,8 +3062,14 @@ fn load_in_context(
         // The conf locations are narrowed to the components; the loader does not filter a location it is given.
         let mut conf_files = conf_data_locations(facade)?;
         conf_files.retain(|location| location_in_components(location, &flags.components));
+        let locations: Vec<&String> = framework_files
+            .iter()
+            .chain(&conf_files)
+            .chain(component_data)
+            .collect();
+        ask_for_demo_data(facade, &locations, &mut options, startup)?;
         let mut listing = String::from("Loading entity data from the following locations:");
-        for location in framework_files.iter().chain(&conf_files).chain(component_data) {
+        for location in &locations {
             listing.push_str("\n - ");
             listing.push_str(location);
         }
@@ -2877,7 +3086,7 @@ fn load_in_context(
             facade.set_disable_data_feed(true);
         }
         // As Java's `loadAllData`, a location that fails is logged and the load goes on with the next one.
-        for location in framework_files.iter().chain(&conf_files).chain(component_data) {
+        for location in locations {
             match load_one(facade, location, &options, &mut failed_files) {
                 Ok(loaded) => records = records.saturating_add(loaded),
                 Err(err) => {
@@ -2887,6 +3096,7 @@ fn load_in_context(
                     failed_files.push(moqui_core::entity::load_feed::LoadFailure {
                         location: location.clone(),
                         reason,
+                        records: 0,
                     });
                 }
             }
@@ -2925,7 +3135,7 @@ fn load_in_context(
             && should_load_data(existing, flags, startup),
         enumeration,
         user_group_permission,
-        test_fts_before_load,
+        tables_before_load,
         security_checks: moqui_core::service::security_checks_run().saturating_sub(checks_before),
     })
 }
@@ -3096,6 +3306,11 @@ fn register_services(
             skipped.len()
         );
     }
+    for name in moqui_core::service::undefined_recent_auth_jobs() {
+        tracing::error!(
+            "The conf's recent-auth-job {name} is no service: who starts a job of the one that was meant is not asked for a recent sign-in"
+        );
+    }
     Ok(())
 }
 
@@ -3157,8 +3372,8 @@ fn factory_served_groups() -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// The entities of the framework conf's files, then of each component `entity` directory in `entity_dirs` after the
-/// framework's own (the first), but those of the groups `skipped`, whose datasources are not SQL databases
+/// The entities of the framework conf's files, then of each path in `entity_dirs` after the framework's own (the first):
+/// the components' `entity` directories and the conf's other `load-entity` files. Left out are those of the groups `skipped`, whose datasources are not SQL databases
 /// ([`factory_served_groups`]). The other groups have datasources of their own (`content`) or share the transactional
 /// one.
 fn entity_names(
@@ -3171,8 +3386,12 @@ fn entity_names(
     let mut names = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     let mut paths = framework_xml_paths(framework_dir)?;
-    for dir in entity_dirs.iter().skip(1) {
-        paths.extend(moqui_core::entity::entity_definition_paths(dir)?);
+    for path in entity_dirs.iter().skip(1) {
+        if moqui_lib::vfs::is_file(path) {
+            paths.push(path.clone());
+        } else {
+            paths.extend(moqui_core::entity::entity_definition_paths(path)?);
+        }
     }
     for path in paths {
         match MNode::parse_file(&path) {

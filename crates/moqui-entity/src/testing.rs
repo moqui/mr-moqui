@@ -17,6 +17,8 @@
 //! `OR`, `IN`, `IS NULL`, `UPPER(...) LIKE UPPER(?)` (with `ESCAPE 'c'` too), ordering, and paging, view selects that join member tables on
 //! equal columns, and the sequence refill.
 
+pub mod json_fields;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -258,11 +260,20 @@ fn open_group(
         },
     )
     .expect("memory pool");
-    let facade = EntityFacade::open(
-        framework_dir,
-        "transactional",
-        vec![EntityGroup::new("transactional", "postgres", transactions).with_snapshot_reads(snapshot_reads)],
-    )
+    let groups = vec![EntityGroup::new("transactional", "postgres", transactions).with_snapshot_reads(snapshot_reads)];
+    // Only the immutable definitions of the checkout's default fixture are common to the tests. Each facade
+    // gets its own model slot (a relink replaces just that one), transactions, rows, sequences and caches.
+    let facade = if framework_dir == self::framework_dir() {
+        use moqui_db::model::EntityModel;
+        static MODEL: std::sync::OnceLock<Arc<EntityModel>> = std::sync::OnceLock::new();
+        let conf = moqui_lib::node::MNode::parse_file(framework_dir.join("conf/MoquiDefaultConf.xml")).expect("conf");
+        EntityFacade::open_with_loader(framework_dir, &[], "transactional", groups, &conf, |paths| {
+            let model = MODEL.get_or_init(|| Arc::new(EntityModel::load_paths(&conf, paths).expect("framework model")));
+            Ok(Arc::clone(model))
+        })
+    } else {
+        EntityFacade::open(framework_dir, "transactional", groups)
+    }
     .expect("entity facade");
     facade.set_disable_audit_log(true);
     facade.set_disable_entity_eca(!options.entity_eca);
@@ -674,13 +685,15 @@ impl MemConn {
         if sql.starts_with("CREATE SCHEMA sim_") || sql.starts_with("DROP SCHEMA IF EXISTS sim_") {
             return Ok((0, Vec::new()));
         }
-        if sql.contains("ON CONFLICT") && sql.contains("sequence_value_item") {
+        // the refill of a bank; any other upsert of the table stores the row it is given
+        if sql.contains("GREATEST") && sql.contains("sequence_value_item") {
             return self.sequence(params);
         }
         if sql.contains("xmin") && sql.contains("txid_current") {
             return self.xmin_rows(sql);
         }
-        let stmt = parse(sql).map_err(|err| Error::new(format!("{err} sql={sql}")))?;
+        let mut stmt = parse(sql).map_err(|err| Error::new(format!("{err} sql={sql}")))?;
+        self.read_related(&mut stmt, params)?;
         // an autocommit statement reads its table and puts it back: one at a time, as a database applies each
         // statement whole, so two conditional updates of one row (a claim) never both apply
         let whole = Arc::clone(&self.whole);
@@ -789,17 +802,7 @@ impl MemConn {
                     .take(rows)
                     .map(|values| columns.iter().cloned().zip(values.iter().cloned()).collect())
                     .collect();
-                let mut stored = self.read_table(&table);
-                stored.extend(added.iter().cloned());
-                self.put_table(&table, stored);
-                for row in added {
-                    self.record(Change {
-                        table: table.clone(),
-                        old: None,
-                        new: Some(row),
-                        key: None,
-                    });
-                }
+                self.insert_rows(table, added);
                 Ok((u64::try_from(rows).unwrap_or(u64::MAX), Vec::new()))
             }
             Stmt::Insert {
@@ -816,8 +819,8 @@ impl MemConn {
                         .ok_or_else(|| Error::new("insert is missing a parameter"))?;
                     row.insert(column.clone(), value);
                 }
-                let mut rows = self.read_table(&table);
                 if let Some((keys, updates)) = conflict {
+                    let mut rows = self.read_table(&table);
                     let same = rows
                         .iter()
                         .position(|other| keys.iter().all(|key| other.get(key) == row.get(key)));
@@ -842,14 +845,7 @@ impl MemConn {
                         return Ok((1, Vec::new()));
                     }
                 }
-                rows.push(row.clone());
-                self.put_table(&table, rows);
-                self.record(Change {
-                    table,
-                    old: None,
-                    new: Some(row),
-                    key: None,
-                });
+                self.insert_rows(table, [row]);
                 Ok((1, Vec::new()))
             }
             Stmt::Update { table, columns, pred } => {
@@ -917,6 +913,48 @@ impl MemConn {
         }
     }
 
+    /// Read the rows each `EXISTS` of the statement looks in, with the statement's parameters in their order.
+    fn read_related(&self, stmt: &mut Stmt, params: &[Value]) -> Result<(), Error> {
+        let (table, pred, mut idx) = match stmt {
+            Stmt::Insert { .. } => return Ok(()),
+            Stmt::Update { table, columns, pred } => (&*table, pred, columns.len()),
+            Stmt::Delete { table, pred } => (&*table, pred, 0),
+            Stmt::Select(query) => {
+                let query = &mut **query;
+                let mut idx = shadow_slots(query.shadow.as_ref());
+                for join in &mut query.joins {
+                    idx += shadow_slots(join.shadow.as_ref());
+                    if let Some(held) = &mut join.held {
+                        self.read_exists(held, &query.table, params, &mut idx)?;
+                    }
+                }
+                (&query.table, &mut query.pred, idx)
+            }
+        };
+        match pred {
+            Some(pred) => self.read_exists(pred, table, params, &mut idx),
+            None => Ok(()),
+        }
+    }
+
+    fn read_exists(&self, pred: &mut Pred, owner: &str, params: &[Value], idx: &mut usize) -> Result<(), Error> {
+        match pred {
+            Pred::And(parts) | Pred::Or(parts) => parts
+                .iter_mut()
+                .try_for_each(|part| self.read_exists(part, owner, params, idx)),
+            Pred::Not(inner) => self.read_exists(inner, owner, params, idx),
+            Pred::Exists(related) => {
+                related.rows = self.read_source(&related.table, related.shadow.as_ref(), params, idx)?;
+                related.owner = owner.to_string();
+                self.read_exists(&mut related.pred, &related.alias, params, idx)
+            }
+            other => {
+                *idx += count_slots(other);
+                Ok(())
+            }
+        }
+    }
+
     /// The rows of the select's table, and of each join, with every column also under `"ALIAS.column"`.
     /// The rows of a member source, its shadow applied with the parameters from `idx` on.
     fn read_source(
@@ -965,21 +1003,29 @@ impl MemConn {
             .collect();
         for join in &query.joins {
             let right = self.read_source(&join.table, join.shadow.as_ref(), params, &mut idx)?;
+            let prefix = format!("{}.", join.alias);
             let mut next = Vec::new();
             for left in rows {
                 let mut found = false;
                 for candidate in &right {
-                    let matches = join.on.iter().all(|(one, two)| {
-                        let mut probe = Row::new();
-                        qualified(candidate, &join.alias, &mut probe);
-                        let read = |name: &str| left.get(name).or_else(|| probe.get(name)).filter(|v| !v.is_null());
-                        matches!((read(one), read(two)), (Some(a), Some(b)) if a == b)
-                    });
+                    // Probe only the join keys. Qualifying every column for every pair allocated
+                    // a quarter million temporary rows for one join of two 500-row fixtures.
+                    let read = |name: &str| {
+                        left.get(name)
+                            .or_else(|| name.strip_prefix(&prefix).and_then(|column| candidate.get(column)))
+                            .filter(|v| !v.is_null())
+                    };
+                    let matches = join
+                        .on
+                        .iter()
+                        .all(|(one, two)| matches!((read(one), read(two)), (Some(a), Some(b)) if a == b));
                     if matches {
                         let mut merged = left.clone();
                         qualified(candidate, &join.alias, &mut merged);
-                        next.push(merged);
-                        found = true;
+                        if keep(&join.held, &merged, params, idx)? {
+                            next.push(merged);
+                            found = true;
+                        }
                     }
                 }
                 if !found && join.outer {
@@ -987,6 +1033,7 @@ impl MemConn {
                 }
             }
             rows = next;
+            idx += pred_slots(&join.held);
         }
         Ok((rows, idx))
     }
@@ -1056,6 +1103,26 @@ impl MemConn {
             .collect();
         let n = u64::try_from(projected.len()).unwrap_or(u64::MAX);
         Ok((n, projected))
+    }
+
+    /// A plain insert needs no copy of the rows already there. Copying the whole table at each
+    /// insert made seeding a fixture quadratic even within one transaction.
+    fn insert_rows(&mut self, table: String, rows: impl IntoIterator<Item = Row>) {
+        let Some(local) = &mut self.local else {
+            lock(&self.store).entry(table).or_default().extend(rows);
+            return;
+        };
+        self.dirty.insert(table.clone());
+        let stored = local.entry(table.clone()).or_default();
+        for row in rows {
+            stored.push(row.clone());
+            self.changes.push(Change {
+                table: table.clone(),
+                old: None,
+                new: Some(row),
+                key: None,
+            });
+        }
     }
 
     fn read_table(&self, table: &str) -> Vec<Row> {
@@ -1223,6 +1290,12 @@ fn pred_slots(pred: &Option<Pred>) -> usize {
     pred.as_ref().map(count_slots).unwrap_or(0)
 }
 
+fn shadow_slots(shadow: Option<&ShadowSpec>) -> usize {
+    shadow.map_or(0, |shadow| {
+        pred_slots(&shadow.hidden) + shadow.rows * shadow.columns.len()
+    })
+}
+
 fn count_slots(pred: &Pred) -> usize {
     match pred {
         Pred::Cmp { .. } => 1,
@@ -1230,10 +1303,17 @@ fn count_slots(pred: &Pred) -> usize {
         Pred::IsNull { .. } | Pred::Fields { .. } => 0,
         Pred::And(parts) | Pred::Or(parts) => parts.iter().map(count_slots).sum(),
         Pred::Not(inner) => count_slots(inner),
+        Pred::Exists(related) => shadow_slots(related.shadow.as_ref()) + count_slots(&related.pred),
     }
 }
 
 fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Result<bool, Error> {
+    Ok(told(pred, row, params, idx)? == Some(true))
+}
+
+/// A predicate as SQL tells it: `None` where a comparison with a null is neither true nor false, which a `NOT` leaves so.
+fn told(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Result<Option<bool>, Error> {
+    let known = |matched: bool, nulls: bool| (matched || !nulls).then_some(matched);
     match pred {
         Pred::Cmp { field, op, upper } => {
             let param = take_param(params, idx)?;
@@ -1243,48 +1323,77 @@ fn eval_pred(pred: &Pred, row: &Row, params: &[Value], idx: &mut usize) -> Resul
                     Value::String(text) => Value::String(text.to_uppercase()),
                     other => other.clone(),
                 };
-                return Ok(compare(&fold(&left), *op, &fold(param)));
+                return Ok(known(
+                    compare(&fold(&left), *op, &fold(param)),
+                    left.is_null() || param.is_null(),
+                ));
             }
-            Ok(compare(&left, *op, param))
+            Ok(known(compare(&left, *op, param), left.is_null() || param.is_null()))
         }
         Pred::In { field, slots, negated } => {
             let left = row.get(field).cloned().unwrap_or(Value::Null);
-            let mut found = false;
+            let (mut found, mut nulls) = (false, left.is_null());
             for _ in 0..*slots {
-                if compare(&left, Op::Eq, take_param(params, idx)?) {
-                    found = true;
-                }
+                let param = take_param(params, idx)?;
+                nulls |= param.is_null();
+                found |= !left.is_null() && !param.is_null() && compare(&left, Op::Eq, param);
             }
-            Ok(if *negated { !found && !left.is_null() } else { found })
+            Ok(known(found, nulls).map(|found| found != *negated))
         }
         Pred::IsNull { field, negated } => {
             let is_null = row.get(field).is_none_or(Value::is_null);
-            Ok(if *negated { !is_null } else { is_null })
+            Ok(Some(is_null != *negated))
         }
         Pred::Fields { field, op, other } => {
             let left = row.get(field).cloned().unwrap_or(Value::Null);
             let right = row.get(other).cloned().unwrap_or(Value::Null);
-            Ok(!left.is_null() && !right.is_null() && compare(&left, *op, &right))
+            let nulls = left.is_null() || right.is_null();
+            Ok((!nulls).then(|| compare(&left, *op, &right)))
         }
         Pred::And(parts) => {
-            let mut all = true;
+            let mut all = Some(true);
             for part in parts {
-                if !eval_pred(part, row, params, idx)? {
-                    all = false;
+                match told(part, row, params, idx)? {
+                    Some(false) => all = Some(false),
+                    None => all = all.filter(|all| !all),
+                    Some(true) => {}
                 }
             }
             Ok(all)
         }
         Pred::Or(parts) => {
-            let mut any = false;
+            let mut any = Some(false);
             for part in parts {
-                if eval_pred(part, row, params, idx)? {
-                    any = true;
+                match told(part, row, params, idx)? {
+                    Some(true) => any = Some(true),
+                    None => any = any.filter(|any| *any),
+                    Some(false) => {}
                 }
             }
             Ok(any)
         }
-        Pred::Not(inner) => Ok(!eval_pred(inner, row, params, idx)?),
+        Pred::Not(inner) => Ok(told(inner, row, params, idx)?.map(|matched| !matched)),
+        Pred::Exists(related) => {
+            *idx += shadow_slots(related.shadow.as_ref());
+            let named = row.iter().map(|(column, value)| {
+                let name = if column.contains('.') {
+                    column.clone()
+                } else {
+                    format!("{}.{column}", related.owner)
+                };
+                (name, value.clone())
+            });
+            let mut both: Row = named.collect();
+            let mut any = false;
+            for candidate in &related.rows {
+                for (column, value) in candidate {
+                    both.insert(format!("{}.{column}", related.alias), value.clone());
+                }
+                any = any || eval_pred(&related.pred, &both, params, &mut idx.clone())?;
+            }
+            *idx += count_slots(&related.pred);
+            Ok(Some(any))
+        }
     }
 }
 
@@ -1474,9 +1583,18 @@ fn project(row: &Row, columns: &[String]) -> DbRow {
     DbRow {
         columns: columns
             .iter()
-            .map(|name| (name.as_str().into(), row.get(name).cloned().unwrap_or(Value::Null)))
+            .map(|name| (name.as_str().into(), column_value(row, name)))
             .collect(),
         origins: None,
+    }
+}
+
+/// The value of a selected column: a `COALESCE` one's is the first of its fields that is not null.
+fn column_value(row: &Row, column: &str) -> Value {
+    let value = |field: &str| row.get(field).filter(|value| !value.is_null()).cloned();
+    match column.strip_prefix("COALESCE ") {
+        Some(fields) => fields.split(' ').find_map(value).unwrap_or(Value::Null),
+        None => value(column).unwrap_or(Value::Null),
     }
 }
 
@@ -1574,6 +1692,20 @@ enum Pred {
     And(Vec<Pred>),
     Or(Vec<Pred>),
     Not(Box<Pred>),
+    Exists(Box<Related>),
+}
+
+/// `EXISTS (SELECT 1 FROM "table" "alias" WHERE ...)`, whose condition names the columns of the row asked by its table's
+/// name or alias.
+struct Related {
+    table: String,
+    shadow: Option<ShadowSpec>,
+    alias: String,
+    pred: Pred,
+    /// What the statement calls the row asked, for the columns the row has under their own names.
+    owner: String,
+    /// The table's rows, read before the statement runs ([`MemConn::read_related`]).
+    rows: Vec<Row>,
 }
 
 #[derive(Clone, Copy)]
@@ -1589,13 +1721,14 @@ enum Op {
     NotLike(Option<char>),
 }
 
-/// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`.
+/// A member table joined on equal columns, `ON "A"."x" = "B"."x" AND ...`, and on `held`, an `EXISTS` after them.
 struct Join {
     table: String,
     shadow: Option<ShadowSpec>,
     alias: String,
     outer: bool,
     on: Vec<(String, String)>,
+    held: Option<Pred>,
 }
 
 /// A member table read as a transaction sees it (moqui-db `TableShadow`): `(SELECT "c", ... FROM "table" WHERE NOT
@@ -1790,7 +1923,12 @@ fn parse_select(cur: &mut Cur) -> Result<Stmt, Error> {
             let alias = cur.quoted_part()?;
             cur.expect_keyword("ON")?;
             let mut on = Vec::new();
+            let mut held = None;
             loop {
+                if cur.peek_keyword("EXISTS") {
+                    held = Some(parse_and(cur)?);
+                    break;
+                }
                 let left = cur.quoted()?;
                 cur.expect_symbol(b'=')?;
                 on.push((left, cur.quoted()?));
@@ -1804,6 +1942,7 @@ fn parse_select(cur: &mut Cur) -> Result<Stmt, Error> {
                 alias,
                 outer,
                 on,
+                held,
             });
         }
     }
@@ -1964,6 +2103,17 @@ fn parse_columns(cur: &mut Cur) -> Result<Vec<(String, String)>, Error> {
                 cur.expect_symbol(b')')?;
                 format!("{function} {field}")
             }
+            None if cur.eat_keyword("COALESCE") => {
+                // kept as the word and its fields, with a space before each
+                cur.expect_symbol(b'(')?;
+                let mut column = format!("COALESCE {}", cur.quoted()?);
+                while cur.eat_symbol(b',') {
+                    column.push(' ');
+                    column.push_str(&cur.quoted()?);
+                }
+                cur.expect_symbol(b')')?;
+                column
+            }
             None => cur.quoted()?,
         };
         let name = if cur.eat_keyword("AS") {
@@ -2051,6 +2201,34 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
         cur.expect_symbol(b')')?;
         return Ok(pred);
     }
+    // `1 = 0` and `1 = 1`, what a list with nothing in it renders
+    if cur.eat_symbol(b'1') {
+        cur.expect_symbol(b'=')?;
+        if cur.eat_symbol(b'1') {
+            return Ok(Pred::And(Vec::new()));
+        }
+        cur.expect_symbol(b'0')?;
+        return Ok(Pred::Or(Vec::new()));
+    }
+    if cur.eat_keyword("EXISTS") {
+        cur.expect_symbol(b'(')?;
+        cur.expect_keyword("SELECT")?;
+        cur.expect_symbol(b'1')?;
+        cur.expect_keyword("FROM")?;
+        let (table, shadow) = parse_source(cur)?;
+        let alias = cur.quoted_part()?;
+        cur.expect_keyword("WHERE")?;
+        let pred = parse_or(cur)?;
+        cur.expect_symbol(b')')?;
+        return Ok(Pred::Exists(Box::new(Related {
+            table,
+            shadow,
+            alias,
+            pred,
+            owner: String::new(),
+            rows: Vec::new(),
+        })));
+    }
     let upper = cur.eat_keyword("UPPER") || cur.eat_keyword("LOWER");
     if upper {
         cur.expect_symbol(b'(')?;
@@ -2098,8 +2276,20 @@ fn parse_primary(cur: &mut Cur) -> Result<Pred, Error> {
         }
         return Ok(Pred::In { field, slots, negated });
     }
+    if cur.eat_keyword("BETWEEN") {
+        expect_slot(cur, upper)?;
+        cur.expect_keyword("AND")?;
+        expect_slot(cur, upper)?;
+        let bound = |op| Pred::Cmp {
+            field: field.clone(),
+            op,
+            upper,
+        };
+        let within = Pred::And(vec![bound(Op::Ge), bound(Op::Le)]);
+        return Ok(if negated { Pred::Not(Box::new(within)) } else { within });
+    }
     if negated {
-        return Err(cur.fail("expected IN after NOT"));
+        return Err(cur.fail("expected LIKE, IN or BETWEEN after NOT"));
     }
     let Some(op) = cur.eat_op() else {
         return Err(cur.fail("expected comparison"));

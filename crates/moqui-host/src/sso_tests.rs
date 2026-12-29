@@ -67,6 +67,36 @@ fn a_flow_allowed_the_private_network_sends_nothing_to_a_link_local_address() {
     }
 }
 
+/// A flow's requests go only to a host of the deployer's list, whatever its `allowPrivateNetwork`.
+#[test]
+fn a_flow_allowed_the_private_network_is_held_to_the_outbound_list() {
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
+    for (hosts, listed) in [("id.example.com", false), ("127.0.0.1", true)] {
+        let context = moqui_core::context::ExecutionContextFactory::test_context_in(
+            &format!(r#"<moqui-conf><resource-facade outbound-hosts="{hosts}"/></moqui-conf>"#),
+            moqui_core::service::ServicePools::idle(),
+            moqui_core::context::framework_dir(),
+        );
+        let _entered = context.enter();
+        let transport = super::ReqwestTransport::new(false).unwrap();
+        // nothing listens there: a request that goes out fails to connect
+        let request = http::Request::get("http://127.0.0.1:1/token")
+            .body(bytes::Bytes::new())
+            .unwrap();
+        let err = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(transport.send(request))
+            .unwrap_err();
+        assert_eq!(
+            err.contains("resource-facade@outbound-hosts"),
+            !listed,
+            "{hosts}: {err}"
+        );
+    }
+}
+
 fn username(kind: FlowKind, client_type: &str, claims: serde_json::Value) -> Option<String> {
     let flow = FlowConfig {
         auth_flow_id: "F".to_string(),
@@ -255,16 +285,23 @@ struct Idp {
     id_token: Arc<Mutex<String>>,
     /// What its user info endpoint answers: the ID token's subject unless a test says otherwise.
     user_info: Arc<Mutex<String>>,
+    /// The paths asked for, in order.
+    asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Idp {
     fn start(algs: &[&str], keys: &Keys) -> Self {
+        Self::naming(algs, keys, |address| address.to_string())
+    }
+
+    /// [`Idp::start`] with a discovery document that names the issuer `named` makes of the provider's own address.
+    fn naming(algs: &[&str], keys: &Keys, named: impl Fn(&str) -> String) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let issuer = format!("http://{}", listener.local_addr().unwrap());
         let id_token = Arc::new(Mutex::new(String::new()));
         let user_info = Arc::new(Mutex::new(json!({"sub": "proof-user"}).to_string()));
         let discovery = json!({
-            "issuer": issuer,
+            "issuer": named(&issuer),
             "authorization_endpoint": format!("{issuer}/authorize"),
             "token_endpoint": format!("{issuer}/token"),
             "userinfo_endpoint": format!("{issuer}/userinfo"),
@@ -283,8 +320,8 @@ impl Idp {
         .to_string();
         let next = Arc::clone(&id_token);
         let info = Arc::clone(&user_info);
-        serve(listener, move |path| match path {
-            "/.well-known/openid-configuration" => Some(discovery.clone()),
+        let asked = serve(listener, move |path| match path {
+            "/.well-known/openid-configuration" | "/provider.json" => Some(discovery.clone()),
             "/jwks" => Some(jwks.clone()),
             "/userinfo" => Some(info.lock().unwrap().clone()),
             "/token" => Some(
@@ -300,6 +337,7 @@ impl Idp {
             issuer,
             id_token,
             user_info,
+            asked,
         }
     }
 
@@ -506,6 +544,195 @@ fn a_discovery_document_and_its_endpoints_are_https_but_on_this_machine() {
     assert!(HuskarlSso::default()
         .start(&oauth("https://idp.example.com/token"), REDIRECT)
         .is_ok());
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-10.5.3 (docs/security/proofs/V10-OAuth-and-OIDC.md), in-process: a
+/// provider's discovery document is taken only when the issuer it names is the one the flow expects, which is the flow's
+/// own `issuer`, else the address the document is read at. Against a provider the test plays, through the real start and
+/// callback: a document that speaks for another issuer starts no sign-in, though its keys and endpoints are good; it does
+/// once the flow says that issuer, and then an ID token of that issuer signs in and one that names the document's address
+/// does not; a flow that expects another issuer refuses the provider's own document; and a document at an address that
+/// does not say the issuer needs the flow's.
+/// Does not prove: Microsoft's documents for several tenants, whose rule is `the_issuer_of_a_document_for_several_tenants`.
+#[test]
+fn a_provider_is_taken_only_as_the_issuer_the_flow_expects() {
+    const OTHER: &str = "https://login.example.com/realms/staff";
+    let keys = Keys::new();
+    let sso = HuskarlSso::default();
+    let sign = |claims: &Json| {
+        jws(&json!({"alg": "ES256", "kid": "k1"}), claims, |input| {
+            es256_sign(&keys.es256, input)
+        })
+    };
+    let expecting = |idp: &Idp, id: &str, issuer: &str| {
+        let mut flow = idp.flow(id);
+        if let FlowKind::Oidc(config) = &mut flow.kind {
+            config.issuer = issuer.to_string();
+        }
+        flow
+    };
+    let refused = |flow: &FlowConfig| sso.start(flow, REDIRECT).expect_err("no sign-in starts").to_string();
+
+    // the controls: the document at the issuer's own address, with and without the flow saying it
+    let own = Idp::start(&["ES256"], &keys);
+    assert_eq!(own.sign_in(&sso, &own.flow("OWN"), sign).id, "proof-user");
+    let said = expecting(&own, "OWN_SAID", &format!("{}/", own.issuer));
+    assert_eq!(own.sign_in(&sso, &said, sign).id, "proof-user");
+    // a flow that expects someone else
+    let err = refused(&expecting(&own, "OWN_OTHER", OTHER));
+    assert!(err.contains(OTHER) && err.contains("another issuer"), "{err}");
+
+    // a document that speaks for another issuer
+    let posing = Idp::naming(&["ES256"], &keys, |_| OTHER.to_string());
+    let err = refused(&posing.flow("POSING"));
+    // the message is the page's that sets the provider up, which says what to enter
+    assert!(err.contains(&format!("another issuer, {OTHER}.")), "{err}");
+    let odd = Idp::naming(&["ES256"], &keys, |_| "https://idp.example.com/?secret=1".to_string());
+    let err = refused(&odd.flow("ODD"));
+    assert!(
+        err.contains("the server's log has it") && !err.contains("secret=1"),
+        "{err}"
+    );
+    assert!(!posing.asked.lock().unwrap().contains(&"/token".to_string()));
+    let known = expecting(&posing, "POSING_KNOWN", OTHER);
+    let as_other = |claims: &Json| {
+        let mut claims = claims.clone();
+        claims["iss"] = json!(OTHER);
+        sign(&claims)
+    };
+    assert_eq!(posing.sign_in(&sso, &known, as_other).id, "proof-user");
+    let reason = posing.refusal(&sso, &known, sign);
+    assert!(reason.to_lowercase().contains("iss"), "{reason}");
+
+    // an address that does not say the issuer
+    let mut elsewhere = own.flow("ELSEWHERE");
+    if let FlowKind::Oidc(config) = &mut elsewhere.kind {
+        config.discovery_uri = format!("{}/provider.json", own.issuer);
+    }
+    assert!(refused(&elsewhere).contains("set the flow's issuer"));
+    if let FlowKind::Oidc(config) = &mut elsewhere.kind {
+        config.issuer.clone_from(&own.issuer);
+    }
+    assert_eq!(own.sign_in(&sso, &elsewhere, sign).id, "proof-user");
+}
+
+/// Microsoft's documents for several tenants name `{tenantid}`: taken only for a flow whose issuer is one tenant's, which
+/// the ID tokens must then name.
+#[test]
+fn the_issuer_of_a_document_for_several_tenants() {
+    let document = "https://login.microsoftonline.com/{tenantid}/v2.0";
+    let mut config = OidcConfig {
+        client_type: "OctAzureAd".to_string(),
+        ..OidcConfig::default()
+    };
+    let discovery = super::discovery_uri(&config).unwrap();
+    assert_eq!(
+        discovery,
+        "https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration"
+    );
+    let mut with = |issuer: &str| {
+        config.issuer = issuer.to_string();
+        super::expected_issuer(&config, &discovery, document)
+    };
+    let tenant = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
+    assert_eq!(with(tenant).unwrap(), tenant);
+    for refused in [
+        "",
+        document,
+        "https://login.microsoftonline.com//v2.0",
+        "https://login.microsoftonline.com/a/b/v2.0",
+        "https://login.example.com/11111111-2222-3333-4444-555555555555/v2.0",
+        "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555",
+    ] {
+        let err = with(refused).unwrap_err().to_string();
+        assert!(err.contains("every tenant"), "{refused}: {err}");
+    }
+}
+
+/// The security proof of OWASP ASVS 5.0.0 v5.0.0-10.5.1 (docs/security/proofs/V10-OAuth-and-OIDC.md) for single sign-on,
+/// in-process (the mail client's is `the_code_exchange_checks_state_pkce_scope_nonce_and_address`, moqui-mail): an ID token
+/// is taken only with the nonce of the sign-in it answers. Against a provider the test plays, signed with its key each
+/// time: one with another sign-in's nonce (a token replayed), one with an empty nonce and one with none are refused, also
+/// by a flow whose `useNonce` is off; the one with the sign-in's own is taken.
+#[test]
+fn an_id_token_is_taken_only_with_the_nonce_of_its_sign_in() {
+    let keys = Keys::new();
+    let sso = HuskarlSso::default();
+    let idp = Idp::start(&["ES256"], &keys);
+    let sign = |claims: &Json| {
+        jws(&json!({"alg": "ES256", "kid": "k1"}), claims, |input| {
+            es256_sign(&keys.es256, input)
+        })
+    };
+    let with = |nonce: Option<Json>| {
+        move |claims: &Json| {
+            let mut claims = claims.clone();
+            match nonce {
+                Some(nonce) => claims["nonce"] = nonce,
+                None => {
+                    claims.as_object_mut().unwrap().remove("nonce");
+                }
+            }
+            sign(&claims)
+        }
+    };
+    for use_nonce in [true, false] {
+        let mut flow = idp.flow(if use_nonce { "NONCE" } else { "NONCE_OFF" });
+        if let FlowKind::Oidc(config) = &mut flow.kind {
+            config.use_nonce = use_nonce;
+        }
+        // the nonce of a sign-in started before in the same flow
+        let earlier = sso.start(&flow, REDIRECT).unwrap();
+        let earlier = reqwest::Url::parse(&earlier.authorize_url).unwrap();
+        let earlier = earlier
+            .query_pairs()
+            .find(|(name, _)| name == "nonce")
+            .expect("every OpenID sign-in sends a nonce")
+            .1
+            .into_owned();
+        for nonce in [Some(json!(earlier)), Some(json!("")), None] {
+            let reason = idp.refusal(&sso, &flow, with(nonce.clone()));
+            assert!(
+                reason.to_lowercase().contains("nonce"),
+                "{use_nonce} {nonce:?}: {reason}"
+            );
+        }
+        assert_eq!(idp.sign_in(&sso, &flow, sign).id, "proof-user");
+    }
+}
+
+/// ASVS 10.2.2, the half of the provider's own word (RFC 9207): an authorization answer that names another issuer than
+/// the provider the browser was sent to is refused, and its code is sent to no token endpoint, though the provider's
+/// document does not say that its answers name one. Two checks refuse it, `same_issuer` and the library's own
+/// (huskarl's `check_response_issuer`): the message is the first's, and without it the code still goes nowhere, so this
+/// does not prove that ours is needed. The other half, each provider's own callback address, is
+/// `an_answer_at_another_providers_address_is_refused` (moqui-core) and moqui-host's `tests/it/sso.rs`.
+#[test]
+fn an_answer_that_names_another_issuer_is_refused_and_its_code_goes_nowhere() {
+    let keys = Keys::new();
+    let sso = HuskarlSso::default();
+    let idp = Idp::start(&["ES256"], &keys);
+    let flow = idp.flow("ANSWERS");
+    let sign = |claims: &Json| {
+        jws(&json!({"alg": "ES256", "kid": "k1"}), claims, |input| {
+            es256_sign(&keys.es256, input)
+        })
+    };
+    let (started, mut callback) = idp.begin(&sso, &flow, sign);
+    callback.insert("iss".to_string(), "https://login.example.com".to_string());
+    let err = sso.complete(&flow, &started.pending, &callback).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("SSO flow ANSWERS: the answer is of another issuer"),
+        "{err}"
+    );
+    assert!(!idp.asked.lock().unwrap().contains(&"/token".to_string()));
+    // the control: the same answer naming the provider
+    callback.insert("iss".to_string(), idp.issuer.clone());
+    assert_eq!(
+        sso.complete(&flow, &started.pending, &callback).unwrap().id,
+        "proof-user"
+    );
 }
 
 /// The security proof of OWASP ASVS 5.0.0 v5.0.0-9.1.3 (docs/security/proofs/V9-Self-contained-Tokens.md), in-process:
@@ -819,4 +1046,13 @@ fn a_user_info_answer_is_taken_only_for_the_id_tokens_subject() {
             .as_deref(),
         Some("Europe/Oslo")
     );
+}
+
+/// ASVS 10.2.3: by default a provider is asked only for what a sign-in reads, the profile at its one user info address: not
+/// for the list of the user's addresses that GitHub and Bitbucket keep at another.
+#[test]
+fn a_provider_is_asked_for_no_address_list_that_is_not_read() {
+    for (client_type, scope) in [("OctGitHub", "read:user"), ("OctBitBucket", "account")] {
+        assert_eq!(provider(client_type).unwrap().scope, scope, "{client_type}");
+    }
 }

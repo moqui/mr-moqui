@@ -1353,3 +1353,29 @@ fn acceptance_assist_in_a_call() {
         "Assist's own words were never sent to speech to text"
     );
 }
+
+/// Two calls whose legs have the same id (one is a paired node's) have each their own agent: a message or a stop reaches
+/// the agent of the call it names.
+#[test]
+fn an_agent_is_found_by_its_call_and_leg() {
+    let paired = moqui_core::edge::media::room_key(Some("agent-key-node"), "agent-key-call");
+    let calls = ["agent-key-call", paired.as_str()];
+    let inboxes = calls.map(|call| {
+        let (commands, inbox) = mpsc::channel();
+        lock(running()).insert(LegKey::new(call, "agent-key-leg"), commands);
+        inbox
+    });
+    let got = |inbox: &Receiver<AgentCommand>| match inbox.try_recv() {
+        Ok(AgentCommand::Send(message)) => message,
+        Ok(AgentCommand::Stop) => "stop".to_string(),
+        Err(_) => String::new(),
+    };
+    assert_eq!(send(calls[0], "agent-key-leg", &json!({"type": "clear"})), Ok(()));
+    assert_eq!(got(&inboxes[0]), r#"{"type":"clear"}"#);
+    stop(calls[1], "agent-key-leg");
+    assert_eq!(got(&inboxes[1]), "stop");
+    assert!(!is_running(calls[1], "agent-key-leg"));
+    assert!(is_running(calls[0], "agent-key-leg"));
+    stop(calls[0], "agent-key-leg");
+    assert_eq!(got(&inboxes[0]), "stop");
+}

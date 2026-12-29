@@ -23,7 +23,7 @@
         </in-parameters>
         <out-parameters><parameter name="echo"/></out-parameters>
         <actions>
-            <entity-make-value entity-name="moqui.test.TestEntity" value-field="row"/>
+            <entity-make-value entity-name="moqui.browser.SmokeRow" value-field="row"/>
             <set field="row.testId" from="testId"/>
             <set field="row.testMedium" value="written before the fetch"/>
             <entity-create value-field="row"/>

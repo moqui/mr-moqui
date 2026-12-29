@@ -22,12 +22,16 @@ use moqui_lib::sync::lock;
 
 use super::run::{DeadlineGuard, DEADLINE};
 use super::runtime::ScriptText;
+use crate::built_in::framework_text;
 use crate::context::Error;
 
-pub(super) const TEMPLATE_SUPPORT: &str =
-    include_str!("../../../../runtime/components/base/framework/template/TemplateSupport.js");
-pub(super) const XML_ACTIONS: &str =
-    include_str!("../../../../runtime/components/base/framework/template/XmlActions.js");
+/// The text of `TemplateSupport.js` and of `XmlActions.js`, as the binary has them.
+pub(super) fn macro_modules() -> Result<(&'static str, &'static str), Error> {
+    Ok((
+        framework_text("template/TemplateSupport.js")?,
+        framework_text("template/XmlActions.js")?,
+    ))
+}
 
 /// Set this to add a comment naming the XML element before each generated statement. The value `dump` also prints
 /// each generated script to stderr, with line numbers as an error's `eval_script:LINE` has them.
@@ -386,7 +390,8 @@ fn generate(xml: &str) -> Result<String, Error> {
 fn generate_on(xml: &str, debug: bool, trace: bool) -> Result<String, Error> {
     let root = MNode::parse_text("actions", xml)?;
     reject(&root)?;
-    super::oxide::walker::generate_actions(&root, TEMPLATE_SUPPORT, XML_ACTIONS, debug, trace)
+    let (support, actions) = macro_modules()?;
+    super::oxide::walker::generate_actions(&root, support, actions, debug, trace)
 }
 
 /// The script of `xml` as a run runs it, untraced.

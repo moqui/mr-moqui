@@ -29,7 +29,8 @@
 //!
 //! A server that keys its prompt cache by conversation (a `moqui-ml-helper serve`, OpenAI) is sent the conversation's
 //! id as `prompt_cache_key` when the model says `prompt-cache-key="true"` ([`cache_key_of`]); it is not sent otherwise,
-//! since some servers refuse a field they do not know.
+//! since some servers refuse a field they do not know. Its `prompt-cache-ttl` goes as `prompt_cache_options.ttl` (OpenAI's,
+//! GPT-5.6 and later) only when set, and only `30m`, the one value OpenAI's reference gives Chat Completions.
 
 use std::collections::BTreeMap;
 
@@ -88,6 +89,16 @@ impl Protocol for ChatCompletions {
             if let Some(key) = &request.cache_key {
                 body.insert("prompt_cache_key".to_string(), json!(cache_key_of(key)));
             }
+        }
+        // Chat Completions takes 30m only; 12h is Responses' (a row may set it, past the conf's check)
+        if let Some(ttl) = target
+            .model
+            .behavior
+            .prompt_cache_ttl
+            .as_deref()
+            .filter(|ttl| *ttl == "30m")
+        {
+            body.insert("prompt_cache_options".to_string(), json!({"ttl": ttl}));
         }
         let mut body = Json::Object(body);
         apply_patches(&mut body, target, request.level(target));
@@ -511,7 +522,8 @@ impl Decoder for ChatDecoder {
     }
 }
 
-/// Usage from a Chat Completions `usage` object: OpenAI's and vLLM's `prompt_tokens_details.cached_tokens`, DeepSeek's
+/// Usage from a Chat Completions `usage` object: OpenAI's and vLLM's `prompt_tokens_details.cached_tokens` (and OpenAI's
+/// cache writes, `cache_write_tokens`, within the prompt), DeepSeek's
 /// `prompt_cache_hit_tokens`, `completion_tokens_details.reasoning_tokens`, and llama.cpp's `timings` (`cache_n` cached
 /// of `cache_n + prompt_n`) when the usage has no counts. A server whose total adds the reasoning beside the completion
 /// tokens (Gemini) gets it added into the output, which counts it everywhere else.
@@ -521,7 +533,9 @@ pub fn usage_of(usage: &Json, timings: Option<&Json>) -> Usage {
         output: count(usage.get("completion_tokens")),
         cached_input: count(usage.pointer("/prompt_tokens_details/cached_tokens"))
             .max(count(usage.get("prompt_cache_hit_tokens"))),
-        cache_write: 0,
+        cache_write: count(usage.pointer("/prompt_tokens_details/cache_write_tokens")),
+        cache_write_1h: 0,
+        cache_write_12h: 0,
         reasoning: count(usage.pointer("/completion_tokens_details/reasoning_tokens")),
     };
     let total = count(usage.get("total_tokens"));

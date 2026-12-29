@@ -173,6 +173,34 @@ feature(
     }
 )
 
+feature("an administrator's disable of a SIM bridge holds for its phone and for a new install of its user, not for a phone they have already", {
+    when() {
+        const renewed = deviceKey("Sim spec phone stopped")
+        const set = fields => sys(() => ec.entity.find(BRIDGE).condition("chatBridgeId", bridgeId).updateAll(fields))
+        const checkIn = installId => post("simBridge", {installId, phoneName: "Pixel 9", lines: "[]"}, renewed.key).json
+        const fresh = installId()
+        const own = post("simBridge", {installId: install, sync: "false"}, renewed.key).json
+        const turnedOff = installId()
+        const byOwner = checkIn(turnedOff)
+        set({statusId: "CbsDisabled", lastError: "Disabled by an administrator"})
+        const same = checkIn(install)
+        const made = checkIn(fresh)
+        const existing = checkIn(secondInstall)
+        const count = sys(() => ec.entity.find(BRIDGE).condition("deviceInstallId", fresh).count())
+        set({statusId: "CbsConnected", lastError: null})
+        const after = checkIn(install)
+        return {own, byOwner, same, made, existing, count, after}
+    },
+    then({own, byOwner, same, made, existing, count, after}) {
+        own.chatBridgeId == bridgeId
+        byOwner.created == true
+        same.reasonCode == "syncOff"
+        made.reasonCode == "syncOff" && count == 0
+        existing.reasonCode == null && existing.chatBridgeId != null
+        after.chatBridgeId == bridgeId
+    }
+})
+
 feature(
     "simIn: only the phone of the install, only the design's fields, its rooms, an old text at its own time, the owner's echo, no repeat",
     {
@@ -514,7 +542,7 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         otherBridge.status == 404
         notPending.status == 404
         mapped.reasonCode == "personalBridge"
-        waiting.statusEnumId == "CdsPending"
+        waiting.statusId == "CdsPending"
         waiting.lastError == "Waiting for your phone"
         Number(waiting.attemptCount) == 0
         listed.numbers[0] == ANA
@@ -525,15 +553,15 @@ feature("a text from the desktop waits for the phone, is in its outbox with its 
         String(file.output).includes("spec map")
         noFile.status == 404
         accepted.json.outcome == "accepted"
-        acceptedRow.statusEnumId == "CdsAccepted"
+        acceptedRow.statusId == "CdsAccepted"
         echo.json.outcomeList[0].outcome == "echo"
         delivered.json.outcome == "delivered"
         deliveredRow.receiptStatus == "delivered"
         failed.json.outcome == "failed"
-        failedRow.statusEnumId == "CdsFailed"
+        failedRow.statusId == "CdsFailed"
         failedRow.reasonCode == "simFailed"
         uncertain.json.outcome == "uncertain"
-        unsureRow.statusEnumId == "CdsUncertain"
+        unsureRow.statusId == "CdsUncertain"
     }
 })
 
@@ -576,10 +604,10 @@ feature(
             return {unreachable, late, corrected, signedOut}
         },
         then({unreachable, late, corrected, signedOut}) {
-            unreachable.statusEnumId == "CdsFailed"
+            unreachable.statusId == "CdsFailed"
             unreachable.reasonCode == "phoneUnreachable"
             late.json.outcome == "accepted"
-            corrected.statusEnumId == "CdsAccepted"
+            corrected.statusId == "CdsAccepted"
             signedOut.status == 401
         }
     }

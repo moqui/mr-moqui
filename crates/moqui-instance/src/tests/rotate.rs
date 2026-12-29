@@ -211,7 +211,7 @@ fn with_notes(fleet: &mut Fleet, facade: &EntityFacade, binding: &str) {
         .vault
         .maker
         .op(
-            json!({ "op": "item_seal", "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
+            json!({ "op": "item_seal", "revision": 2, "opened_revision": 1, "vault_id": fleet.vault.vault_id, "item_id": text("vaultItemId"), "key_version": 1,
                     "label": label, "body": body.to_string() }),
         )
         .unwrap();
@@ -298,7 +298,7 @@ fn actions(facade: &EntityFacade, instance_id: &str) -> Vec<(String, String, Str
             .iter()
             .map(|row| {
                 (
-                    crate::common::field(row, "statusEnumId"),
+                    crate::common::field(row, "statusId"),
                     crate::common::field(row, "report"),
                     crate::common::field(row, "leaseId"),
                 )
@@ -478,7 +478,7 @@ fn a_failed_check_puts_the_old_value_back() {
     let _guard = ctx.enter();
     let mut fleet = fleet(&facade, "back", FakeEngine::docker());
     let registry = lease::registry(ctx.factory());
-    let (_pg, app) = provisioned(&facade, &mut fleet, &registry, "back");
+    let (pg, app) = provisioned(&facade, &mut fleet, &registry, "back");
     let binding = format!("AppInstance:{app}:dbPassword");
     let old = opened(&mut fleet, &facade, &binding)["password"]
         .as_str()
@@ -500,6 +500,27 @@ fn a_failed_check_puts_the_old_value_back() {
     );
     assert!(shots(&fleet.engine, "password.sql").is_empty());
     assert!(sealed.puts.borrow().is_empty());
+
+    // nor on a server with no certificate on its row, which is given no login: no new value is staged
+    let certificate = field_of(
+        &facade,
+        crate::common::APP_INSTANCE,
+        "appInstanceId",
+        &pg,
+        "tlsCertificate",
+    );
+    super::set_instance(&facade, &pg, &[("tlsCertificate", Value::Null)]);
+    let bare = sys(|| rotate::plan(&facade, &fleet.environment, std::slice::from_ref(&binding))).unwrap();
+    let lease_id = approved(&mut fleet.vault, &facade, &registry, &bare);
+    let up = FakeInstances::new(&facade, &fleet.engine, &binding);
+    let outcome = sys(|| rotate::run(&facade, &registry, &up, &bare, Some(&lease_id), &options)).unwrap();
+    assert!(outcome.failed[0].1.contains("noCertificate"), "{:?}", outcome.failed);
+    assert_eq!(
+        field_of(&facade, PENDING, "bindingKey", &binding, "pendingId"),
+        "",
+        "nothing is staged"
+    );
+    super::set_instance(&facade, &pg, &[("tlsCertificate", Value::string(certificate))]);
 
     // it does not come back after the restart: the old value goes back to the source and to the instance
     let lease_id = approved(&mut fleet.vault, &facade, &registry, &plan);
@@ -546,10 +567,11 @@ fn a_failed_check_puts_the_old_value_back() {
         "the staged value is dropped once the old one is back"
     );
     let failed = actions(&facade, &app);
-    assert_eq!(failed.len(), 2);
+    assert_eq!(failed.len(), 3);
     assert!(failed.iter().all(|(status, _, _)| status == "IasFailed"), "{failed:?}");
-    assert!(failed[1].1.contains("put the old value of"), "{}", failed[1].1);
-    assert!(!failed[1].1.contains(&new) && !failed[1].1.contains(&old));
+    let report = &failed[2].1;
+    assert!(report.contains("put the old value of"), "{report}");
+    assert!(!report.contains(&new) && !report.contains(&old));
 }
 
 /// An item past its age shows on the fleet screen and in the rotation list, with what the manager rotates and what is
@@ -679,7 +701,7 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
                 "update#VaultItem",
                 json!({ "vaultItemId": text("vaultItemId"), "expectedRevision": text("revision").parse::<i64>().unwrap(),
                         "keyVersion": 1, "wrappedItemKey": text("wrappedItemKey"), "bodyCipher": text("bodyCipher"),
-                        "rotated": rotated }),
+                        "newItemKey": true, "rotated": rotated }),
             )
             .unwrap();
         sys(|| rotate::due::list(&facade, &fleet.environment, moqui_core::user::now_millis()))
@@ -719,13 +741,19 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
     create(
         &facade,
         "moqui.server.instance.InstanceRotation",
-        json!({ "vaultId": fleet.vault.vault_id, "bindingKey": db_password, "lastStatusEnumId": "IasFailed",
+        json!({ "vaultId": fleet.vault.vault_id, "bindingKey": db_password, "lastStatusId": "IasFailed",
                 "lastEndDate": moqui_core::user::now_millis(), "lastActionId": "an-earlier-try" }),
     );
     let (errors, ran) = sys(|| call("rotate#DueCredentials", &[]));
     assert!(errors.is_empty(), "{errors}");
     assert_eq!(ran["heldBackCount"], Value::I64(1), "{ran:?}");
     assert_eq!(ran["askedCount"], Value::I64(0), "{ran:?}");
+    // once for that failure: the next night holds it back without another message
+    assert_eq!(super::notices_of(&facade, "InstanceRotationFailed"), 1);
+    let (errors, ran) = sys(|| call("rotate#DueCredentials", &[]));
+    assert!(errors.is_empty(), "{errors}");
+    assert_eq!(ran["heldBackCount"], Value::I64(1), "{ran:?}");
+    assert_eq!(super::notices_of(&facade, "InstanceRotationFailed"), 1);
 
     // the environment's approver group: an INSTANCE_ADMIN who is not in it is refused, and nothing is asked
     create(
@@ -771,12 +799,432 @@ fn an_item_past_its_age_shows_on_the_fleet_screen() {
         &[("environmentId", &fleet.environment), ("bindingKey", &db_password)],
     );
     assert!(errors.is_empty(), "{errors}");
-    assert_eq!(asked["statusEnumId"], Value::string("IasWaiting"));
+    assert_eq!(asked["statusId"], Value::string("IasWaiting"));
     assert!(!moqui_lib::object::is_empty(&asked["leaseId"]));
     let waiting = to_plain_string(&asked["instanceActionId"]);
     assert_eq!(actions(&facade, &app).len(), 1);
     // let the waiting thread go
     assert!(sys(|| crate::actions::cancel_waiting(&facade, &registry, &waiting, "test over")).unwrap());
+}
+
+/// The operation names the Docker host and the image of each container a login goes into, and machine access keeps to
+/// them: a rotation on another Docker host waits for one approved lease, and goes on unattended after it.
+#[test]
+fn machine_access_keeps_to_the_docker_hosts_and_images_of_before() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "place", FakeEngine::docker());
+    let registry = lease::registry(ctx.factory());
+    let (pg, app) = provisioned(&facade, &mut fleet, &registry, "place");
+    let binding = format!("AppInstance:{app}:dbPassword");
+    let environment = fleet.environment.clone();
+    let planned = || sys(|| rotate::plan(&facade, &environment, std::slice::from_ref(&binding))).unwrap();
+    let before = planned();
+    assert!(!before.machine_access);
+    let host = fleet.host.clone();
+    assert!(
+        before
+            .operation
+            .contains(&format!("on InstanceHost {host} at 127.0.0.1:")),
+        "{}",
+        before.operation
+    );
+    assert_eq!(before.places.len(), 1, "{:?}", before.places);
+    assert_eq!(before.places[0].0, format!("AppInstance:{pg}:admin"));
+
+    // given and turned on: the first use keeps the place, and the next goes there too
+    login(&fleet.vault.maker.user);
+    let grant = moqui_vault_server::machine::ask_grant(
+        &registry,
+        &facade,
+        &environment,
+        &fleet.vault.vault_id,
+        &before.bindings,
+    )
+    .unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &environment,
+        &[("machineAccess", "Y")],
+    );
+    let vault_id = fleet.vault.vault_id.clone();
+    let open = |plan: &rotate::Plan, lease_id: Option<&str>| {
+        let opened = sys(|| {
+            crate::actions::open_authority(
+                &facade,
+                &registry,
+                &environment,
+                &vault_id,
+                plan.machine_access,
+                &plan.bindings,
+                &plan.places,
+                &plan.operation,
+                lease_id,
+            )
+        })
+        .unwrap();
+        sys(|| crate::actions::end_lease(&facade, &registry, &opened));
+        opened.machine
+    };
+    assert!(open(&planned(), None));
+    assert!(planned().machine_access);
+
+    // a look at the server when its Docker host does not tell the image's digests changes neither
+    let mut seen = crate::lifecycle::check_container(&facade, &pg).unwrap().unwrap();
+    seen.repo_digests = None;
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(planned().operation, before.operation);
+    assert!(planned().machine_access);
+
+    // the server's Docker host has another address: another operation, which an approver lets through once
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceHost",
+        "instanceHostId",
+        &host,
+        &[("hostAddress", "localhost")],
+    );
+    let moved = planned();
+    assert_ne!(moved.operation, before.operation);
+    assert!(!moved.machine_access);
+    let lease_id = approved(&mut fleet.vault, &facade, &registry, &moved);
+    assert!(!open(&moved, Some(&lease_id)));
+    assert!(planned().machine_access);
+}
+
+/// Under machine access only the due credentials of the server whose Docker host changed wait for an approver, users and
+/// admin login together; the job asks and tells the administrators, whatever they set, not again before its time, and one
+/// approval lets them go on.
+#[test]
+fn only_the_rotation_whose_docker_host_changed_waits() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "apart", FakeEngine::docker());
+    let registry = lease::registry(ctx.factory());
+    let environment = fleet.environment.clone();
+    let vault_id = fleet.vault.vault_id.clone();
+    let mut bindings_of = |tag: &str| {
+        let (pg, app) = provisioned(&facade, &mut fleet, &registry, tag);
+        let of = [
+            format!("AppInstance:{app}:dbPassword"),
+            format!("AppInstance:{pg}:admin"),
+        ];
+        ([pg, app], of)
+    };
+    let (_, stays) = bindings_of("stays");
+    let (moved, moves) = bindings_of("moves");
+    let all: Vec<String> = stays.iter().chain(&moves).cloned().collect();
+    let planned = |bindings: &[String]| sys(|| rotate::plan(&facade, &environment, bindings)).unwrap();
+    let split = || sys(|| rotate::split_changed(&facade, &environment, all.clone())).unwrap();
+
+    // machine access to all of them, and each login's place kept
+    let before = planned(&all);
+    login(&fleet.vault.maker.user);
+    let grant =
+        moqui_vault_server::machine::ask_grant(&registry, &facade, &environment, &vault_id, &before.bindings).unwrap();
+    fleet.vault.approve(&grant.lease_id);
+    login(&fleet.vault.maker.user);
+    moqui_vault_server::machine::complete_grant(&registry, &facade, &grant.lease_id, Duration::from_secs(5)).unwrap();
+    set_row(
+        &facade,
+        "moqui.server.instance.InstanceEnvironment",
+        "environmentId",
+        &environment,
+        &[("machineAccess", "Y")],
+    );
+    sys(|| moqui_vault_server::machine::note_places(&facade, &environment, &vault_id, &before.places)).unwrap();
+    assert_eq!(split(), (all.clone(), Vec::new()));
+
+    // one server and the instance that uses it are on another Docker host: its user and its admin login wait, the other server's go on
+    let port = field_of(
+        &facade,
+        "moqui.server.instance.InstanceHost",
+        "instanceHostId",
+        &fleet.host,
+        "adminPort",
+    );
+    create(
+        &facade,
+        "moqui.server.instance.InstanceHost",
+        json!({ "instanceHostId": "host-other", "hostTypeId": "docker", "hostProtocol": "http",
+                "hostAddress": "localhost", "adminPort": port }),
+    );
+    for id in &moved {
+        set_row(
+            &facade,
+            crate::common::APP_INSTANCE,
+            "appInstanceId",
+            id,
+            &[("instanceHostId", "host-other")],
+        );
+    }
+    let (go_on, wait) = split();
+    assert_eq!(go_on, stays);
+    assert_eq!(wait.len(), 1, "{wait:?}");
+    assert_eq!(wait[0].bindings, moves);
+    assert!(planned(&go_on).machine_access);
+
+    // the job asks one lease for them, and not again: while it waits, nor once it ended
+    for binding in &moves {
+        sys(|| {
+            let mut row = facade
+                .find(ITEM)
+                .unwrap()
+                .eq("bindingKey", Value::string(binding))
+                .one()
+                .unwrap()
+                .unwrap();
+            let long_ago = moqui_core::user::now_millis() - 4000 * 86_400_000;
+            row.set("rotatedDate", moqui_core::user::stamp_value(long_ago));
+            row.update(&facade).unwrap();
+        });
+    }
+    let leases = || {
+        sys(|| {
+            facade
+                .find("moqui.security.vault.VaultLease")
+                .unwrap()
+                .list()
+                .unwrap()
+                .len()
+        })
+    };
+    let job = || {
+        let (errors, ran) = sys(|| call("rotate#DueCredentials", &[]));
+        assert!(errors.is_empty(), "{errors}");
+        assert_eq!(ran["failedCount"], Value::I64(0), "{ran:?}");
+        assert_eq!(ran["rotatedCount"], Value::I64(0), "{ran:?}");
+        (ran["askedCount"].clone(), ran["waitingCount"].clone())
+    };
+    super::load(&facade, "InstanceTypeData.xml");
+    create(
+        &facade,
+        "moqui.security.UserGroupMember",
+        json!({ "userGroupId": "ADMIN", "userId": fleet.vault.maker.user, "fromDate": 0 }),
+    );
+    let told = || {
+        sys(|| {
+            facade
+                .find("moqui.security.user.NotificationMessage")
+                .unwrap()
+                .eq("topic", Value::string("InstanceRotationWaiting"))
+                .list()
+                .unwrap()
+                .iter()
+                .filter(|message| {
+                    facade
+                        .find("moqui.security.user.NotificationMessageUser")
+                        .unwrap()
+                        .eq(
+                            "notificationMessageId",
+                            message.get("notificationMessageId").unwrap().clone(),
+                        )
+                        .eq("userId", Value::string(&fleet.vault.maker.user))
+                        .one()
+                        .unwrap()
+                        .is_some()
+                })
+                .count()
+        })
+    };
+    login(&fleet.vault.maker.user);
+    let leases_before = leases();
+    assert_eq!(job(), (Value::I64(1), Value::I64(0)));
+    assert_eq!(leases(), leases_before + 1);
+    assert_eq!(told(), 1);
+    assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+    let noted = |since: i64| {
+        moves.iter().all(|binding| {
+            sys(|| rotate::claim::waits_for(&facade, &vault_id, binding, &wait[0].changed, since)).unwrap()
+        })
+    };
+    let now = moqui_core::user::now_millis();
+    assert!(noted(now - 86_400_000));
+    // past its time it is asked and told again
+    assert!(!noted(now + 86_400_000));
+    let waiting = sys(|| {
+        facade
+            .find(ACTION)
+            .unwrap()
+            .eq("statusId", Value::string("IasWaiting"))
+            .one()
+            .unwrap()
+            .unwrap()
+    });
+    let text = |name: &str| crate::common::field(&waiting, name);
+    assert!(
+        sys(|| crate::actions::cancel_waiting(&facade, &registry, &text("instanceActionId"), "its time passed"))
+            .unwrap()
+    );
+    for binding in &moves {
+        sys(|| rotate::claim::release(&facade, &vault_id, binding, &text("leaseId"), None));
+    }
+    assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+    assert_eq!(leases(), leases_before + 1);
+    assert_eq!(told(), 1);
+
+    // one that is rotated by hand meanwhile does not wait, and the other does until it is rotated too
+    let until = moqui_core::user::now_millis() + 60_000;
+    let under_way = |binding: &str| sys(|| rotate::claim::under_way(&facade, &vault_id, binding)).unwrap();
+    for binding in &moves {
+        assert!(!under_way(binding));
+        assert_eq!(job(), (Value::I64(0), Value::I64(1)));
+        sys(|| rotate::claim::claim(&facade, &vault_id, binding, "by hand", until)).unwrap();
+        assert!(under_way(binding));
+    }
+    assert_eq!(job(), (Value::I64(0), Value::I64(0)));
+    assert_eq!(leases(), leases_before + 1);
+    for binding in &moves {
+        sys(|| rotate::claim::release(&facade, &vault_id, binding, "by hand", None));
+    }
+
+    // one approval of either lets both go on
+    let one = planned(&moves[..1]);
+    let lease_id = approved(&mut fleet.vault, &facade, &registry, &one);
+    let opened = sys(|| {
+        crate::actions::open_authority(
+            &facade,
+            &registry,
+            &environment,
+            &vault_id,
+            one.machine_access,
+            &one.bindings,
+            &one.places,
+            &one.operation,
+            Some(&lease_id),
+        )
+    })
+    .unwrap();
+    sys(|| crate::actions::end_lease(&facade, &registry, &opened));
+    assert_eq!(split(), (all, Vec::new()));
+}
+
+/// An instance's image is what its host tells of its container: the registry digest, or the id of an image from no
+/// registry. What the host does not tell is not known, and never the image of the container before.
+#[test]
+fn an_instances_image_is_only_what_its_host_tells() {
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut fleet = fleet(&facade, "told", FakeEngine::docker());
+    let registry = lease::registry(ctx.factory());
+    let (pg, _) = provisioned(&facade, &mut fleet, &registry, "told");
+    let kept = || {
+        field_of(
+            &facade,
+            "moqui.server.instance.AppInstanceObserved",
+            "appInstanceId",
+            &pg,
+            "imageHash",
+        )
+    };
+    let mut seen = crate::lifecycle::check_container(&facade, &pg).unwrap().unwrap();
+    let digest = seen.repo_digests.as_ref().unwrap()[0].clone();
+    assert_eq!(kept(), digest);
+
+    // tagged from another repository as well, whose digest the host names first: the instance's own image name counts
+    let image_id = field_of(
+        &facade,
+        crate::common::APP_INSTANCE,
+        "appInstanceId",
+        &pg,
+        "instanceImageId",
+    );
+    let named = field_of(&facade, crate::common::IMAGE, "instanceImageId", &image_id, "imageName");
+    let own = format!("{}@sha256:{}", crate::plan::repository(&named), "ab".repeat(32));
+    let other = format!("registry.example.com/other@sha256:{}", "cd".repeat(32));
+    seen.repo_digests = Some(vec![other, own.clone()]);
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), own);
+    seen.repo_digests = Some(vec![digest.clone()]);
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+
+    seen.repo_digests = None;
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), digest);
+    let mut row = crate::plan::instance(&facade, &pg).unwrap();
+    crate::lifecycle::took_container(&mut row, "another");
+    crate::common::store_detail(&facade, &row).unwrap();
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), "");
+    seen.repo_digests = Some(Vec::new());
+    crate::lifecycle::observe(&facade, &pg, Some(&seen)).unwrap();
+    assert_eq!(kept(), seen.image_id);
+}
+
+/// The place of a login is the image's repository on the Docker host, the same for its tag, its digest, the full name
+/// some engines give and the id of an image from no registry; a registry login's is the Docker host that pulls.
+#[test]
+fn a_place_is_the_same_however_the_image_is_named() {
+    use crate::plan::{Destination, RunImage};
+    let (ctx, facade) = setup();
+    let _guard = ctx.enter();
+    let mut host = facade.make_value("moqui.server.instance.InstanceHost").unwrap();
+    host.set("instanceHostId", Value::string("h1"));
+    host.set("hostAddress", Value::string("docker.example.com"));
+    let id = format!("sha256:{}", "ab".repeat(32));
+    let place = |reference: &str, named: &str| {
+        let image = RunImage::new(reference, named);
+        Destination::in_container("b", "app", &host, &image).place.unwrap()
+    };
+    let expected = place("postgres:18", "postgres:18");
+    assert!(expected.starts_with("container of postgres on InstanceHost h1 at docker.example.com:"));
+    for reference in [
+        id.clone(),
+        format!("postgres@{id}"),
+        format!("docker.io/library/postgres@{id}"),
+    ] {
+        assert_eq!(place(&reference, "postgres:18"), expected, "{reference}");
+    }
+    assert_ne!(place("registry.example.com:5000/postgres:18", "postgres:18"), expected);
+
+    let mut image = facade.make_value("moqui.server.instance.InstanceImage").unwrap();
+    image.set("instanceImageId", Value::string("i1"));
+    image.set("registryLocation", Value::string("https://registry.example.com/"));
+    let login = Destination::registry_login(&image, &host);
+    assert_eq!(login.binding, "InstanceImage:i1:registry");
+    assert!(login
+        .to
+        .starts_with("registry.example.com by InstanceHost h1 at docker.example.com:"));
+    assert!(login
+        .place
+        .unwrap()
+        .ends_with(login.to.trim_start_matches("registry.example.com ")));
+}
+
+/// The operation holds the whole list when it fits a lease; a longer one is cut to whole items, with how many more and
+/// the digest of the full list, and stays one line.
+#[test]
+fn an_operation_names_every_destination_or_the_digest_of_them() {
+    use crate::plan::{operation_text, Destination};
+    let to = |index: usize| {
+        Destination::new(
+            format!("AppInstance:app-{index}:dbPassword"),
+            format!("db-{index}.example.com:5432"),
+        )
+    };
+    let short = operation_text("rotate 2 credentials", &[to(1), to(2)], &[]).unwrap();
+    assert_eq!(
+        short,
+        "rotate 2 credentials; AppInstance:app-1:dbPassword to db-1.example.com:5432, \
+         AppInstance:app-2:dbPassword to db-2.example.com:5432"
+    );
+    let many: Vec<Destination> = (0..40).map(to).collect();
+    let long = operation_text("rotate 40 credentials", &many, &[]).unwrap();
+    assert!(long.len() <= 255, "{long}");
+    assert!(
+        long.starts_with("rotate 40 credentials; AppInstance:app-0:dbPassword to db-0.example.com:5432, "),
+        "{long}"
+    );
+    assert!(long.contains(" more (sha256 ") && !long.contains('\n'), "{long}");
+    assert_eq!(long, operation_text("rotate 40 credentials", &many, &[]).unwrap());
+    let mut last = many;
+    last[39] = to(41);
+    assert_ne!(long, operation_text("rotate 40 credentials", &last, &[]).unwrap());
 }
 
 /// One rotation of an item at a time, and only from the revision it read: a binding another rotation holds is refused
@@ -850,7 +1298,7 @@ fn a_rotation_is_one_at_a_time_and_keeps_a_value_it_cannot_take_back() {
             .find(ACTION)
             .unwrap()
             .eq("appInstanceId", Value::string(&app))
-            .eq("statusEnumId", Value::string("IasWaiting"))
+            .eq("statusId", Value::string("IasWaiting"))
             .one()
             .unwrap()
             .map(|row| crate::common::field(&row, "instanceActionId"))

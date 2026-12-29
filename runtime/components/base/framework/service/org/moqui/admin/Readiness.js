@@ -20,6 +20,7 @@ const lib = ec.resource.script("component://framework/service/org/moqui/admin/Co
 const calls = ec.resource.script("component://framework/service/org/moqui/admin/AdminCalls.js")
 const refusals = ec.resource.script("component://framework/service/org/moqui/Refusals.js")
 const {find, one, rows, ms, text} = lib
+const {nowMillis: nowMs} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 
 const PROVIDER = "moqui.server.ReadinessProvider"
 const REFRESH = "moqui.server.RefreshOperation"
@@ -34,7 +35,6 @@ const stateColors = {failed: "negative", unavailable: "grey-8", warning: "warnin
 const refusalCodes = ["PERMISSION_DENIED", "ORGANIZATION_DENIED", "ACCESS_DENIED", "RECORD_UNAVAILABLE", "STORE_UNAVAILABLE"]
 const refusalText = /authority is required|is not available|may not read|is not authorized|\b[A-Z][A-Z0-9_]{2,} is required/
 
-const nowMs = () => ms(ec.user.nowTimestamp)
 const timeText = value => (value == null ? "" : ec.l10n.format(value, "yyyy-MM-dd HH:mm"))
 const permitted = permission => !permission || ec.user.hasPermission(permission)
 // a caller without the right is refused with a 403, a refresh no row registers with a 400 (Refusals.js), never a fault
@@ -270,6 +270,40 @@ const instanceChecks = {
                   )
         ]
     },
+    // the mails of a lost second factor's recovery (FactorRecovery.js canMail): a server does nothing by mail that it cannot send
+    "admin.recoveryMail": () => {
+        const recovery = ec.resource.script("component://framework/service/org/moqui/impl/FactorRecovery.js")
+        const title = "Second factor recovery mail"
+        const warning = (code, message, more) => [check("admin.recoveryMail", title, "warning", code, message, more)]
+        if (!recovery.canMail())
+            return warning(
+                "RECOVERY_MAIL",
+                ec.l10n.localize("Each FACTOR_RECOVERY email template needs a From address and a mail server with an SMTP host. Until then customers cannot replace a lost second factor themselves, and nobody is told that an administrator recovers theirs.")
+            )
+        if (!recovery.ownPageUrl())
+            return warning(
+                "RECOVERY_LINK",
+                ec.l10n.localize("The mail that tells a user of a recovery has no link to cancel it, since this server knows no public address of its own. Set the FACTOR_RECOVERY_NOTICE template's web host name, or the webapp's host.")
+            )
+        return [ready("admin.recoveryMail", title, ec.l10n.localize("The mails of a second factor's recovery can be sent"))]
+    },
+    // the mails about an account's own sign-in (AccountNotice.js): without them the notice in the application is the only one
+    "admin.accountNoticeMail": () => {
+        const title = "Account notice mail"
+        const {enabled, tellsByMail} = ec.resource.script("component://framework/service/org/moqui/impl/AccountNotice.js")
+        if (!enabled()) return [ready("admin.accountNoticeMail", title, ec.l10n.localize("Account notices are turned off"))]
+        return [
+            tellsByMail()
+                ? ready("admin.accountNoticeMail", title, ec.l10n.localize("The mails about an account's sign-in can be sent"))
+                : check(
+                      "admin.accountNoticeMail",
+                      title,
+                      "warning",
+                      "ACCOUNT_NOTICE_MAIL",
+                      ec.l10n.localize("The ACCOUNT_NOTICE email template needs a From address and a mail server with an SMTP host. Until then nobody is told by mail of a locked account, a changed password or address, or a new key to their account.")
+                  )
+        ]
+    },
     "admin.reportAlertTopic": () => {
         const topic = one("moqui.security.user.NotificationTopic", {topic: "ReportAlert"})
         if (!topic)
@@ -288,7 +322,8 @@ const instanceChecks = {
                 : ready("admin.reportAlertTopic", "Report alerts", ec.l10n.localize("Report alerts are sent to their recipients"))
         ]
     },
-    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no authentication factor in date: counted
+    // a member of ADMIN or of a *_ADMIN group, enabled and not ended, with no second factor of their own that a sign-in asks
+    // for (crates/moqui-core/src/user/factor.rs sign_in_factors): counted
     "admin.adminFactors": () => {
         const now = nowMs()
         const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
@@ -309,22 +344,7 @@ const instanceChecks = {
                   row => row.disabled !== "Y" && (ms(row.terminateDate) ?? Infinity) > now
               )
             : []
-        const withFactor = new Set(
-            accounts.length
-                ? Array.from(
-                      find("moqui.security.UserAuthcFactor")
-                          .condition(
-                              "userId",
-                              "in",
-                              accounts.map(row => row.userId)
-                          )
-                          .list()
-                  )
-                      .filter(inDate)
-                      .map(row => row.userId)
-                : []
-        )
-        const missing = accounts.filter(row => !withFactor.has(row.userId)).length
+        const missing = accounts.filter(row => !ec.user.signInFactors(row.userId).factorIds.length).length
         return [
             missing
                 ? check(
@@ -341,6 +361,84 @@ const instanceChecks = {
                       )
                   )
                 : ready("admin.adminFactors", "Administrator factors", ec.l10n.localize("Every administrator has a second sign-in factor"))
+        ]
+    },
+    // while an open account is a guarded one (GUARDED_ACCOUNT, docs/ai/Guarded-Accounts.md) no text goes to an embedding model
+    // outside this server, so with no other the documents of semantic search wait. Open as the server reads it
+    // (crates/moqui-core user/models.rs): a lock after failed sign-ins ends by itself.
+    "admin.guardedEmbedding": () => {
+        const [key, title] = ["admin.guardedEmbedding", "Search by meaning"]
+        if (!switchOnText(ec.factory.getConfValue("search-facade/semantic@enabled")))
+            return [ready(key, title, ec.l10n.localize("Off: nothing is embedded for search"))]
+        if (ec.search.hasEmbedder()) return [ready(key, title, ec.l10n.localize("An embedding model may read the documents"))]
+        const now = nowMs()
+        const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
+        const groupIds = rows("moqui.security.UserGroupPermission", {userPermissionId: "GUARDED_ACCOUNT"}).filter(inDate).map(row => row.userGroupId)
+        const userIds = groupIds.length
+            ? Array.from(find("moqui.security.UserGroupMember").condition("userGroupId", "in", groupIds).list()).filter(inDate).map(row => row.userId)
+            : []
+        const guarded = userIds.length
+            ? Array.from(find("moqui.security.UserAccount").condition("userId", "in", userIds).list()).some(
+                  row => (row.disabled !== "Y" || row.disabledDateTime) && (ms(row.terminateDate) ?? Infinity) > now
+              )
+            : false
+        return [
+            guarded
+                ? check(key, title, "warning", "GUARDED_EMBEDDING_WAITS",
+                      ec.l10n.localize("Documents wait for an embedding model on this server, as there is a child's or another guarded account"))
+                : ready(key, title, ec.l10n.localize("No guarded account keeps documents from being embedded"))
+        ]
+    },
+    // the accounts that owe a second factor and have none a sign-in takes, since the conf turned a kind off
+    // (login@email-codes, login@phone-codes): they cannot sign in until an administrator recovers them. Looked for among
+    // those with a factor of a kind that is off and, with emailed codes off, those with a phone's (one not confirmed yet is
+    // no factor) and the members of a group that requires one.
+    "admin.usableFactors": () => {
+        const key = "admin.usableFactors"
+        const title = "Second factors in use"
+        const {emailCodes, phoneCodes} = ec.user.loginRules
+        const off = [emailCodes ? null : "UafEmail", phoneCodes ? null : "UafSms"].filter(kind => kind)
+        if (!off.length) return [ready(key, title, ec.l10n.localize("Every kind of second factor may be used"))]
+        const now = nowMs()
+        const inDate = row => (ms(row.fromDate) ?? -Infinity) <= now && (ms(row.thruDate) ?? Infinity) > now
+        const userIds = new Set(
+            Array.from(find("moqui.security.UserAuthcFactor").condition("factorTypeEnumId", "in", emailCodes ? off : ["UafEmail", "UafSms"]).list())
+                .filter(inDate)
+                .map(row => row.userId)
+        )
+        const requiring = emailCodes ? [] : rows("moqui.security.UserGroup", {requireAuthcFactor: "Y"}).map(row => row.userGroupId)
+        // everybody is in ALL_USERS, whose members have no rows
+        const everyone = requiring.includes("ALL_USERS")
+        if (requiring.length && !everyone)
+            for (const row of find("moqui.security.UserGroupMember").condition("userGroupId", "in", requiring).list())
+                if (inDate(row)) userIds.add(row.userId)
+        const accounts = find("moqui.security.UserAccount")
+        if (!everyone) accounts.condition("userId", "in", userIds.size ? Array.from(userIds) : ["_NA_"])
+        // a count that says enough: a server of many customers is not read through
+        const most = 1000
+        const found = Array.from(accounts.selectFields(["userId", "disabled", "terminateDate"]).limit(most).list()).filter(
+            row => row.disabled !== "Y" && (ms(row.terminateDate) ?? Infinity) > now
+        )
+        const shut = found.filter(row => {
+            const asked = ec.user.signInFactors(row.userId)
+            return asked.required && !asked.factorIds.length && !asked.accountEmail
+        }).length
+        return [
+            shut
+                ? check(
+                      key,
+                      title,
+                      "warning",
+                      "FACTOR_KIND_OFF",
+                      ec.resource.expand(
+                          shut === 1
+                              ? "${count} account owes a second factor and has none that is taken here: it cannot sign in until its factor is recovered"
+                              : "${count} accounts owe a second factor and have none that is taken here: they cannot sign in until their factor is recovered",
+                          "",
+                          {count: shut}
+                      )
+                  )
+                : ready(key, title, ec.l10n.localize("Every account that owes a second factor has one that is taken here"))
         ]
     },
     // failing runs of the last day, with the list of them as the fix place
@@ -581,6 +679,8 @@ function readiness(p) {
     lib.signedIn()
     // the providers the caller may read; one whose permission the caller lacks is omitted, from the owners' names too
     const readable = registered(PROVIDER, "providerKey").filter(row => permitted(row.requiredPermission))
+    // Select before calling an owner. A provider key or scope alone never opts into an expensive read.
+    const expensiveOnly = p.expensiveOnly === true || p.expensiveOnly === "true" || p.expensiveOnly === "Y"
     const providers = readable.filter(
         row =>
             (!p.providerKey || row.providerKey === p.providerKey) &&
@@ -605,6 +705,7 @@ function readiness(p) {
     const failedProviders = []
     // the providers whose service refused the caller: left out of the checks and of the owners and groups offered
     const refused = new Set()
+    let hasExpensive = false
     for (const provider of providers) {
         // a provider that takes none of the scope asked for has nothing of it: left out; one that takes a scope is not
         // the instance's own, and is left out when only those are asked for
@@ -612,6 +713,8 @@ function readiness(p) {
         const taken = scoped.filter(name => asked.includes(name))
         if (asked.length && !taken.length) continue
         if (instanceOnly && scoped.length) continue
+        if (provider.expensive === "Y") hasExpensive = true
+        if ((provider.expensive === "Y") !== expensiveOnly) continue
         let found
         try {
             const parameters = Object.fromEntries(taken.map(name => [name, scope[name]]))
@@ -649,13 +752,19 @@ function readiness(p) {
             state: presented.reduce((worst, row) => (stateOrder[row.state] < stateOrder[worst] ? row.state : worst), "ready")
         })
     }
-    const shown = p.state ? checks.filter(row => row.state === p.state) : checks
+    const shown =
+        p.state === "notReady"
+            ? checks.filter(row => row.state !== "ready")
+            : p.state
+              ? checks.filter(row => row.state === p.state)
+              : checks
     // the owners and groups offered are those of the providers the caller may read, whatever the find narrowed to, less
     // those whose service refused the caller here (a provider the find left out is not asked, so it stays offered)
     const offered = readable.filter(row => !refused.has(row.providerKey))
     const offeredGroups = new Set(offered.map(row => row.healthGroupEnumId))
     return {
         checks: shown,
+        hasExpensive,
         providers: answered,
         failedProviders: failedProviders.map(name => (name ? ec.l10n.localize(name) : name)),
         checkedText: context.checkedText,
@@ -772,12 +881,17 @@ function cardsOf(backupCoverage) {
 function overview(p) {
     requireOverview()
     const found = readiness({scopeParameters: p.scopeParameters})
-    const attention = found.checks
-        .filter(row => row.state !== "ready")
-        .sort((a, b) => stateOrder[a.state] - stateOrder[b.state])
-        .slice(0, 10)
+    const notReady = found.checks.filter(row => row.state !== "ready")
+    const attention = notReady.sort((a, b) => stateOrder[a.state] - stateOrder[b.state]).slice(0, 10)
     const backup = found.checks.find(row => row.checkKey === "admin.backup.job")
-    return {attention, cards: cardsOf(backup?.coverage), failedProviders: found.failedProviders, checkedText: found.checkedText}
+    return {
+        attention,
+        notReadyCount: notReady.length,
+        hasExpensive: found.hasExpensive,
+        cards: cardsOf(backup?.coverage),
+        failedProviders: found.failedProviders,
+        checkedText: found.checkedText
+    }
 }
 // get#HealthCards: the health cards alone, with no provider run (Health's header shows the sign-in failures). A reader of
 // the overview's (ADMIN_OVERVIEW_VIEW).
@@ -825,7 +939,7 @@ function screenOpens(location, authzRows) {
         const grants = authzRows.filter(row => {
             if (row.nameIsPattern !== "Y") return row.artifactName === step
             try {
-                return new RegExp("^(?:" + row.artifactName + ")$").test(step)
+                return StringUtilities.regexTest("^(?:" + row.artifactName + ")$", step)
             } catch (error) {
                 return false
             }
@@ -871,7 +985,6 @@ function settings(p) {
     const wanted = text(p.text)
     if (wanted && entries.length) {
         const factory = ec.entity.conditionFactory
-        const like = "%" + wanted.replace(/[\\%_]/g, character => "\\" + character) + "%"
         const matching = new Set(
             Array.from(
                 find(SETTINGS)
@@ -883,7 +996,7 @@ function settings(p) {
                     .condition(
                         factory.makeCondition(
                             ["title", "description", "ownerApp", "configuredBy"].map(field =>
-                                factory.makeCondition(field, "like", like).ignoreCase()
+                                factory.makeCondition(field, "contains", wanted).ignoreCase()
                             ),
                             "or"
                         )
@@ -966,6 +1079,7 @@ function supportSummary(p) {
         readinessSection = {
             available: true,
             checkedText: found.checkedText,
+            hasExpensive: found.hasExpensive,
             failedProviders: found.failedProviders,
             counts: Object.fromEntries(
                 Object.keys(states).map(state => [state, found.checks.filter(row => row.state === state).length])
@@ -1092,6 +1206,8 @@ function supportSummary(p) {
 const operations = {readiness, requestRefresh, overview, healthCards, settings, instanceSetup, supportSummary}
 ;({
     telemetryCheck,
+    // whether outgoing mail has a server, as the server itself asks it (ServiceStatus.js), with no caller check
+    mailServerSet: () => instanceChecks["admin.mailServer"]().every(row => row.state === "ready"),
     execute: (op, parameters) => {
         if (!operations[op]) throw new Error("Unknown readiness operation " + op)
         return operations[op](parameters)

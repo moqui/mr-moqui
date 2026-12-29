@@ -18,6 +18,7 @@ const REC = P + "REC"
 const ROOT = "dbresource://moqui/call/recording/" + REC
 const EXPORT = "moqui.call.CallRecordingExport"
 const CROWD = P + "CROWD"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -78,6 +79,7 @@ spec({
             if (!sys(() => ec.entity.find("moqui.security.UserAccount").condition("userId", userId).one()))
                 make("moqui.security.UserAccount", {userId, username: username(userId), userFullName: "Export " + userId.slice(P.length), disabled: "N"})
         }
+        sys(() => callAccess.grant(OWNER))
         make("moqui.call.CallSession", {callSessionId: SESSION, kindEnumId: "CskGroup", statusId: "CssEnded", startedByUserId: OWNER})
         const roles = {[OWNER]: "CprHost", [HOST]: "CprHost", [GUEST]: "CprMember"}
         for (const [userId, roleEnumId] of Object.entries(roles))
@@ -183,6 +185,31 @@ feature("compose#Recording is only for a caller that checked the recording's acc
     then({enabled, internal}) {
         enabled.reasonCode == "notAllowed" || !!enabled.thrown
         internal.reasonCode == "notAvailable"
+    }
+})
+
+feature("a pending export wakes the drain as its requester and reaches the media availability check", {
+    when() {
+        const callRecordingExportId = P + "WAKE"
+        make(EXPORT, {callRecordingExportId, callRecordingId: REC, userId: OWNER, exportKind: "video", layout: "grid",
+            format: "webm", statusId: "CrePending", progress: 0, durationMs: 60000, createdDate: ec.user.nowTimestamp})
+        const job = () => sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", callRecordingExportId).one())
+        ec.user.internalLoginUser(username(OWNER))
+        ec.artifactExecution.push("component://basic-comms/screen/BasicComms.xml", "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+        try {
+            call("org.moqui.call.CallRecordingServices.wake#RecordingExport", {callRecordingExportId})
+        } finally {
+            ec.artifactExecution.pop()
+        }
+        const until = Date.now() + 5000
+        while (["CrePending", "CreRunning"].includes(job()?.statusId) && Date.now() < until) sleep(20)
+        const row = job()
+        sys(() => ec.entity.find(EXPORT).condition("callRecordingExportId", callRecordingExportId).deleteAll())
+        return {statusId: row.statusId, reasonCode: row.reasonCode}
+    },
+    then({statusId, reasonCode}) {
+        statusId == "CreFailed"
+        reasonCode == "notAvailable"
     }
 })
 

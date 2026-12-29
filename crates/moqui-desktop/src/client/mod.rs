@@ -168,8 +168,8 @@ impl ClientHost for DesktopHost {
     }
 
     fn socket_event(&self, page: &str, id: u64, event: &Value) {
-        if let Some(window) = self.app.get_webview_window(page) {
-            let _ = window.eval(format!(
+        if let Some(webview) = self.app.get_webview(page) {
+            let _ = webview.eval(format!(
                 "window.__moquiSocketEvent && window.__moquiSocketEvent({id}, {event})"
             ));
         }

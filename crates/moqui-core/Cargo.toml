@@ -19,6 +19,8 @@ inventory = { workspace = true }
 moqui-lib = { workspace = true }
 moqui-db = { workspace = true }
 moqui-entity = { workspace = true }
+# A file from outside read by another run of this executable (src/apart, ASVS 15.2.5).
+moqui-helper = { workspace = true, features = ["apart", "confine"] }
 encoding_rs = { workspace = true }
 tracing = { workspace = true }
 arc-swap = { workspace = true }
@@ -61,7 +63,9 @@ rcgen = { workspace = true, optional = true }
 ironcalc = { workspace = true, optional = true }
 calamine = { workspace = true, optional = true }
 # The ods guard reads content.xml before calamine opens it (service/spreadsheet_guard.rs); the version calamine links.
-quick-xml = { workspace = true, optional = true }
+quick-xml = { workspace = true }
+mail-parser = { workspace = true }
+csv = { workspace = true }
 zip = { workspace = true }
 image = { workspace = true, optional = true }
 heifer = { workspace = true, optional = true }
@@ -110,7 +114,7 @@ image = ["dep:image"]
 heic = ["image", "dep:heifer", "dep:heifer-isobmff", "dep:moxcms"]
 # The xlsx render mode, org.moqui.resource.SpreadsheetServices and moqui_core::workbook: calamine reads, the IronCalc
 # engine writes and calculates (plans/archive/IronCalc-DB.md).
-xlsx = ["dep:ironcalc", "dep:calamine", "dep:quick-xml"]
+xlsx = ["dep:ironcalc", "dep:calamine"]
 # ec.resource.readSqlite: SQL over an uploaded SQLite file (docs/dev/Fast-Bulk-Import.md).
 sqlite = ["dep:rusqlite"]
 # moqui_core::testing, the in-memory entity facade, and the test helpers of the crates on this one (moqui-llm,

@@ -18,7 +18,7 @@
         ]]></script>
     </actions>
     <widgets>
-        <form-list name="LinkList" list="itemList" paginate="false">
+        <form-list name="LinkList" list="itemList" paginate="false" skip-form="false">
             <field name="itemId"><default-field><display/></default-field></field>
             <field name="name"><default-field><display/></default-field></field>
             <field name="detail"><default-field>

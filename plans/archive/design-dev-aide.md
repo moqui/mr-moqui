@@ -132,7 +132,7 @@ the risks and open questions (20), and the Dev AIDE with a group server (21).
 | Tasks | `dev/Tasks` | XML, tui | My tasks from the task source, opened in the project app (§14) |
 | Settings | `dev/Settings` | XML | Roots, editor, git, task sources and apps |
 
-This menu was replaced by the HEMP process of [Dev-HEMP §4](../Dev-HEMP.md#4-the-menu-by-process): Home became the
+This menu was replaced by the HEMP process of [Dev-HEMP §4](Dev-HEMP.md#4-the-menu-by-process): Home became the
 Overview, and Entities, Data, Screens, Services, ECA Rules and Customizations moved under Technical Design and
 Implementation.
 

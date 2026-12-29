@@ -72,3 +72,23 @@ fn a_screenshot_stays_lossless_and_a_photo_is_a_jpeg() {
 fn a_build_with_no_decoder_says_so() {
     assert!(render(b"", 1568).unwrap_err().to_string().contains("image feature"));
 }
+
+/// Reading a size holds little: a color profile of zeros, some kilobytes in the file, would be inflated whole.
+#[cfg(feature = "image")]
+#[test]
+fn a_size_is_read_without_a_profile_that_inflates() {
+    use ::image::{codecs::png::PngEncoder, ExtendedColorType, ImageDecoder, ImageEncoder};
+
+    let written = |profile: usize| {
+        let mut out = Vec::new();
+        let mut encoder = PngEncoder::new(&mut out);
+        encoder.set_icc_profile(vec![0; profile]).unwrap();
+        encoder.write_image(&[0; 48], 4, 4, ExtendedColorType::Rgb8).unwrap();
+        out
+    };
+    let held = |file: &[u8]| header(file).unwrap().icc_profile().unwrap().map(|p| p.len());
+    let (small, large) = (written(4096), written(20 << 20));
+    assert!(large.len() < 1 << 20);
+    assert_eq!((held(&small), held(&large)), (Some(4096), None));
+    assert_eq!((size_of(&small), size_of(&large)), (Some((4, 4)), Some((4, 4))));
+}

@@ -35,6 +35,7 @@ fn rows(count: usize) -> SheetRows {
 fn opening(user: &str, count: usize) -> Opening {
     Opening {
         user_id: user.to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,
@@ -204,6 +205,60 @@ fn a_saved_documents_room_is_shared_by_its_scope_and_dropped_when_its_last_membe
     rooms.make_shared(&scratch_id, &id, 0);
     assert!(rooms.get("alice", &scratch_id).is_none());
     assert!(lock(&rooms.get("alice", &id).unwrap()).shared);
+}
+
+/// A thread that panics while it has the room: what an edit or a calculation that fails leaves.
+fn fail_in(room: &SharedRoom) {
+    let room = Arc::clone(room);
+    let failed = std::thread::spawn(move || {
+        let _held = lock(&room);
+        // as a panic does, without its message in the output
+        std::panic::resume_unwind(Box::new(()));
+    })
+    .join();
+    assert!(failed.is_err());
+}
+
+#[test]
+fn a_room_goes_on_after_a_calculation_that_failed() {
+    let rooms = Rooms::default();
+    // a scratch room's edits are nowhere else: its workbook is loaded again, and calculates
+    let scratch = rooms.open(opening("alice", 5)).unwrap();
+    let scratch_id = lock(&scratch).id.clone();
+    let input = |cell: (i32, i32), value: &str| json!({"op": "input", "sheet": 1, "row": cell.0, "column": cell.1, "value": value});
+    let add = [json!({"op": "addSheet"}), input((1, 1), "4"), input((1, 2), "=A1*2")];
+    lock(&scratch).edit("alice", &add, true).unwrap();
+    fail_in(&scratch);
+    let scratch = rooms.get("alice", &scratch_id).unwrap();
+    mend(&scratch).unwrap();
+    assert!(!scratch.is_poisoned());
+    lock(&scratch).edit("alice", &[input((1, 1), "5")], true).unwrap();
+    assert_eq!(lock(&scratch).model.get_formatted_cell_value(1, 1, 2).unwrap(), "10");
+
+    // one that fails again right after it is not mended another time: its caller closes it
+    fail_in(&scratch);
+    assert!(mend(&scratch).is_err());
+    assert!(scratch.is_poisoned());
+    lock(&scratch).mended = Some((Instant::now().checked_sub(MENDED_FOR).unwrap(), true));
+    mend(&scratch).unwrap();
+    // nor is one that failed as it was mended
+    fail_in(&scratch);
+    lock(&scratch).mended = Some((Instant::now().checked_sub(MENDED_FOR).unwrap(), false));
+    assert!(mend(&scratch).is_err());
+
+    // a saved document's is closed, and its people open the document anew
+    let id = document_room_id("doc-1", None, "scope-a");
+    let shared = || Opening {
+        shared: Some((id.clone(), 4)),
+        definition_id: Some("doc-1".to_string()),
+        ..opening("alice", 3)
+    };
+    let first = rooms.open(shared()).unwrap();
+    fail_in(&first);
+    assert!(rooms.get("alice", &id).is_none());
+    let again = rooms.open(shared()).unwrap();
+    assert!(!Arc::ptr_eq(&first, &again));
+    assert!(rooms.get("alice", &id).is_some());
 }
 
 #[test]
@@ -832,4 +887,82 @@ fn ops_after_a_sheet_moves_in_one_edit_are_not_named_against_the_sheets_before_i
         json!({"op": "input", "sheet": 1, "row": 2, "column": 1, "value": "=SUM(Orders!$B$2:$B$6)"}),
     ]);
     assert_eq!(named[0]["value"], "=SUM(Orders[amount])");
+}
+
+/// `calc@max-ms` (here the room's own limit): a slow calculation holds the room no longer than the limit. Another editor of the same room waits for
+/// it no longer than that, the formulas done in time keep their values, and only those not done hold `#CALC!`, named
+/// by the room; a later edit of other cells calculates none of them again.
+#[test]
+fn a_slow_calculation_holds_another_editor_no_longer_than_its_limit() {
+    let rooms = Rooms::default();
+    let room = rooms.open(opening("alice", 20_000)).unwrap();
+    // its own limit, as calc@max-ms="300" would be
+    lock(&room).hold_to(Duration::from_millis(300));
+    lock(&room)
+        .edit(
+            "alice",
+            &[
+                json!({"op": "addSheet"}),
+                json!({"op": "input", "sheet": 1, "row": 1, "column": 1, "value": "=1+1"}),
+            ],
+            false,
+        )
+        .unwrap();
+    // 20,000 sums of 20,000 rows each: some seconds of work, the engine's optimized build too
+    let sums: Vec<Vec<String>> = (0..5000)
+        .map(|_| vec!["=SUM(Orders!B2:B20001)".to_string(); 4])
+        .collect();
+    let slow_room = Arc::clone(&room);
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let slow = std::thread::spawn(move || {
+        let mut room = lock(&slow_room);
+        locked_tx.send(()).unwrap();
+        let started = Instant::now();
+        room.edit(
+            "alice",
+            &[json!({"op": "paste", "sheet": 1, "row": 2, "column": 2, "rows": sums})],
+            false,
+        )
+        .unwrap();
+        started.elapsed()
+    });
+    locked_rx.recv().unwrap();
+    // the other editor waits for the room while the slow one calculates
+    let asked = Instant::now();
+    let mut other = lock(&room);
+    let waited = asked.elapsed();
+    other
+        .edit(
+            "bob",
+            &[json!({"op": "input", "sheet": 1, "row": 1, "column": 3, "value": "=A1*10"})],
+            false,
+        )
+        .unwrap();
+    let took = slow.join().unwrap();
+    assert!(took < Duration::from_secs(3), "the slow edit took {took:?}");
+    assert!(waited < Duration::from_secs(3), "the other editor waited {waited:?}");
+    let cell = |row, column| other.model().get_formatted_cell_value(1, row, column).unwrap();
+    assert_eq!(cell(1, 1), "2");
+    assert_eq!(cell(1, 3), "20");
+    let late = other.late_cells();
+    assert!(!late.is_empty() && late.len() < 20_000, "{} late", late.len());
+    // a sum done in time has its value, one not done says so
+    let sum: i64 = (1..=20_000).map(|row| row * 10).sum();
+    assert_eq!(cell(2, 2), format!("{sum}"));
+    assert!(!late.iter().any(|name| name.ends_with("!B2")), "{late:?}");
+    // the last named is one of the sums, in B to E, and holds the error
+    let sheet = other.model().workbook.worksheets[1].name.clone();
+    assert!(
+        late.iter().all(|name| name.starts_with(&format!("{sheet}!"))),
+        "{late:?}"
+    );
+    let last = late
+        .last()
+        .unwrap()
+        .trim_start_matches(&format!("{sheet}!"))
+        .to_string();
+    let column = i32::from(last.as_bytes()[0] - b'A' + 1);
+    let row: i32 = last[1..].parse().unwrap();
+    assert!((2..=5).contains(&column) && (2..=5001).contains(&row), "{last}");
+    assert_eq!(cell(row, column), "#CALC!");
 }

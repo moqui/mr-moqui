@@ -29,7 +29,7 @@ along with this software (see the LICENSE.md file). If not, see
         <index name="NAMED_LOCK_EXPIRE"><index-field name="leaseExpireDate"/></index>
     </entity>
 
-    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="nontransactional" cache="never">
+    <entity entity-name="Visit" package="moqui.server" sequence-bank-size="100" use="logging" cache="never">
         <field name="visitId" type="id" is-pk="true"/>
         <field name="visitorId" type="id"/>
         <field name="userId" type="id"/>
@@ -65,6 +65,8 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" title="ClientIpCountry" related="moqui.basic.Geo">
             <key-map field-name="clientIpCountryGeoId" related="geoId"/></relationship>
         <!-- expensive for updates <index name="VisitThruIndex" unique="false"><index-field name="thruDate"/></index> -->
+        <!-- for the purge: visits are written in the order they start -->
+        <index name="VISIT_FROM" method="brin"><index-field name="fromDate"/></index>
         <index name="VISIT_USER_ACC"><index-field name="userId"/></index>
         <index name="VISIT_VISITOR"><index-field name="visitorId"/></index>
     </entity>
@@ -76,15 +78,18 @@ along with this software (see the LICENSE.md file). If not, see
         <alias entity-alias="VST" name="fromDateMax" field="fromDate" function="max"/>
         <alias entity-alias="VST" name="fromDate"/><!-- filter only, don't select -->
     </view-entity>
-    <entity entity-name="Visitor" package="moqui.server" cache="never" sequence-primary-use-uuid="true">
+    <entity entity-name="Visitor" package="moqui.server" watch="false" cache="never" sequence-primary-use-uuid="true">
         <!-- NOTE: using uuid for PK instead of sequence because of annoying false positive in web security scan that thinks the cookie for it is a session cookie -->
         <field name="visitorId" type="id" is-pk="true"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional">
+    <entity entity-name="HttpSession" package="moqui.server" runtime="true" cache="true" use="nontransactional"
+            generic-access="none">
         <field name="sessionId" type="id" is-pk="true"/>
         <field name="userId" type="id"/>
-        <field name="visitId" type="id"/>
+        <field name="visitId" type="id"><description>The session's Visit, or, where the server keeps none
+            (server-stats@visit-enabled false), a key made for this session alone, "session:" and a random id, by which it
+            is listed and ended</description></field>
         <field name="visitorId" type="id"/>
         <field name="locale" type="text-short"/>
         <field name="timeZone" type="text-short"/>
@@ -105,7 +110,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="payload" type="text-very-long"/>
         <field name="createdDate" type="date-time"/>
     </entity>
-    <entity entity-name="ClusterMember" package="moqui.server" runtime="true" cache="never" use="nontransactional">
+    <entity entity-name="ClusterMember" package="moqui.server" watch="false" runtime="true" cache="never" use="nontransactional">
         <field name="instanceId" type="id" is-pk="true"/>
         <field name="clusterBaseUrl" type="text-medium"/>
         <field name="heartbeat" type="date-time"/>
@@ -125,6 +130,10 @@ along with this software (see the LICENSE.md file). If not, see
             mail leaves from (its edge@mail-addresses, else its edge@public-addresses): the mail of the edge node's local
             nodes leaves from any live member, so the offer names each one's for their SPF records (plans/archive/Edge-Node2.md
             E19).</description></field>
+        <field name="lanPin" type="text-medium"><description>The pin of the key the member presents to the apps on a
+            local address (the SHA-256 of its edge@link-key's public key, hex), written when its LAN path starts; empty
+            with the path off. The client config lists the pins of all members, and an app keeps exactly those
+            (get#ClientLan).</description></field>
         <field name="listenerSummary" type="text-medium"><description>What the member's switched listeners are doing,
             written with its heartbeat from its listener registry (plans/archive/Runtime-Config.md 3.6): each that is not off as
             NAME STATE[ PORT] (on, failed or skipped, the port while it is bound), or "none on"; then each service
@@ -138,6 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         where its files are and where they came from, the data types loaded, and its state. A component placed in a
         component directory and loaded from System > Components has source directory; one deployed from a git URL has
         source git. -->
+    <!-- hemp: framework:data-statement/Instance#dathy -->
     <entity entity-name="DeployedComponent" package="moqui.server" use="configuration" cache="never">
         <field name="componentName" type="text-medium" is-pk="true"/>
         <field name="source" type="text-short"><description>directory or git</description></field>
@@ -145,6 +155,8 @@ along with this software (see the LICENSE.md file). If not, see
             written to runtime/components/addon), bare (a remote GitRepository mirror on disk, the same), or clone (a
             working clone in a component directory).</description></field>
         <field name="location" type="text-medium"><description>The component's directory.</description></field>
+        <field name="stagedDirectory" type="text-medium"><description>The name of the directory beside it with the files
+            of the last preview of a git deploy, which Deploy puts in place.</description></field>
         <field name="gitRepositoryId" type="id"/>
         <field name="remoteUrl" type="text-medium"/>
         <field name="branch" type="text-medium"/>
@@ -152,13 +164,44 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="username" type="text-medium"/>
         <field name="accessToken" type="text-medium" encrypt="true"/>
         <field name="dataTypes" type="text-medium"><description>The data types to load, comma separated.</description></field>
-        <field name="status" type="text-short"><description>deployed (loaded, its data loaded), pending-restart (its
+        <field name="statusId" type="id"><description>Staged (a git deploy previewed), deployed (loaded, its data loaded), pending-restart (its
             files in place, loaded and its data loaded at the next start), failed, or removed (left out at the next
             start).</description></field>
         <field name="lastReport" type="text-very-long"/>
         <field name="changedDate" type="date-time"/>
         <field name="changedByUserId" type="id"/>
-        <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository"/>
+        <relationship type="one-nofk" related="moqui.resource.GitRepository" short-alias="gitRepository">
+            <key-map field-name="gitRepositoryId" related="repositoryId"/></relationship>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" title="ChangedBy" related="moqui.security.UserAccount">
+            <key-map field-name="changedByUserId" related="userId"/></relationship>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="DeployedComponent" description="Deployed component"/>
+            <moqui.basic.StatusItem statusId="DcpStaged" statusTypeId="DeployedComponent" sequenceNum="1" description="Staged"/>
+            <moqui.basic.StatusItem statusId="DcpPendingRestart" statusTypeId="DeployedComponent" sequenceNum="2" description="Pending restart"/>
+            <moqui.basic.StatusItem statusId="DcpDeployed" statusTypeId="DeployedComponent" sequenceNum="3" description="Deployed"/>
+            <moqui.basic.StatusItem statusId="DcpFailed" statusTypeId="DeployedComponent" sequenceNum="4" description="Failed"/>
+            <moqui.basic.StatusItem statusId="DcpRemoved" statusTypeId="DeployedComponent" sequenceNum="5" description="Removed"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpStaged" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpDeployed" transitionName="Load"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpPendingRestart" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpPendingRestart" transitionName="Update"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpFailed" transitionName="Fail"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpDeployed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpFailed" toStatusId="DcpRemoved" transitionName="Remove"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpStaged" transitionName="Stage"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpPendingRestart" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpDeployed" transitionName="Deploy"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="DcpRemoved" toStatusId="DcpFailed" transitionName="Fail"/>
+        </seed-data>
     </entity>
     <!-- The last attestation a component took (docs/tools/Component-Deploy.md "The gate"), kept apart from
         DeployedComponent so a discarded or removed component keeps it: an attestation issued at or before issuedDate is
@@ -178,16 +221,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="source" type="text-medium"/>
         <field name="takenDate" type="date-time"/>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#dathy -->
     <entity entity-name="DeployedComponentHistory" package="moqui.server" use="nontransactional" cache="never">
         <field name="deployedComponentHistoryId" type="id" is-pk="true"
                 default="ec.entity.sequencedIdPrimary('moqui.server.DeployedComponentHistory')"/>
         <field name="componentName" type="text-medium" not-null="true" create-only="true"/>
         <field name="historyDate" type="date-time" not-null="true" create-only="true"/>
         <field name="action" type="text-short"><description>load, deploy, update, remove, or data</description></field>
-        <field name="status" type="text-short"/>
+        <field name="statusId" type="id"/>
         <field name="commitId" type="text-medium"/>
         <field name="userId" type="id"/>
         <field name="report" type="text-very-long"/>
+        <relationship type="one" title="DeployedComponent" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="DEPLOY_HIST_COMPONENT"><index-field name="componentName"/><index-field name="historyDate"/></index>
     </entity>
 
@@ -204,6 +250,7 @@ along with this software (see the LICENSE.md file). If not, see
         data only (crates/moqui-entity/src/entity/sensitive.rs). The services are Rust (crates/moqui-instance), over the
         container driver CI's runs use too (moqui_lib::docker). The seed rows are in framework/data/InstanceTypeData.xml. -->
 
+    <!-- hemp: framework:data-statement/Instance#dsbp9 -->
     <entity entity-name="InstanceEnvironment" package="moqui.server.instance" use="configuration">
         <description>Production, staging or demo: its operational vault, who approves its leases, the pipeline that gates its
             deploys (M3), whether its operations may run under the vault's machine access (§3.8), its unseal policy and
@@ -211,23 +258,23 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="environmentId" type="id" is-pk="true"/>
         <field name="environmentName" type="text-medium"/>
         <field name="environmentTypeEnumId" type="id"/>
-        <field name="vaultId" type="id"><description>The operational vault that holds its items, where a provision deposits
+        <field name="vaultId" type="id" enable-audit-log="true"><description>The operational vault that holds its items, where a provision deposits
             what it makes</description></field>
-        <field name="approverUserGroupId" type="id"><description>The group whose members approve its leases, beside the
+        <field name="approverUserGroupId" type="id" enable-audit-log="true"><description>The group whose members approve its leases, beside the
             vault's approve role, which the lease checks</description></field>
-        <field name="requiredPipeline" type="text-medium"><description>The pipeline whose passed run gates a deploy
+        <field name="requiredPipeline" type="text-medium" enable-audit-log="true"><description>The pipeline whose passed run gates a deploy
             (M3)</description></field>
-        <field name="machineAccess" type="text-indicator" default="'N'"><description>Y: its operations run under the vault's
+        <field name="machineAccess" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: its operations run under the vault's
             machine access for this environment, with no approver (§3.8); the items must have been given</description></field>
-        <field name="unsealPolicyEnumId" type="id"/>
-        <field name="unsealMethod" type="text-short"><description>transit, tpm, passphrase or shamir (M6)</description></field>
-        <field name="recoveryUserGroupId" type="id"><description>The group whose members hold its instances' recovery shares,
+        <field name="unsealPolicyEnumId" type="id" enable-audit-log="true"/>
+        <field name="unsealMethod" type="text-short" enable-audit-log="true"><description>transit, tpm, passphrase or shamir (M6)</description></field>
+        <field name="recoveryUserGroupId" type="id" enable-audit-log="true"><description>The group whose members hold its instances' recovery shares,
             one each, in their personal vaults; a holder's key is taken only with a key check by an approver the instance
             pinned (M6, plans/archive/Vault-Instances.md §4.5)</description></field>
         <field name="transportEnumId" type="id"/>
         <field name="leaseLimitMinutes" type="number-integer"><description>A lease's time limit for its operations; at most
             vault@lease-max-hours</description></field>
-        <field name="singlePersonDeploy" type="text-indicator" default="'N'"><description>Y: with an approver group, a deploy by
+        <field name="singlePersonDeploy" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: with an approver group, a deploy by
             hand that opens no vault item (or runs under machine access) runs as its requester asks; N (the default):
             another member of the group approves it (approve#InstanceDeploy). A deploy's lease is never approved by its
             requester.</description></field>
@@ -235,7 +282,7 @@ along with this software (see the LICENSE.md file). If not, see
             pause-rollout, cleared by promote: plans/archive/Vault-Instances.md §4.8); a deploy changes no further member
             meanwhile</description></field>
         <field name="rolloutPausedReason" type="text-medium"/>
-        <field name="automaticRecovery" type="text-indicator" default="'N'"><description>Y: an automatic Monitor recovery
+        <field name="automaticRecovery" type="text-indicator" enable-audit-log="true" default="'N'"><description>Y: an automatic Monitor recovery
             policy may act on its instances (restart, isolate, pause-rollout, promote, rollback), with no person
             approving, and only with machineAccess Y as well (plans/archive/Vault-Instances.md §4.8); N: each needs a person's
             approval</description></field>
@@ -248,6 +295,31 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
         <relationship type="one-nofk" related="moqui.security.UserGroup">
             <key-map field-name="approverUserGroupId" related="userGroupId"/></relationship>
+        <relationship type="one-nofk" title="Recovery" related="moqui.security.UserGroup">
+            <key-map field-name="recoveryUserGroupId" related="userGroupId"/></relationship>
+    </entity>
+    <entity entity-name="InstanceEnvironmentChange" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
+        <description>A change of an environment with an approver group that lets more happen with fewer people, asked for by
+            one member: it waits (IasWaiting) until another approves it (IasDone) or a member cancels it, or a newer one
+            takes its place (IasRefused). Also the approver group a member of ADMIN named in place of one with nobody
+            left who could act (IasDone, with reasonText).</description>
+        <field name="environmentChangeId" type="id" is-pk="true"/>
+        <field name="environmentId" type="id"/>
+        <field name="changeText" type="text-long"><description>JSON: each field's name to what it was (from) and becomes
+            (to)</description></field>
+        <field name="reasonText" type="text-long"><description>Why it was made with nobody asked</description></field>
+        <field name="statusId" type="id"/>
+        <field name="requestedByUserId" type="id"/>
+        <field name="requestedDate" type="date-time"/>
+        <field name="decidedByUserId" type="id"/>
+        <field name="decidedDate" type="date-time"/>
+        <relationship type="one" related="moqui.server.instance.InstanceEnvironment"/>
+        <relationship type="one" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" title="RequestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="requestedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="DecidedBy" related="moqui.security.UserAccount">
+            <key-map field-name="decidedByUserId" related="userId"/></relationship>
     </entity>
     <entity entity-name="InstanceCluster" package="moqui.server.instance" use="configuration">
         <description>The instances that are members of one cluster, for rolling deploys (M3).</description>
@@ -257,6 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one" related="moqui.server.instance.InstanceEnvironment"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="InstanceHost" package="moqui.server.instance" use="configuration">
         <field name="instanceHostId" type="id" is-pk="true"/>
         <field name="hostTypeId" type="id"/>
@@ -383,6 +456,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="rotateByHand" type="text-long"><description>What to do by hand to rotate a secret with no
             rotateService, which the rotation list shows when it is due</description></field>
         <relationship type="one" related="moqui.server.instance.InstanceKind"/>
+        <relationship type="one" related="moqui.security.vault.VaultItemType"/>
     </entity>
     <entity entity-name="InstanceKindDependency" package="moqui.server.instance" use="configuration">
         <description>What an instance of the kind needs, by role (database, search), and the kinds that serve it; an
@@ -410,10 +484,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="vaultId" type="id"/>
         <field name="sourceRepositoryId" type="id"><description>The repository the image was built from, and its revision,
             written by the pipeline that built it: a deploy of the image is gated on a passed run of the environment's
-            required pipeline for that revision (M3), never on a commit a caller names</description></field>
+            required pipeline for that revision (M3), never on a commit a caller names. Both are emptied when
+            store#InstanceImage changes imageName</description></field>
         <field name="sourceRevision" type="text-short"/>
         <relationship type="one" related="moqui.server.instance.InstanceKind" short-alias="kind"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" title="Source" related="moqui.resource.GitRepository">
+            <key-map field-name="sourceRepositoryId" related="repositoryId"/></relationship>
     </entity>
     <view-entity entity-name="InstanceImageDetail" package="moqui.server.instance">
         <member-entity entity-alias="IIMG" entity-name="moqui.server.instance.InstanceImage"/>
@@ -437,6 +514,7 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
     </entity>
 
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="AppInstance" package="moqui.server.instance" use="configuration">
         <field name="appInstanceId" type="id" is-pk="true"/>
         <field name="instanceKindId" type="id"/>
@@ -484,6 +562,7 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- K5, D4: what the monitor, the manager link and the sealed start write about an instance live in three rows
         keyed by it, so the configuration row a person edits (audited, configuration) is not rewritten by a loop.
         Nothing deletes an instance (a removed one keeps its row with IdsRemoved); code that does deletes these first. -->
+    <!-- hemp: framework:data-statement/Instance#divf7 -->
     <entity entity-name="AppInstanceObserved" package="moqui.server.instance" use="transactional" cache="never">
         <description>What the manager last observed of an instance (crates/moqui-instance monitor, lifecycle, link): its
             container's state and health, its seal and link state, and the version its link reported.</description>
@@ -501,14 +580,19 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="clusterMembers" type="text-long"/>
         <field name="linkState" type="text-short"/>
         <field name="linkCheckedDate" type="date-time"/>
-        <!-- the version: the image's digest (a SHA-256, as the registry gives it) and the component commits (JSON, M3),
-            and the schema hash its link last reported (a rollback across a change of it is refused) -->
+        <field name="linkMember" type="id"><description>While linked, the manager's cluster member that holds the link
+            (ClusterMember.instanceId): once that one is gone the link is taken as down since its last
+            heartbeat</description></field>
+        <!-- the version: the image's digest (a SHA-256, as the registry gives it; the image's id for one from no
+            registry; empty while its host has not told it) and the component commits (JSON, M3), and the schema hash
+            its link last reported (a rollback across a change of it is refused) -->
         <field name="imageHash" type="text-medium"/>
         <field name="componentCommits" type="text-long"/>
         <field name="schemaHash" type="text-medium"/>
         <!-- no foreign key: an older member deletes an instance without this row -->
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance" short-alias="instance"/>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#dnm7i -->
     <entity entity-name="AppInstancePairing" package="moqui.server.instance" use="transactional" cache="never">
         <description>The pairing of the manager with an instance (crates/moqui-instance link.rs): its one-time pairing
             token, the keys pinned at pairing, and how the manager reaches it.</description>
@@ -519,12 +603,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="pairingTokenExpireDate" type="date-time"/>
         <!-- the manager link (§4.4, M2): the instance's link key (SHA-256 of its public key) and the hybrid
             (MLKEM768-X25519) key its bootstrap bundle is sealed to, both pinned at pairing; when it paired, and the
-            address its link last came from; its link key's Ed25519 half (hex), which signs its share deliveries and is
-            checked against linkKeyHash -->
+            address its link last came from; when an operator, or a pairing, let its next link come from a new address
+            (cleared by that link, and no longer taken after manage@address-confirm-hours); its link key's Ed25519 half (hex), which signs its share deliveries and is checked
+            against linkKeyHash -->
         <field name="linkKeyHash" type="text-medium"/>
         <field name="linkBundleKey" type="text-long"/>
         <field name="linkPairedDate" type="date-time"/>
         <field name="linkAddress" type="text-medium"/>
+        <field name="linkMoveDate" type="date-time"/>
         <field name="linkSignPublic" type="text-medium"/>
         <!-- SSH, the other transport (§4.4): host:port of the instance's SSH admin shell or its host's sshd, the user, and
             its host key as pinned (an OpenSSH known_hosts key: type and base64); the key it signs in with is the vault item
@@ -600,6 +686,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="generated" type="text-indicator" default="'Y'"/>
         <field name="depositedDate" type="date-time"/>
         <relationship type="one" related="moqui.server.instance.AppInstance"/>
+        <relationship type="one" related="moqui.security.vault.VaultItemType"/>
     </entity>
     <entity entity-name="AppInstanceDependency" package="moqui.server.instance" use="configuration">
         <description>What the instance uses, by role (database, search): another instance, made first, or a database
@@ -625,7 +712,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="hostConfigValue" type="text-medium"/>
         <relationship type="one" related="moqui.server.instance.AppInstance"/>
     </entity>
-    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceRecoveryShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>One recovery share of a managed instance's share set (plans/archive/Vault-Instances.md §4.5, M6): which
             holder it was sealed to, its delivery, and the holder's confirmation (their signature, which the instance
             checks). The share itself is never here: the delivery holds it sealed to the holder.</description>
@@ -640,9 +728,15 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="confirmedDate" type="date-time"/>
         <field name="confirmation" type="text-medium"/>
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
+        <relationship type="one-nofk" title="Holder" related="moqui.security.UserAccount">
+            <key-map field-name="holderUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="HolderKey" related="moqui.security.vault.VaultPersonalKey">
+            <key-map field-name="holderKeyId" related="personalKeyId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultDelivery"/>
         <index name="INST_RSHARE_DELIVERY"><index-field name="vaultDeliveryId"/></index>
     </entity>
-    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never">
+    <entity entity-name="InstanceSealedShare" package="moqui.server.instance" use="nontransactional" cache="never"
+            generic-access="read">
         <description>A recovery holder's share sealed to the key a sealed managed instance made for one unseal
             (plans/archive/Vault-Instances.md §4.5, M6): ciphertext that only that unseal opens, relayed to the instance and
             removed when it takes it, unseals or its link ends.</description>
@@ -657,26 +751,37 @@ along with this software (see the LICENSE.md file). If not, see
         <description>One operational item's rotation (plans/archive/Vault-Instances.md §4.7): while one runs or waits for its lease,
             its claim (claimToken, the lease's id or the run's own, until claimedUntil), which a second rotation of the
             same binding is refused by, on any cluster member (the row's key is the binding); and how the last one
-            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days).</description>
+            ended, which the job at the policy age backs off from after a failure (manage@rotate-retry-days). waitsFor is
+            the login that would go elsewhere than before, in words, for which the job asked an approver and told the
+            administrators, again after manage@rotate-retry-days, or the failed action (lastActionId) they were told of,
+            once; a rotation that ran clears it.</description>
         <field name="vaultId" type="id" is-pk="true"/>
         <field name="bindingKey" type="text-medium" is-pk="true"/>
         <field name="claimToken" type="id"/>
         <field name="claimedUntil" type="date-time"/>
         <field name="instanceActionId" type="id"/>
-        <field name="lastStatusEnumId" type="id"><description>IasDone or IasFailed</description></field>
+        <field name="lastStatusId" type="id"><description>IasDone or IasFailed</description></field>
         <field name="lastEndDate" type="date-time"/>
         <field name="lastActionId" type="id"/>
+        <field name="waitsFor" type="text-long"/>
         <relationship type="one-nofk" related="moqui.security.vault.Vault"/>
+        <relationship type="one-nofk" related="moqui.server.instance.InstanceAction"/>
+        <relationship type="one-nofk" title="Last" related="moqui.basic.StatusItem">
+            <key-map field-name="lastStatusId" related="statusId"/></relationship>
+        <relationship type="one-nofk" title="LastAction" related="moqui.server.instance.InstanceAction">
+            <key-map field-name="lastActionId" related="instanceActionId"/></relationship>
     </entity>
+    <!-- hemp: framework:data-statement/Instance#d2umw -->
     <entity entity-name="InstanceAction" package="moqui.server.instance" use="nontransactional" cache="never">
         <description>A change to an instance (§4.1): provision, deploy, upgrade, start, stop, restart, drain, rotate,
             unseal or remove; its state, the lease it ran under (or the environment's machine access), the deploy when
             there is one, who did it, the versions before and after and its report. The report names what was made and
             never a value.</description>
+        <field name="helperId" type="id"/>
         <field name="instanceActionId" type="id" is-pk="true"/>
         <field name="appInstanceId" type="id"/>
         <field name="actionEnumId" type="id"/>
-        <field name="statusEnumId" type="id"/>
+        <field name="statusId" type="id"/>
         <field name="leaseId" type="id"/>
         <field name="machineAccess" type="text-indicator"/>
         <field name="gitDeploymentId" type="id"/>
@@ -694,6 +799,8 @@ along with this software (see the LICENSE.md file). If not, see
             registry login a rollback's pull of the recorded digest takes</description></field>
         <field name="deployRequest" type="text-long"><description>A deploy by hand waiting for another member's approval:
             what was asked (the request#InstanceDeploy parameters; no value), which approve#InstanceDeploy runs</description></field>
+        <field name="deployPlan" type="text-very-long"><description>What each instance becomes by it (its image, its
+            components' commits), as its report shows it: what is approved, and all that runs</description></field>
         <field name="report" type="text-very-long"/>
         <!-- an unseal's (M6): the link generation and address that asked, which an approval is bound to, and until
             when the approval stands -->
@@ -705,8 +812,13 @@ along with this software (see the LICENSE.md file). If not, see
         <relationship type="one-nofk" related="moqui.server.instance.AppInstance"/>
         <relationship type="one" title="Action" related="moqui.basic.Enumeration">
             <key-map field-name="actionEnumId"/></relationship>
-        <relationship type="one" title="Status" related="moqui.basic.Enumeration">
-            <key-map field-name="statusEnumId"/></relationship>
+        <relationship type="one" title="Status" related="moqui.basic.StatusItem"/>
+        <relationship type="one-nofk" related="moqui.security.vault.VaultLease"/>
+        <relationship type="one-nofk" title="Git" related="moqui.resource.GitDeployment">
+            <key-map field-name="gitDeploymentId" related="deploymentId"/></relationship>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
+        <relationship type="one-nofk" title="RollbackOfAction" related="moqui.server.instance.InstanceAction">
+            <key-map field-name="rollbackOfActionId" related="instanceActionId"/></relationship>
         <index name="INST_ACTION_INST"><index-field name="appInstanceId"/><index-field name="startDate"/></index>
         <index name="INST_ACTION_DEPLOY"><index-field name="gitDeploymentId"/></index>
     </entity>
@@ -749,7 +861,7 @@ along with this software (see the LICENSE.md file). If not, see
             start; a preference always applies at once</description></field>
         <field name="managePermission" type="id-long"><description>A permission a change needs beside
             ADMIN_SETTINGS_MANAGE, if any</description></field>
-        <field name="operatorNote" type="text-medium"><description>How an operator changes a configuration value</description></field>
+        <field name="operatorNote" type="text-long"><description>How an operator changes a configuration value</description></field>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"><description>Y leaves the setting out</description></field>
         <relationship type="one" title="InstanceSettingValueType" related="moqui.basic.Enumeration">
@@ -854,6 +966,10 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="lastCheckByUserId" type="id"/>
         <field name="lastCheckText" type="text-long"><description>The checks of the last test as JSON: each a name, ok or
             failed and a text that names hosts and statuses, never a secret or a response body</description></field>
+        <relationship type="one-nofk" title="TestedBy" related="moqui.security.UserAccount">
+            <key-map field-name="testedByUserId" related="userId"/></relationship>
+        <relationship type="one-nofk" title="LastCheckBy" related="moqui.security.UserAccount">
+            <key-map field-name="lastCheckByUserId" related="userId"/></relationship>
     </entity>
 
     <!-- Admin P12 (mr-boss plan/impl-admin.md P12; design-admin §9 MailQueue, §14): who owns a send outcome, and what an
@@ -865,7 +981,8 @@ along with this software (see the LICENSE.md file). If not, see
             of EmailMessages are its own, with their state at the owner (it implements
             OperationServices.find#MailOutcomeOwners); recoverService, when it names one, is the owner's own retry and
             reconciliation of such a message (OperationServices.recover#OwnedMailOutcome), which checks the owner's
-            permission itself: the registration adds no right. A row naming a service that is not there is logged by name
+            permission itself: the registration adds no right. The queue closes such a message only when the owner's answer
+            says it may (abandonEligible). A row naming a service that is not there is logged by name
             when read and left out, and every message is then held for its owner (no retry here) until it answers.</description>
         <field name="ownerKey" type="id" is-pk="true"/>
         <field name="title" type="text-medium"/>
@@ -920,7 +1037,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="dataPermission" type="text-medium"/>
         <field name="describeService" type="text-medium"/>
         <field name="recoverService" type="text-medium"/>
-        <field name="idempotencyNote" type="text-medium"><description>What makes a repeat safe, in words, shown before
+        <field name="idempotencyNote" type="text-long"><description>What makes a repeat safe, in words, shown before
             an action is confirmed</description></field>
         <field name="ownerRoute" type="text-medium"><description>The owner's own place for such a record, as a key the
             application showing it resolves (never a URL)</description></field>
@@ -947,6 +1064,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="ownerApp" type="text-short"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
+        <relationship type="one" related="moqui.service.message.SystemMessageType"/>
     </entity>
 
     <!-- Admin P14 (mr-boss plan/impl-admin.md P14; design-admin §10 Jobs, JobDetail, Topics and TopicDetail): what of a
@@ -965,7 +1083,7 @@ along with this software (see the LICENSE.md file). If not, see
             (RecoveryDescriptor, targetKind ServiceJob). The registration adds no right.</description>
         <field name="jobName" type="text-short" is-pk="true"/>
         <field name="title" type="text-medium"/>
-        <field name="description" type="text-medium"/>
+        <field name="description" type="text-long"/>
         <field name="ownerApp" type="text-short"/>
         <field name="managePermission" type="text-medium"/>
         <field name="scheduleEditable" type="text-indicator"/>
@@ -1059,7 +1177,7 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="direction" type="text-short"><description>import</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-medium"/>
-        <field name="effectsNote" type="text-medium"><description>What applying it does, in words, shown before it is confirmed</description></field>
+        <field name="effectsNote" type="text-long"><description>What applying it does, in words, shown before it is confirmed</description></field>
         <field name="ownerApp" type="text-short"/>
         <field name="targetVersion" type="text-short"/>
         <field name="targetMode" type="text-short"><description>steps, rows or wizard</description></field>
@@ -1089,14 +1207,17 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="findService" type="text-medium"/>
         <field name="viewPermission" type="text-medium"/>
         <field name="importPermission" type="text-medium"/>
+        <field name="recentAuth" type="text-indicator"><description>Y for a rows import whose rows give access: applying it
+            and a retry ask the importer for a sign-in in the last five minutes, once for the file</description></field>
         <field name="exportService" type="text-medium"/>
         <field name="exportPermission" type="text-medium"/>
         <field name="ownerRoute" type="text-medium"/>
         <field name="sequenceNum" type="number-integer"/>
         <field name="disabled" type="text-indicator"/>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dho00 -->
     <entity entity-name="TransferBatch" package="moqui.server" cache="never">
-        <description>One export of an export target (state exported: who, the target, scopeKey, the selection and field
+        <description>One export of an export target (status exported: who, the target, scopeKey, the selection and field
             names in requestJson, rowCount, the file's name and the hash of its content, never the content; the record
             of the export, removed after the target's retention), or one import of a target that has no batch of its
             owner's (TransferTarget, targetMode rows), written by
@@ -1105,14 +1226,14 @@ along with this software (see the LICENSE.md file). If not, see
             the same batch. scopeKey is the scope the import is for (an organization), userId who staged it: the batch
             and its rows are read by that user, and by a holder of the target's view permission whom the target's scope
             service admits. requestJson holds the file's headers, the mapping, defaults, value mappings and batch
-            options; inputHash the revision of the last validation, which an apply must name (as its inputFingerprint). state is staged,
+            options; inputHash the revision of the last validation, which an apply must name (as its inputHash). Its status is staged,
             mapped, validated, applying, complete or partial. The staged rows are removed after the target's retention
             (purgedDate), the outcomes kept.</description>
         <field name="transferBatchId" type="id-long" is-pk="true"/>
         <field name="transferTargetId" type="id"/>
         <field name="scopeKey" type="id"/>
         <field name="userId" type="id"/>
-        <field name="state" type="text-short"/>
+        <field name="statusId" type="id"/>
         <field name="filename" type="text-medium"/>
         <field name="fileHash" type="text-medium"/>
         <field name="requestJson" type="text-very-long"/>
@@ -1123,8 +1244,40 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="appliedDate" type="date-time"/>
         <field name="completedDate" type="date-time"/>
         <field name="purgedDate" type="date-time"/>
+        <relationship type="one" title="TransferBatch" related="moqui.basic.StatusItem" short-alias="status"/>
+        <relationship type="one-nofk" related="moqui.server.TransferTarget"/>
+        <relationship type="one-nofk" related="moqui.security.UserAccount"/>
         <index name="TRANSFER_BATCH_TARGET"><index-field name="transferTargetId"/><index-field name="stagedDate"/></index>
+        <seed-data>
+            <moqui.basic.StatusType statusTypeId="TransferBatch" description="Transfer batch"/>
+            <moqui.basic.StatusItem statusId="TbsStaged" statusTypeId="TransferBatch" sequenceNum="1" description="Staged"/>
+            <moqui.basic.StatusItem statusId="TbsMapped" statusTypeId="TransferBatch" sequenceNum="2" description="Mapped"/>
+            <moqui.basic.StatusItem statusId="TbsValidated" statusTypeId="TransferBatch" sequenceNum="3" description="Validated"/>
+            <moqui.basic.StatusItem statusId="TbsApplying" statusTypeId="TransferBatch" sequenceNum="4" description="Applying"/>
+            <moqui.basic.StatusItem statusId="TbsPartial" statusTypeId="TransferBatch" sequenceNum="5" description="Partial"/>
+            <moqui.basic.StatusItem statusId="TbsComplete" statusTypeId="TransferBatch" sequenceNum="6" description="Complete"/>
+            <moqui.basic.StatusItem statusId="TbsExported" statusTypeId="TransferBatch" sequenceNum="7" description="Exported"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsStaged" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsStaged" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsMapped" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsApplying" transitionName="Apply"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsValidated" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsApplying" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsApplying" transitionName="Apply"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsPartial" toStatusId="TbsComplete" transitionName="Complete"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsMapped" transitionName="Map"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsValidated" transitionName="Validate"/>
+            <moqui.basic.StatusFlowTransition statusFlowId="Default" statusId="TbsComplete" toStatusId="TbsPartial" transitionName="Apply in Part"/>
+        </seed-data>
     </entity>
+    <!-- hemp: framework:data-statement/FormsAndPrint#dho00 -->
     <entity entity-name="TransferItem" package="moqui.server" cache="never">
         <description>One row of a TransferBatch: what the file held (sourceJson), what validation made of it (previewJson:
             the values its apply would be given, warnings and the source's revision) and its outcome: result staged,
@@ -1164,7 +1317,7 @@ along with this software (see the LICENSE.md file). If not, see
             linkKey names the owner's place for the record, which an app resolves to a route; never a path.</description>
         <field name="auditProjectionId" type="id" is-pk="true"/>
         <field name="changedEntityName" type="text-medium"/>
-        <field name="changedFieldName" type="text-short"/>
+        <field name="changedFieldName" type="text-medium"/>
         <field name="category" type="text-short"><description>access, identity, signIn, configuration, connection,
             operation, transfer or backup.</description></field>
         <field name="description" type="text-medium"/>
@@ -1200,6 +1353,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="providerKey" type="id-long" is-pk="true"/>
         <field name="version" type="number-integer"/>
         <field name="ownerApp" type="text-short"><description>The app that owns the check, in words</description></field>
+        <field name="expensive" type="text-indicator"><description>Y for a diagnostic run only on demand. N or empty for a lightweight
+            check included on page loads. No result is stored.</description></field>
         <field name="title" type="text-medium"/>
         <field name="description" type="text-long"/>
         <field name="healthGroupEnumId" type="id"><description>The group it is shown in (AdminHealthGroup): identity,
@@ -1343,13 +1498,13 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="notAfter" type="date-time"/>
         <relationship type="one-nofk" related="moqui.server.AcmeName"/>
     </entity>
-    <entity entity-name="BucketCounter" package="moqui.server" cache="never" runtime="true" use="transactional">
+    <entity entity-name="BucketCounter" package="moqui.server" watch="false" cache="never" runtime="true" use="transactional">
         <description>A cluster-wide fixed window. Each reservation checks and changes the counter under its row
             lock. A release cannot reduce a count below zero. The window starts in UTC and expires after two windows.</description>
         <field name="bucketId" type="id-long" is-pk="true"/>
         <field name="counterScope" type="id"/>
         <field name="counterKey" type="text-medium"><description>Absent for a hashed key such as an address or
-            promotional phone number.</description></field>
+            the phone number of promotional texts or notices.</description></field>
         <field name="windowStartDate" type="date-time"/>
         <field name="countValue" type="number-integer"/>
         <field name="lastCountDate" type="date-time"/>

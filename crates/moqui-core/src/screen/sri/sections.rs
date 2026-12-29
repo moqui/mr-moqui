@@ -20,7 +20,7 @@ use indexmap::IndexMap;
 use moqui_lib::object::{is_empty, to_plain_string, Value};
 
 use super::{active_def, encode_html, write, NodeLit, Runner};
-use crate::context::{Error, ErrorKind, ExecutionContext};
+use crate::context::{Error, ErrorKind, ExecutionContext, ExecutionContextFactory};
 use crate::screen::cache::OutputKind;
 use crate::screen::definition::{ScreenDef, SectionDef, SectionKind};
 use crate::screen::generate::UnitRequest;
@@ -89,6 +89,7 @@ fn failure_text(label: &str, err: &Error) -> String {
 /// a JSON document, else [`encode_html`]. The text may quote what the request sent, and a Vue page is a template the
 /// client compiles: the encoding writes a brace as a character reference, so `{{ }}` is not an expression to run.
 fn write_error_text(state: &RenderState, text: &str) {
+    state.list_rows.failed(text);
     let body = if state.output_kind == OutputKind::Json {
         json_error_array(text)
     } else {
@@ -315,6 +316,9 @@ pub fn render_section_include(state: &RenderState, runner: &dyn Runner, include:
 }
 
 fn render_section_of(state: &RenderState, runner: &dyn Runner, def: &Arc<ScreenDef>, name: &str) -> Result<(), Error> {
+    if state.list_rows.done() {
+        return Ok(());
+    }
     if !name.is_empty() && !def.sections.contains_key(name) {
         if let Some(other) = extended_section_screen(state, def, name)? {
             let previous = state.override_def.replace(Some(Arc::clone(&other)));
@@ -879,6 +883,11 @@ pub fn render_text_value(state: &RenderState, location: &str, template: &str) ->
 /// dot (a repository's `.git/config`, a `.env`: under a component's directory, but no component file), nor another
 /// scheme (`dbresource://`, `file:`, `git://`, `runtime://`). A `#version` after it is not part of the name.
 pub(crate) fn template_location_allowed(state: &RenderState, location: &str) -> bool {
+    component_file(&state.factory, &active_def(state).location, location)
+}
+
+/// Whether `location`, named by the screen at `screen`, is a component's own file ([`template_location_allowed`]).
+pub(crate) fn component_file(factory: &ExecutionContextFactory, screen: &str, location: &str) -> bool {
     let path = location.split('#').next().unwrap_or(location);
     let dotted = |text: &str| text.split(['/', '\\']).any(|segment| segment.starts_with('.'));
     if path.split(['/', '\\']).any(|segment| segment == "..") {
@@ -906,13 +915,11 @@ pub(crate) fn template_location_allowed(state: &RenderState, location: &str) -> 
             })
         })
     };
-    let screen = active_def(state).location.clone();
-    let screen_dir = std::path::Path::new(&screen).parent().map(std::path::Path::to_path_buf);
+    let screen_dir = std::path::Path::new(screen).parent().map(std::path::Path::to_path_buf);
     let screen_is_file = !screen.contains("://") && !screen.starts_with("file:");
     (screen_is_file && screen_dir.as_deref().is_some_and(under))
-        || under(&state.factory.runtime_dir().join("components"))
-        || state
-            .factory
+        || under(&factory.runtime_dir().join("components"))
+        || factory
             .components()
             .iter()
             .any(|component| under(&component.location))

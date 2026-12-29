@@ -150,10 +150,44 @@ feature("the host records: each current leg gets the notice, logged; no one else
         rows.find(r => r.callLegId == aLeg.callLegId).ackDate != null
         rows.find(r => r.callLegId == bLeg.callLegId).ackDate == null
         seenByB.recording.state == "recording"
+        seenByB.recording.callRecordingId == recId
+        !("lastError" in seenByB.recording)
+        "lastError" in seenByA.recording
         seenByB.myConsent.noticed == true
         seenByB.canRecord == false
         seenByA.canRecord == true
         recording(recId).retentionUntilDate != null
+    }
+})
+
+feature("a room's group call shows its recording to the room's members; a phone call there only to the people in it", {
+    when() {
+        const room = as(A, "org.moqui.chat.ChatServices.create#Room", {roomTypeEnumId: "private", roomName: "Recording room", memberUserIdList: [B]}).chatRoomId
+        const session = kindEnumId => sys(() => {
+            const row = ec.entity.makeValue("moqui.call.CallSession")
+            row.setSequencedIdPrimary()
+            row.setFields({chatRoomId: room, kindEnumId, statusId: "CssActive", startedByUserId: A, startedDate: ec.user.nowTimestamp}, true, null, null)
+            row.create()
+            const person = ec.entity.makeValue("moqui.call.CallParticipant")
+            person.setSequencedIdPrimary()
+            person.setFields({callSessionId: row.callSessionId, userId: A, identityKindEnumId: "CikLocal", roleEnumId: "CprHost", admissionStatusId: "CasAdmitted"}, true, null, null)
+            person.create()
+            return row.callSessionId
+        })
+        const state = (userId, callSessionId) => as(userId, "get#RecordingState", {callSessionId})
+        const group = session("CskGroup")
+        const phone = session("CskPhone")
+        const out = {inPhone: state(A, phone), memberPhone: state(B, phone), memberGroup: state(B, group), strangerGroup: state(D, group)}
+        sys(() => ec.entity.find("moqui.call.CallSession").condition("callSessionId", "in", [group, phone]).updateAll({statusId: "CssEnded"}))
+        return out
+    },
+    then({inPhone, memberPhone, memberGroup, strangerGroup}) {
+        inPhone.errors == ""
+        inPhone.enabled == true
+        memberPhone.reasonCode == "notFound"
+        memberGroup.errors == ""
+        memberGroup.enabled == true
+        strangerGroup.reasonCode == "notFound"
     }
 })
 
@@ -217,7 +251,7 @@ function anon(name, parameters) {
     return Object.assign({errors}, out)
 }
 
-feature("a guest is told of the recording before joining and while waiting in the lobby, and reads nothing more of it", {
+feature("a guest is told of the recording before joining, while waiting in the lobby and in the call, and reads nothing more of it", {
     when() {
         const link = as(A, calls("create#CallLink"), {name: "Recorded meeting", policy: "lobby"})
         const quiet = anon(calls("check#CallLinkToken"), {token: link.token})
@@ -228,12 +262,16 @@ feature("a guest is told of the recording before joining and while waiting in th
         const guest = anon(calls("join#AsGuest"), {token: link.token, displayName: "Visitor"})
         const waiting = anon(calls("get#GuestState"), {credential: guest.credential})
         const detail = anon("org.moqui.call.CallRecordingServices.get#RecordingState", {credential: guest.credential})
+        const guestParticipant = sys(() => ec.entity.find("moqui.call.CallParticipant").condition("callSessionId", opened.callSessionId)
+            .condition("identityKindEnumId", "CikGuest").one())
+        as(A, calls("admit#Guest"), {callSessionId: opened.callSessionId, callParticipantId: guestParticipant.callParticipantId})
+        const inside = anon("org.moqui.call.CallRecordingServices.get#RecordingState", {credential: guest.credential})
         as(A, "stop#Recording", {callSessionId: opened.callSessionId})
         const stopped = anon(calls("get#GuestState"), {credential: guest.credential})
         as(A, calls("end#Call"), {callSessionId: opened.callSessionId})
-        return {quiet, started, before, guest, waiting, detail, stopped}
+        return {quiet, started, before, guest, waiting, detail, inside, stopped}
     },
-    then({quiet, started, before, guest, waiting, detail, stopped}) {
+    then({quiet, started, before, guest, waiting, detail, inside, stopped}) {
         quiet.valid == true
         quiet.routeContext.recording == null
         started.errors == ""
@@ -245,6 +283,9 @@ feature("a guest is told of the recording before joining and while waiting in th
         waiting.recording.state == "recording"
         waiting.people.length == 0
         detail.reasonCode == "notFound"
+        inside.errors == ""
+        inside.recording.state == "recording"
+        Object.keys(inside.recording).sort().join() == "ackRequired,kind,pauseReason,period,state"
         stopped.recording == null
     }
 })
@@ -338,6 +379,71 @@ feature("a withdrawal pauses the recording; acknowledging again resumes it in a 
         now.withdrawnDate == null
         seenByB.myConsent.acknowledged == true
         seenByB.myConsent.withdrawn == false
+    }
+})
+
+feature("a person consents again five times in ten minutes; their withdrawal is taken every time", {
+    when() {
+        const history = () => sys(() => ec.entity.find("moqui.call.CallNoticeConsentHistory").condition({callRecordingId: recId}))
+        sys(() => history().deleteAll())
+        const states = []
+        let last = null
+        for (let time = 0; time < 6; time++) {
+            states.push(as(B, "withdraw#RecordingConsent", {callSessionId: callId}).recording.state)
+            last = as(B, "ack#RecordingNotice", {callSessionId: callId})
+            states.push(last.reasonCode || last.recording.state)
+        }
+        const held = as(B, "get#RecordingState", {callSessionId: callId}).recording
+        sys(() => history().deleteAll())
+        const later = as(B, "ack#RecordingNotice", {callSessionId: callId})
+        return {states, held, later}
+    },
+    then({states, held, later}) {
+        states.filter((state) => state == "paused").length == 6
+        states.filter((state) => state == "recording").length == 5
+        states[11] == "tooManyChanges"
+        held.state == "paused" && held.pauseReason == "withdrawn"
+        later.recording.state == "recording"
+    }
+})
+
+feature("who is in the call with two tabs answers the notice once: an answer is of both and of one that joins later, until they left with all", {
+    when() {
+        const join = tab => {
+            const leg = as(B, calls("join#Call"), {callSessionId: callId, tab})
+            as(B, calls("bind#Connection"), {callSessionId: callId, callLegId: leg.callLegId})
+            return leg
+        }
+        const given = consents(recId).find(r => r.callLegId == join("a3f200000001").callLegId)
+        const beside = join("9b7e00000002")
+        const carried = consents(recId).find(r => r.callLegId == beside.callLegId)
+        const state = () => { const {recording, myConsent} = as(B, "get#RecordingState", {callSessionId: callId}); return [recording.state, recording.pauseReason, myConsent.acknowledged, myConsent.withdrawn] }
+        const joined = state()
+        as(B, "withdraw#RecordingConsent", {callSessionId: callId})
+        const withdrawn = state()
+        // the tab that joined last leaves: the withdrawal is the person's, not that tab's
+        as(B, calls("leave#Call"), {callSessionId: callId, callLegId: beside.callLegId})
+        const oneLeft = state()
+        const third = join("c1d200000003")
+        const joinedWithdrawn = state()
+        as(B, "ack#RecordingNotice", {callSessionId: callId})
+        const back = state()
+        // out with every tab and in again: asked again
+        for (const leg of [third, {callLegId: given.callLegId}]) as(B, calls("leave#Call"), {callSessionId: callId, callLegId: leg.callLegId})
+        join("a3f200000001")
+        const rejoined = state()
+        as(B, "ack#RecordingNotice", {callSessionId: callId})
+        return {given, beside, carried, joined, withdrawn, oneLeft, joinedWithdrawn, back, rejoined}
+    },
+    then({given, beside, carried, joined, withdrawn, oneLeft, joinedWithdrawn, back, rejoined}) {
+        beside.errors == "" && !beside.repeated
+        joined == ["recording", null, true, false]
+        given.ackDate != null && String(carried.ackDate) == String(given.ackDate) && carried.ackMethodEnumId == given.ackMethodEnumId
+        joinedWithdrawn == ["paused", "withdrawn", false, true]
+        rejoined == ["paused", "ack", false, false]
+        withdrawn == ["paused", "withdrawn", true, true]
+        oneLeft == ["paused", "withdrawn", true, true]
+        back[0] == "recording" && back[3] == false
     }
 })
 

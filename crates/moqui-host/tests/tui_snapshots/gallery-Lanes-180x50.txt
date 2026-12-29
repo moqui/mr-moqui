@@ -1,0 +1,50 @@
+ Gallery ▸ Lanes                                                                                                                                                john.doe  Tue 14:32
+─────────────────────────┬──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ▾ Gallery               │ ┌─ Lanes: a list as steps with arrows ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+     Landing             │ ┃ [ Start again ]                                                                                                                                      │
+     List                │ ┃ Drag a step to another lane or place, or press M on it and use the arrow keys. Drag from its handle to another step to add an arrow, or press A.     │
+     Detail              │ ┃ Click an arrow to remove it, or in the status flow to edit it.                                                                                       │
+     360                 │ ┃ The plus of a lane, or N on a step, adds a step. Remove on a card of the flow map takes it out. The changes stay in your session.                    │
+     Task                │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+     Board               │ ┌─ A process story ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+     Calendar            │ │   1↓ Customer    Asks for a quote                                                                                                                    │
+     Split               │ │                  By phone, mail or the web store                                                                                                     │
+     Settings            │ │   2↓ Sales       Prepares the quote                                                                                                                  │
+     Wizard              │ │   3↓ Customer    Reads the quote                                                                                                                     │
+     Dialog              │ │                  ⇢ Wants changes: 2 Prepares the quote                                                                                               │
+     Report              │ │   4  Customer    Orders                                                                                                                              │
+     Panel               │ │                  → 6 Picks and packs the order                                                                                                       │
+     Widgets             │ │                  ⇢ Over the limit: 5 Approves the credit                                                                                             │
+     Editor              │ │   5  Manager     Approves the credit                                                                                                                 │
+     Message             │ │                  Only a manager may                                                                                                                  │
+     Views               │ │                  ⇢ 6 Picks and packs the order                                                                                                       │
+   • Lanes               │ │   6↓ Warehouse   Picks and packs the order                                                                                                           │
+     Handheld            │ │                  A short pick waits for stock                                                                                                        │
+     Nav cards           │ │   7↓ Warehouse   Ships                                                                                                                               │
+ ◂ Home                  │ │   8  Sales       Follows up                                                                                                                          │
+                         │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                         │ ┌─ A flow map ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+                         │ │   1↓ Web store  Order placed Start                                                                                                                   │
+                         │ │   2↓ Office     Check the order Decision                                                                                                             │
+                         │ │                 → 5 Invoice                                                                                                                          │
+                         │ │   3↓ Plant      Make to order Step                                                                                                                   │
+                         │ │   4↓ Plant      Inspect Decision                                                                                                                     │
+                         │ │                 → 3 Make to order                                                                                                                    │
+                         │ │   5↓ Office     Invoice Step                                                                                                                         │
+                         │ │   6  Web store  Order delivered End                                                                                                                  │
+                         │ └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+                         │ ┌─ A routing ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+                         │ │   1  Saw       Cut the frame 10                                                                                                                      │
+                         │ │                12                                                                                                                                    │
+                         │ │                → 3 Weld the frame                                                                                                                    │
+                         │ │   2  Saw       Cut the panels 20                                                                                                                     │
+                         │ │                8                                                                                                                                     │
+                         │ │                → 4 Paint                                                                                                                             │
+                         │ │   3↓ Weld      Weld the frame 30                                                                                                                     │
+                         │ │                25                                                                                                                                    │
+                         │ │   4↓ Paint     Paint 40                                                                                                                              │
+                         │ │                40                                                                                                                                    │
+                         │ │   5  Assembly  Assemble 50                                                                                                                           │
+─────────────────────────┴──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+ F1=Help  F3=Back  F5=Refresh  F9=Menu  Esc=Cancel  #=Number links  Ctrl+Q=Quit  Ctrl+K=Go to  F6=Create  Alt+P=Mouse

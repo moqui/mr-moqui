@@ -284,6 +284,8 @@ fn the_xmpp_server_turns_on_moves_and_off_while_the_server_runs() {
         gate.server.xmpp_addresses().0.map(|address| address.port()),
         Some(second)
     );
+    let ports = gate.server.tcp_ports();
+    assert!(ports.contains(&second) && !ports.contains(&first), "{ports:?}");
     let mut tcp = Client::open(second);
     let mut ws = websocket(http);
 

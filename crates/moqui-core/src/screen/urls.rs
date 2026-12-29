@@ -30,7 +30,7 @@ use super::sri::{self, active_screen_path, NodeLit};
 use super::url::{encode_path, parse_last_standalone, resolve_screen_path, ScreenUrlInfo};
 use super::RenderState;
 use crate::context::{Authz, Error, ErrorKind, Tarpit};
-use crate::{script, web};
+use crate::{l10n, script, web};
 
 /// A link path's permission held for the rest of a render ([`UrlInstance::disable_link`]). It holds the path, so its
 /// address is not reused while the render runs.
@@ -165,9 +165,9 @@ impl UrlInstance {
             if !out.is_empty() {
                 out.push('&');
             }
-            out.push_str(&moqui_lib::string::url_encode_if_needed(key));
+            out.push_str(&moqui_lib::string::url_encode(key));
             out.push('=');
-            out.push_str(&moqui_lib::string::url_encode_if_needed(value));
+            out.push_str(&moqui_lib::string::url_encode(value));
         }
         out
     }
@@ -325,7 +325,7 @@ impl UrlInstance {
         if name.is_empty() || value.is_null() {
             return;
         }
-        self.parameters.insert(name.to_string(), to_plain_string(value));
+        self.parameters.insert(name.to_string(), l10n::sent_text(value));
     }
 
     pub fn remove_parameter(&mut self, name: &str) {
@@ -339,11 +339,26 @@ impl UrlInstance {
         }
     }
 
+    /// The page parameters of the app root the path is under, with their values ([`super::root_parameters`]): what a form
+    /// or a link without the URL's other parameters still has to name.
+    pub fn page_parameters(&self) -> IndexMap<String, String> {
+        let Some(info) = self.info.as_deref() else {
+            return IndexMap::default();
+        };
+        info.page_parameters()
+            .filter_map(|parameter| {
+                let value = self.parameters.get(&parameter.name).filter(|value| !value.is_empty())?;
+                Some((parameter.name.clone(), value.clone()))
+            })
+            .collect()
+    }
+
     /// The parameters without the ones that belong to one request.
     pub fn pass_through_parameters(&self) -> IndexMap<String, String> {
         let mut map = self.parameters.clone();
         for name in [
             "moquiFormName",
+            super::list_rows::PARAMETER,
             "moquiSessionToken",
             "lastStandalone",
             "formListFindId",
@@ -434,11 +449,6 @@ fn join_query(mut base: String, query: &str) -> String {
     base
 }
 
-/// `sri.buildUrl(subscreenPath)`: a path from the active screen.
-///
-/// # Errors
-///
-/// Returns an error when an expression in the path does not expand.
 /// `sri.assetVersion(path)`: the `?v=` of a static file of this site at `path` (`/js/WebrootVue.qvt.js`, from the render's
 /// root screen), its [`content_version`](super::static_files::content_version), or empty for a path that is not one (another
 /// site's, one with a query, a screen, nothing there), so a page's links change with the files' content.
@@ -468,21 +478,21 @@ pub fn asset_version(state: &RenderState, path: &str) -> Result<String, Error> {
     }
 }
 
+/// `sri.buildUrl(subscreenPath)`: a path from the active screen, a text as it is: a script writes its own template literals.
+///
+/// # Errors
+///
+/// Returns an error when the path cannot be resolved for a reason other than a missing screen.
 pub fn build_url(state: &RenderState, subscreen_path: &str) -> Result<UrlInstance, Error> {
     build_url_inline(state, subscreen_path).map(|(url, _)| url)
 }
 
 /// [`build_url`] and the inline `?` and `~` parameters of the path, which a transition alias carries to its target.
 fn build_url_inline(state: &RenderState, subscreen_path: &str) -> Result<(UrlInstance, Vec<(String, String)>), Error> {
-    let expanded = if subscreen_path.contains("${") {
-        script::expand_localized(subscreen_path)?
-    } else {
-        subscreen_path.to_string()
-    };
-    if is_external(&expanded) {
-        return Ok((plain_url(expanded), Vec::new()));
+    if is_external(subscreen_path) {
+        return Ok((plain_url(subscreen_path.to_string()), Vec::new()));
     }
-    let prepared = match resolve_path(state, &active_screen_path(state), &expanded) {
+    let prepared = match resolve_path(state, &active_screen_path(state), subscreen_path) {
         Ok(prepared) => prepared,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok((missing_url(), Vec::new())),
         Err(err) => return Err(err),
@@ -508,17 +518,16 @@ pub fn build_url_names(state: &RenderState, names: Vec<String>) -> Result<UrlIns
     resolve_names_at(state, names, 0, true)
 }
 
-/// `sri.buildUrlFromTarget`: a path from the target screen of the request.
+/// `sri.buildUrlFromTarget`: a path from the target screen of the request, a text as it is ([`build_url`]).
 ///
 /// # Errors
 ///
 /// Same as [`build_url`].
 pub fn build_url_from_target(state: &RenderState, subscreen_path: &str) -> Result<UrlInstance, Error> {
-    let expanded = script::expand_localized(subscreen_path)?;
-    if is_external(&expanded) {
-        return Ok(plain_url(expanded));
+    if is_external(subscreen_path) {
+        return Ok(plain_url(subscreen_path.to_string()));
     }
-    let prepared = match resolve_path(state, &state.url_info.pre_transition_path, &expanded) {
+    let prepared = match resolve_path(state, &state.url_info.pre_transition_path, subscreen_path) {
         Ok(prepared) => prepared,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(missing_url()),
         Err(err) => return Err(err),
@@ -554,7 +563,8 @@ pub fn current_url(state: &RenderState) -> Result<UrlInstance, Error> {
             continue;
         }
         let text = to_plain_string(&value);
-        if !text.is_empty() {
+        // a page parameter has the value the root's always-actions settled on, whatever was asked for
+        if !text.is_empty() && !(state.url_info.has_page_parameter(&name) && url.parameters.contains_key(&name)) {
             url.parameters.insert(name, text);
         }
     }
@@ -597,7 +607,7 @@ pub(super) fn resolve_names_at(
             };
             for item in info.parameter_items.values() {
                 if let Some(value) = parameter_value(item)? {
-                    let text = to_plain_string(&value);
+                    let text = l10n::sent_text(&value);
                     if !text.is_empty() {
                         url.parameters.insert(item.name.clone(), text);
                     }
@@ -609,7 +619,7 @@ pub(super) fn resolve_names_at(
                 url.read_only = transition.read_only;
                 for item in &transition.parameters {
                     if let Some(value) = parameter_value(item)? {
-                        let text = to_plain_string(&value);
+                        let text = l10n::sent_text(&value);
                         if !text.is_empty() {
                             url.parameters.insert(item.name.clone(), text);
                         }
@@ -631,7 +641,7 @@ pub(super) fn resolve_names_at(
                             })
                             .or_else(|| web::parameter(&name));
                         if let Some(value) = value {
-                            let text = to_plain_string(&value);
+                            let text = l10n::sent_text(&value);
                             if !text.is_empty() {
                                 url.parameters.insert(name, text);
                             }
@@ -868,6 +878,7 @@ fn link_parameters<'a>(
                     required: false,
                     from: None,
                     value: None,
+                    required_on_write: None,
                 });
             }
         }
@@ -878,7 +889,21 @@ fn link_parameters<'a>(
     out.into_values().collect()
 }
 
-/// `sri.makeUrlByType(url, urlType, parameterParent, expandTransitionUrl)`.
+/// A url or transition attribute as its screen writes it, its expressions expanded.
+///
+/// # Errors
+///
+/// Returns an error when an expression does not expand.
+pub fn url_attribute(text: &str) -> Result<String, Error> {
+    if text.contains("${") {
+        script::expand_localized_url(text)
+    } else {
+        Ok(text.to_string())
+    }
+}
+
+/// `sri.makeUrlByType(url, urlType, parameterParent, expandTransitionUrl)`: `orig_url` is an attribute of a screen, so its
+/// expressions are expanded ([`url_attribute`]). A path made from anything else goes to [`build_url`].
 ///
 /// # Errors
 ///
@@ -894,19 +919,18 @@ pub fn make_url_by_type(
     let mut inline = Vec::new();
     let mut url = match kind.as_str() {
         "transition" | "screen" => {
-            let (url, parameters) = build_url_inline(state, orig_url)?;
+            let (url, parameters) = build_url_inline(state, &url_attribute(orig_url)?)?;
             inline = parameters;
             url
         }
         "content" => return Err(Error::new("The url-type of content is not yet supported")),
         _ => {
-            let plain = script::expand_localized(orig_url)?;
-            UrlInstance {
-                plain: Some(plain),
-                base: web::base_url(),
-                exists: true,
-                read_only: true,
-                ..UrlInstance::default()
+            let plain = script::expand_localized_url(orig_url)?;
+            if runs_script(&plain) {
+                tracing::warn!("A link with url-type {kind} runs script or carries a document, so it goes nowhere");
+                missing_url()
+            } else {
+                plain_url(plain)
             }
         }
     };
@@ -954,12 +978,12 @@ pub fn make_url_by_type(
 /// render, so it is localized once.
 fn url_type_of(state: &RenderState, url_type: &str) -> Result<String, Error> {
     if url_type.contains("${") {
-        return script::expand_localized(url_type);
+        return script::expand_localized_url(url_type);
     }
     if let Some(kind) = state.url_types.borrow().get(url_type) {
         return Ok(kind.clone());
     }
-    let kind = script::expand_localized(url_type)?;
+    let kind = script::expand_localized_url(url_type)?;
     state.url_types.borrow_mut().insert(url_type.to_string(), kind.clone());
     Ok(kind)
 }
@@ -996,7 +1020,7 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
     let mut parameters: IndexMap<String, String> = IndexMap::new();
     for parameter in &response.parameters {
         if let Some(value) = parameter_value(parameter)? {
-            let text = to_plain_string(&value);
+            let text = l10n::sent_text(&value);
             if !text.is_empty() {
                 parameters.insert(parameter.name.clone(), text);
             }
@@ -1004,7 +1028,7 @@ fn alias_url(state: &RenderState, info: &ScreenUrlInfo) -> Result<Option<UrlInst
     }
     if let Some(expression) = &response.parameter_map {
         for (name, value) in script::eval_map(expression)? {
-            let text = to_plain_string(&value);
+            let text = l10n::sent_text(&value);
             if !text.is_empty() {
                 parameters.insert(name, text);
             }
@@ -1056,6 +1080,22 @@ pub(super) fn info_is_screen_url(info: &ScreenUrlInfo) -> bool {
 
 fn is_external(url: &str) -> bool {
     url.starts_with("http:") || url.starts_with("https:")
+}
+
+/// Whether a plain URL is one that runs script or carries a document of its own (`javascript:`, `vbscript:`, `data:`),
+/// read as a browser reads it: tabs and line breaks dropped, leading controls and spaces cut, in any case (ASVS 1.2.2).
+/// A `data:image/` one is an image's source, and no browser opens it as a page.
+fn runs_script(url: &str) -> bool {
+    let read: String = url
+        .chars()
+        .skip_while(|ch| *ch <= ' ')
+        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
+        .take("data:image/".len())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    read.starts_with("javascript:")
+        || read.starts_with("vbscript:")
+        || (read.starts_with("data:") && !read.starts_with("data:image/"))
 }
 
 fn plain_url(text: String) -> UrlInstance {

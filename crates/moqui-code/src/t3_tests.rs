@@ -317,7 +317,7 @@ fn live_harness_approval_survives_reconnect_and_writes_one_decision() {
         approval.set("statusId", Field::string("AgaPending"));
         approval.set("targetName", Field::string("read"));
         approval.set("harnessRequestRef", Field::string("provider-request"));
-        approval.set("createdDate", crate::support::stamp(1000));
+        approval.set("requestedDate", crate::support::stamp(1000));
         approval.create(env.facade).unwrap();
         let input = json!({"threadId":"example","requestCompletionMarker":true});
         let first = request(&mut session, env, 1, "orchestration.subscribeThread", &input);

@@ -645,8 +645,17 @@ pub fn editor_key(user_id: &str) -> String {
 /// Run `body` as within a tool an agent called, for the tests of what an editor key is for.
 #[cfg(any(test, feature = "test-support"))]
 pub fn as_agent<T>(body: impl FnOnce() -> T) -> T {
+    within_agent("test", body)
+}
+
+/// Source providers use the same AI exclusions as a tool on the originating screen.
+/// Preserve any agent and run that the tool invocation already established.
+pub(crate) fn within_agent<T>(agent_id: &str, body: impl FnOnce() -> T) -> T {
+    if for_agent() {
+        return body();
+    }
     let agent = RenderOrigin::Agent {
-        agent_id: "test".to_string(),
+        agent_id: agent_id.to_owned(),
         run_id: None,
     };
     let _origin = OriginGuard::install(agent, false);
@@ -1249,9 +1258,10 @@ fn perform(
     let errors = OwnErrors::begin();
     let messages_before = ExecutionContext::with_current(|ec| ec.message().messages().len()).unwrap_or(0);
     let _context = IsolatedContext::push();
-    for (name, value) in page {
-        script::set_context_name(name, value.clone())?;
-    }
+    // what the path's always-actions set for the user ends with the tool
+    let _user = ExecutionContext::with_current(ExecutionContext::keep_user_context);
+    let _suite = super::suites::enter_page(info, None);
+    let _frames = render::push_request_values(page, info, None)?;
     let _web = crate::web::install_with(page.clone(), String::new());
     let facade = ScreenFacade::of(factory);
     let mode = render::DEFAULT_MODE.to_string();

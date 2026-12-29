@@ -35,8 +35,8 @@ use crate::guard::Guard;
 use crate::http::ListenLimits;
 use crate::tls;
 
-/// The app the listener serves: `/` names the Host it read and whether the request came over TLS; `/ws` echoes
-/// WebSocket text.
+/// The app the listener serves: `/` names the Host it read and whether the request came over TLS; `/wait` never answers;
+/// `/ws` echoes WebSocket text.
 fn app() -> Router {
     Router::new()
         .route(
@@ -52,6 +52,7 @@ fn app() -> Router {
                 format!("host={host} tls={tls} uri={}", request.uri())
             }),
         )
+        .route("/wait", get(std::future::pending::<()>))
         .route(
             "/ws",
             any(|upgrade: WebSocketUpgrade| async move {
@@ -277,6 +278,12 @@ async fn an_idle_connection_is_closed_after_the_header_timeout() {
     let listener = listen("h2-idle", plain_app, true).await;
     let mut send = listener.h2().await;
     send.ready().await.unwrap();
+    // a request its client gave up is not in flight
+    let given_up = send.send_request(get_request("https://localhost/wait"));
+    assert!(tokio::time::timeout(Duration::from_millis(100), given_up)
+        .await
+        .is_err());
+    send.ready().await.unwrap();
     let response = send.send_request(get_request("https://localhost/")).await.unwrap();
     assert_eq!(response.status(), 200);
     let started = std::time::Instant::now();
@@ -295,6 +302,16 @@ async fn an_idle_connection_is_closed_after_the_header_timeout() {
     listener.stop().await;
 }
 
+/// Says on each answer that the security headers were asked for, as the host's own closure gives them.
+fn marks_answers() -> super::SecurityHeaders {
+    Arc::new(|https, host, path, response| {
+        let value = format!("{https} {host} {path}");
+        response.headers_mut().append("x-added", value.parse().unwrap());
+    })
+}
+
+const MARKED: &str = "true localhost /moqui.test.v1.Nothing/Call";
+
 #[tokio::test]
 async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
     let listener = listen(
@@ -302,6 +319,7 @@ async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
         |app, limits| {
             let mut web = plain_app(app, limits);
             web.grpc = Some(tonic::service::Routes::default());
+            web.security_headers = Some(marks_answers());
             web
         },
         true,
@@ -325,6 +343,7 @@ async fn a_grpc_call_goes_to_the_listeners_services_and_the_rest_to_the_app() {
             .and_then(|value| value.to_str().ok()),
         Some("12")
     );
+    assert_eq!(response.headers()["x-added"], MARKED);
     send.ready().await.unwrap();
     let response = send.send_request(get_request("https://localhost/")).await.unwrap();
     assert_eq!(text(response).await, "host=localhost tls=true uri=/");
@@ -365,7 +384,8 @@ async fn a_grpc_call_to_a_refusing_host_goes_to_the_app() {
 
 /// While none of the listener's gRPC services is on (OTLP over gRPC switched off, no PASS authority), a gRPC call is an
 /// ordinary request (plans/archive/Runtime-Config.md §3.8): the web protection counts it, as its rate limit shows, and the app
-/// answers it 404 with no gRPC status; once a service is on the call goes to the services, past the web protection.
+/// answers it 404 with no gRPC status; once a service is on the web protection still counts the call, and its refusal
+/// is a gRPC status.
 #[tokio::test]
 async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -381,6 +401,7 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
             let mut web = WebApp::new(app, limits, guard);
             web.grpc = Some(tonic::service::Routes::default());
             web.grpc_serves = Some(Arc::new(move || serves.load(Ordering::Acquire)));
+            web.security_headers = Some(marks_answers());
             web
         },
         true,
@@ -402,8 +423,8 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
     send.ready().await.unwrap();
     let second = send.send_request(call()).await.unwrap();
     assert_eq!(second.status(), 429, "the web protection counted the first");
-    // a service on: the call goes to the services, which answer an unknown one as a gRPC status (on a new connection:
-    // the refusal may have closed the first)
+    // a service on: the same limit, answered as RESOURCE_EXHAUSTED (on a new connection: the refusal may have closed
+    // the first)
     serving.store(true, Ordering::Release);
     let mut send = listener.h2().await;
     send.ready().await.unwrap();
@@ -413,8 +434,10 @@ async fn a_grpc_call_while_no_service_is_on_is_an_ordinary_request() {
             .headers()
             .get("grpc-status")
             .and_then(|value| value.to_str().ok()),
-        Some("12")
+        Some("8")
     );
+    assert!(served.headers().contains_key("retry-after"));
+    assert_eq!(served.headers()["x-added"], MARKED);
     listener.stop().await;
 }
 
@@ -443,14 +466,60 @@ impl CloneForRetry for http::Request<axum::body::Body> {
 #[test]
 fn a_listener_with_allowed_hosts_answers_only_for_them() {
     use moqui_core::web::RequestVia;
+    let peer = |remote: &str, secure: bool, via: RequestVia| {
+        let remote: std::net::SocketAddr = format!("{remote}:40000").parse().unwrap();
+        super::Peer {
+            remote,
+            client: remote.ip(),
+            secure,
+            https: secure,
+            exporter: None,
+            via,
+            listener: None,
+        }
+    };
+    let here = peer("127.0.0.1", false, RequestVia::Direct);
     let mut web = plain_app(Router::new(), ListenLimits::defaults());
-    assert!(super::host_allowed(&web, "rebind.example:51234", RequestVia::Direct));
+    assert!(super::host_allowed(&web, "rebind.example:51234", &here));
     web.allowed_hosts = Some(Arc::new(vec!["127.0.0.1:51234".into(), "localhost:51234".into()]));
-    assert!(super::host_allowed(&web, "127.0.0.1:51234", RequestVia::Direct));
-    assert!(super::host_allowed(&web, "LOCALHOST:51234", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "rebind.example:51234", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "127.0.0.1:8080", RequestVia::Direct));
-    assert!(!super::host_allowed(&web, "", RequestVia::Direct));
-    assert!(super::host_allowed(&web, "rebind.example", RequestVia::InProcess));
-    assert!(super::host_allowed(&web, "rebind.example", RequestVia::Edge));
+    assert!(super::host_allowed(&web, "127.0.0.1:51234", &here));
+    assert!(super::host_allowed(&web, "LOCALHOST:51234", &here));
+    assert!(!super::host_allowed(&web, "rebind.example:51234", &here));
+    assert!(!super::host_allowed(&web, "127.0.0.1:8080", &here));
+    assert!(!super::host_allowed(&web, "", &here));
+    assert!(super::host_allowed(
+        &web,
+        "rebind.example",
+        &peer("127.0.0.1", false, RequestVia::InProcess)
+    ));
+    assert!(super::host_allowed(
+        &web,
+        "rebind.example",
+        &peer("127.0.0.1", false, RequestVia::Edge)
+    ));
+
+    // the desktop node's: the loopback names at any port for a plain request from this machine; over TLS, or from
+    // another machine once it listens there, any name
+    web.allowed_hosts = Some(Arc::new(vec!["loopback".into()]));
+    for name in ["127.0.0.1:8080", "Localhost:51234", "[::1]:8080", "localhost"] {
+        assert!(super::host_allowed(&web, name, &here), "{name}");
+    }
+    for name in [
+        "rebind.example:8080",
+        "localhost.rebind.example",
+        "127.0.0.1.rebind.example:80",
+        "",
+    ] {
+        assert!(!super::host_allowed(&web, name, &here), "{name}");
+    }
+    assert!(super::host_allowed(
+        &web,
+        "laptop.example:8443",
+        &peer("127.0.0.1", true, RequestVia::Direct)
+    ));
+    assert!(super::host_allowed(
+        &web,
+        "laptop.lan:8080",
+        &peer("192.168.1.20", false, RequestVia::Direct)
+    ));
 }

@@ -59,14 +59,9 @@ const NAMED = /^x:[a-z0-9][a-z0-9 ._&'+-]{0,49}$/
 const GROUP = /^g:[0-9a-f]{32}$/
 const EVENT_ID = /^[sm]:[0-9]{1,19}:[0-9]{1,15}(:[0-9]{1,2})?$/
 
-const find = entity => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = value => value == null || String(value).trim() === ""
+const {blank, nowMillis: nowMs, find, one} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+const {disabledByAdmin} = ec.resource.script("component://framework/service/org/moqui/chat/PersonalBridge.js")
 const L = text => ec.l10n.localize(text)
-const nowMs = () => {
-    const at = Number(ec.user.nowTimestamp)
-    return Number.isNaN(at) ? new Date(String(ec.user.nowTimestamp)).getTime() : at
-}
 
 /** A refusal of the phone's post: no error (the transition's transaction stays), its reason in the answer. */
 function deny(reasonCode, text) {
@@ -199,7 +194,8 @@ function linesOf(value) {
  * simBridge: the phone's check-in, or its sync turned on or off. sync (true): the user's SIM bridge of this install
  * made, or enabled again, with the phone's name and lines (pushService and importDone as given, else kept); every post
  * sets its device key. sync false: the bridge is disabled, and with deleteRooms its rooms are left by their owner,
- * archived, unmapped and deleted by retention within a day. Out: chatBridgeId, created, importDone, reasonCode
+ * archived, unmapped and deleted by retention within a day. An administrator's disable of one of the user's SIM
+ * bridges holds for a new install of theirs too (syncOff). Out: chatBridgeId, created, importDone, reasonCode
  * (httpStatus for the transition).
  */
 function storeBridge(p) {
@@ -216,6 +212,11 @@ function storeBridge(p) {
     let bridge = Array.from(
         find(BRIDGE).condition("typeEnumId", TYPE).condition("ownerUserId", me).condition("deviceInstallId", install).list()
     )[0]
+    // one an administrator disabled is not turned on again by its phone, and while its user has one no other install of
+    // theirs makes a new bridge; another phone's bridge they have already goes on
+    const stopped = bridge
+        ? disabledByAdmin(bridge)
+        : Array.from(find(BRIDGE).condition({typeEnumId: TYPE, ownerUserId: me, statusId: "CbsDisabled"}).list()).some(disabledByAdmin)
     const now = ec.user.nowTimestamp
     if (p.sync === false) {
         if (!bridge) return {chatBridgeId: null}
@@ -224,7 +225,7 @@ function storeBridge(p) {
                 statusId: "CbsDisabled",
                 lastStatusDate: now,
                 deviceLoginKey: String(ec.user.loginKeyId),
-                lastError: L("Texts on the server turned off on the phone")
+                lastError: stopped ? bridge.lastError : "disconnected: " + L("Texts on the server turned off on the phone")
             },
             true,
             null,
@@ -235,7 +236,7 @@ function storeBridge(p) {
         ec.service.sync().name("org.moqui.chat.ChatServices.wake#BridgeDelivery").disableAuthz().call()
         return {chatBridgeId: bridge.chatBridgeId, importDone: !!configOf(bridge).importDone}
     }
-    if (!syncAllowed())
+    if (!syncAllowed() || stopped)
         return Object.assign(deny("syncOff", "Texts on the server are turned off on this server"), {httpStatus: 200})
     const lines = linesOf(p.lines)
     if (lines === null)
@@ -704,7 +705,7 @@ function numbersOf(mapping) {
 
 /** The pending deliveries of the bridge that the phone sends, each with its event and mapping. */
 function pendingOf(chatBridgeId, chatBridgeDeliveryId) {
-    let rows = find(DELIVERY).condition("chatBridgeId", chatBridgeId).condition("statusEnumId", "CdsPending")
+    let rows = find(DELIVERY).condition("chatBridgeId", chatBridgeId).condition("statusId", "CdsPending")
     if (chatBridgeDeliveryId) rows = rows.condition("chatBridgeDeliveryId", chatBridgeDeliveryId)
     const out = []
     for (const row of Array.from(rows.orderBy("createdDate").limit(50).list())) {
@@ -791,16 +792,16 @@ function finishSend(p) {
     if (externalEventId && !EVENT_ID.test(externalEventId))
         return Object.assign(deny("badEvent", "The phone names its text by its id"), {httpStatus: 400})
     const now = ec.user.nowTimestamp
-    const pending = row.statusEnumId === "CdsPending"
-    const late = row.statusEnumId === "CdsFailed" && row.reasonCode === "phoneUnreachable"
+    const pending = row.statusId === "CdsPending"
+    const late = row.statusId === "CdsFailed" && row.reasonCode === "phoneUnreachable"
     let outcome = "stale"
     if (status === "sent") {
         if (!externalEventId) return Object.assign(deny("badEvent", "The phone names its text by its id"), {httpStatus: 400})
-        if (row.statusEnumId === "CdsAccepted" && row.remoteEventId === externalEventId) outcome = "duplicate"
+        if (row.statusId === "CdsAccepted" && row.remoteEventId === externalEventId) outcome = "duplicate"
         else if (pending || late) {
             row.setFields(
                 {
-                    statusEnumId: "CdsAccepted",
+                    statusId: "CdsAccepted",
                     remoteEventId: externalEventId,
                     acceptedDate: now,
                     reasonCode: null,
@@ -843,7 +844,7 @@ function finishSend(p) {
         const code = blank(p.errorCode) ? "" : String(p.errorCode).slice(0, 40)
         row.setFields(
             {
-                statusEnumId: "CdsFailed",
+                statusId: "CdsFailed",
                 reasonCode: "simFailed",
                 lastError: code
                     ? ec.resource.expand("The phone did not send it (${code})", "", {code})
@@ -860,7 +861,7 @@ function finishSend(p) {
     } else if (status === "uncertain" && pending) {
         row.setFields(
             {
-                statusEnumId: "CdsUncertain",
+                statusId: "CdsUncertain",
                 reasonCode: "uncertain",
                 lastError: L("The phone may or may not have sent it"),
                 leaseOwner: null,

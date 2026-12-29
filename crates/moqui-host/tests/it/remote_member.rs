@@ -48,6 +48,7 @@ const DATA: &str = r#"<entity-facade-xml type="seed">
     <moqui.security.UserGroup userGroupId="RM_PEOPLE" description="Remote member test: people of the agents"/>
     <moqui.security.UserGroupMember userGroupId="RM_PEOPLE" userId="RM_ANN" fromDate="1265184000000"/>
     <moqui.security.UserGroupPermission userGroupId="RM_PEOPLE" userPermissionId="AgentUse" fromDate="1265184000000"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="RM_ANN" fromDate="0"/>
     <!-- the member is in AGENT_MCP_USERS and nothing else -->
     <moqui.security.UserGroupMember userGroupId="AGENT_MCP_USERS" userId="RM_CLAUDE" fromDate="1265184000000"/>
     <moqui.agent.AgentDefinition agentId="rm_claude" agentName="Claude" surfaces="chat" chatUserId="RM_CLAUDE"/>
@@ -128,7 +129,12 @@ fn call(name: &str, parameters: &[(&str, Value)]) -> BTreeMap<String, Value> {
         .iter()
         .map(|(key, value)| ((*key).to_string(), value.clone()))
         .collect();
-    let out = moqui_core::service::sync(name, &parameters).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let run = || moqui_core::service::sync(name, &parameters).unwrap_or_else(|error| panic!("{name}: {error}"));
+    let out = if name.starts_with("org.moqui.chat.ChatServices.") {
+        crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", run)
+    } else {
+        run()
+    };
     let errors =
         moqui_core::context::ExecutionContext::with_current(|ec| ec.message().errors().join("\n")).unwrap_or_default();
     assert!(errors.is_empty(), "{name}: {errors}");

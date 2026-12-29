@@ -18,8 +18,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::{
-    conf_listen_target, dialog_closed, dialog_expired_within, for_log, git_allowed, listen_target, Counts, GitAccess,
-    GitLogin, SessionRefused, Slot, SlotRefused, Who, MAX_LOGGED_NAME, MAX_PREAUTH, PREAUTH_PER_SOURCE,
+    conf_listen_target, dialog_closed, dialog_expired_within, for_log, git_allowed, listen_target, Counts, Credential,
+    GitAccess, GitLogin, SessionRefused, Slot, SlotRefused, Who, MAX_LOGGED_NAME, MAX_PREAUTH, PREAUTH_PER_SOURCE,
 };
 use crate::ssh::live::SshLimits;
 
@@ -363,4 +363,71 @@ async fn a_dialog_ends_when_the_access_mode_leaves_open() {
     assert!(ends(&at_dialog, seen.clone()).await);
     assert!(!ends(&signed_in, seen.clone()).await);
     assert!(!ends(&by_key, seen.clone()).await);
+}
+
+/// A login in the dialog is kept with its user and the standing of the password it was made with, which the connection is
+/// rechecked by, as a login by password is; at the dialog there is none.
+#[cfg(feature = "tui")]
+#[test]
+fn a_login_in_the_dialog_is_rechecked_by_its_user_and_password() {
+    use crate::term::DialogLogin as _;
+
+    let context = moqui_core::context::ExecutionContextFactory::test_context();
+    let _entered = context.enter();
+    let facade = moqui_core::testing::open();
+    context.factory().set_entity(facade.clone());
+    let mut account = facade.make_value("moqui.security.UserAccount").unwrap();
+    for (name, value) in [
+        ("userId", "ann"),
+        ("username", "ann"),
+        ("currentPassword", "stored-hash"),
+    ] {
+        account.set(name, moqui_lib::object::Value::string(value));
+    }
+    account.create(&facade).unwrap();
+    let standing = moqui_core::user::PasswordStanding::of("ann").unwrap().unwrap();
+
+    let counts = Arc::new(Counts::new(8, 0, 0));
+    let client = std::net::IpAddr::from([198, 51, 100, 9]);
+    let slot = Arc::new(Slot::preauth(&counts, client).unwrap());
+    slot.dialog.store(true, Ordering::SeqCst);
+    assert_eq!(slot.signed_in(), None);
+    let login = super::SlotLogin {
+        slot: Arc::downgrade(&slot),
+        client,
+        factory: Arc::downgrade(context.factory()),
+    };
+    let ann = crate::term::session::Account {
+        id: "ann".to_string(),
+        name: "ann".to_string(),
+        scope: None,
+    };
+    login.done(&ann, standing.clone());
+    let signed_in = super::SignedIn {
+        username: "ann".to_string(),
+        user_id: "ann".to_string(),
+        credential: Credential::Password(standing),
+    };
+    assert_eq!(slot.signed_in(), Some(signed_in.clone()));
+    assert!(!slot.at_dialog());
+
+    // the username another account's now: what the connection logged in with is not that account's, whatever it is
+    let live = |signed_in: &super::SignedIn| super::credential_live(context.factory(), signed_in).unwrap();
+    assert!(live(&signed_in));
+    // with its canonical form, which the rules of the accounts (not in this database) write with a username
+    for name in ["username", "canonicalUsername"] {
+        account.set(name, moqui_lib::object::Value::string("ann-was"));
+    }
+    account.update(&facade).unwrap();
+    let mut other = facade.make_value("moqui.security.UserAccount").unwrap();
+    for (name, value) in [
+        ("userId", "other"),
+        ("username", "ann"),
+        ("currentPassword", "stored-hash"),
+    ] {
+        other.set(name, moqui_lib::object::Value::string(value));
+    }
+    other.create(&facade).unwrap();
+    assert!(!live(&signed_in));
+    assert!(super::permissions_of(context.factory(), &signed_in).unwrap().is_none());
 }

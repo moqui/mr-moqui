@@ -12,10 +12,13 @@ path = "src/main.rs"
 
 [dependencies]
 # JUnit reports and component.xml; the version edits are text replacements (src/set_version.rs).
+base64 = { workspace = true }
 quick-xml = { workspace = true }
 regex = { workspace = true }
 semver = { workspace = true }
 serde_json = { workspace = true }
+# BitTorrent v1's piece hashes (src/torrent.rs); sha2 has the rest.
+sha1 = { workspace = true }
 sha2 = { workspace = true }
 jiff = { workspace = true }
 

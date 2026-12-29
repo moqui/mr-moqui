@@ -783,6 +783,48 @@ const VIEW_ENTITIES: &str = r#"<entities>
     </view-entity>
 </entities>"#;
 
+/// `custom-fields="true"` is a field of the entity, on an `extend-entity` too. An `alias-all`, an `auto-parameters` and an
+/// `auto-fields-entity` leave it out; an alias of one of its keys comes from it.
+#[test]
+fn the_custom_fields_of_an_entity_are_a_field_that_is_not_taken_by_itself() {
+    let entities = r#"<entities>
+    <entity entity-name="Bag" package="c" custom-fields="true"><field name="bagId" type="id" is-pk="true"/></entity>
+    <extend-entity entity-name="Example" package="c" custom-fields="true"/>
+    <view-entity entity-name="BagView" package="c">
+        <member-entity entity-alias="BAG" entity-name="c.Bag"/><alias-all entity-alias="BAG"/>
+        <alias entity-alias="BAG" name="severity" field="customFields.severity"/>
+    </view-entity>
+</entities>"#;
+    let services = r#"<services><service verb="take" noun="Bag"><in-parameters><auto-parameters entity-name="c.Bag"/>
+        </in-parameters></service></services>"#;
+    let screen = r#"<screen><widgets><form-single name="BagForm"><auto-fields-entity entity-name="c.Bag"/></form-single>
+        </widgets></screen>"#;
+    let mut files = base_files();
+    files.push((ArtifactKind::Entity, "component://c/entity/Bags.xml", entities));
+    files.push((
+        ArtifactKind::Service,
+        "component://c/service/c/BagServices.xml",
+        services,
+    ));
+    files.push((ArtifactKind::Screen, "component://c/screen/Bags.xml", screen));
+    let index = index_of(&files);
+    let names = |parent: &str| -> Vec<String> {
+        let mut names: Vec<String> = index
+            .children(parent)
+            .into_iter()
+            .filter(|artifact| matches!(artifact.kind.as_str(), "field" | "parameter" | "form-field"))
+            .map(|artifact| artifact.short_name)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names("entity:c.Bag"), ["bagId", "customFields"]);
+    assert!(names("entity:c.Example").contains(&"customFields".to_string()));
+    assert_eq!(names("entity:c.BagView"), ["bagId", "severity"]);
+    assert_eq!(names("service:c.BagServices.take#Bag"), ["bagId"]);
+    assert_eq!(names("form:component://c/screen/Bags.xml#BagForm"), ["bagId"]);
+}
+
 /// A view entity's `alias-all` gives it a field for each member field, its prefix before the field's name and the names
 /// its aliases have left out, as Moqui completes the view; each alias has the key and type of the member field it reads,
 /// its own type winning; and a service's `auto-parameters` of the view takes them all. A member entity's new field

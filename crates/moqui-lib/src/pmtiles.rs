@@ -861,6 +861,12 @@ impl<W: std::io::Write> ArchiveWriter<W> {
         self.keyed.contains_key(&key)
     }
 
+    /// The length of the content written under `key`, while the writer knows the key.
+    #[must_use]
+    pub fn length_of(&self, key: u64) -> Option<u32> {
+        self.keyed.get(&key).map(|(_, length, _)| *length)
+    }
+
     /// Whether `tile_id` continues the last entry's run; an error when it is not after it.
     fn order(&self, tile_id: u64) -> Result<bool, Error> {
         let Some(last) = self.entries.last() else {

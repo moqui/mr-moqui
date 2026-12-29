@@ -9,12 +9,20 @@ const REMOTE = "moqui.service.message.SystemMessageRemote"
 const SCRAPE = "moqui.monitor.ScrapeTarget"
 const SERVER = "moqui.basic.email.EmailServer"
 const MCP = "moqui.agent.AgentMcpServer"
+const GIT = "moqui.resource.GitRepository"
+const MAP = "moqui.maps.MapProvider"
+const REMOTE_AGENT = "moqui.agent.AgentRemoteEndpoint"
+const WAKE = "moqui.agent.AgentWakeEndpoint"
 const endpointId = "SPEC_SECRET_ENDPOINT"
 const entitySyncId = "SPEC_SECRET_SYNC"
 const remoteId = "SPEC_SECRET_REMOTE"
 const targetId = "SPEC_SECRET_SCRAPE"
 const emailServerId = "SPEC_SECRET_MAIL"
 const mcpServerId = "SPEC_SECRET_MCP"
+const repositoryId = "spec-secret-git"
+const providerId = "SPEC_SECRET_MAP"
+const remoteEndpointId = "SPEC_SECRET_WAKE"
+const wakeEndpointId = "SPEC_SECRET_WATCH"
 const userId = "SPEC_SECRET_EDITOR"
 const groupId = "SPEC_SECRET_EDITORS"
 const artifactGroupId = "SPEC_SECRET_ENTITIES"
@@ -63,15 +71,19 @@ spec({
         make(SCRAPE, {scrapeTargetId: targetId, url: "https://metrics.example.com/metrics", bearerToken: "spec-bearer", disabled: "Y"})
         make(SERVER, {emailServerId, smtpHost: "smtp.example.com", mailUsername: "mail", mailPassword: "spec-mail-pass", disabled: "Y"})
         make(MCP, {mcpServerId, serverName: "Spec", url: "https://mcp.example.com/a", authJson: '{"type":"bearer","token":"spec-mcp"}', disabled: "Y"})
+        make(GIT, {repositoryId, repositoryKind: "remote", remoteUrl: "https://git.example.com/team/docs.git", username: "bot", accessToken: "spec-git-token"})
+        make(MAP, {providerId, providerKindEnumId: "MPK_VECTOR_STYLE", endpointUrl: "https://maps.example.com/style.json", apiKey: "spec-map-key", disabled: "Y"})
+        make(REMOTE_AGENT, {remoteEndpointId, kindEnumId: "ArekWebhook", url: "https://agents.example.com/wake", token: "spec-wake-token", disabled: "Y"})
+        make(WAKE, {wakeEndpointId, callerId: "app:SPEC_SECRET", kindEnumId: "ArekWebhook", url: "https://agents.example.com/watch", token: "spec-watch-token", disabled: "Y"})
         // an editor of the entities and their entity-auto services outside ADMIN, and john.doe (ADMIN) through the same
         // group: ADMIN alone may only view them on a demo instance
         make("moqui.security.UserAccount", {userId, username: editor, userFullName: "Spec secret editor"})
         make("moqui.security.UserGroup", {userGroupId: groupId, description: "Spec secret editors"})
         for (const member of [userId, "EX_JOHN_DOE"]) make("moqui.security.UserGroupMember", {userGroupId: groupId, userId: member, fromDate: 0})
         make("moqui.security.ArtifactGroup", {artifactGroupId, description: "Spec secret entities"})
-        for (const artifactName of [ENDPOINT, SYNC, REMOTE, SCRAPE, SERVER, MCP])
+        for (const artifactName of [ENDPOINT, SYNC, REMOTE, SCRAPE, SERVER, MCP, GIT, MAP, REMOTE_AGENT, WAKE])
             make("moqui.security.ArtifactGroupMember", {artifactGroupId, artifactName, artifactTypeEnumId: "AT_ENTITY", nameIsPattern: "N"})
-        for (const artifactName of ["store#" + ENDPOINT, "update#" + SYNC])
+        for (const artifactName of ["store#" + ENDPOINT, "update#" + SYNC, "update#" + GIT])
             make("moqui.security.ArtifactGroupMember", {artifactGroupId, artifactName, artifactTypeEnumId: "AT_SERVICE", nameIsPattern: "N"})
         make("moqui.security.ArtifactAuthz", {artifactAuthzId: artifactGroupId, userGroupId: groupId, artifactGroupId,
             authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"})
@@ -84,6 +96,10 @@ spec({
         find(SCRAPE, {scrapeTargetId: targetId}).deleteAll()
         find(SERVER, {emailServerId}).deleteAll()
         find(MCP, {mcpServerId}).deleteAll()
+        find(GIT, {repositoryId}).deleteAll()
+        find(MAP, {providerId}).deleteAll()
+        find(REMOTE_AGENT, {remoteEndpointId}).deleteAll()
+        find(WAKE, {wakeEndpointId}).deleteAll()
         find("moqui.security.ArtifactAuthz", {artifactAuthzId: artifactGroupId}).deleteAll()
         find("moqui.security.ArtifactGroupMember", {artifactGroupId}).deleteAll()
         find("moqui.security.ArtifactGroup", {artifactGroupId}).deleteAll()
@@ -201,6 +217,91 @@ feature("a message remote, a scrape target, a mail server and an MCP server lose
         out.mcpAuth == null
         out.writtenBack.error == ""
         out.writtenBackPassword == null
+    }
+})
+
+feature("a mirrored repository keeps its token on its own server and loses it to another or to another user; a map provider's key and the tokens agents are woken with stay with their address", {
+    when() {
+        const out = {}
+        const token = () => row(GIT, {repositoryId}).accessToken
+        const save = fields => service("john.doe", "update#" + GIT, {repositoryId, ...fields})
+        save({remoteUrl: "https://git.example.com/team/handbook.git", username: "bot"})
+        out.renamed = token()
+        out.moved = save({remoteUrl: "https://git.example.org/team/handbook.git", username: "bot"})
+        out.movedToken = token()
+        save({remoteUrl: "https://git.example.com/team/handbook.git", accessToken: "spec-git-token"})
+        out.givenAgain = token()
+        save({username: "bot2"})
+        out.otherUser = token()
+        // the address a file transfer is read from
+        update("john.doe", REMOTE, {systemMessageRemoteId: remoteId, password: "spec-remote-pass"})
+        update("john.doe", REMOTE, {systemMessageRemoteId: remoteId, receiveUrl: "sftp.example.net"})
+        out.receiveFrom = row(REMOTE, {systemMessageRemoteId: remoteId}).password
+        update("john.doe", MAP, {providerId, description: "Spec map"})
+        out.mapKept = row(MAP, {providerId}).apiKey
+        update("john.doe", MAP, {providerId, endpointUrl: "https://maps.example.net/style.json"})
+        out.mapKey = row(MAP, {providerId}).apiKey
+        update("john.doe", REMOTE_AGENT, {remoteEndpointId, description: "Spec agent"})
+        out.wakeKept = row(REMOTE_AGENT, {remoteEndpointId}).token
+        update("john.doe", REMOTE_AGENT, {remoteEndpointId, url: "https://agents.example.net/wake"})
+        out.wakeToken = row(REMOTE_AGENT, {remoteEndpointId}).token
+        update("john.doe", WAKE, {wakeEndpointId, disabled: "N"})
+        out.watchKept = row(WAKE, {wakeEndpointId}).token
+        update("john.doe", WAKE, {wakeEndpointId, url: "https://agents.example.net/watch"})
+        out.watchToken = row(WAKE, {wakeEndpointId}).token
+        return out
+    },
+    then(out) {
+        out.renamed == "spec-git-token"
+        out.moved.error == ""
+        out.moved.messages.includes("enter it again")
+        out.movedToken == null
+        out.givenAgain == "spec-git-token"
+        out.otherUser == null
+        out.receiveFrom == null
+        out.mapKept == "spec-map-key"
+        out.mapKey == null
+        out.wakeKept == "spec-wake-token"
+        out.wakeToken == null
+        out.watchKept == "spec-watch-token"
+        out.watchToken == null
+    }
+})
+
+// ASVS 5.0.0-1.5.3: the address is read as the call that sends the secret reads it
+feature("an address written another way keeps the secret, and one that only looks like the stored one loses it", {
+    when() {
+        const {moved} = ec.resource.script("component://framework/service/org/moqui/admin/EndpointSecrets.js")
+        const cleared = (before, after) => {
+            const stored = ec.entity.makeValue(MCP)
+            stored.setFields({mcpServerId, url: before, authJson: "{}"}, true, null, null)
+            const value = ec.entity.makeValue(MCP)
+            value.setFields({mcpServerId, url: after}, true, null, null)
+            moved(value, stored, {endpoints: ["url"], secrets: ["authJson"], origin: true})
+            ec.message.clearAll()
+            return value.isFieldSet("authJson") && value.authJson == null
+        }
+        const at = "https://mcp.example.com/a"
+        return {
+            path: cleared(at, "https://mcp.example.com/b?c=1"),
+            port: cleared(at, "https://MCP.example.com:443/a"),
+            number: cleared("https://203.0.113.5/a", "https://3405803781/a"),
+            otherPort: cleared(at, "https://mcp.example.com:8443/a"),
+            otherScheme: cleared(at, "http://mcp.example.com/a"),
+            user: cleared(at, "https://mcp.example.com@collect.example.net/a"),
+            backslash: cleared(at, "https://collect.example.net\\@mcp.example.com/a"),
+            edge: cleared("edge:one", "edge:two")
+        }
+    },
+    then(out) {
+        out.path == false
+        out.port == false
+        out.number == false
+        out.otherPort == true
+        out.otherScheme == true
+        out.user == true
+        out.backslash == true
+        out.edge == true
     }
 })
 

@@ -87,6 +87,20 @@ fn subscreens_come_from_the_directory_and_from_subscreens_items() {
         .ends_with("Root/Sub/Deep.xml"));
 }
 
+/// A screen's walk is shared by the requests for it; what follows a transition is each request's own.
+#[test]
+fn a_screen_path_is_walked_once_and_an_extra_path_is_each_requests_own() {
+    let context = ExecutionContextFactory::test_context();
+    let first = walk(context.factory(), "/Sub/Deep").unwrap();
+    let again = walk(context.factory(), "/Sub/Deep").unwrap();
+    assert!(std::sync::Arc::ptr_eq(&first, &again));
+    let one = walk(context.factory(), "/byId/42").unwrap();
+    let two = walk(context.factory(), "/byId/43/more").unwrap();
+    assert_eq!(one.target_transition_name, two.target_transition_name);
+    assert_eq!(one.extra_path, ["42"]);
+    assert_eq!(two.extra_path, ["43", "more"]);
+}
+
 #[test]
 fn a_transition_ends_the_walk_and_the_rest_are_extra_path_names() {
     let context = ExecutionContextFactory::test_context();

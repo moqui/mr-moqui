@@ -27,6 +27,7 @@ Dev AIDE 在它的 Book 屏幕（开发实例上的 [/qapps/dev/Book](/qapps/dev
 - 第 5 章说明用户界面在 User Interface Design 中如何设计：带小节、元素与字段及其链接的纲要文件；Create screen 的原型，即带屏幕内标签的功能线框图；Finish；附加的图片；由纲要绘出的屏幕流图；各项检查；以及 Overview 的线框图与屏幕卡片。
 - 第 6 章在每件工件的小节之后，说明它在 Dev AIDE 的 Technical Design 屏幕中怎么做：按故事流与按数据概念的数据陈述、Add to data model 与上游实体的扩展、纲要或接口字段上的数据映射及其按实体的视图、流程纲要与系统接口，以及指向已建成之物、并在代码中带标签的链接。
 - 第 1、2、3、8 章用现在时说明 Dev AIDE 如今做的事：由纲要绘出的屏幕流、技术设计的各个屏幕、每项活动在其故事行上的状态、References 与 Designed by 双向显示 HEMP 链接、命令行上的追踪、标签及其检查，以及作为功能线框图的原型。
+- 第 7 章说明测试场景的步骤怎样显示其测试文件的最近结果；这些结果不改变任何活动的状态。
 - 第 7 章的质量保证有三个概念图上点出、2013 年正文未展开的小节：实现评审、高层测试场景与低层（任务）测试场景，各自说明在 Dev AIDE 的 Review 屏幕中怎么做：评审文件的轮次、标记与验收，以及它们赋予每项活动的状态；Create scenario 与带标签的 Save as spec；以及组件的 spec；第 2 章的 Review 段落点名了它们。
 - 第 2 至 7 章在某个步骤属于 Dev Assist 能完成或起草的那一类时，说明由它的哪个 skill 来做：访谈、分析、屏幕纲要、数据陈述与实现评审，以及从设计出发的几套配方。
 - 每章旁边有中文译本（`<章节>.zh.md`），Book 屏幕按段把它排在英文之下（`lang` 可选 `en`、`zh` 或 `both`）；译法约定与术语表见 `TRANSLATION.md`。
@@ -49,7 +50,7 @@ Dev AIDE 在它的 Book 屏幕（开发实例上的 [/qapps/dev/Book](/qapps/dev
 
 ![The HEMP artifacts, by group, with the roles that produce them and which feeds which](figures/HempArtifactDiagram.svg)
 
-每件工件、书中讲它的小节，以及它在 Dev AIDE 中的屏幕，位于其所属阶段的菜单项之下。没有链接的屏幕，是 Dev AIDE 还没有的屏幕（该阶段的页面会列出这件工件）；仓库的计划 `plans/Dev-HEMP.md` 第 4 节描述了它。
+每件工件、书中讲它的小节，以及它在 Dev AIDE 中的屏幕，位于其所属阶段的菜单项之下。
 
 | 工件 | 在书中 | Dev AIDE 屏幕 | |
 | --- | --- | --- | --- |
@@ -64,7 +65,7 @@ Dev AIDE 在它的 Book 屏幕（开发实例上的 [/qapps/dev/Book](/qapps/dev
 | 屏幕纲要 | [屏幕纲要](User-Interface-Design.zh.md#屏幕纲要) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
 | 功能线框图 | [线框图与原型](User-Interface-Design.zh.md#线框图与原型) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Outline](/qapps/dev/UiDesign/Outlines) | |
 | 屏幕流图 | [屏幕流与菜单结构](User-Interface-Design.zh.md#屏幕流与菜单结构) | [User Interface Design](/qapps/dev/UiDesign) › [Screen Flow Diagram](/qapps/dev/UiDesign/Flow) | |
-| 图形设计 | [图形设计](User-Interface-Design.zh.md#图形设计) | 无 | 以后 |
+| 图形设计 | [图形设计](User-Interface-Design.zh.md#图形设计) | [User Interface Design](/qapps/dev/UiDesign) › [Graphic Design](/qapps/dev/UiDesign/GraphicDesign) | |
 | 数据陈述 | [数据陈述](Technical-Design.zh.md#数据陈述) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Statement](/qapps/dev/TechnicalDesign/DataStatements) | |
 | 数据模型 | [数据模型](Technical-Design.zh.md#数据模型) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Model](/qapps/dev/TechnicalDesign/DataModel) | |
 | 数据映射 | [数据映射](Technical-Design.zh.md#数据映射) | [Technical Design](/qapps/dev/TechnicalDesign) › [Data Mapping](/qapps/dev/TechnicalDesign/DataMapping) | |
@@ -76,6 +77,7 @@ Dev AIDE 在它的 Book 屏幕（开发实例上的 [/qapps/dev/Book](/qapps/dev
 | 高层测试场景 | [高层测试场景](Implementation.zh.md#高层测试场景) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios) | |
 | 低层（任务）测试场景 | [低层（任务）测试场景](Implementation.zh.md#低层-任务-测试场景) | [Review](/qapps/dev/Review) › [Test Scenario](/qapps/dev/Review/TestScenarios?at=specs) | |
 | 实现评审（Dev AIDE 的：第六项活动的记录） | [实现评审](Implementation.zh.md#实现评审)、[2. HEMP 的故事](The-Story-of-HEMP.zh.md) | [Review](/qapps/dev/Review) › [Implementation Review](/qapps/dev/Review/Implementation) | |
-| 最终用户文档、部署与迁移计划 | [业务实施](Implementation.zh.md#业务实施) | 无 | 以后 |
+| 最终用户文档 | [业务实施](Implementation.zh.md#业务实施) | [Implementation](/qapps/dev/Implementation) › [End User Documentation](/qapps/dev/Implementation/Documentation) | |
+| 部署与迁移计划 | [业务实施](Implementation.zh.md#业务实施) | [Implementation](/qapps/dev/Implementation) › [Deployment and Migration Plan](/qapps/dev/Implementation/Deployment) | |
 | 画板（Dev AIDE 的：与设计一起保存的图）、布局草图 | [线框图与原型](User-Interface-Design.zh.md#线框图与原型) | [Boards](/qapps/dev/Boards) › [Boards](/qapps/dev/Boards/List) | |
 | 工具 | [8. 工具与系统](Tools-and-Systems.zh.md) | [Workspace](/qapps/dev/Workspace)、[Repositories](/qapps/dev/Repositories)、[Artifacts](/qapps/dev/Artifacts)、[Tasks](/qapps/dev/Tasks)、[Settings](/qapps/dev/Settings) | |

@@ -765,6 +765,24 @@ fn reserve_work_does_not_take_the_enlisted_connection() {
     assert_eq!(mgr.with_connection(conn_id).expect("still enlisted"), enlisted);
 }
 
+/// A connection with a session lock never goes back to the pool, whether its work ends, fails or panics.
+#[test]
+fn reserve_work_with_session_state_closes_its_connection() {
+    let (mgr, driver) = harness(small());
+    let _clean = Clean(&mgr);
+    mgr.with_reserve_closed_after(|conn| conn.execute("lock", &[]))
+        .expect("reserve");
+    let failed: Result<(), Error> = mgr.with_reserve_closed_after(|_| Err(Error::new("no")));
+    assert!(failed.is_err());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = mgr.with_reserve_closed_after(|_| -> Result<(), Error> { panic!("in the work") });
+    }));
+    assert!(panicked.is_err());
+    let stats = mgr.stats();
+    assert_eq!((stats.reserve_idle, stats.checked_out), (0, 0));
+    assert_eq!(driver.connects(), 3);
+}
+
 #[test]
 fn fresh_connections_run_application_sql_before_any_checkout_test() {
     let (mgr, driver) = harness(small());
@@ -802,6 +820,56 @@ fn failed_checkout_test_discards_the_idle_connection_and_connects_anew() {
     assert_eq!(driver.event_count("sql:after-restart"), 1);
     assert_eq!(mgr.stats().ordinary_idle, 1);
     assert_eq!(mgr.stats().checked_out, 0);
+}
+
+/// A transaction of its own that waits no longer than asked for its connection: with none free its body does not run,
+/// and the caller's transaction goes on.
+#[test]
+fn a_transaction_apart_waits_for_a_connection_no_longer_than_asked() {
+    let (mgr, _driver) = harness(PoolConfig {
+        max: 3,
+        acquire_timeout: Duration::from_secs(20),
+        ..one_reserve()
+    });
+    let _clean = Clean(&mgr);
+    let wait = Duration::from_millis(20);
+    mgr.begin(None).expect("begin");
+    let own = mgr.with_connection(conn_id).expect("the caller's");
+    let apart = mgr
+        .run_apart(wait, || mgr.with_connection(conn_id))
+        .expect("one is free");
+    assert_ne!(own, apart);
+    let began = Instant::now();
+    std::thread::scope(|scope| {
+        let (taken, wait_taken) = std::sync::mpsc::channel();
+        let (done, wait_done) = std::sync::mpsc::channel::<()>();
+        let holder = mgr.clone();
+        scope.spawn(move || {
+            holder.with_connection(|_| {
+                taken.send(()).expect("taken");
+                wait_done.recv().expect("done");
+                Ok(())
+            })
+        });
+        wait_taken.recv().expect("the other connection is held");
+        let mut ran = false;
+        let err = mgr
+            .run_apart(wait, || {
+                ran = true;
+                Ok(())
+            })
+            .expect_err("none is free");
+        assert_eq!(
+            crate::error::ErrorKind::of(&err),
+            crate::error::ErrorKind::Unavailable,
+            "{err}"
+        );
+        assert!(!ran);
+        done.send(()).expect("done");
+    });
+    assert!(began.elapsed() < Duration::from_secs(5));
+    assert_eq!(mgr.with_connection(conn_id).expect("the caller's again"), own);
+    mgr.commit().expect("commit");
 }
 
 #[test]

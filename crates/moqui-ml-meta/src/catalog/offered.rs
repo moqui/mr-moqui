@@ -12,7 +12,7 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! The settings a catalog model offers an administrator (plans/Qwen4-Local.md §6, "Setting up a local model"): its
+//! The settings a catalog model offers an administrator (plans/archive/Qwen4-Local.md §6, "Setting up a local model"): its
 //! entry's `settings_offered`, each a name its script reads from its `conf`, a type with its range or choices, and what
 //! it does. The Built-in page shows a field for each and checks a value against it before it goes on the model's
 //! `LlmLocalModel` row (`settingsJson`), where the script reads it at the model's next load. Reference:

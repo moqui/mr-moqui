@@ -31,7 +31,7 @@ use moqui_lib::sync::lock;
 use super::host::{Launch, Profile, RunAs};
 use super::record::Keep;
 use super::registry::{HostSpec, Registry};
-use super::session::{Kind, Session, ThreadMeta};
+use super::session::{Account, Kind, Session, ThreadMeta};
 
 /// The longest conversation and client terminal id.
 const ID_MAX: usize = 128;
@@ -133,15 +133,15 @@ pub(crate) fn env_of(value: Option<&Value>) -> Result<Vec<(String, String)>, Str
 
 /// The openings of thread terminals of this server, by session id, kept for a restart.
 #[derive(Default)]
-struct Openings(Mutex<HashMap<String, (String, ThreadAsk)>>);
+struct Openings(Mutex<HashMap<String, (Account, ThreadAsk)>>);
 
 fn openings(factory: &ExecutionContextFactory) -> Arc<Openings> {
     factory.extension(|_| Openings::default())
 }
 
-/// The live thread terminal of `username` for `ask`'s conversation and client id, if one runs.
-pub(crate) fn find_open(registry: &Registry, username: &str, ask: &ThreadAsk) -> Option<Arc<Session>> {
-    registry.list(username).into_iter().find(|session| {
+/// The live thread terminal of the account `user_id` for `ask`'s conversation and client id, if one runs.
+pub(crate) fn find_open(registry: &Registry, user_id: &str, ask: &ThreadAsk) -> Option<Arc<Session>> {
+    registry.list(user_id).into_iter().find(|session| {
         session.kind == Kind::Thread
             && session.info().ended.is_none()
             && session.thread().is_some_and(|thread| {
@@ -170,12 +170,13 @@ fn plan(factory: &ExecutionContextFactory, opening: &ThreadOpening) -> Result<Th
     Err(("notAllowed", refusal))
 }
 
-/// Where a thread terminal `id` of `username` keeps its history.
-fn history_keep(factory: &ExecutionContextFactory, username: &str, id: &str) -> Keep {
-    let safe: String = username
+/// Where a thread terminal `id` of the account `user_id` keeps its history: by the id, as the recordings are, never the
+/// username, which may change and be given to another account.
+fn history_keep(factory: &ExecutionContextFactory, user_id: &str, id: &str) -> Keep {
+    let safe: String = user_id
         .chars()
         .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '@') {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-') {
                 ch
             } else {
                 '_'
@@ -188,19 +189,19 @@ fn history_keep(factory: &ExecutionContextFactory, username: &str, id: &str) -> 
     }
 }
 
-/// Open a thread terminal for `username` as `ask` says, under the policy: as session `id` when given (a restart),
+/// Open a thread terminal for `user` as `ask` says, under the policy: as session `id` when given (a restart),
 /// showing `prelude` first. The caller checked the place (`access::check`).
 pub(crate) fn open(
     factory: &Arc<ExecutionContextFactory>,
     registry: &Arc<Registry>,
-    username: &str,
+    user: &Account,
     ask: &ThreadAsk,
     facts: &super::access::Facts,
     id: Option<String>,
     prelude: Vec<u8>,
 ) -> Result<Arc<Session>, (&'static str, String)> {
     let opening = ThreadOpening {
-        username: username.to_string(),
+        username: user.name.clone(),
         conversation_id: ask.conversation_id.clone(),
         client_terminal_id: ask.client_terminal_id.clone(),
         directory: ask.directory.clone(),
@@ -245,13 +246,13 @@ pub(crate) fn open(
         factory,
         &profile,
         &id,
-        username,
+        &user.name,
         Some(&directory.to_string_lossy()),
         false,
         (ask.cols, ask.rows),
         run_as,
     );
-    let keep = history_keep(factory, username, &id);
+    let keep = history_keep(factory, &user.id, &id);
     let Keep::History { dir, stem } = &keep else {
         unreachable!("a history is kept as one")
     };
@@ -269,7 +270,7 @@ pub(crate) fn open(
     let directory_text = launch.directory.to_string_lossy().into_owned();
     let spec = HostSpec {
         id: id.clone(),
-        username: username.to_string(),
+        user: user.clone(),
         profile: profile.clone(),
         title: profile.title.clone(),
         launch,
@@ -282,7 +283,7 @@ pub(crate) fn open(
     let session = registry.open_host(factory, spec).map_err(|err| ("limit", err))?;
     super::audit::record_open(&super::audit::Opened {
         id: &id,
-        username,
+        username: &user.name,
         kind: Kind::Thread,
         profile: &profile.name,
         command_line: &command_line,
@@ -290,44 +291,45 @@ pub(crate) fn open(
         facts,
     });
     super::audit::record_thread(&id, &meta);
-    lock(&openings(factory).0).insert(id, (username.to_string(), ask.clone()));
+    lock(&openings(factory).0).insert(id, (user.clone(), ask.clone()));
     Ok(session)
 }
 
-/// Start the thread terminal `id` of `username` again after its program ended: under the same id, with its history
+/// Start the thread terminal `id` of `user` again after its program ended: under the same id, with its history
 /// first. A running one is answered as it is.
 pub(crate) fn restart(
     factory: &Arc<ExecutionContextFactory>,
     registry: &Arc<Registry>,
-    username: &str,
+    user: &Account,
     id: &str,
     facts: &super::access::Facts,
 ) -> Result<Arc<Session>, (&'static str, String)> {
     if let Some(running) = registry
-        .find(id, username)
+        .find(id, &user.id)
         .filter(|session| session.info().ended.is_none())
     {
         return Ok(running);
     }
     let saved = lock(&openings(factory).0).get(id).cloned();
-    let Some((owner, ask)) = saved.filter(|(owner, _)| owner == username) else {
+    let Some((_, ask)) = saved.filter(|(owner, _)| owner.id == user.id) else {
         return Err(("notFound", "No such thread terminal to start again".to_string()));
     };
-    let prelude = match history_keep(factory, &owner, id) {
+    let prelude = match history_keep(factory, &user.id, id) {
         Keep::History { dir, stem } => super::record::history_output(&dir, &stem),
         Keep::File { .. } => Vec::new(),
     };
     tracing::info!(
-        "thread terminal {id} of {owner} started again, its history first ({} bytes)",
+        "thread terminal {id} of {} started again, its history first ({} bytes)",
+        user.name,
         prelude.len()
     );
-    open(factory, registry, &owner, &ask, facts, Some(id.to_string()), prelude)
+    open(factory, registry, user, &ask, facts, Some(id.to_string()), prelude)
 }
 
 /// Empty a thread terminal's kept output, screen and history: its windows clear theirs.
 pub(crate) fn clear(factory: &Arc<ExecutionContextFactory>, session: &Arc<Session>) -> Result<(), String> {
     session.clear();
-    let keep = history_keep(factory, &session.username, &session.id);
+    let keep = history_keep(factory, &session.user_id, &session.id);
     if let Keep::History { dir, stem } = &keep {
         super::record::remove_history(dir, stem);
     }
@@ -348,7 +350,7 @@ pub(crate) fn clear(factory: &Arc<ExecutionContextFactory>, session: &Arc<Sessio
 /// A thread terminal closed by its user: nothing to start again, and its history goes.
 pub(crate) fn forget(factory: &ExecutionContextFactory, session: &Session) {
     lock(&openings(factory).0).remove(&session.id);
-    if let Keep::History { dir, stem } = history_keep(factory, &session.username, &session.id) {
+    if let Keep::History { dir, stem } = history_keep(factory, &session.user_id, &session.id) {
         super::record::remove_history(&dir, &stem);
     }
 }

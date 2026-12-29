@@ -104,10 +104,21 @@ pub enum Mode {
     Tts,
     Vad,
     Chat,
+    Image,
+    Video,
 }
 
 impl Mode {
-    pub const ALL: [Mode; 6] = [Mode::Embed, Mode::Classify, Mode::Stt, Mode::Tts, Mode::Vad, Mode::Chat];
+    pub const ALL: [Mode; 8] = [
+        Mode::Embed,
+        Mode::Classify,
+        Mode::Stt,
+        Mode::Tts,
+        Mode::Vad,
+        Mode::Chat,
+        Mode::Image,
+        Mode::Video,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -117,7 +128,15 @@ impl Mode {
             Mode::Tts => "tts",
             Mode::Vad => "vad",
             Mode::Chat => "chat",
+            Mode::Image => "image",
+            Mode::Video => "video",
         }
+    }
+
+    /// Whether its models are large ones, which step aside or are unloaded for the small (speech, embedding, reranking)
+    /// and not the other way.
+    pub fn large(self) -> bool {
+        matches!(self, Mode::Chat | Mode::Image | Mode::Video)
     }
 
     pub fn parse(text: &str) -> Option<Mode> {
@@ -163,6 +182,10 @@ pub struct FileLoad {
     /// With no dtype asked, the dtype the script loads at on a device class ([`DEVICE_CLASSES`]).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub dtype_on: BTreeMap<String, String>,
+    /// The setting that says where the script loads it: `cpu` there keeps it off the GPU the model runs on (an image
+    /// model's text encoder, `encoder_device`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_setting: Option<String>,
 }
 
 impl Default for FileLoad {
@@ -173,6 +196,7 @@ impl Default for FileLoad {
             dtype: None,
             dtype_instead: BTreeMap::new(),
             dtype_on: BTreeMap::new(),
+            device_setting: None,
         }
     }
 }
@@ -192,6 +216,15 @@ pub fn dtype_name(dtype: &str) -> Option<&'static str> {
 }
 
 impl FileLoad {
+    /// Whether the script loads the file on the CPU though the model runs on a GPU, by the model's `settings`.
+    pub fn on_cpu(&self, settings: &serde_json::Value) -> bool {
+        self.device_setting
+            .as_ref()
+            .and_then(|name| settings.get(name))
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|device| device == "cpu")
+    }
+
     /// What the script loads the file at with `asked` (the model's dtype) on a device of `class`: its own `dtype`, else
     /// `asked` (or what `dtype_instead` gives for it), else `dtype_on`'s for the class; `None` is `ec.ml.load`'s own
     /// rule (f32 on a CPU, the file's own on a GPU).
@@ -335,6 +368,8 @@ pub struct CatalogEntry {
     /// The family it is a variant of (plans/archive/ML-Helper.md §2.2): a binding naming the family resolves to a
     /// variant.
     pub family: Option<String>,
+    /// Groups comparable choices on the setup screen only. Never used for runtime resolution.
+    pub comparison_group: Option<String>,
     /// The devices it is meant for among its family's variants; empty is both.
     pub devices: Vec<DeviceHint>,
     /// The device classes ([`DEVICE_CLASSES`]) it keeps up on, for its family; empty is every one.
@@ -501,6 +536,32 @@ impl Catalog {
         self.models.iter().find(|m| m.id == id)
     }
 
+    /// `value` as setting `name` of each entry that offers it (`settings_offered`) and sets none of its own: a default
+    /// of the conf's, such as `ml@parked-mb` for `parked_mb`. A model's row still sets it over the entry.
+    pub fn default_setting(&mut self, name: &str, value: &serde_json::Value) {
+        for entry in &mut self.models {
+            if !entry.settings_offered.iter().any(|offered| offered.name == name) {
+                continue;
+            }
+            if let Some(settings) = entry.settings.as_object_mut() {
+                settings.entry(name).or_insert_with(|| value.clone());
+            }
+        }
+    }
+
+    /// Every file of Hugging Face's at `endpoint` in its place (`ml@download-endpoint`, with no slash at its end), a mirror
+    /// with the same paths: `<endpoint>/<repository>/resolve/<revision>/<path>`. A file of another host stays where it is,
+    /// and each file's size and SHA-256 are the catalog's wherever it comes from.
+    pub fn download_endpoint(&mut self, endpoint: &str) {
+        for entry in &mut self.models {
+            for file in entry.files.iter_mut().chain(entry.vision.as_mut()) {
+                if let Some(path) = file.url.strip_prefix(HUGGING_FACE).filter(|path| path.starts_with('/')) {
+                    file.url = format!("{endpoint}{path}");
+                }
+            }
+        }
+    }
+
     /// The variants of family `name`, in the catalogs' order; none when it is no family.
     pub fn family(&self, name: &str) -> Vec<&CatalogEntry> {
         self.models
@@ -574,6 +635,8 @@ struct RawEntry {
     #[serde(default)]
     family: Option<String>,
     #[serde(default)]
+    comparison_group: Option<String>,
+    #[serde(default)]
     devices: Vec<DeviceHint>,
     #[serde(default)]
     keeps_up_on: Vec<String>,
@@ -601,10 +664,20 @@ struct RawFile {
     dtype_instead: BTreeMap<String, String>,
     #[serde(default)]
     dtype_on: BTreeMap<String, String>,
+    #[serde(default)]
+    device_setting: Option<String>,
 }
 
 /// The working memory assumed when an entry gives none.
 pub const DEFAULT_WORKING_MB: u64 = 256;
+
+/// Where the files of a catalog's `repository` are, and the default of `ml@download-endpoint` (MoquiDefaultConf.xml has
+/// the same).
+pub const HUGGING_FACE: &str = "https://huggingface.co";
+
+/// The default of `ml@parked-mb` (MoquiDefaultConf.xml has the same): the RAM, in MiB, a model that parks conversations
+/// off its GPUs (Qwen4) may park them in, where its catalog entry and its row set none.
+pub const DEFAULT_PARKED_MB: u64 = 8192;
 
 fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, String> {
     let raw: RawEntry = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
@@ -654,7 +727,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
                 url
             }
             (None, Some(repository), Some(revision)) => {
-                format!("https://huggingface.co/{repository}/resolve/{revision}/{}", file.path)
+                format!("{HUGGING_FACE}/{repository}/resolve/{revision}/{}", file.path)
             }
             (None, _, _) => {
                 return Err(format!(
@@ -665,9 +738,9 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         };
         let weights = matches!(extension(&file.path).as_str(), "safetensors" | "gguf");
         let dtyped = file.dtype.is_some() || !file.dtype_instead.is_empty() || !file.dtype_on.is_empty();
-        if !weights && (file.only.is_some() || !file.quantize || dtyped) {
+        if !weights && (file.only.is_some() || !file.quantize || dtyped || file.device_setting.is_some()) {
             return Err(format!(
-                "file '{}': only, quantize and the dtype rules are for a weight file",
+                "file '{}': only, quantize, device_setting and the dtype rules are for a weight file",
                 file.path
             ));
         }
@@ -686,6 +759,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
                     .iter()
                     .map(|(class, dtype)| (class.clone(), dtype_name(dtype).unwrap_or_default().to_string()))
                     .collect(),
+                device_setting: file.device_setting,
             },
         });
     }
@@ -709,6 +783,9 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
         if !matches!(dtype.as_str(), "f32" | "f16" | "bf16") {
             return Err(format!("dtype '{dtype}': f32, f16 or bf16"));
         }
+    }
+    if let Some(group) = &raw.comparison_group {
+        check_id(group).map_err(|e| format!("comparison_group: {e}"))?;
     }
     if let Some(family) = &raw.family {
         check_id(family).map_err(|e| format!("family: {e}"))?;
@@ -752,6 +829,7 @@ fn parse_entry(raw: &serde_json::Value, source: &str) -> Result<CatalogEntry, St
             .unwrap_or(DEFAULT_WORKING_MB)
             .saturating_mul(1024 * 1024),
         family: raw.family,
+        comparison_group: raw.comparison_group,
         devices,
         keeps_up_on,
         settings_offered: raw.settings_offered,

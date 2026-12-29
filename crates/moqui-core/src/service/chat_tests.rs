@@ -40,9 +40,10 @@ const MINUTE: i64 = 60_000;
 const STUBS: &str = r#"<services>
     <service verb="check" noun="Visible">
         <in-parameters><parameter name="recordEntityName"/><parameter name="recordId"/><parameter name="checkOnly" type="Boolean"/></in-parameters>
-        <out-parameters><parameter name="recordVisible" type="Boolean"/></out-parameters>
+        <out-parameters><parameter name="recordVisible" type="Boolean"/><parameter name="recordTypeKnown" type="Boolean"/></out-parameters>
         <actions><script><![CDATA[ recordVisible = checkOnly === true && (String(recordId).startsWith('OPEN')
-                || (String(recordId).split('+').includes(ec.user.userId) && !ec.artifactExecution.authzDisabled())) ]]></script></actions>
+                || (String(recordId).split('+').includes(ec.user.userId) && !ec.artifactExecution.authzDisabled()))
+            if (recordEntityName !== 'test.Silent') recordTypeKnown = recordEntityName !== 'test.NoType' ]]></script></actions>
     </service>
     <service verb="push" noun="ThenFail">
         <in-parameters><parameter name="userId"/></in-parameters>
@@ -66,9 +67,8 @@ const STUBS: &str = r#"<services>
             <parameter name="senderUserId"/><parameter name="body" allow-html="any"/><parameter name="bodyText" allow-html="any"/>
             <parameter name="threadRootEventSeq" type="Integer"/></in-parameters>
         <actions><script><![CDATA[
-            ec.artifactExecution.disableAuthz()
             ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId,
-                senderUserId: agentUserId, body: '<p>echo: ' + bodyText + '</p>', threadRootEventSeq: threadRootEventSeq}).call()
+                senderUserId: agentUserId, body: '<p>echo: ' + bodyText + '</p>', threadRootEventSeq: threadRootEventSeq}).disableAuthz().call()
         ]]></script></actions>
     </service>
 </services>"#;
@@ -123,8 +123,30 @@ fn load_chat_setup(facade: &EntityFacade) {
     crate::entity::load_feed::load_entity_xml_text(facade, "ChatSetupData.xml", &data, &Default::default()).unwrap();
 }
 
-/// Users with these ids, each named by the id with a capital letter.
+/// The organization's users with these ids: [`accounts`] in a group that grants nothing, as an account in no group is one
+/// from outside, which no other user's presence reaches.
 fn users(facade: &EntityFacade, ids: &[&str]) {
+    const GROUP: &str = "CHAT_STAFF";
+    accounts(facade, ids);
+    let is_there = {
+        let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
+        let groups = facade.find("moqui.security.UserGroup").unwrap();
+        groups.eq("userGroupId", text(GROUP)).one().unwrap().is_some()
+    };
+    if !is_there {
+        row(facade, "moqui.security.UserGroup", &[("userGroupId", text(GROUP))]);
+    }
+    for id in ids {
+        row(
+            facade,
+            "moqui.security.UserGroupMember",
+            &[("userGroupId", text(GROUP)), ("userId", text(id)), ("fromDate", int(0))],
+        );
+    }
+}
+
+/// Accounts with these ids, in no group, each named by the id with a capital letter.
+fn accounts(facade: &EntityFacade, ids: &[&str]) {
     for id in ids {
         let mut name: Vec<char> = id.chars().collect();
         name[0] = name[0].to_ascii_uppercase();
@@ -499,6 +521,17 @@ fn room_access_for_members_public_readers_strangers_and_record_rooms() {
     );
     assert_eq!(hook.get("recordVisible"), Some(&Value::Bool(true)));
     assert_eq!(out_text(&hook, "hookService"), "test.ChatStub.check#Visible");
+    // that it has no rule for a type of record is told apart from its refusal of one record, and from its saying nothing
+    for (entity, known) in [
+        ("test.Thing", Value::Bool(true)),
+        ("test.NoType", Value::Bool(false)),
+        ("test.Silent", Value::Null),
+    ] {
+        let parameters = [("recordEntityName", text(entity)), ("recordId", text("SECRET1"))];
+        let hook = ok("check#RecordVisible", &parameters);
+        assert_eq!(hook.get("recordVisible"), Some(&Value::Bool(false)), "{entity}");
+        assert_eq!(hook.get("recordTypeKnown"), Some(&known), "{entity}");
+    }
     let record = out_text(
         &ok(
             "create#Room",
@@ -1339,6 +1372,30 @@ fn unread_and_mention_counts_follow_the_read_marker_and_the_notification_level()
     assert!(out_number(&after, "unread") >= out_number(&before, "unread"));
     assert_eq!(out_number(&after, "unread"), 2, "three and four, not the removed one");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `chatUser` alone is each user's own topic: one push, nobody's topic with another in it.
+#[test]
+fn a_push_goes_to_each_user_on_their_own_topic() {
+    let (ctx, facade, _dir) = setup("own-topics", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    let tape = Tape::start(&["ota", "otb"]);
+    let push = |topic: &str| {
+        let parameters = BTreeMap::from([
+            ("topic".to_string(), text(topic)),
+            ("userIdList".to_string(), list(&["ota", "otb"])),
+        ]);
+        super::chat::push_signal(&parameters, &facade).unwrap();
+    };
+    push("chatUser");
+    let mut sent: Vec<(String, Vec<String>)> = tape
+        .take("chatUser:")
+        .into_iter()
+        .map(|(topic, users, _)| (topic, users))
+        .collect();
+    sent.sort();
+    let own = |user: &str| (format!("chatUser:{user}"), vec![user.to_string()]);
+    assert_eq!(sent, [own("ota"), own("otb")]);
 }
 
 /// A push asked for where nothing may be sent is refused then, not at a commit the fence may not reach; a sim, whose
@@ -3317,6 +3374,124 @@ fn the_counts_of_one_query_equal_the_counts_per_room() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Agents keep out of a room a guarded account is in and of one with people from outside, each told apart, and one with both
+/// is the guarded account's, whoever came first; a room without either is none of these, and nor is one the guarded account
+/// has left.
+#[test]
+fn agents_keep_out_of_a_room_with_a_guarded_account() {
+    let (ctx, facade, dir) = setup("guarded", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    install(&dir);
+    users(&facade, &["gdcarol", "gdbob", "gdsam", "gdout"]);
+    for (group, member, permission) in [
+        ("GD_CHILDREN", "gdsam", crate::user::GUARDED_ACCOUNT),
+        ("GD_OUTSIDE", "gdout", crate::user::EXTERNAL_USER),
+    ] {
+        row(
+            &facade,
+            "moqui.security.UserGroupMember",
+            &[
+                ("userGroupId", text(group)),
+                ("userId", text(member)),
+                ("fromDate", int(0)),
+            ],
+        );
+        row(
+            &facade,
+            "moqui.security.UserGroupPermission",
+            &[
+                ("userGroupId", text(group)),
+                ("userPermissionId", text(permission)),
+                ("fromDate", int(0)),
+            ],
+        );
+    }
+    // who looks after the account has a room with it already: a stranger does not reach it
+    row(
+        &facade,
+        "moqui.chat.ChatRoom",
+        &[("chatRoomId", text("GDHOME")), ("roomTypeEnumId", text("CrtPrivate"))],
+    );
+    for member in ["gdcarol", "gdsam"] {
+        row(
+            &facade,
+            "moqui.chat.ChatRoomMember",
+            &[("chatRoomId", text("GDHOME")), ("chatActorId", text(member)), ("userId", text(member))],
+        );
+    }
+    login("gdcarol");
+    let family = room("private", "Family", &["gdbob", "gdsam"]);
+    let parents = room("private", "Parents", &["gdbob"]);
+    let clients = room("private", "Clients", &["gdout"]);
+    let everyone = room("private", "Everyone", &["gdsam", "gdout"]);
+    let late = room("private", "Late", &["gdout"]);
+    ok("add#Member", &[("chatRoomId", text(&late)), ("userId", text("gdsam"))]);
+    let rooms = [family.clone(), parents, clients.clone(), everyone.clone(), late.clone()];
+    assert_eq!(
+        super::chat::rooms_without_agents(&facade, &rooms).unwrap(),
+        BTreeMap::from([
+            (family.clone(), crate::user::KeptFrom::Guarded),
+            (clients, crate::user::KeptFrom::Outside),
+            (everyone, crate::user::KeptFrom::Guarded),
+            (late, crate::user::KeptFrom::Guarded),
+        ])
+    );
+    ok(
+        "remove#Member",
+        &[("chatRoomId", text(&family)), ("userId", text("gdsam"))],
+    );
+    assert!(super::chat::rooms_without_agents(&facade, &[family])
+        .unwrap()
+        .is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An account in no group is one from outside for presence too: beside insiders in a room it reads its own status only and
+/// hears of no one else's, while what the server publishes of somebody is read whole, whoever's request it runs in.
+#[test]
+fn an_account_in_no_group_gets_no_other_users_presence() {
+    let (ctx, facade, dir) = setup("no_group", crate::service::ServicePools::idle());
+    let _entered = ctx.enter();
+    install(&dir);
+    users(&facade, &["poin", "popeer"]);
+    accounts(&facade, &["poout"]);
+    let tape = Tape::start(&["poin", "popeer", "poout"]);
+    login("poin");
+    room("private", "With a customer", &["popeer", "poout"]);
+    let ids_read = || {
+        let asked = [("userIdList", list(&["poin", "popeer", "poout"]))];
+        let statuses = out_map(&ok("get#UserStatuses", &asked), "statusMap");
+        statuses.keys().cloned().collect::<Vec<_>>()
+    };
+    let told = |pushes: &[Pushed], user: &str| pushes.iter().any(|(_, users, _)| users.iter().any(|id| id == user));
+    tape.clear();
+    ok("heartbeat#UserStatus", &[("idleSeconds", int(0))]);
+    let pushes = tape.take("userStatus");
+    assert!(told(&pushes, "popeer"), "{pushes:?}");
+    assert!(!told(&pushes, "poout"), "{pushes:?}");
+    assert_eq!(ids_read(), ["poin", "popeer", "poout"]);
+
+    login("poout");
+    assert_eq!(ids_read(), ["poout"]);
+    tape.clear();
+    {
+        // as a service of the server does in the request of whoever called it
+        let _authz = ctx.disable_authz();
+        ok(
+            "publish#UserStatus",
+            &[("userId", text("poin")), ("force", Value::Bool(true))],
+        );
+    }
+    let pushes = tape.take("userStatus");
+    assert!(told(&pushes, "popeer"), "{pushes:?}");
+    assert!(!told(&pushes, "poout"), "{pushes:?}");
+    assert!(
+        pushes.iter().all(|(_, _, message)| message["presence"] == "online"),
+        "{pushes:?}"
+    );
+}
+
 /// An external user (the permission EXTERNAL_USER, which an app grants its client contacts) reaches no record room, not
 /// as a member either, nor a public room they are not in, is never added to or mentioned into a record room, hears none
 /// of its pushes, sees no other user's presence, and never holds the agent permissions; an internal user keeps all of it.

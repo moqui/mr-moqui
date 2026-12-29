@@ -30,6 +30,7 @@
 //!   memory), status, log records, and the version agreement: a helper whose versions do not meet the server's is
 //!   refused and exits with [`EXIT_VERSION`].
 
+// hemp: framework:interface/MlHelper
 pub mod frame;
 pub mod image;
 pub mod message;
@@ -48,8 +49,21 @@ pub use moqui_helper::proto::EXIT_VERSION;
 /// engine (plans/archive/ML-Burn-Engine.md). Version 3 reads the configure's
 /// `files_locations` ([`FILES_LOCATIONS`]); a helper before it cannot read a model kept in one. Version 4 says its
 /// status once its engine is ready after the configure ([`READY_STATUS`]), with an integrated GPU's probe. Version 5
-/// takes images with a chat request ([`IMAGES`]).
-pub const PROTOCOL: (u32, u32) = (1, 5);
+/// takes images with a chat request ([`IMAGES`]). Version 6 makes images and videos ([`MAKES_IMAGES`]). Version 7
+/// paces a call's chunks by what its caller took ([`PACES_CHUNKS`]).
+pub const PROTOCOL: (u32, u32) = (1, 7);
+
+/// The first protocol version whose helper sends a call's chunks no further ahead of its caller than
+/// [`message::CHUNKS_AHEAD`] and [`message::CHUNK_BYTES_AHEAD`], by the server's [`message::Body::Taken`]. The server
+/// sends an earlier one none, which would not read it.
+pub const PACES_CHUNKS: u32 = 7;
+
+/// The first protocol version whose helper has the modes `image` and `video` (`types::Request::GenerateImage`, `GenerateVideo`). An
+/// earlier one cannot read a message that names either, so the server sends it none ([`message::makes_images`]).
+pub const MAKES_IMAGES: u32 = 6;
+
+/// How long an image or a video may take. Its calls have a deadline of their own: a GPU makes one in seconds, a CPU in many minutes.
+pub const IMAGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// The first protocol version whose helper takes the images of a chat request (`types::Request::Generate`). The server
 /// sends an earlier one none, and says so to the caller ([`message::takes_images`]).
@@ -60,7 +74,7 @@ pub const IMAGES: u32 = 5;
 pub const FILES_LOCATIONS: u32 = 3;
 
 /// The first protocol version whose helper says its status, unasked, once its engine is ready after the configure
-/// (plans/Candle-Vulkan.md V6): its devices as `ml@device` `auto` weighs them, an integrated GPU's probe against the CPU
+/// (plans/archive/Candle-Vulkan.md V6): its devices as `ml@device` `auto` weighs them, an integrated GPU's probe against the CPU
 /// with them ([`message::DeviceInfo::beats_cpu`]), which the server waits for before it takes the helper as ready.
 pub const READY_STATUS: u32 = 4;
 

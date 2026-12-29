@@ -329,7 +329,7 @@ impl Session {
     }
 
     /// The secrets in the text a page gave (`cover`, `check`); all of it when it gave none.
-    fn secrets_in(&self, page: &Value) -> Vec<(usize, usize)> {
+    pub(super) fn secrets_in(&self, page: &Value) -> Vec<(usize, usize)> {
         match page["text"].as_str() {
             Some(text) => moqui_llm::picture::secret_spans(text, &self.redact_keys),
             None => vec![(0, usize::MAX)],

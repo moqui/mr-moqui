@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     links its own page, and a successful item is never replayed. Reading needs ADMIN_OPERATION_VIEW, checked by the service.
     For the instance administrator (README, "Mounting the administration screens"): RawRun, the run as it is stored, with its
     parameters, results, messages and errors whole, and its logs in Monitor: read only, shown only where there is no mount. -->
+<!-- hemp: tools:outline/JobsAndTopics -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Job run" default-menu-include="false">
     <parameter name="jobRunId" required="true"/>
@@ -32,7 +33,6 @@ along with this software (see the LICENSE.md file). If not, see
                 in-map="{jobRunId:jobRunId}"/>
         <!-- ignore-error clears a refusal's message -->
         <set field="recordFound" from="!!found?.run"/>
-        <script>ec.message.clearErrors()</script>
         <set field="mount" from="ec.resource.script('component://tools/template/AdminMount.js').state()"/>
         <if condition="mount.raw">
             <entity-find-one entity-name="moqui.service.job.ServiceJobRun" value-field="serviceJobRun"/>
@@ -101,11 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label text="${run.title}" type="p" style="text-caption m-muted q-mb-none"/>
                     </container>
                     <container style="col-auto">
-                        <render-mode>
-                            <text type="qvt"><![CDATA[<q-chip square class="q-ma-none m-tonal text-${stateColor}">${run.stateText}</q-chip>]]></text>
-                            <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: run.stateText})}]]></text>
-                            <text type="html">${run.stateText}</text>
-                        </render-mode>
+                        <status-chip text="${run.stateText}" color="${stateColor}" size="md"/>
                     </container>
                     <container style="col-auto">
                         <link url="//apps/system/Monitor/TraceDetail" text="Trace in Monitor" icon="sym_o_account_tree" condition="traceOpen"
@@ -118,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box>
                     <box-header title="Evidence"/>
                     <box-body>
+                        <!-- hemp: tools:outline/JobsAndTopics#ei6t7 -->
                         <form-list name="RunEvidence" list="evidence" skip-form="true" paginate="false">
                             <field name="label"><default-field title=""><display/></default-field></field>
                             <field name="value"><default-field title=""><display/></default-field></field>
@@ -126,6 +123,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <widgets>
                                 <label type="p" style="text-caption m-muted q-mt-sm"
                                         text="What was recorded${run.errorLineCount &gt; errorLines.length ? ' (the first ' + errorLines.length + ' of ' + run.errorLineCount + ' lines)' : ''}; addresses, paths and tokens are struck out"/>
+                                <!-- hemp: tools:outline/JobsAndTopics#ei6t7 -->
                                 <form-list name="RunErrorLines" list="errorLines" skip-form="true" paginate="false">
                                     <field name="line"><default-field title=""><display/></default-field></field>
                                 </form-list>
@@ -134,6 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <section name="RunParameters" condition="parameters.length">
                             <widgets>
                                 <label type="p" style="text-caption m-muted q-mt-sm" text="Started with"/>
+                                <!-- hemp: tools:outline/JobsAndTopics#ei6t7 -->
                                 <form-list name="RunParameterList" list="parameters" skip-form="true" paginate="false">
                                     <field name="name"><default-field title="Parameter"><display/></default-field></field>
                                     <field name="valueText"><default-field title="Value"><display/></default-field></field>
@@ -149,6 +148,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="m-muted" condition="!found.itemsAvailable" text="${found.itemsReason}."/>
                         <label type="p" style="m-muted" condition="found.itemsAvailable"
                                 text="${found.itemsOwnerApp}: ${found.itemCount} ${found.itemCount === 1 ? 'item' : 'items'}${run.failedItemCount ? ', ' + run.failedItemCount + ' failed' : ''}${found.itemCount &gt; items.length ? '; the failed first, ' + items.length + ' shown' : ''}. An item that went through is not repeated from here."/>
+                        <!-- hemp: tools:outline/JobsAndTopics#ei6t7 -->
                         <form-list name="RunItems" list="items" skip-form="true" paginate="false">
                             <field name="title">
                                 <default-field title="Item">
@@ -158,11 +158,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </field>
                             <field name="stateText">
                                 <default-field title="State">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${stateText}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateText})}]]></text>
-                                        <text type="html">${stateText}</text>
-                                    </render-mode>
+                                    <status-chip text="${stateText}" color="${stateColor}"/>
                                 </default-field>
                             </field>
                             <field name="detailText"><default-field title="Reason and next step"><display/></default-field></field>
@@ -178,6 +174,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <container-box><box-header title="Stored run"/><box-toolbar>
                     <link url="//apps/system/Monitor/Logs" text="Logs in Monitor" icon="sym_o_subject" parameter-map="logParameters"/>
                 </box-toolbar><box-body>
+                    <!-- hemp: tools:outline/JobsAndTopics#ei6t7 -->
                     <form-single name="ServiceJobRunDetail" map="serviceJobRun">
                         <field name="userId">
                             <conditional-field condition="userId" title="Started by">

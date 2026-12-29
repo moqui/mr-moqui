@@ -48,10 +48,10 @@ use std::time::{Duration, Instant};
 use moqui_core::context::framework_thread;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::entity::{Condition, EntityFacade};
-use moqui_core::service::chat_bridge::{note_status, BridgeInfo};
+use moqui_core::service::chat_bridge::{note_status, of_open_accounts, BridgeInfo};
 use moqui_lib::error::Error as LibError;
 use moqui_lib::object::{to_plain_string, Value};
-use moqui_lib::sync::lock;
+use moqui_lib::sync::{lock, wait_timeout_while};
 use serde_json::{json, Value as Json};
 
 use super::api::{id_of, ApiError};
@@ -668,10 +668,9 @@ impl Coordinator {
                 timing.pass
             };
             let guard = lock(&self.woken);
-            let (mut guard, _) = self
-                .signal
-                .wait_timeout_while(guard, pass, |woken| !*woken && !self.stop.load(Ordering::SeqCst))
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let (mut guard, _) = wait_timeout_while(&self.signal, guard, pass, |woken| {
+                !*woken && !self.stop.load(Ordering::SeqCst)
+            });
             *guard = false;
         }
         // stopped: every session, and the leases go
@@ -705,12 +704,14 @@ impl Coordinator {
                     Condition::not_equals("statusId", Value::string("CbsDisabled")),
                 ]))
                 .select_field("chatBridgeId")
+                .select_field("ownerUserId")
                 .select_field("statusId")
                 .select_field("lastError")
                 .select_field("nextAttemptDate")
                 .select_field("lastUpdatedStamp")
                 .disable_authz()
                 .list()
+                .and_then(|rows| of_open_accounts(facade, rows.into_values()))
         }) {
             Ok(rows) => rows,
             Err(error) => {
@@ -720,11 +721,7 @@ impl Coordinator {
         };
         let mut candidates: Vec<String> = Vec::new();
         let mut state = lock(&self.state);
-        let listed: HashSet<String> = rows
-            .values()
-            .iter()
-            .filter_map(|row| text(row, "chatBridgeId"))
-            .collect();
+        let listed: HashSet<String> = rows.iter().filter_map(|row| text(row, "chatBridgeId")).collect();
         // a bridge gone or disabled: its session stops
         let gone: Vec<String> = state.known.keys().filter(|id| !listed.contains(*id)).cloned().collect();
         for id in gone {
@@ -736,7 +733,7 @@ impl Coordinator {
                 stop.store(true, Ordering::SeqCst);
             }
         }
-        for row in rows.values() {
+        for row in &rows {
             let Some(id) = text(row, "chatBridgeId") else { continue };
             let stamp = text(row, "lastUpdatedStamp");
             let fresh = state

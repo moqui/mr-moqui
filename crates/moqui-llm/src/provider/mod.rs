@@ -62,7 +62,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value as Json};
 
-use super::conf::{ProtocolId, ReasoningLevel, ReasoningReplay};
+use super::conf::{EndpointConf, ProtocolId, ReasoningLevel, ReasoningReplay};
 use super::images::send::{self, Picture, Pictures, Sight};
 use super::images::tokens::ImageRule;
 use super::images::ImageRef;
@@ -473,14 +473,24 @@ impl ProviderEvent {
             }
             ProviderEvent::ToolArgs { index, delta } => json!({"type": "tool_args", "index": index, "delta": delta}),
             ProviderEvent::ToolEnd { index } => json!({"type": "tool_end", "index": index}),
-            ProviderEvent::Usage(usage) => json!({
-                "type": "usage",
-                "input": usage.input,
-                "cached_input": usage.cached_input,
-                "cache_write": usage.cache_write,
-                "output": usage.output,
-                "reasoning": usage.reasoning,
-            }),
+            ProviderEvent::Usage(usage) => {
+                let mut event = json!({
+                    "type": "usage",
+                    "input": usage.input,
+                    "cached_input": usage.cached_input,
+                    "cache_write": usage.cache_write,
+                    "output": usage.output,
+                    "reasoning": usage.reasoning,
+                });
+                // only Anthropic's 1-hour cache and OpenAI's 12-hour one have them
+                if usage.cache_write_1h > 0 {
+                    event["cache_write_1h"] = json!(usage.cache_write_1h);
+                }
+                if usage.cache_write_12h > 0 {
+                    event["cache_write_12h"] = json!(usage.cache_write_12h);
+                }
+                event
+            }
             ProviderEvent::UsageEstimated => json!({"type": "usage_estimated"}),
             ProviderEvent::Declined(why) => {
                 json!({"type": "declined", "category": why.category, "explanation": why.explanation})
@@ -538,11 +548,11 @@ pub trait Protocol: Send + Sync {
     fn open(
         &self,
         call: &HttpCall,
-        _target: &Target,
+        target: &Target,
         timeout: Duration,
         abort: &pump::Abort,
     ) -> Result<OpenResponse, Error> {
-        open_http(call, timeout, abort)
+        open_http(call, target, timeout, abort)
     }
 }
 
@@ -584,26 +594,67 @@ pub(crate) fn http_headers(target: &Target) -> Vec<(String, String)> {
     headers
 }
 
-fn open_http(call: &HttpCall, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
+fn open_http(call: &HttpCall, target: &Target, timeout: Duration, abort: &pump::Abort) -> Result<OpenResponse, Error> {
     let body = serde_json::to_vec(&call.body).map_err(|error| Error::new(format!("the request body: {error}")))?;
-    open_post(
+    let request = post_request(
+        &target.endpoint,
         call.url.clone(),
         call.headers.clone(),
         bytes::Bytes::from(body),
         timeout,
-        abort,
-    )
+    );
+    let certificate = target.endpoint.helper_certificate.as_deref();
+    open_endpoint(request, certificate, target.endpoint.direct, abort)
 }
 
-/// A POST of `body` to a model endpoint's `url`, abortable.
-fn open_post(
+/// Open `request` with this server's outbound client; one of a managed helper (`certificate`) or with `direct`
+/// ([`EndpointConf::direct`]) with a client that uses no proxy, follows no redirect and reaches no link-local address.
+fn open_endpoint(
+    request: moqui_core::outbound::OpenRequest,
+    certificate: Option<&str>,
+    direct: bool,
+    abort: &pump::Abort,
+) -> Result<OpenResponse, Error> {
+    if certificate.is_none() && !direct {
+        return moqui_core::outbound::open_with_abort(request, Some(abort));
+    }
+    use moqui_lib::http;
+    let mut client = http::RestClient::new()
+        .no_proxy(true)
+        .deny_link_local_addresses(true)
+        .redirects(0, false)
+        .connect_timeout(request.connect_timeout.unwrap_or(Duration::from_secs(10)));
+    if let Some(cert) = certificate {
+        client = client.https_only(true).only_root_certificates_pem(cert.as_bytes());
+    }
+    let response = client.open_abortable(
+        http::OpenRequest {
+            method: http::Method::Post,
+            url: request.url,
+            headers: request.headers,
+            body: request.body,
+            timeout: request.timeout,
+        },
+        abort,
+    )?;
+    Ok(OpenResponse {
+        status: response.status,
+        headers: response.headers,
+        length: response.length,
+        reader: response.reader,
+    })
+}
+
+/// A POST of `body` to `endpoint`'s `url`: the call has `timeout` in all, and its connection the endpoint's
+/// `connect-timeout-seconds` to open.
+fn post_request(
+    endpoint: &EndpointConf,
     url: String,
     headers: Vec<(String, String)>,
     body: bytes::Bytes,
     timeout: Duration,
-    abort: &pump::Abort,
-) -> Result<OpenResponse, Error> {
-    let request = moqui_core::outbound::OpenRequest {
+) -> moqui_core::outbound::OpenRequest {
+    moqui_core::outbound::OpenRequest {
         method: moqui_core::outbound::Method::Post,
         url,
         headers,
@@ -612,8 +663,8 @@ fn open_post(
         follow_redirects: false,
         // a model endpoint is the configuration's, often on this machine (a local model server)
         deny_internal: false,
-    };
-    moqui_core::outbound::open_with_abort(request, Some(abort))
+        connect_timeout: Some(endpoint.connect_duration()),
+    }
 }
 
 /// The keys of a body a patch cannot change.
@@ -1093,6 +1144,8 @@ pub struct CallOptions<'a> {
     /// it is suspended for the call and the call's deadline is cut to the time the transaction has left. Without it a
     /// call with a transaction open is refused ([`call`]).
     pub allow_in_transaction: bool,
+    /// The content log may keep the call's bodies; false for words that are to be kept nowhere.
+    pub log_content: bool,
 }
 
 impl<'a> CallOptions<'a> {
@@ -1116,6 +1169,7 @@ impl<'a> CallOptions<'a> {
             cached: None,
             room: None,
             allow_in_transaction: false,
+            log_content: true,
         }
     }
 
@@ -1146,8 +1200,31 @@ impl<'a> CallOptions<'a> {
     }
 }
 
-/// How long after a call a provider's prompt cache is counted on: Anthropic's 5 minutes, less a margin.
+/// How long after a call a provider's prompt cache is counted on where the model sets no lifetime: 5 minutes (the
+/// shortest a provider keeps one), less a margin.
 pub const CACHE_HELD: Duration = Duration::from_secs(240);
+
+/// How long after a call `target`'s prompt cache is counted on, less a margin: an Anthropic model's `cache-ttl` (an hour
+/// gives 55 minutes, 5 minutes 4), an OpenAI model's `prompt-cache-ttl` (30 minutes gives 25, 12 hours 11), else
+/// [`CACHE_HELD`].
+pub fn cache_held(target: &Target) -> Duration {
+    let minutes = |n: u64| Duration::from_secs(n * 60);
+    match target.endpoint.protocol {
+        crate::conf::ProtocolId::AnthropicMessages => match target.model.behavior.cache_ttl {
+            crate::conf::CacheTtl::Hour => minutes(55),
+            crate::conf::CacheTtl::FiveMinutes => minutes(4),
+        },
+        protocol @ (crate::conf::ProtocolId::ChatCompletions | crate::conf::ProtocolId::Responses) => {
+            match target.model.behavior.prompt_cache_ttl.as_deref() {
+                Some("30m") => minutes(25),
+                // Chat Completions does not send 12h
+                Some("12h") if protocol == crate::conf::ProtocolId::Responses => minutes(11 * 60),
+                _ => CACHE_HELD,
+            }
+        }
+        _ => CACHE_HELD,
+    }
+}
 
 /// The prompt tokens an earlier call of the same conversation and model left in the provider's cache, and until when
 /// they are counted on.
@@ -1315,16 +1392,34 @@ pub(crate) fn outside_transaction<T>(
     }
 }
 
+/// The pool member `endpoint` as a call to `target` takes it: directly, where the target is to be called so.
+pub(crate) fn taken(target: &Target, endpoint: &EndpointConf) -> EndpointConf {
+    EndpointConf {
+        direct: endpoint.direct || target.endpoint.direct,
+        ..endpoint.clone()
+    }
+}
+
 fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallOptions<'_>) -> Reply {
     let protocol = protocol(target.endpoint.protocol);
     let mut request = Cow::Borrowed(request);
     let mut attempts = 0;
     let mut error_attempts = 0;
+    let members = crate::helpers::pool::ordered(target, request.cache_key.as_deref().or(options.user_id.as_deref()));
+    let mut member = 0;
+    let mut routed = Cow::Borrowed(target);
     let mut usage = Usage::default();
     let mut call_ids = Vec::new();
     let (mut length_retried, mut nudged, mut compacted) = (false, false, false);
     loop {
         attempts += 1;
+        if let Some(endpoint) = members.get(member) {
+            routed.to_mut().endpoint = taken(target, endpoint);
+        }
+        let target = routed.as_ref();
+        if attempts > 1 && crate::tools::documents::private(&request) {
+            crate::tools::documents::omit(request.to_mut());
+        }
         // the images are read for this target, when the caller did not; one that cannot be read for now is a failure
         // of this attempt, never a request without it
         let mut unread = None;
@@ -1360,10 +1455,24 @@ fn call_unsuspended(target: &Target, request: &ModelRequest, options: &mut CallO
         let again: Option<String> = match &reply.finish {
             Finish::Error(error) if !out_of_time && !options.cancel.is_canceled() => {
                 error_attempts += 1;
-                let backoff = (error_attempts < options.max_attempts)
+                let accepted = !members.is_empty()
+                    && (reply.first_token_ms.is_some()
+                        || reply.text_deltas > 0
+                        || !reply.text.is_empty()
+                        || !reply.reasoning.is_empty()
+                        || !reply.tool_calls.is_empty()
+                        || !reply.bad_tool_calls.is_empty()
+                        || reply.cut_tool_calls > 0
+                        || reply.http_status.is_some_and(|s| (200..300).contains(&s)));
+                let backoff = (!accepted && error_attempts < options.max_attempts)
                     .then(|| classify::backoff(error, error_attempts))
                     .flatten();
                 match backoff {
+                    Some(_) if member + 1 < members.len() => {
+                        member += 1;
+                        options.cached = None;
+                        Some(format!("failover after {}", error.class.as_str()))
+                    }
                     Some(wait) if options.deadline.is_none_or(|deadline| Instant::now() + wait < deadline) => {
                         tracing::warn!(
                             "the call to model {} failed ({}); attempt {} in {} ms",
@@ -1468,10 +1577,13 @@ fn exchange(
     let log_content = options
         .recorder
         .as_ref()
-        .is_some_and(|recorder| recorder.llm.conf().content_log.enabled);
+        .is_some_and(|recorder| recorder.llm.conf().content_log.enabled)
+        && options.log_content
+        && !crate::tools::documents::private(request);
     let mut events_log = EventsLog::default();
     let mut first_token: Option<i64> = None;
     let mut http_status = None;
+    let sent = pump::Sent::default();
     // admitted against the quotas first; the reservation is held until this attempt's row is written
     let admitted = options
         .nested(|options| admit_attempt(target, request, options))
@@ -1522,11 +1634,18 @@ fn exchange(
         // canceled the request's connection is closed, so the server stops and the slot is given back
         let opener: pump::Opener = {
             let target = target.clone();
+            let sent = sent.clone();
+            sent.set(true);
             Box::new(move |abort| {
                 protocol
                     .open(&call, &target, limit, &abort)
                     .map(|opened| (opened.status, opened.headers, opened.reader))
-                    .map_err(|error| error.to_string())
+                    .map_err(|error| {
+                        if moqui_lib::http::never_sent(&error) {
+                            sent.set(false);
+                        }
+                        error.to_string()
+                    })
             })
         };
         let (status, headers, stream) = match pump::open(opener, slot, &limits, &options.cancel) {
@@ -1748,11 +1867,28 @@ fn exchange(
     record.finish = Some(reply.finish.as_str().to_string());
     if let Some(error) = reply.finish.error() {
         record.error_class = Some(error.class.as_str().to_string());
-        record.error_text = Some(error.to_string());
+        // a provider's error may quote the request, so it is content; the class says what went wrong without it
+        record.error_text = options.log_content.then(|| error.to_string());
     }
     record.usage = reply.usage;
     record.usage_estimated = reply.usage_estimated && !reply.usage.is_zero();
-    if log_content && record.response_json.is_none() {
+    // the server read the prompt of a call its caller stopped, or that broke off or ran out of time, though it told no
+    // usage: the row has an estimate, so the quotas count it. The reply's own usage stays what the server told
+    if record.usage.is_zero() && unanswered(target, &reply, sent.get()) {
+        let calls = reply.tool_calls.iter();
+        let output = reply.text.chars().count()
+            + reply.reasoning.chars().count()
+            + calls
+                .map(|call| call.name.chars().count() + call.arguments.to_string().chars().count())
+                .sum::<usize>();
+        record.usage = prompt_usage(target, request, options);
+        record.usage.output = crate::tokens::Estimator::for_model(&target.model).tokens_of_chars(output);
+        record.usage_estimated = true;
+    }
+    if log_content
+        && record.response_json.is_none()
+        && !reply.tool_calls.iter().any(crate::tools::documents::reads_document)
+    {
         record.response_json = Some(events_log.into_json());
     }
     // the row and the reservation's release reach entities: in the caller's lend, if it has one
@@ -1771,6 +1907,18 @@ fn exchange(
         None => tracing::error!("the call to model {} was not logged: the lend failed", target.model.id),
     }
     reply
+}
+
+/// Whether an attempt that told no usage was one the model server worked on: it was `sent`, and ended by its caller, a
+/// limit or a broken connection. An error the server answered is not one, nor a call in this process.
+fn unanswered(target: &Target, reply: &Reply, sent: bool) -> bool {
+    let cut = match &reply.finish {
+        Finish::Canceled => true,
+        Finish::Error(error) => matches!(error.class, ErrorClass::Timeout | ErrorClass::Network),
+        _ => false,
+    };
+    let answered = reply.http_status.is_none_or(|status| (200..300).contains(&status));
+    sent && cut && answered && !target.endpoint.protocol.in_process()
 }
 
 /// The start of the message of an attempt the quota refused ([`admit_attempt`]), a `quota` error that is this
@@ -1977,11 +2125,20 @@ pub(crate) fn open_body(
     let limit = limits.deadline.map_or(DEFAULT_CALL_LIMIT, |deadline| {
         deadline.saturating_duration_since(Instant::now())
     });
-    let url = url.to_string();
+    let request = post_request(&target.endpoint, url.to_string(), headers, body, limit);
+    let certificate = target.endpoint.helper_certificate.clone();
+    let direct = target.endpoint.direct;
+    let sent = limits.sent.clone();
+    sent.set(true);
     let opener: pump::Opener = Box::new(move |abort| {
-        open_post(url, headers, body, limit, &abort)
+        open_endpoint(request, certificate.as_deref(), direct, &abort)
             .map(|opened| (opened.status, opened.headers, opened.reader))
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                if moqui_lib::http::never_sent(&error) {
+                    sent.set(false);
+                }
+                error.to_string()
+            })
     });
     match pump::open(opener, slot, limits, cancel) {
         pump::Opened::Head {
@@ -2114,10 +2271,7 @@ pub(crate) fn check_address(target: &Target) -> Result<(), String> {
         None => resolved(&endpoint.url),
     };
     let refused = |address: &std::net::IpAddr| {
-        let address = match address {
-            std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(*address, std::net::IpAddr::V4),
-            _ => *address,
-        };
+        let address = unmapped(*address);
         moqui_lib::net::internal_address(address) && !address.is_loopback()
     };
     if let Some(address) = addresses.iter().find(|address| refused(address)) {
@@ -2127,6 +2281,44 @@ pub(crate) fn check_address(target: &Target) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// The IPv4 address an IPv4-mapped IPv6 one is.
+fn unmapped(address: std::net::IpAddr) -> std::net::IpAddr {
+    match address {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, std::net::IpAddr::V4),
+        std::net::IpAddr::V4(_) => address,
+    }
+}
+
+/// Whether a call to `target` stays inside this organization's network as far as its address tells: each endpoint it may
+/// go to (its own, or those of its pool) is in this process, or is marked local and has an address that resolves only to
+/// loopback and internal addresses. A name that does not resolve is not inside. What a program at such an address does with
+/// the words is not known here, and the name is looked up again for the call ([`EndpointConf::direct`]).
+pub(crate) fn inside_only(target: &Target) -> bool {
+    let inside = |endpoint: &EndpointConf| {
+        if endpoint.protocol.in_process() {
+            return true;
+        }
+        let url = endpoint.request_url();
+        let addresses = match moqui_lib::http::host_address(&url) {
+            Some(address) => vec![address],
+            None => resolved(&url),
+        };
+        endpoint.local
+            && !addresses.is_empty()
+            && addresses
+                .iter()
+                .all(|address| moqui_lib::net::internal_address(unmapped(*address)))
+    };
+    goes_to(target).all(inside)
+}
+
+/// The endpoints a call to `target` may go to: the members of its pool, or its own where it has none.
+pub(crate) fn goes_to(target: &Target) -> impl Iterator<Item = &EndpointConf> {
+    let own = target.endpoint.members.is_empty().then_some(&target.endpoint);
+    own.into_iter()
+        .chain(target.endpoint.members.iter().map(|member| &member.endpoint))
 }
 
 /// The addresses the host name of `url` resolves to; none when it has no name or does not resolve.
@@ -2146,6 +2338,14 @@ fn resolved(url: &str) -> Vec<std::net::IpAddr> {
 /// `usage::take_request`).
 static SLOTS: Mutex<Option<HashMap<String, u32>>> = Mutex::new(None);
 static SLOT_FREED: Condvar = Condvar::new();
+
+pub(crate) fn in_flight(id: &str) -> u32 {
+    lock(&SLOTS)
+        .as_ref()
+        .and_then(|slots| slots.get(id))
+        .copied()
+        .unwrap_or_default()
+}
 
 pub(crate) struct Slot {
     key: Option<String>,

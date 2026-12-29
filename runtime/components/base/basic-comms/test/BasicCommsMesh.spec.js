@@ -13,6 +13,7 @@ const OTHER = "BASIC_COMMS_MESH"
 const KEY = "a1b2c3d4e5f6" + "0".repeat(52)
 const OTHER_KEY = "c1d2e3f4a5b6" + "0".repeat(52)
 const BRIDGE = "SPEC_MESH_FOLLOW"
+const OTHER_PASSWORD = "Spec-Mesh-Neighbor-1"
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -36,15 +37,18 @@ function call(name, parameters) {
     ec.message.clearErrors()
     return Object.assign({errors}, out)
 }
+// a new code to link a radio, for the signed-in user, who has confirmed who they are as Settings, Chat, Mesh asks
+function linkCode(password = "moqui") {
+    call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password})
+    return call(MESH + ".create#LinkCode", {})
+}
 
 spec({
     setupSpec() {
         sys(() => {
-            if (!ec.entity.find("moqui.security.UserAccount").condition("userId", OTHER).count()) {
-                const account = ec.entity.makeValue("moqui.security.UserAccount")
-                account.setFields({userId: OTHER, username: "basic.comms.mesh", userFullName: "Mesh Neighbor"}, true, null, null)
-                account.create()
-            }
+            ec.entity.makeValue("moqui.security.UserAccount").setAll({userId: OTHER, username: "basic.comms.mesh",
+                userFullName: "Mesh Neighbor", currentPassword: ec.user.hashPassword(OTHER_PASSWORD), passwordHashType: "argon2",
+                passwordSalt: "", passwordBase64: "N"}).createOrUpdate()
             // a key left by an earlier run is unlinked
             ec.entity
                 .find("moqui.chat.ChatAddress")
@@ -55,10 +59,10 @@ spec({
     }
 })
 
-feature("a radio is linked with a one-time code, good once, and unlinked at once by its user only", {
+feature("a radio is linked with a one-time code made after a recent sign-in, good once, and unlinked at once by its user only", {
     when() {
         ec.user.internalLoginUser("john.doe")
-        const code = call(MESH + ".create#LinkCode", {})
+        const code = linkCode()
         const shown = call(MESH + ".get#MyMesh", {})
         // the adapter, when the code comes from the radio of KEY
         const linked = call(MESH + ".link#Address", {
@@ -96,6 +100,28 @@ feature("a radio is linked with a one-time code, good once, and unlinked at once
     }
 })
 
+// ASVS 15.4.2: the code is read under its row's lock, so the second of two radios waits for the first and finds it used
+feature("one code links one radio, also when two send it at once", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const code = linkCode()
+        const said = parallel(2, (n, args) => {
+            ec.artifactExecution.disableAuthz()
+            sleep(n * 100)
+            const out = ec.service.sync().name(args.service).parameters({externalKey: args.keys[n], linkCode: args.linkCode}).call()
+            // the first holds its transaction open while the second comes
+            if (n === 0) sleep(300)
+            return {reasonCode: out.reasonCode ?? null, chatAddressId: out.chatAddressId ?? null}
+        }, {service: MESH + ".link#Address", keys: [KEY, OTHER_KEY], linkCode: code.linkCode})
+        for (const {chatAddressId} of said) if (chatAddressId) call(MESH + ".unlink#Address", {chatAddressId})
+        return {said}
+    },
+    then({said}) {
+        said[0].reasonCode == null && said[0].chatAddressId != null
+        said[1].reasonCode == "badCode" && said[1].chatAddressId == null
+    }
+})
+
 feature("a radio's TCP host is a loopback or private address unless the conf allows any", {
     when() {
         ec.user.internalLoginUser("john.doe")
@@ -111,6 +137,26 @@ feature("a radio's TCP host is a loopback or private address unless the conf all
     then({publicHost, noPath}) {
         publicHost.reasonCode == "publicHost" && publicHost.errors.includes("loopback or private")
         noPath.reasonCode == "badSerialPath"
+    }
+})
+
+feature("a radio on the network is saved with that network not trusted, and an administrator may always turn trust off", {
+    when() {
+        ec.user.internalLoginUser("john.doe")
+        const saved = call(MESH + ".store#Radio", {name: "Spec radio on the network", connectionKind: "tcp", tcpHost: "192.168.1.50"})
+        const off = call(MESH + ".store#Radio", {meshRadioId: saved.meshRadioId, trustNetwork: "N"})
+        const radio = Array.from(call(MESH + ".find#Radios", {}).radioList || []).find(row => row.meshRadioId == saved.meshRadioId) || {}
+        ec.message.clearAll()
+        sys(() => {
+            ec.entity.find("moqui.chat.MeshRadioState").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.MeshRadio").condition("meshRadioId", saved.meshRadioId).deleteAll()
+            ec.entity.find("moqui.chat.ChatBridge").condition("chatBridgeId", saved.chatBridgeId).deleteAll()
+        })
+        return {saved, off, radio}
+    },
+    then({saved, off, radio}) {
+        saved.errors == "" && off.errors == ""
+        radio.trustNetwork === false && radio.linkTrusted === false
     }
 })
 
@@ -195,13 +241,13 @@ feature("an administrator unlinks another user's radio; only a follow's own user
     when() {
         // the neighbor's radio, linked as the adapter links one
         ec.user.internalLoginUser("basic.comms.mesh")
-        const theirCode = call(MESH + ".create#LinkCode", {}).linkCode
+        const theirCode = linkCode(OTHER_PASSWORD).linkCode
         const theirs = call(MESH + ".link#Address", {externalKey: OTHER_KEY, addressName: "Neighbor radio", linkCode: theirCode})
         // an administrator (john.doe holds ChatBridgeAdmin) may unlink it
         ec.user.internalLoginUser("john.doe")
         const adminUnlink = call(MESH + ".unlink#Address", {chatAddressId: theirs.chatAddressId})
         // john.doe's radio follows a room of his on a mesh bridge (disabled, so nothing opens it)
-        const code = call(MESH + ".create#LinkCode", {}).linkCode
+        const code = linkCode().linkCode
         const mine = call(MESH + ".link#Address", {externalKey: KEY, addressName: "Spec radio", linkCode: code})
         const room = call("org.moqui.chat.ChatServices.create#Room", {
             roomTypeEnumId: "private",
@@ -250,7 +296,7 @@ const ADMIN = "org.moqui.chat.MeshAdminServices"
 feature("turning admin commands on for a radio needs its own user's strong sign-in in the last hour", {
     when() {
         ec.user.internalLoginUser("john.doe")
-        const code = call(MESH + ".create#LinkCode", {}).linkCode
+        const code = linkCode().linkCode
         const linked = call(MESH + ".link#Address", {externalKey: KEY, addressName: "Spec radio", linkCode: code})
         // an internal login is no sign-in at all, let alone one with a second factor
         const enabled = call(ADMIN + ".enable#AddressAdmin", {chatAddressId: linked.chatAddressId})

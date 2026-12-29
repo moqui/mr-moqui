@@ -39,6 +39,8 @@ mod interrupt;
 #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
 mod judge;
 pub(crate) mod report;
+#[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+mod self_audit;
 #[cfg(feature = "embedded-postgres")]
 mod serve;
 #[cfg(feature = "llm")]
@@ -52,9 +54,10 @@ use std::time::Instant;
 
 use moqui_core::context::layout;
 use moqui_core::context::ExecutionContextFactory;
+use moqui_devkit::testkit::results::Keeper;
 use moqui_devkit::testkit::{
     run_spec, spec_database_free, spec_depends_on, spec_missing_features, suite_order, CaseResult, Outcome, RunOptions,
-    SpecFile, SpecResult,
+    SpecFile, SpecResult, EVERY_FEATURE,
 };
 use moqui_lib::error::Error;
 
@@ -123,6 +126,8 @@ pub struct TestArgs {
     pub agents: bool,
     /// `--auto-approve`: with `--agents`, evaluate the model that judges in Auto-approve instead of the agents.
     pub auto_approve: bool,
+    /// `--self-audit`: with `--agents`, evaluate a model for self audits instead of the agents.
+    pub self_audit: bool,
     /// `--kind name`: only the cases of this kind.
     pub kind: Option<String>,
     /// `--tuning`: only the cases the policy may be tuned on, none of those held out.
@@ -176,6 +181,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
         coverage_report: None,
         agents: false,
         auto_approve: false,
+        self_audit: false,
         kind: None,
         tuning: false,
         llm_profile: None,
@@ -232,6 +238,7 @@ pub fn parse_test_args(args: &[String]) -> Result<TestArgs, Error> {
             }
             "--agents" => parsed.agents = true,
             "--auto-approve" => parsed.auto_approve = true,
+            "--self-audit" => parsed.self_audit = true,
             "--kind" => parsed.kind = Some(value("--kind")?),
             "--tuning" => parsed.tuning = true,
             "--skills" => parsed.skills = true,
@@ -802,6 +809,11 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
             "--auto-approve goes with --agents, and --kind and --tuning with both\nRun 'moqui help test' for details.",
         ));
     }
+    if args.self_audit && (!args.agents || args.auto_approve || args.write_baseline) {
+        return Err(Error::new(
+            "--self-audit goes with --agents, and not with --auto-approve or --write-baseline\nRun 'moqui help test' for details.",
+        ));
+    }
     if args.baseline_file.is_some() && !args.auto_approve {
         return Err(Error::new(
             "--write-baseline takes a file only with --auto-approve\nRun 'moqui help test' for details.",
@@ -814,6 +826,10 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
         if args.auto_approve {
             return judge::dispatch(&args, &runtime, &framework);
+        }
+        #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
+        if args.self_audit {
+            return self_audit::dispatch(&args, &runtime, &framework);
         }
         #[cfg(all(feature = "llm", feature = "embedded-postgres"))]
         return agents::dispatch(&args, &runtime, &framework);
@@ -833,7 +849,7 @@ pub fn dispatch_test(args: &[String]) -> Result<(), Error> {
     // Before the factory boots, so the ports a user already set stay as they are.
     #[cfg(feature = "embedded-postgres")]
     let serve_setup = args.serve.is_some().then(serve::Setup::before_boot);
-    #[cfg(all(feature = "axum", any(feature = "postgres", feature = "mysql")))]
+    #[cfg(any(feature = "postgres", feature = "mysql"))]
     crate::TEST_CONFS.store(true, std::sync::atomic::Ordering::Relaxed);
     let tree = suite_tree(args.acceptance, false);
     check_stale_acceptance(&runtime, args.acceptance, &args.components)?;
@@ -1062,7 +1078,7 @@ fn run_without_database(
     }
     order_by_load(components, &factory);
     let mut results = Vec::new();
-    run_component_specs(&factory, components, args, &mut results)?;
+    run_component_specs(&factory, runtime, components, args, &mut results)?;
     finish_report(args, log_dir, &results, &[], started, false)
 }
 
@@ -1116,7 +1132,7 @@ fn run_with_database(
     if args.coverage {
         moqui_core::service::coverage::enable();
     }
-    run_component_specs(&fixture.factory, components, args, &mut results)?;
+    run_component_specs(&fixture.factory, runtime, components, args, &mut results)?;
     if args.coverage {
         print_coverage(components, args, &moqui_core::service::coverage::finish())?;
     }
@@ -1251,8 +1267,11 @@ pub(crate) fn run_order_in(components: &[TestComponent], trees: &[&str]) -> Resu
     Ok(order)
 }
 
+/// Run the specs of `components`, each one's result kept in `runtime` as it ends
+/// ([`moqui_devkit::testkit::results`]): a run that dies leaves those of the specs before.
 fn run_component_specs(
     factory: &Arc<ExecutionContextFactory>,
+    runtime: &Path,
     components: &[TestComponent],
     args: &TestArgs,
     results: &mut Vec<report::ComponentSpec>,
@@ -1261,6 +1280,10 @@ fn run_component_specs(
         feature_filter: args.feature.clone(),
         ..RunOptions::default()
     };
+    let keeper = Keeper::of(runtime);
+    for component in components {
+        keeper.sweep(&component.name, &component.dir);
+    }
     for (c, s) in run_order(components, args.acceptance, false)? {
         let component = &components[c];
         let spec = &component.specs[s];
@@ -1270,13 +1293,14 @@ fn run_component_specs(
             for case in &result.cases {
                 println!("{}", report::case_line(&spec.name, case));
             }
+            keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
             results.push(report::ComponentSpec {
                 component: component.name.clone(),
                 result,
             });
             continue;
         }
-        let context = factory.new_context();
+        let context = factory.new_spec_context();
         let entered = context.enter();
         let result = run_spec(spec, &options, &mut |case| {
             println!("{}", report::case_line(&spec.name, case));
@@ -1290,6 +1314,7 @@ fn run_component_specs(
                 failure.message.lines().next().unwrap_or("")
             );
         }
+        keeper.keep(&component.dir, spec, &result, args.feature.as_deref());
         results.push(report::ComponentSpec {
             component: component.name.clone(),
             result,
@@ -1361,7 +1386,7 @@ fn spec_not_run(spec: &SpecFile, outcome: Outcome) -> SpecResult {
         name: spec.name.clone(),
         display: spec.display.clone(),
         cases: vec![CaseResult {
-            name: "(every feature)".to_string(),
+            name: EVERY_FEATURE.to_string(),
             outcome,
             duration: std::time::Duration::ZERO,
             output: String::new(),

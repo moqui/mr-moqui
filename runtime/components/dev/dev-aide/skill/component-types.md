@@ -3,7 +3,7 @@ name: component-types
 title: Kinds of component
 description: Use when the user wants a new component: a site, an app, a REST API, data only, native, a theme, a skill pack or a dev tool.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [new component, site component, app component]
 sections:

@@ -14,12 +14,15 @@
 
 //! Framework. Synchronous and multi-threaded. No listen socket and no database driver.
 
+pub mod apart;
 pub mod backup;
 pub mod build_info;
+pub mod built_in;
 pub mod cluster;
 pub mod comms;
 pub mod context;
 pub mod devtools;
+pub mod document;
 pub mod drain;
 pub mod edge;
 pub use moqui_entity::driver;
@@ -62,6 +65,7 @@ pub use moqui_entity::transaction;
 pub mod user;
 /// Where the framework reaches the vault server: a script's leased value, and the guard on stored calls.
 pub mod vault_hooks;
+pub mod watch;
 pub mod web;
 /// A workbook on the IronCalc engine, for the xlsx writers (plans/archive/IronCalc-DB.md).
 #[cfg(feature = "xlsx")]

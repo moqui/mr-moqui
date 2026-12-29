@@ -171,7 +171,7 @@ fn regressions_open_incidents_with_ranked_causes_and_settle() {
 
     let regressions = call(
         "org.moqui.monitor.MonitorServices.list#Regressions",
-        json!({"statusId":"Open"}),
+        json!({"statusId":"MrgOpen"}),
     )["regressions"]
         .clone();
     let of = |service: &str| {
@@ -206,7 +206,7 @@ fn regressions_open_incidents_with_ranked_causes_and_settle() {
         "org.moqui.monitor.MonitorServices.get#Incident",
         json!({"incidentId": shop["incidentId"]}),
     );
-    assert_eq!(incident["incident"]["statusId"], "Open");
+    assert_eq!(incident["incident"]["statusId"], "MicOpen");
     assert_eq!(incident["incident"]["causeStatus"], "hypothesis");
     let causes = incident["causes"].as_array().unwrap();
     assert_eq!(causes[0]["kind"], "release", "{causes:?}");
@@ -290,16 +290,16 @@ fn regressions_open_incidents_with_ranked_causes_and_settle() {
         )["incident"]["statusId"]
             .clone()
     };
-    assert_eq!(status(&cart["incidentId"]), "Monitoring");
+    assert_eq!(status(&cart["incidentId"]), "MicMonitoring");
     context.set_effective_time(Some(later + 21 * MINUTE));
     call("org.moqui.monitor.MonitorServices.detect#Regressions", json!({}));
-    assert_eq!(status(&cart["incidentId"]), "Resolved");
+    assert_eq!(status(&cart["incidentId"]), "MicResolved");
 
     // An operator confirms the shop release as the cause.
     let release_cause = causes[0]["causeSeqId"].clone();
     let updated = call(
         "org.moqui.monitor.MonitorServices.update#Incident",
-        json!({"incidentId": shop["incidentId"], "confirmCauseSeqId": release_cause, "statusId": "Mitigating"}),
+        json!({"incidentId": shop["incidentId"], "confirmCauseSeqId": release_cause, "statusId": "MicMitigating"}),
     );
     assert_eq!(updated["incident"]["causeStatus"], "confirmed");
     assert!(updated["incident"]["causeConfirmedDate"].is_string(), "{updated}");

@@ -50,6 +50,7 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, get_hemp_trace)?;
     rust_service!(map, rebuild_artifact_index)?;
     crate::deploy::register(map)?;
+    crate::hemp::story::services::register(map)?;
     Ok(())
 }
 
@@ -341,10 +342,37 @@ fn read_index(
         }),
     };
     body(project.as_deref(), &mut out);
+    if let Some(project) = project.as_deref().filter(|_| !places_shown()) {
+        let places = project.places();
+        for value in out.values_mut() {
+            locate_paths(value, &places);
+        }
+    }
     if let Some(stamp) = stamp {
         out.insert("indexStamp".to_string(), json_value(&stamp));
     }
     out
+}
+
+/// Whether an answer may say where a project is on this machine: to who may open its files here, not to a reader of its index
+/// alone ([`AIDE_READ`]).
+fn places_shown() -> bool {
+    moqui_core::devtools::is_dev_instance() && dev_permitted()
+}
+
+/// The text of `value` with the directories of a project on this machine as `places` names them, whatever field holds one:
+/// a file's path is its `component://` location, also within a problem's words.
+fn locate_paths(value: &mut Value, places: &crate::project::cache::Places) {
+    match value {
+        Value::List(items) => items.iter_mut().for_each(|item| locate_paths(item, places)),
+        Value::Map(fields) => fields.values_mut().for_each(|field| locate_paths(field, places)),
+        Value::String(text) => {
+            if let Some(shown) = places.shown_in(text) {
+                *text = shown;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `find#Artifacts`: the artifacts whose names match a text (plans/archive/design-dev-aide.md 7.2). Out: `artifacts`,
@@ -523,8 +551,8 @@ fn get_artifact_extensions(
     }))
 }
 
-/// `get#HempTrace`: the trace of plans/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a file by
-/// its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
+/// `get#HempTrace`: the trace of plans/archive/Dev-HEMP.md §3.5 from an artifact (`name`: an id, a HEMP reference, or a
+/// file by its `component://` location or absolute path, for every artifact it defines) `toward` requirements or
 /// implementation (when not given: implementation from a HEMP item or file, requirements from anything else), at most
 /// `limit` artifacts. From the rows, another project's index, or with `components` a memory index of those loaded
 /// components' files read now. Out: `trace` ([`Trace`], each file as its `component://` location), or for a name that

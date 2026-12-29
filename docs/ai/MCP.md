@@ -60,7 +60,7 @@ login key as the password); never the account password. Credentials are taken on
 or loopback (403 otherwise). Without valid credentials the answer is 401 with
 `WWW-Authenticate: Bearer realm="mcp", Basic realm="mcp"` and the JSON-RPC code `-31401`; a user without the
 permissions is 403 (`-31403`). When an `LlmApiClient` row with the `mcp` scope names the credential, one such row of the
-user's must not be disabled and, with `allowedAgents` set, allow the MCP agent (403 otherwise); a credential no row with
+user's must not be disabled and, limited to agents (`limitAgents`), name the MCP agent (`LlmApiClientAgent`) (403 otherwise); a credential no row with
 the `mcp` scope names (none, or rows for the gateway or A2A only, as a developer's key with a gateway row) is
 bounded by its user's permissions alone. A refused login counts for web protection. `server/discover` needs no
 credentials. A refused Bearer token's 401 adds `error="invalid_token"` (RFC 6750), and with [OAuth](#oauth) on every
@@ -77,7 +77,8 @@ connects with that person's account and permissions. The code is `crates/moqui-l
 
 ```xml
 <mcp server-enabled="true" oauth-enabled="false" oauth-access-minutes="60" oauth-refresh-days="30"
-        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"/>
+        oauth-code-seconds="60" oauth-registration="open" oauth-redirect-hosts="claude.ai"
+        oauth-require-dpop="false" oauth-require-client-key="false"/>
 ```
 
 - `oauth-enabled` (`moqui_conf__llm_facade__mcp__oauth_enabled=true`) serves it, read on each request; off, or with the
@@ -90,6 +91,9 @@ connects with that person's account and permissions. The code is `crates/moqui-l
 - `oauth-redirect-hosts`: the hosts, comma separated, a client's https redirect URI may name, `claude.ai` by default;
   empty for none. A redirect URI to loopback (`127.0.0.1`, `[::1]`, `localhost`, http or https: Claude Code and other
   clients on the person's own computer) is always taken.
+- `oauth-require-dpop`: `true` gives and takes only tokens bound to a client's key; `oauth-require-client-key`: `true`
+  takes only clients that sign their token requests ([Keys of a client](#keys-of-a-client)). Both are off, since a client
+  that can do neither is then refused; any client may use them.
 - The base of every URL below is `public-url`, else the request's, as for the documents. **Set `public-url` in
   production**: without it the issuer and the resource come from each request's `Host` (the documents then answer
   `Vary: Host`), and an error is logged as the agent runtime starts. A `public-url` with a path
@@ -100,15 +104,15 @@ The routes:
 
 | Route | What |
 | --- | --- |
-| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]` |
-| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
-| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`) with up to 10 exact redirect URIs, each to loopback or https to an allowed host, no user info or fragment; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour; refused when it cannot be counted) |
+| `GET /.well-known/oauth-protected-resource`, `.../mcp` | RFC 9728: `resource` `<base>/mcp`, `authorization_servers` `[<base>]`, `scopes_supported` `["mcp"]`, `bearer_methods_supported` `["header"]`, `dpop_signing_alg_values_supported`, and `dpop_bound_access_tokens_required` with `oauth-require-dpop` |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414: the issuer `<base>`, the endpoints, `response_types_supported` `["code"]`, the code and refresh grants, `code_challenge_methods_supported` `["S256"]`, `token_endpoint_auth_methods_supported` `["none", "private_key_jwt"]` (the second alone with `oauth-require-client-key`), `token_endpoint_auth_signing_alg_values_supported` and `dpop_signing_alg_values_supported` `["ES256", "EdDSA"]`, `client_id_metadata_document_supported` (not with registration off), `registration_endpoint` (with registration open), `authorization_response_iss_parameter_supported` |
+| `POST /oauth/mcp/register` | RFC 7591: a public client (`token_endpoint_auth_method` `none`), or one with a key (`private_key_jwt`, with `jwks` or `jwks_uri`), with up to 10 exact redirect URIs, each to loopback or https to an allowed host, no user info or fragment; `client_name` cut to 100 characters. 201 with the `client_id`. Counted against the client address's tarpit (`oauth:mcp/register`, 20 an hour; refused when it cannot be counted) |
 | `GET /oauth/mcp/authorize` | The consent page (the webroot screen `oauth/mcp`), below |
-| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`) |
+| `POST /oauth/mcp/token` | Form encoded, over TLS or loopback: `authorization_code` (`client_id`, `code`, `redirect_uri`, `code_verifier`, `resource`) or `refresh_token` (`client_id`, `refresh_token`); answers `{access_token, token_type: "Bearer" or "DPoP", expires_in, refresh_token, scope: "mcp"}`, `Cache-Control: no-store`, or an RFC 6749 error (`invalid_request`, `invalid_client`, `invalid_grant`, `unsupported_grant_type`, `invalid_target`, `invalid_scope`, `invalid_dpop_proof`) |
 
 A `client_id` that is an https URL with a path is a Client ID Metadata Document: fetched with no redirect, 64 KiB and
-5 seconds at most, to a public address only; its `client_id` must be its own URL, it must be a public client, and its
-redirect URIs follow the rules above. It is fetched only for a signed-in person's authorization request, each fetch
+5 seconds at most, to a public address only; its `client_id` must be its own URL, and its
+authentication method and redirect URIs follow the rules above. It is fetched only for a signed-in person's authorization request, each fetch
 counted against their tarpit (`oauth:mcp/metadata`, 20 an hour), and kept on one `AgentMcpOAuthClient` row, unique by
 the hash of its URL (`clientKeyHash`), fetched again after a day.
 
@@ -150,11 +154,38 @@ account disabled for good or past its end revokes the grant too. Only the MCP se
 key of the `mcp` scope (A2A, the gateway, the REST API, the web and the sockets refuse it), and only while its grant is
 live and OAuth is on; then the grant's access level goes with each call.
 
+### Keys of a client
+
+By default a client is public, and whoever copies its access token can use it until it ends. A client that has a key can
+do better, in two ways that go together or alone. Signatures are ES256 (P-256) or EdDSA (Ed25519), no others.
+
+- **Tokens bound to the key** (DPoP, RFC 9449). A token request with a `DPoP` header, a proof signed for a POST to
+  `<base>/oauth/mcp/token`, gets `token_type` `DPoP`: the grant keeps the key's thumbprint (`dpopThumbprint`). `/mcp`
+  then takes the access token only as `Authorization: DPoP <token>` with a new proof for a POST to `<base>/mcp` that names
+  the token (`ath`), and a refresh needs a proof of the same key. Sent as a Bearer token, an `api_key` or a Basic
+  password it is refused: a 401 with `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. A proof's `iat` may be two
+  minutes from the server's clock. `dpop_jkt` in the authorization request binds the code too. A client that has a grant
+  with no key and sends a proof with a refresh has it bound from then on. No `DPoP-Nonce` is asked for.
+- **Signed token requests** (`private_key_jwt`, RFC 7523). A client registered, or described by its metadata document,
+  with `token_endpoint_auth_method` `private_key_jwt` and a `jwks` of public keys (10 at most) or the `jwks_uri` they are at
+  sends a `client_assertion` with each token request: `iss` and `sub` its `client_id`, `aud` `<base>` or the token endpoint
+  alone, a `jti`, and an `exp` at most ten minutes ahead. A set at a `jwks_uri` is fetched as a metadata document is, kept for
+  a day, and read again for an assertion none of its keys signed once it is five minutes old. A kept set older than a day
+  that cannot be read again is not used.
+
+A proof and an assertion are each good once, on every member of a cluster (`moqui.security.SignatureReplay`), so a client
+makes a new one for each request, a retry included. Each is for `<base>` alone, so it needs `public-url`: without it `<base>` is the `Host` the
+request names, and another server the client signs for could send here what it was given. The grants and their keys are in System › LLM › MCP OAuth.
+
 **Revocation.** A person ends a connection in their account's devices (`revoke#UserDeviceKey`): the grant the listed
 key names (or the row's `grantId`) ends with every key of it, so the client cannot refresh, also when a refresh
 replaced the listed key in the meantime. A live grant whose access token ran out between refreshes is still listed
 there; an MCP key is not renewed as a device's (`renew#UserDeviceKey`), and no REST `key-scope` can name `mcp`. An admin lists the clients and grants in System › LLM › MCP OAuth (`AgentAdmin`), revokes a grant or deletes a
-client with its grants. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
+client with its grants. Whatever ends the account's login keys ends its grants with them: its own sign out everywhere
+(`revoke#OwnAccess`), an administrator's `revoke#AccountAccess` (all of it, or the one key of a client), `revoke#AllAccess`,
+and `revoke#UserAccessToken` for a client's token; an administrator's list of the account's credentials
+(`get#AccountCredentials`) shows a live grant until its own end. A password change leaves it, as it leaves the other login
+keys. The job `clean_McpOAuth_hourly` removes grants that ended a day ago, the `mcp` access tokens that
 ended a day ago (a refresh or a revoke ends them; they are kept that long so a device list read before still names
 their grant), and clients no grant uses a day after they were made or last used.
 
@@ -170,17 +201,17 @@ only). Before the request is used:
 | `Content-Type: application/json` | 415 |
 | `Accept`, when sent, takes `application/json` | 406 |
 | one request object (no batch, no response); a notification is 202 with no body | 400 `-32700`/`-32600` |
-| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call` and `prompts/get` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
+| `MCP-Protocol-Version`, `Mcp-Method` and (for `tools/call`, `prompts/get` and `events/poll` the name, for `resources/read` the uri) `Mcp-Name` present and equal to the body (`Mcp-Name` may be `=?base64?…?=`) | 400 `-32020` HeaderMismatch |
 | `_meta` names `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` | 400 `-32602` |
 | a version the server takes (`protocol-version`) | 400 `-32022` with `{supported, requested}` |
-| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`) | 404 `-32601` |
+| a method it implements (`server/discover`, `tools/list`, `tools/call`, `prompts/list`, `prompts/get`, `resources/list`, `resources/templates/list`, `resources/read`, `events/list`, `events/poll`) | 404 `-32601` |
 
 Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`. The CORS preflight allows the
 `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers; robots.txt disallows `/mcp`.
 
 ## Discovery and the tools
 
-`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`) and the connect-time instructions
+`server/discover` answers the supported versions, the capabilities (`{"tools": {}, "prompts": {}, "resources": {}}`, with the extension `io.modelcontextprotocol/events` while agents may watch) and the connect-time instructions
 (`framework/prompt/mcp.md`: the order to discover in, an absent field is null, paging, dates, writes), with `ttlMs` and
 `cacheScope: "public"`.
 
@@ -191,6 +222,8 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
 - `run_tool`, wherever `screen` is: it runs the [tools a screen defines](Assist.md#screen-tools) on the page its `screen`
   names (`/apps/...?id=1`), a read at once, while each write waits for approval, since an MCP call has no conversation to
   allow a document in;
+- `watch`, while agents may watch (`llm-facade/agent-watch`) and the MCP agent's policy offers it, but not to a remote chat member:
+  [Watching for changes](#watching-for-changes);
 - on a dev instance with the dev-aide loaded, for a caller with a Dev AIDE permission (`DEV_AIDE_VIEW`,
   `DEV_AIDE_EXTEND` or `DEV_AIDE`), the dev tools a component registers for MCP (`ToolSpec.mcp`, the `dev.aide`
   capability): `artifact` (find, describe, refs of one reference type or prefix with `refType`, at, and `trace`: the
@@ -203,6 +236,11 @@ Every result has `resultType` and `_meta["io.modelcontextprotocol/serverInfo"]`.
   service's parameters; a write says it waits for approval. Past `max-direct-tools` services, `find_tools`,
   `describe_tools` and `run_tool` are listed instead, as the drawer has them;
 - `annotations` (`readOnlyHint`, `destructiveHint`, `openWorldHint`) from the class, and `_meta["org.moqui/classification"]`.
+
+The framework seeds one such service for both surfaces, `screen_help` (`org.moqui.ui.ShellServices.get#ScreenHelp`): the help
+pages people read on a screen, by its path, as this server's own text, for a screen the caller may open. Each page is rendered
+through the screen's own `screenDoc` transition as the caller, fenced, and its grant does not pass on to that render, so a screen
+the caller may not open answers `found` false.
 
 `artifact` and `check` take a `project`: the absolute directory, on the server's machine, of another Moqui project,
 whose artifacts they answer about instead of the server's own runtime (the same parameter is on the `DevToolsServices`
@@ -237,6 +275,115 @@ faked) and `crates/moqui-host/src/presenter/control_tests.rs` (who starts, direc
 `screen` takes a `session`: leave it out and the call opens a new screen session, whose id the result names (in its
 text and as `_meta["org.moqui/session"]`); pass it to go on from that screen. A session is the caller's alone, and one
 waiting for an approval is busy until it is decided.
+
+## Pages edited together
+
+Two exposed services let agents of other programs work on one wiki page with people and with each other, as Assist does
+([Assist](Assist.md#pages-edited-together)): `page_read` and `page_edit`. `page` is the page's id, its space and path (`SPACE/Parent/Page`),
+or its address among the [resources](#resources) (`moqui://wiki/SPACE/Parent/Page`).
+
+- A plan that several agents work on goes like this: each has a connection of its own (a login key each), watches the page
+  ([below](#watching-for-changes)), reads it, takes a section with `working_on`, makes small changes, and gives the section back
+  with an empty `working_on`.
+- `page_edit` is a write, so each call waits for the user's approval. An administrator may let the user's agents edit pages with
+  no question each time by the exposure's [approval mode](#calls-and-approvals) `AgamPolicy`: that holds for every page the user may change.
+  The approval names the page by its title and place.
+- An agent is known to the others by the name its client gives and the user it works for. Two sessions of one program over one connection
+  are one agent to them, and hold one section between them: the second to take one gives up the first's, and neither is warned of the
+  other. They can still work on one page, in small changes, and watch it with `own`.
+
+## Watching for changes
+
+An agent that works with others on one document, or follows a record, need not read it again and again: it is told when it changes, what
+and by whom, and never the content. Three ways stand on the same rows (`moqui.agent.AgentWatch`), as no one way reaches every
+program. All are reads, so a read-only grant has them too. An agent that is not at work can be [woken](#being-woken). What may be watched, and what is told of it, is as
+[Assist](Assist.md#watching-for-changes) has it for the server's own agents: a wiki `page` or board, a `sheet`, a screen `path`,
+one record of a screen (`path` with `entity` and `id`), or a record by itself with the permission `AgentWatchAll`.
+
+**The tool `watch`**:
+
+| `action` | |
+|---|---|
+| `start` | Watches a target for `hours` (24) and answers a **position**, such as `100012.0`. The same target again answers the watch there is |
+| `wait` | With the position as `since`: answers when something came after it, or that nothing did in `seconds` (45, and 50 at most, as clients end a call after a minute). It names what changed and the next position. Several positions with a space between wait for any of them |
+| `list`, `stop` | What the connection watches; end one (`watch`) |
+
+- **The client holds its place.** The server marks nothing as told, so an answer that was lost is asked for again with the same `since`,
+  and each of several agents that share a connection hears of everything. The last 20 changes of a watch are kept one by one; who
+  is further behind is told how many came before those.
+- **A watch belongs to the connection**: the OAuth grant, the login key or the app password. Another connection of the same user has none
+  of it. It ends with its time, with the connection, or when the user may not see its target any more; a wait answers that too, after
+  what changed before it. The user (the drawer's Tasks) and an administrator can end it.
+- **Bounds** are those of the other calls: the MCP agent's tool policy, and its role group for a page (`render#WikiPage`) and a sheet
+  (`get#Definition`).
+- **Titles, headings and names** are the words of others: they are in the text of an answer, marked as untrusted, and not in its
+  `structuredContent`, which has the watch, the position, the number and time of the changes and the names of fields.
+- **Changes over the same connection** are not told, as they are one's own. With `own` they are: several sessions of one coding agent on a
+  machine share its connection, so agents that edit one document together start their watches with it.
+- A wait holds no request worker. A user's agents may have 8 open at once and the server 64.
+
+**The command** `moqui watch --server URL --page ID` (or `--sheet`, `--path`, `--entity` with `--id`; `moqui help watch`) waits and ends: 0
+when something changed, 2 when its `--timeout` passed, 1 on an error. It prints what changed and the position, which goes in as
+`--since` the next time. A coding agent starts it in the background and goes on when it ends, so it needs no open call of its own.
+Give it the key the agent's MCP connection uses, in `MOQUI_LOGIN_KEY`: with another, such as the one `moqui tui --server` keeps for a
+server, it is another connection, so it is told of the agent's own edits and knows none of the watches the agent started.
+
+**Events**, for a client that asks by itself: the poll part of the MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415,
+in beta). `events/list` has the one event `moqui.changed`, whose arguments are the target and `own`. The first `events/poll`,
+with no cursor, begins the watch and answers a cursor; the next ones answer what came after theirs, each change an event with
+`watch`, `what`, `text`, `by`, `at`, `times`, `sections`, `removedSections`, `working`, `fields` and `gone`. `maxEvents` and `maxAgeMs` are taken. A cursor
+whose watch is gone begins another and says so with `truncated`, as does an answer to one that is further behind than what is kept.
+A watch that a poll began goes an hour after its last poll; one that was stopped is `-32024` until a poll with no cursor. An unknown event is
+`-32023`, what may not be watched `-32024`, one watch too many `-32025`. There is no `events/stream` and none of the
+extension's webhooks; what wakes an agent that is not at work is the next part.
+
+The code is `crates/moqui-llm/src/mcp/watch.rs` and `crates/moqui-llm/src/agent_watch/outside.rs`, the command
+`crates/moqui-host/src/watch_cli.rs`; tested in `mcp/watch_tests.rs` and over HTTP in `crates/moqui-host/tests/it/mcp.rs`.
+
+### Being woken
+
+An agent that is not at work asks for nothing: a Claude Code routine, or one behind a webhook. An administrator sets a **wake
+endpoint** for its connection in System › LLM › Triggers › Wake Endpoints (`AgentAdmin`): the user, which of their connections
+(an OAuth grant, a login key or an app password), the kind, the address and its token. The agent then starts its watch with
+`wake`, and a change of it is posted there:
+
+| Kind | The body | The token |
+|---|---|---|
+| Webhook | `{"watch": "100012", "position": "100012.3"}` | `X-A2A-Notification-Token` |
+| Claude Code routine | `{"text": "Moqui watch 100012 changed. Position: 100012.3"}` | `Authorization: Bearer` |
+
+- **It says which watch and from where**, and nothing of the change. `wait` with that position as `since` answers at once with all
+  that came after it. It is the position before the news, as a new session remembers none.
+- **The woken agent starts the watch itself**, with the credential that the endpoint names, as a position is of no use over
+  another connection. A new login key or a new consent on the OAuth page is another connection, and needs an endpoint of its own.
+- **It is woken at work too.** The server does not know what a session does between its calls, so a change is posted also while one of
+  the connection's is at work, or waits with `wait` and is told of it there. A routine then has two sessions, which may work on the
+  same thing. Have it read again right before it writes, make small changes, and end when it is done: the next change wakes it.
+- `start` with `wake` is refused with `no_endpoint` where nothing would come: none is set, it is off or paused, or waking is turned
+  off. With `own` it is refused too, as what the woken agent does would wake the next one. A later `start` of the same watch
+  that does not name `wake` leaves it on, as other sessions may share the connection; `"wake": false` turns it off. Where such a
+  watch has no endpoint that is on by now, `start` and `list` answer `"wake": false` and say why no change wakes the agent.
+- **A watch that ran out wakes once**, for its agent to start it again, as does one whose target the user may not see any more. One
+  that was stopped, or whose connection ended, does not.
+- **A wake that fails is made good by the next.** It goes through the outbox of the A2A push notifications ([A2A](A2A.md#push-notifications)):
+  the same checks of the address, no redirect, and later tries. The next wake has the position of the last that got
+  through. A watch that ran out meanwhile is kept for its last wake for 30 days, as long as its connection has an endpoint; after
+  a longer pause a routine must be run once by hand to start its watch again. One exception: a routine is not fired again when it
+  may have begun (no answer after the request went out, a 502 or a 504), as that could start two sessions. That wake counts as
+  told, so if the routine had not begun, it hears of this change only when it reads the thing again.
+- **Limits**, for each endpoint: `wakes-per-hour` (6) and `wakes-per-day` (24) of `llm-facade/agent-watch`
+  ([Run-Deploy](../Run-Deploy.md)); one wake of a watch waits at a time. What a limit held back is sent later, as one.
+- **In a cluster** edits that follow each other are one wake only when they are made on one server: one on each of two servers may
+  wake the agent twice, though it reads both the first time. The first changes after a watch began may be told up to two minutes late
+  when they are made on another server than the one it was started on.
+- **A pause.** After three wakes in a row that failed for good, or at once when the answer is 401, 403, 404 or 410, nothing more is sent, and
+  the user's notifications say so. The screen shows why. Saving the endpoint ends the pause. The screen says too when
+  waking is turned off for the whole server: `agent-watch` is off, or one of the two limits is 0.
+- Before each try it is asked again whether the connection stands and may watch, the watch is on and the endpoint is as it was, and that no other wake
+  has told of the same meanwhile.
+
+The rows are `moqui.agent.AgentWakeEndpoint`, the code `crates/moqui-llm/src/agent_watch/endpoint.rs`, tested in
+`mcp/wake_tests.rs`. A routine's setup is in [Connect-Claude](Connect-Claude.md#a-claude-code-routine-woken-by-a-watch).
 
 ## Calls and approvals
 
@@ -325,8 +472,8 @@ the desktop and mobile apps take for deep links, and read as the caller:
 | --- | --- | --- | --- |
 | Skill | `moqui://skill/{name}`, a section `moqui://skill/{name}/{section}` | `text/markdown`; a learned skill wrapped as untrusted, as the `skill` tool gives it | the skills the caller sees with the MCP agent on the `mcp` surface |
 | Constitution | `moqui://constitution`, a rule `moqui://constitution/{ruleId}` | `text/markdown`: the document that applies to the caller (their active organization's, else the global one) with the MCP agent's domain notes, in the caller's locale | every signed-in user |
-| Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a space's root page `moqui://wiki/{spaceId}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` with `textOnly` (nothing rendered, no script page run) | the space's and the page's `restrictView` (`get#WikiPageAccess`); a chat room's space (its boards) by the agent rule of chat reads (no encrypted room, no room with outside members, a remote member only its open turns' rooms); a remote member no other space |
-| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: a text file's first 4000 characters, a spreadsheet's first 100 rows as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob (from the thumbnail kept under `media@variant-location`), a file with no preview made described in text; never the stored bytes | the drive's members and shares (`get#Preview` checks `get#DriveAccess`, `.trash` its owner's), the path held inside the drive; a remote member no drive |
+| Wiki page | `moqui://wiki/{spaceId}/{+pagePath}{?version}`, a space's root page `moqui://wiki/{spaceId}` | the page's own text, `text/markdown` for an md page (`text/html`, `text/plain` for other types), by `WikiServices.render#WikiPage` with `textOnly` (nothing rendered, no script page run) | the space's and the page's `restrictView` (`get#WikiPageAccess`); a chat room's space (its boards) by the agent rule of chat reads (no encrypted room, no room with outside members, a remote member only its open turns' rooms); a remote member no other space. A moved page read by its old address is asked about in the space it is in now |
+| Drive file | `moqui://drive/{driveId}/{+path}` | the file's preview by `FileServices.get#Preview`: up to 4000 characters of text, including DOCX, ODT, PPTX, ODP, RTF and EPUB previews, up to 50000 of a mail message (EML) or of a mailbox's subjects (MBOX), a spreadsheet's or SQLite table's first 100 rows and the names and sizes in an archive as `text/csv`, an image's or a PDF's first page as a PNG blob, a video's poster as a JPEG blob (from the thumbnail kept under `media@variant-location`), a file with no preview made described in text; never the stored bytes | the drive's members and shares (`get#Preview` checks `get#DriveAccess`, `.trash` its owner's), the path held inside the drive; a remote member no drive |
 | Report | `moqui://report/{definitionId}{?format,from,thru}`, a dashboard's panel `moqui://report/{definitionId}/{panelId}{?format,from,thru}` | the definition and its panels as Markdown, and with `format=csv` (or `png`) its data (several tables come as one zip; another format is not found); a panel's data as `text/csv`, or `format=png` its chart as a PNG blob (`preview#Report`) | those the Dashboards app lets read reports (its `ReportServices` grant) and the definition's own read rule; a remote member none |
 
 - `resources/list` names the caller's skills (a learned one's title and description marked as not reviewed), the Constitution, the 50 wiki pages last changed
@@ -358,7 +505,8 @@ panel beside a tool's answer: an HTML page it frames in a sandbox and talks to o
   `{ok, tool, result}` with `tool` its MCP name, when it is within `max-result-bytes`; `screen`'s page, below). Every
   result keeps its text, for the model and for every other client.
 - Which tool has a panel is its exposure's `uiResourceUri` (System › LLM › Tools, **MCP App Panel**). The seed gives
-  `report_run_query` the report chart. A panel goes only on a tool that reads (its Refresh calls the tool again), and
+  `report_run_query` the report chart, and BOSS its `insights_operations_query`, whose answer carries its rows again as one
+  frame. A panel goes only on a tool that reads (its Refresh calls the tool again), and
   only one this server serves: either refused when saved, and a row that names one anyway is listed without it.
   `screen` has the record card of its own.
 - A panel is a `ui://moqui/<name>` resource of `text/html;profile=mcp-app`, read by `resources/read` (`ttlMs` of
@@ -401,8 +549,8 @@ members](Assist.md#remote-members)): its wake names a turn and its token, and th
   disabled or removed has none.
 
 - **Its chat reads** (`chat_get_timeline`, `chat_search`) answer only for the rooms of its open turns, and
-  `chat_find_rooms` shows no message text of its other rooms. Its resources keep to the same rule: a wiki space only
-  of a room of its open turns, no drive and no report; its other reads follow its own grants.
+  `chat_find_rooms` shows no message text of its other rooms. Its resources, `page_read` and `page_edit` keep to the same rule:
+  a wiki space only of a room of its open turns, no drive and no report; its other reads follow its own grants.
 - **`chat_reply`** is listed for it, and for no one else: `{turn, text, threadRootEventSeq?}` posts `text` as the
   caller in the turn's room, in the turn's thread unless `threadRootEventSeq` names another message of the room, plain
   text escaped as `chat_post` is (`send#TextMessage`, which refuses an encrypted room and a room with an outside member).
@@ -473,7 +621,7 @@ Servers, where List Tools Now shows what the server lists, with Allow for each; 
 The code is `crates/moqui-llm/src/mcp/client.rs` (the client), `crates/moqui-llm/src/tools/mcp_client.rs`
 (the tools) and `crates/moqui-llm/src/remote.rs` (addresses, credentials, SSRF limits, shared with the A2A client).
 
-- **Which tools**: only those a row allows, of servers whose `allowedAgents` names the agent (`*` for all), and only
+- **Which tools**: only those a row allows, of servers with a row for the agent (`AgentMcpServerAgent`; `allAgents` for all), and only
   when the server lists them. They are in the lazy catalog (`find_tools`, `describe_tools`, `run_tool`); the agent's
   tool policy applies to the names (`mcp__files__*` patterns work).
 - **Names** are the server id and the tool name made plain (letters, digits, `-`, `_`; no `__` inside a part), joined

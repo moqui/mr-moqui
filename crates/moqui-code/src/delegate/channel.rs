@@ -220,7 +220,8 @@ fn hmac_hex(value: &str) -> String {
     moqui_lib::codec::hex_encode(&moqui_lib::sigv4::hmac(AUDIT_KEY, value))
 }
 
-/// Withhold a send with a secret: keep only the HMAC of each matched value, and ask for its rotation.
+/// Withhold a send with a secret: keep only the HMAC of each matched value, and ask for its rotation. The finding row
+/// is the record; the rotation is queued only on a server with a `secret.rotate` handler.
 fn withhold(facade: &EntityFacade, caller: &Caller, channel: &str, found: &[String], now: i64) -> Result<(), Error> {
     for value in found {
         let hmac = hmac_hex(value);
@@ -232,7 +233,7 @@ fn withhold(facade: &EntityFacade, caller: &Caller, channel: &str, found: &[Stri
         row.set("valueHmac", Value::string(&hmac));
         row.set("createdDate", stamp(now));
         row.create(facade)?;
-        crate::effect::enqueue(
+        crate::effect::enqueue_if_handled(
             facade,
             &crate::effect::EffectSpec {
                 effect_type: "secret.rotate".into(),

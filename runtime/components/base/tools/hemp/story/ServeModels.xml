@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Administrator provides models and limits their use"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Models served elsewhere, models on the instance's own machine and on helpers, and the programs that
+        use them (docs/ai/Built-In-Models.md, Gateway.md).</description>
+    <activity id="a03pl" actors="framework:Administrator">
+        <action>records where models are served, with the key for it</action>
+    </activity>
+    <activity id="a27jv" actors="framework:Administrator">
+        <action>records a model, its size and its prices</action>
+    </activity>
+    <activity id="aj9cq" actors="framework:Administrator">
+        <action>tries a model and finds out what it can do</action>
+    </activity>
+    <activity id="ai54k" actors="framework:Administrator">
+        <action>chooses the model for each kind of work, and the one to fall back on</action>
+    </activity>
+    <break/>
+    <activity id="aek5u" actors="framework:Administrator">
+        <condition>If a model is to run on the instance's own machine</condition>
+        <action>reviews its license, its size and whether it fits, and downloads it</action>
+    </activity>
+    <activity id="aj2jp" actors="framework:Administrator">
+        <condition>If the model is not in the catalog</condition>
+        <action>adds it from disk, and confirms its script after reading it</action>
+    </activity>
+    <activity id="a4m97" actors="framework:Administrator">
+        <action>changes a local model's settings after reviewing where it would load</action>
+    </activity>
+    <activity id="axinp" actors="framework:Administrator">
+        <action>loads a local model, tries it and unloads it</action>
+    </activity>
+    <activity id="a3o08" actors="framework:Administrator">
+        <condition>If another machine is to run models</condition>
+        <action>pairs it with the instance and sets up models on it</action>
+    </activity>
+    <break/>
+    <activity id="ary1j" actors="framework:Administrator">
+        <condition>If a program is to use the models</condition>
+        <action>records it with its limits and makes a key for it</action>
+    </activity>
+    <activity id="au7ch" actors="framework:Administrator">
+        <action>records the names programs ask for models by</action>
+    </activity>
+    <activity id="ayl3q" actors="framework:Administrator">
+        <action>reviews tokens and cost by day, user and model</action>
+    </activity>
+    <activity id="aaitk" actors="framework:Administrator">
+        <condition>If a user was refused</condition>
+        <action>reviews what they used of their quota</action>
+    </activity>
+</process-story>

@@ -723,6 +723,10 @@ fn write(
                     row.set(*name, value.clone());
                 }
             }
+            // keyed by an id of its own, and found by its code, source and name
+            if entity == POSTAL_PLACE {
+                row.set_sequenced_id_primary(facade)?;
+            }
             row.create(facade)?;
             Ok(Change::Created)
         }

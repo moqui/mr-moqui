@@ -3,6 +3,33 @@ use serde_json::json;
 use super::*;
 
 #[test]
+fn an_actor_is_not_named_as_another_but_for_capitals_and_spaces_nor_system() {
+    let actors = outline_of(
+        r#"<actors><actor name="Business Analyst"/><actor name="Clerk" removed="true"/><actor name="Mechanic"/></actors>"#,
+    )
+    .unwrap();
+    let refused = |name: &str, own: Option<&str>| {
+        check_actor_name(Some(&actors), name, own)
+            .err()
+            .map(|err| err.to_string())
+            .unwrap_or_default()
+    };
+    for name in ["mechanic", " Mechanic ", "Mech anic"] {
+        assert!(refused(name, None).contains("\"Mechanic\" is there already:"), "{name}");
+    }
+    assert!(refused("Businessanalyst", Some("Mechanic")).contains("\"Business Analyst\""));
+    assert!(refused("clerk", None).contains("\"Clerk\" is there already, removed"));
+    for name in ["System", " system"] {
+        assert!(refused(name, None).starts_with("System is not an actor"), "{name}");
+        assert!(check_actor_name(None, name, None).is_err(), "{name}");
+    }
+    assert!(!refused(" ", None).is_empty());
+    // its own name with other capitals or spaces, and a name of its own
+    assert_eq!(refused("Business analyst", Some("BusinessAnalyst")), "");
+    assert_eq!(refused("Billing System", None), "");
+}
+
+#[test]
 fn an_actor_is_added_edited_and_its_delete_refused_while_an_activity_names_it() {
     let actors = add_actor_text(None, "Group Manager", "", "manages a group").unwrap();
     assert!(actors.contains(r#"<actor name="Group Manager"><description>manages a group</description></actor>"#));

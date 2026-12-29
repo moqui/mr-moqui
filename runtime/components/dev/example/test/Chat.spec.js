@@ -9,11 +9,16 @@ const seq = {}
 
 const chat = (verb, params) => call(`${SERVICES}.${verb}`, params || {})
 const texts = (out) => out.eventList.filter((event) => event.type == "message" && !event.redacted).map((event) => event.bodyText)
+// in a group that grants nothing: an account in no group is one from outside, which reads no one else's status
+const GROUP = "CHAT_SPEC"
 const user = (userId, name) => {
     if (ec.entity.find("moqui.security.UserAccount").condition("userId", userId).count() > 0) return
     const row = ec.entity.makeValue("moqui.security.UserAccount")
     row.setFields({ userId: userId, username: userId, userFullName: name, emailAddress: `${userId}@example.com` }, true, null, null)
     row.create()
+    if (!ec.entity.find("moqui.security.UserGroup").condition("userGroupId", GROUP).count())
+        call("create#moqui.security.UserGroup", { userGroupId: GROUP, description: "Chat spec users" })
+    call("create#moqui.security.UserGroupMember", { userGroupId: GROUP, userId, fromDate: 0 })
 }
 const as = (userId) => ec.user.internalLoginUser(userId)
 
@@ -81,19 +86,27 @@ feature("a room's timeline, its pages and the counts", {
     },
 })
 
-feature("search: a member finds the room's messages, a stranger only the public room's", {
+feature("search: a member finds the room's messages, a stranger only those of a room that is public now", {
     when() {
         const finds = (userId) => {
             as(userId)
             return chat("search#ChatEvents", { searchText: "forecast", limit: 50 }).eventList
                 .filter((hit) => hit.chatRoomId == room.team || hit.chatRoomId == room.lobby).map((hit) => hit.roomName).sort()
         }
-        return { searchAvailable: ec.search.isAvailable(), ben: finds("chatSpecBen"), cal: finds("chatSpecCal") }
+        const visibility = (visibilityEnumId) => { as("chatSpecAnn"); chat("update#Room", { chatRoomId: room.lobby, visibilityEnumId }) }
+        const out = { searchAvailable: ec.search.isAvailable(), ben: finds("chatSpecBen"), cal: finds("chatSpecCal") }
+        visibility("members")
+        Object.assign(out, { annMembers: finds("chatSpecAnn"), calMembers: finds("chatSpecCal") })
+        visibility("users")
+        return Object.assign(out, { calAgain: finds("chatSpecCal") })
     },
-    then({ searchAvailable, ben, cal }) {
+    then({ searchAvailable, ben, cal, annMembers, calMembers, calAgain }) {
         searchAvailable
         ben == ["Spec lobby", "Spec team"]
         cal == ["Spec lobby"]
+        annMembers == ["Spec lobby", "Spec team"]
+        calMembers == []
+        calAgain == ["Spec lobby"]
     },
 })
 

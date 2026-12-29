@@ -20,6 +20,7 @@ use moqui_report as _;
 use std::path::{Path, PathBuf};
 
 use moqui_lib::object::Value;
+use moqui_lib::resource::SizeWalk;
 
 use gix::objs::Kind;
 
@@ -191,6 +192,27 @@ fn scenario(resources: &ResourceFacade, id: &str) -> String {
         Some(page(0).as_str())
     );
     first
+}
+
+/// A directory with the same files at two paths is one object in git: it counts at each path, and a walk that may not
+/// count every file and directory says so rather than answer with a part.
+#[test]
+fn a_size_counts_a_directory_at_each_of_its_paths_or_is_not_known() {
+    let fixture = fixture("size");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "sizes", "db", None, None);
+    let resources = fixture.context.factory().resource();
+    for path in ["one/notes/a.txt", "two/notes/a.txt"] {
+        resources.write_bytes(&format!("git://sizes/{path}"), b"12345").unwrap();
+    }
+    resources.write_bytes("git://sizes/two/b.txt", b"123").unwrap();
+    assert_eq!(resources.tree_size("git://sizes/").unwrap(), 13);
+    assert_eq!(resources.tree_size("git://sizes/two").unwrap(), 8);
+    assert_eq!(resources.tree_size("git://sizes/two/b.txt").unwrap(), 3);
+    assert_eq!(resources.tree_size("git://sizes/three").unwrap(), 0);
+    let mut walk = SizeWalk::new(3, None);
+    assert!(resources.tree_size_within("git://sizes/", &mut walk).is_err());
+    assert!(walk.stopped());
 }
 
 #[test]
@@ -433,13 +455,26 @@ fn write_tree_writes_a_commit_of_a_db_repository() {
 
 /// SEC-BOS-90: a mirror's fetch, a drive mirror's included, connects only to a public address: a URL that a drive's
 /// manager pointed at an internal one is refused before anything is sent, unless `git-server`
-/// `webhook-private-network` allows internal addresses, when the fetch tries to connect.
+/// `webhook-private-network` allows internal addresses, when the fetch tries to connect; and even then only to a host
+/// of the deployer's list, if there is one, as a push mirror over ssh and a webhook.
 #[test]
 fn a_mirror_fetch_connects_only_to_public_addresses_unless_private_networks_are_allowed() {
+    allow_temp_roots();
+    moqui_lib::net::install_outbound_hosts(|| moqui_core::context::conf_env::setting("resource-facade@outbound-hosts"));
     for (conf, refused) in [
         ("", true),
         (
             r#"<moqui-conf><git-server webhook-private-network="true"/></moqui-conf>"#,
+            false,
+        ),
+        (
+            r#"<moqui-conf><git-server webhook-private-network="true"/>
+                <resource-facade outbound-hosts="git.example.com"/></moqui-conf>"#,
+            true,
+        ),
+        (
+            r#"<moqui-conf><git-server webhook-private-network="true"/>
+                <resource-facade outbound-hosts="127.0.0.1"/></moqui-conf>"#,
             false,
         ),
     ] {
@@ -469,15 +504,31 @@ fn a_mirror_fetch_connects_only_to_public_addresses_unless_private_networks_are_
                 let provider = crate::provider(&factory).expect("git provider");
                 provider.fetch("mirror").map_err(|err| err.to_string())
             });
-            // the client waits on the silent listener: let it connect, then close the listener's side
-            std::thread::sleep(std::time::Duration::from_millis(300));
-            let connected = listener.accept().is_ok();
+            // the client waits on the silent listener: once it connected, or was refused, close the listener's side
+            let connected = loop {
+                let ended = fetch.is_finished();
+                if listener.accept().is_ok() {
+                    break true;
+                }
+                if ended {
+                    break false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            };
             drop(listener);
             (connected, fetch.join().unwrap())
         });
         let (connected, outcome) = fetched;
         assert!(outcome.is_err(), "nothing was fetched");
         assert_eq!(connected, !refused, "{outcome:?}");
+        if conf.contains("outbound-hosts") {
+            let named = |text: String| text.contains("resource-facade@outbound-hosts");
+            assert_eq!(named(outcome.unwrap_err()), refused, "{conf}");
+            let ssh = crate::mirror::ssh_address("127.0.0.1", true).map_err(|err| err.to_string());
+            assert_eq!(ssh.err().is_some_and(named), refused, "{conf}");
+            let hook = crate::service::hosting::deliver("http://127.0.0.1:1/hook", "push", "1", None, "{}");
+            assert_eq!(hook.err().is_some_and(named), refused, "{conf}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
@@ -515,9 +566,15 @@ fn a_remote_repository_is_a_read_only_mirror_kept_by_fetch() {
 
     resources.write_bytes("git://source/doc.md", b"v2\n").unwrap();
     // a fence that fails right before the refs move (a lease lost during the network read) moves none
-    let fenced = fs::fetch(&mirror, &url, "main", &fs::Credentials::default(), true, None, &|| {
-        Err(moqui_core::context::Error::new("GitLeaseLost: fenced"))
-    })
+    let fenced = fs::fetch(
+        &mirror,
+        &url,
+        "main",
+        &fs::Credentials::default(),
+        Some(&fs::MirrorOptions::default()),
+        None,
+        &|| Err(moqui_core::context::Error::new("GitLeaseLost: fenced")),
+    )
     .unwrap_err();
     assert!(fenced.message().starts_with("GitLeaseLost"), "{fenced}");
     assert_eq!(
@@ -636,10 +693,44 @@ fn refs_logs_commits_and_diffs_read_any_revision() {
     assert_eq!(commit.id, head);
     assert!(commit.author.email.contains('@'), "{:?}", commit.author);
     assert_eq!(commit.committer, commit.author);
-    let paths: Vec<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let paths: Vec<&str> = changes.files.iter().map(|change| change.path.as_str()).collect();
     assert_eq!(paths, ["src/a.rs"]);
     let diffs = provider.commit_diffs("code", "HEAD", None).unwrap().unwrap();
-    let diff = diffs[0].1.diff.as_ref().expect("a text diff");
+    assert!(!diffs.cut);
+    let one = provider
+        .commit_diffs("code", "HEAD", Some("src/a.rs"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(one.files[0].0, diffs.files[0].0, "one file's diff by its path");
+    let none = provider
+        .commit_diffs("code", "HEAD", Some("README.md"))
+        .unwrap()
+        .unwrap();
+    assert!(none.files.is_empty(), "a file the commit did not change");
+    // a directory's files with their last commits, at the head and at an older commit named by its id
+    let lasts = |revision: &str| {
+        let listing = provider.tree("code", revision, &[], true).unwrap().unwrap();
+        let named = |entry: &super::hosting::TreeEntry| {
+            let last = entry.last.as_ref().expect("its last commit");
+            (entry.name.clone(), last.summary().to_string())
+        };
+        listing.entries.iter().map(named).collect::<Vec<_>>()
+    };
+    let named = |name: &str, summary: &str| (name.to_string(), summary.to_string());
+    let now = [named("src", "Update src/a.rs"), named("README.md", "Create README.md")];
+    assert_eq!(lasts(""), now);
+    assert_eq!(lasts(&head.to_string()), now);
+    let listing = provider.tree("code", "", &[], false).unwrap().unwrap();
+    assert!(
+        listing.entries.iter().all(|entry| entry.last.is_none()),
+        "not asked for"
+    );
+    let older = log.commits[1].id.to_string();
+    assert_eq!(
+        lasts(&older),
+        [named("src", "Create src/a.rs"), named("README.md", "Create README.md")]
+    );
+    let diff = diffs.files[0].1.diff.as_ref().expect("a text diff");
     assert_eq!((diff.stats.insertions, diff.stats.deletions), (3, 1));
     assert_eq!(
         provider.blob_at("code", "v1", &["README.md".to_string()]).unwrap(),
@@ -855,6 +946,63 @@ fn protected_version_survives_removal_of_an_unreachable_git_object() {
     );
 }
 
+/// What a change brought is kept while who pushed it is read from its refs, however old it is.
+#[test]
+fn gc_keeps_the_tips_of_a_change_whose_pushers_are_not_all_noted() {
+    let fixture = fixture("gc-pushers");
+    let _entered = fixture.context.enter();
+    define(&fixture.entity, "pushers", "db", None, None);
+    let provider = crate::provider(fixture.context.factory()).unwrap();
+    let resources = fixture.context.factory().resource();
+    resources.write_bytes("git://pushers/a.txt", b"a").unwrap();
+    let store = super::db::DbStore::new(fixture.entity.clone(), "pushers", super::db::object_cache());
+    let s = Value::string;
+    let mut brought = Vec::new();
+    for (id, status, left_out) in [
+        ("capped", "done", s("Y")),
+        ("early", "failed", Value::Null),
+        ("noted", "failed", s("N")),
+        ("done", "done", Value::Null),
+    ] {
+        let tip = store.write(Kind::Blob, id.as_bytes()).unwrap().to_string();
+        let mut update = fixture.entity.make_value("moqui.resource.GitUpdate").unwrap();
+        for (name, value) in [
+            ("updateId", s(id)),
+            ("repositoryId", s("pushers")),
+            ("userId", s("someone")),
+            ("ecaStatus", s(status)),
+            ("pushersLeftOut", left_out),
+            ("updateDate", Value::I64(1_000_000_000_000)),
+        ] {
+            update.set(name, value);
+        }
+        update.create(&fixture.entity).unwrap();
+        let mut reference = fixture.entity.make_value("moqui.resource.GitUpdateRef").unwrap();
+        for (name, value) in [
+            ("updateId", id),
+            ("refName", "refs/heads/gone"),
+            ("newObjectId", &tip),
+            ("result", "ok"),
+        ] {
+            reference.set(name, Value::string(value));
+        }
+        reference.create(&fixture.entity).unwrap();
+        brought.push((id, tip));
+    }
+    store.stamp_all(jiff::Timestamp::now().as_millisecond() - 30 * 24 * 60 * 60 * 1000);
+    provider.gc(Some("pushers"), &gc_options(false)).unwrap()[0]
+        .1
+        .as_ref()
+        .unwrap();
+    let rows = rows_of(&fixture.entity, "pushers");
+    let kept: Vec<&str> = brought
+        .iter()
+        .filter(|(_, tip)| rows.contains_key(tip))
+        .map(|(id, _)| *id)
+        .collect();
+    assert_eq!(kept, ["capped", "early"]);
+}
+
 #[test]
 fn gc_deletes_what_no_ref_reaches_and_repacks_the_rest() {
     let fixture = fixture("gc");
@@ -1058,7 +1206,7 @@ fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
         provider.blob_at("site", "HEAD", &path("images/logo.png")).unwrap(),
         Some(image.clone())
     );
-    let listing = provider.tree("site", "HEAD", &path("images")).unwrap().unwrap();
+    let listing = provider.tree("site", "HEAD", &path("images"), true).unwrap().unwrap();
     assert_eq!(listing.entries[0].size, Some(image.len() as u64));
     assert_eq!(listing.entries[0].lfs_oid.as_deref(), Some(oid.as_str()));
     let unlinked = format!(
@@ -1072,7 +1220,7 @@ fn lfs_files_through_git_locations_are_content_blobs_behind_pointers() {
         provider.blob_at("site", "HEAD", &path("unlinked.txt")).unwrap(),
         Some(unlinked.as_bytes().to_vec())
     );
-    let listing = provider.tree("site", "HEAD", &[]).unwrap().unwrap();
+    let listing = provider.tree("site", "HEAD", &[], true).unwrap().unwrap();
     let unlinked_entry = listing
         .entries
         .iter()

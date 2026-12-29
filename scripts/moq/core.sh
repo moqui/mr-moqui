@@ -400,8 +400,10 @@ $EMBED_OPTIONS_HELP"'
                        at N, off turns it off; without it there is no HTTP listener (off by default) and
                        the server serves https://localhost:8443, with SSH on 2222 (for test-client and
                        test-load, -p is the HTTPS port of the server they reach)
-      --https-port N   HTTPS port to listen on (its https-listen-port, turning https-listen-enabled on),
-                       or off (https-listen-enabled false)
+      --https-port N   HTTPS port to listen on (its https-listen-port, turning https-listen-enabled on) and
+                       of the URLs and the redirect to https (https-port, over the conf files), unless a
+                       -D, the environment or runtime/.env names that one; or off (https-listen-enabled
+                       false)
   -D name=value        Set a conf attribute by its environment name (moqui_conf__ssh_server__port;
                        moqui conf env lists them) or a conf property, as an environment variable;
                        repeatable. Use the underscore name, not a dotted one
@@ -413,7 +415,8 @@ $EMBED_OPTIONS_HELP"'
 
 LOAD_HELP='Words without "=" are data types, joined into types=a,b. name=value words go to moqui load as
 they are: components=a,b, timeout=<seconds>, raw=true, disableEntityEca=true,
-disableAuditLog=true, disableFkCreate=true, disableDataFeed=true.
+disableAuditLog=true, disableFkCreate=true, disableDataFeed=true. Demo data on an instance whose
+purpose is production needs confirmDemoData=true.
 
 Options (as for run): --lite, --debug, --release, --enterprise, -c FILE, -D name=value, --nobuild, and
   -l, --location FILE  Load only this data file (location=<absolute path>)'

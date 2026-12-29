@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Framework identity state; contains no Mantle/site business records. CC0 plus patent grant. -->
 <entities xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-entity-definition.xsd">
-  <entity entity-name="VerifiedAddress" package="moqui.security.public">
+  <!-- hemp: framework:data-statement/UserAccount#d9m4k -->
+  <entity entity-name="VerifiedAddress" package="moqui.security.public" generic-access="read">
     <field name="userId" type="id" is-pk="true"/>
     <field name="emailAddress" type="text-medium" is-pk="true"/>
     <field name="verifiedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true">
+  <!-- hemp: framework:data-statement/UserAccount#d9m4k -->
+  <entity entity-name="RegistrationChallenge" package="moqui.security.public" runtime="true" generic-access="none">
     <field name="registrationChallengeId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
     <field name="tokenHash" type="text-medium"/>
@@ -23,10 +25,11 @@
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="DelegatedSession" package="moqui.security.public" runtime="true">
+  <entity entity-name="DelegatedSession" package="moqui.security.public" watch="false" runtime="true" generic-access="none">
     <field name="delegatedSessionId" type="id" is-pk="true"/>
     <field name="userId" type="id"/>
-    <field name="visitId" type="id"/>
+    <field name="visitId" type="id"><description>The visit it was issued in, whose end ends it, or the session's key where
+      no visits are kept (HttpSession.visitId)</description></field>
     <field name="credentialHash" type="text-medium"><description>ec.user.singleUseCodeHash of the account's
       currentPassword and passwordSalt joined by "|" when the delegation was issued (the framework's salted simple hash,
       hex, by the password hash type, SHA-256 by default; not a plain SHA-256): a credential change ends it (a hash meant
@@ -42,7 +45,7 @@
     </index>
     <relationship type="one" related="moqui.security.UserAccount"/>
   </entity>
-  <entity entity-name="SsoHandoff" package="moqui.security.public" runtime="true">
+  <entity entity-name="SsoHandoff" package="moqui.security.public" runtime="true" generic-access="none">
     <field name="ssoHandoffId" type="id" is-pk="true"/>
     <field name="clientId" type="id"/>
     <field name="siteId" type="id"/>
@@ -56,5 +59,6 @@
     <field name="codeExpireDate" type="date-time"/>
     <field name="usedDate" type="date-time"/>
     <relationship type="one" related="moqui.security.UserAccount"/>
+    <relationship type="one-nofk" related="moqui.security.sso.AuthFlow"/>
   </entity>
 </entities>

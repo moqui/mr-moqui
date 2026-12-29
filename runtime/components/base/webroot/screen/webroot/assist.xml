@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     canvasAdjust, canvasProblems) and read, the one read proxy of the canvases, are llm/assist/canvas.rs; the calls of
     phase 13.14 (queued, attachments, attachment, transcribe, speak, textAction, memories, memory, skills, skill, events) are
     llm/assist/extras.rs and files.rs; settings, a GET and a POST, is llm/assist/settings.rs. -->
+<!-- hemp: webroot:outline/AssistDrawer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         require-authentication="false" default-menu-include="false">
 
@@ -31,8 +32,8 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response type="none"/>
     </transition>
     <!-- The Constitution for reading (docs/ai/Constitution.md): a run's (runId, "Rules used for this run") or the one that applies
-        now, and a reference resolved for the reference dialog at each open. For any signed-in user (the services check), not
-        only Assist users: System › Constitution and the drawer's Rules pane both read them. -->
+        now, and a reference resolved for the reference dialog at each open. For any signed-in user but one whose
+        account is from outside (the services check), not only Assist users: System › Constitution and the drawer's Rules pane both read them. -->
     <transition name="constitution" method="get" read-only="true" begin-transaction="false">
         <actions><script><![CDATA[
             let out = {}
@@ -86,6 +87,10 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'archive').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="stopWatch" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'stopWatch').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
     <!-- The answer of the tab that follows the conversation to what the page tool asked of it (llm/assist/page.rs). -->
     <transition name="page" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'page').disableAuthz().call()</script></actions>
@@ -93,6 +98,10 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <transition name="mode" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'mode').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="private" method="post" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'private').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="summarize" method="post" begin-transaction="false">
@@ -197,12 +206,24 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script></actions>
         <default-response type="none"/>
     </transition>
+    <transition name="documentFiles" method="post" read-only="true" begin-transaction="false">
+        <actions><script><![CDATA[
+            const result = ec.user.userId && ec.service.sync().name("org.moqui.resource.DocumentSourceServices.find#DocumentFiles")
+                .parameter("text", context.text || "").call()
+            ec.web.sendJsonResponse({files: result?.files || []})
+        ]]></script></actions>
+        <default-response type="none"/>
+    </transition>
     <transition name="queued" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'queued').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="attachments" method="post" begin-transaction="false">
         <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'attachments').disableAuthz().call()</script></actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="document" method="get" read-only="true" begin-transaction="false">
+        <actions><script>ec.service.sync().name('org.moqui.agent.AssistServices.call#Drawer').parameter('call', 'document').disableAuthz().call()</script></actions>
         <default-response type="none"/>
     </transition>
     <transition name="attachment" method="get" read-only="true" begin-transaction="false">

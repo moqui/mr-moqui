@@ -52,17 +52,10 @@ const SEARCH_LIMIT = 20
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text, find, one, rows} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 // a number of a parameter or a field: a BigDecimal parameter is a decimal, which says its number with toNumber()
 const num = value =>
     value == null || value === "" ? null : typeof value?.toNumber === "function" ? value.toNumber() : Number(value)
-const find = (entity, conditions) =>
-    ec.entity
-        .find(entity)
-        .condition(conditions || {})
-        .disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
 const stampText = value => (value ? ec.l10n.format(value, "yyyy-MM-dd HH:mm") : "")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const built = () => !!ec.factory.hasFeature("overture")
@@ -225,7 +218,7 @@ function findData() {
     const themeNames = Object.fromEntries(themes.map(theme => [theme.overtureThemeId, L(text(theme.themeName) || theme.overtureThemeId)]))
     const regionRows = rows(REGION).sort((a, b) => text(a.regionName).localeCompare(text(b.regionName)))
     const regionNames = Object.fromEntries(regionRows.map(region => [region.regionId, text(region.regionName)]))
-    const runs = Array.from(find(IMPORT).orderBy("-overtureImportId").limit(MAX_RUNS).list())
+    const runs = Array.from(find(IMPORT).orderBy("-startedDate,-overtureImportId").limit(MAX_RUNS).list())
     const regions = regionRows.map(region => {
         const regionThemes = rows(REGION_THEME, {regionId: region.regionId}).map(row => {
             const active = row.activeImportId ? one(IMPORT, {overtureImportId: row.activeImportId}) : null
@@ -429,6 +422,10 @@ function startImport(p) {
     }
     if (!/^[0-9][0-9.-]{0,39}$/.test(release))
         return refuse("RELEASE_INVALID", say("${release} is not a release version", {release}))
+    // the region's row locked for this transaction: of two starts, the second sees the first's run
+    find(REGION, {regionId: region.regionId}).forUpdate(true).one()
+    if (runningOf(region.regionId, theme.overtureThemeId))
+        return refuse("RUN_IN_PROGRESS", L("A run of this region and theme is in progress: cancel it or wait for it"))
     const run = asSystem(() => {
         if (!one(REGION_THEME, {regionId: region.regionId, overtureThemeId: theme.overtureThemeId}))
             ec.entity.makeValue(REGION_THEME).setAll({regionId: region.regionId, overtureThemeId: theme.overtureThemeId}).create()
@@ -843,7 +840,7 @@ function readiness(p) {
     const failed = []
     const active = []
     for (const row of regionThemes) {
-        const last = find(IMPORT, {regionId: row.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-overtureImportId").limit(1).one()
+        const last = find(IMPORT, {regionId: row.regionId, overtureThemeId: row.overtureThemeId}).orderBy("-startedDate,-overtureImportId").limit(1).one()
         const name = (regions[row.regionId] || row.regionId) + " (" + row.overtureThemeId + ")"
         if (last?.statusId === "OviReview") review.push(name)
         if (last?.statusId === "OviFailed") failed.push(name)
@@ -888,10 +885,7 @@ function readiness(p) {
 // nearest the view's middle (extent: west, south, east, north); each with its category, source datasets and licenses and
 // the theme's attribution. Local rows only: no outside request.
 function searchPlaces(p) {
-    const term = text(p.q)
-        .toLowerCase()
-        .replace(/[%_\\]/g, " ")
-        .trim()
+    const term = text(p.q).toLowerCase()
     const out = {results: [], attribution: null}
     if (term.length < 2) return out
     const activeIds = rows(REGION_THEME, {overtureThemeId: "PLACES"})
@@ -912,12 +906,12 @@ function searchPlaces(p) {
     }
     // first the names that start with the text (the importId and nameSearch index), then those that have it anywhere or
     // whose category does, each query bounded, merged and ranked
-    const prefixed = query(cf.makeCondition("nameSearch", "like", term + "%"), 50)
+    const prefixed = query(cf.makeCondition("nameSearch", "begins", term), 50)
     const containing = query(
         cf.makeCondition(
-            cf.makeCondition("nameSearch", "like", "%" + term + "%"),
+            cf.makeCondition("nameSearch", "contains", term),
             "or",
-            cf.makeCondition("basicCategory", "like", "%" + term.replace(/\s+/g, "_") + "%")
+            cf.makeCondition("basicCategory", "contains", term.replace(/\s+/g, "_"))
         ),
         150
     )

@@ -459,7 +459,10 @@ fn prompt_audio(
 ) -> Option<Vec<i16>> {
     location
         .and_then(|location| location_audio(factory, leg, location))
-        .or_else(|| text.and_then(|text| super::prompt::text_audio(factory, text, MAX_AUDIO_SECONDS, None, purpose)))
+        .or_else(|| {
+            let owner = super::owners::owner_of(leg);
+            text.and_then(|text| super::prompt::text_audio(factory, owner, text, MAX_AUDIO_SECONDS, None, purpose))
+        })
 }
 
 impl Engine {

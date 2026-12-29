@@ -84,10 +84,18 @@ The kinds of repository behave as they do for `git://` locations:
   pack holds them; a clone copies them into its pack as they are ([Storage](#storage-of-db-repositories)). Large files
   are best kept in [Git LFS](#large-files-git-lfs).
 - **`remote`**: a read-only mirror; it can be cloned and fetched, a push is refused. A fetch of the mirror takes every
-  branch and tag and drops the ones the remote dropped.
+  branch and tag, or those its `fetchRefPattern` names, and drops the ones the remote dropped. Its default branch is the
+  remote's until its row names another. It follows no redirect: the error says where the `remoteUrl`
+  redirects to, to store that one. An ssh remote is read as a component's is
+  ([Component-Deploy](../tools/Component-Deploy.md#deploying-from-git)). With a `fetchDepth` it keeps only the last commits
+  of each branch and tag ([Mirrors with a depth](#mirrors-with-a-depth)). Lists of them are kept as
+  [mirror sets](#mirror-sets).
 
 A repository is created on the Git Repositories tools screen (System, Resources), by
 `mantle.work.GitServices.create#ProjectRepository` from a project's Repositories tab, or as a `GitRepository` row.
+A project's members get rights in the repositories linked to it, so an existing repository is linked to a project
+(`add#ProjectRepository`) by a person who manages the project and may also change the repository's settings (its delete
+right), or who administers repositories (`GIT_REPOSITORY_ADMIN`).
 An empty repository can be cloned; the first push to one whose row names no branch makes `main` (or `master`, or the
 first branch pushed) its default branch.
 
@@ -144,7 +152,9 @@ first branch pushed) its default branch.
   other login (the web, any other REST resource, a socket) refuses it, and it is in the user's device list. A REST
   resource names the scopes it takes (`key-scope`, for it and the resources below it; `mr-rest-api.xsd`), so an
   application declares its own routes. A client that is let go ends what it held with `revoke#UserHeldKey` (the key
-  itself, the user's own only); a request a scoped key signed in ends that key alone. The REST has both as
+  itself, the user's own only); a request a scoped key signed in ends that key alone. A key made on a device
+  (`UserLoginKey.madeByLoginKey`) goes on when the device signs out, as it may be another machine's; signing the device
+  out in the device list names it. The REST has both as
   `hosting/gatewayKey` (made only with the account's key) and `hosting/keyRevoke` (POST; it takes every scope). The Dev
   AIDE's Connect keeps a `git`, a `tasks` and a `gateway` key, never the account's but for a Smithy server's installed
   app key ([Dev-AIDE](../tools/Dev-AIDE.md#group-servers); plans/archive/design-dev-aide.md question 18).
@@ -233,7 +243,8 @@ repository is looked at: it is checked as no user, against the same records.
 - **Caps, in all.** Requests with no credentials run at most `git-server` `anonymous-max-concurrent` git jobs at once
   (half of `max-concurrent` when it is empty, at least 1: 2 of the default 4), so they cannot hold the whole git pool
   and signed-in users always have workers left. One more is `503` with `Retry-After: 5`. Only a request that is about
-  to be served counts: one that is answered 401, as every signed-in client's first request is, takes no slot.
+  to be served counts: one that is answered 401, as every signed-in client's first request is, takes no slot. The same
+  number of comparisons run at once for an application's visitors ([Refs, compare and merge](#refs-compare-and-merge)).
 - SSH always has a user: the SSH server logs one in before git runs.
 
 The default branch cannot be deleted. Only `refs/heads/`, `refs/tags/` and `refs/for/` can be pushed. Branch rules
@@ -262,6 +273,12 @@ fetches, edit pushes new refs and fast-forwards on a drive that is not read only
   killed process left is removed at start and by `gc#GitRepositories` once nothing in it changed for an hour and its
   process is not
   running here (with no `/proc` to see processes, the age alone decides).
+- **A power cut.** What a repository on the disk (`local`, `remote`) is given is forced onto the disk before the push, write or
+  fetch is answered, in git's order: the pack or the loose objects, then the refs. So a push that was answered is there after a
+  power cut, and a ref is where it was or where it was moved, never at an object that is not there. A push waits for the disk
+  about seven times: 2 ms in all on a fast SSD, about 25 ms on a busy, slower one. More than 32 files at once are forced with
+  everything else of their file system (`syncfs`, on Linux). A `db` repository has its database's own guarantee. On Windows
+  neither the names in a directory nor a pack, which is read only, can be forced.
 - Clones and pushes run on a pool of their own (`git-server` `max-concurrent`, 4, and `git-server` `max-queued` waiting), not on the
   request workers of the screens, and are exempt from `webapp-list/webapp[webroot]/web-protection/requests@request-timeout`; `git-server` `idle-timeout` (120 seconds) of
   silence in a request body ends it. Limits: `git-server` `max-request` (64 MB) for a fetch request, `git-server` `max-push-size` (2 GB),
@@ -308,14 +325,16 @@ A `*.gitecas.xml` file in a component's `service` directory (schema `framework/x
 | `ref-type` | `branch` or `tag` |
 | `default-branch-only` | the repository's default branch only (a commit event: a commit that came on it) |
 | `priority`, `id`, `run-on-error` | as for service ECA rules: lower first; a later rule with the same id replaces this one; run even after a rule of the same change failed |
+| `transaction-timeout` | how many seconds the rule's transaction may take (60), for a rule after the change that goes through all its commits |
 
-The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`,
-`updateId`, `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`, `changeType` of
-`create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with `targetBranch` for
-a push to `refs/for/<branch>`); a per-ref event those fields of its ref;
-a commit event `commit` (`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and
-committer and their dates, `parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`,
-`annotated`, and an annotated tag's `message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
+The context of every event has `repositoryId`, `source`, `transport` (`http`, `ssh`, `internal`), `userId`, `updateId`,
+`agentId` (after the change: the agent that made it in the user's name, whose work the rules then are:
+`ec.user.agentAtWork`), `pushOptions` and `refUpdates` (each `refName`, `refType`, `shortName`, `oldId`, `newId`,
+`changeType` of `create`, `update` (a fast-forward), `force` or `delete`, `isDefaultBranch`, and `forReview` with
+`targetBranch` for a push to `refs/for/<branch>`); a per-ref event those fields of its ref; a commit event `commit`
+(`commitId`, `shortId`, `summary`, `body`, `message`, `trailers` by name, the author and committer and their dates,
+`parentIds`, `moquiUserId`); a tag event `tag` (`tagName`, `targetId`, `commitId`, `annotated`, and an annotated tag's
+`message` and tagger). `org.moqui.GitServices.process#GitEca` is the interface.
 
 ### The pre events of every write
 
@@ -418,7 +437,7 @@ Mantle-free: Mantle links merge requests to work items and comments to lines.
 | `find#GitRepositories` | the repositories the user may view, paged, by id list, text and kind; archived ones only with `includeArchived` or `archivedOnly`; each with its open merge requests |
 | `find#GitUpdates` | a repository's push log, newest first: every push (refused ones too), mirror fetch, import and write, its refs and the state of its gitECA rules |
 | `get#GitUpdateEventContexts` | the contexts the gitECA rules of an event had, or would have had, from a change of the push log, built as the events build them (one for pre-receive and post-receive, one a ref, a tag created or a new commit; at most 50 contexts and 200 commits): for trying a rule's condition against a recorded push (the Dev AIDE's ECA view); only the commits the caller reads by id are listed, from tips the caller reads, and a ref the change did not make (a refused push's) lists none, what is left out marking the list short (`newCommitsTruncated`, `truncated`) |
-| `get#GitTree` | a directory at a revision, directories first, each entry with its size (a file in LFS: its content's) and last commit, from the path index of the branch the revision names (or of the commit) |
+| `get#GitTree` | a directory at a revision, directories first, each entry with its size (a file in LFS: its content's) and last commit, from the path index of the branch the revision names (or of the commit); without last commits while the index of a long history is [still being built](#limits-of-comparisons-and-the-path-index), and never with `withLastCommit` false, for a caller that only looks for an entry |
 | `get#GitRefs`, `get#GitLog`, `get#GitCommit`, `get#GitCommitDiff`, `get#GitBlob` | as before ([Revision-Management](../data/Revision-Management.md)); `get#GitBlob` reads a file of at most `git-server` `blob-max-bytes` (16 MiB, an LFS file's content counted) and answers a larger one's `size` and `tooLarge` only (a `git://` location streams it, as a screen's raw download does); a commit's diff diffs its first `commit-max-diff-files` (300) files and lists the rest with `tooLarge`; a `get#GitLog` page with a `path` compares at most `log-max-commits` (10,000) commits at it and ends there, with `hasMore` when it found any |
 | `get#GitBlame` | for each line of a file at a revision, the commit that last changed it ([below](#blame-and-archive)) |
 | `get#GitArchive` | a tree at a revision as a zip or tar.gz file to serve ([below](#blame-and-archive)) |
@@ -578,7 +597,7 @@ node, or the first merge request hidden there, counts at once.
   repository, for the commits the caller reads by id: `pusherList`, each `commitId`, `userId`, `username`,
   `updateId` and `pushDate`, from `moqui.resource.GitCommitPush` by its key. A row is the user of the first push or
   write (a `GitUpdate` with a user) whose refs reached the commit, written with the change's events, for at most
-  `eca-max-commits` commits a change. A commit that came by a mirror fetch or an import, or before this was kept,
+  `eca-max-commits` commits a change (a `GitUpdate` that brought more has `pushersLeftOut`). A commit that came by a mirror fetch or an import, or before this was kept,
   has none.
 
 ### Refs, compare and merge
@@ -593,7 +612,37 @@ the merge base to head with their line counts, and with `withDiffs` each file's 
 file's hunks hold only that many lines from `diffLineOffset` (counted without the hunks' headers; past the end, the last
 such window), a hunk cut at its start has `skippedLines`, and the file has `diffLineCount` and `diffLineOffset`: a page
 of a large file asks for its part, and the rest of the file's lines are never made into values (`get#GitCommitDiff`
-takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`).
+takes the same two, and gives such a file its hunks in place of `unifiedDiff` and `html`; with `withHtml` false it
+gives no `html`, and with `maxDiffBytes` no more `unifiedDiff` text than that in all, the files past it `diffOmitted`). With `withFiles` false it
+answers the commits, ahead and behind alone, which costs neither the trees nor the files' lines: what a list of branches
+needs. With `forVisitor` true the comparison is counted as one for a visitor who is not signed in: at most
+`git-server` `anonymous-max-concurrent` of them run at once on a node (counted apart from the clones), and one that finds
+no place within 2 seconds is refused with `GitBusy`, so a page shows without it. `get#MergeRequestDiff` takes it too.
+
+#### Limits of comparisons and the path index
+
+A tree can name one directory in many places, so what a comparison reads is not bounded by what was pushed. Every
+comparison of two trees goes through one walk (`crates/moqui-git/src/diff.rs` `TreeWalk`), which reads only the
+directories that differ and stops at its limits:
+
+| What | Limits | Past them |
+|---|---|---|
+| `get#GitCommit`, `get#GitCommitDiff`, `get#GitCompare` | 200,000 files, 200,000 trees read, 32 MB of paths, 64 directories deep, 30 seconds | the files found, with `filesTruncated` true |
+| the lines of a commit's or comparison's files | 300 files diffed, 3,000 counted, 10 seconds | the other files are listed without them |
+| the commits of a comparison | 30 seconds | refused: a comparison that knows only some of them would be wrong |
+| a merge or trial merge, a component's deploy | 500,000 files, 1,000,000 trees, 64 MB of paths, 64 directories deep, on each side | refused |
+
+For scale: the whole Linux kernel is about 90,000 files in 6,000 directories, and LLVM about 170,000 files.
+
+The path index (`index.rs`) holds the commits of a branch's first-parent line with the files each changed: the last
+commit of each entry of a directory, a file's history and a `git://` location's modified date come from it. The default
+branch has one, made on first use and extended with the new commits of a push; another branch or a commit has only its
+own commits, up to where it joins the default branch's line. Those who ask for one index share one build, at most two are
+built at once on a node (100 milliseconds of work wait for no turn), and a caller waits a limited time: 5 seconds for a
+directory's list, 20 for a date or last change by location, which are answered without it past that; 120 for a file's
+history or a log, refused past that. A build keeps what it read and the next call goes on from there, so the index of a
+very large repository is ready after a few views. One holds at most 200,000 commits and about 200 MB, and is built for at
+most 5 minutes in all; older history is not in it. The indexes kept are at most 256, of about 256 MB in all.
 
 `merge#GitRefs(source, target, method, message)` merges a revision into a branch as the current user, by gix-merge
 (gix's `merge` feature: git's `merge-ort` rules, renames followed, both sides' changes to one file merged by lines):
@@ -665,17 +714,20 @@ merge request`). Match the start of the error; the text after it may change.
 | Code | From | When |
 |---|---|---|
 | `GitProtectedBranch` | `commit#GitFiles`, `create#GitRef`, `delete#GitRef`, `merge#GitRefs`, `merge#MergeRequest`, a push | the branch rules refuse the change |
+| `GitProtectedPath` | `merge#MergeRequest` | it changes a protected path of the target's rules with no approval of its head by the rule's approver group, or with no group by a maintainer of the repository |
 | `GitRefExists` | `create#GitRef`, `commit#GitFiles` (`newBranch`) | the branch or tag is there |
 | `GitBadRefName` | `commit#GitFiles` (`newBranch`), the ref writes | not a name git takes for a branch or tag |
 | `GitDefaultBranch` | `delete#GitRef` | the default branch cannot be deleted |
 | `GitArchived` | every write, `create#MergeRequest`, `fork#GitRepository` | the repository is archived (or being deleted) |
 | `GitNoSuchRef` | `delete#GitRef`, `commit#GitFiles`, `create#MergeRequest`, `merge#MergeRequest`, a push to `refs/for/` | no such branch or tag |
-| `GitStaleRef` | the ref writes, `merge#MergeRequest` (`expectedHeadCommitId`) | the ref moved since it was read; the merge request's head is not the expected one |
+| `GitStaleRef` | the ref writes, `merge#MergeRequest` and an approval by `submit#MergeRequestReview` (`expectedHeadCommitId`) | the ref moved since it was read; the merge request's head is not the expected one |
+| `GitHeadRequired` | an approval by `submit#MergeRequestReview` | it names no `expectedHeadCommitId`, the commit its reviewer read |
 | `GitFileChanged` | `commit#GitFiles` | `errorCode`, with no error: a path's blob is not the expected one |
 | `GitReservedContext` | `create#GitCommitStatus` | a context the system keeps |
 | `GitHasForks` | `delete#GitRepository` | other repositories were forked from it |
 | `GitRepositoryExists` | `fork#GitRepository` | the new id is in use |
 | `GitNotInNetwork` | `create#MergeRequest`, `get#GitCompare` | the two repositories are not forks of one |
+| `GitBusy` | `get#GitCompare`, `get#MergeRequestDiff` (`forVisitor`) | as many comparisons for visitors as `anonymous-max-concurrent` are running |
 | `GitMergeRequestExists`, `GitNumberTaken` | `create#MergeRequest` | one is open for the source and target; the number given is in use |
 | `GitReviewPushTooLarge`, `GitReviewQuota` | a push to `refs/for/`, `commit#GitFiles` (`asProposal`) | over the caps for a user with no push right |
 | `GitReviewRefusals` | a push to `refs/for/`, `commit#GitFiles` (`asProposal`) | too many of the account's pushes for review and proposals were refused this hour (`review-max-refused`) |
@@ -695,32 +747,67 @@ A refusal the provider makes carries its kind, so a service that records it answ
 retry ([The status of an answer with errors](../logic/Services.md#the-status-of-an-answer-with-errors)):
 `BadRequest` for an ambiguous start of an id, a bad path or location, a path that is not a directory, a revision
 expression where a ref's own name is wanted (a pipeline's or a deployment's `refName`); `NotFound` for a missing
-repository, revision, branch or file, or a branch missing from a source the caller named; `Conflict` for a write to a
+repository, revision, branch or file, or a repository or branch missing from a source the caller named (an import's
+source, a deploy's URL); `Unauthorized` for such a source that asks for a token none was given for or refuses the one
+given; `Conflict` for a write to a
 read-only mirror or an archived repository, a mirror that has not been fetched yet, a file already there, a path that
 is a directory where a file goes or a file where a directory goes, a directory that is not empty, and a branch that
 moved during an export; `Unprocessable` for a file that cannot be blamed or a tree too large to archive. A blame that
 runs out of time, an archive refused while others are being made or for want of disk, an I/O or storage failure, and
-configuration (a repository row or the conf, a branch missing from the repository's own `remoteUrl`) are faults, a
-500 a client may try again.
+configuration (a repository row or the conf; a branch, the repository or the token refused at the repository's own
+`remoteUrl`, a mirror's fetch included) are faults, a 500 a client may try again. A fetch tells these apart by gix's
+error (`fs::fetch_error_kind`).
 
 ### Branch rules
 
 A `GitBranchRule` protects refs of a repository: `refPattern` (one that starts with `refs/` is matched against the full
 ref name, any other against a branch's name; `*` is any run of characters), `allowForcePush`, `allowDelete`,
 `requireMergeRequest`, `requiredApprovals`, `dismissStaleApprovals` (a new head of the source sets its approvals back
-to requested), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly).
-The git server enforces them before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
+to requested), `excludePusherApprovals` (off by default: the approval of a user who pushed commits the merge would bring
+counts only once another reviewer whose approval counts has approved a head that holds these commits; use it with
+`dismissStaleApprovals`, without which an approval of an earlier head still counts for commits pushed after it; who pushed
+a commit is `GitCommitPush`'s user, or read from the change itself where that note is not whole; nobody pushed one of a
+mirror or an import), `requiredStatusContexts`, `allowedMergeMethods` and `pushUserGroupId` (only its members push directly,
+and only they merge a merge request while no rule of the ref asks for an approval; with `requiredApprovals` 1 or more
+anyone with the update right merges one that has its approvals).
+`protectedPaths` (comma separated path patterns, `*` any run of characters, `/` too) and `pathApproverGroupId` lock
+files: a merge request that changes a file one names, from its merge base to its head, merges only with an approval of
+its current head by a member of that group. With no group who maintains the repository approves it: a user with the
+delete right on it, the right that changes the branch rules, decided as that user now. The approval is a counted one, so
+never its author's, and one of an older head never counts for it, whatever `dismissStaleApprovals` says. The refusal
+names the files and who approves (`GitProtectedPath: merge request !3 cannot merge yet: test/journeys/Sales/Lead.txt
+needs an approval of the head from a member of the group the branch rule names`, or `from a maintainer of the
+repository`); `get#MergeRequestApprovals` answers it as `protectedPathRefusal`, and `get#MergeRequest` lists it in
+`missingList` (also as `protectedPathReason`, with `protectedPathList` and `protectedPathGroupSet`, for an application
+that says it in words of its own). The files are compared twice: the merge request's, and what the merge would write on
+the target, whatever its method. The lock is of merge requests: a member of `pushUserGroupId`, with neither that nor
+`requireMergeRequest` anyone with the update right, `merge#GitRefs` and `commit#GitFiles` by such a user, and a write
+through `git://` change these files with no approval, so set `requireMergeRequest` beside it, and a `pushUserGroupId`
+only of people who may (`store#GitBranchRule` says so when `requireMergeRequest` is off). Give the group only the
+people who approve such a change: no agent, CI or bot account; and name one where such an account has the delete
+right.
+
+Which groups a rule names is told to who maintains the repository (the delete right) and to a call with authorization
+disabled: `pushUserGroupId` and `pathApproverGroupId` of a rule in `get#GitBranchRules`, `protectedPathGroupId` in
+`get#MergeRequestApprovals` and `get#MergeRequest`, whose `protectedPathReason` then has the group's description. Anyone
+else who may view the repository gets these empty and is told that a group is set: `pushGroupSet` and
+`pathApproverGroupSet` of a rule, `protectedPathGroupSet`. The text of a refusal names no group, whoever is refused: the
+push log keeps it. `store#GitBranchRule` leaves `pushUserGroupId`, `protectedPaths` and `pathApproverGroupId` of a rule as
+they are when a call does not name them; an empty value takes them out.
+
+The git server enforces the rules before a pushed ref moves (the refusal shows on the client, `protected branch: main changes
 through a merge request`), and so do the ref services: they are built in, not a gitECA rule a component could remove.
 Every rule that names a ref applies. A write through `git://` (a wiki save, release notes) by a user with the update
 right passes and is logged. `store#`, `delete#GitBranchRule` and `get#GitBranchRules` (what the rules of a ref ask
-together, and whether the user may push to it directly).
+together, and whether the user may push to it directly, `mayPushDirectly`, or merge into it, `mayMerge`).
 
 ### Archive
 
 `archive#GitRepository` (delete right) sets `archivedDate`: the repository is read only (pushes are refused with 403,
 ref writes, merges and `git://` writes with an error), its open merge requests are closed, and `find#GitRepositories`
 leaves it out unless asked. `unarchive#GitRepository` makes it writable again. `update#GitRepository` changes the
-description, the default branch and the default merge method (`defaultMergeMethodEnumId`, `GmmMerge` or `GmmSquash`).
+description, the default branch, the default merge method (`defaultMergeMethodEnumId`, `GmmMerge` or `GmmSquash`) and
+whether [pipelines](Pipelines.md#trust-and-approval) run (`pipelinesEnabled`).
 
 ### Usage and delete
 
@@ -821,7 +908,7 @@ leaves the rest for the next run. A repository has at most `max-webhooks` (20) w
 more. `find#GitWebhookDeliveries` is the delivery log, each attempt's error kept
 (`SystemMessageError`); `test#GitWebhook` sends a `ping` now. A webhook URL that names, or resolves to, a loopback,
 private or link-local address is refused unless `git-server` `webhook-private-network="true"` (a CI server on the same
-network). A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
+network), which still refuses a link-local one and a host off `resource-facade@outbound-hosts`. A webhook URL is https, plain http only with that setting, and has no user or password in it: `store#GitWebhook`
 (through `check#GitWebhookUrl`) and each delivery refuse one, as a push mirror's URL is refused. Pushes and tags are queued by the framework's post-receive rule (`framework/service/Git.gitecas.xml`), merge
 request events by the review services. An event is signed with the webhook's secret, so who may queue one is who may
 change the repository: `queue#GitWebhookEvent` and `queue#MergeRequestEvent` need the update right on the repository,
@@ -860,8 +947,9 @@ authorization disabled):
   (nor is a `Basic` header value). It goes only where it was given for: any change of the URL (another path on the
   same host too, where the same token reaches the editor's own repositories), of `username`, or of
   `hostKeyFingerprint` needs the credential again in the same call, or `clearCredential`.
-- **Whose.** The credential rides on the delete right of who gave it (`createdByUserId`, set when the mirror is made
-  and each time a credential is given): a push of a mirror whose giver no longer has that right pauses it (`enabled`
+- **Whose.** The credential rides on the delete right of who gave it (`credentialUserId`, set when the mirror is made
+  and each time a credential is given): a push of a mirror whose giver no longer has that right, or whose account is
+  closed (disabled for good or past its end date; a lock after failed sign-ins is not), pauses it (`enabled`
   N, `lastResult` `paused`, `lastError` says why) without using the credential, until an administrator gives the
   credential again and enables it. A mirror stored with authorization disabled (`storedAuthzDisabled` Y, the
   application's) is not held to it.
@@ -878,8 +966,10 @@ authorization disabled):
   is pushed by that one before it lets go, with the refs as they are then. A push (up to 30 minutes) checks its lease
   right before it records its outcome, so one that lost it to another member records nothing.
 - **Told.** The first failure after a success is a notification (topic `GitMirrorFailure`, kept and shown) to the user
-  who stored the mirror (`createdByUserId`); an application that wants a repository's owners told subscribes them or
-  reads the rows.
+  who gave the credential (`credentialUserId`); an application that wants a repository's owners told subscribes them or
+  reads the rows. A pause is one on the same topic, with `paused` in its message, to that user and to who can undo it:
+  the owner of the repository's drive and its members with the manage permission, or the `ADMIN` group when the
+  repository is not a drive's or its drive has neither.
 - **Out.** Each push asks the [outbound check](#outbound-check) (`kind` `push-mirror`); a refusal is the push's
   `not pushed: <message>` error. The address rules are the webhooks': no loopback, private or link-local address (by
   name or written out), and no plain `http://`, unless `git-server` `webhook-private-network="true"`; no redirect is
@@ -889,6 +979,89 @@ authorization disabled):
   and 30 minutes for the push, its report at most 1 MiB. Over SSH the same: the refs at most 32 MiB, the report at
   most 1 MiB, 30 minutes for the whole command (each read at most 120 seconds), and at most 64 KiB of its stderr kept.
   Refused in sim mode.
+
+### Mirror sets
+
+A component lists git repositories worth having a copy of in `git-mirrors.xml` at its root
+(`mr-git-mirrors.xsd`). Each list is a **mirror set**: the System application shows those of every component (System,
+Resources, Mirror Sets), and adding one makes a `remote` repository of each entry. The framework's file has what MR Moqui is
+built from: its own repositories and forks, the sources of its crates and browser libraries, PostgreSQL, Chromium, the Rust and
+Node.js toolchains and others. It mirrors source repositories, not package registries: `cargo` and `npm` still download from
+theirs.
+
+```xml
+<git-mirrors xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-git-mirrors.xsd">
+    <mirror-set name="postgres" title="PostgreSQL" fetch-interval-minutes="10080" description="The database and its vector extension.">
+        <repository url="https://github.com/postgres/postgres"/>
+        <repository url="https://github.com/pgvector/pgvector"/>
+    </mirror-set>
+</git-mirrors>
+```
+
+The lists that come from lock files are written by `./moq mirror-sets` ([Build-Test](../Build-Test.md#mirror-sets)). A file that does not
+parse is logged and named on the screen, and the others are used.
+
+The set's options are chosen when it is added and can be changed later. An entry's `depth`, `refs`, `wait-seconds` and
+`fetch-interval-minutes` are what they start with:
+
+| Option | |
+|---|---|
+| Refresh every | How often each repository is fetched again; never: once only |
+| Wait between fetches | Seconds from the end of one fetch to the start of the next (10), for refreshes too |
+| Depth | The last commits kept of each branch and tag; the full history when empty. A `repository` of the file with a `depth` or `refs` has those, whatever the set's |
+| Branches and tags | Patterns as a push mirror's (`main`, `refs/tags/v*`), and `HEAD` for the remote's default branch; all when empty |
+| Directory | Where the clones go, as `<directory>/<host>/<owner>/<name>.git`: `runtime/git`, or an absolute path under a root of `git-server@repository-roots`, such as a larger disk. It stays as it was when the set was added |
+| Keep free | No fetch starts while the disk of the clones has less free (20 GB); the set says so |
+
+- **The fetches** are the `fetch_AllGitRepositories_frequent` job's, every 5 minutes, and one starts when a set is added. Each
+  pass fetches the mirrors people made first, then the sets', one at a time across all sets and taking turns between them,
+  those never fetched first. It starts fetches for `git-server` `queue-pass-seconds` (300) and leaves the rest due, for the
+  pass that starts within a minute of its end, so a long list goes on after a restart. What a fetch cut short left (a pack
+  half written, or not whole after a power cut) is removed by the repository's next. A failed fetch is tried again after 15
+  minutes, then after twice as long each time, up to the interval.
+- **What one repository is in.** A URL that two sets name is one repository, in both. One that a person mirrored before is
+  in the set and stays as they made it.
+- **Their ids and paths.** `MIRROR_<number>`, and `mirror/<host>/<owner>/<name>`, so a machine takes its clones from here with
+  one line for each host:
+
+  ```bash
+  git config --global url."https://git.example.com/git/mirror/github.com/".insteadOf "https://github.com/"
+  ```
+
+- **Who sees them.** Administrators. To let a user group clone them, give it `view` on the artifact group
+  `GitMirrorSetRepositories`. `find#GitRepositories`, and the lists built on it, leave them out unless asked
+  (`includeMirrorSets`, `mirrorSetId`).
+- **No rules run.** A fetch of a set's repository raises no gitECA events: the commits of thousands of strangers are no work of
+  the users here. A mirror made by hand raises them.
+- **Following the file.** Each day `sync#MirrorSets` adds the repositories a set's file gained and marks those it lost, which stay
+  and are still fetched. To leave one repository out of a set, archive it: one that is deleted is made again.
+- **Removing a set** keeps its repositories as mirrors like any other, or deletes them when asked: never one a person made, and
+  one that another set has goes to that set. A clone outside the runtime directory stays on the disk, and a set added again
+  over its old directory takes the clones up, so they outlive the database.
+
+`org.moqui.git.GitMirrorSetServices` (`MirrorSets.js`), each for a holder of `GIT_REPOSITORY_ADMIN`:
+
+| Service | |
+|---|---|
+| `find#MirrorSets` | → `mirrorSetList`, `problemList`: every set, those in use with their options and counts |
+| `get#MirrorSet` | `mirrorSetId`, or `componentName` and `setName` → `mirrorSet`, `repositoryList` |
+| `store#MirrorSet` | The same, with the options → `mirrorSetId`, `addedCount`, `problemList`: add a set or change its options. An option left out is the file's, or stays; 0 (for the patterns `*`) is none |
+| `fetch#MirrorSet`, `pause#MirrorSet` | `mirrorSetId`: fetch each repository now, at the set's pace; stop the fetches or let them go on (`paused`) |
+| `sync#MirrorSets` | The daily job → `addedCount`, `droppedCount` |
+| `delete#MirrorSet` | `mirrorSetId`, `deleteRepositories` → `deletedCount`, `keptCount`, `directoryKeptList` |
+
+A first fetch larger than `git-server` `remote-fetch-max-bytes` (8 GiB) or longer than `remote-fetch-max-seconds` (7200) ends
+with an error: raise them for it, or give the set, or that repository alone in the set's file, a depth, and
+`refs="HEAD"` when its branches have little in common. One whose server sends
+nothing for 5 minutes ends too. The log has what was under a fetch that failed.
+
+#### Mirrors with a depth
+
+A mirror whose `fetchDepth` is N keeps the last N commits of each branch and tag, as `git fetch --depth N` does, and is kept at N
+by each fetch. A clone of it is shallow too, over every protocol version. When the mirror's history was cut anew since a clone was
+made, that clone fetches with `git fetch --update-shallow`. Another depth is taken with the next fetch, and none makes the
+history whole. A lower one, or a pattern that names fewer branches, frees no disk until the clone is deleted and fetched again,
+as mirrors are not collected. A repository with a depth has no push mirrors, since other servers refuse history with a cut.
 
 ### Fetching refs
 
@@ -947,9 +1120,9 @@ read.
 | `create#MergeRequest` | of a branch of the repository by a user who may push; with `sourceRepositoryId`, of a fork's branch by a user who may view the target and has the update right on the fork; one open request per source and target; head, merge base and mergeability read now. With authorization disabled only: `mergeRequestNum`, a free number (an import). Imported (`imported`, with authorization disabled or the delete right): see below |
 | `update#MergeRequest` | title, description, target (a branch of the repository, else `GitNoSuchRef`), draft (marked ready), merge method, delete the source after; by the author or a user with update |
 | `set#MergeRequestReviewers` | replace, add or remove reviewers (not the author) |
-| `submit#MergeRequestReview` | approve, request changes or comment, at the current head; only a user who may push (update) approves, a viewer comments or requests changes; the author does not approve their own |
+| `submit#MergeRequestReview` | approve, request changes or comment, at the current head; only a user who may push (update) approves, a viewer comments or requests changes; the author does not approve their own; an approval names the head its reviewer read (`expectedHeadCommitId`, the `headCommitId` that `get#MergeRequest` answered): without it it is refused (`GitHeadRequired`), and once the head is another too (`GitStaleRef`) |
 | `close#`, `reopen#MergeRequest` | |
-| `merge#MergeRequest` | by its method (given, its own, else the repository's default) once the target's branch rules are met: the approvals (of the current head when stale ones are dismissed; only those of users who may push now count, each decided as its reviewer), the required checks successful on the head, a method they allow; update right (an application with roles of its own checks them before it calls). What merges is the head the approvals and checks were counted for, by its id: a source that moves meanwhile is not merged, nor is a branch or tag named as that id. With `expectedHeadCommitId` (the head the caller showed) a merge request whose head is another now is refused with `GitStaleRef` before anything is written. The target moves as every ref a service writes does, so a [pre rule](#the-pre-events-of-every-write) sees the merge's commits and its refusal is the error. It writes the target only; the source branch is deleted when asked (`deleteSourceBranch`): one of the same repository when its branch rules allow, one of another repository (a fork) only when the calling user holds the delete right there, with authorization disabled too, unless the call has authorization disabled and `forceDeleteSourceBranch` |
+| `merge#MergeRequest` | by its method (given, its own, else the repository's default) once the target's branch rules are met: the approvals (of the current head when stale ones are dismissed; only those of users who may push now count, each decided as its reviewer, and none of a closed account), the required checks successful on the head, a method they allow; update right (an application with roles of its own checks them before it calls). What merges is the head the approvals and checks were counted for, by its id: a source that moves meanwhile is not merged, nor is a branch or tag named as that id. With `expectedHeadCommitId` (the head the caller showed) a merge request whose head is another now is refused with `GitStaleRef` before anything is written. The target moves as every ref a service writes does, so a [pre rule](#the-pre-events-of-every-write) sees the merge's commits and its refusal is the error. It writes the target only; the source branch is deleted when asked (`deleteSourceBranch`): one of the same repository when its branch rules allow, one of another repository (a fork) only when the calling user holds the delete right there, with authorization disabled too, unless the call has authorization disabled and `forceDeleteSourceBranch` |
 | `get#MergeRequest` | the request, its reviewers, the head's checks, the target's rules and what keeps it from merging now (`missingList`), and what the user may do |
 | `find#MergeRequests` | of the repositories the user may view: by repository, status, author, reviewer, waiting for a user's review, target, title |
 | `get#MergeRequestApprovals` | the approvals that count toward the branch rules, as `merge#MergeRequest` counts them |
@@ -1036,7 +1209,7 @@ has and who sees the fork are the application's, checked before the call and set
   ([Merge request refs](#merge-request-refs)), so opening it is what shows those commits to the target's readers,
   and with `review-start-hidden` it starts hidden as a push for review does. A push to the fork's branch moves it
   while the author still has the update right on the fork. It stops following and keeps its head
-  (`sourceDetachedDate`) when the author has lost that right, when the fork's owner detaches it
+  (`sourceDetachedDate`) when the author has lost that right or their account is closed, when the fork's owner detaches it
   (`detach#MergeRequestSource`: the delete right on the fork, or the author), and when the fork is deleted (so a
   repository made later with its id feeds nothing). The LFS objects of the files it adds become the target's too,
   through the target's upload check (`lfs-upload-check-service`), so the merged files read as their content and the
@@ -1074,6 +1247,9 @@ remote:   https://moqui.org/moqui/mr-moqui/-/merge-requests/12
 - **Push options**: `-o topic=<name>` (another merge request for the same branch), `-o title=<text>`,
   `-o description=<text>`, `-o draft`. With no title a new merge request has its first commit's summary, and that
   commit's message body as its text.
+- `-o moqui-agent`, on any push, says that an agent made it: the rules then run as an agent's work, which may do less than
+  the user's own and never more. Dev AIDE's agents push with it. A push by an app password or an access token starts its
+  rules with that credential's limits too: they have no sealed permission but its own (`GitUpdate.narrowScope`).
 - **Nothing else.** A user with no push right is refused every other ref of the push (`permission denied`), and
   uploads no LFS objects. A branch that is not there (`GitNoSuchRef`), and a push that brings nothing the branch does
   not have, are refused.
@@ -1119,7 +1295,8 @@ signed-in user (`MOQUI_API_GIT`, `MOQUI_API_HOSTING` in `ToolsSecurityData.xml`)
 repository's rights as they do without REST, so an access token (a login key) reaches what its account may; a
 repository the caller may not view answers as one that is not there. Merge requests and pipeline runs are named by
 their numbers in the repository (`!3`, run 12); the services behind them are `org.moqui.git.GitRestServices`, which
-call `GitServices`, `GitReviewServices` and `GitCiServices`.
+call `GitServices`, `GitReviewServices` and `GitCiServices`. The user groups of a branch rule are answered as
+[Branch rules](#branch-rules) says: to who maintains the repository, and to others that one is set.
 
 | Path under `/rest/s1/moqui` | Methods | Service |
 |---|---|---|
@@ -1133,7 +1310,7 @@ call `GitServices`, `GitReviewServices` and `GitCiServices`.
 | `git/{repositoryId}/writeCheck` | GET | `verify#Write`: what the application that keeps the repository says of an `operation`, before a client offers the control |
 | `git/{repositoryId}/mergeRequests` | GET, POST | `find#MergeRequests` (`filter`: `mine`, `review`, `open`, `all`); `create#MergeRequest` |
 | `git/{repositoryId}/mergeRequests/{mergeRequestNum}` | GET, PATCH | `get#MergeRequest`, `update#MergeRequest` |
-| `.../mergeRequests/{n}/close`, `/reopen`, `/reviews`, `/merge` | POST | `close#MergeRequest`, `reopen#MergeRequest`, `submit#MergeRequestReview`, `merge#MergeRequest` |
+| `.../mergeRequests/{n}/close`, `/reopen`, `/reviews`, `/merge` | POST | `close#MergeRequest`, `reopen#MergeRequest`, `submit#MergeRequestReview` (a body with `decision` `approve` needs `expectedHeadCommitId`), `merge#MergeRequest` |
 | `.../mergeRequests/{n}/reviewers` | PUT | `set#MergeRequestReviewers` |
 | `.../mergeRequests/{n}/diff`, `/approvals` | GET | `get#MergeRequestDiff`, `get#MergeRequestApprovals` |
 | `git/{repositoryId}/pipelines/...`, `/jobs/...`, `/artifacts/...`, `/environments`, `/deployments/...` | | [Pipelines](Pipelines.md#rest) |
@@ -1191,7 +1368,9 @@ and answers `allowed`, `message`, `application` and `restUrl` (its own REST for 
 `N`) refuses the write with `GitKeptByApplication: <message> (use <restUrl>)`; a service that fails refuses too. It is
 also asked with `operation` `read` by `get#Repository` and `resolve#RepositoryUrl`, whose `keptBy` then names the
 application and its REST, so a client goes there for that repository (the Dev AIDE does,
-[Dev-AIDE](../tools/Dev-AIDE.md#group-servers)). An application answers allowed for the writes it lets through this REST
+[Dev-AIDE](../tools/Dev-AIDE.md#group-servers)), and with `deployment.approver`, which is no write, whether it takes a
+deployment's decision from the account `userId`, an approver by the framework's rule
+([Pipelines](Pipelines.md#deployments)). An application answers allowed for the writes it lets through this REST
 (it may run its own checks first), and false for the rest. Reads are not asked: the repository's authorization service
 already decides who reads.
 
@@ -1211,17 +1390,25 @@ In a repository linked to a project:
 |---|---|
 | A task ID of the project as a word of a commit message (`PROJ-100023`) | the commit to the task (`WorkEffortGitCommit`). A word is looked up, so `UTF-8` never matches |
 | A `Task: <workEffortId>` trailer | the commit to that task, in any project |
-| `Fixes`, `Closes` or `Resolves` before a task ID | completes and resolves the task (`WeComplete`, `WerCompleted`) when the commit reaches the default branch: only commits made after the repository was linked, and only where the task's status flow has a way to Complete |
+| A time after a task ID (`PROJ-100023 @2h`, `@1h30`, `@90m`) | where the project's organization has commits log time (`ProjectPolicy.commitTime`, off as shipped): the hours on the task, on the day the commit was written, once, when a push first brings it. Only for who pushed it when its author's and its committer's addresses are that of their account, who is told of it (topic `CommitTimeLogged`), and by the rules of any time entry of theirs; a merge, a revert and git's own squash message log none |
+| A word before a task ID, or before several (`Fixes PROJ-12, PROJ-13`) | gives the tasks the word's status when the commit reaches the default branch. The words and their statuses are those of the organization of the task's project (`WorkCommitWord`, set in BOSS's Settings › Code); without any, `Fix`, `Close` and `Resolve` in each form complete and resolve the task (`WeComplete`, `WerCompleted`): only commits made after the repository was linked, only for who pushed it when they may change the task and its status flow has the move for them, and not where the project or its organization turned it off (`WstKeywordComplete`). A commit does so once, also after a rebase, and a revert does not, nor a word that the text denies (`don't fix PROJ-12`). Who pushed is told what was not done (topic `CommitCommandRefused`). A push or merge by an agent (`agentId`) changes no task: the user it works for is told |
 | A branch named `PROJ-100023` or `PROJ-100023-login-fix` (its last path segment, or the part of it before a `-`) | the branch to the task (`WorkEffortGitRef`) |
 | A tag named `<workEffortId>` or `<workEffortId>/<anything>`: `PROJ/v1.2.0`, `PROJ-MS-01/rc1`, `PROJ-100023/review` | the tag to that project, milestone or task; an annotated tag's message is read for task IDs as a commit's is |
 | A tag named as a release's version, or `v` and the version (`1.4.0`, `v1.4.0`) | the tag to that release (`WetRelease` named so) of a linked project |
-| A merge request whose source branch is named for a task, or whose title or description names one | the merge request to the task (`WorkEffortGitMergeRequest`); `Closes PROJ-12` there, or the project's `WstMergeRequestMoves`, completes it when the merge request merges |
+| A merge request whose source branch is named for a task, or whose title or description names one | the merge request to the task (`WorkEffortGitMergeRequest`); `Closes PROJ-12` there (a word that completes), or the project's `WstMergeRequestMoves`, completes it when the merge request merges |
+
+Who merged is who called `merge#MergeRequest`, or who made the change (`GitUpdate`) that moved the target from a commit without
+the merge request's head to one with it (`mergeUpdateId`), whichever change's event finds it merged. When that is not known, or they
+may not sign in when the rules run, the merge changes no task. A change that merged it (a push, which shows nobody its page) completes
+a task that the merge request names only when those who named it there, its author and who last changed that text, may change the
+task too. Only a change that names no user, as a mirror's fetch does, is
+nobody's.
 
 Deleting a branch or tag ends its links (`thruDate`). The rules run on pushes, mirror fetches (so a repository hosted
 elsewhere and mirrored here links too), imports and commits made through Moqui. Merge requests follow the rules of
 `mr-mantle/service/WorkGit.secas.xml`, after the framework's review services: opened and edited ones link their
 tasks (`link#MergeRequestItems`), an opened or ready one moves them to In Review when the project's
-`WstMergeRequestMoves` is Y (`move#MergeRequestItemsToReview`), a merged one completes them (`complete#MergeRequestItems`), reviewers and authors are told (topics `MergeRequestReview`,
+`WstMergeRequestMoves` is Y (`move#MergeRequestItemsToReview`), a merged one completes them (`complete#MergeRequestItems`) by the rights of who merged it, reviewers and authors are told (topics `MergeRequestReview`,
 `MergeRequestUpdate`), and a failed check tells the commit's author (`CommitStatusFailed`). `create#TaskBranch` makes a
 task's branch by the project's `WstBranchPattern`; review comments on a line are `CommunicationEvent`s with a
 `CommunicationEventGitAnchor` (`create#ReviewComment`, `resolve#ReviewThread`, `get#ReviewThreads`). A task's Source tab links commits,
@@ -1310,9 +1497,9 @@ are kept for all repositories. `import#GitRepository` and `export#GitRepository`
 `gc#GitRepositories` (the `gc_GitRepositories_daily` job, 03:30) collects each `db` repository, holding its lease
 (`gcLeaseOwner`) so only one run rewrites its rows:
 
-1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run,
-   the old and new ids of the changes of the last `git-server` `gc-reflog-days` (30) days (a force push can be undone), and every
-   row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
+1. It marks what the refs reach, and what may still be needed: the tips of a change whose gitECA events have not run
+   or whose pushers are read from them (`pushersLeftOut`), the old and new ids of the changes of the last `git-server` `gc-reflog-days`
+   (30) days (a force push can be undone), and every row written or referenced again in the last `git-server` `gc-prune-days` (14) days. A ref that reaches a missing object stops
    the run: a damaged repository is never swept (`fsck#GitRepository` names what is wrong).
 2. It deletes the other rows, deepest delta first, each only while it is still that old: a push that reuses an old
    object while the run goes refreshes its stamp, and keeps it.
@@ -1326,12 +1513,13 @@ The same job repacks each `local` repository on disk, where each push leaves a p
 objects, as `git repack -a -d` does. One with one pack and fewer than 100 loose objects is passed over. Under the
 repository's writer lock it reads the refs and the roots above and lists its packs and loose objects; then, without the
 lock, it writes what those roots reach into one new pack (packed deltas copied as they are) and moves it in, pack before
-index. An unreachable object written in the last `gc-prune-days` is kept loose with what it reaches; an object in a
-pack is as old as its pack (git's rule: git has no time for each packed object), so one that is kept is written loose
-with its pack's time and ages from there. Under the lock again it deletes only the packs and loose objects it listed
-(an index before its pack; one that cannot be deleted is logged and the rest go on): a push or write since then
-stays, and a ref that moved onto an object it would delete stops the deletes. A pack with a `.keep` file is left alone.
-The open repository is then forgotten, so the next use opens the packs as they are.
+index, both forced onto the disk before what they take the place of is deleted. An unreachable object written in the
+last `gc-prune-days` is kept loose with what it reaches; an object in a pack is as old as its pack (git's rule: git has
+no time for each packed object), so one that is kept is written loose with its pack's time and ages from there. Under
+the lock again it deletes only the packs and loose objects it listed (an index before its pack; one that cannot be
+deleted is logged and the rest go on): a push or write since then stays, and a ref that moved onto an object it would
+delete stops the deletes. A pack with a `.keep` file is left alone. The open repository is then forgotten, so the next
+use opens the packs as they are.
 
 The tools screen of a `db` repository shows its storage and runs a collection (a dry run by default) and the check.
 
@@ -1385,7 +1573,7 @@ another repository's file. Uploads need the push rights of the repository, downl
 repository anyone may view: [No credentials](#no-credentials)); a lock needs push rights (and listing locks a
 login),
 and force unlocking another user's lock `delete`. The batch's actions carry a token signed with `git-server@lfs-token-key`
-(generated into `runtime/.env`; `git-server@lfs-token-key-previous` still reads while it is changed) that says who the user
+(generated and kept with the other secrets; `git-server@lfs-token-key-previous` still reads while it is changed) that says who the user
 is, for 15 minutes, and each request is authorized again. Objects are at most `git-server` `lfs-max-object-size` (5 GiB).
 A repository has at most `lfs-max-locks` locks (1000; one more is 409), and a locks or locks/verify page is at most
 `lfs-locks-max-page` (100) whatever `limit` asks. An archived repository, or one being deleted, takes no object and no

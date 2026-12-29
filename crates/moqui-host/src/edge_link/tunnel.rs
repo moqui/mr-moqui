@@ -51,6 +51,7 @@ use std::sync::{Arc, Weak};
 use hyper_util::rt::TokioIo;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::edge::ports::{EdgePort, PortState};
+use moqui_lib::source_guard::{SlotRefused, SourceSlots};
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
@@ -375,8 +376,15 @@ pub(crate) struct TunnelPort {
     pub(crate) kind: &'static str,
     pub(crate) bind: SocketAddr,
     pub(crate) route: PortRoute,
-    /// Connections piped at once, shared by the ports of one service.
-    pub(crate) permits: Arc<tokio::sync::Semaphore>,
+    /// Connections piped at once, shared by the ports of one service ([`port_slots`]).
+    pub(crate) slots: SourceSlots,
+}
+
+/// The places of a tunnel port: `total` connections at once, at most a quarter of them (four at least) from one source
+/// (an IPv6 /64 is one), so one address never holds the whole port. A quarter of the usual 256 is as many as web
+/// protection lets one client open by default, and more than the local nodes' own servers take from one address.
+pub(crate) fn port_slots(total: usize) -> SourceSlots {
+    SourceSlots::new(total, (total / 4).max(4))
 }
 
 /// What the edge node's conf tunnel ports are opened with (plans/archive/Runtime-Config.md RC8): [`super::start`] makes it on a
@@ -604,7 +612,7 @@ fn reconcile(
                     kind,
                     bind,
                     route: PortRoute::Pairing(Arc::from(row.paired_node_id.as_str())),
-                    permits: Arc::new(tokio::sync::Semaphore::new(max)),
+                    slots: port_slots(max),
                 };
                 let address = listen(
                     server,
@@ -762,7 +770,7 @@ pub(crate) fn serve_port(
         kind,
         bind,
         route,
-        permits,
+        slots,
     } = port;
     let address = listener.local_addr().unwrap_or(bind);
     let server = Arc::clone(server);
@@ -793,9 +801,22 @@ pub(crate) fn serve_port(
                 tracing::debug!("Edge {kind} tunnel: web protection refused {remote}");
                 continue;
             };
-            let Ok(permit) = Arc::clone(&permits).try_acquire_owned() else {
-                tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
-                continue;
+            // a trusted proxy (a TCP load balancer) in front stands for all of its clients
+            let slot = if guard.trusts(remote.ip()) {
+                slots.take_proxied(remote.ip())
+            } else {
+                slots.take(remote.ip())
+            };
+            let slot = match slot {
+                Ok(slot) => slot,
+                Err(SlotRefused::Full) => {
+                    tracing::warn!("Edge {kind} tunnel: its most at once are open already; {remote} is closed");
+                    continue;
+                }
+                Err(SlotRefused::Source) => {
+                    tracing::debug!("Edge {kind} tunnel: {remote} has its share open already and is closed");
+                    continue;
+                }
             };
             let (server, route, factory) = (Arc::clone(&server), route.clone(), factory.clone());
             let (stop, hold) = (connections.clone(), held.as_ref().map(|held| held.hold_connection()));
@@ -810,7 +831,7 @@ pub(crate) fn serve_port(
                     factory: &factory,
                 };
                 port.connection(stream, remote, Some(stop)).await;
-                drop((permit, admitted));
+                drop((slot, admitted));
             });
         }
         // the port goes before the loop says it has
@@ -923,7 +944,9 @@ impl Port<'_> {
 
 /// On an all-in-one node, a connection to its own XMPP port that names a pairing's XMPP domain (plans/archive/Edge-Node2.md
 /// §4.1, E16): down that pairing's link, with what was read for the domain first. One pair of ports then serves every
-/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. The pipe
+/// domain. False when no pairing has the domain (or the edge link does not run), so the server's own takes it. Web
+/// protection admits the client for as long as it is piped, and a client the node banned is refused, as at a tunnel
+/// port ([`serve_port`]). The pipe
 /// ends when the listeners stop or `stop` turns true: the XMPP server's node stopping, which waits for it
 /// (plans/archive/Runtime-Config.md RC8).
 pub(crate) async fn xmpp_to_pairing(
@@ -945,14 +968,34 @@ pub(crate) async fn xmpp_to_pairing(
     let Some(mut client) = stream.take() else {
         return false;
     };
+    let refused = |why: &str| {
+        server.count("moqui.edgelink.refused", kind);
+        tracing::info!("XMPP connection from {remote} for local node {node} refused: {why}");
+    };
+    let guard = factory.upgrade().and_then(|strong| {
+        let guard = crate::guard::of(&strong);
+        crate::worker::release(strong);
+        guard
+    });
+    let Some(guard) = guard else {
+        refused("the server is stopping");
+        return true;
+    };
+    let Some(_admitted) = guard.admit(remote.ip()) else {
+        refused("web protection does not admit the client");
+        return true;
+    };
+    if let Some(why) = banned_by_node(&guard, &node, remote.ip()) {
+        refused(&why);
+        return true;
+    }
     let Some(_active) = server.opened(&node, kind) else {
         return true;
     };
     let mut tunnel = match open(&server, &node, None, kind, remote).await {
         Ok(tunnel) => tunnel,
         Err(err) => {
-            server.count("moqui.edgelink.refused", kind);
-            tracing::info!("XMPP connection from {remote} for local node {node} refused: {err}");
+            refused(&err.to_string());
             return true;
         }
     };

@@ -128,7 +128,7 @@ const transfer = (call, targetType, targetId, mode, revision) => as(A, "transfer
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
         for (const userId of [A, B, C]) makeUser(userId)
         // D is an external user (a client's contact): the framework permission EXTERNAL_USER through a group
         sys(() => {
@@ -226,6 +226,37 @@ feature("an attended transfer completes once the target answered: the far end co
         b.statusId == "ClsAnswered"
         row.statusId == "CtsCompleted"
         status == "CssActive"
+    }
+})
+
+feature("who transfers a call from two tabs leaves with both, also when the one they asked in has left before it completes", {
+    when() {
+        const calls = "org.moqui.call.CallServices."
+        const run = (mode, leaves) => {
+            endAll()
+            const call = inbound()
+            const first = lastLeg(call.callSessionId, A)
+            as(A, calls + "bind#Connection", {callSessionId: call.callSessionId, callLegId: first.callLegId})
+            const second = as(A, calls + "join#Call", {callSessionId: call.callSessionId, tab: "9b7e00000002"})
+            as(A, calls + "bind#Connection", {callSessionId: call.callSessionId, callLegId: second.callLegId})
+            const asked = transfer(call, "user", B, mode)
+            if (mode === "attended") {
+                as(B, calls + "answer#Call", {callSessionId: call.callSessionId})
+                const {fromLegId} = transferRow(asked.callTransferId)
+                if (leaves) as(A, calls + "leave#Call", {callSessionId: call.callSessionId, callLegId: fromLegId})
+                as(A, "complete#CallTransfer", {callTransferId: asked.callTransferId})
+            }
+            return {first, second, legs: legsOf(call.callSessionId, A), row: transferRow(asked.callTransferId), far: leg(call.phoneLegId), status: session(call.callSessionId).statusId}
+        }
+        return {blind: run("blind"), attended: run("attended"), left: run("attended", true)}
+    },
+    then({blind, attended, left}) {
+        [blind, attended, left].every(one => one.second.callLegId && one.second.callLegId != one.first.callLegId && one.legs.length == 2)
+        blind.legs.every(l => l.statusId == "ClsLeft" && l.endReasonEnumId == "CerTransferred")
+        attended.legs.every(l => l.statusId == "ClsLeft" && l.endReasonEnumId == "CerTransferred")
+        left.legs.map(l => l.statusId) == ["ClsLeft", "ClsLeft"]
+        left.legs.map(l => l.endReasonEnumId).sort() == ["CerHangup", "CerTransferred"]
+        [attended, left].every(one => one.row.statusId == "CtsCompleted" && one.far.statusId == "ClsAnswered" && one.status == "CssActive")
     }
 })
 
@@ -492,10 +523,12 @@ feature("a call-target provider refuses a transfer, an add and a call to a user 
                 const group = ec.entity.makeValue("moqui.security.UserGroup")
                 group.setFields({userGroupId: GALLERY_GROUP, description: "Xfer spec gallery"}, true, null, null)
                 group.create()
-                const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
-                authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
-                    authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
-                authz.create()
+                ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                    const authz = ec.entity.makeValue("moqui.security.ArtifactAuthz")
+                    authz.setFields({artifactAuthzId: GALLERY_GROUP, userGroupId: GALLERY_GROUP, artifactGroupId: "EXAMPLE_GALLERY",
+                        authzTypeEnumId: "AUTHZT_ALWAYS", authzActionEnumId: "AUTHZA_ALL"}, true, null, null)
+                    authz.create()
+                })
             }
         })
         makeUser(A, GALLERY_GROUP)

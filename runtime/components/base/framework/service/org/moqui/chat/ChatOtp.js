@@ -19,7 +19,7 @@ const CORE_NEAR = 20
 const KEYWORDS = ['code', 'codes', 'verification', 'verify', 'otp', 'passcode', 'one-time', 'one time', 'pin', 'security code', 'login', 'log in',
   'sign in', 'sign-in', '2fa', 'two-factor', 'authentication', 'authenticate', 'confirm', 'confirmation']
 
-const find = (entity) => ec.entity.find(entity).disableAuthz()
+const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const localize = (text) => ec.l10n.localize(text)
 const parse = (text) => { if (!text) return {}; try { const value = JSON.parse(text); return value && typeof value === 'object' ? value : {} } catch (err) { return {} } }
 
@@ -144,12 +144,14 @@ function keep(p) {
 /**
  * get#RecentCodes (plans/archive/Autofill-Tools.md §3.7): the codes found in texts to the caller's rooms in the last `minutes`
  * (10 by default, 1 to 30), newest first, at most 5, for the desktop's code fill to offer beside a one-time-code field.
- * Only the caller's own rooms, which they have not left; a redacted message or one gone by its expiry is not answered.
+ * Only the caller's own rooms, which they have not left and have not out of sight (spam, blocked, held); a redacted message
+ * or one gone by its expiry is not answered.
  */
 function recent(p) {
   const minutes = Math.min(30, Math.max(1, Number(p.minutes) || 10))
   const since = new Date(Number(ec.user.nowTimestamp) - minutes * 60000)
-  const rooms = Array.from(find(MEMBER).condition('userId', ec.user.userId).condition('leftDate', null).selectField('chatRoomId').list())
+  const rooms = Array.from(find(MEMBER).condition('userId', ec.user.userId).condition('leftDate', null)
+    .condition('filterEnumId', null).selectField('chatRoomId').list())
     .map((row) => row.chatRoomId)
   if (!rooms.length) return { codeList: [] }
   const found = find(EVENT).condition('chatRoomId', 'in', rooms).condition('eventTypeEnumId', 'CetMessage').condition('senderUserId', null)

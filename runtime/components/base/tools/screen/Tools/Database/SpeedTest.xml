@@ -12,21 +12,25 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
+<!-- hemp: tools:outline/DatabaseServer -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Speed Test" default-menu-index="8" begin-transaction="true">
 
-    <transition name="speedTest"><default-response url="."/></transition>
-
-    <actions>
-        <script><![CDATA[
+    <!-- the test runs here, on the Run button's POST, never as the page is loaded: it is seconds of work and writes rows -->
+    <transition name="speedTest" method="post">
+        <actions><script><![CDATA[
             // The Java test is @CompileStatic Groovy against the JVM caches, EntityFacadeImpl.fastFindOne, ScreenTest,
             // and RestClient. This runs the same operations through the script host: the timings measure a call from
             // JavaScript, not from compiled code. fastFindOne has no script call, so those rows are the find one again.
-            beginTime = Date.now()
-
-            baseCalls = baseCalls || '1000'
-            const baseCallsNum = parseInt(baseCalls, 10) || 1000
+            const beginTime = Date.now()
+            const MOST_CALLS = 2000
+            const baseCallsNum = Number(String(baseCalls || 1000).replace(/,/g, ''))
+            if (!(Number.isInteger(baseCallsNum) && baseCallsNum >= 1 && baseCallsNum <= MOST_CALLS)) {
+                ec.message.addValidationError(null, 'baseCalls', null, ec.resource.expand('Enter a number of calls from 1 to ${most}', '',
+                    {most: ec.l10n.format(MOST_CALLS, '#,##0')}), null)
+                return
+            }
 
             const results = []
             const timed = (operation, entity, calls, body) => {
@@ -39,6 +43,8 @@ along with this software (see the LICENSE.md file). If not, see
                     callsPerSecond: (calls / milliseconds) * 1000})
             }
 
+            // a table only this screen writes
+            const ROW = "moqui.database.SpeedTestRow"
             const nowTs = ec.user.nowTimestamp
             let calls = baseCallsNum * 2
 
@@ -76,48 +82,46 @@ along with this software (see the LICENSE.md file). If not, see
                 for (let i = 0; i < calls; i++) ec.entity.find("moqui.basic.Enumeration").condition("enumTypeId", "EntitySyncArtifactAppl").useCache(false).list()
             })
 
-            // direct CrUD, for the database entity and the NoSQL one (a group this configuration may not have)
-            for (const entityName of ["moqui.test.TestEntity", "moqui.test.TestNoSqlEntity"]) {
-                const created = []
-                timed("direct create with sequenced ID", entityName, calls, () => {
-                    for (let i = 0; i < calls; i++) {
-                        const ev = ec.entity.makeValue(entityName)
-                        ev.setFields({testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y", testDateTime: nowTs,
-                            testNumberInteger: i, testNumberDecimal: String(i + 0.5)}, true, null, null)
-                        ev.setSequencedIdPrimary()
-                        ev.create()
-                        created.push(ev)
-                    }
-                })
-                timed("direct create with preset ID", entityName, calls, () => {
-                    for (let i = 0; i < calls; i++) {
-                        const ev = ec.entity.makeValue(entityName)
-                        ev.setFields({testId: "speed" + i, testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y",
-                            testDateTime: nowTs, testNumberInteger: i, testNumberDecimal: String(i + 0.5)}, true, null, null)
-                        ev.create()
-                        created.push(ev)
-                    }
-                })
-                timed("direct update", entityName, created.length || 1, () => {
-                    for (const ev of created) { ev.testMedium = ev.testMedium + " - Updated"; ev.update() }
-                })
-                timed("direct delete", entityName, created.length || 1, () => {
-                    for (const ev of created) ev.delete()
-                })
-            }
+            // direct CrUD
+            const created = []
+            timed("direct create with sequenced ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) {
+                    const ev = ec.entity.makeValue(ROW)
+                    ev.setFields({textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y", rowDate: nowTs,
+                        integerValue: i, decimalValue: String(i + 0.5)}, true, null, null)
+                    ev.setSequencedIdPrimary()
+                    ev.create()
+                    created.push(ev)
+                }
+            })
+            timed("direct create with preset ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) {
+                    const ev = ec.entity.makeValue(ROW)
+                    ev.setFields({speedTestRowId: "speed" + i, textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y",
+                        rowDate: nowTs, integerValue: i, decimalValue: String(i + 0.5)}, true, null, null)
+                    ev.create()
+                    created.push(ev)
+                }
+            })
+            timed("direct update", ROW, created.length || 1, () => {
+                for (const ev of created) { ev.textMedium = ev.textMedium + " - Updated"; ev.update() }
+            })
+            timed("direct delete", ROW, created.length || 1, () => {
+                for (const ev of created) ev.delete()
+            })
 
             // service CrUD
             const createdIds = []
-            timed("service create with sequenced ID", "moqui.test.TestEntity", calls, () => {
-                for (let i = 0; i < calls; i++) createdIds.push(ec.service.sync().name("create#moqui.test.TestEntity").parameters({
-                    testMedium: "Medium " + i, testLong: "Long " + i, testIndicator: "Y", testDateTime: nowTs,
-                    testNumberInteger: i, testNumberDecimal: String(i + 0.5)}).call().testId)
+            timed("service create with sequenced ID", ROW, calls, () => {
+                for (let i = 0; i < calls; i++) createdIds.push(ec.service.sync().name("create#" + ROW).parameters({
+                    textMedium: "Medium " + i, textLong: "Long " + i, indicator: "Y", rowDate: nowTs,
+                    integerValue: i, decimalValue: String(i + 0.5)}).call().speedTestRowId)
             })
-            timed("service update", "moqui.test.TestEntity", createdIds.length || 1, () => {
-                for (const id of createdIds) ec.service.sync().name("update#moqui.test.TestEntity").parameters({testId: id, testMedium: "Updated Text"}).call()
+            timed("service update", ROW, createdIds.length || 1, () => {
+                for (const id of createdIds) ec.service.sync().name("update#" + ROW).parameters({speedTestRowId: id, textMedium: "Updated Text"}).call()
             })
-            timed("service delete", "moqui.test.TestEntity", createdIds.length || 1, () => {
-                for (const id of createdIds) ec.service.sync().name("delete#moqui.test.TestEntity").parameters({testId: id}).call()
+            timed("service delete", ROW, createdIds.length || 1, () => {
+                for (const id of createdIds) ec.service.sync().name("delete#" + ROW).parameters({speedTestRowId: id}).call()
             })
 
             // service call
@@ -136,23 +140,39 @@ along with this software (see the LICENSE.md file). If not, see
                     renderMode: "html", parameters: {"var-artifactType": "AT_XML_SCREEN"}})
             })
             // The Java test also calls the REST API through RestClient; there is no RestClient in the script host.
-            performanceList = results
+            ec.web.sessionAttributes.speedTestResults = JSON.stringify({baseCalls: baseCallsNum, seconds: (Date.now() - beginTime) / 1000, results})
+        ]]></script></actions>
+        <default-response url="."/>
+    </transition>
+
+    <actions>
+        <script><![CDATA[
+            // the last run's results, shown once
+            const kept = JSON.parse(ec.web?.sessionAttributes.speedTestResults || 'null')
+            if (kept) ec.web.sessionAttributes.remove('speedTestResults')
+            baseCalls = String(kept?.baseCalls || baseCalls || 1000)
+            performanceList = kept?.results || []
+            totalTimeText = kept ? ec.l10n.format(kept.seconds, '0.00') : null
         ]]></script>
     </actions>
     <widgets>
+        <!-- hemp: tools:outline/DatabaseServer#eptpa -->
         <form-single name="SelectBaseCalls" transition="speedTest">
-            <field name="baseCalls"><default-field><text-line size="10"/></default-field></field>
+            <field name="baseCalls"><default-field title="Calls" tooltip="Of each kind, 2,000 at most"><text-line size="10"/></default-field></field>
             <field name="submitButton"><default-field title="Run"><submit/></default-field></field>
             <field-layout><field-row-big><field-ref name="baseCalls"/><field-ref name="submitButton"/></field-row-big></field-layout>
         </form-single>
-        <form-list name="PerformanceResults" list="performanceList">
-            <field name="operation"><default-field><display/></default-field></field>
-            <field name="entity"><default-field><display/></default-field></field>
-            <field name="calls"><default-field><display/></default-field></field>
-            <field name="milliseconds"><default-field><display format="0.000"/></default-field></field>
-            <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
-            <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
-        </form-list>
-        <label text="Total Time ${ec.l10n.format((Date.now() - beginTime)/1000, '0.00')}s" type="strong"/>
+        <section name="Results" condition="totalTimeText"><widgets>
+            <!-- hemp: tools:outline/DatabaseServer#eptpa -->
+            <form-list name="PerformanceResults" list="performanceList">
+                <field name="operation"><default-field><display/></default-field></field>
+                <field name="entity"><default-field><display/></default-field></field>
+                <field name="calls"><default-field><display/></default-field></field>
+                <field name="milliseconds"><default-field><display format="0.000"/></default-field></field>
+                <field name="msPerCall"><default-field><display format="0.000000"/></default-field></field>
+                <field name="callsPerSecond"><default-field><display format="#,##0.00"/></default-field></field>
+            </form-list>
+            <label text="Total Time ${totalTimeText}s" type="strong"/>
+        </widgets></section>
     </widgets>
 </screen>

@@ -22,7 +22,8 @@
 //! - **Between sessions.** A stanza to another local user's full JID (Jingle, a PEP notification) goes to that session
 //!   ([`Registry::route`]): not when the target blocks the sender, at most `xmpp-server@routed-rate` a second (with
 //!   `xmpp-server@routed-burst` at once) from one user to another, and never past the target's queue: the stanza is
-//!   refused to its sender then, and the target's session goes on (SEC-COM-19).
+//!   refused to its sender then, and the target's session goes on (SEC-COM-19). What a user sends other servers has an
+//!   allowance too ([`Registry::may_send_remote`]).
 //! - **Resumption.** A session whose connection dropped with stream management on waits, detached, for
 //!   [`crate::Config::resume_timeout`]; a new connection takes it over by its id ([`Registry::take_detached`]).
 //!
@@ -51,6 +52,13 @@ pub const ROUTED_RATE: f64 = 20.0;
 pub const ROUTED_BURST: f64 = 200.0;
 /// The (sender, target) pairs whose allowance is kept; past this the full ones are let go.
 const ROUTED_PAIRS: usize = 10_000;
+/// A user may send other servers this many times what they may send one user here at once: a long contact list's
+/// presence at a sign-in, on several devices.
+const REMOTE_BURST: f64 = 10.0;
+/// What one stanza to a server that has no stream yet takes of that: it is looked up and connected to for it.
+const NEW_SERVER: f64 = 8.0;
+/// The target of that allowance, no user's id.
+const OTHER_SERVERS: &str = "";
 
 /// What became of a stanza routed to another session ([`Registry::route`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +72,54 @@ pub enum Routed {
     Closed,
 }
 
-/// A block list a session shares with the senders that route to it: none until the session read it.
-pub type SharedBlocks = Arc<Mutex<Option<HashSet<String>>>>;
+/// A block list (bare JIDs) a session shares with the senders that route to it: none until the session read it.
+#[derive(Clone, Default)]
+pub struct SharedBlocks(Arc<Mutex<Option<HashSet<String>>>>);
+
+impl SharedBlocks {
+    pub fn is_read(&self) -> bool {
+        lock(&self.0).is_some()
+    }
+
+    pub fn set(&self, jids: HashSet<String>) {
+        *lock(&self.0) = Some(jids);
+    }
+
+    /// The list is read again at its next use.
+    pub fn forget(&self) {
+        *lock(&self.0) = None;
+    }
+
+    /// Whether the list, as read, holds `bare`; false before it is read.
+    pub fn holds(&self, bare: &str) -> bool {
+        lock(&self.0).as_ref().is_some_and(|jids| jids.contains(bare))
+    }
+
+    pub fn jids(&self) -> HashSet<String> {
+        lock(&self.0).clone().unwrap_or_default()
+    }
+}
+
+/// The PEP nodes a session wants notifications of (`<node>+notify` in its capabilities, XEP-0163 §4), shared with who
+/// notifies it.
+#[derive(Clone, Default)]
+pub struct Interests(Arc<Mutex<HashSet<String>>>);
+
+impl Interests {
+    /// Take `nodes` in place of what it wanted, which is returned.
+    pub fn replace(&self, nodes: HashSet<String>) -> HashSet<String> {
+        std::mem::replace(&mut *lock(&self.0), nodes)
+    }
+
+    pub fn holds(&self, node: &str) -> bool {
+        lock(&self.0).contains(node)
+    }
+
+    #[cfg(test)]
+    pub fn nodes(&self) -> HashSet<String> {
+        lock(&self.0).clone()
+    }
+}
 
 /// What reaches a session from outside its connection.
 #[derive(Debug)]
@@ -86,8 +140,7 @@ pub struct Entry {
     pub tx: mpsc::Sender<Inbound>,
     /// Set when the queue overflowed, so the session's loop closes it.
     pub overflow: Arc<Notify>,
-    /// The PEP nodes it wants notifications of (`<node>+notify` in its capabilities, XEP-0163 §4).
-    pub notify: Arc<Mutex<HashSet<String>>>,
+    pub notify: Interests,
     /// It sent available presence (a client that did not is not sent messages to its bare JID's resources).
     pub available: Arc<AtomicBool>,
     pub carbons: Arc<AtomicBool>,
@@ -181,7 +234,7 @@ impl Registry {
         if entry.blocks(sender_bare) {
             return Routed::Blocked;
         }
-        if sender != entry.user_id && !self.take_allowance(sender, &entry.user_id) {
+        if sender != entry.user_id && !self.take_allowance(sender, &entry.user_id, 1.0) {
             return Routed::Limited;
         }
         match entry.tx.try_send(Inbound::Stanza(stanza)) {
@@ -191,14 +244,31 @@ impl Registry {
         }
     }
 
-    /// Take one from `sender`'s allowance for `target`, filled at the rate since it was last taken from.
-    fn take_allowance(&self, sender: &str, target: &str) -> bool {
+    /// Whether user `sender` may send one more stanza to another server, which takes it from their allowance for all of
+    /// them ([`REMOTE_BURST`]): more of it for a server not `reached` yet, so that no user has this one connect to
+    /// servers without end.
+    pub fn may_send_remote(&self, sender: &str, reached: bool) -> bool {
+        self.take_allowance(sender, OTHER_SERVERS, if reached { 1.0 } else { NEW_SERVER })
+    }
+
+    /// Take `count` from `sender`'s allowance for `target`, filled at the rate since it was last taken from.
+    fn take_allowance(&self, sender: &str, target: &str, count: f64) -> bool {
         let now = Instant::now();
         let mut routed = lock(&self.routed);
-        let (rate, burst) = (routed.rate, routed.burst);
+        let (rate, one) = (routed.rate, routed.burst);
+        let burst_for = |target: &str| {
+            if target == OTHER_SERVERS {
+                one * REMOTE_BURST
+            } else {
+                one
+            }
+        };
+        let burst = burst_for(target);
         let pairs = &mut routed.pairs;
         if pairs.len() >= ROUTED_PAIRS {
-            pairs.retain(|_, (left, at)| *left + now.duration_since(*at).as_secs_f64() * rate < burst);
+            pairs.retain(|(_, target), (left, at)| {
+                *left + now.duration_since(*at).as_secs_f64() * rate < burst_for(target)
+            });
             // none full again (a low rate): the pair used longest ago goes, so the map stays bounded
             while pairs.len() >= ROUTED_PAIRS {
                 let Some(oldest) = pairs.iter().min_by_key(|(_, (_, at))| *at).map(|(key, _)| key.clone()) else {
@@ -212,10 +282,10 @@ impl Registry {
             .or_insert((burst, now));
         *left = (*left + now.duration_since(*at).as_secs_f64() * rate).min(burst);
         *at = now;
-        if *left < 1.0 {
+        if *left < count {
             return false;
         }
-        *left -= 1.0;
+        *left -= count;
         true
     }
 
@@ -360,9 +430,7 @@ impl Registry {
 impl Entry {
     /// Whether the session's block list, as it read it, holds `bare`; false before it read it.
     pub fn blocks(&self, bare: &str) -> bool {
-        lock(&self.blocked)
-            .as_ref()
-            .is_some_and(|blocked| blocked.contains(bare))
+        self.blocked.holds(bare)
     }
 
     pub fn is_available(&self) -> bool {

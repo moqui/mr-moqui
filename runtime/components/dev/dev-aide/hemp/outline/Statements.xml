@@ -14,8 +14,8 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Requirement Statements" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Requirement Statement (plans/Dev-HEMP.md §3, §4): a component's requirements.xml, the
-        Requirement Statements and the Ideas to Incorporate, each with the activities it links to.</description>
+    <description>Requirements › Requirement Statement: a component's requirements.xml, the Requirement Statements
+        and the Ideas to Incorporate, each with the activities it links to.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Statements/Links.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>
@@ -25,14 +25,15 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/links.rs"/>
     <section id="sh4ok" title="Head">
         <element id="erw2s" kind="button" label="New statement or idea">
-            <interaction>Requirement Statement or Idea to Incorporate picked, its text recorded, and Add clicked</interaction>
+            <interaction>Requirement Statement or Idea to Incorporate picked, its text recorded, and Add
+                clicked</interaction>
             <response>the item added to requirements.xml</response>
-            <link type="designs" ref="story/GatherRequirements#ap9p5"/>
-            <link type="designs" ref="story/GatherRequirements#a2of0"/>
+            <link type="designs" ref="story/GatherRequirements#ap9p5" pin="505ed92f"/>
+            <link type="designs" ref="story/GatherRequirements#a2of0" pin="d8ec48d3"/>
         </element>
         <element id="eo3nd" kind="label" label="Ideas not incorporated">
             <shows>how many ideas are still open</shows>
-            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
+            <link type="designs" ref="story/GatherRequirements#ab3gn" pin="c86501b8"/>
         </element>
     </section>
     <section id="sz9cr" title="Statements">
@@ -42,9 +43,9 @@ along with this software (see the LICENSE.md file). If not, see
             <response>requirements.xml saved, or the Activities dialog, or the item left as its tombstone; an idea marked
                 incorporated with no activity is a warning of the save</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Statements.xml#StatementRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Statements.xml#updateRequirement:any"/>
-            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Statements.xml#updateRequirement:post"/>
+            <link type="designs" ref="story/GatherRequirements#ab3gn" pin="c86501b8"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
             <field id="fe5gq" label="Status"><description>an idea's: open until the activities it concerns carry it, then
                 incorporated</description></field>
         </element>
@@ -53,12 +54,12 @@ along with this software (see the LICENSE.md file). If not, see
                 (incorporates)</shows>
             <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
             <response>the link written in requirements.xml, or taken out</response>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
         </element>
         <element id="e2vax" kind="table" label="Deleted statements and ideas">
             <interaction>Restore</interaction>
             <response>the item back, with its links</response>
-            <link type="designs" ref="story/GatherRequirements#ab3gn"/>
+            <link type="designs" ref="story/GatherRequirements#ab3gn" pin="c86501b8"/>
         </element>
     </section>
 </screen-outline>

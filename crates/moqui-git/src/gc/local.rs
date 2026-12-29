@@ -41,6 +41,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use gix::objs::Kind;
 use gix::ObjectId;
 
+use super::super::durable;
 use super::super::fs::FsStore;
 use super::super::server::{pack_out, pack_threads};
 use super::super::store::GitStore;
@@ -287,17 +288,19 @@ fn write_new_pack(store: &FsStore, root: &Path, objects: &[ObjectId]) -> Result<
     // the pack before its index: a reader finds a pack by its index
     let moved_pack = !pack_target.exists();
     if moved_pack {
-        std::fs::rename(&data, &pack_target).map_err(|err| io_error("cannot move into the repository", &data, err))?;
+        durable::take(&data, &pack_target)?;
     }
     if !index_target.exists() {
-        if let Err(err) = std::fs::rename(&index, &index_target) {
+        if let Err(err) = durable::take(&index, &index_target) {
             // a pack without its index is never read: do not leave it behind
             if moved_pack {
                 let _ = std::fs::remove_file(&pack_target);
             }
-            return Err(io_error("cannot move into the repository", &index, err));
+            return Err(err);
         }
     }
+    // on the disk before the packs it takes the place of are deleted
+    durable::files(root, &[pack_target.clone(), index_target])?;
     Ok(pack_target)
 }
 
@@ -320,6 +323,8 @@ fn unpack(store: &FsStore, root: &Path, id: &ObjectId, millis: i64) -> Result<()
 }
 
 fn remove(path: &Path, repository_id: &str) -> bool {
+    #[cfg(test)]
+    durable::tests::note(durable::tests::What::Removed, path);
     match std::fs::remove_file(path) {
         Ok(()) => true,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
@@ -473,6 +478,8 @@ pub(super) fn collect(
             spared.extend(holders.iter().copied());
         }
     }
+    // the objects written loose too, before the packs that had them are deleted
+    durable::objects(root)?;
     #[cfg(test)]
     super::super::tests::local_gc_hook(id);
 

@@ -51,6 +51,9 @@
 //! link on the two nodes' media sockets, negotiated by `rtc-signal` messages of kind `relay`; the room's notices and
 //! relayed frames go between them as `roomFrame` (`driver.rs`). A leg node that stops ends only its legs
 //! (`expire#Calls`).
+//!
+//! The voices of people in a place ([`place_voices`]) are no calls: they have an engine and a thread of their own beside the
+//! driver, on the same socket, and nothing here writes a row of them.
 
 pub(crate) mod agent;
 pub(crate) mod captions;
@@ -58,6 +61,7 @@ mod driver;
 pub(crate) mod follow;
 mod ink;
 pub(crate) mod media;
+pub(crate) mod place_voices;
 pub(crate) mod recorder;
 pub(crate) mod stop;
 mod tcp;
@@ -92,6 +96,7 @@ use moqui_lib::sync::lock;
 use serde_json::Value as Json;
 
 pub(crate) use driver::Route;
+use place_voices::PlaceVoices;
 
 /// Commands waiting for the driver; past this a frame is refused with `overloaded`.
 const COMMAND_QUEUE: usize = 4_096;
@@ -144,17 +149,13 @@ pub(crate) enum Command {
     Keyframes {
         room: String,
     },
-    /// A datagram from a browser's ICE-TCP connection.
-    TcpIn {
-        from: SocketAddr,
-        data: Vec<u8>,
-    },
     /// ICE-TCP opened (`Shared::open_missing`, at the start or by a later pass, plans/archive/Runtime-Config.md RC11-c): the
-    /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections, whose
-    /// writing halves are `streams`.
+    /// legs that join from now on are offered `addr`, and the driver takes the datagrams of its connections
+    /// (`frames`), whose writing halves are `streams`.
     Tcp {
         addr: SocketAddr,
         streams: tcp::Streams,
+        frames: std::sync::mpsc::Receiver<tcp::Frame>,
     },
     /// A consumer attaching or an injected leg (`media.rs`).
     Media(media::MediaCommand),
@@ -375,8 +376,27 @@ pub(crate) fn clear_turn(factory: &ExecutionContextFactory, generation: u64) {
     turn_changed(factory);
 }
 
+/// The voices of places on `factory`'s call media, while it runs.
+pub(crate) fn voices(factory: &ExecutionContextFactory) -> Option<Arc<PlaceVoices>> {
+    running(factory).map(|now| Arc::clone(&now.shared.voices))
+}
+
+/// What the thread of the voices says, to the pages' sockets and the rooms.
+fn teller(factory: &Arc<ExecutionContextFactory>) -> place_voices::Tell {
+    let factory = Arc::downgrade(factory);
+    Box::new(move |told| match told {
+        place_voices::Told::Page { socket, frame } => crate::notws::push_to_socket(socket, frame.to_string()),
+        place_voices::Told::Line { line, is_up } => {
+            if let Some(factory) = factory.upgrade() {
+                crate::notws::voice_line(&factory, line, is_up);
+            }
+            true
+        }
+    })
+}
+
 /// Revoke `leg`'s TURN credential on `factory`'s TURN server, while one runs.
-fn revoke_turn(factory: &ExecutionContextFactory, leg: &str) {
+pub(crate) fn revoke_turn(factory: &ExecutionContextFactory, leg: &str) {
     let node = lock(&factory.extension(|_| TurnSlot::default()).0)
         .as_ref()
         .and_then(|now| now.node.upgrade());
@@ -470,6 +490,8 @@ struct Shared {
     commands: SyncSender<Command>,
     /// The writing half of each ICE-TCP connection, which its listener's thread fills and the driver writes through.
     streams: tcp::Streams,
+    /// The voices of places, on the same socket and a thread of their own.
+    voices: Arc<PlaceVoices>,
     /// The ICE-TCP listener's bound address, from when it opened until the node's stop.
     tcp: Mutex<Option<SocketAddr>>,
     /// The registry's runs that hold it ([`MediaNode`]): a run's stop stops it only while no newer run took it over.
@@ -532,18 +554,14 @@ impl Shared {
         };
         let local = listener.local_addr().map_or(port, |at| at.port());
         let stop = Arc::new(AtomicBool::new(false));
-        let accept = match tcp::start(
-            listener,
-            Arc::clone(&self.streams),
-            self.commands.clone(),
-            Arc::clone(&stop),
-        ) {
-            Ok(accept) => accept,
+        let (accept, frames) = match tcp::start(listener, Arc::clone(&self.streams), Arc::clone(&stop)) {
+            Ok(started) => started,
             Err(err) => return Some(format!("ICE-TCP did not start: {err}")),
         };
         let told = Command::Tcp {
             addr: SocketAddr::new(self.public.ip(), local),
             streams: Arc::clone(&self.streams),
+            frames,
         };
         // with the threads held: the driver drains its queue without them, and ends only once a stop that took them has
         // begun (or it is gone, and the send fails at once), so this waits only while its queue is full
@@ -559,8 +577,10 @@ impl Shared {
         None
     }
 
-    /// Leave [`MediaSlot`] while it is this node's: SIP and TURN find no media from now on.
+    /// Leave [`MediaSlot`] while it is this node's: SIP and TURN find no media from now on, nor do the rooms, whose voices
+    /// have no grace.
     fn leave_slot(&self) {
+        self.voices.close();
         let Some(factory) = self.factory.upgrade() else {
             return;
         };
@@ -607,6 +627,7 @@ impl Shared {
                 tracing::error!("A call media thread panicked as it stopped");
             }
         }
+        self.voices.stop();
         *lock(&self.tcp) = None;
         let Some(factory) = self.factory.upgrade() else {
             return;
@@ -929,13 +950,19 @@ impl MediaNode {
                 }
             })
         };
+        let voices = socket
+            .try_clone()
+            .map_err(|err| format!("its socket was not shared: {err}"))?;
+        let dropped = place_voices::Dropped::of(factory);
+        let voices = Arc::new(PlaceVoices::new(voices, public, teller(factory), dropped));
         let driver = {
             let factory = Arc::clone(factory);
+            let voices = Arc::clone(&voices);
             let stop = Arc::clone(&stop);
             let own = own.clone();
             std::thread::Builder::new()
                 .name("moqui-rtc-media".to_string())
-                .spawn(move || driver::run(&factory, socket, public, own, rx, Some(revoke), &stop))
+                .spawn(move || driver::run(&factory, socket, own, rx, Some(revoke), voices, &stop))
         };
         let driver = match driver {
             Ok(handle) => handle,
@@ -968,6 +995,7 @@ impl MediaNode {
             registers: !settings.edge_node(),
             commands: tx.clone(),
             streams: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            voices,
             tcp: Mutex::new(None),
             runs: AtomicUsize::new(0),
             threads: Mutex::new(Some(Threads {
@@ -1057,7 +1085,7 @@ pub(crate) fn note(
     let submitted = factory.request_pool().try_submit(owner, move || {
         let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
         moqui_core::edge::owner::with(room_owner, || {
-            moqui_core::service::sync(service, &parameters).map(|_| ())
+            moqui_core::edge::delegate::sync_for_owner(service, &parameters).map(|_| ())
         })
     });
     if let Err(err) = submitted {

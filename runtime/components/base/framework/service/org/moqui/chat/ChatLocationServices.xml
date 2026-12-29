@@ -23,8 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
         <description>A location from the current user in a plain room (a member, not archived): location {latitude, longitude
             (both, in range; rounded to 6 places), label (up to 100), address (up to 300), accuracy (metres), source (here
             or typed)}, the coordinates or an address or both. send#Message with its words ("Location: label, address" and
-            the map link) as the body, then content.location and the update pushed. replyToEventSeq, threadRootEventSeq,
-            clientRef and roomUrl as send#Message. Refused: an encrypted room (encryptedRoom: the browser sends the place
+            the map link) as the body, then content.location and the update pushed. replyToEventSeq, threadRootEventSeq
+            and clientRef as send#Message. Refused: an encrypted room (encryptedRoom: the browser sends the place
             in the ciphertext there), a place that is not one (badLocation). Out: eventSeq, event (with location),
             duplicate, reasonCode.</description>
         <in-parameters>
@@ -33,7 +33,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="replyToEventSeq" type="Integer"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>
@@ -56,8 +55,8 @@ along with this software (see the LICENSE.md file). If not, see
             text gets those words only; the room and message kept with the share's id (ChatLiveShare). A person who joins
             the room later is not added, one who leaves by themselves stays in the share until its owner takes them out
             (Who sees my location), and one taken out of the room by another or blocked by the owner loses it
-            (revokeLive). replyToEventSeq, threadRootEventSeq, clientRef (a send again by it answers the first message with
-            its share's shareId, thruDate and intervalSeconds, duplicate true, and starts no second share) and roomUrl as
+            (revokeLive). replyToEventSeq, threadRootEventSeq and clientRef (a send again by it answers the first message with
+            its share's shareId, thruDate and intervalSeconds, duplicate true, and starts no second share) as
             send#Message. Refused: not a member (notMember, checked first, so a non-member learns nothing of the room),
             an encrypted room (encryptedRoom: the server would see each position), nobody else to see it (noAudience),
             and create#Share's refusals (its reasonCode, and nothing kept). Out: eventSeq, event (with location),
@@ -71,7 +70,6 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="replyToEventSeq" type="Integer"/>
             <parameter name="threadRootEventSeq" type="Integer"/>
             <parameter name="clientRef"/>
-            <parameter name="roomUrl"/>
         </in-parameters>
         <out-parameters>
             <parameter name="eventSeq" type="Integer"/>

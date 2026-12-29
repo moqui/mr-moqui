@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use tauri::utils::acl::RemoteUrlPattern;
+use tauri::utils::url::UrlScope;
 
 use super::*;
 
@@ -27,12 +27,13 @@ fn node() -> Url {
 fn the_capability_pattern_is_the_nodes_origin_alone() {
     let origin = node().origin().ascii_serialization();
     assert_eq!(origin, "http://127.0.0.1:18080");
-    let pattern = RemoteUrlPattern::from_str(&origin).unwrap();
+    let pattern = UrlScope::from_str(&origin).unwrap();
     assert!(pattern.test(&Url::parse("http://127.0.0.1:18080/qapps/system?x=1#y").unwrap()));
     assert!(pattern.test(&Url::parse("http://127.0.0.1:18080/").unwrap()));
     assert!(!pattern.test(&Url::parse("http://127.0.0.1:18081/qapps").unwrap()));
     assert!(!pattern.test(&Url::parse("https://127.0.0.1:18080/qapps").unwrap()));
     assert!(!pattern.test(&Url::parse("http://localhost:18080/qapps").unwrap()));
+    assert!(!pattern.test(&Url::parse("http://127.0.0.1:18080@example.org/qapps").unwrap()));
 }
 
 #[test]
@@ -42,6 +43,7 @@ fn the_permissions_name_the_commands_of_the_app_manifest() {
         "set_counts",
         "set_presence",
         "open_external",
+        "desktop_print",
         "node_setup_secret",
         "secure_screen",
         "capture_sources",
@@ -214,6 +216,7 @@ fn the_capability_resolves_against_the_built_acl_to_the_bridge_commands_only() {
             "capture_overlay_close",
             "capture_page",
             "capture_sources",
+            "desktop_print",
             "node_setup_secret",
             "notify",
             "notify_clear",

@@ -22,7 +22,7 @@ use moqui_lib::node::MNode;
 use moqui_lib::object::{to_plain_string, Value};
 use rust_decimal::Decimal;
 
-use super::conf::{LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
+use super::conf::{CacheTtl, LlmConf, Prices, ProtocolId, ReasoningLevel, Tier, ToolMode};
 use super::registry::{self, Registry, Source, Verdict, VerdictSource, Want};
 use super::run::state::{RunState, TRANSITIONS};
 use super::usage::{self, CallRecord, CallSource, Usage};
@@ -40,14 +40,14 @@ const CONF: &str = r#"<moqui-conf><llm-facade>
         <header name="anthropic-version" value="2023-06-01"/></endpoint>
     <endpoint id="bad" protocol="smoke-signals" url="http://x"/>
     <model id="local-qwen" endpoint="local" name="qwen3.8-27b" tier="balanced" context-window="32768" max-output="6144"
-            tool-mode="json" screen-size="100x30" max-tool-calls="12">
+            tool-mode="json" screen-size="100x30" max-tool-calls="12" prompt-cache-ttl="12h">
         <api-config>{"chat_template_kwargs":{"preserve_thinking":true}}</api-config>
         <reasoning level="low">{"reasoning_effort":"low"}</reasoning>
         <reasoning level="medium">not json</reasoning>
     </model>
     <model id="hosted-sonnet" endpoint="hosted" name="claude-sonnet-5" tier="thorough" price-input="3" price-cached-input="0.3"
-            price-cache-write="3.75" price-output="15"/>
-    <model id="unnamed" endpoint="local" tier="fast"/>
+            price-cache-write="3.75" price-output="15" cache-ttl="5m"/>
+    <model id="unnamed" endpoint="local" tier="fast" cache-ttl="2h" prompt-cache-ttl="1d"/>
     <model id="orphan" endpoint="nowhere" name="x"/>
     <bind feature="assist" model="local-qwen" fallback="hosted-sonnet" reasoning="medium"/>
     <bind feature="title" model="unnamed" reasoning="none"/>
@@ -99,6 +99,15 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert_eq!(sonnet.tier, Tier::Thorough);
     assert_eq!(sonnet.prices.cached_input, Some(dec("0.3")));
     assert_eq!(sonnet.prices.currency, "USD");
+    // the prompt cache is kept an hour unless 5m is set
+    assert_eq!(sonnet.behavior.cache_ttl, CacheTtl::FiveMinutes);
+    assert_eq!(qwen.behavior.cache_ttl, CacheTtl::Hour);
+    assert_eq!(conf.model("unnamed").unwrap().behavior.cache_ttl, CacheTtl::Hour);
+    // OpenAI's is sent only where set, and as 30m or 12h
+    // 12h on a Chat Completions endpoint is a problem, and none is sent
+    assert_eq!(qwen.behavior.prompt_cache_ttl, None);
+    assert_eq!(sonnet.behavior.prompt_cache_ttl, None);
+    assert_eq!(conf.model("unnamed").unwrap().behavior.prompt_cache_ttl, None);
 
     assert_eq!(conf.bind("assist").unwrap().reasoning, ReasoningLevel::Medium);
     assert_eq!(conf.limits.user_daily_tokens, 1000);
@@ -113,7 +122,19 @@ fn the_conf_reads_its_entries_and_names_the_bad_ones() {
     assert!(problems.contains("endpoint bad protocol smoke-signals"), "{problems}");
     assert!(problems.contains("model local-qwen reasoning medium"), "{problems}");
     assert!(problems.contains("model orphan names endpoint nowhere"), "{problems}");
-    assert_eq!(conf.problems.len(), 3, "{problems}");
+    assert!(
+        problems.contains("model unnamed cache-ttl 2h is not 1h or 5m"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("model unnamed prompt-cache-ttl 1d is not 30m or 12h"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("model local-qwen prompt-cache-ttl 12h is for Responses"),
+        "{problems}"
+    );
+    assert_eq!(conf.problems.len(), 6, "{problems}");
 }
 
 /// A key sent over plain http off this machine is a problem of the conf (logged at boot), naming the scheme, host and
@@ -308,6 +329,8 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
         &[
             ("modelId", "local-qwen"),
             ("priceInput", "0.1"),
+            ("cacheTtl", "5m"),
+            ("promptCacheTtl", "30m"),
             ("reasoningJson", r#"{"high":{"reasoning_effort":"high"}}"#),
         ],
     );
@@ -324,7 +347,7 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
     row(
         &facade,
         "moqui.llm.LlmModel",
-        &[("modelId", "hosted-sonnet"), ("disabled", "Y")],
+        &[("modelId", "hosted-sonnet"), ("disabled", "Y"), ("cacheTtl", "1h")],
     );
     row(
         &facade,
@@ -353,6 +376,10 @@ fn a_row_overrides_the_conf_entry_with_its_id_field_by_field() {
 
     let qwen = &registry.models["local-qwen"].conf;
     assert_eq!(qwen.prices.input, Some(dec("0.1")));
+    // a row's cache TTL overrides the conf's, either way
+    assert_eq!(qwen.behavior.cache_ttl, CacheTtl::FiveMinutes);
+    assert_eq!(registry.models["hosted-sonnet"].conf.behavior.cache_ttl, CacheTtl::Hour);
+    assert_eq!(qwen.behavior.prompt_cache_ttl.as_deref(), Some("30m"), "the row's");
     assert_eq!(qwen.name, "qwen3.8-27b");
     assert_eq!(
         qwen.reasoning.keys().copied().collect::<Vec<_>>(),
@@ -552,11 +579,25 @@ fn cost_counts_cached_input_and_cache_writes_at_their_prices() {
         input: 100_000,
         cached_input: 80_000,
         cache_write: 10_000,
+        cache_write_1h: 0,
+        cache_write_12h: 0,
         output: 2_000,
         reasoning: 500,
     };
     // 10k plain at 3, 80k cached at 0.3, 10k written at 3.75, 2k out at 15, per million
     assert_eq!(usage::cost(&prices, &usage), Some(dec("0.1215")));
+    // 6k of the writes kept an hour cost twice the input price: 4k at 3.75 and 6k at 6
+    let hour = Usage {
+        cache_write_1h: 6_000,
+        ..usage
+    };
+    assert_eq!(usage::cost(&prices, &hour), Some(dec("0.135")));
+    // 6k kept twelve hours cost 2.5 times the input price: 4k at 3.75 and 6k at 7.5
+    let half_day = Usage {
+        cache_write_12h: 6_000,
+        ..usage
+    };
+    assert_eq!(usage::cost(&prices, &half_day), Some(dec("0.144")));
     // no cache prices: the input price
     let plain = Prices {
         cached_input: None,
@@ -642,8 +683,10 @@ fn calls_roll_up_by_day_user_model_and_source() {
     .unwrap();
     let mut failed = call("U2", "hosted-sonnet", CallSource::Agent, start + 4000, Usage::default());
     failed.error_class = Some("rate_limited".to_string());
+    failed.error_text = Some("too many requests".to_string());
     failed.user_id = None;
-    usage::record_call(&facade, &conf.content_log, &prices, &failed).unwrap();
+    // one with its error text alone, as every call has with the content log off
+    let limited = usage::record_call(&facade, &LlmConf::default().content_log, &prices, &failed).unwrap();
     usage::record_call(
         &facade,
         &conf.content_log,
@@ -737,6 +780,15 @@ fn calls_roll_up_by_day_user_model_and_source() {
         .unwrap();
     assert!(cleared.get("requestJson").is_none_or(Value::is_null));
     assert_eq!(super::int_of(&cleared, "inputTokens"), Some(1000));
+    let cleared = facade
+        .find("moqui.llm.LlmCall")
+        .unwrap()
+        .eq("callId", Value::string(&limited))
+        .one()
+        .unwrap()
+        .unwrap();
+    assert!(cleared.get("errorText").is_none_or(Value::is_null));
+    assert_eq!(super::text_of(&cleared, "errorClass").as_deref(), Some("rate_limited"));
 }
 
 #[test]
@@ -1200,6 +1252,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::abandon_agent_handoff",
         "moqui_llm::services::cancel_agent_run",
         "moqui_llm::services::check_conversation_closed",
+        "moqui_llm::services::get_build_revision",
         "moqui_llm::services::check_quota",
         "moqui_llm::services::clean_agent_data",
         "moqui_llm::services::clean_call_content",
@@ -1220,7 +1273,12 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::services::start_agent_run",
         "moqui_llm::services::store_tool_exposure",
         "moqui_llm::agent_admin::get_agent_models",
+        "moqui_llm::agent_admin::stop_agent_watch",
         "moqui_llm::agent_admin::store_agent_definition",
+        "moqui_llm::agent_watch::endpoint::delete_wake_endpoint",
+        "moqui_llm::agent_watch::endpoint::find_wake_connections",
+        "moqui_llm::agent_watch::endpoint::find_wake_endpoint",
+        "moqui_llm::agent_watch::endpoint::store_wake_endpoint",
         "moqui_llm::services::submit_agent_input",
         "moqui_llm::services::test_endpoint",
         "moqui_llm::ai_task::execute_ai_task",
@@ -1253,6 +1311,18 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::constitution::services::store_reference_origins",
         "moqui_llm::constitution::services::validate_constitution",
         "moqui_llm::gateway::store_api_client",
+        "moqui_host::media::services::get_media_status", // a stand-in of these tests (video/mod.rs)
+        "moqui_llm::imagine::generate_image",
+        "moqui_llm::imagine::get_image_provider",
+        "moqui_llm::imagine::stream_image",
+        "moqui_llm::video::check_video",
+        "moqui_llm::video::get_video_model",
+        "moqui_llm::video::make_video_file",
+        "moqui_llm::helpers::container::get_local_helper",
+        "moqui_llm::helpers::container::switch_local_helper",
+        "moqui_llm::helpers::get_ml_helpers",
+        "moqui_llm::helpers::manage_ml_helper",
+        "moqui_llm::helpers::refresh_ml_helpers",
         "moqui_llm::local::readiness::check_local_model_readiness",
         "moqui_llm::local::admin::get_built_in_models",
         "moqui_llm::local::admin::add_local_model",
@@ -1261,6 +1331,7 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::local::admin::remove_local_model",
         "moqui_llm::local::admin::load_local_model",
         "moqui_llm::local::admin::unload_local_model",
+        "moqui_llm::local::admin::check_local_model_files",
         "moqui_llm::local::admin::store_local_model_settings",
         "moqui_llm::local::admin::store_local_model_files_location",
         "moqui_llm::local::admin::get_local_model_setup",
@@ -1275,6 +1346,8 @@ fn the_runtime_registers_its_rust_services() {
         "moqui_llm::mcp::oauth::consent::show_authorize",
         "moqui_llm::mcp::oauth::delete_mcp_oauth_client",
         "moqui_llm::mcp::oauth::revoke_mcp_oauth_grant",
+        "moqui_llm::outside::ask_question",
+        "moqui_llm::outside::get_question",
         "moqui_llm::remote::store_mcp_server",
         "moqui_llm::remote::store_mcp_server_tool",
         "moqui_llm::remote::store_remote_agent",
@@ -1927,4 +2000,29 @@ fn a_run_keeps_to_the_fallback_of_an_endpoint_it_found_down() {
     down.remember("R1", &local.endpoint.id, &further);
     assert_eq!(down.recall("R1", &hosted, false).unwrap().model.id, "further-model");
     assert_eq!(down.recall("R1", &local, false).unwrap().model.id, "further-model");
+}
+
+#[test]
+fn a_message_is_through_a_bridge_when_its_mapping_says_it_came_in() {
+    let facade = facade();
+    for (id, seq, origin) in [("1", 4, "CeoInbound"), ("2", 5, "CeoOutbound")] {
+        let mut value = facade.make_value("moqui.chat.ChatEventExternal").unwrap();
+        for (name, text) in [
+            ("chatEventExternalId", id),
+            ("chatRoomId", "R1"),
+            ("chatBridgeId", "RADIO"),
+            ("externalRoomId", "follow:1"),
+            ("externalEventId", id),
+            ("originEnumId", origin),
+        ] {
+            value.set(name, Value::string(text));
+        }
+        value.set("eventSeq", Value::I64(seq));
+        value.create(&facade).unwrap();
+    }
+    let came_in: Vec<bool> = [3, 4, 5]
+        .into_iter()
+        .map(|seq| crate::chat::through_bridge(&facade, "R1", seq).unwrap())
+        .collect();
+    assert_eq!(came_in, [false, true, false]);
 }

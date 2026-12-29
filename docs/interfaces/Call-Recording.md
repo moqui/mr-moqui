@@ -189,12 +189,17 @@ Recordings screen offers the files to download.
 - Staying on the call after the notice is consent. With `calls/recording@ack-required`, the recording pauses while any
   current leg has not acknowledged (`ack#RecordingNotice`, the Acknowledge button); the host's own leg counts as
   acknowledged when they start it. Any leg can withdraw (`withdraw#RecordingConsent`), which pauses the recording while
-  it is in the call; acknowledging again takes it back. A leg that leaves no longer holds the recording. Resuming
-  always starts a new period.
+  it is in the call; acknowledging again takes it back, for a recording or a transcript at most 5 times in 10 minutes
+  for one person (`tooManyChanges`, and it stays paused meanwhile), while a withdrawal is always taken. A leg that
+  leaves no longer holds the recording. Resuming always starts a new period.
 - **A withdrawal holds for its party.** A rejoin, a reconnect or a move to another device (`move#Call`) is a new leg of
   the same participant, and a phone that calls back has the same number: such a leg's notice starts withdrawn when its
   party's latest answer on another leg was a withdrawal, so the recording stays paused until that person consents
   again.
+- **An acknowledgement holds while its person is in the call.** A browser leg that joins beside one of the same participant (a
+  second tab, or a move to another device) starts with the acknowledgement given there, and the recording goes on. Its row has
+  that answer's time and method, so `ackDate` is before `noticeDate`. Who left with every leg and comes back is asked again, and so
+  is every phone.
 - The history stays. A withdrawal sets the leg's `withdrawnDate` and keeps its acknowledgement; acknowledging again
   first copies that acknowledgement and its withdrawal to a `CallNoticeConsentHistory` row, so every answer a leg gave
   is kept, deleted only with the recording.
@@ -230,7 +235,9 @@ logged.
 A call's transcript goes to Knowledge or Files, private to the one who saves it
 ([Machine-Learning](../../plans/archive/Machine-Learning.md) §2.9, D7, D8, D20, D36). The policy is
 `org.moqui.call.CallCaptionServices` (the live transcript, `CallCaptions.js`) and `org.moqui.call.CallTranscriptServices`
-(the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`).
+(the document, the recording's and the file's jobs and the saves, `CallTranscripts.js`). A call that a
+[guarded account](../ai/Guarded-Accounts.md) was in has no transcript of its recording and no summary (`guardedInCall`); the
+recording itself is made and played as any.
 
 - **Kept live, for the hosts.** A host turns on Keep a transcript in the call (`start#CallTranscript`, the Transcript
   button's menu), or the call's room keeps one from its start (`ChatRoom.keepCallTranscript`, `set#RoomCallTranscript`
@@ -251,7 +258,8 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   current leg has not acknowledged (`ack#TranscriptNotice`); any leg withdraws (`withdraw#TranscriptConsent`), which
   stops the keeping while it is in the call, and acknowledges again, the earlier answer kept as a
   `CallNoticeConsentHistory` row. A withdrawal holds for its party: a new leg of the same participant or phone
-  number starts withdrawn (a rejoin, a reconnect, `move#Call`). The host's own leg has acknowledged when they turn it on.
+  number starts withdrawn (a rejoin, a reconnect, `move#Call`), and an acknowledgement for a tab beside the one it was given in, as
+  for a recording. The host's own leg has acknowledged when they turn it on.
   A guest answers by its page's credential. The terminal's call screen (`Calls/CallTui.xml`) has the same: the notice
   with Acknowledge (or Consent again) and Withdraw consent for everyone in the call, and for a host the Transcript menu
   (Keep a transcript, Stop keeping the transcript, Save the transcript), with the same services.
@@ -299,7 +307,8 @@ A call's transcript goes to Knowledge or Files, private to the one who saves it
   decisions and action items, then the turns as `hh:mm:ss Name: text`, each its own paragraph
   (`get#TranscriptDocument`). The summary is the host's choice in the save dialog, off by default, by the `summarize`
   binding; when that model is not local, `save#Transcript` refuses it (`summaryNotLocal`) until the dialog has told the
-  host where the transcript goes (`summaryNoticeSeen`).
+  host where the transcript goes (`summaryNoticeSeen`). `get#TranscriptDocument` with `summary` gives the summary alone
+  (`summaryText`) under the same rules, for an app that files a call's summary on a record (mr-boss Sales' Log call).
 - **Saved** where the host picks (`save#Transcript`): a page in a Knowledge space by `update#WikiPage` (by default
   their private notes space, `ensure#UserNotesSpace`, made by the first save into it; the dialog's
   `get#TranscriptOptions` only names it), or a Markdown file by `save#Text` (by default `Calls/<date> <room>.md` of

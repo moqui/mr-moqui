@@ -23,6 +23,7 @@ along with this software (see the LICENSE.md file). If not, see
     review (the rows of template/AccessReview.js with the users it names, the others counted), failure and
     emptyReviewText in its actions and includes ReviewPrepare and ReviewPage (README, "Mounting the administration
     screens"). -->
+<!-- hemp: tools:outline/AccessEvidence -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Access review" default-menu-include="false">
     <parameter name="groups"/>
@@ -75,6 +76,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </container>
                 <section name="ReviewOptions" condition="!printing">
                     <widgets>
+                        <!-- hemp: tools:outline/AccessEvidence#e7znl -->
                         <form-single name="ReviewDate" transition="." map="reviewValues">
                             <field name="groups"><default-field><hidden/></default-field></field>
                             <field name="appName"><default-field><hidden/></default-field></field>
@@ -91,6 +93,7 @@ along with this software (see the LICENSE.md file). If not, see
                         <label type="p" style="text-caption" condition="notes.length" text="${notes.join(' · ')}"/>
                         <container-box>
                             <box-body-nopad>
+                                <!-- hemp: tools:outline/AccessEvidence#e7znl -->
                                 <form-list name="AccessReviewList" list="reviewRows" skip-form="true" paginate="false" select-columns="true"
                                         show-csv-button="true">
                                     <field name="groupDescription"><default-field title="Group"><display/></default-field></field>

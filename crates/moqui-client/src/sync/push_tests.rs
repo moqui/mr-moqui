@@ -115,6 +115,40 @@ fn a_pushed_message_joins_the_timeline_and_counts_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A message a bridge brought late with its own time is unread as any other, and the room keeps its newer last message and
+/// its place; one of another node whose clock is a little behind is the last as it was.
+#[test]
+fn a_late_message_is_unread_and_not_the_rooms_last() {
+    let (store, dir) = store("late-message");
+    let message = |seq: i64, sent: i64, late: bool| json!({ "eventSeq": seq, "type": "message", "senderUserId": "U2", "bodyText": "hi", "sentDate": sent, "late": late });
+    event_push(&store, message(4, 20, true));
+    let row = room(&store);
+    assert_eq!(
+        (&row["unreadCount"], &row["lastMessage"]["eventSeq"]),
+        (&json!(1), &json!(3))
+    );
+    assert_eq!(store.chat_room("R1").unwrap().sort_ms, 30);
+    event_push(&store, message(5, 29, false));
+    let row = room(&store);
+    assert_eq!(
+        (&row["unreadCount"], &row["lastMessage"]["eventSeq"]),
+        (&json!(2), &json!(5))
+    );
+    assert_eq!(store.chat_room("R1").unwrap().sort_ms, 30);
+    // late, and newer than the last
+    event_push(&store, message(6, 40, true));
+    assert_eq!(room(&store)["lastMessage"]["eventSeq"], json!(6));
+    assert_eq!(store.chat_room("R1").unwrap().sort_ms, 40);
+    // one the server's row has already is not counted again
+    let row = json!({ "chatRoomId": "R1", "unreadCount": 1, "mentionCount": 0, "lastEventSeq": 7,
+        "lastMessage": { "eventSeq": 6, "sentDate": 40 } });
+    store.put_chat_room(&chat_room(&row).unwrap()).unwrap();
+    event_push(&store, message(7, 35, true));
+    assert_eq!(room(&store)["unreadCount"], json!(1));
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn edits_reactions_and_redactions_fold_into_their_message() {
     let (store, dir) = store("fold");

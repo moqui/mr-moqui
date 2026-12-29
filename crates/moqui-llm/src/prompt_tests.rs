@@ -61,6 +61,7 @@ fn every_prompt_file_reads_and_the_core_and_its_addenda_fit_their_budgets() {
     let texts = framework_texts();
     for (name, text) in PROMPT_FILES.iter().zip([
         &texts.core,
+        &texts.short,
         &texts.drawer,
         &texts.headless,
         &texts.chat,
@@ -362,6 +363,7 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
             json!({"type": "object", "properties": {"text": {"type": "string"}}}),
         ),
         ToolSpec::new("ask", "Ask the user.", serde_json::Value::Null),
+        ToolSpec::new("skill", "Load a skill.", serde_json::Value::Null),
     ];
     let memory = vec!["Prefers short answers.".to_string()];
     let long_instructions = "A line of instructions.\n".repeat(200);
@@ -408,7 +410,7 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
     assert!(!prefix.system_text.contains("${"), "a placeholder is left");
     assert_eq!(
         prefix.tools.iter().map(|tool| tool.name.as_str()).collect::<Vec<_>>(),
-        ["ask", "search"]
+        ["ask", "search", "skill"]
     );
     // the same input gives the same bytes; the tool order does not matter to the hash
     let again = build_prefix(&texts, &spec);
@@ -432,6 +434,73 @@ fn the_prefix_runs_from_global_to_per_user_and_cuts_admin_text_to_its_cap() {
                 .system_text
                 .contains("\n\n## In the drawer\nThe user sees the page beside you.")
     );
+}
+
+/// An agent with none of the tools that the core prompt tells of has a short base in its place, and no skill catalog: a worker
+/// that reads code was sent 7,000 characters about screens and skills. `data` of long results alone is no such tool.
+#[test]
+fn an_agent_without_the_tools_of_the_core_prompt_has_a_short_base() {
+    let texts = framework_texts();
+    let vars = PromptVars::default();
+    let catalog = Catalog {
+        entries: vec![CatalogEntry {
+            name: "screen-use".to_string(),
+            description: "Use when you fill a form.".to_string(),
+            kind: "guide".to_string(),
+        }],
+        more: 0,
+    };
+    let policy = crate::tools::ToolPolicy {
+        rules: [("source", 10), (crate::tools::data::RESULTS, 20)]
+            .map(|(pattern, sequence)| crate::tools::PolicyRule {
+                sequence,
+                pattern: pattern.to_string(),
+                ceiling: Some(crate::tools::Classification::Read),
+                mode: crate::tools::ApprovalMode::Ask,
+                allow_destructive: false,
+                calls_per_run: None,
+            })
+            .to_vec(),
+    };
+    let results = crate::tools::data::results_only(&policy).unwrap().spec().to_provider();
+    let own = vec![ToolSpec::new("source", "Read files.", json!({})), results];
+    for variant in VARIANTS {
+        let prefix = build_prefix(&texts, &spec(Surface::Drawer, variant, &vars, &catalog, &[], &own));
+        let names: Vec<&str> = prefix.sections.iter().map(|section| section.name).collect();
+        assert_eq!(names, ["core", "agent", "language"]);
+        assert!(prefix.catalog.is_empty());
+        let base = &prefix.sections[0].text;
+        assert!(base.chars().count() <= 1_200, "{}", base.chars().count());
+        for told in [
+            "`screen`",
+            "`search`",
+            "`discover`",
+            "`ask`",
+            "`write_ui`",
+            "`skill`",
+            "catalog",
+        ] {
+            assert!(!prefix.system_text.contains(told), "{told}: {base}");
+        }
+        // skills alone, for a worker that writes code: the catalog, which says how to load one
+        let mut more = own.clone();
+        more.push(ToolSpec::new("skill", "Load a skill.", serde_json::Value::Null));
+        let prefix = build_prefix(&texts, &spec(Surface::Drawer, variant, &vars, &catalog, &[], &more));
+        let text = &prefix.system_text;
+        assert!(
+            !text.contains("## How you work") && text.contains("You are an agent in"),
+            "{text}"
+        );
+        assert!(
+            text.contains("## Skill catalog\nA skill is a guide") && text.contains("- screen-use:"),
+            "{text}"
+        );
+        // one such tool, and it is the core prompt
+        more.push(ToolSpec::new("search", "Search.", serde_json::Value::Null));
+        let prefix = build_prefix(&texts, &spec(Surface::Drawer, variant, &vars, &catalog, &[], &more));
+        assert!(prefix.system_text.contains("## How you work") && prefix.system_text.contains("- screen-use:"));
+        assert!(!prefix.system_text.contains("A skill is a guide"));
+    }
 }
 
 #[test]

@@ -127,9 +127,9 @@ test("a filter, a section, a button and a row action as written", () => {
     const button = ops.buttonOps(false, outline, { transition: "approve", service: "a.B.approve#C", text: "Approve" },
         () => [{ op: "insert", at: node.path, position: "after", xml: "<link/>" }], node);
     assert.deepEqual(button.map((op) => [op.at.join("."), op.position]), [["0", "before"], ["2.0", "after"]]);
-    assert.equal(button[0].xml, "<transition name=\"approve\"><service-call name=\"a.B.approve#C\" in-map=\"true\"/><default-response url=\".\"/></transition>");
+    assert.equal(button[0].xml, "<transition name=\"approve\" method=\"post\"><service-call name=\"a.B.approve#C\" in-map=\"true\"/><default-response url=\".\"/></transition>");
     assert.equal(ops.rowActionXml({ name: "approveRow", transition: "approve", text: "Approve", keyField: "orderId" }),
-        "<field name=\"approveRow\"><default-field><link url=\"approve\" text=\"Approve\" link-type=\"anchor\" parameter-map=\"{orderId: orderId}\"/></default-field></field>");
+        "<field name=\"approveRow\"><default-field><link url=\"approve\" text=\"Approve\" link-type=\"hidden-form-link\" parameter-map=\"{orderId: orderId}\"/></default-field></field>");
     assert.equal(ops.textAttribute(el("label", [0])), "text");
     assert.equal(ops.textAttribute(el("form-list", [0])), null);
 });

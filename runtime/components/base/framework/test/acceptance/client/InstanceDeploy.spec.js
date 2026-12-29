@@ -36,8 +36,8 @@ const VAULT = "deploytest-vault"
 const PASSPHRASE = "the InstanceDeploy members' pass phrase"
 // the fixture's users: username, password, and the secret of their authenticator (TOTP) factor
 const USERS = {
-    maker: ["deploy.maker", "DeployMaker1!!", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
-    approver: ["deploy.approver", "DeployApprover1!!", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
+    maker: ["deploy.maker", "Saffron-quartz-51!", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"],
+    approver: ["deploy.approver", "Barley-quartz-52!", "MFRGGZDFMZTWQ2LKNNWG23TPOBYXE43U"],
 }
 
 // An authenticator app's code (RFC 6238: HMAC-SHA1, 6 digits, 30 seconds) for a base32 secret and a step. The test
@@ -165,13 +165,15 @@ function takeIn() {
     const maker = users.maker
     const got = openVault(maker)
     const version = Number(got.vault.keyVersion)
+    const leaseKey = api(maker, "GET", "/leaseKey").leaseKey
     const items = (api(maker, "GET", `/vaults/${VAULT}/items`).itemList || []).filter((item) => item.itemKeyWrapEnumId === "VwDeposit")
     for (const item of items) {
         const adopted = maker.c.call("deposit_adopt", { vault_id: VAULT, item_id: item.vaultItemId, key_version: version,
             label: { item_type: item.vaultItemTypeId, binding: item.bindingKey, name: item.itemName },
-            deposit_wrapped_private: got.depositWrappedPrivate, wrapped_item_key: item.wrappedItemKey })
+            deposit_wrapped_private: got.depositWrappedPrivate, wrapped_item_key: item.wrappedItemKey, revision: item.revision,
+            body_hash: item.bodyHash, deposit_signature: item.depositSignature, lease_key: leaseKey, key_checks: checks(maker) })
         const res = post(maker, `${vaults}/TakeIn/take`, { vaultItemId: item.vaultItemId, expectedRevision: item.revision, keyVersion: version,
-            wrappedItemKey: adopted.wrapped_item_key })
+            wrappedItemKey: adopted.wrapped_item_key, origin: adopted.origin })
         if (res.status >= 400 || (res.text || "").includes("\"errors\"")) throw new Error(`take#VaultDeposit ${item.bindingKey}: ${res.text}`)
     }
     return items.length
@@ -217,12 +219,12 @@ function finished(id, pick, timeout) {
         () => {
             const row = actions(id).find(pick)
             if (!row) return null
-            if (row.statusEnumId == "IasWaiting" && row.leaseId && !approved.has(row.leaseId)) {
+            if (row.statusId == "IasWaiting" && row.leaseId && !approved.has(row.leaseId)) {
                 approved.add(row.leaseId)
                 approve(row.leaseId)
                 return null
             }
-            return row.statusEnumId == "IasRunning" || row.statusEnumId == "IasWaiting" ? null : row
+            return row.statusId == "IasRunning" || row.statusId == "IasWaiting" ? null : row
         },
         { timeout, interval: 5000 },
     )
@@ -305,7 +307,7 @@ feature("Postgres and MR Moqui are provisioned on the Podman host, and the insta
         return { provisioned, up, pg: instance(state.pg) }
     },
     then({ provisioned, up, pg }) {
-        provisioned.statusEnumId == "IasDone"
+        provisioned.statusId == "IasDone"
         pg.observedState == "running"
         up.observedState == "running"
         up.sealState == "unsealed"
@@ -329,11 +331,11 @@ feature("a component's commit is deployed over the link, gated by its passed run
         return { taken, done, row: instance(state.app), backups: actions(state.pg) }
     },
     then({ done, row, backups }) {
-        done.statusEnumId == "IasDone"
+        done.statusId == "IasDone"
         done.componentCommitsAfter.includes(state.commit)
         row.componentCommits.includes(state.commit)
         // its database was backed up before the change
-        backups.some((action) => action.actionEnumId == "IatBackup" && action.statusEnumId == "IasDone")
+        backups.some((action) => action.actionEnumId == "IatBackup" && action.statusId == "IasDone")
     },
 })
 
@@ -347,7 +349,7 @@ feature("a new image replaces the container, keeping its volume and its seal, an
         return { done, row: instance(state.app) }
     },
     then({ done, row }) {
-        done.statusEnumId == "IasDone"
+        done.statusId == "IasDone"
         done.versionBefore == state.firstDigest
         row.imageHash != state.firstDigest
         row.sealState == "unsealed"
@@ -367,7 +369,7 @@ feature("rolling the image deploy back returns to the recorded digest, unless it
     },
     then({ done, schemaChanged, row }) {
         // a schema change is not rolled back; else the digest recorded before the deploy is the instance's again
-        schemaChanged || done.statusEnumId == "IasDone"
+        schemaChanged || done.statusId == "IasDone"
         schemaChanged || row.imageHash == state.firstDigest
         row.sealState == "unsealed"
     },

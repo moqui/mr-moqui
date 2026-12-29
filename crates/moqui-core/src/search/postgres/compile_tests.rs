@@ -187,6 +187,41 @@ fn text_kinds_and_missing_fields() {
 }
 
 #[test]
+fn words_that_leave_fields_out_match_and_rank_by_the_others() {
+    let mut mapping = party();
+    let number = FieldMapping {
+        kind: FieldKind::Double,
+        sortable: false,
+    };
+    mapping.root.fields.insert("balance".into(), number);
+    let words = |terms: &str, names: &[&str]| Query::Text {
+        terms: terms.into(),
+        fields: TextFields::AllBut(names.iter().map(ToString::to_string).collect()),
+        kind: TextMatch::Prefix,
+    };
+    let compiler = Compiler::new(&mapping);
+    let sql = |query: &Query| compiler.where_sql(query).unwrap().text;
+    let rank = |query: &Query| compiler.rank_vector(query, crate::search::Rank::Default);
+    // a number among the words is looked for in the rest of the body, after the index has narrowed the rows
+    let others = "jsonb_to_tsvector('simple', body - ARRAY['balance']::text[], '[\"string\",\"numeric\"]')";
+    let query = words("acme 12", &["balance"]);
+    assert_eq!(
+        sql(&query),
+        format!("(all_text @@ to_tsquery('simple', ?) AND {others} @@ to_tsquery('simple', ?))")
+    );
+    assert_eq!(rank(&query), others);
+    // words with no digit are no number, and a document may not have the field
+    for query in [words("acme", &["balance"]), words("acme 12", &["elsewhere"])] {
+        assert_eq!(sql(&query), "all_text @@ to_tsquery('simple', ?)");
+        assert_eq!(rank(&query), "all_text");
+    }
+    // a child list is left out whole, whatever the words
+    let query = words("acme", &["roles.roleTypeId"]);
+    assert!(sql(&query).contains("body - ARRAY['roles']::text[]"), "{}", sql(&query));
+    assert!(sql(&Query::child("roles", query)).ends_with(" WHERE FALSE)"));
+}
+
+#[test]
 fn a_term_on_a_root_keyword_field_also_matches_an_element_of_a_list_there() {
     let mapping = party();
     let sql = Compiler::new(&mapping)

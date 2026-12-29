@@ -25,7 +25,7 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 
@@ -35,6 +35,14 @@ use crate::string::to_string_clean_bom;
 pub trait Resource: Sized + Clone {
     fn location(&self) -> &str;
     fn exists(&self) -> bool;
+    /// [`Self::exists`], or the error when it cannot be told, rather than taking it for not there.
+    ///
+    /// # Errors
+    ///
+    /// When the store cannot say whether the resource is there.
+    fn try_exists(&self) -> Result<bool, Error> {
+        Ok(self.exists())
+    }
     fn is_file(&self) -> bool;
     fn is_directory(&self) -> bool;
     fn read_bytes(&self) -> Result<Vec<u8>, Error>;
@@ -290,6 +298,8 @@ pub fn content_type_for_name(filename: &str) -> Option<&'static str> {
         "zip" => "application/zip",
         // a map tile archive (PMTiles), read by range and never compressed
         "pmtiles" => "application/vnd.pmtiles",
+        // a 3D model in one file (binary glTF)
+        "glb" => "model/gltf-binary",
         _ => return None,
     })
 }
@@ -309,6 +319,72 @@ pub fn is_text_content_type(content_type: &str) -> bool {
         || content_type.ends_with("+xml")
         || content_type.starts_with("application/yaml")
         || content_type.ends_with("+yaml")
+}
+
+/// The extensions of text files with no content type of their own in [`content_type_for_name`], beside those that have one:
+/// source code, configuration, data and exchange formats. What a person may edit as text, and what the document readers
+/// read as it. `eml` and `mbox` are left out, as an edit breaks a message's signature. Whether the bytes are text is told
+/// by who reads them: a `.ts` may be a video.
+pub const TEXT_EXTENSIONS: &[&str] = &[
+    "md",
+    "markdown",
+    "txt",
+    "log",
+    "csv",
+    "tsv",
+    "json",
+    "jsonl",
+    "ndjson",
+    "xml",
+    "yaml",
+    "yml",
+    "toml",
+    "ini",
+    "conf",
+    "properties",
+    "sql",
+    "html",
+    "htm",
+    "css",
+    "js",
+    "mjs",
+    "ts",
+    "vue",
+    "qvue",
+    "rs",
+    "py",
+    "java",
+    "sh",
+    "groovy",
+    "gradle",
+    "adoc",
+    "rst",
+    "ics",
+    "vcf",
+    "edi",
+    "x12",
+    "edifact",
+    "itrade",
+    "geojson",
+    "gpx",
+    "kml",
+    "mmd",
+    "mermaid",
+    "srt",
+    "vtt",
+    "diff",
+    "patch",
+];
+
+/// Whether a file of this name is one to edit as text: its content type is text, or its extension is in
+/// [`TEXT_EXTENSIONS`]. Wider than [`is_text_content_type`] of [`content_type_for_name`], which serving, indexing and where
+/// a record's file is kept go by.
+#[must_use]
+pub fn is_editable_text_name(filename: &str) -> bool {
+    content_type_for_name(filename).is_some_and(is_text_content_type)
+        || filename
+            .rsplit_once('.')
+            .is_some_and(|(_, ext)| TEXT_EXTENSIONS.iter().any(|known| ext.eq_ignore_ascii_case(known)))
 }
 
 pub fn is_binary_content_type(content_type: &str) -> bool {
@@ -378,6 +454,10 @@ impl Resource for FileResource {
 
     fn exists(&self) -> bool {
         crate::vfs::exists(&self.path)
+    }
+
+    fn try_exists(&self) -> Result<bool, Error> {
+        crate::vfs::try_exists(&self.path).map_err(|err| Error::new(format!("{}: {err}", self.location)))
     }
 
     fn is_file(&self) -> bool {
@@ -737,6 +817,60 @@ impl Resource for MemoryResource {
 impl MemoryResource {
     fn display_location(&self) -> &str {
         &self.location
+    }
+}
+
+/// What a walk for the size of a tree may still read. Past it the size is not known: an error, never what was counted by
+/// then, so a quota is not judged by part of a tree.
+#[derive(Clone, Copy, Debug)]
+pub struct SizeWalk {
+    left: usize,
+    until: Option<Instant>,
+    stopped: bool,
+}
+
+impl SizeWalk {
+    /// The most files and directories one walk counts: more than any drive people work in, and seconds of reading.
+    pub const MAX_ENTRIES: usize = 1_000_000;
+
+    /// A walk of at most `entries` files and directories, and no longer than `until`.
+    pub fn new(entries: usize, until: Option<Instant>) -> Self {
+        Self {
+            left: entries,
+            until,
+            stopped: false,
+        }
+    }
+
+    /// Count one file or directory.
+    ///
+    /// # Errors
+    ///
+    /// When there were as many as the walk may count, or its time is over.
+    pub fn count(&mut self) -> Result<(), Error> {
+        if self.left == 0 {
+            self.stopped = true;
+            return Err(Error::new(
+                "the size is not known: there are more files than are counted",
+            ));
+        }
+        if self.until.is_some_and(|until| Instant::now() >= until) {
+            self.stopped = true;
+            return Err(Error::new("the size is not known: counting the files took too long"));
+        }
+        self.left -= 1;
+        Ok(())
+    }
+
+    /// Whether [`Self::count`] ended the walk, and not a failure to read.
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+}
+
+impl Default for SizeWalk {
+    fn default() -> Self {
+        Self::new(Self::MAX_ENTRIES, None)
     }
 }
 

@@ -31,6 +31,7 @@ fn counts(daily: u32, weekly: u32, monthly: u32, yearly: Option<u32>) -> BackupR
         fast_checkpoint: false,
         timeout: Duration::from_secs(60),
         recipient: None,
+        exclude_table_data: Vec::new(),
     }
 }
 
@@ -266,4 +267,22 @@ fn a_sealed_dump_is_an_archive_of_the_ladder_and_stays_sealed_when_promoted() {
         )]
     );
     assert_eq!(plan.deletes, vec!["moqui-20260309T020000Z-d.dump".to_string()]);
+}
+
+#[test]
+fn a_dump_leaves_out_the_telemetry_rows_unless_the_property_says_otherwise() {
+    assert_eq!(
+        exclude_table_data(""),
+        [
+            "search.otel_spans*",
+            "search.otel_logs*",
+            "search.otel_metrics*",
+            "search.browser_replays*"
+        ]
+    );
+    assert!(exclude_table_data(" none ").is_empty(), "none dumps every row");
+    assert_eq!(
+        exclude_table_data("search.otel_spans*, ,public.audit_log"),
+        ["search.otel_spans*", "public.audit_log"]
+    );
 }

@@ -38,10 +38,23 @@ val appRes = buildEnv("MOQUI_ANDROID_RES")
 // MOQUI_ANDROID_EXTENSION: a directory with native code and assets of the build's own (README "A native extension");
 // src/noExtension's ShellExtension, which does nothing, without it.
 val shellExtension = buildEnv("MOQUI_ANDROID_EXTENSION")?.let { file(it) }
+// MOQUI_ANDROID_CALLS=false: an app built from this code without calls (a map, say) asks for nothing calls need at
+// sign-in (MainActivity.askForCallsOnce); the microphone is then asked only by the feature that uses it.
+val calls = buildEnv("MOQUI_ANDROID_CALLS")?.lowercase() != "false"
 // The phone APK (`./moq android build --phone`, plans/archive/Comms-Messaging2.md §2): the default APK's id, which the sim-sms
 // library's manifest names in its <queries> (defaultAppId), so the phone APK sees a default APK installed beside it and
 // says to remove it (notifications would come twice). Unused by a build without the library.
 val defaultAppId = buildEnv("MOQUI_ANDROID_DEFAULT_APP_ID") ?: "org.moqui.mobile"
+// The shell's own telemetry (Measure.kt, docs/ui/Mobile-Client.md "Telemetry"): MOQUI_ANDROID_TELEMETRY_KEY the ingest
+// key of the app's source on the receiver (Monitor > Settings), none by default, so nothing is sent; and
+// MOQUI_ANDROID_TELEMETRY_ENDPOINT (https) a receiver of its own, such as a local node, else the server of the current
+// account. What is collected is the server's level, never more.
+val telemetryKey = buildEnv("MOQUI_ANDROID_TELEMETRY_KEY") ?: ""
+require(Regex("^[A-Za-z0-9._~-]*$").matches(telemetryKey)) { "MOQUI_ANDROID_TELEMETRY_KEY: not an ingest key" }
+val telemetryEndpoint = buildEnv("MOQUI_ANDROID_TELEMETRY_ENDPOINT") ?: ""
+require(telemetryEndpoint.isEmpty() || Regex("^https://[A-Za-z0-9.:/_-]+$").matches(telemetryEndpoint)) {
+    "MOQUI_ANDROID_TELEMETRY_ENDPOINT: not an https address"
+}
 
 // The web hosts whose links the app opens (crates/moqui-mobile/README.md "Links to the app"): MOQUI_ANDROID_LINK_HOSTS,
 // host names apart by commas, none by default. With some, Android offers the app for an http or https link to one of
@@ -142,12 +155,15 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         buildConfigField("boolean", "FCM", fcm.toString())
+        buildConfigField("boolean", "CALLS", calls.toString())
         // the contacts sync's account type (ContactsSync.kt, res/xml/authenticator.xml and syncadapter.xml;
         // plans/archive/Comms-Messaging2.md §4): <applicationId>.account, so a second app built from this code keeps its own
         resValue("string", "account_type", "$appId.account")
         // the hosts and schemes of MOQUI_ANDROID_LINK_HOSTS / MOQUI_ANDROID_LINK_SCHEMES: a shared text's first matching link opens (MainActivity)
         buildConfigField("String[]", "LINK_HOSTS", linkHosts.joinToString(", ", "{", "}") { "\"$it\"" })
         buildConfigField("String[]", "LINK_SCHEMES", linkSchemes.joinToString(", ", "{", "}") { "\"$it\"" })
+        buildConfigField("String", "TELEMETRY_KEY", "\"$telemetryKey\"")
+        buildConfigField("String", "TELEMETRY_ENDPOINT", "\"$telemetryEndpoint\"")
         // the instrumented tests (src/androidTest: the chat notifications on a device; how to run them on the emulator:
         // docs/ui/Mobile-Client.md#tests)
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -204,6 +220,10 @@ androidComponents {
     onVariants { variant ->
         if (fcm) variant.sources.manifests.addStaticManifestFile("src/fcm/AndroidManifest.xml")
         if (linkHosts.isNotEmpty()) variant.sources.manifests.addStaticManifestFile(linksManifest.path)
+        // a shell extension's own permissions, receivers and services (MOQUI_ANDROID_EXTENSION/AndroidManifest.xml)
+        shellExtension?.resolve("AndroidManifest.xml")?.takeIf { it.exists() }?.let {
+            variant.sources.manifests.addStaticManifestFile(it.path)
+        }
     }
 }
 
@@ -239,6 +259,15 @@ dependencies {
     // the vault as a Credential Manager provider of passwords and passkeys, Android 14 and later
     // (MoquiCredentialProviderService.kt, plans/archive/Autofill-Tools.md §3.12, §3.13): AndroidX, Apache-2.0, from Google's Maven
     implementation("androidx.credentials:credentials:1.6.0")
+    // the shell's own telemetry (Measure.kt): opentelemetry-android (Apache-2.0) with its crash, ANR and slow rendering
+    // instrumentations only (1.9.0 turns off the session and screen attributes), and the OTLP/HTTP exporter. agent-api
+    // has the OpenTelemetryRum that core's builder makes, which core does not export
+    implementation("io.opentelemetry.android:core:1.9.0-alpha")
+    implementation("io.opentelemetry.android:agent-api:1.9.0")
+    implementation("io.opentelemetry.android.instrumentation:crash:1.9.0-alpha")
+    implementation("io.opentelemetry.android.instrumentation:anr:1.9.0-alpha")
+    implementation("io.opentelemetry.android.instrumentation:slowrendering:1.9.0-alpha")
+    implementation("io.opentelemetry:opentelemetry-exporter-otlp:1.68.0")
     if (fcm) {
         implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
         implementation("com.google.firebase:firebase-messaging")

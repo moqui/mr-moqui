@@ -14,6 +14,7 @@ const SESSION = "moqui.call.CallSession"
 const LEG = "moqui.call.CallLeg"
 const MODEL = "captions-spec-whisper"
 const ENDPOINT = "captions-spec-audio"
+const callAccess = ec.resource.script("component://framework/test/CallAccess.js")
 
 function sys(run) {
     const wasDisabled = ec.artifactExecution.disableAuthz()
@@ -28,8 +29,7 @@ function as(userId, name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        // as the Calls screen's transitions call them: the services check the signed-in user's part in the call
-        out = sys(() => ec.service.sync().name(name).parameters(parameters || {}).call()) || {}
+        out = callAccess.invoke(name, parameters)
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -46,6 +46,26 @@ function makeUser(userId) {
         const username = userId.toLowerCase().replace(/_/g, ".")
         account.setFields({userId, username, userFullName: "Captions " + userId.slice(-1), disabled: "N"}, true, null, null)
         account.create()
+    })
+}
+/** The user is a person from outside (EXTERNAL_USER, through a group of its own), or no longer. */
+function external(userId, yes) {
+    const GROUP = "CAPTIONS_SPEC_EXT"
+    sys(() => {
+        for (const entity of ["moqui.security.UserGroupMember", "moqui.security.UserGroupPermission", "moqui.security.UserGroup"]) {
+            ec.entity.find(entity).condition("userGroupId", GROUP).deleteAll()
+        }
+        if (!yes) return
+        const fromDate = new Date(Date.now() - 60000)
+        for (const [entity, fields] of [
+            ["moqui.security.UserGroup", {userGroupId: GROUP, description: "Captions spec external"}],
+            ["moqui.security.UserGroupPermission", {userGroupId: GROUP, userPermissionId: "EXTERNAL_USER", fromDate}],
+            ["moqui.security.UserGroupMember", {userGroupId: GROUP, userId, fromDate}],
+        ]) {
+            const row = ec.entity.makeValue(entity)
+            row.setFields(fields, true, null, null)
+            row.create()
+        }
     })
 }
 function endAll() {
@@ -109,7 +129,10 @@ let theCall = null
 spec({
     stepwise: true,
     setupSpec() {
-        for (const id of [A, B, C]) makeUser(id)
+        for (const id of [A, B, C]) {
+            makeUser(id)
+            sys(() => callAccess.grant(id))
+        }
         endAll()
         sys(() => call("org.moqui.call.CallServices.register#MediaNode", {instanceId: NODE, mediaAddress: "127.0.0.1:10000"}))
         const started = as(A, "org.moqui.call.CallServices.start#Call", {calleeUserIdList: [B], idempotencyKey: "captions-spec-1"})
@@ -198,13 +221,19 @@ feature("someone in the call turns captions on and someone else turns them off",
             const bound = as(C, "org.moqui.call.CallServices.bind#Connection", {callSessionId: theCall.callSessionId, callLegId: cLeg.callLegId})
             const afterJoin = notices()
             const seenByB = captions(B, "get#CaptionState", theCall)
+            // C as a person from outside: reads them while they are on, and turns none on
+            external(C, true)
+            const outsideOn = captions(C, "get#CaptionState", theCall)
             const stopped = captions(B, "stop#Captions", theCall)
             const stoppedAgain = captions(B, "stop#Captions", theCall)
+            const outsideOff = captions(C, "get#CaptionState", theCall)
+            const outsideStart = captions(C, "start#Captions", theCall)
+            external(C, false)
             const row = sys(() => ec.entity.find("moqui.call.CallCaptions").condition("callSessionId", theCall.callSessionId).one())
-            return {started, atStart, again, afterAgain, cLeg, bound, afterJoin, seenByB, stopped, stoppedAgain, row}
+            return {started, atStart, again, afterAgain, cLeg, bound, afterJoin, seenByB, stopped, stoppedAgain, row, outsideOn, outsideOff, outsideStart}
         })
     },
-    then({started, atStart, again, afterAgain, cLeg, bound, afterJoin, seenByB, stopped, stoppedAgain, row}) {
+    then({started, atStart, again, afterAgain, cLeg, bound, afterJoin, seenByB, stopped, stoppedAgain, row, outsideOn, outsideOff, outsideStart}) {
         atStart.length == 2
         atStart.every(n => n.noticeMethodEnumId == "CnmWeb" && n.noticeDate != null && n.providerLabel != null)
         afterAgain.length == 2
@@ -224,6 +253,10 @@ feature("someone in the call turns captions on and someone else turns them off",
         row.captionsOn == "N"
         row.startedByUserId == A
         row.stoppedByUserId == B
+        outsideOn.captions.on == true
+        outsideOn.captions.allowed == false
+        outsideOff.captions.allowed == false
+        outsideStart.reasonCode == "notAllowed"
     }
 })
 

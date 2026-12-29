@@ -21,7 +21,8 @@
 //! - `check#RecordVisible` asks the service the user's qapps theme names in `STRT_RECORD_VISIBLE_SERVICE` whether the
 //!   current user may see a record, so a user who is not a member may read and join the room bound to it. The framework
 //!   cannot read an app's records; IronStone BOSS points the theme value at Mantle's
-//!   `mantle.party.CommunicationServices.get#RecordLinkInfo`, which takes `checkOnly` and answers `recordVisible`.
+//!   `mantle.party.CommunicationServices.get#RecordLinkInfo`, which takes `checkOnly` and answers `recordVisible`, and
+//!   `recordTypeKnown` false for a type of record it has no rule for at all.
 //!   `FileServices.check#RecordPaths` asks it too, for the record folders of a records drive. With `userId` (honored
 //!   only with authorization disabled, as `get#RoomAccess` has it) it asks for another user: the hook of that user's
 //!   theme runs as that user, with authorization on, in an execution context of its own on this thread (so in the
@@ -34,13 +35,21 @@
 //! - `get#ExternalUsers` names the users of a list who hold the framework permission `EXTERNAL_USER`
 //!   ([`crate::user::EXTERNAL_USER`]: a client contact and other outside users), whom the chat and drive services keep
 //!   out of record rooms, record folders and others' presence.
+//! - `get#GuardedUsers` names the users of a list around whom no agent, captions or transcript may be
+//!   ([`crate::user::no_models_around`]).
+//! - `get#ModelsRefused` of `org.moqui.llm.ModelGatewayServices` answers whether no model works for a user
+//!   ([`crate::user::models_refused`]), for a script that asks a model by a way of its own.
+//! - `find#OutsideRooms` names the rooms of a list that agents keep out of ([`rooms_without_agents`]): those people from
+//!   outside the organization are in or get, and those a guarded account is in.
+//! - `forget#UserNames` of `org.moqui.ui.WatchServices`, for a block written or lifted.
 //!
 //! An external user: `check#RecordVisible` answers false for them before any hook is asked (so no record room is read,
 //! joined or mentioned into, and no records drive folder is reached, whatever the app says), and `push#Signal` drops
-//! them from a record room's pushes and from the presence of other users. A failure to read whether a user is external
-//! counts as external.
+//! them from a record room's pushes. The presence of other users is kept from every outside account
+//! ([`crate::user::is_outside_account`]: an external user, or one in no group besides `ALL_USERS`). A failure to read
+//! whether a user is external, or outside, counts as that.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::{Arc, Mutex, Weak};
 
 use indexmap::IndexMap;
@@ -49,8 +58,9 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use moqui_lib::sync::lock;
 
 use crate::context::{ExecutionContext, ExecutionContextFactory};
-use crate::entity::EntityFacade;
+use crate::entity::{Condition, EntityFacade};
 use crate::screen::sri::{theme_resource_values, user_theme_id, DEFAULT_QUASAR_THEME, QUASAR_THEME_TYPE};
+use crate::user::KeptFrom;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -58,14 +68,44 @@ pub(in crate::service) fn register(
     rust_service!(map, push_signal)?;
     rust_service!(map, check_record_visible)?;
     rust_service!(map, get_external_users)?;
+    rust_service!(map, get_guarded_users)?;
+    rust_service!(map, get_models_refused)?;
+    rust_service!(map, find_outside_rooms)?;
     rust_service!(map, get_refused_users_as)?;
+    rust_service!(map, forget_user_names)?;
     Ok(())
+}
+
+/// `forget#UserNames`: what the two users are told of each other is asked anew ([`crate::watch::names::forget`]), once the
+/// caller's transaction commits, and at once for what it reads meanwhile.
+fn forget_user_names(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let (Some(one), Some(other)) = (text(parameters, "userId"), text(parameters, "otherUserId")) else {
+        return Ok(BTreeMap::new());
+    };
+    let forget = move || crate::watch::names::forget(&one, &other);
+    match facade.default_transactions() {
+        Ok(tx) if tx.in_transaction() => {
+            forget();
+            if let Err(err) = tx.on_commit(forget) {
+                tracing::warn!("Could not wait for the commit to forget what two users are told of each other: {err}");
+            }
+        }
+        _ => forget(),
+    }
+    Ok(BTreeMap::new())
 }
 
 /// The topics a chat push may go out on: a room's events and signals, a user's room list, and presence.
 const ROOM_TOPIC: &str = "chatRoom:";
 const USER_TOPIC: &str = "chatUser:";
+/// In place of a topic: each user of the push on their own, `chatUser:<userId>`.
+const EACH_USER: &str = "chatUser";
 const STATUS_TOPIC: &str = "userStatus";
+/// The bridge the people of other XMPP servers are on (`XmppFederation.js`).
+const XMPP_FEDERATION: &str = "XMPP_FEDERATION";
 /// The theme value that names the record visibility service.
 const RECORD_VISIBLE: &str = "STRT_RECORD_VISIBLE_SERVICE";
 
@@ -92,15 +132,15 @@ pub(crate) fn chat_topic(topic: &str) -> bool {
     topic == STATUS_TOPIC || named(ROOM_TOPIC) || named(USER_TOPIC)
 }
 
-/// `push#Signal`: send `message` to the users of `userIdList` on `topic`, not persisted and with no alert. In a
-/// transaction the send waits for the commit, so a rolled back event is never pushed; it returns at once. It is refused
-/// where nothing may be sent (the read fence, a tool of one document), here and not at the commit; a sim, whose commit
-/// is none, pushes nothing, as it queues no async call.
+/// `push#Signal`: send `message` to the users of `userIdList` on `topic` (`chatUser`: each on their own topic), not
+/// persisted and with no alert. In a transaction the send waits for the commit, so a rolled back event is never pushed;
+/// it returns at once. It is refused where nothing may be sent (the read fence, a tool of one document), here and not at
+/// the commit; a sim, whose commit is none, pushes nothing, as it queues no async call.
 pub(super) fn push_signal(
     parameters: &BTreeMap<String, Value>,
     facade: &EntityFacade,
 ) -> Result<BTreeMap<String, Value>, LibError> {
-    let Some(topic) = text(parameters, "topic").filter(|topic| chat_topic(topic)) else {
+    let Some(topic) = text(parameters, "topic").filter(|topic| topic == EACH_USER || chat_topic(topic)) else {
         add_error("A chat push goes on a chatRoom:, chatUser: or userStatus topic");
         return Ok(BTreeMap::new());
     };
@@ -118,7 +158,15 @@ pub(super) fn push_signal(
         return Ok(BTreeMap::new());
     }
     let factory = ExecutionContext::with_current(|ec| Arc::downgrade(ec.factory()));
-    let send = move || send_push(factory.as_ref(), &topic, &users, message);
+    let send = move || {
+        if topic != EACH_USER {
+            return send_push(factory.as_ref(), &topic, &users, message);
+        }
+        for user in &users {
+            let own = format!("{USER_TOPIC}{user}");
+            send_push(factory.as_ref(), &own, std::slice::from_ref(user), message.clone());
+        }
+    };
     match facade.default_transactions() {
         Ok(tx) if tx.in_transaction() => {
             // the closure is kept until the commit; a failure to register sends now
@@ -141,9 +189,9 @@ pub(super) fn push_signal(
     Ok(BTreeMap::new())
 }
 
-/// The recipients of a push less the external users ([`crate::user::is_external_user`]) who may not have it: on
-/// `userStatus` an external user hears only of themselves (no other user's presence), and on `chatRoom:<id>` of a room
-/// bound to a record (or that cannot be read) none of them hears anything. The services keep them out of such rooms;
+/// The recipients of a push less those from outside who may not have it: on `userStatus` an outside account
+/// ([`crate::user::is_outside_account`]) hears only of itself (no other user's presence), and on `chatRoom:<id>` of a room
+/// bound to a record (or that cannot be read) no external user ([`crate::user::is_external_user`]) hears anything. The services keep them out of such rooms;
 /// this holds for a member row made before, or by a path that did not ask.
 fn without_external(
     facade: &EntityFacade,
@@ -155,7 +203,7 @@ fn without_external(
         let about = message.get("userId").map(to_plain_string).unwrap_or_default();
         return users
             .into_iter()
-            .filter(|user| *user == about || !crate::user::is_external_user(user))
+            .filter(|user| *user == about || !crate::user::is_outside_account(user))
             .collect();
     }
     let Some(room_id) = topic.strip_prefix(ROOM_TOPIC) else {
@@ -221,6 +269,191 @@ fn get_external_users(
         ("anyExternal".to_string(), Value::Bool(!external.is_empty())),
         ("externalUserIdList".to_string(), Value::List(external)),
     ]))
+}
+
+/// `get#GuardedUsers`: the users of `userIdList` whose words may reach no model through others either
+/// ([`crate::user::no_models_around`]), as `guardedUserIdList`, and `anyGuarded`. A user whose rows cannot be read is one.
+fn get_guarded_users(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let guarded: Vec<Value> = super::shell::user_ids(parameters.get("userIdList"))
+        .iter()
+        .filter(|user| crate::user::no_models_around(user))
+        .map(Value::string)
+        .collect();
+    Ok(BTreeMap::from([
+        ("anyGuarded".to_string(), Value::Bool(!guarded.is_empty())),
+        ("guardedUserIdList".to_string(), Value::List(guarded)),
+    ]))
+}
+
+/// `get#ModelsRefused`: whether the models are refused to `userId`, else to the current user, for a text
+/// ([`crate::user::models_refused`]). Nobody signed in is a job or the system, and is not refused.
+fn get_models_refused(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let user = match parameters.get("userId").map(to_plain_string) {
+        Some(user) if !user.is_empty() => user,
+        _ => crate::user::current_user_id()?.unwrap_or_default(),
+    };
+    let refused = !user.is_empty() && crate::user::models_refused(&user, crate::user::ModelUse::Text);
+    Ok(BTreeMap::from([("refused".to_string(), Value::Bool(refused))]))
+}
+
+/// `find#OutsideRooms`: the rooms of `chatRoomIdList` agents keep out of ([`rooms_without_agents`]): those with a guarded
+/// account as `guardedRoomIdList`, the others, with outside people, as `outsideRoomIdList`.
+fn find_outside_rooms(
+    parameters: &BTreeMap<String, Value>,
+    facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let rooms = super::shell::user_ids(parameters.get("chatRoomIdList"));
+    let kept = rooms_without_agents(facade, &rooms)?;
+    let of = |why: KeptFrom| {
+        let rooms = kept.iter().filter(|(_, kept)| **kept == why);
+        Value::List(rooms.map(|(room, _)| Value::string(room)).collect())
+    };
+    Ok(BTreeMap::from([
+        ("outsideRoomIdList".to_string(), of(KeptFrom::Outside)),
+        ("guardedRoomIdList".to_string(), of(KeptFrom::Guarded)),
+    ]))
+}
+
+/// The name the user of a conversation with someone on another XMPP server gave that contact, for a text that goes to
+/// this user: the person's own row, which every user's texts read, has none (`get#ActorNames` with the room). None for an
+/// actor of any other room, for which only the room's link is read, and when the name is not found: the caller has the
+/// row's name or address.
+pub fn contact_name(facade: &EntityFacade, room_id: &str, actor_id: &str) -> Option<String> {
+    let linked = facade
+        .find("moqui.chat.ChatRoomBridge")
+        .and_then(|find| {
+            find.eq("chatRoomId", Value::string(room_id))
+                .eq("chatBridgeId", Value::string(XMPP_FEDERATION))
+                .condition(Condition::is_null("thruDate"))
+                .disable_authz()
+                .list()
+        })
+        .inspect_err(|err| tracing::warn!("the link of room {room_id} was not read for a contact's name: {err}"))
+        .ok()?;
+    // user/jid: a conversation with one person; a room open to other servers has its own address alone
+    let conversation = linked.iter().any(|row| {
+        row.get("externalRoomId")
+            .map(to_plain_string)
+            .is_some_and(|key| key.contains('/'))
+    });
+    if !conversation {
+        return None;
+    }
+    let options = super::call::CallOptions {
+        disable_authz: true,
+        ..Default::default()
+    };
+    let parameters = BTreeMap::from([
+        ("chatRoomId".to_string(), Value::string(room_id)),
+        (
+            "chatActorIdList".to_string(),
+            Value::List(vec![Value::string(actor_id)]),
+        ),
+    ]);
+    // in a transaction of its own, its errors taken back: a text goes out with the row's name rather than not at all
+    let named = super::optional::call("org.moqui.chat.ChatServices.get#ActorNames", parameters, &options);
+    if let Some(failure) = &named.failure {
+        tracing::warn!(
+            "the contact's name in room {room_id} was not read: {}",
+            failure.reason.as_deref().unwrap_or(failure.kind.name())
+        );
+    }
+    let actors = match named.out?.remove("actorMap")? {
+        Value::Map(actors) => actors,
+        _ => return None,
+    };
+    let Some(Value::Map(actor)) = actors.get(actor_id) else {
+        return None;
+    };
+    actor
+        .get("name")
+        .map(to_plain_string)
+        .filter(|name| !name.trim().is_empty())
+}
+
+/// The rooms of `room_ids` that agents keep out of, and why: the one rule for all who ask (`find#AgentHiddenRooms`, the
+/// chat agents and a call's assistant). Agents keep out of a room that people from outside the organization are in or get:
+///
+/// - a current member is from outside: an outside user ([`crate::user::is_external_user`]) or an outside actor (a member
+///   with no user);
+/// - or the room is linked now to a room, group or conversation of another network (a `ChatRoomBridge` with no
+///   `thruDate`), from the link on and whichever way it goes: who is there is known here only once they write, and they
+///   get what is said before that. The link of one member (`memberChatActorId`: a text member, or a radio that follows
+///   the room, which may be a user's own) says nothing more than their membership does, and neither does a federated
+///   room's own address (the bridge `XMPP_FEDERATION`), as the people of other servers are members from joining.
+///
+/// And of a room where a current member is a guarded account ([`crate::user::agents_kept_from`]), whose words would go to a
+/// model. That is the reason of a room with both, as it is the stricter one: with outside people alone a call's presenter
+/// still takes requests there.
+///
+/// # Errors
+///
+/// The rows cannot be read.
+pub fn rooms_without_agents(
+    facade: &EntityFacade,
+    room_ids: &[String],
+) -> Result<BTreeMap<String, KeptFrom>, LibError> {
+    if room_ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let field = |row: &crate::entity::EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    let of_rooms = |entity: &str, current: Option<&str>| {
+        let mut find = facade.find(entity)?.condition(Condition::is_in(
+            "chatRoomId",
+            room_ids.iter().map(Value::string).collect(),
+        ));
+        if let Some(ended) = current {
+            find = find.condition(Condition::is_null(ended));
+        }
+        find.disable_authz().list()
+    };
+    let mut kept = BTreeMap::new();
+    let mut federated = BTreeSet::new();
+    for link in of_rooms("moqui.chat.ChatRoomBridge", Some("thruDate"))?.iter() {
+        if !field(link, "memberChatActorId").is_empty() {
+            continue;
+        }
+        let room_id = field(link, "chatRoomId");
+        if field(link, "chatBridgeId") == XMPP_FEDERATION {
+            federated.insert(room_id);
+        } else {
+            kept.insert(room_id, KeptFrom::Outside);
+        }
+    }
+    if !federated.is_empty() {
+        for room in of_rooms("moqui.chat.ChatRoom", None)?.iter() {
+            let room_id = field(room, "chatRoomId");
+            // a conversation with one person of another server, and not a room of ours open to other servers
+            if federated.contains(&room_id) && field(room, "roomTypeEnumId") == "CrtExternal" {
+                kept.insert(room_id, KeptFrom::Outside);
+            }
+        }
+    }
+    let mut known: BTreeMap<String, Option<KeptFrom>> = BTreeMap::new();
+    for member in of_rooms("moqui.chat.ChatRoomMember", Some("leftDate"))?.iter() {
+        let room_id = field(member, "chatRoomId");
+        if kept.get(&room_id) == Some(&KeptFrom::Guarded) {
+            continue;
+        }
+        let user_id = field(member, "userId");
+        let why = if user_id.is_empty() {
+            Some(KeptFrom::Outside)
+        } else {
+            *known
+                .entry(user_id)
+                .or_insert_with_key(|user_id| crate::user::agents_kept_from(user_id))
+        };
+        if let Some(why) = why {
+            kept.insert(room_id, why);
+        }
+    }
+    Ok(kept)
 }
 
 /// `ChatInviteServices.get#RefusedUsersAs` (plans/archive/Comms-Messaging.md §18.3 phase 17): `get#RefusedUsers` of `userIdList`
@@ -334,6 +567,10 @@ fn first_time(key: &str) -> bool {
 /// fails or answers no `recordVisible` gives false and is logged once by name. It never adds an error, so it does not
 /// mark the caller's transaction for rollback.
 ///
+/// `recordFile`, a name in the record's folder of a records drive, is passed to the service, which then answers for that
+/// file or folder. `recordTypeKnown` is false only where the service says so beside a `recordVisible` that is not true: it has
+/// no rule for records of this type, which tells that from a refusal. `fileRule` is the service's own: it has a rule for the record's files and is to be asked for each.
+///
 /// `userId`, another user, is asked for only with authorization disabled (else false, logged): the hook of that user's
 /// theme runs as that user with authorization on ([`crate::user::as_user`]); a user who is not found sees nothing. An external user
 /// (`EXTERNAL_USER`), current or asked for, sees no record: false, with no hook asked.
@@ -344,6 +581,8 @@ fn check_record_visible(
     let answer = |visible: bool, service: Option<&str>| {
         BTreeMap::from([
             ("recordVisible".to_string(), Value::Bool(visible)),
+            ("recordTypeKnown".to_string(), Value::Null),
+            ("fileRule".to_string(), Value::Bool(false)),
             ("hookService".to_string(), service.map_or(Value::Null, Value::string)),
         ])
     };
@@ -384,11 +623,14 @@ fn check_record_visible(
         }
         return Ok(answer(false, None));
     };
-    let call = BTreeMap::from([
+    let mut call = BTreeMap::from([
         ("recordEntityName".to_string(), Value::string(&entity_name)),
         ("recordId".to_string(), Value::string(&record_id)),
         ("checkOnly".to_string(), Value::Bool(true)),
     ]);
+    if let Some(file) = text(parameters, "recordFile") {
+        call.insert("recordFile".to_string(), Value::string(&file));
+    }
     let asked = match &other {
         Some(other) => match crate::user::as_user(other, || super::shell::call_tolerant(&service, &call)) {
             Some(asked) => asked,
@@ -396,17 +638,25 @@ fn check_record_visible(
         },
         None => super::shell::call_tolerant(&service, &call),
     };
+    let flag = |value: &Value| matches!(to_plain_string(value).as_str(), "true" | "Y");
+    let mut file_rule = false;
+    let mut type_known = Value::Null;
     let visible = match asked {
-        Ok(out) => match out.get("recordVisible") {
-            Some(Value::Bool(visible)) => *visible,
-            Some(other) if !is_empty(other) => matches!(to_plain_string(other).as_str(), "true" | "Y"),
-            _ => {
-                if first_time(&service) {
-                    tracing::error!("The record visibility service {service} answered no recordVisible");
-                }
-                false
+        Ok(out) => {
+            if let Some(known) = out.get("recordTypeKnown").filter(|known| !is_empty(known)) {
+                type_known = Value::Bool(flag(known));
             }
-        },
+            file_rule = out.get("fileRule").is_some_and(flag);
+            match out.get("recordVisible") {
+                Some(value) if !is_empty(value) => flag(value),
+                _ => {
+                    if first_time(&service) {
+                        tracing::error!("The record visibility service {service} answered no recordVisible");
+                    }
+                    false
+                }
+            }
+        }
         Err(err) => {
             if first_time(&service) {
                 tracing::error!("The record visibility service {service} failed: {err}");
@@ -414,7 +664,10 @@ fn check_record_visible(
             false
         }
     };
-    Ok(answer(visible, Some(&service)))
+    let mut out = answer(visible, Some(&service));
+    out.insert("fileRule".to_string(), Value::Bool(file_rule));
+    out.insert("recordTypeKnown".to_string(), type_known);
+    Ok(out)
 }
 
 #[cfg(test)]

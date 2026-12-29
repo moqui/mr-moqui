@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User signs in"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>The pages before the first application (webroot/Login.xml and those beside it).</description>
+    <activity id="aehpb" actors="framework:Administrator">
+        <condition>When the instance has no account yet and its setup is turned on</condition>
+        <action>creates the first administrator's account</action>
+    </activity>
+    <activity id="aq3p6" actors="framework:User">
+        <action>signs in with their name and password</action>
+    </activity>
+    <activity id="a28q1" actors="framework:User">
+        <condition>If the organization has an identity provider</condition>
+        <action>signs in there</action>
+    </activity>
+    <activity id="a5d3r" actors="framework:User">
+        <condition>If their account asks for a second factor</condition>
+        <action>confirms with a code</action>
+    </activity>
+    <activity id="a8678" actors="framework:User">
+        <condition>If they forgot their password</condition>
+        <action>asks for a new one by mail</action>
+    </activity>
+    <activity id="a9fwd" actors="framework:User">
+        <condition>If their password has expired or is to be changed</condition>
+        <action>changes it</action>
+    </activity>
+    <activity id="abo71" actors="framework:User">
+        <condition>Before a change of how an account is signed in to or another act that needs a recent sign-in, or
+            after their session ended</condition>
+        <action>confirms who they are again</action>
+    </activity>
+    <activity id="as9lv" actors="framework:User">
+        <condition>If another program asks to work for them</condition>
+        <action>reviews what it asks for and allows or refuses it</action>
+    </activity>
+    <activity id="a0xhw" actors="framework:Administrator">
+        <action>registers a shared device's browser with the code made for it</action>
+    </activity>
+    <activity id="aw9o4" actors="framework:User">
+        <action>signs out</action>
+    </activity>
+</process-story>

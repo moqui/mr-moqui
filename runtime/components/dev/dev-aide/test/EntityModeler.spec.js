@@ -12,6 +12,7 @@ const errorsOf = (name, params) => {
     return text
 }
 
+// hemp: dev-aide:scenario/ModelData
 spec({
     setupSpec() {
         login("john.doe")
@@ -26,6 +27,7 @@ spec({
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#ctcz7
 feature("the entity view reads an entity with its fields' origin and its table", {
     expect() {
         const view = svc("get#EntityView", { artifactId: "entity:moqui.example.Example" }).view
@@ -61,6 +63,7 @@ feature("the full tier plans a change the table check never makes", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#cz5o9
 feature("a run needs the table's name typed back", {
     expect() {
         const refused = errorsOf("run#EntityDdl", { entityName: "moqui.example.Example", action: "drop-column", columnName: "old_column", confirmTable: "wrong" })
@@ -68,6 +71,7 @@ feature("a run needs the table's name typed back", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#cz5o9
 feature("the extend tier never sees a destructive change", {
     when() {
         const extender = ec.user.internalLoginUser("dev.extender")
@@ -85,6 +89,7 @@ feature("the extend tier never sees a destructive change", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#czxut
 feature("a view entity's Run shows its SQL", {
     expect() {
         const sql = svc("get#ViewSql", { entityName: "moqui.basic.EnumerationAndType" }).sql
@@ -93,6 +98,7 @@ feature("a view entity's Run shows its SQL", {
     },
 })
 
+// hemp: dev-aide:scenario/ModelData#czpt4
 feature("Export writes an entity's records as a data file's elements, and Check compares them with the database", {
     when() {
         login("john.doe")
@@ -116,20 +122,27 @@ feature("Export writes an entity's records as a data file's elements, and Check 
 
 // plans/archive/Security-Review-Medium.md SEC-DEV-01: export#Records refuses a restricted entity, a moqui.security entity, Dev
 // AIDE's credential entities and an entity with an encrypted field below the full tier with ADMIN, and its text never
-// holds a password or encrypted field.
+// holds a password or encrypted field; get#EntityView's rows go by the same rule.
 feature("Export refuses credential entities below ADMIN and never writes a password field", {
     when() {
         ec.user.internalLoginUser("dev.extender")
+        // the entity view shows the rows the export takes, and says why there are none of another
+        const accountView = svc("get#EntityView", { entityName: "moqui.security.UserAccount" }).view.data
+        const plainView = svc("get#EntityView", { entityName: "moqui.basic.EnumerationType" }).view.data
         const account = errorsOf("export#Records", { entityName: "moqui.security.UserAccount", filter: JSON.stringify({ userId: "devExtender" }) })
         const sync = errorsOf("export#Records", { entityName: "moqui.entity.sync.EntitySync" })
         const plain = errorsOf("export#Records", { entityName: "moqui.basic.EnumerationType", filter: JSON.stringify({ enumTypeId: "ComparisonOperator" }) })
         login("john.doe")
         const key = errorsOf("export#Records", { entityName: "moqui.security.UserLoginKey" })
         const admin = svc("export#Records", { entityName: "moqui.security.UserAccount", filter: JSON.stringify({ username: "john.doe" }) })
+        const adminView = svc("get#EntityView", { entityName: "moqui.security.UserAccount" }).view.data
         ec.message.clearErrors()
-        return { account, sync, plain, key, admin }
+        return { account, sync, plain, key, admin, accountView, plainView, adminView }
     },
-    then({ account, sync, plain, key, admin }) {
+    then({ account, sync, plain, key, admin, accountView, plainView, adminView }) {
+        accountView.count > 0 && !accountView.rows && accountView.withheld.includes("ADMIN only")
+        plainView.rows.length > 0 && plainView.rows[0].enumTypeId && !plainView.withheld
+        adminView.rows.length > 0 && adminView.rows.every((row) => row.userId && !("currentPassword" in row))
         account.includes("ADMIN only")
         sync.includes("ADMIN only")
         plain == ""

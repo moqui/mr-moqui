@@ -31,8 +31,8 @@ use moqui_core::context::ExecutionContextFactory;
 use moqui_core::screen::{RenderOptions, RenderOrigin, TransitionGate};
 use moqui_lib::sync::lock;
 use moqui_llm::screen::{
-    self, ApprovalGrant, BrowserState, FieldChange, FieldConflict, FollowEvent, OpenSpec, PendingWrite, ScreenAnswer,
-    ScreenCommand, ScreenError, ScreenSessions, ScreenState,
+    self, ApprovalGrant, BrowserState, FieldChange, FieldConflict, FollowEvent, OpenSpec, PendingWrite, PostedOrigin,
+    PostedValue, ScreenAnswer, ScreenCommand, ScreenError, ScreenSessions, ScreenState,
 };
 use moqui_tui::{
     Agent, AgentAnswer, Choice, LinkError, Messages, PushSink, RawBody, Reply, ScreenLink, ScreenModel, ShellInfo,
@@ -88,7 +88,10 @@ impl AgentLink {
     /// or terminal run's step carries what its user turned off for agents; the drawer's sync-in, from the user's own
     /// request, sets the conversation's narrowing after this.
     fn gate(&self, agent_id: &str, run_id: Option<&str>, gate: TransitionGate) {
-        self.link.set_withheld(moqui_core::user::withhold::withheld());
+        self.link.set_narrowing(
+            moqui_core::user::withhold::withheld(),
+            moqui_core::user::withhold::floor_scope(),
+        );
         let origin = RenderOrigin::Agent {
             agent_id: agent_id.to_string(),
             run_id: run_id.map(str::to_string),
@@ -97,11 +100,13 @@ impl AgentLink {
             origin: origin.clone(),
             gate: TransitionGate::Open,
             write_fence: true,
+            ..RenderOptions::default()
         });
         self.link.set_render_options(RenderOptions {
             origin,
             gate,
             write_fence: true,
+            ..RenderOptions::default()
         });
     }
 
@@ -410,7 +415,9 @@ impl ScreenSessions for ScreenRegistry {
         held.link
             .gate(&held.agent_id, held.run_id.as_deref(), TransitionGate::Hold);
         // the user's request carries no narrowing; the conversation's is given
-        held.link.link.set_withheld(withheld);
+        held.link
+            .link
+            .set_narrowing(withheld, moqui_core::user::withhold::floor_scope());
         let wanted = ScreenState {
             path: state.path.clone(),
             parameters: state.parameters.clone(),
@@ -509,6 +516,8 @@ impl ScreenSessions for ScreenRegistry {
             };
             let step = held.agent.run(&format!("go {to}"));
             let mut answer = answer_of(&held, &step, &before, None);
+            // the step is the screen gone to afterwards: whether it was saved the transition says
+            answer.ok &= !is_refused(&outcome.messages);
             answer.text = with_messages(&answer.text, &outcome.messages);
             return Ok(answer);
         }
@@ -519,7 +528,7 @@ impl ScreenSessions for ScreenRegistry {
         let outcome = approved_outcome(&link, link.transition(&write.url, &write.method, &write.fields))?;
         let text = with_messages(&format!("path {}\n--- ok", outcome.screen_url), &outcome.messages);
         Ok(ScreenAnswer {
-            ok: outcome.messages.errors.is_empty(),
+            ok: !is_refused(&outcome.messages),
             text,
             path: outcome.screen_url.clone(),
             ..ScreenAnswer::default()
@@ -596,6 +605,11 @@ fn approved_outcome(
         }));
     }
     outcome.map_err(|error| ScreenError::Failed(error.to_string()))
+}
+
+/// Whether the transition answered with an error of any kind, so that nothing was saved.
+fn is_refused(messages: &Messages) -> bool {
+    !messages.errors.is_empty() || !messages.validation_errors.is_empty()
 }
 
 /// `text` with the transition's messages before its outcome line, and an error outcome when it reported errors.
@@ -749,6 +763,7 @@ fn answer_of(held: &Held, answer: &AgentAnswer, before: &moqui_tui::AgentSnapsho
         path: session.path().to_string(),
         parameters: session.parameters().clone(),
         title: session.crumbs().join(" ▸ "),
+        over: session.shows_other_screens(),
         held: pending,
         follow,
         state: ScreenState {
@@ -767,7 +782,7 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
     let session = agent.session();
     let focus = agent.focus_target().unwrap_or(Json::Null);
     let form = focus["domId"].as_str().unwrap_or_default().to_string();
-    let changes = agent
+    let changes: Vec<FieldChange> = agent
         .changed_fields()
         .into_iter()
         .filter(|change| form.is_empty() || change.dom_id == form)
@@ -779,6 +794,7 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         })
         .collect();
     let held = request.body.get("heldWrite").cloned().unwrap_or_else(|| json!({}));
+    let posted = posted_values(session, &form, &request, &changes);
     PendingWrite {
         owner: held_by.owner.clone(),
         agent_id: held_by.agent_id.clone(),
@@ -794,7 +810,62 @@ fn pending_write(held_by: &Held, request: HeldRequest) -> PendingWrite {
         hidden_changes: hidden_changes(session, &form),
         form,
         changes,
+        posted,
     }
+}
+
+/// What a press posts besides the `changes` of its form, each with where it comes from ([`PostedOrigin`]): a value with the
+/// name of a parameter of the page's address counts as the address's, whatever it is now, as whoever opened the page may
+/// have given it. The pressed button's own name is left out, and an empty value but one of the address.
+fn posted_values(
+    session: &moqui_tui::Session,
+    form: &str,
+    request: &HeldRequest,
+    changes: &[FieldChange],
+) -> Vec<PostedValue> {
+    let index = session.index();
+    let fields: Vec<&moqui_tui::FieldInfo> = form_of(session, form)
+        .into_iter()
+        .flat_map(|info| &info.fields)
+        .filter_map(|id| index.fields.get(id))
+        .collect();
+    let mut given = moqui_tui::Location::of_url(&request.url).parameters;
+    given.extend(request.fields.clone());
+    let mut out = Vec::new();
+    for (name, value) in given {
+        if changes.iter().any(|change| change.field == name) {
+            continue;
+        }
+        let pressed =
+            |field: &&moqui_tui::FieldInfo| field.name == name && matches!(field.widget, Widget::Submit { .. });
+        if fields.iter().any(pressed) {
+            continue;
+        }
+        let of_name = |field: &&&moqui_tui::FieldInfo| {
+            let keys = moqui_tui::parameter_keys(field);
+            keys.iter().any(|(parameter, _)| *parameter == name)
+        };
+        let field = fields.iter().find(of_name);
+        let origin = match field.map(|field| &field.widget) {
+            Some(Widget::Password {}) if value.is_empty() => continue,
+            Some(Widget::Password {}) => PostedOrigin::Password,
+            _ if session.parameters().contains_key(&name) => PostedOrigin::Address,
+            _ if value.is_empty() => continue,
+            None | Some(Widget::Hidden { .. }) => PostedOrigin::Hidden,
+            Some(_) => PostedOrigin::AsItWas,
+        };
+        out.push(PostedValue {
+            label: field.map(|field| field.title.clone()).unwrap_or_default(),
+            field: name,
+            value: if origin == PostedOrigin::Password {
+                String::new()
+            } else {
+                value
+            },
+            origin,
+        });
+    }
+    out
 }
 
 /// The labels of the form's editable text fields that came with a value, when the form is a record's edit form: a

@@ -19,6 +19,7 @@ along with this software (see the LICENSE.md file). If not, see
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
     <!-- ========== what the rules and the ServiceJobs call ========== -->
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="PushRuns" type="rust" location="moqui_git::ci::service::queue_push_runs">
         <description>For the framework's post-receive gitECA rule (Git.gitecas.xml): queue the push pipelines of each
             branch that moved and the tag pipelines of each tag created, at their new commits, as the user who pushed,
@@ -33,8 +34,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="refUpdates" type="List"><description>As org.moqui.GitServices.process#GitEca's</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="runList" type="List"><description>Maps: pipelineRunId, runNum, pipelineName,
-            statusId (queued, waiting or error)</description></parameter></out-parameters>
+            statusId, statusCode (queued, waiting or error)</description></parameter></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="MergeRequestRuns" type="rust" location="moqui_git::ci::service::queue_merge_request_runs">
         <description>For the service ECA rule on queue#MergeRequestEvent (GitCi.secas.xml): queue the merge-request
             pipelines of a merge request that was opened, reopened, made ready or whose head moved (synchronize), at
@@ -49,11 +51,13 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters><parameter name="runList" type="List"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="queue" noun="ScheduledRuns" type="rust" location="moqui_git::ci::service::queue_scheduled_runs">
         <description>Queue the schedule pipelines whose cron came due since they were last checked (the
             queue_ScheduledPipelineRuns_frequent ServiceJob). One that fails is logged and the others still run.</description>
         <out-parameters><parameter name="queuedCount" type="Integer"/></out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="start" noun="QueuedJobRuns" type="rust" location="moqui_git::ci::service::start_queued_job_runs">
         <description>Start queued job runs, oldest first, up to each pool's maxConcurrent: a container through the
             pool's host type, with the server's URL and a job token (the start_QueuedJobRuns_frequent ServiceJob; a
@@ -64,6 +68,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="refusedCount" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="end" noun="OverdueJobRuns" type="rust" location="moqui_git::ci::service::end_overdue_job_runs">
         <description>End the job runs past their time limit, the ones whose runner is gone (its container lost or
             exited with no result) and the queued ones no runner took, then remove from each host the containers of
@@ -79,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="deployFailedCount" type="Integer"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="expire" noun="RunData" type="rust" location="moqui_git::ci::service::expire_run_data">
         <description>The retention of run data (the expire_PipelineRunData_daily ServiceJob): artifacts, reports and
             caches past their expireDate that are not kept, the logs of jobs that ended more than git-ci
@@ -97,7 +103,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repositoryId" required="true"/>
             <parameter name="refName"><description>A full ref (refs/heads/main)</description></parameter>
             <parameter name="event"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="mergeRequestId"/>
             <parameter name="commitId"/>
             <parameter name="pipelineName"/>
@@ -109,7 +115,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="runList" type="List"><description>Maps: pipelineRunId, repositoryId, runNum,
                 pipelineName, definitionSource, event, refName, commitId, mergeRequestId, sourceRepositoryId,
-                triggeredByUserId, ownerId, trusted, protectedRef, hidden, approvalState, approvedByUserId, statusId,
+                triggeredByUserId, ownerId, trusted, protectedRef, outsideRef, hidden, approvalState, approvedByUserId, approvedDate, statusId, statusCode,
                 statusMessage, environmentId, retryOfRunId, createdDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="runCount" type="Integer"/>
         </out-parameters>
@@ -126,7 +132,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="run" type="Map"/>
             <parameter name="jobList" type="List"><description>Maps: jobRunId, pipelineRunId, jobName, matrixKey,
-                attempt, superseded, needs (List), context, poolName, runnerPoolId, runnerId, image, statusId,
+                attempt, superseded, needs (List), context, poolName, runnerPoolId, runnerId, image, statusId, statusCode,
                 statusMessage, exitCode, timeoutMinutes, logBytes, hasLog, minutesUsed, testCount, testFailedCount,
                 commitStatusId, queuedDate, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="canUpdate" type="Boolean"><description>The caller may cancel, retry and approve</description></parameter>
@@ -141,7 +147,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="run" type="Map"/>
             <parameter name="job" type="Map"/>
-            <parameter name="stepList" type="List"><description>Maps: stepSeq, stepName, command, statusId, exitCode,
+            <parameter name="stepList" type="List"><description>Maps: stepSeq, stepName, command, statusCode, exitCode,
                 firstChunkSeq, startedDate, finishedDate, durationSeconds</description></parameter>
             <parameter name="failedTestList" type="List"><description>Maps: testSeq, suiteName, testName, filePath,
                 lineNumber, message, durationMillis</description></parameter>
@@ -171,7 +177,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="nextOffset" type="Integer"/>
             <parameter name="logBytes" type="Integer"/>
             <parameter name="finished" type="Boolean"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="get" noun="RunArtifact" type="rust" location="moqui_git::ci::service::get_run_artifact">
@@ -255,12 +261,14 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="runNum" type="Integer"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="rerun" noun="PipelineRun" type="rust" location="moqui_git::ci::service::rerun_pipeline_run">
         <description>A new run of the same pipeline for the same commit and event, as the caller. A run that was
-            untrusted for where its commits came from stays untrusted. Needs the update right.</description>
+            untrusted for where its commits came from stays untrusted. For a ref that is protected now, a run that was not
+            a protected one, or whose commit the ref no longer has, is given no secrets (outsideRef), and a message says so.
+            Needs the update right.</description>
         <in-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="repositoryId"/>
@@ -270,7 +278,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="pipelineRunId"/>
             <parameter name="runNum" type="Integer"/>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
     <service verb="cancel" noun="PipelineRun" type="rust" location="moqui_git::ci::service::cancel_pipeline_run">
@@ -283,21 +291,22 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="runNum" type="Integer"/>
             <parameter name="includeHidden" type="Boolean"/>
         </in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="retry" noun="JobRun" type="rust" location="moqui_git::ci::service::retry_job_run">
         <description>Run an ended job again in its run, with the run's trust: a new attempt is queued, the jobs
             skipped for it wait again, and the old attempt is superseded. Needs the update right. A job that still
-            runs is an error.</description>
+            runs is an error, and so is one of a protected run whose branch or tag no longer has the commit.</description>
         <in-parameters>
             <parameter name="jobRunId" required="true"/>
             <parameter name="includeHidden" type="Boolean"/>
         </in-parameters>
         <out-parameters>
             <parameter name="jobRunId"><description>The new attempt</description></parameter>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="approve" noun="PipelineRun" type="rust" location="moqui_git::ci::service::approve_pipeline_run">
         <description>Let a run that waits for approval start (an untrusted run, or one the application's run check
             held). Needs the update right on the repository, or authorization disabled: an application with roles of
@@ -310,7 +319,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="includeHidden" type="Boolean"/>
         </in-parameters>
         <out-parameters>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="approvalState"/>
         </out-parameters>
     </service>
@@ -371,7 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
     <service verb="revoke" noun="Runner" type="rust" location="moqui_git::ci::service::pools::revoke_runner">
-        <description>Revoke a registered runner (GitRunner.statusId revoked): its token is refused from now on and
+        <description>Revoke a registered runner (GitRunner.statusCode revoked): its token is refused from now on and
             the job it runs ends as an error. An operator's.</description>
         <in-parameters><parameter name="runnerId" required="true"/></in-parameters>
         <out-parameters><parameter name="revoked" type="Boolean"/></out-parameters>
@@ -415,14 +424,16 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="find" noun="CiEnvironments" type="rust" location="moqui_git::ci::service::secrets::find_ci_environments">
         <description>The environments of a repository the caller may view, or of an owner (authorization disabled).
-            The target and clone URLs only to a maintainer (the delete right) or the application.</description>
+            The target and clone URLs and the approver group only to a maintainer (the delete right) or the application;
+            anyone else is told that a group is set.</description>
         <in-parameters>
             <parameter name="repositoryId"/>
             <parameter name="ownerId"/>
         </in-parameters>
         <out-parameters><parameter name="environmentList" type="List"><description>Maps: environmentId, name,
             targetUrl and cloneUrl (a maintainer's only), dataTypes, requiredPipeline, approvalRequired,
-            approverGroupId, allowedRefs, instanceEnvironmentId, vaultId, machineAccess, hasToken (whether the vault
+            approverGroupSet (whether an approver group is set), approverGroupId (which, a maintainer's only, else
+            empty), allowedRefs, instanceEnvironmentId, vaultId, machineAccess, hasToken (whether the vault
             holds the token's item; never the token), lastCommitId, lastDeploymentId, lastDeployDate</description></parameter></out-parameters>
     </service>
     <service verb="store" noun="CiEnvironment" type="rust" location="moqui_git::ci::service::secrets::store_ci_environment">
@@ -455,9 +466,9 @@ along with this software (see the LICENSE.md file). If not, see
                 no user or password in it); the repository's public clone URL when empty</description></parameter>
             <parameter name="requiredPipeline"><description>The pipeline, with the deploy event, that must pass</description></parameter>
             <parameter name="approvalRequired" type="Boolean"/>
-            <parameter name="approverGroupId"><description>The user group whose members approve; a maintainer of
-                the repository (the delete right) when none is set. Left out, empty or null on a change, the stored one
-                stays (a caller with no groups sends null)</description></parameter>
+            <parameter name="approverGroupId"><description>The user group whose members approve its deployments (it must
+                exist); a maintainer of the repository (the delete right) when none is set, and for a run with a job in it always. Left out, empty or null on a change, the stored one
+                stays, so a caller that has no groups or is not told of them loses none</description></parameter>
             <parameter name="allowedRefs"><description>Branch patterns, separated by spaces, whose runs get the
                 environment's secrets, and which deploy to it, besides protected refs (a deployment of one no branch
                 rule protects waits for an approver)</description></parameter>
@@ -481,6 +492,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <!-- ========== deployments (docs/interfaces/Pipelines.md "Deployments", plans/Dogfood.md §8.6) ========== -->
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="request" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::request_git_deployment">
         <description>Deploy a commit of a branch to an environment of the repository, as the caller (the update right):
             its head, an older commit of it (commitId), or a tag's commit on it (refName refs/tags/..., plans/Dogfood.md
@@ -511,16 +523,18 @@ along with this software (see the LICENSE.md file). If not, see
         </in-parameters>
         <out-parameters>
             <parameter name="deploymentId"/>
-            <parameter name="statusId"><description>waiting-pipeline, or failed with message (no such pipeline with the
+            <parameter name="statusId"/>
+            <parameter name="statusCode"><description>waiting-pipeline, or failed with message (no such pipeline with the
                 deploy event, a run refused by the run check, pipelines off here)</description></parameter>
             <parameter name="pipelineRunId"/>
             <parameter name="message"/>
         </out-parameters>
     </service>
+    <!-- hemp: framework:process/RunPipeline -->
     <service verb="decide" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::decide_git_deployment">
         <description>Approve or refuse a deployment whose pipeline passed and that waits for approval: by a member of
             the environment's approverGroupId who views the repository, else a maintainer (the delete right), or the
-            application with authorization disabled; never by who asked for it. An approved one deploys. One with a
+            application with authorization disabled; never by who asked for it. A refusal names no group. An approved one deploys. One with a
             lease (leaseId) is approved by opening it: leaseApproval is the approver's client's approval of the lease,
             sent to approve#VaultLease under the caller's own rights, unless the lease is open already (an approval in
             the lease dialog by one who may decide the deployment is its decision too). A refusal ends the
@@ -532,31 +546,33 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="leaseApproval" type="Map"><description>approve#VaultLease's approval of the deployment's
                 lease, made in the approver's client</description></parameter>
         </in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="cancel" noun="GitDeployment" type="rust" location="moqui_git::ci::service::deploys::cancel_git_deployment">
         <description>Cancel a deployment whose deploy step has not begun, with its pipeline's run when that has not
             ended: by the requester, or with the update right.</description>
         <in-parameters><parameter name="deploymentId" required="true"/></in-parameters>
-        <out-parameters><parameter name="statusId"/></out-parameters>
+        <out-parameters><parameter name="statusId"/><parameter name="statusCode"/></out-parameters>
     </service>
     <service verb="find" noun="GitDeployments" type="rust" location="moqui_git::ci::service::deploys::find_git_deployments">
         <description>The deployments of a repository the caller views, newest first, paged in the database;
-            errorText to a maintainer (the delete right) only.</description>
+            what the target says of itself (errorText, the rest of deployResult) to a maintainer (the delete right) only.</description>
         <in-parameters>
             <parameter name="repositoryId" required="true"/>
             <parameter name="environment"><description>The environment's name</description></parameter>
-            <parameter name="statusId"/>
+            <parameter name="statusId"/><parameter name="statusCode"/>
             <parameter name="commitId"/>
             <parameter name="pageIndex" type="Integer"/>
             <parameter name="pageSize" type="Integer"/>
         </in-parameters>
         <out-parameters>
             <parameter name="deploymentList" type="List"><description>Maps: deploymentId, repositoryId,
-                environmentId, environment, commitId, refName, componentName, statusId (requested, waiting-pipeline,
+                environmentId, environment, commitId, refName, componentName, statusId, statusCode (requested, waiting-pipeline,
                 waiting-approval, deploying, deployed, failed, refused, cancelled), pipelineRunId, runNum,
-                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, deployResult (the
-                target's answer as JSON), errorText (a maintainer's only: it may hold the target's own words),
+                requestedByUserId, approvalRequired, approvedByUserId, approvedDate, refusedByUserId, decidedDate, decisionNote (a maintainer's only),
+                leaseId (for a maintainer and who may approve it), deployResult (the
+                target's answer as JSON: its status, component and commitId, and for a maintainer its problems, instances
+                and actions), errorText (a maintainer's only: it may hold the target's own words),
                 createdDate, startedDate, finishedDate</description></parameter>
             <parameter name="deploymentCount" type="Integer"><description>All that match</description></parameter>
         </out-parameters>
@@ -569,6 +585,18 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="canDecide" type="Boolean"/>
             <parameter name="canCancel" type="Boolean"/>
         </out-parameters>
+    </service>
+    <service verb="find" noun="GitDeploymentDeciders" type="rust" location="moqui_git::ci::service::deploys::find_git_deployment_deciders">
+        <description>Which of userIds decide a deployment, by the rule decide#GitDeployment holds its caller to (never who
+            asked for it; members of the approver group its environment names, or of a managed instances' environment's,
+            as they are now; and from whom the application that keeps the repository takes a decision, check#GitRestWrite's
+            deployment.approver), whatever state it is in. For an application that offers the decision: authorization
+            disabled only, as it tells of the rights of others.</description>
+        <in-parameters>
+            <parameter name="deploymentId" required="true"/>
+            <parameter name="userIds" type="List" required="true"/>
+        </in-parameters>
+        <out-parameters><parameter name="userIds" type="List"><description>Those of them who decide it</description></parameter></out-parameters>
     </service>
 
     <!-- ========== usage, and a repository that goes ========== -->

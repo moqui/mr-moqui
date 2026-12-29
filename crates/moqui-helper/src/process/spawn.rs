@@ -60,6 +60,8 @@ pub trait Spawn: Send + Sync {
 #[derive(Clone, Debug)]
 pub struct CommandSpawn {
     pub program: String,
+    /// What it is given in its environment beside the server's own [`KEPT_ENV`].
+    pub env: Vec<(String, std::path::PathBuf)>,
 }
 
 struct ProcessChild(std::process::Child);
@@ -112,6 +114,7 @@ impl Spawn for CommandSpawn {
                 command.env(name, value);
             }
         }
+        command.envs(self.env.iter().map(|(name, value)| (name, value)));
         command
             .args(args)
             .stdin(Stdio::piped())

@@ -284,7 +284,7 @@ fn a_twilio_reply_goes_out_and_its_status_callbacks_come_back_in_any_order() {
         &[("chatRoomId", text(&room)), ("eventSeq", Value::I64(second))],
     );
     assert_eq!(
-        (row["statusEnumId"].as_str(), row["reasonCode"].as_str()),
+        (row["statusId"].as_str(), row["reasonCode"].as_str()),
         ("CdsFailed", "deliveryFailed")
     );
     assert!(row["lastError"].contains("30003"), "{row:?}");

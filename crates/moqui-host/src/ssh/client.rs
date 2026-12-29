@@ -193,19 +193,19 @@ pub(crate) async fn login(config: &SftpConfig, trust: Trust) -> Result<client::H
         trust,
         refused: Arc::clone(&refused),
     };
-    let ssh_config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(600)),
-        // each exchange is a request and its answer (an SFTP call, an exec): Nagle held each small write about 40 ms
-        // for the server's delayed acknowledgement (plans/archive/LoadRunner.md L7)
-        nodelay: true,
-        ..client::Config::default()
-    });
+    let mut ssh_config = client::Config::default();
+    ssh_config.inactivity_timeout = Some(Duration::from_secs(600));
+    // each exchange is a request and its answer (an SFTP call, an exec): Nagle held each small write about 40 ms
+    // for the server's delayed acknowledgement (plans/archive/LoadRunner.md L7)
+    ssh_config.nodelay = true;
+    ssh_config.preferred = super::algorithms::preferred();
+    let ssh_config = Arc::new(ssh_config);
     // the addresses checked are the ones connected to: a name is not looked up again (SEC-TLS-96)
     let (host, port) = (config.host.clone(), config.port);
     let deny_internal = config.deny_internal;
     let addresses = tokio::task::spawn_blocking(move || {
         if deny_internal {
-            moqui_lib::net::public_addresses(&host, port)
+            moqui_lib::net::guarded_addresses(&host, port)
         } else {
             moqui_lib::net::non_link_local_addresses(&host, port)
         }

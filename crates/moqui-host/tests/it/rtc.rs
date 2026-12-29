@@ -38,7 +38,7 @@ use tungstenite::{connect, ClientRequestBuilder, Message, WebSocket};
 type Ws = WebSocket<MaybeTlsStream<TcpStream>>;
 
 const CALLEE: &str = "rtc.callee";
-const PASSWORD: &str = "Rtc-callee-77!";
+const PASSWORD: &str = "Lagoon-quartz-77!";
 
 pub(crate) fn open_socket(address: SocketAddr, cookie: &str) -> Ws {
     let uri: tungstenite::http::Uri = format!("ws://{address}/notws").parse().unwrap();
@@ -55,7 +55,10 @@ fn read_frames(ws: &mut Ws) -> Vec<Json> {
         match ws.read() {
             Ok(Message::Text(text)) => {
                 let value: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
-                if value.get("rtc").is_some() {
+                let to_user = value["topic"]
+                    .as_str()
+                    .is_some_and(|topic| topic.starts_with("chatUser:"));
+                if value.get("rtc").is_some() || to_user {
                     frames.push(value);
                 }
             }
@@ -279,11 +282,26 @@ pub(crate) fn run_until(peers: &mut [&mut Peer], wait: Duration, done: impl Fn(&
     false
 }
 
+/// The caller opens a call through Comms. Its target and block checks are services under that
+/// screen. Creating test accounts and driving internal media operations are separate fixtures.
+pub(crate) fn with_call_screen<T>(name: &str, body: impl FnOnce() -> T) -> T {
+    if matches!(
+        name,
+        "org.moqui.call.CallServices.start#Call"
+            | "org.moqui.call.CallRecordingServices.start#Recording"
+            | "org.moqui.call.CallRecordingServices.stop#Recording"
+    ) {
+        crate::common::through_screen("component://basic-comms/screen/BasicComms.xml", body)
+    } else {
+        body()
+    }
+}
+
 pub(crate) fn call(name: &str, parameters: &[(&str, Value)]) -> std::collections::BTreeMap<String, Value> {
     let parameters = parameters.iter().map(|(k, v)| ((*k).to_string(), v.clone())).collect();
     let _authz =
         moqui_core::context::ExecutionContext::with_current(moqui_core::context::ExecutionContext::disable_authz);
-    let out = moqui_core::service::sync(name, &parameters).unwrap();
+    let out = with_call_screen(name, || moqui_core::service::sync(name, &parameters)).unwrap();
     moqui_core::context::ExecutionContext::with_current(|ec| {
         assert!(ec.message().errors().is_empty(), "{name}: {:?}", ec.message().errors());
     });
@@ -311,7 +329,7 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
     assert!(gate.server.rtc_address().is_some(), "the media socket is up");
     let factory = std::sync::Arc::clone(gate.server.factory());
 
-    let (call_id, caller_leg, callee_leg) = {
+    let (call_id, caller_leg, callee_leg, callee_id) = {
         let context = factory.new_context();
         let _entered = context.enter();
         let created = call(
@@ -344,7 +362,12 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
             "org.moqui.call.CallServices.answer#Call",
             &[("callSessionId", Value::string(&call_id))],
         );
-        (call_id, text(&started, "callLegId"), text(&answered, "callLegId"))
+        (
+            call_id,
+            text(&started, "callLegId"),
+            text(&answered, "callLegId"),
+            callee,
+        )
     };
     assert!(!call_id.is_empty() && !caller_leg.is_empty() && !callee_leg.is_empty());
 
@@ -353,7 +376,29 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
     factory.flush_sessions().unwrap();
     let mut john = Peer::new(open_socket(http, &john_cookie), &call_id, &caller_leg);
     let mut callee = Peer::new(open_socket(http, &callee_cookie), &call_id, &callee_leg);
+    let own_topic = format!("chatUser:{callee_id}");
+    callee
+        .ws
+        .send(Message::Text(format!("subscribe:{own_topic}").into()))
+        .unwrap();
     john.join();
+    // john's media connects before the callee joins
+    let connected = run_until(&mut [&mut john], Duration::from_secs(10), |p| {
+        p[0].frame("connected").is_some()
+    });
+    assert!(connected, "john connects alone: {:?}", john.frames);
+    assert_eq!(john.frame("joined").map(|f| f["generation"].clone()), Some(json!(1)));
+    // and he mutes himself and raises his hand before they do; his own page hears his place in the order
+    john.send(json!({"rtc": "mute", "id": 2, "audioMuted": true, "cameraOff": true}));
+    john.send(json!({"rtc": "hand", "id": 3, "raised": true}));
+    let numbered = run_until(&mut [&mut john], Duration::from_secs(5), |p| {
+        p[0].frame("hand").is_some()
+    });
+    let own = john.frame("hand").cloned().unwrap_or_default();
+    assert!(
+        numbered && own["raised"] == json!(true) && own["handOrder"] == json!(1) && own["from"].is_null(),
+        "{own}"
+    );
     callee.join();
     let flowed = run_until(&mut [&mut john, &mut callee], Duration::from_secs(10), |p| {
         p.iter().all(|p| p.received >= 20)
@@ -363,8 +408,24 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
         "audio both ways: john {} callee {}; frames {:?} {:?}",
         john.received, callee.received, john.frames, callee.frames
     );
-    assert_eq!(john.frame("joined").map(|f| f["generation"].clone()), Some(json!(1)));
-    assert!(john.frame("connected").is_some());
+    // and so is what john had said of himself
+    let said = |kind: &str| {
+        let of_john = |f: &&Json| f["rtc"] == json!(kind) && f["from"] == json!(caller_leg);
+        callee.frames.iter().find(of_john).cloned().unwrap_or_default()
+    };
+    assert_eq!(said("mute")["audioMuted"], json!(true), "{:?}", callee.frames);
+    assert_eq!(
+        (&said("hand")["raised"], &said("hand")["handOrder"]),
+        (&json!(true), &json!(1))
+    );
+    // the callee, who joined after john connected, is told so
+    assert!(
+        callee.frames.iter().any(|f| f["rtc"] == json!("participant")
+            && f["callLegId"] == json!(caller_leg)
+            && f["connected"] == json!(true)),
+        "john's connection told to the callee: {:?}",
+        callee.frames
+    );
     assert!(callee
         .frames
         .iter()
@@ -429,6 +490,23 @@ fn a_direct_call_over_the_socket_and_the_media_port() {
         p[1].frame("ended").is_some()
     });
     assert!(ended, "callee frames {:?}", callee.frames);
+    // and as a member of the call's room, that none goes on there any more
+    let room_call = |frames: &[Json]| {
+        frames
+            .iter()
+            .map(|f| &f["message"])
+            .find(|m| m["type"] == json!("roomCall"))
+            .cloned()
+    };
+    run_until(&mut [&mut callee], Duration::from_secs(5), |p| {
+        room_call(&p[0].frames).is_some()
+    });
+    let told = room_call(&callee.frames).unwrap_or_else(|| panic!("no roomCall push: {:?}", callee.frames));
+    assert_eq!(
+        (&told["callSessionId"], &told["inCount"]),
+        (&Json::Null, &json!(0)),
+        "{told}"
+    );
     let state = {
         let context = factory.new_context();
         let _entered = context.enter();

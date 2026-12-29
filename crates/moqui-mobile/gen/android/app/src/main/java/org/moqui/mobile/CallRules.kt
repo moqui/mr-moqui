@@ -13,18 +13,51 @@ object CallRules {
      *  this account's...), so the phone is not left "in a call". */
     const val JOIN_WATCHDOG_MS = 30_000L
 
-    /** How long a call's end is remembered, for a `ringEnded` that comes before its ring. */
+    /** The same while the page's question for the camera or the microphone is open (Android asks for the unlock first
+     *  on a locked phone): the person has this long to answer it. */
+    const val ASK_WATCHDOG_MS = 120_000L
+
+    /** The longest a ring rings, whatever its push says (the server's longest is minutes too). */
+    const val RING_MAX_MS = 5 * 60_000L
+
+    /** A ring this long past the server's end of it is over whatever time it says is left; an end farther than this from
+     *  the phone's clock says nothing, as that clock is wrong or the ring is late. */
+    const val RING_LATE_MS = 10 * 60_000L
+
+    /** How long a ring's end is remembered, for a `ringEnded` that comes before its ring. */
     const val ENDED_MEMORY_MS = 120_000L
+
+    /** The same for a call that is over for everyone: past [RING_LATE_MS] and [RING_MAX_MS] a ring of it is late. */
+    const val OVER_MEMORY_MS = 30 * 60_000L
+
+    /**
+     * How long a ring's end for [reason] keeps a ring of that call from being shown. A call that is over (`ended`) rings
+     * no more. After any other end the user may be called into it again: such an end counts only for the ring it came
+     * before, so not at all for a call that [rang] here.
+     */
+    fun endedMemory(reason: String, rang: Boolean): Long = when {
+        reason == "ended" -> OVER_MEMORY_MS
+        rang -> 0L
+        else -> ENDED_MEMORY_MS
+    }
 
     /**
      * When a ring received at [now] ends: from `ringSeconds`, the time left when the server sent it (so the phone's
-     * clock does not count), else from the server's `expiresAt`, else after [DEFAULT_RING_MS]. At or before [now] it
-     * is over already.
+     * clock does not count), else from the server's `expiresAt`, else after [DEFAULT_RING_MS]; at most [RING_MAX_MS]. At
+     * or before [now] it is over already.
+     *
+     * [clockOffset] is how far the server's clock was ahead of the phone's when it last answered (`Native.clockOffset`),
+     * null when that is not known. A ring whose `expiresAt` is [RING_LATE_MS] past is over: a push that comes late or
+     * again. It has to be past by the server's clock and by the phone's own, which may have been set since, so a phone
+     * with a wrong clock rings; with no offset known no ring is late.
      */
-    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?): Long {
-        ringSeconds?.toLongOrNull()?.takeIf { it >= 0 }?.let { return now + it * 1000 }
-        expiresAt?.toLongOrNull()?.takeIf { it > 0 }?.let { return it }
-        return now + DEFAULT_RING_MS
+    fun expiresAt(now: Long, ringSeconds: String?, expiresAt: String?, clockOffset: Long? = null): Long {
+        val end = expiresAt?.toLongOrNull()?.takeIf { it > 0 }
+        if (end != null && clockOffset != null && end < now - RING_LATE_MS && end < now + clockOffset - RING_LATE_MS) return now
+        val left = ringSeconds?.toLongOrNull()?.takeIf { it >= 0 }
+        if (left != null) return now + minOf(left, RING_MAX_MS / 1000) * 1000
+        val here = end?.minus(clockOffset ?: 0L)?.takeIf { it in (now - RING_LATE_MS)..(now + RING_LATE_MS) }
+        return minOf(here ?: (now + DEFAULT_RING_MS), now + RING_MAX_MS)
     }
 
     /**
@@ -38,9 +71,54 @@ object CallRules {
         else -> reason != "answered"
     }
 
-    /** Whether an answered call the page has not joined is given up at [now]. */
-    fun watchdogEnds(answered: Boolean, joined: Boolean, answeredAt: Long, now: Long): Boolean =
-        answered && !joined && now - answeredAt >= JOIN_WATCHDOG_MS
+    /** How long an answered call may wait for its page to join, by whether a question to the person is open. */
+    fun joinWait(asking: Boolean): Long = if (asking) ASK_WATCHDOG_MS else JOIN_WATCHDOG_MS
+
+    /** Whether an answered call the page has not joined is given up at [now] ([asking]: [joinWait]). */
+    fun watchdogEnds(answered: Boolean, joined: Boolean, answeredAt: Long, now: Long, asking: Boolean = false): Boolean =
+        answered && !joined && now - answeredAt >= joinWait(asking)
+
+    /** What an Answer does once Android's question for the camera or the microphone is answered ([afterAsked]). */
+    enum class Asked { ANSWER, ANSWER_SOUND, OVER, RING }
+
+    /**
+     * After the question an Answer asked: the call it was pressed for is answered by itself while it [rings] (with
+     * sound alone when a [video] call's camera was refused), the person is told when the call was over by then, and a
+     * question Android took back ([cancelled]: nobody answered it) leaves the ring as it was.
+     */
+    fun afterAsked(rings: Boolean, cancelled: Boolean, video: Boolean, cameraAllowed: Boolean): Asked = when {
+        !rings -> Asked.OVER
+        cancelled -> Asked.RING
+        video && !cameraAllowed -> Asked.ANSWER_SOUND
+        else -> Asked.ANSWER
+    }
+
+    /**
+     * The call the ring screen shows: [shown] while it is one of those that ring ([ringing], the oldest first), else the
+     * first that does. Null: none rings.
+     */
+    fun ringShown(shown: String?, ringing: List<String>): String? = shown?.takeIf { it in ringing } ?: ringing.firstOrNull()
+
+    /** How long the ring screen's buttons take no press once it shows another call. */
+    const val RING_CHANGED_MS = 1_000L
+
+    /**
+     * Until when the ring screen's Answer and Decline take no press, as it draws the call [shown] at [now] where it drew
+     * [drawn] (null: nothing): a press meant for the call before must not be the next one's. [until] is the time as it was,
+     * which a redraw of the same call keeps.
+     */
+    fun ringPressFrom(drawn: String?, shown: String, now: Long, until: Long): Long = when (drawn) {
+        null -> 0L
+        shown -> until
+        else -> now + RING_CHANGED_MS
+    }
+
+    /**
+     * Whether the page's own question for [wanted] is answered No without asking again: a permission the person has just
+     * refused at this call's Answer ([refused]), until the page has joined the call.
+     */
+    fun refusedAtAnswer(refused: Collection<String>, joined: Boolean, wanted: Collection<String>): Boolean =
+        !joined && wanted.any { it in refused }
 
     /** Whether a link with [linkId] and [linkNonce] is the one made for the call [callId] answered here ([callNonce]). */
     fun ownsLink(linkId: String?, linkNonce: String?, callId: String, callNonce: String?, answered: Boolean): Boolean =

@@ -12,7 +12,7 @@ You should have received a copy of the CC0 Public Domain Dedication
 along with this software (see the LICENSE.md file). If not, see
 <http://creativecommons.org/publicdomain/zero/1.0/>.
 -->
-<!-- The Business Case (plans/Dev-HEMP.md 5; Coarchy's Vision, ValueStatements and ViewValueStatements): a component's
+<!-- The Business Case (plans/archive/Dev-HEMP.md 5; Coarchy's Vision, ValueStatements and ViewValueStatements): a component's
     business-case.xml (get#HempBusinessCase): its title and description; its narratives (an Origin Story, the Mission,
     the Vision, or any titled section, in Markdown), each edited in its row, renamed or removed; and its objectives,
     general ones with the detailed under them, each with a priority of its own, edited in its row, a detailed one added
@@ -26,7 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="rootId"/>
     <parameter name="view"/>
 
-    <transition name="updateCase">
+    <transition name="updateCase" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempBusinessCase', {component, rootId, hash: hash || '', title: caseTitle || '', description: caseDescription || ''})
@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BusinessCase#efv8g -->
-    <transition name="setNarrative">
+    <transition name="setNarrative" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('set#HempNarrative', {component, rootId, hash: hash || '', title, text: text || ''})
@@ -44,7 +44,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a new section: a title the case has already is refused, where set#HempNarrative would replace that section's text -->
-    <transition name="addNarrative">
+    <transition name="addNarrative" method="post">
         <actions><script><![CDATA[
             const lib = ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
             const wanted = String(title || '').trim()
@@ -59,7 +59,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- a section's title changed: set#HempNarrative given no text leaves the section's text as it is -->
-    <transition name="renameNarrative">
+    <transition name="renameNarrative" method="post">
         <actions><script><![CDATA[
             const wanted = String(newTitle || '').trim()
             if (!wanted) ec.message.addError('Give the section a title')
@@ -69,14 +69,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="removeNarrative">
+    <transition name="removeNarrative" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('remove#HempNarrative', {component, rootId, hash: hash || '', title})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="createObjective">
+    <transition name="createObjective" method="post">
         <actions><script><![CDATA[
             if (!String(text || '').trim()) ec.message.addError('Write the objective')
             else ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
@@ -86,7 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
         <error-response url="."/>
     </transition>
     <!-- hemp: dev-aide:outline/BusinessCase#ejf91 -->
-    <transition name="updateObjective">
+    <transition name="updateObjective" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js')
                 .write('update#HempObjective', {component, rootId, hash: hash || '', itemId, text: text || '', priority: priority || ''})
@@ -94,14 +94,14 @@ along with this software (see the LICENSE.md file). If not, see
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="deleteItem">
+    <transition name="deleteItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('delete#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
         <default-response url="."/>
         <error-response url="."/>
     </transition>
-    <transition name="restoreItem">
+    <transition name="restoreItem" method="post">
         <actions><script><![CDATA[
             ec.resource.script('component://dev-aide/service/org/moqui/devaide/HempScreens.js').write('restore#HempItem', {component, rootId, hash: hash || '', reference})
             ]]></script></actions>
@@ -131,8 +131,8 @@ along with this software (see the LICENSE.md file). If not, see
     </actions>
     <widgets>
         <section-include name="HempHead" location="component://dev-aide/template/HempParts.xml"/>
-        <container style="row items-center q-mx-sm q-mb-xs">
-            <container style="col">
+        <container style="row items-center q-gutter-x-sm q-mb-xs">
+            <container style="col-xs-12 col-sm">
                 <label text="${caseRead.title || 'Business Case'}" type="h5" style="q-my-none"/>
                 <label text="${hempHead.component}" style="text-caption m-muted"/>
             </container>
@@ -205,8 +205,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </button-menu>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="title"/><field-ref name="text"/></column>
-                        <column><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="title"/><field-ref name="text"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>
             </box-body></container-box>
@@ -232,7 +232,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <field name="itemId" from="id"><default-field><hidden/></default-field></field>
                     <field name="levelText"><default-field title="Objective"><display/></default-field></field>
                     <field name="text">
-                        <conditional-field condition="mayWrite" title="Text"><text-area rows="2" cols="50"/></conditional-field>
+                        <conditional-field condition="mayWrite" title="Text"><text-area rows="1" cols="50" autogrow="true"/></conditional-field>
                         <default-field title="Text"><display/></default-field></field>
                     <field name="priority">
                         <conditional-field condition="mayWrite" title="Priority"><text-line size="8"/></conditional-field>
@@ -264,8 +264,8 @@ along with this software (see the LICENSE.md file). If not, see
                         </container>
                     </default-field></field>
                     <columns type="mobile">
-                        <column><field-ref name="levelText"/><field-ref name="text"/></column>
-                        <column><field-ref name="priority"/><field-ref name="linksText"/><field-ref name="submitButton"/><field-ref name="rowActions"/></column>
+                        <column><field-ref name="levelText"/><field-ref name="text"/><field-ref name="submitButton"/></column>
+                        <column><field-ref name="priority"/><field-ref name="linksText"/><field-ref name="rowActions"/></column>
                     </columns>
                 </form-list>
             </box-body></container-box>

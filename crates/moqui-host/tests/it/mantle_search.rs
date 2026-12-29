@@ -30,7 +30,7 @@ use crate::common::load_data;
 use moqui_core::context::ExecutionContextFactory;
 use moqui_core::driver::DbDriver;
 use moqui_core::transaction::PoolConfig;
-use moqui_host::db::embedded::{EmbeddedCluster, StartOptions, SuperuserPassword};
+use moqui_host::db::embedded::{EmbeddedCluster, StartOptions};
 use moqui_host::LoadFlags;
 use moqui_lib::object::{to_plain_string, Value};
 
@@ -140,22 +140,17 @@ fn mantle_search_callers_on_the_search_facade() {
 
     let flags = LoadFlags {
         data_types: Some(vec!["all".to_string()]),
+        confirm_demo_data: true,
         ..LoadFlags::default()
     };
     load_data(&runtime, &framework, &cluster_dir, &flags);
 
-    // the cluster's superuser password is in the seal.json the load made, not a pgpass file (plans/archive/Sealed-Secrets.md S4)
+    // the cluster's passwords are in the seal.json the load made, not in pgpass files (plans/archive/Sealed-Secrets.md S4)
     let mut options = StartOptions::new(30);
-    options.password = moqui_core::seal::keeper_of(&runtime)
-        .and_then(|keeper| {
-            keeper
-                .bootstrap_secret(moqui_core::seal::secrets::DATASOURCE_PASSWORD)
-                .unwrap()
-        })
-        .map(|value| SuperuserPassword(String::from_utf8(value.to_vec()).unwrap()));
+    options.passwords = crate::common::cluster_passwords(&runtime);
     assert!(
-        options.password.is_some(),
-        "the load kept the cluster's password in seal.json"
+        options.passwords.superuser.is_some() && options.passwords.app.is_some(),
+        "the load kept the cluster's passwords in seal.json"
     );
     let (cluster, driver) = EmbeddedCluster::start_with(&cluster_dir, &options).unwrap();
     let driver: Arc<dyn DbDriver> = Arc::new(driver);
@@ -175,7 +170,7 @@ fn mantle_search_callers_on_the_search_facade() {
     {
         let context = factory.new_context();
         let _entered = context.enter();
-        {
+        let public_posts = {
             let _authz = context.disable_authz();
             the_feed_indexed_everything(&facade);
             projected_inventory();
@@ -184,10 +179,11 @@ fn mantle_search_callers_on_the_search_facade() {
             moqui_core::user::internal_login_user("john.doe").unwrap();
             sales_reports(&day(1), &at(8));
             moqui_core::user::logout().unwrap();
-        }
+            public_forum_posts(&facade)
+        };
         universal_search_results();
         shipped_sales_dashboard(&factory, &day(40), &day(-1));
-        organization_limit();
+        organization_limit(&public_posts);
     }
     drop(store);
     drop(factory);
@@ -306,6 +302,35 @@ fn shipped_sales_dashboard(factory: &Arc<ExecutionContextFactory>, from: &str, t
             .unwrap()
             .iter()
             .any(|field| field["name"] == "month" && field["type"] == "time")));
+}
+
+/// The posts of the public forum categories, which every user may read.
+fn public_forum_posts(facade: &moqui_core::entity::EntityFacade) -> Vec<String> {
+    let ids = |entity: &str, field: &str, value: &str, id: &str| -> Vec<String> {
+        let rows = facade
+            .find(entity)
+            .unwrap()
+            .eq(field, Value::string(value))
+            .list()
+            .unwrap();
+        rows.iter().filter_map(|row| row.get(id).map(to_plain_string)).collect()
+    };
+    ids(
+        "mantle.forum.ForumCategory",
+        "visibilityEnumId",
+        "FcvPublic",
+        "contactListId",
+    )
+    .iter()
+    .flat_map(|list_id| {
+        ids(
+            "mantle.party.communication.CommunicationEvent",
+            "contactListId",
+            list_id,
+            "communicationEventId",
+        )
+    })
+    .collect()
 }
 
 /// No pending feed rows, and every Mantle document type that has records is in its store; the wiki pages carry
@@ -485,7 +510,7 @@ fn universal_search_results() {
     let suggest = call(
         "mantle.search.UniversalSearchServices.search#Universal",
         &[
-            ("q", Value::string("ziziwork ret")),
+            ("q", Value::string("biziwork ret")),
             ("mode", Value::string("autocomplete")),
         ],
     );
@@ -494,7 +519,7 @@ fn universal_search_results() {
         .map(|result| text(result.get("title")))
         .collect();
     assert!(
-        suggested.contains(&"Ziziwork Retail Warehouse".to_string()),
+        suggested.contains(&"Biziwork Retail Warehouse".to_string()),
         "{suggested:?}"
     );
     let parameters: BTreeMap<String, Value> = [("q", Value::string("pump")), ("mode", Value::string("semantic"))]
@@ -517,13 +542,13 @@ fn universal_search_results() {
 
 /// The general search as a user of the retail org: everything found is owned by one of the user's organizations,
 /// and less is found than without the limit.
-fn organization_limit() {
+fn organization_limit(public_posts: &[String]) {
     let search = || {
         call(
             "mantle.GeneralServices.search#MantleFiltered",
             &[
                 ("indexName", Value::string("mantle")),
-                ("queryString", Value::string("Ziziwork")),
+                ("queryString", Value::string("Biziwork")),
                 ("pageSize", Value::I32(100)),
             ],
         )
@@ -586,9 +611,15 @@ fn organization_limit() {
     );
     for result in list(universal.get("results")) {
         let entity_type = text(result.get("entityType"));
-        assert_ne!(entity_type, "MantleCommunicationEvent");
         let attributes = map(result.get("attributes"));
         let key = map(result.get("key"));
+        // a message only from a list everyone reads (the demo community's forum)
+        if entity_type == "MantleCommunicationEvent" {
+            assert!(
+                public_posts.contains(&text(key.get("communicationEventId"))),
+                "{result:?}"
+            );
+        }
         let owners: Vec<String> = ["ownerPartyId", "fromPartyId", "toPartyId"]
             .iter()
             .filter_map(|name| {
@@ -665,7 +696,7 @@ fn universal_search() -> BTreeMap<String, Value> {
     call(
         "mantle.search.UniversalSearchServices.search#Universal",
         &[
-            ("q", Value::string("ziziwork")),
+            ("q", Value::string("biziwork")),
             ("limit", Value::I32(100)),
             ("facets", Value::List(vec![Value::string("entityType")])),
         ],

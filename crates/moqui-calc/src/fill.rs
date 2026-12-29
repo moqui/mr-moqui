@@ -23,6 +23,7 @@
 //! form has no row of data, no value computed from one, and none of the data's texts in the workbook's shared strings.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use moqui_core::context::Error;
 use moqui_core::workbook::ironcalc::base::expressions::lexer::util::get_tokens;
@@ -84,13 +85,30 @@ pub fn new_model(sheet: &str) -> Result<Model<'static>, Error> {
     Ok(model)
 }
 
-/// The model of a stored workbook ([`stored_form`]).
+/// The model of a new document over the data sheet `data`: that sheet, whose rows are the database's and are not typed
+/// in, and an empty one beside it to type in, so a new document is a workbook its author can write in at once.
+///
+/// # Errors
+///
+/// Returns the engine's error for a name a sheet cannot have.
+pub fn new_document(data: &str) -> Result<Model<'static>, Error> {
+    let mut model = new_model(data)?;
+    let own = if data.eq_ignore_ascii_case("Sheet1") {
+        "Sheet2"
+    } else {
+        "Sheet1"
+    };
+    model.add_sheet(own).map_err(engine)?;
+    Ok(model)
+}
+
+/// The model of a stored workbook ([`stored_form`]), its conditional formats not drawn before it is calculated.
 ///
 /// # Errors
 ///
 /// Returns the engine's error for bytes that are not one.
 pub fn open_stored(bytes: &[u8]) -> Result<Model<'static>, Error> {
-    Model::from_bytes(bytes, "en").map_err(engine)
+    moqui_core::workbook::model_of_bytes(bytes)
 }
 
 fn sheet_index(model: &Model<'_>, name: &str) -> Option<u32> {
@@ -526,7 +544,7 @@ pub fn fill(mut model: Model<'static>, sheets: &[SheetRows]) -> Result<Model<'st
             .tables
             .insert(table_name.clone(), table(&table_name, &name, &sheet.columns, rows));
     }
-    Model::from_workbook(workbook, "en").map_err(engine)
+    moqui_core::workbook::model_of(workbook)
 }
 
 fn worksheet_name(workbook: &Workbook, index: u32) -> String {
@@ -539,13 +557,23 @@ fn worksheet_name(workbook: &Workbook, index: u32) -> String {
 
 /// The stored form of a workbook: `model` (as bytes of [`Model::to_bytes`]) with each data sheet (its name and the
 /// data rows it holds) cut back to its header and [`STUB_ROWS`] empty rows, the texts only the data used dropped from
-/// the shared strings, and every formula evaluated over the empty data.
+/// the shared strings, and every formula evaluated over the empty data, for as long as it takes.
 ///
 /// # Errors
 ///
 /// Returns the engine's error.
 pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Error> {
-    let mut model = Model::from_bytes(bytes, "en").map_err(engine)?;
+    stored_form_within(bytes, data, None)
+}
+
+/// [`stored_form`], its evaluation held to `limit` (a room's `calc@max-ms`): past it the formulas not done hold
+/// `#CALC!`.
+///
+/// # Errors
+///
+/// Returns the engine's error.
+pub fn stored_form_within(bytes: &[u8], data: &[(String, usize)], limit: Option<Duration>) -> Result<Vec<u8>, Error> {
+    let mut model = moqui_core::workbook::model_of_bytes(bytes)?;
     let mut emptied = Vec::new();
     let tables = table_names(&data.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>());
     for ((name, rows), table_name) in data.iter().zip(tables) {
@@ -604,7 +632,8 @@ pub fn stored_form(bytes: &[u8], data: &[(String, usize)]) -> Result<Vec<u8>, Er
         }
     }
     workbook.shared_strings = kept;
-    let mut model = Model::from_workbook(workbook, "en").map_err(engine)?;
+    let mut model = moqui_core::workbook::model_of(workbook)?;
+    model.set_evaluation_time_limit(limit);
     model.evaluate();
     Ok(model.to_bytes())
 }

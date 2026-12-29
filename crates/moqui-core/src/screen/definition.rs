@@ -26,7 +26,7 @@ use std::sync::Arc;
 use moqui_lib::node::MNode;
 
 use super::cache::ScreenFacade;
-use crate::context::{Error, ExecutionContextFactory};
+use crate::context::{ComponentInfo, Error, ExecutionContextFactory};
 
 /// Name of the context field a wrapped XML condition sets when it holds.
 pub(crate) const CONDITION_FIELD: &str = "screenConditionResult";
@@ -85,6 +85,32 @@ impl XmlFragment {
 pub struct Actions {
     pub xml: Arc<str>,
     prepared: crate::script::PreparedActions,
+    /// The out-maps of service-calls that a condition, a loop or an earlier return may skip ([`Actions::of_screen`]).
+    skippable: Arc<[String]>,
+}
+
+/// The out-map names, but `context`, of the service-calls that `actions` may pass by: those below its elements, and those
+/// after an element that holds a `return`.
+fn skippable_out_maps(actions: &MNode) -> Vec<String> {
+    fn collect(node: &MNode, passed_by: bool, out: &mut BTreeSet<String>) -> bool {
+        if passed_by && node.name() == "service-call" {
+            out.extend(
+                node.attribute("out-map")
+                    .filter(|name| !name.is_empty() && name != "context"),
+            );
+        }
+        let mut returns = node.name() == "return";
+        for child in node.children() {
+            returns |= collect(&child, true, out);
+        }
+        returns
+    }
+    let mut out = BTreeSet::new();
+    let mut returned = false;
+    for child in actions.children() {
+        returned |= collect(&child, returned, &mut out);
+    }
+    out.into_iter().collect()
 }
 
 impl Actions {
@@ -93,6 +119,16 @@ impl Actions {
         let copy = node.deep_copy();
         copy.set_name("actions");
         Self::from_xml(copy.write_string(), label)
+    }
+
+    /// [`Actions::from_node`] for the actions of a screen or a section: a service-call's out-map is the screen's name, so
+    /// what the request sent under one that the actions may pass by is no value of it. It is null from their start.
+    pub(super) fn of_screen(node: &MNode, label: &str) -> Result<Self, Error> {
+        let actions = Self::from_node(node, label)?;
+        Ok(Self {
+            skippable: skippable_out_maps(node).into(),
+            ..actions
+        })
     }
 
     pub(super) fn from_xml(xml: String, label: &str) -> Result<Self, Error> {
@@ -105,6 +141,7 @@ impl Actions {
         Self {
             xml: xml.into(),
             prepared: crate::script::PreparedActions::default(),
+            skippable: Arc::default(),
         }
     }
 
@@ -121,6 +158,9 @@ impl Actions {
         }
         let _authz = crate::context::ExecutionContext::with_current(crate::context::ExecutionContext::keep_authz);
         let _preview = crate::script::preview::enter()?;
+        for name in self.skippable.iter() {
+            crate::script::drop_request_values(name, |_| Vec::new())?;
+        }
         self.prepared.run(&self.xml, None)
     }
 
@@ -196,6 +236,9 @@ pub struct ParameterDef {
     pub required: bool,
     pub from: Option<String>,
     pub value: Option<String>,
+    /// `required-on-write` of an app root's page parameter: the condition under which a write under the root has to name it
+    /// ([`super::root_parameters`]). None or `false` asks for nothing.
+    pub required_on_write: Option<String>,
 }
 
 impl ParameterDef {
@@ -206,6 +249,10 @@ impl ParameterDef {
             required: node.attribute_is("required", "true"),
             from: node.attribute("from").filter(|text| !text.is_empty()),
             value: node.attribute("value").filter(|text| !text.is_empty()),
+            required_on_write: node
+                .attribute("required-on-write")
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty()),
         })
     }
 }
@@ -296,6 +343,9 @@ pub struct TransitionDef {
     pub name: String,
     /// Lowercase HTTP method, or `any`.
     pub method: String,
+    /// The transition names its `method`. One that does not is `any` too, but takes only what links and forms send
+    /// ([`Self::any_methods`]).
+    pub method_declared: bool,
     /// Location of the screen the transition runs under. A `transition-include` takes the includer.
     pub screen_location: String,
     pub begin_transaction: bool,
@@ -307,6 +357,8 @@ pub struct TransitionDef {
     pub authz_explicit: bool,
     pub parameters: Vec<ParameterDef>,
     pub path_parameters: Vec<String>,
+    /// The transition reads the path names after its own (`allow-extra-path`), however many ([`Self::takes_path_names`]).
+    pub allow_extra_path: bool,
     pub condition: Option<Condition>,
     /// The `service-call` shortcut, compiled on its own. Its script returns when the call leaves an
     /// error, and that return must not skip [`Self::actions`].
@@ -378,6 +430,7 @@ impl TransitionDef {
         Self {
             name: name.to_string(),
             method: if read_only { "any" } else { "post" }.to_string(),
+            method_declared: false,
             screen_location: screen_location.to_string(),
             begin_transaction,
             read_only,
@@ -386,6 +439,7 @@ impl TransitionDef {
             authz_explicit: true,
             parameters: Vec::new(),
             path_parameters: Vec::new(),
+            allow_extra_path: false,
             condition: None,
             service_actions: None,
             actions: None,
@@ -402,6 +456,36 @@ impl TransitionDef {
         }
     }
 
+    /// Whether a request may name `count` path names after the transition's: any number when it says it reads them
+    /// (`allow-extra-path`), else one for each `path-parameter`, and one, a form of the screen, for the `actions` every
+    /// screen has. Another is no page of the transition's: answered as if it were, a cache could take the answer for the
+    /// file the path names (OWASP ASVS 14.2.5), and a rule or limit on the path would not match it (SEC-WEB-81).
+    pub fn takes_path_names(&self, count: usize) -> bool {
+        self.allow_extra_path
+            || count
+                <= self
+                    .path_parameters
+                    .len()
+                    .max((self.implicit == Implicit::Actions).into())
+    }
+
+    /// The methods a transition of method `any` runs for: with `method="any"` written, as the REST transitions that
+    /// dispatch by method have it, those of a REST call too, and with no method only what links and forms send, so a PUT,
+    /// PATCH or DELETE is not a second way to run a form's action (OWASP ASVS 4.1.4; Java runs it for any method).
+    pub fn any_methods(&self) -> &'static [&'static str] {
+        if self.method_declared {
+            &["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+        } else {
+            &["GET", "HEAD", "POST"]
+        }
+    }
+
+    /// Whether a request of `method` (lowercase, a HEAD as the GET it asks about) runs this transition.
+    fn takes(&self, method: &str) -> bool {
+        self.method == method
+            || self.method == "any" && self.any_methods().iter().any(|name| name.eq_ignore_ascii_case(method))
+    }
+
     /// Names of the `parameter` children marked required.
     pub fn required_parameters(&self) -> Vec<&str> {
         self.parameters
@@ -416,11 +500,9 @@ impl TransitionDef {
     fn of(node: &MNode, screen_location: &str, multi_targets: &BTreeSet<String>) -> Result<Self, Error> {
         let name = node.attribute("name").unwrap_or_default();
         let label = format!("{screen_location} transition {name}");
-        let method = node
-            .attribute("method")
-            .map(|text| text.to_ascii_lowercase())
-            .filter(|text| !text.is_empty())
-            .unwrap_or_else(|| "any".to_string());
+        let declared_method = node.attribute("method").filter(|text| !text.is_empty());
+        let method_declared = declared_method.is_some();
+        let method = declared_method.map_or_else(|| "any".to_string(), |text| text.to_ascii_lowercase());
         let mut single_service = None;
         let mut service_actions = None;
         let mut actions = None;
@@ -498,6 +580,7 @@ impl TransitionDef {
         Ok(Self {
             name,
             method,
+            method_declared,
             screen_location: screen_location.to_string(),
             begin_transaction: !node.attribute_is("begin-transaction", "false"),
             read_only,
@@ -511,6 +594,7 @@ impl TransitionDef {
                 .filter_map(|parameter| parameter.attribute("name"))
                 .filter(|text| !text.is_empty())
                 .collect(),
+            allow_extra_path: node.attribute_is("allow-extra-path", "true"),
             condition,
             service_actions,
             actions,
@@ -718,9 +802,12 @@ impl FormChain {
     /// The names of the `field` elements of every level; None when they are not known.
     fn fields(&self) -> Option<BTreeSet<String>> {
         let assembles = |node: &MNode| {
-            node.children()
-                .iter()
-                .any(|child| child.has_name("auto-fields-service") || child.has_name("auto-fields-entity"))
+            node.children().iter().any(|child| {
+                matches!(
+                    &*child.name_rc(),
+                    "auto-fields-service" | "auto-fields-entity" | super::custom_fields::ELEMENT
+                )
+            })
         };
         if self.open || self.levels.iter().flatten().any(assembles) {
             return None;
@@ -1012,7 +1099,7 @@ impl SectionDef {
         }
         let element = node.first_named("actions");
         let actions = match &element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{label} actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{label} actions"))?),
             None => None,
         };
         Ok(Self {
@@ -1121,12 +1208,17 @@ pub struct ScreenDef {
     pub track_artifact_hit: bool,
     pub login_path: Option<String>,
     pub default_menu_title: String,
+    /// `description`: what the screen is for, which an agent's search shows beside its title.
+    pub description: Option<String>,
     pub default_menu_index: Option<i64>,
     pub menu_image: Option<String>,
     pub menu_image_type: String,
     pub screen_theme_type: String,
     /// `density`: `handheld`, or None for the user's density preference. The screens below inherit it in the shell.
     pub density: Option<String>,
+    /// `update-in-place`: after a save answered with this screen again the client draws what changed in the page it shows, and
+    /// does not make the page anew.
+    pub update_in_place: bool,
     /// `ai-opt-out`: an agent's render shows a placeholder in place of the screen's widgets (design-people PE-21); the
     /// root unit's `screen` element carries it to the mode macros.
     pub ai_opt_out: bool,
@@ -1260,16 +1352,20 @@ impl ScreenDef {
     }
 
     /// A transition by name for an HTTP method. A method-specific transition wins over `any`. With no method, as for a
-    /// link, `any` comes first, then `get`, then the first declared; Java finds none there (Parity-Diffs P7-11).
+    /// link, `any` comes first, then `get`, then the first declared; Java finds none there (Parity-Diffs P7-11). A HEAD
+    /// asks for the head of a GET's answer (RFC 9110 9.3.2), so it finds what the GET would.
     pub fn transition(&self, name: &str, method: Option<&str>) -> Option<&TransitionDef> {
-        let method = method.map(str::to_ascii_lowercase).unwrap_or_default();
+        let mut method = method.map(str::to_ascii_lowercase).unwrap_or_default();
+        if method == "head" {
+            method = "get".to_string();
+        }
         self.transitions
             .iter()
             .find(|item| item.name == name && !method.is_empty() && item.method == method)
             .or_else(|| {
-                self.transitions
-                    .iter()
-                    .find(|item| item.name == name && item.method == "any")
+                self.transitions.iter().find(|item| {
+                    item.name == name && item.method == "any" && (method.is_empty() || item.takes(&method))
+                })
             })
             .or_else(|| {
                 self.transitions
@@ -1288,7 +1384,7 @@ impl ScreenDef {
                     return None;
                 }
                 self.transitions.iter().find(|item| {
-                    (item.method == "any" || item.method == method)
+                    item.takes(&method)
                         && item.name.contains(['[', '(', '*', '+', '?', '|', '\\', '.', '{'])
                         && moqui_lib::object::regex_full_match(name, &item.name).unwrap_or(false)
                 })
@@ -1371,8 +1467,8 @@ impl ScreenDef {
             return Err(Error::new(format!("{location} root is {} and not screen", node.name())));
         }
         let extended = apply_screen_extends(factory, &node, location, &mut sources)?;
-        // an app home's widgets (saved-find-pins, recent-records) are written as the sections they stand for, so every
-        // render mode draws them (home_widgets)
+        // an app home's widgets (saved-find-pins, recent-records) and custom-fields are written as the sections they
+        // stand for, so every render mode draws them (home_widgets)
         if super::home_widgets::has_home_widgets(&node) {
             super::home_widgets::expand(&node, location)?;
         }
@@ -1463,12 +1559,12 @@ impl ScreenDef {
 
         let always_element = node.first_named("always-actions");
         let always_actions = match &always_element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{location} always-actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{location} always-actions"))?),
             None => None,
         };
         let pre_element = node.first_named("pre-actions");
         let pre_actions = match &pre_element {
-            Some(actions) => Some(Actions::from_node(actions, &format!("{location} pre-actions"))?),
+            Some(actions) => Some(Actions::of_screen(actions, &format!("{location} pre-actions"))?),
             None => None,
         };
 
@@ -1664,6 +1760,10 @@ impl ScreenDef {
             track_artifact_hit: !node.attribute_is("track-artifact-hit", "false"),
             login_path: node.attribute("login-path").filter(|text| !text.is_empty()),
             default_menu_title,
+            description: node
+                .attribute("description")
+                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|text| !text.is_empty()),
             default_menu_index: int_attr("default-menu-index"),
             menu_image: node.attribute("menu-image").filter(|text| !text.is_empty()),
             menu_image_type: node
@@ -1678,6 +1778,7 @@ impl ScreenDef {
                 .attribute("density")
                 .map(|text| text.trim().to_string())
                 .filter(|text| !text.is_empty()),
+            update_in_place: node.attribute_is("update-in-place", "true"),
             ai_opt_out: node.attribute("ai-opt-out").is_some_and(|text| text.trim() == "true"),
             render_modes,
             text_locations: text_locations(node),
@@ -1883,6 +1984,52 @@ pub(super) fn merged_screen(
     Ok(node)
 }
 
+/// The path, in the component at the directory `component`, of its `screen-extend` of the screen at `location`: the full
+/// one (`screen-extend/example/screen/Gallery/ExampleDetail.xml`), or the short one, the path under the screen's own
+/// `screen` directory (`screen-extend/Gallery/ExampleDetail.xml`), where only that is there. The render reads this
+/// file, so whatever writes an extension writes this one: a full one made beside a short one hides it. A file an overlay
+/// ([`super::overlay`]) stands at is there.
+#[must_use]
+pub fn screen_extend_path(component: &Path, location: &str) -> String {
+    let after_scheme = location.split_once("://").map_or(location, |(_, rest)| rest);
+    let full = format!("screen-extend/{}", after_scheme.trim_start_matches('/'));
+    let is_there = |path: &str| {
+        let file = component.join(path);
+        file.is_file() || super::overlay::text_of(&file.to_string_lossy()).is_some()
+    };
+    after_scheme
+        .split_once("/screen/")
+        .map(|(_, after)| format!("screen-extend/{after}"))
+        .filter(|short| !is_there(&full) && is_there(short))
+        .unwrap_or(full)
+}
+
+/// The locations of the screens that the `screen-extend` file at `location` extends, [`screen_extend_path`] the other way
+/// round: the one its full path names, else, at a short path, the screen at that path under `screen` in each of
+/// `components`. One that the file's component extends at the full path is left out, since that file is read in its place.
+#[must_use]
+pub fn extended_screens(components: &[ComponentInfo], location: &str) -> Vec<String> {
+    let Some((own, rest)) = location.split_once("/screen-extend/") else {
+        return Vec::new();
+    };
+    let own = own.strip_prefix("component://").unwrap_or(own);
+    let named = |name: &str| components.iter().find(|component| component.name == name);
+    if let Some((name, path)) = rest.split_once('/') {
+        if named(name).is_some_and(|component| component.location.join(path).is_file()) {
+            return vec![format!("component://{rest}")];
+        }
+    }
+    let read_in_its_place = |extended: &ComponentInfo| {
+        let full = format!("screen-extend/{}/screen/{rest}", extended.name);
+        named(own).is_some_and(|component| component.location.join(full).is_file())
+    };
+    components
+        .iter()
+        .filter(|component| component.location.join("screen").join(rest).is_file() && !read_in_its_place(component))
+        .map(|component| format!("component://{}/screen/{rest}", component.name))
+        .collect()
+}
+
 fn apply_screen_extends(
     factory: &ExecutionContextFactory,
     screen: &MNode,
@@ -1904,12 +2051,9 @@ fn apply_screen_extends(
         if !directory.is_dir() && !overlaid_here {
             continue;
         }
-        let mut found = full.clone();
-        if !found.is_file() && overlaid(&found).is_none() {
-            if let Some(after) = after_screen {
-                found = directory.join(after);
-            }
-        }
+        let found = component
+            .location
+            .join(screen_extend_path(&component.location, location));
         if let Some(text) = overlaid(&found) {
             // a source, as a file is: what stands at an overlay's text is known by it (sri::active_overlaid)
             sources.push(Source {

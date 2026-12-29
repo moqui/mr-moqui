@@ -23,13 +23,16 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use crate::dialect::Dialect;
-use crate::model::{EntityDefinition, EntityModel, FieldDefinition, IndexDefinition, Relationship};
+use crate::model::{
+    EntityDefinition, EntityModel, FieldDefinition, IndexDefinition, IndexMethod, IndexOperator, Relationship,
+};
 
 use super::condition::{fts_config, Column, Condition, FieldRef, LimitOffset, OrderBy, Writer};
 use super::ident::{
     clip_length, clip_name, is_mysql, is_sqlite, physical_column_name, physical_name, placeholders, quote_column,
     quote_ident as quote_alias, quote_list, quote_physical_ident as quote_ident, shrink_name,
 };
+use super::json::{json_column, merge_expression, selected_key};
 use super::Statement;
 
 /// The row lock a select takes until the transaction ends.
@@ -308,21 +311,30 @@ fn write_from(out: &mut Writer<'_>, entity: &EntityDefinition, shadows: &[TableS
     Ok(())
 }
 
-/// The column a field name maps to on a plain entity, and whether it is text.
-pub(crate) fn entity_column(entity: &EntityDefinition, dialect: &Dialect, field: &FieldRef) -> Column {
+/// The column a field name maps to on a plain entity, and whether it is text. A name such as `customFields.severity` is a
+/// key of a json field ([`EntityDefinition::json_key`]).
+pub(crate) fn entity_column(entity: &EntityDefinition, dialect: &Dialect, field: &FieldRef) -> Result<Column, Error> {
     if field.expr.is_some() || field.entity_alias.is_some() {
-        return Column::plain(dialect, field);
+        return Ok(Column::plain(dialect, field));
     }
-    match entity.field(&field.name) {
+    Ok(match entity.field(&field.name) {
         Some(definition) => Column {
             sql: quote_column(dialect, &definition.column_name),
             text: Some(definition.is_text()),
             java_type: entity.java_type_of(&field.name).map(str::to_string),
             fts: (definition.field_type == FTS_TYPE)
                 .then(|| quote_ident(dialect, &fts_column_name(definition, dialect))),
+            json: None,
         },
-        None => Column::plain(dialect, field),
-    }
+        None => match entity.json_key(&field.name)? {
+            Some(key) => json_column(dialect, &quote_column(dialect, column_name(entity, key.field())), &key)?,
+            None => Column::plain(dialect, field),
+        },
+    })
+}
+
+fn is_json(entity: &EntityDefinition, name: &str) -> bool {
+    entity.field(name).is_some_and(FieldDefinition::is_json)
 }
 
 fn column_name<'a>(entity: &'a EntityDefinition, name: &'a str) -> &'a str {
@@ -376,7 +388,8 @@ pub fn supports_insert_rows(dialect: &Dialect) -> bool {
 }
 
 /// `UPDATE table SET col = ? WHERE ...`. The caller binds the `SET` values, then the statement's
-/// params. An empty condition omits `WHERE`.
+/// params. An empty condition omits `WHERE`. A json column is not replaced: its value is a merge patch of the keys to
+/// change, put on what the row holds when the statement runs ([`merge_expression`]).
 pub fn update(
     entity: &EntityDefinition,
     dialect: &Dialect,
@@ -394,11 +407,16 @@ pub fn update(
         if index > 0 {
             out.push(", ");
         }
-        out.push(&quote_column(dialect, column_name(entity, column)));
+        let quoted = quote_column(dialect, column_name(entity, column));
+        out.push(&quoted);
         out.push(" = ");
-        out.push(dialect.placeholder);
+        if is_json(entity, column) {
+            out.push(&merge_expression(dialect, &quoted, dialect.placeholder)?);
+        } else {
+            out.push(dialect.placeholder);
+        }
     }
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -407,7 +425,7 @@ pub fn delete(entity: &EntityDefinition, dialect: &Dialect, condition: Option<&C
     let mut out = Writer::new(dialect);
     out.push("DELETE FROM ");
     out.push(&quote_ident(dialect, &entity.table_name));
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &[])?;
     Ok(out.finish())
 }
 
@@ -475,9 +493,9 @@ pub fn select_with(
                 selected.push(FieldRef::new(&order.field.name));
             }
         }
-        out.push(&select_list(entity, dialect, &selected));
+        out.push(&select_list(entity, dialect, &selected)?);
     } else {
-        out.push(&select_list(entity, dialect, fields));
+        out.push(&select_list(entity, dialect, fields)?);
     }
     out.push(" FROM ");
     write_from(&mut out, entity, &options.shadows)?;
@@ -486,12 +504,12 @@ pub fn select_with(
 
 /// `SELECT <fields> FROM <table>` of a select that is not distinct, the part of [`select_with`] that does not change
 /// with the condition. Empty `fields` selects every field. For [`select_with_head`].
-pub fn select_head(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> String {
+pub fn select_head(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> Result<String, Error> {
     let mut head = String::from("SELECT ");
-    head.push_str(&select_list(entity, dialect, fields));
+    head.push_str(&select_list(entity, dialect, fields)?);
     head.push_str(" FROM ");
     head.push_str(&quote_ident(dialect, &entity.table_name));
-    head
+    Ok(head)
 }
 
 /// [`select_with`] after a [`select_head`] of the same entity and dialect, so a find that renders the same columns again
@@ -528,8 +546,15 @@ fn select_tail(
     page: LimitOffset,
     options: &SelectOptions,
 ) -> Result<Statement, Error> {
-    where_clause(&mut out, entity, condition)?;
-    let columns = |field: &FieldRef| Ok(entity_column(entity, dialect, field));
+    where_clause(&mut out, entity, condition, &options.shadows)?;
+    let columns = |field: &FieldRef| {
+        let mut column = entity_column(entity, dialect, field)?;
+        // a distinct select is ordered by what it selects, a json key's whole value
+        if options.distinct && column.json.take().is_some() {
+            column.sql = selected_key(dialect, column.sql, field, order_by, false);
+        }
+        Ok(column)
+    };
     out.order_by(order_by, page.is_set(), &columns)?;
     out.page(page);
     lock_rows(&mut out, options.lock);
@@ -551,14 +576,20 @@ pub(crate) fn lock_rows(out: &mut Writer<'_>, lock: Lock) {
     out.push(text);
 }
 
-fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> String {
+fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]) -> Result<String, Error> {
     let all: Vec<FieldRef>;
     let fields = if fields.is_empty() {
         // Not with a `text-fts` field: its table has the generated full-text column, which is no field.
-        if entity.fields.iter().all(|field| {
-            physical_column_name(dialect, &field.column_name) == field.name && field.field_type != FTS_TYPE
-        }) {
-            return "*".to_string();
+        // Nor with a vector field: its columns are no fields either, and a vector is large. Nor with a json field: the
+        // index of one of its keys can have a generated column.
+        if entity.vectors.is_empty()
+            && entity.fields.iter().all(|field| {
+                physical_column_name(dialect, &field.column_name) == field.name
+                    && field.field_type != FTS_TYPE
+                    && !field.is_json()
+            })
+        {
+            return Ok("*".to_string());
         }
         all = entity.fields.iter().map(|field| FieldRef::new(&field.name)).collect();
         &all
@@ -570,9 +601,12 @@ fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]
         if index > 0 {
             sql.push_str(", ");
         }
-        let column = entity_column(entity, dialect, field);
+        let column = entity_column(entity, dialect, field)?;
         sql.push_str(&column.sql);
-        if field.expr.is_none()
+        if let Some(name) = entity.json_key(&field.name)?.map(|key| key.name()) {
+            sql.push_str(" AS ");
+            sql.push_str(&quote_alias(dialect, &name));
+        } else if field.expr.is_none()
             && field.entity_alias.is_none()
             && physical_column_name(dialect, column_name(entity, &field.name)) != field.name
         {
@@ -580,7 +614,7 @@ fn select_list(entity: &EntityDefinition, dialect: &Dialect, fields: &[FieldRef]
             sql.push_str(&quote_alias(dialect, &field.name));
         }
     }
-    sql
+    Ok(sql)
 }
 
 /// `SELECT COUNT(*) FROM table WHERE ...`. No `ORDER BY` and no limit.
@@ -609,26 +643,33 @@ pub fn count_with(
     if wrapped {
         let fields: Vec<FieldRef> = options.fields.iter().map(FieldRef::new).collect();
         out.push("SELECT COUNT(*) FROM (SELECT DISTINCT ");
-        out.push(&select_list(entity, dialect, &fields));
+        out.push(&select_list(entity, dialect, &fields)?);
     } else {
         out.push("SELECT COUNT(*)");
     }
     out.push(" FROM ");
     write_from(&mut out, entity, &options.shadows)?;
-    where_clause(&mut out, entity, condition)?;
+    where_clause(&mut out, entity, condition, &options.shadows)?;
     if wrapped {
         out.push(") TEMP_NAME");
     }
     Ok(out.finish())
 }
 
-fn where_clause(out: &mut Writer<'_>, entity: &EntityDefinition, condition: Option<&Condition>) -> Result<(), Error> {
+/// ` WHERE ` and `condition` on the rows of `entity`'s table, or nothing. A table another entity has in it is read as
+/// `shadows` have it.
+pub(crate) fn where_clause(
+    out: &mut Writer<'_>,
+    entity: &EntityDefinition,
+    condition: Option<&Condition>,
+    shadows: &[TableShadow],
+) -> Result<(), Error> {
     let Some(condition) = condition else {
         return Ok(());
     };
     let dialect = out.dialect;
-    let columns = |field: &FieldRef| Ok(entity_column(entity, dialect, field));
-    let mut inner = Writer::new(dialect);
+    let columns = |field: &FieldRef| entity_column(entity, dialect, field);
+    let mut inner = Writer::reading(dialect, Some(&entity.table_name), shadows);
     inner.condition(condition, &columns)?;
     let rendered = inner.finish();
     if !rendered.sql.is_empty() {
@@ -645,7 +686,9 @@ pub fn supports_upsert(dialect: &Dialect) -> bool {
 }
 
 /// Insert, or update the given columns on a primary key conflict, in one statement. Postgres and SQLite write
-/// `ON CONFLICT (pk) DO UPDATE SET`, MySQL `ON DUPLICATE KEY UPDATE`; see [`supports_upsert`].
+/// `ON CONFLICT (pk) DO UPDATE SET`, MySQL `ON DUPLICATE KEY UPDATE`; see [`supports_upsert`]. A json column of a row that
+/// is there is merged as [`update`] merges it; its value is also what a new row gets, so it has no null keys and cannot
+/// remove one.
 pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &[&str]) -> Result<String, Error> {
     if !supports_upsert(dialect) {
         return Err(Error::new(format!("database {} has no upsert statement", dialect.name)));
@@ -660,12 +703,11 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
         .iter()
         .copied()
         .filter(|column| !pk_owned.contains(column) && !entity.field(column).is_some_and(|f| f.is_creation_stamp()))
-        .map(|column| column_name(entity, column))
         .collect();
     if is_mysql(dialect) {
         sql.push_str(" ON DUPLICATE KEY UPDATE ");
         let targets: Vec<&str> = if updates.is_empty() {
-            vec![column_name(entity, pk.first().copied().unwrap_or(first_column))]
+            vec![pk.first().copied().unwrap_or(first_column)]
         } else {
             updates
         };
@@ -673,11 +715,15 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
             if index > 0 {
                 sql.push_str(", ");
             }
-            let quoted = quote_column(dialect, column);
+            let quoted = quote_column(dialect, column_name(entity, column));
             sql.push_str(&quoted);
-            sql.push_str(" = VALUES(");
-            sql.push_str(&quoted);
-            sql.push(')');
+            sql.push_str(" = ");
+            let given = format!("VALUES({quoted})");
+            sql.push_str(&if is_json(entity, column) {
+                merge_expression(dialect, &quoted, &given)?
+            } else {
+                given
+            });
         }
         return Ok(sql);
     }
@@ -700,10 +746,16 @@ pub fn insert_or_update(entity: &EntityDefinition, dialect: &Dialect, columns: &
         if index > 0 {
             sql.push_str(", ");
         }
-        let quoted = quote_column(dialect, column);
+        let quoted = quote_column(dialect, column_name(entity, column));
         sql.push_str(&quoted);
-        sql.push_str(" = EXCLUDED.");
-        sql.push_str(&quoted);
+        sql.push_str(" = ");
+        let given = format!("EXCLUDED.{quoted}");
+        sql.push_str(&if is_json(entity, column) {
+            let stored = format!("{}.{quoted}", quote_ident(dialect, &entity.table_name));
+            merge_expression(dialect, &stored, &given)?
+        } else {
+            given
+        });
     }
     Ok(sql)
 }
@@ -908,14 +960,77 @@ pub fn fts_column_name(field: &FieldDefinition, dialect: &Dialect) -> String {
     format!("{}_tsv", physical_column_name(dialect, &field.column_name))
 }
 
+/// Whether the database is Postgres, under any profile named for it.
+fn is_postgres(dialect: &Dialect) -> bool {
+    dialect.name.to_ascii_lowercase().starts_with("postgres")
+}
+
+/// Whether `dialect` makes a partial index: Postgres and SQLite.
+fn has_partial_indexes(dialect: &Dialect) -> bool {
+    is_postgres(dialect) || is_sqlite(dialect)
+}
+
+/// Whether `index` is unique as `dialect` makes it. `use-indexes-unique="false"` makes a unique index a plain one, as
+/// Java's `createIndexes`. So does a condition where there are no partial indexes: over every row it would refuse rows
+/// the condition leaves out.
+#[must_use]
+pub fn index_is_unique(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    index.unique && dialect.use_indexes_unique && (index.conditions.is_empty() || has_partial_indexes(dialect))
+}
+
+/// Whether `dialect` makes `index` at all: a `gin` index is of Postgres only, and a btree over a whole JSON document, all
+/// another database could make of it, would answer no find.
+#[must_use]
+pub fn index_applies(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    index.method != IndexMethod::Gin || is_postgres(dialect)
+}
+
+/// Whether `dialect` makes `index` with its condition, over part of the rows.
+#[must_use]
+pub fn index_is_partial(index: &IndexDefinition, dialect: &Dialect) -> bool {
+    !index.conditions.is_empty() && has_partial_indexes(dialect)
+}
+
+/// What [`create_index`] gives `index` on `dialect` besides its key, as the catalog query of the schema comparison
+/// writes it after the key columns: the included columns, the method, `nulls-equal` and that it is partial. The
+/// condition itself is not compared, since the database rewrites its text.
+#[must_use]
+pub fn index_marks(entity: &EntityDefinition, index: &IndexDefinition, dialect: &Dialect) -> Vec<String> {
+    let mut marks = Vec::new();
+    if !is_postgres(dialect) {
+        return marks;
+    }
+    for name in &index.include {
+        let column = physical_column_name(dialect, column_name(entity, name));
+        marks.push(format!("<include {column}>"));
+    }
+    match index.method {
+        IndexMethod::Btree => {}
+        IndexMethod::Brin => marks.push("<brin>".to_string()),
+        IndexMethod::Gin => marks.push("<gin>".to_string()),
+    }
+    if index.nulls_equal && index_is_unique(index, dialect) {
+        marks.push("<nulls equal>".to_string());
+    }
+    if index_is_partial(index, dialect) {
+        marks.push("<partial>".to_string());
+    }
+    marks
+}
+
 /// `CREATE [UNIQUE] INDEX name ON table (fields)`. The name is written as defined, as Java does.
+///
+/// On Postgres also its `method`, `include-field`, `nulls-equal` (`NULLS NOT DISTINCT`, Postgres 15 and later) and
+/// conditions; SQLite takes the conditions. Elsewhere the index is made without what the database lacks
+/// ([`index_is_unique`]). `DESC` is written for Postgres, MySQL and SQLite.
 pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect: &Dialect) -> Result<String, Error> {
     if index.fields.is_empty() {
         return Err(Error::new(format!("index {} has no fields", index.name)));
     }
+    let postgres = is_postgres(dialect);
     let mut sql = String::from("CREATE ");
-    // As Java's `createIndexes`: `use-indexes-unique="false"` makes a unique index a plain one.
-    if index.unique && dialect.use_indexes_unique {
+    let unique = index_is_unique(index, dialect);
+    if unique {
         sql.push_str("UNIQUE ");
         if dialect.use_indexes_unique_where_not_null {
             sql.push_str("WHERE NOT NULL ");
@@ -925,11 +1040,159 @@ pub fn create_index(entity: &EntityDefinition, index: &IndexDefinition, dialect:
     sql.push_str(&quote_ident(dialect, &index.name));
     sql.push_str(" ON ");
     sql.push_str(&quote_ident(dialect, &entity.table_name));
+    if !index_applies(index, dialect) {
+        return Err(Error::new(format!(
+            "index {} is a gin index, which database {} has no form of",
+            index.name, dialect.name
+        )));
+    }
+    match index.method {
+        IndexMethod::Btree => {}
+        IndexMethod::Brin if postgres => sql.push_str(" USING brin"),
+        IndexMethod::Brin => {}
+        IndexMethod::Gin => sql.push_str(" USING gin"),
+    }
     sql.push_str(" (");
-    let columns: Vec<&str> = index.fields.iter().map(|name| column_name(entity, name)).collect();
-    sql.push_str(&quote_list(dialect, &columns));
+    let orders = postgres || is_mysql(dialect) || is_sqlite(dialect);
+    for (at, name) in index.fields.iter().enumerate() {
+        if at > 0 {
+            sql.push_str(", ");
+        }
+        sql.push_str(&quote_column(dialect, column_name(entity, name)));
+        if index.method == IndexMethod::Gin {
+            sql.push_str(" jsonb_path_ops");
+        }
+        if orders && index.descending.contains(name) {
+            sql.push_str(" DESC");
+        }
+    }
     sql.push(')');
+    if postgres && !index.include.is_empty() {
+        let columns: Vec<&str> = index.include.iter().map(|name| column_name(entity, name)).collect();
+        sql.push_str(" INCLUDE (");
+        sql.push_str(&quote_list(dialect, &columns));
+        sql.push(')');
+    }
+    if postgres && unique && index.nulls_equal {
+        sql.push_str(" NULLS NOT DISTINCT");
+    }
+    if index_is_partial(index, dialect) {
+        for (at, condition) in index.conditions.iter().enumerate() {
+            sql.push_str(if at == 0 { " WHERE " } else { " AND " });
+            sql.push_str(&quote_column(dialect, column_name(entity, &condition.field_name)));
+            match condition.operator {
+                IndexOperator::IsNull => sql.push_str(" IS NULL"),
+                IndexOperator::IsNotNull => sql.push_str(" IS NOT NULL"),
+                IndexOperator::Equals => push_literal(&mut sql, " = ", &condition.value),
+                IndexOperator::NotEquals => push_literal(&mut sql, " <> ", &condition.value),
+            }
+        }
+    }
     Ok(sql)
+}
+
+/// A literal of an index condition, quoted: the column's type reads it. The model refuses a value with a backslash or a
+/// control character.
+fn push_literal(sql: &mut String, operator: &str, value: &str) {
+    sql.push_str(operator);
+    sql.push('\'');
+    sql.push_str(&value.replace('\'', "''"));
+    sql.push('\'');
+}
+
+/// The relationships of `entity` whose foreign key gets an index of its own on `dialect`. One is left out when the
+/// primary key, a declared index or another foreign key's index already starts with the key's columns in their order:
+/// that index answers the same finds. A partial, brin or descending index does not count.
+#[must_use]
+pub fn foreign_key_indexes<'a>(entity: &'a EntityDefinition, dialect: &Dialect) -> Vec<&'a Relationship> {
+    if !dialect.use_indexes || !dialect.use_foreign_key_indexes {
+        return Vec::new();
+    }
+    let keys: Vec<(&Relationship, Vec<&str>)> = entity
+        .relationships
+        .iter()
+        .filter(|relationship| require_foreign_key(entity, relationship).is_ok())
+        .map(|relationship| {
+            let columns = relationship
+                .key_pairs
+                .iter()
+                .map(|(source, _)| source.as_str())
+                .collect();
+            (relationship, columns)
+        })
+        .collect();
+    let mut leading: Vec<Vec<&str>> = vec![entity.pk_field_names()];
+    leading.extend(
+        entity
+            .indexes
+            .iter()
+            .filter(|index| {
+                index.conditions.is_empty() && index.descending.is_empty() && index.method == IndexMethod::Btree
+            })
+            .map(|index| index.fields.iter().map(String::as_str).collect()),
+    );
+    keys.iter()
+        .enumerate()
+        .filter(|(at, (_, columns))| {
+            let covered = leading.iter().any(|fields| fields.starts_with(columns))
+                || keys.iter().enumerate().any(|(other, (_, fields))| {
+                    fields.starts_with(columns) && (fields.len() > columns.len() || other < *at)
+                });
+            !covered
+        })
+        .map(|(_, (relationship, _))| *relationship)
+        .collect()
+}
+
+/// The online form of a `CREATE [UNIQUE] INDEX` of [`create_index`] or [`create_fk_index`]: on Postgres `CREATE INDEX
+/// CONCURRENTLY IF NOT EXISTS`, which does not block writes and cannot run in a transaction; on MySQL
+/// `ALGORITHM=INPLACE LOCK=NONE`. A statement of another form is as it is.
+#[must_use]
+pub fn online_create_index(sql: &str, postgres: bool) -> String {
+    if !postgres {
+        let head = sql.trim_start().to_ascii_uppercase();
+        if head.starts_with("CREATE INDEX ") || head.starts_with("CREATE UNIQUE INDEX ") {
+            return format!("{} ALGORITHM=INPLACE LOCK=NONE", sql.trim_end());
+        }
+        return sql.to_string();
+    }
+    for head in ["CREATE INDEX ", "CREATE UNIQUE INDEX "] {
+        if let Some(rest) = sql.strip_prefix(head) {
+            let rest = rest.strip_prefix("IF NOT EXISTS ").unwrap_or(rest);
+            return format!("{head}CONCURRENTLY IF NOT EXISTS {rest}");
+        }
+    }
+    sql.to_string()
+}
+
+/// The online drop of an index, by the names the database has them under: on Postgres `DROP INDEX CONCURRENTLY IF
+/// EXISTS`, which cannot run in a transaction, on MySQL `ALGORITHM=INPLACE LOCK=NONE`.
+#[must_use]
+pub fn online_drop_index(dialect: &Dialect, postgres: bool, table: &str, index: &str) -> String {
+    let index = quote_alias(dialect, index);
+    if postgres {
+        format!("DROP INDEX CONCURRENTLY IF EXISTS {index}")
+    } else {
+        format!(
+            "DROP INDEX {index} ON {} ALGORITHM=INPLACE LOCK=NONE",
+            quote_alias(dialect, table)
+        )
+    }
+}
+
+/// The online form of a [`create_foreign_key`] statement on Postgres: the key added `NOT VALID`, whose lock is brief,
+/// then validated, which reads the rows under a lock that blocks no write. `table` and `key` are the names the database
+/// has them under.
+#[must_use]
+pub fn online_foreign_key(sql: &str, dialect: &Dialect, table: &str, key: &str) -> [String; 2] {
+    [
+        format!("{sql} NOT VALID"),
+        format!(
+            "ALTER TABLE {} VALIDATE CONSTRAINT {}",
+            quote_alias(dialect, table),
+            quote_alias(dialect, key)
+        ),
+    ]
 }
 
 fn require_foreign_key(entity: &EntityDefinition, relationship: &Relationship) -> Result<(), Error> {
@@ -1121,6 +1384,15 @@ fn write_column(
             sql.push_str(" COLLATE ");
             sql.push_str(collate);
         }
+    }
+    // not part of the SQL type, which is also written in casts; after the database-wide one, so only one is given
+    if let Some(collate) = dialect
+        .type_collates
+        .get(&field.field_type)
+        .filter(|_| dialect.collate.is_none())
+    {
+        sql.push_str(" COLLATE ");
+        sql.push_str(collate);
     }
     if in_create && (field.is_pk || field.not_null) {
         if dialect.always_use_constraint_keyword {

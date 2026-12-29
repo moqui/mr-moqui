@@ -26,7 +26,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="callSessionId" required="true"/>
             <parameter name="agentUserId" required="true"/>
             <parameter name="eventService"><description>Called with callSessionId, callLegId and event (a Map) for each
-                worker event in eventList, in order.</description></parameter>
+                worker event in eventList, in order, as internal work. One of calls/agent@event-services or
+                calls/agent@services; another is refused (eventServiceRefused).</description></parameter>
             <parameter name="sessionOptions" type="Map"><description>More fields of the worker's session.start.</description></parameter>
             <parameter name="eventList" type="List"><description>The event types the eventService gets (default: session.ready,
                 session.error, turn.final, barge, ignored, say.first_audio, say.done, say.error; and agent.ended always).</description></parameter>

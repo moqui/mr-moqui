@@ -14,9 +14,9 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Business Case" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Business Case (plans/Dev-HEMP.md §5): a component's business-case.xml, its narratives
-        and its objectives, general with detailed under them, each with its priority and the activities that serve
-        it; and the case read as prose.</description>
+    <description>Requirements › Business Case: a component's business-case.xml, its narratives and its objectives,
+        general with detailed under them, each with its priority and the activities that serve it; and the case read as
+        prose.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/BusinessCase/Links.xml"/>
     <link type="code" file="src/hemp/read/files.rs"/>
@@ -29,8 +29,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>clicked</interaction>
             <response>the case as prose: its narratives, then each objective with its priority and the activities that
                 serve it</response>
-            <link type="designs" ref="story/GatherRequirements#arqol"/>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#arqol" pin="4e5c3e3d"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
         </element>
     </section>
     <section id="s5ymb" title="Narratives">
@@ -40,8 +40,8 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>the text changed and Save clicked; Add section; Rename or Remove in More</interaction>
             <response>business-case.xml saved, made when it is not there</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#NarrativeRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#setNarrative:any"/>
-            <link type="designs" ref="story/GatherRequirements#a42d9"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#setNarrative:post"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9" pin="50081740"/>
         </element>
     </section>
     <section id="sr8jn" title="Objectives">
@@ -53,9 +53,8 @@ along with this software (see the LICENSE.md file). If not, see
             <response>business-case.xml saved, or the Activities dialog; a delete leaves the objective as its tombstone and
                 is refused while detailed objectives are under it</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#ObjectiveRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#updateObjective:any"/>
-            <link type="designs" ref="story/GatherRequirements#a42d9"/>
-            <link type="designs" ref="story/GatherRequirements#asyg9"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/BusinessCase.xml#updateObjective:post"/>
+            <link type="designs" ref="story/GatherRequirements#a42d9" pin="50081740"/>
             <field id="fx4tm" label="Priority"><description>high, medium, low or a number: a value of its own, not the
                 order</description></field>
         </element>
@@ -64,7 +63,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>an activity searched by its sentence and Link clicked, or Remove</interaction>
             <response>the link written in business-case.xml, or taken out; the story editor's Objectives dialog shows it
                 from the activity</response>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
             <link type="target" ref="outline/StoryEditor"/>
         </element>
     </section>

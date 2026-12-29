@@ -10,6 +10,8 @@
     <string name="simdialer_channel_ring">Incoming calls</string>
     <string name="simdialer_channel_ongoing">Calls in progress</string>
     <string name="simdialer_withheld">Unknown number</string>
+    <!-- the caller's name as the phone network gives it, for a number no contact has -->
+    <string name="simdialer_network_name">%1$s (name from the network)</string>
     <string name="simdialer_incoming">Incoming call</string>
     <string name="simdialer_calling">Calling…</string>
     <string name="simdialer_on_a_call">On a call</string>

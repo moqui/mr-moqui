@@ -13,7 +13,7 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <!-- The Workspace page: loads the client (/devstatic/DevAide.js, with js/WebrootCode.js) and mounts m-dev-workspace on
     this screen's path, whose transitions answer it; the query (rootId, path, line) opens a file. -->
-<template><div class="m-dev-workspace-page">
+<template><div class="m-dev-workspace-page m-page-fill">
     <m-dev-workspace v-if="ready" :base="mScreen.path" :query="mScreen.parameters"></m-dev-workspace>
     <div v-else class="q-pa-md m-muted" id="DevWorkspaceLoading">{{failed || 'Loading the Workspace…'}}</div>
 </div></template>

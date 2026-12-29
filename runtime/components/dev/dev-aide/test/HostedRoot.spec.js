@@ -82,20 +82,22 @@ spec({
             make("moqui.security.UserGroupMember", {userGroupId: "DEV_AIDE_EXTENDERS", userId: "specHostedPeer", fromDate: since})
             make("moqui.security.UserGroup", {userGroupId: "SPEC_HOSTED_" + RUN, description: "Spec hosted peers"})
             make("moqui.security.UserGroupMember", {userGroupId: "SPEC_HOSTED_" + RUN, userId: "specHostedPeer", fromDate: since})
-            make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_HOSTED_" + RUN, description: "Spec hosted repository"})
-            make("moqui.security.ArtifactGroupMember", {
-                artifactGroupId: "SPEC_HOSTED_" + RUN,
-                artifactName: REPO,
-                artifactTypeEnumId: "AT_GIT_REPOSITORY",
-                nameIsPattern: "N",
-                inheritAuthz: "N"
-            })
-            make("moqui.security.ArtifactAuthz", {
-                artifactAuthzId: "SPEC_HOSTED_" + RUN,
-                userGroupId: "SPEC_HOSTED_" + RUN,
-                artifactGroupId: "SPEC_HOSTED_" + RUN,
-                authzTypeEnumId: "AUTHZT_ALWAYS",
-                authzActionEnumId: "AUTHZA_ALL"
+            ec.resource.script("component://framework/test/GrantFixtures.js").install(() => {
+                make("moqui.security.ArtifactGroup", {artifactGroupId: "SPEC_HOSTED_" + RUN, description: "Spec hosted repository"})
+                make("moqui.security.ArtifactGroupMember", {
+                    artifactGroupId: "SPEC_HOSTED_" + RUN,
+                    artifactName: REPO,
+                    artifactTypeEnumId: "AT_GIT_REPOSITORY",
+                    nameIsPattern: "N",
+                    inheritAuthz: "N"
+                })
+                make("moqui.security.ArtifactAuthz", {
+                    artifactAuthzId: "SPEC_HOSTED_" + RUN,
+                    userGroupId: "SPEC_HOSTED_" + RUN,
+                    artifactGroupId: "SPEC_HOSTED_" + RUN,
+                    authzTypeEnumId: "AUTHZT_ALWAYS",
+                    authzActionEnumId: "AUTHZA_ALL"
+                })
             })
             // an extend-tier user with no right in the repository
             make("moqui.security.UserAccount", {

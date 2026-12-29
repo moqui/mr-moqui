@@ -341,7 +341,7 @@ pub fn compose(
             if jobs::free_bytes(root).is_some_and(|free| free < total.saturating_add(jobs::DISK_MARGIN)) {
                 return Err(JobError::NoSpace);
             }
-            let dir = JobDir::new(root, max_input)?;
+            let dir = JobDir::new(root, max_input)?.writing_at_most(jobs::composed_most(total_ms));
             asked = dir.output("recording", extension);
             let mut inputs = DirInputs {
                 factory,

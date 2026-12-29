@@ -271,6 +271,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script><![CDATA[
             dndCount = 0; backCount = 0
             const toMinutes = (text) => { const match = /^(\d{1,2}):(\d{2})$/.exec(String(text || '').trim()); return match ? Number(match[1]) * 60 + Number(match[2]) : null }
+            const {zoneOf} = ec.resource.script('component://framework/service/org/moqui/impl/AccountFields.js')
             const users = {}
             for (const row of ec.entity.find('moqui.security.UserPreference').condition('preferenceKey', 'in', ['CHAT_DND_FROM', 'CHAT_DND_TO', 'CHAT_DND_AUTO'])
                     .disableAuthz().list()) (users[row.userId] = users[row.userId] || {})[row.preferenceKey] = row.preferenceValue
@@ -285,9 +286,9 @@ along with this software (see the LICENSE.md file). If not, see
                     try {
                         const account = ec.entity.find('moqui.security.UserAccount').condition('userId', userId).one()
                         if (!account || account.disabled === 'Y') continue
-                        // the user's local time, formatted in the user's zone (with none, the session's). Not
+                        // the user's local time, formatted in the user's zone (with none that can be used, the session's). Not
                         // ec.user.setTimeZone, which also saves the zone on the signed-in caller's own account.
-                        const now = toMinutes(ec.l10n.format(ec.user.nowTimestamp, 'HH:mm', null, account.timeZone || null))
+                        const now = toMinutes(ec.l10n.format(ec.user.nowTimestamp, 'HH:mm', null, zoneOf(account)))
                         const inside = from != null && to != null && from !== to && (from < to ? (now >= from && now < to) : (now >= from || now < to))
                         const status = ec.entity.find('moqui.security.UserStatus').condition('userId', userId).one()
                         const statusId = status ? (status.statusEnumId || 'UpsOnline') : 'UpsOnline'
@@ -297,11 +298,11 @@ along with this software (see the LICENSE.md file). If not, see
                             row.createOrUpdate()
                         }
                         if (inside && !auto && statusId === 'UpsOnline') {
-                            ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'dnd'}).requireNewTransaction(true).call()
+                            ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'dnd'}).disableAuthz().requireNewTransaction(true).call()
                             if (!ec.message.hasError()) { setAuto('Y'); dndCount++ }
                         } else if (!inside && auto) {
                             if (statusId === 'UpsDnd') ec.service.sync().name('org.moqui.chat.ChatServices.set#UserStatus').parameters({userId: userId, status: 'online'})
-                                    .requireNewTransaction(true).call()
+                                    .disableAuthz().requireNewTransaction(true).call()
                             if (!ec.message.hasError()) { setAuto('N'); backCount++ }
                         }
                         if (ec.message.hasError()) ec.logger.error(`Chat do not disturb hours of user ${userId} not applied: ${ec.message.errorsString}`)
@@ -318,13 +319,13 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- ========== Rooms ========== -->
 
     <service verb="decorate" noun="Rooms" allow-remote="false">
-        <description>Internal: a room list as the rail shows it, each room with url (its Chat link, under comms@app-root) and,
+        <description>Internal: a room list as the rail shows it, each room with url (its Chat link, in the user's Comms app) and,
             for a record room, record {visible, title, typeLabel, url, icon, entity, id} from the record-lookup providers
             (lookup#Records info). A record no provider answers for, or the user no longer sees, keeps the room's name.</description>
         <in-parameters><parameter name="roomList" type="List"/></in-parameters>
         <out-parameters><parameter name="roomList" type="List"/></out-parameters>
         <actions><script><![CDATA[
-            const appRoot = ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms'
+            const appRoot = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot()
             const rooms = Array.from(roomList || [])
             const wanted = rooms.filter((room) => room.recordEntityName && room.recordId)
                     .map((room) => ({recordEntityName: room.recordEntityName, recordId: room.recordId}))
@@ -407,7 +408,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="RoomView">
         <description>A room as the room view opens it: the room (org.moqui.chat.ChatServices.get#Room, which refuses a room the
-            user may not read) with displayName and its record (decorate#Rooms), the user's member row and access, the members,
+            user may not read) with displayName and its record (decorate#Rooms), the user's member row and access, the members
+            (and removedList, whom a moderator may invite back),
             and the first page of its timeline (get#TimelinePage: the latest events, or those around aroundSeq).</description>
         <in-parameters>
             <parameter name="chatRoomId" required="true"/>
@@ -419,12 +421,13 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="member" type="Map"/>
             <parameter name="access" type="Map"/>
             <parameter name="memberList" type="List"/>
+            <parameter name="removedList" type="List"/>
             <parameter name="timeline" type="Map"/>
         </out-parameters>
         <actions><script><![CDATA[
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.get#Room').parameter('chatRoomId', chatRoomId).call()
             if (ec.message.hasError() || !out.room) return
-            member = out.member; access = out.access; memberList = out.memberList
+            member = out.member; access = out.access; memberList = out.memberList; removedList = out.removedList
             const source = Object.assign({}, out.room)
             const me = ec.user.userId
             if (!source.roomName) {
@@ -697,7 +700,7 @@ along with this software (see the LICENSE.md file). If not, see
             of the room): its body (the m-rich-text light HTML with @ mentions), files uploaded to the room (chatAttachmentIds,
             comma separated, or chatAttachmentIdList), a reply or a thread, a forward (forwardOfChatRoomId and
             forwardOfEventSeq: the server makes the quote), and as its records the records its /qapps links name
-            (lookup#Records links). The mention notifications link to the room (roomUrl). clientRef: a send tried again (the
+            (lookup#Records links). clientRef: a send tried again (the
             page's outbox) is answered with its first message, duplicate true. In an encrypted room (C7) the browser sends
             encrypted (the Megolm ciphertext) and mentionUserIdList in place of a body, and no records are looked up.</description>
         <in-parameters>
@@ -729,7 +732,7 @@ along with this software (see the LICENSE.md file). If not, see
             const records = encrypted ? [] : ec.service.sync().name('org.moqui.comms.ChatScreenServices.lookup#Records').parameters({operation: 'links', body: body || ''}).call().recordList
             const out = ec.service.sync().name('org.moqui.chat.ChatServices.send#Message').parameters({chatRoomId: chatRoomId, body: body || null,
                 replyToEventSeq: replyToEventSeq ?? null, threadRootEventSeq: threadRootEventSeq ?? null, chatAttachmentIdList: ids,
-                recordList: records, roomUrl: (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId=' + encodeURIComponent(chatRoomId), clientRef: clientRef || null,
+                recordList: records, clientRef: clientRef || null,
                 forwardOfChatRoomId: forwardOfChatRoomId || null, forwardOfEventSeq: forwardOfEventSeq ?? null,
                 encrypted: encrypted || null, mentionUserIdList: mentionUserIdList || null, viewOnce: !!viewOnce,
                 rcsOnly: rcsOnly === true || rcsOnly === false ? rcsOnly : null}).call()
@@ -800,7 +803,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="rows" type="List"/><parameter name="moreUrl"/></out-parameters>
         <actions><script><![CDATA[
             rows = []
-            const chatUrl = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat'
+            const chatUrl = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Chat'
             moreUrl = chatUrl
             const L = (text) => ec.l10n.localize(text)
             const term = String(text || '').replace(/^#/, '').trim()
@@ -866,7 +869,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="rows" type="List"/><parameter name="moreUrl"/></out-parameters>
         <actions><script><![CDATA[
             rows = []
-            const chatUrl = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat'
+            const chatUrl = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Chat'
             const L = (text) => ec.l10n.localize(text)
             const term = String(text || '').trim()
             const max = Math.max(1, Math.min(limit || 5, 20))
@@ -929,11 +932,7 @@ along with this software (see the LICENSE.md file). If not, see
             items = []; nextCursor = null
             const me = ec.user.userId
             if (!me) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const size = Math.max(1, Math.min(100, Number(limit) || 40))
             const cf = ec.entity.conditionFactory
             const decode = (text) => {
@@ -1040,7 +1039,7 @@ along with this software (see the LICENSE.md file). If not, see
             them; an outside person by the addresses of the app's contact (the contacts hook) and those the current user
             linked: a message from that address, or with it in its To or Cc as a whole address. Drafts, Spam and Trash are
             left out. mailList: [{userId (empty for an outside person), personKey, chatRoomId, subject, date, threadKey
-            (email:rootEmailMessageId), url (the thread in the Inbox under comms@app-root)}], one thread per person with
+            (email:rootEmailMessageId), url (the thread in the Inbox of the user's Comms app)}], one thread per person with
             mail. Read-only, in one query a person (of their own addresses, the newest few messages of the last 180 days),
             so a busy mailbox hides no one's mail; the 40 people with the latest chat messages are asked, each query in a
             transaction of its own, so one that fails leaves only that person out, with an error logged.</description>
@@ -1049,13 +1048,7 @@ along with this software (see the LICENSE.md file). If not, see
             mailList = []
             const me = ec.user.userId
             if (!me) return
-            const toMillis = (value) => {
-                if (value == null || value === '') return null
-                if (typeof value === 'number') return value
-                if (value instanceof Date) return value.getTime()
-                const number = Number(value)
-                return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-            }
+            const {toMillis} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const lower = (text) => String(text || '').trim().toLowerCase()
             // the addresses of a To or Cc text ("Name" <a@b>, c@d), in lower case
             const addressesOf = (text) => {
@@ -1111,7 +1104,7 @@ along with this software (see the LICENSE.md file). If not, see
             const leftOut = Array.from(ec.entity.find('moqui.basic.email.EmailFolder').condition('emailAccountId', 'in', accountIds)
                     .condition('folderKindEnumId', 'in', ['EfkTrash', 'EfkJunk']).selectField('emailFolderId').disableAuthz().list()).map((row) => row.emailFolderId)
             const since = String(Date.now() - 180 * 86400000)
-            const inbox = (ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Inbox'
+            const inbox = ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').appRoot() + '/Inbox'
             // one query a person, of the addresses that are theirs, the newest few: a person's mail is found however much
             // other mail there is; the people with the latest messages first, at most MAX_PEOPLE of them (about the rows
             // a Chat list shows). Each query runs in a transaction of its own (runRequireNew), so one that fails (a

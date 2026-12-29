@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User works with maps and shared locations"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/tools/Maps.md.</description>
+    <activity id="al0k6" actors="framework:User">
+        <action>finds an address, a postal code, a place or a record on the map</action>
+    </activity>
+    <activity id="aeqqi" actors="framework:User">
+        <action>chooses what the map shows</action>
+    </activity>
+    <activity id="ava8k" actors="framework:User">
+        <action>draws an overlay, or adds one from a file</action>
+    </activity>
+    <activity id="aga1y" actors="framework:User">
+        <condition>If they come back to it</condition>
+        <action>keeps a place or a view, and shares the view</action>
+    </activity>
+    <activity id="av9qs" actors="framework:User">
+        <action>reviews on a map where a record is</action>
+    </activity>
+    <activity id="a3pmd" actors="framework:User">
+        <condition>If the record's place is missing or wrong</condition>
+        <action>records where it is</action>
+    </activity>
+    <activity id="ammgr" actors="framework:User">
+        <action>records how maps open for them</action>
+    </activity>
+    <activity id="artsc" actors="framework:User">
+        <condition>Before going where there is no connection</condition>
+        <action>takes a part of the map along</action>
+    </activity>
+    <break/>
+    <activity id="ao2fg" actors="framework:User">
+        <action>shares where they are with chosen people for a time</action>
+    </activity>
+    <activity id="aexi0" actors="framework:User">
+        <action>reviews who sees where they are and until when, and changes it</action>
+    </activity>
+    <activity id="ae5cg" actors="framework:User">
+        <condition>If someone shares it with them</condition>
+        <action>follows where that person is</action>
+    </activity>
+    <activity id="ar1ha" actors="framework:Guest">
+        <condition>With the link they were given</condition>
+        <action>sees where the person is, as long as it is shared</action>
+    </activity>
+    <activity id="a8zvc" actors="framework:User">
+        <action>ends sharing</action>
+    </activity>
+</process-story>

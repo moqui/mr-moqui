@@ -12,9 +12,9 @@
  * <http://creativecommons.org/publicdomain/zero/1.0/>.
  */
 
-//! Who owns the target of a HEMP link (plans/Dev-HEMP.md §3.5, "Rules of the walk": a link whose target is not loaded
-//! is "not verifiable", not broken). The check and the trace tell a broken link from one not verifiable by this one
-//! rule, [`target_loaded`].
+//! Who owns the target of a HEMP link (plans/archive/Dev-HEMP.md §3.5, "Rules of the walk": a link whose target is not
+//! loaded is "not verifiable", not broken). The check and the trace tell a broken link from one not verifiable by this
+//! one rule, [`target_loaded`].
 //!
 //! - A HEMP reference and an artifact named by a location (`screen:component://my-site/...`, `file:component://...`)
 //!   name their component: loaded when the index has the component.
@@ -23,10 +23,13 @@
 //!   `entity:mantle.order.OrderHeader`, for `field:mantle.order.OrderHeader.statusId`, and for
 //!   `service:mantle.order.OrderServices.place#Order`; a REST path's first segment). Loaded when the index has an
 //!   artifact of the kind in that package, asked with one bounded query.
+//! - A file of the framework's crates (`file:crate://moqui-host/src/smtp.rs`) names its crate, loaded when the index has
+//!   any crate's file: a checkout has them, a package none.
 //! - Anything else does not tell: not verifiable, as a component not loaded.
 
 use super::Reference;
 use crate::autodoc::source::DocIndex;
+use crate::index::hemp::CRATE_SCHEME;
 use crate::index::ToKind;
 
 /// What owns a link's target, for telling a target not there from one not loaded.
@@ -69,6 +72,14 @@ pub fn owner_of(to_kind: &str, to_name: &str) -> Owner {
             .next()
             .filter(|component| !component.is_empty())
             .map_or(Owner::Unknown, |component| Owner::Component(component.to_string()));
+    }
+    // the framework's Rust: a package has none, so no file of any crate is in its index
+    if let Some((before, location)) = to_name.split_once(CRATE_SCHEME) {
+        let name = location.split('/').next().unwrap_or_default();
+        return Owner::Package {
+            prefix: format!("{before}{CRATE_SCHEME}"),
+            package: name.to_string(),
+        };
     }
     let Some((kind, name)) = to_name.split_once(':') else {
         return Owner::Unknown;
@@ -168,6 +179,10 @@ mod tests {
         assert_eq!(
             owner_of("id", "outline:my-site:outline/Pack"),
             Owner::Component("my-site".to_string())
+        );
+        assert_eq!(
+            package("file:crate://moqui-host/src/smtp.rs"),
+            Some(("file:crate://".to_string(), "moqui-host".to_string()))
         );
         assert_eq!(owner_of("id", "bogus"), Owner::Unknown);
     }

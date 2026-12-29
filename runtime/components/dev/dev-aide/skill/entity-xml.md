@@ -3,7 +3,7 @@ name: entity-xml
 title: Entity definitions
 description: Use when you write or change an entity, view entity or extend-entity in an entity XML file.
 kind: reference
-agents: [dev]
+agents: [dev, dev-implement]
 surfaces: [drawer, chat, tui]
 aliases: [entity, field, relationship, view-entity, key-map, field type]
 sections:

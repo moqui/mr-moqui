@@ -92,6 +92,11 @@ const DELETES: &[&str] = &["rm", "rmdir", "unlink", "shred", "truncate", "srm", 
 const AS_ANOTHER: &[&str] = &["sudo", "doas", "su", "pkexec", "runuser", "sudoedit"];
 const HOSTING: &[&str] = &["gh", "glab", "tea"];
 const SENDS: &[&str] = &["push", "publish", "deploy", "send-pack", "send-email"];
+/// Git's commands that move a branch or HEAD to other commits: in a main tree (a worktree's are free before a line is read)
+/// they change what is committed at its head, whose AGENTS.md the agents follow, so they ask as `land` does. A new commit
+/// of the tree's own (`commit`, `revert`) is judged, and a new branch at HEAD moves nothing.
+const MOVES_HEAD: &[&str] = &["merge", "cherry-pick", "rebase", "update-ref", "am"];
+const MOVES: &str = "it moves a branch or HEAD of a main tree, whose committed AGENTS.md the agents follow";
 const MACHINE: &[&str] = &["crontab", "systemctl"];
 
 const PROGRAMS: &[Program] = &[
@@ -457,9 +462,6 @@ const GIT: &[Program] = &[
     ),
 ];
 
-/// Options of `git rebase` that run nothing.
-const REBASES: &[&str] = &["--continue", "--abort", "--skip", "--onto", "--autostash"];
-
 /// Commands of the hosting programs that only read.
 const HOSTING_READS: &[&str] = &[
     "view",
@@ -494,15 +496,33 @@ pub(super) const MOQ_ASKS: &[(&str, &str)] = &[
     ("tidy-cargo", DELETES_FILES),
     ("release-version", "it makes a release"),
     ("release-tag", "it makes a release"),
+    (
+        "release-archives",
+        "it makes a release's downloads, the Android app signed with the release key",
+    ),
+    (
+        "release-known-issues",
+        "it writes what a project's public issues say into a file of the release",
+    ),
     ("trust-dev-cert", "it changes which certificates this machine trusts"),
     (
         "import-rehearsal",
         "it reads another database with the credentials its settings name",
     ),
+    (
+        "gate",
+        "it copies production data, with the account tokens in it, and runs each of its jobs",
+    ),
     ("old-writers", "it runs the prior release's binary it is given"),
+    ("one-build", "it runs the command it is given"),
+    (
+        "test-limits",
+        "it may serve test users with known passwords on this machine's own network address",
+    ),
 ];
 pub(super) const MOQ_TASKS: &[&str] = &[
     "build",
+    "reuse-build",
     "run",
     "run-production",
     "load",
@@ -544,6 +564,9 @@ pub(super) const MOQ_TASKS: &[&str] = &[
     "android",
     "release-audit",
     "release-test",
+    "mirror-sets",
+    "sbom",
+    "advisories",
     "compat-check",
     "completion",
     "help",
@@ -741,6 +764,47 @@ fn assigns(word: &str) -> bool {
     })
 }
 
+/// Whether `word` sets a variable by which another program finds what it runs or loads (`PAGER`, `GIT_EDITOR`, `PATH`), but
+/// for a pager that only shows.
+fn names_program(word: &str) -> bool {
+    const PARTS: &[&str] = &[
+        "PAGER",
+        "EDITOR",
+        "VISUAL",
+        "BROWSER",
+        "ASKPASS",
+        "COMMAND",
+        "SHELL",
+        "PATH",
+        "PRELOAD",
+        "LIBRARIES",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "STARTUP",
+        "OPTIONS",
+        "WRAPPER",
+        "RUSTC",
+        "LINKER",
+    ];
+    const WHOLE: &[&str] = &[
+        "ENV",
+        "BASH_ENV",
+        "GIT_SSH",
+        "GIT_EXTERNAL_DIFF",
+        "PERL5OPT",
+        "RUBYOPT",
+        "IFS",
+    ];
+    let Some((name, value)) = word.split_once('=') else {
+        return false;
+    };
+    let name = name.to_ascii_uppercase();
+    if name.ends_with("PAGER") && ["", "cat", "less", "more"].contains(&value) {
+        return false;
+    }
+    WHOLE.contains(&name.as_str()) || PARTS.iter().any(|part| name.contains(part))
+}
+
 /// The options and the other words of a command.
 struct Given<'a> {
     options: Vec<(String, Option<&'a Word>, &'a str)>,
@@ -834,21 +898,23 @@ impl<'a> Given<'a> {
 fn understand(words: &[Word], command: &Command, dir: &str, depth: usize) -> Result<Read, String> {
     let start = words.iter().take_while(|word| assigns(&word.text)).count();
     let Some((first, args)) = words[start..].split_first() else {
-        return Ok(Read::Understood);
+        // set for the commands after it, of which one may run what it names
+        let runs = words.iter().any(|word| names_program(&word.text));
+        return Ok(if runs { Read::Unknown } else { Read::Understood });
     };
-    // a variable given to a program may name what it runs (`PAGER`)
     let plain = |word: &Word| {
         let value = word.text.split_once('=').map_or("", |(_, value)| value);
-        !word.open && value.chars().all(char::is_alphanumeric)
+        !word.open && value.chars().all(char::is_alphanumeric) && !names_program(&word.text)
     };
     let Some(row) = program_of(first) else {
         return Ok(Read::Unknown);
     };
-    let read = run(row, args, command, dir, depth)?;
-    if read == Read::Understood && !words[..start].iter().all(plain) {
-        return Ok(Read::Unknown);
-    }
-    Ok(read)
+    let set = &words[..start];
+    Ok(match run(row, args, command, dir, depth)? {
+        Read::Understood if !set.iter().all(plain) => Read::Unknown,
+        Read::Message if set.iter().any(|word| names_program(&word.text)) => Read::Unknown,
+        read => read,
+    })
 }
 
 fn run(row: &Program, args: &[Word], command: &Command, dir: &str, depth: usize) -> Result<Read, String> {
@@ -1175,6 +1241,25 @@ fn git(given: &Given<'_>, all: &[Word], dir: &str) -> Result<Read, String> {
         "clean" | "rm" => Err(DELETES_FILES.to_string()),
         "reset" if has(&["--hard", "--merge", "--keep"]) => lost(),
         "switch" if has(&["-f", "--force", "--discard-changes"]) => lost(),
+        moves if MOVES_HEAD.contains(&moves) => Err(MOVES.to_string()),
+        "switch" => {
+            let named = args.iter().filter(|arg| !arg.text.starts_with('-')).count();
+            if has(&["-c", "-C", "--create", "--force-create"]) && named == 1 {
+                Ok(if open { Read::Unknown } else { Read::Understood })
+            } else {
+                Err(MOVES.to_string())
+            }
+        }
+        // to another commit; with none, or HEAD, or only paths after `--`, it unstages
+        "reset"
+            if has(&["--soft", "--mixed"])
+                || args
+                    .iter()
+                    .take_while(|arg| arg.text != "--")
+                    .any(|arg| !arg.text.starts_with('-') && arg.text != "HEAD") =>
+        {
+            Err(MOVES.to_string())
+        }
         "restore" if !has(&["--staged", "-S"]) || has(&["--worktree", "-W"]) => lost(),
         "stash" if has(&["drop", "clear"]) => lost(),
         "checkout" => {
@@ -1199,17 +1284,13 @@ fn git(given: &Given<'_>, all: &[Word], dir: &str) -> Result<Read, String> {
             {
                 return lost();
             }
+            // a branch, a tag or a commit: HEAD moves there; a new branch at HEAD moves nothing
+            if !named.is_empty() && !(makes && named.len() == 1) {
+                return Err(MOVES.to_string());
+            }
             Ok(if open { Read::Unknown } else { Read::Understood })
         }
-        "reset" | "switch" | "restore" | "stash" if !open => Ok(Read::Understood),
-        "rebase"
-            if !open
-                && args
-                    .iter()
-                    .all(|arg| !arg.text.starts_with('-') || REBASES.contains(&arg.text.as_str())) =>
-        {
-            Ok(Read::Understood)
-        }
+        "reset" | "restore" | "stash" if !open => Ok(Read::Understood),
         "config" if !open && has(&["--get", "--get-all", "--list", "-l"]) => Ok(Read::Understood),
         name => {
             let Some(row) = GIT.iter().find(|row| row.names.contains(&name)) else {

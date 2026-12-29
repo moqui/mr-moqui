@@ -43,6 +43,14 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="wikiPageId" from="saved.wikiPageId"/>
         </actions>
     </service>
+    <service verb="check" noun="BoardSpace" allow-remote="false" read-only="true">
+        <description>Whether the boards of a wiki space are offered where the current user is now, beside their own: find#ChangedBoards of
+            the Comms app asks before it counts them. It gives no right to one. It answers true. An application whose users share the server
+            with others, such as a household beside a business, answers false by a service ECA (mr-mantle WikiHousehold.secas.xml).</description>
+        <in-parameters><parameter name="wikiSpaceId" required="true"/></in-parameters>
+        <out-parameters><parameter name="offered" type="Boolean"/></out-parameters>
+        <actions><set field="offered" from="true"/></actions>
+    </service>
     <service verb="get" noun="WikiPageInfoById">
         <in-parameters><parameter name="wikiPageId"/></in-parameters>
         <out-parameters>
@@ -142,6 +150,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="getPageText"><set field="pageText" from="pageReference.getText(versionName)"/></if>
         </actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="set" noun="PublishedVersion">
         <description>Publish a version of a page (the version get#PublishedWikiPageText reads), or none with an empty
             publishedVersionName, for a user who may update the page (get#WikiPageAccess; internal work with no user and
@@ -216,7 +225,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="knownType" type="Boolean"><description>One of the lists' types (or markdown)</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
-            const types = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageTypes').call()
+            const call = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageTypes')
+            const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+            const types = (internal ? call.disableAuthz() : call).call()
             const SCRIPT = Array.from(types.scriptTypeList)
             // markdown is md's other name: an existing page's type, never offered for a new one
             const PLAIN = Array.from(types.plainTypeList).concat(['markdown'])
@@ -300,7 +311,10 @@ along with this software (see the LICENSE.md file). If not, see
             if (parts.some((part) => part === '.' || part === '..')) { ec.message.addError(ec.l10n.localize('A page path has no . or .. in it')); return }
             if (parts.includes('_attachments')) { ec.message.addError(ec.l10n.localize("A page's attachments are not a page")); return }
             if (wikiType) {
-                ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType').parameter('wikiType', wikiType).call()
+                const check = ec.service.sync().name('org.moqui.resource.WikiServices.check#WikiPageType').parameter('wikiType', wikiType)
+                const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+                if (internal) check.disableAuthz().call()
+                else check.call()
                 if (ec.message.hasError()) return
             }
             const rootRef = ec.resource.getLocationReference(String(root))
@@ -448,6 +462,7 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="exists" from="null"/><set field="folderPage" from="null"/>
             <if condition="wikiPageId">
                 <entity-find-one entity-name="moqui.resource.wiki.WikiPage" value-field="wikiPage" cache="true"/>
+                <if condition="wikiPage == null"><return error="true" message="Page not found"/></if>
                 <set field="wikiSpaceId" from="wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="wikiPage.pagePath"/>
             </if>
@@ -619,8 +634,8 @@ along with this software (see the LICENSE.md file). If not, see
             sets, Wiki.eecas.xml), else it is shown as text; a
             txt page and a page of any other type are shown as text, escaped. An old version (versionName) is rendered
             the same way. pageText is the page's own text, for a terminal or an editor, never HTML to write as it is.
-            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html or under
-            v-pre, so a {{ }} in it is not an expression.</description>
+            A screen writes pageHtml with no template expansion of its own; a Vue template takes it with v-html, never as
+            part of the template under v-pre: a &lt;/div&gt; of the page would end that, and a {{ }} after it be an expression.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="pagePath"/>
@@ -680,8 +695,11 @@ along with this software (see the LICENSE.md file). If not, see
                 }
             } else if (wikiType === 'md' || wikiType === 'markdown') {
                 renderedAs = 'markdown'
-                const source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
+                let source = text.includes('[[') ? ec.resource.script('component://framework/service/org/moqui/resource/WikiBoard.js')
                     .expandBoards(text, info.wikiPageId) : text
+                // nothing cleans the page after this in a space of any HTML: where a board's link would end a quoted value or a
+                // comment, what the text held there would be HTML, so its boards are shown as they are written
+                if (anyHtml && source !== text && StringUtilities.cleanMarkdown(source) !== source) source = text
                 const html = ec.resource.markdownHtml(source, base)
                 pageHtml = anyHtml ? html : StringUtilities.cleanHtml(html)
             } else if (wikiType === 'html') {
@@ -918,6 +936,7 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="update" noun="WikiPage" transaction="cache">
         <description>Write a page's text as a new version and, when its name or parent changes, move it (move#WikiPage, which
             keeps its history and leaves an alias at the old path). A page is found by wikiPageId, else by its exact path
@@ -935,7 +954,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="parentWikiPageId"><description>The parent page by its id, instead of parentPath (a page tree drop);
                 in the same space</description></parameter>
             <parameter name="pageName" required="true">
-                <description>This is required for better usability. If pageName == wikiSpaceId is treated as the root page.
+                <description>This is required for better usability. If pageName == wikiSpaceId is treated as the root page, and
+                    with a wikiPageId the page keeps the name and place it has.
                     Letters, digits and combining marks (never first) of any script, spaces and . , ' - _ : ( ) ! ? only;
                     never . or .., and at most 240 bytes in UTF-8 (a file name on disk is 255 at most, with the extension).
                     Saved in NFC.</description>
@@ -947,6 +967,11 @@ along with this software (see the LICENSE.md file). If not, see
                 otherwise an html page is filtered like parameter.allow-html=safe and an md page's raw HTML the same way
                 (StringUtilities.cleanMarkdown). A txt page, and a page of a type of no renderer, is stored as it is:
                 render#WikiPage shows it as text.</description></parameter>
+            <parameter name="baseText" allow-html="any"><description>Of a Markdown page: the text that pageText was made from.
+                What the page has beyond that stays in it, and a change of the same lines is refused. For who writes the page
+                again from their own copy, without a mergedText they were answered.</description></parameter>
+            <parameter name="baseVersionName"><description>The version that pageText was made from: once another was written the
+                save is refused, also when that was while this one waited for the page</description></parameter>
             <parameter name="sequenceNum" type="Integer"/>
             <parameter name="versionNote"><description>The note of the version this save makes (a named version)</description></parameter>
             <parameter name="historyUserId"><description>The user a save made as the system is for (a service that checked
@@ -958,6 +983,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="pagePath"/>
             <parameter name="encodedPagePath"/>
             <parameter name="versionName"><description>The version this save made; empty when the text was unchanged</description></parameter>
+            <parameter name="mergedText"><description>The page's text as it is now, given when it has what others wrote besides
+                pageText. A caller that writes the page again goes on from this text, or gives its own as baseText: a text
+                without what they wrote takes that out.</description></parameter>
+            <parameter name="conflict" type="Boolean"><description>True beside the error of a save that is refused for what others
+                wrote (baseVersionName, baseText, their changes of the same lines in no version yet, or a whiteboard that is open or
+                has such changes), and not with any other error</description></parameter>
             <parameter name="createdRecord" type="Boolean"/>
         </out-parameters>
         <actions>
@@ -971,10 +1002,17 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="encodeURIComponent(pageName).replace(/%[0-9A-F]{2}/g, '_').length &gt; 240"><return error="true" message="A page name is too long"/></if>
             <if condition="pageName == wikiSpaceId"><set field="pageName" from="null"/></if>
             <if condition="parentPath == wikiSpaceId"><set field="parentPath" from="null"/></if>
+            <!-- The socket saves an existing page as the editor after checking update access. It has no
+                screen grant. Keep the page and type checks here, then write only this page's history and links. -->
+            <set field="editorSave" from="!!(wikiPageId &amp;&amp; ec.user.userId &amp;&amp; ec.artifactExecution.authzDisabled())"/>
             <!-- the type from the fixed list: a script type (a .fancy page runs as script for every viewer) only for a
                 holder of DATABASE_ADMIN (SEC-SCR-81) -->
             <if condition="!wikiType"><set field="wikiType" value="md"/></if>
-            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="versionNote" from="versionNote ? String(versionNote).trim().substring(0, 255) : null"/>
             <!-- who the save is by: the user, or for a save made as the system the user it names (never with a user) -->
@@ -1064,7 +1102,11 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- the user may update the page (get#WikiPageAccess: view, not a mirror, restrictUpdate through WikiSpaceUser and
                 WikiPageUser rows, the space's administrators and the ADMIN group; internal work with no user and
                 authorization disabled may) -->
-            <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="pageAccess" in-map="{wikiPageId:wikiPageId}"/>
+            </else></if>
             <if condition="!pageAccess.canView"><return error="true" message="Page not found"/></if>
             <if condition="pageAccess.readOnly"><return error="true" message="This space is a read-only mirror: its pages change where it is copied from"/></if>
             <if condition="!pageAccess.canUpdate"><return error="true" message="You may not change this page"/></if>
@@ -1075,8 +1117,13 @@ along with this software (see the LICENSE.md file). If not, see
 
             <!-- the page's file at its exact path (parent path and page name), never a page of that name elsewhere in the
                 space; a page not there yet is written there with wikiType as its extension -->
-            <service-call name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
                     in-map="{rootPageLocation:rootPageLocation, pagePath:pagePath, wikiType:wikiType}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.get#WikiPageFile" out-map="fileOut"
+                    in-map="{rootPageLocation:rootPageLocation, pagePath:pagePath, wikiType:wikiType}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="pageReference" from="fileOut.pageReference"/>
             <!-- a folder space whose folder is not there (a package leaves plan folders out) makes none -->
@@ -1090,10 +1137,40 @@ along with this software (see the LICENSE.md file). If not, see
                 filtered as HTML whatever wikiType says), a script page (.fancy) is written only by a holder of
                 DATABASE_ADMIN (SEC-SCR-81), and a file of another type (none, .htm, .ftl) is saved as it is, shown as
                 text by render#WikiPage -->
-            <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
+            <if condition="editorSave"><then>
+                <service-call disable-authz="true" name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
                     in-map="{location:pageReference.location}"/>
+            </then><else>
+                <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" out-map="fileType"
+                    in-map="{location:pageReference.location}"/>
+            </else></if>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="wikiType" from="fileType.wikiType"/>
+
+            <!-- a page people or agents edit together: what they wrote that is in no version yet goes into this text, and one who
+                changed the same lines is not written over. Its document's own save comes here too, and is given the document as
+                it is now that the page is held. A whiteboard is not put together with another: it is refused while it is open -->
+            <set field="coEdited" from="null"/>
+            <set field="mergedText" from="null"/>
+            <if condition="!createdRecord &amp;&amp; ['md', 'markdown', 'excalidraw'].includes(wikiType) &amp;&amp; (baseText != null || ec.entity.find('moqui.resource.CollabDocument')
+                    .condition('documentKey', 'WikiPage:' + wikiPageId).selectField('documentKey').disableAuthz().one() != null)">
+                <!-- called from a script, as a service-call returns at once on an error, and conflict goes with it -->
+                <script><![CDATA[
+                    coEdited = ec.service.sync().name('org.moqui.resource.CollabServices.merge#CollabPageText').disableAuthz()
+                        .parameters({documentKey: 'WikiPage:' + wikiPageId, pageLocation: pageReference.location, baseText, pageText}).call()
+                    if (ec.message.hasError()) conflict = !!coEdited?.conflict
+                ]]></script>
+                <if condition="ec.message.hasError()"><return/></if>
+                <if condition="coEdited?.mergedText != null"><set field="pageText" from="coEdited.mergedText"/></if>
+            </if>
+            <!-- the version is compared now that the page is held: a caller that did so before may have waited for another save -->
+            <if condition="!createdRecord &amp;&amp; baseVersionName &amp;&amp; pageReference.supportsVersion()">
+                <set field="presentVersionName" from="pageReference.getCurrentVersion()?.versionName"/>
+                <if condition="presentVersionName &amp;&amp; presentVersionName != baseVersionName">
+                    <set field="conflict" from="true"/>
+                    <return error="true" message="This page was saved by someone else since you opened it"/>
+                </if>
+            </if>
 
             <!-- unless WikiSpace.allowAnyHtml = Y filter the HTML: an html page's, and the raw HTML of an md page; a txt
                 page is escaped when it is rendered (render#WikiPage), not cleaned here -->
@@ -1103,6 +1180,7 @@ along with this software (see the LICENSE.md file). If not, see
             <if condition="wikiSpace.allowAnyHtml != 'Y' &amp;&amp; pageText != null &amp;&amp; (wikiType == 'md' || wikiType == 'markdown')">
                 <script>pageText = StringUtilities.cleanMarkdown(pageText)</script>
             </if>
+            <if condition="coEdited?.mergedText != null"><set field="mergedText" from="pageText"/></if>
 
             <if condition="wikiType == 'excalidraw'"><script><![CDATA[
                 try {
@@ -1122,9 +1200,19 @@ along with this software (see the LICENSE.md file). If not, see
                     updatedPage = true
                 }
             </script>
+            <if condition="(updatedPage || coEdited?.documentSave) &amp;&amp; coEdited?.documentState != null">
+                <service-call name="org.moqui.resource.CollabServices.store#CollabPageText" disable-authz="true"
+                    in-map="{documentKey:'WikiPage:' + wikiPageId, pageText:pageText, versionName:versionName, documentState:coEdited.documentState}"/>
+                <if condition="ec.message.hasError()"><return/></if>
+            </if>
             <if condition="updatedPage">
-                <service-call name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
+                <if condition="editorSave"><then>
+                    <service-call disable-authz="true" name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
                         changeDateTime:ec.user.nowTimestamp, versionName:versionName, versionNote:versionNote}"/>
+                </then><else>
+                    <service-call name="create#moqui.resource.wiki.WikiPageHistory" in-map="{wikiPageId:wikiPageId, userId:historyUserId,
+                        changeDateTime:ec.user.nowTimestamp, versionName:versionName, versionNote:versionNote}"/>
+                </else></if>
                 <if condition="wikiType == 'excalidraw'"><script><![CDATA[
                     const attachments = pageReference.getChild('_attachments')
                     const svg = ec.resource.script('component://framework/service/org/moqui/resource/WikiBoardScene.js').preview(boardScene, attachments)
@@ -1132,7 +1220,11 @@ along with this software (see the LICENSE.md file). If not, see
                     if (versionName) attachments.getChild('_board-' + encodeURIComponent(versionName) + '.svg').putText(svg)
                 ]]></script></if>
                 <!-- the page's links: a text that cannot be read for links is logged, and the save stands -->
-                <service-call name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                <if condition="editorSave"><then>
+                    <service-call disable-authz="true" name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                </then><else>
+                    <service-call name="org.moqui.resource.WikiServices.index#WikiPageLinks" in-map="{wikiPageId:wikiPageId, pageText:pageText}"/>
+                </else></if>
             </if>
             <if condition="createdRecord">
                 <service-call name="org.moqui.resource.WikiServices.resolve#WikiPageLinksTo" in-map="{wikiPageId:wikiPageId}"/></if>
@@ -1203,6 +1295,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.resource.WikiServices.check#WikiPageType" in-map="{wikiType:wikiType, location:(rootPageLocation || null)}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <set field="readOnlyStorage" from="false"/>
+            <set field="newMirror" from="false"/>
             <if condition="repositoryKind">
                 <service-call name="org.moqui.resource.WikiServices.make#WikiSpaceStorage" out-map="storageOut"
                         in-map="{wikiSpaceId:wikiSpaceId, description:description, repositoryKind:repositoryKind, repositoryId:repositoryId,
@@ -1212,6 +1305,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <set field="rootPageDirectory" from="storageOut.rootPageDirectory"/>
                 <set field="repositoryId" from="storageOut.repositoryId"/>
                 <set field="readOnlyStorage" from="repositoryKind == 'remote'"/>
+                <set field="newMirror" from="storageOut.newMirror"/>
             </if>
             <if condition="!rootPageLocation">
                 <set field="rootPageLocation" from="rootPageDirectory.replace(/\/+$/, '') + '/' + wikiSpaceId + '.' + wikiType"/></if>
@@ -1219,9 +1313,15 @@ along with this software (see the LICENSE.md file). If not, see
             <!-- create the record -->
             <service-call name="create#moqui.resource.wiki.WikiSpace" in-map="context" out-map="context"/>
 
+            <!-- a mirror made here has its first fetch once the space is committed, as a fetch has its own transactions, which do
+                not see the repository before; one that fails is a warning, and the space stays. As the system: the caller's
+                right to add a mirror is checked in make#WikiSpaceStorage -->
+            <if condition="newMirror"><script>ec.artifactExecution.runAsSystem(() => ec.service.special()
+                .name('org.moqui.git.GitServices.fetch#NewMirror').parameters({repositoryId, remoteUrl, rootPageLocation}).runOnCommit())</script></if>
+
             <!-- create a root page if no file exists at the given location (a mirror is read only: its pages are the remote's) -->
-            <set field="rootPageReference" from="ec.resource.getLocationReference(rootPageLocation)"/>
-            <if condition="!rootPageReference.exists">
+            <set field="rootPageReference" from="newMirror ? null : ec.resource.getLocationReference(rootPageLocation)"/>
+            <if condition="rootPageReference != null &amp;&amp; !rootPageReference.exists">
                 <if condition="readOnlyStorage"><then>
                     <message type="warning">The mirror has no root page at ${rootPageLocation} yet; it is read from the repository after a fetch</message>
                 </then><else>
@@ -1249,9 +1349,9 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="make" noun="WikiSpaceStorage" allow-remote="false">
         <description>The git repository of a version-controlled space (design Wiki git storage): a GitRepository row of
             repositoryKind db (objects in the database), local (a bare repository on disk) or remote (a read-only mirror of
-            remoteUrl, fetched on its interval; administrators only), made ready by GitServices.init#GitRepository (the
-            first fetch of a mirror, whose failure is a warning: the job fetches it again). The space's pages go under
-            git://repositoryId.</description>
+            remoteUrl, fetched on its interval; administrators only). A db or local one is made ready by
+            GitServices.init#GitRepository; a mirror (newMirror) by its first fetch, which the caller runs once its rows are
+            committed (GitServices.fetch#NewMirror). The space's pages go under git://repositoryId.</description>
         <in-parameters>
             <parameter name="wikiSpaceId" required="true"/>
             <parameter name="description"/>
@@ -1267,16 +1367,19 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters>
             <parameter name="repositoryId"/>
             <parameter name="rootPageDirectory"/>
+            <parameter name="newMirror" type="Boolean"><description>True when a mirror was made, which is not fetched yet</description></parameter>
         </out-parameters>
         <actions><script><![CDATA[
             const KINDS = ['db', 'local', 'remote']
             if (!KINDS.includes(repositoryKind)) { ec.message.addError(`Unknown space storage ${repositoryKind} (db, local or remote)`); return }
             const isAdmin = ec.artifactExecution.authzDisabled() || ec.user.hasPermission('GIT_REPOSITORY_ADMIN')
             if (repositoryKind === 'remote' && !isAdmin) { ec.message.addError(ec.l10n.localize('Only an administrator adds a mirror')); return }
+            // where a repository is on the server's disk, as for a drive (FileServices.create#Drive)
+            if (localPath && !isAdmin) { ec.message.addError(ec.l10n.localize('Only an administrator sets where a repository is on the disk')); return }
             if (repositoryKind === 'remote' && !remoteUrl) { ec.message.addError(ec.l10n.localize('A mirror needs the URL to fetch')); return }
             // a credential in the URL would be kept in clear and shown with the repository: it goes in username and
             // accessToken (SEC-GIT-16); an ssh user (git@host) is not one
-            const userinfo = (/^[a-z][a-z0-9+.-]*:\/\/([^\/?#]*)@/i.exec(String(remoteUrl || '')) || [])[1]
+            const userinfo = WebUtilities.urlParts(String(remoteUrl || ''))?.userInfo
             if (repositoryKind === 'remote' && userinfo != null && (userinfo.includes(':') || /^https?:/i.test(String(remoteUrl)))) {
                 ec.message.addError(ec.l10n.localize('A mirror URL has no user or password in it: give them as the username and access token')); return }
             const given = !!repositoryId
@@ -1293,6 +1396,8 @@ along with this software (see the LICENSE.md file). If not, see
                 rootPageDirectory = `git://${repositoryId}`
                 return
             }
+            // a new repository has the space's own id and place; another name for one is an administrator's to choose
+            if (given && !isAdmin) { ec.message.addError(ec.l10n.localize('You may not change that repository')); return }
             const repo = ec.entity.makeValue('moqui.resource.GitRepository')
             const remote = repositoryKind === 'remote'
             repo.setFields({repositoryId: repositoryId, description: description || `Wiki space ${wikiSpaceId}`,
@@ -1302,19 +1407,8 @@ along with this software (see the LICENSE.md file). If not, see
                 true, null, null)
             repo.create()
             rootPageDirectory = `git://${repositoryId}`
-            if (!remote) {
-                ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
-                return
-            }
-            // the first fetch in its own transaction: a failure (no network, sim mode) is recorded on the repository and
-            // reported, and the space stays; the fetch job fetches it again
-            ec.message.pushErrors()
-            ec.service.sync().name('org.moqui.git.GitServices.fetch#GitRepository').parameter('repositoryId', repositoryId)
-                    .requireNewTransaction(true).call()
-            const fetchError = ec.message.hasError() ? ec.message.errorsString : null
-            ec.message.clearErrors()
-            ec.message.popErrors()
-            if (fetchError) ec.message.addMessage(`The first fetch of ${remoteUrl} failed: ${fetchError}`, 'warning')
+            newMirror = remote
+            if (!remote) ec.service.sync().name('org.moqui.git.GitServices.init#GitRepository').parameter('repositoryId', repositoryId).call()
         ]]></script></actions>
     </service>
     <service verb="ensure" noun="UserNotesSpace">
@@ -1380,17 +1474,19 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
-    <service verb="capture" noun="WikiPage">
+    <service verb="capture" noun="WikiPage" transaction="ignore">
         <description>Something read on the web kept in a page (plans/archive/Autofill-Tools.md §3.10): the markdown of a selection,
             an article or a link, made by the desktop app from the page (never its HTML), appended as a section under a
             heading with its source's title, its link and the time, to the page named (wikiPageId, or a path in a space),
             or a new page (parentPath and pageName); with no page named, today's note in the user's notes space (a page
             named by the date, made on first use). A page open in the co-editor on this server takes the section through
             its document (append#CollabMarkdown), so its editors see it and their next save keeps it; any other page gets
-            it as a new version (update#WikiPage, which checks the right to change it and cleans the markdown of raw
-            HTML). The source's link is kept only for an http or https URL. The page's images the app read from what the
+            it as a new version (update#WikiPage, which checks the right to change it). The markdown is cleaned of raw
+            HTML whatever the space allows. The source's link is kept only for an http or https URL. The page's images the app read from what the
             tab already loaded (images) are kept as the page's files and the markdown points at them (at most 20, each
-            at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links).</description>
+            at most 2 MB and a PNG, JPEG, WebP or GIF, 10 MB in all; the others stay links). With a malware scanner set
+            (resource-facade/malware-scan) the images are scanned before the transaction that keeps the section begins, and one
+            that is refused, or that the scanner has no answer on in its time, stays a link.</description>
         <in-parameters>
             <parameter name="wikiSpaceId"/>
             <parameter name="wikiPageId"/>
@@ -1419,27 +1515,74 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="imagesKept" from="0"/>
             <if condition="!markdown || !markdown.trim()"><return error="true" message="Nothing to keep: the capture is empty"/></if>
             <if condition="markdown.length &gt; 1048576"><return error="true" message="A capture is at most 1 MiB of text"/></if>
+            <!-- its text is a web page's, not one of this space's writers: no raw HTML, also in a space with allowAnyHtml -->
+            <script>markdown = StringUtilities.cleanMarkdown(markdown)</script>
             <script><![CDATA[
                 // the images to keep as the page's files: a known image type, within the limits, named by their URL's
                 // digest; the markdown's links to them point at the files (Knowledge reads _attachments/<name>)
                 const TYPES = {'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif'}
                 const ONE_MAX = 2 * 1024 * 1024, ALL_MAX = 10 * 1024 * 1024, COUNT_MAX = 20
                 keptImages = []
+                const found = []
                 let total = 0
                 for (const image of Array.from(images || [])) {
-                    if (keptImages.length >= COUNT_MAX) break
+                    if (found.length >= COUNT_MAX) break
                     const url = String(image?.url || '')
                     const extension = TYPES[String(image?.contentType || '').toLowerCase()]
-                    if (!/^https?:\/\//i.test(url) || !extension || !String(markdown).includes('](' + url)) continue
+                    // as the markdown has it: the page converter percent-encodes what would end a destination
+                    const written = [url, url.replace(/[ ()<>\\|`"]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())]
+                        .find((address) => String(markdown).includes('](' + address + ')'))
+                    if (!/^https?:\/\//i.test(url) || !extension || !written) continue
                     let bytes
                     try { bytes = StringUtilities.base64Decode(String(image.data || '')) } catch (err) { continue }
                     if (!bytes.length || bytes.length > ONE_MAX || total + bytes.length > ALL_MAX) continue
                     total += bytes.length
                     const filename = 'capture-' + ec.resource.digestText(url).slice(0, 16) + '.' + extension
-                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, bytes})
-                    markdown = String(markdown).split('](' + url + ')').join('](_attachments/' + filename + ')')
+                    found.push({written, filename, bytes})
                 }
+                // one the malware scan refuses, when the server has a scanner, stays a link; once the scanner does not answer,
+                // so do those after it
+                const given = found.map(({filename, bytes}) => ({content: bytes, fileName: filename}))
+                const answers = ec.resource.script('component://framework/service/org/moqui/resource/MalwareScan.js')
+                        .answers(given, 'an image of a page kept in the wiki')
+                found.forEach(({written, filename}, index) => {
+                    if (answers[index].message) return
+                    if (!keptImages.some((kept) => kept.filename === filename)) keptImages.push({filename, content: given[index].content})
+                    markdown = String(markdown).split('](' + written + ')').join('](_attachments/' + filename + ')')
+                })
             ]]></script>
+            <service-call name="org.moqui.resource.WikiServices.keep#WikiPageCapture" out-map="context" in-map="{wikiSpaceId:wikiSpaceId,
+                    wikiPageId:wikiPageId, pagePath:pagePath, parentPath:parentPath, pageName:pageName, markdown:markdown,
+                    keptImages:keptImages, sourceUrl:sourceUrl, sourceTitle:sourceTitle}"/>
+        </actions>
+    </service>
+    <service verb="keep" noun="WikiPageCapture" allow-remote="false">
+        <description>Internal, for capture#WikiPage, which has the rules: keep the section, and the images that passed, in one
+            transaction.</description>
+        <in-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="parentPath"/>
+            <parameter name="pageName"/>
+            <parameter name="markdown" required="true" allow-html="any"/>
+            <parameter name="keptImages" type="List"><description>Of {filename, content}</description></parameter>
+            <parameter name="sourceUrl"/>
+            <parameter name="sourceTitle" allow-html="any"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="versionName"/>
+            <parameter name="coEdited" type="Boolean"/>
+            <parameter name="createdRecord" type="Boolean"/>
+            <parameter name="imagesKept" type="Integer"/>
+        </out-parameters>
+        <actions>
+            <set field="coEdited" from="false"/>
+            <set field="createdRecord" from="false"/>
+            <set field="imagesKept" from="0"/>
             <!-- no page named: today's note in the user's notes space -->
             <if condition="!wikiSpaceId &amp;&amp; !wikiPageId">
                 <service-call name="org.moqui.resource.WikiServices.ensure#UserNotesSpace" out-map="notes"/>
@@ -1454,7 +1597,9 @@ along with this software (see the LICENSE.md file). If not, see
                 const title = plain(sourceTitle).slice(0, 300) || ec.l10n.localize('Captured')
                 const url = /^https?:\/\//i.test(String(sourceUrl || '')) && !/[\s<>()]/.test(String(sourceUrl)) ? String(sourceUrl).slice(0, 2048) : ''
                 const when = ec.l10n.format(ec.user.nowTimestamp, 'yyyy-MM-dd HH:mm')
-                section = '### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' + String(markdown).trim() + '\n'
+                // cleaned as it is kept: without the spaces of its first line, or the address of an image, a text is read otherwise
+                section = StringUtilities.cleanMarkdown('### ' + title + '\n\n' + (url ? '[' + url + '](' + url + ') · ' : '') + when + '\n\n' +
+                    String(markdown).replace(/^\s*\n/, '').trimEnd() + '\n')
                 if (!pagePath && pageName) pagePath = parentPath ? parentPath + '/' + pageName : pageName
                 // the version's note: the source's title or link as plain words
                 note = ec.l10n.localize('Captured') + ': ' + String(sourceTitle || sourceUrl || '')
@@ -1464,23 +1609,42 @@ along with this software (see the LICENSE.md file). If not, see
                     in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <if condition="info.wikiPage">
+                <!-- its Markdown is neither the text of a script page, which runs on the server, nor HTML -->
+                <if condition="/(^|\.)fancy$/i.test(info.wikiType || '')"><return error="true" message="No such page to keep it in"/></if>
+                <if condition="info.wikiType == 'html'"><script>section = StringUtilities.cleanHtml(ec.resource.markdownHtml(section))</script></if>
                 <set field="wikiPageId" from="info.wikiPage.wikiPageId"/>
                 <set field="wikiSpaceId" from="info.wikiPage.wikiSpaceId"/>
                 <set field="pagePath" from="info.wikiPage.pagePath"/>
                 <!-- open in the co-editor here: through its document, so the next save does not write over it -->
-                <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
-                        in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
+                <service-call name="org.moqui.resource.WikiServices.save#PageFiles" out-map="savedImages"
+                        in-map="{wikiPageId:wikiPageId, fileList:keptImages, versionNote:ec.l10n.localize('Captured')}"/>
                 <if condition="ec.message.hasError()"><return/></if>
-                <set field="imagesKept" from="savedImages.imagesKept"/>
+                <set field="imagesKept" from="savedImages.filesKept"/>
                 <service-call name="org.moqui.resource.CollabServices.append#CollabMarkdown" out-map="appended"
                         in-map="{documentKey:'WikiPage:' + wikiPageId, markdown:section}"/>
                 <if condition="appended?.appended"><set field="coEdited" from="true"/><return/></if>
                 <if condition="ec.message.hasError()"><return/></if>
-                <set field="current" from="info.pageReference?.getText() ?? ''"/>
+                <script><![CDATA[
+                    let current = info.pageReference?.getText() ?? ''
+                    current = current.trim() ? current.replace(/\s+$/, '') + '\n\n' : ''
+                    // A space of any HTML does not clean the page, so the page and the section must read together as each does alone. A
+                    // block of code that the page leaves open is ended first. After a comment left open, or where one has a link
+                    // definition ([a]: /b) that the other uses, the section has no tag, and no definition that changes the page.
+                    if (info.wikiSpace?.allowAnyHtml === 'Y' && /^(md|markdown)$/.test(info.wikiType)) {
+                        const html = text => ec.resource.markdownHtml(text)
+                        const before = html(current)
+                        const both = before + html(section)
+                        const end = ['', '```\n\n', '~~~\n\n'].find(end => html(current + end + section) === both)
+                        if (end != null) current += end
+                        else {
+                            section = section.replace(/</g, '&lt;')
+                            if (!html(current + section).startsWith(before)) section = section.replace(/\[/g, '&#91;')
+                        }
+                    }
+                    newText = current + section
+                ]]></script>
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="updated"
-                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName,
-                            pageText:(current.trim() ? current.replace(/\s+$/, '') + '\n\n' : '') + section,
-                            versionNote:note}"/>
+                        in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:info.pageName, pageText:newText, versionNote:note}"/>
                 <set field="versionName" from="updated.versionName"/>
                 <return/>
             </if>
@@ -1494,39 +1658,127 @@ along with this software (see the LICENSE.md file). If not, see
             <set field="pagePath" from="made.pagePath"/>
             <set field="versionName" from="made.versionName"/>
             <set field="createdRecord" from="made.createdRecord"/>
-            <service-call name="org.moqui.resource.WikiServices.save#CaptureImages" out-map="savedImages"
-                    in-map="{wikiPageId:wikiPageId, keptImages:keptImages}"/>
-            <set field="imagesKept" from="savedImages.imagesKept"/>
+            <service-call name="org.moqui.resource.WikiServices.save#PageFiles" out-map="savedImages"
+                    in-map="{wikiPageId:wikiPageId, fileList:keptImages, versionNote:ec.l10n.localize('Captured')}"/>
+            <set field="imagesKept" from="savedImages.filesKept"/>
         </actions>
     </service>
-    <service verb="save" noun="CaptureImages" allow-remote="false">
-        <description>Internal (capture#WikiPage): the images of a capture written as the page's files, for a user who may
-            change the page; one that will not write is logged and the others go on.</description>
+    <service verb="save" noun="PageFiles" allow-remote="false">
+        <description>Internal (keep#WikiPageCapture, keep#ImportedPage): files that come with a page's text written as the
+            page's files, for a user who may change the page, one commit on a git space; one that will not write is logged and
+            named, and the others go on. The caller has them past the malware scan (MalwareScan.js).</description>
         <in-parameters>
             <parameter name="wikiPageId" required="true"/>
-            <parameter name="keptImages" type="List"><description>Of {filename, bytes}</description></parameter>
+            <parameter name="fileList" type="List" allow-html="any"><description>Of {filename, content}, content bytes, a stream or
+                an uploaded file</description></parameter>
+            <parameter name="versionNote"/>
         </in-parameters>
-        <out-parameters><parameter name="imagesKept" type="Integer"/></out-parameters>
+        <out-parameters>
+            <parameter name="filesKept" type="Integer"/>
+            <parameter name="failedList" type="List"><description>The names of those that were not written</description></parameter>
+        </out-parameters>
         <actions>
-            <set field="imagesKept" from="0"/>
-            <if condition="!keptImages"><return/></if>
+            <set field="filesKept" from="0"/>
+            <set field="failedList" from="[]"/>
+            <if condition="!fileList?.length"><return/></if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageAccess" out-map="access" in-map="{wikiPageId:wikiPageId}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <if condition="access.readOnly || !access.canUpdate"><return error="true" message="You may not change the files of this page"/></if>
+            <service-call name="org.moqui.resource.WikiServices.get#WikiPageReference" out-map="refOut" in-map="{wikiPageId:wikiPageId}"/>
+            <if condition="ec.message.hasError()"><return/></if>
             <script><![CDATA[
-                for (const image of Array.from(keptImages)) {
-                    try {
-                        const out = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageAttachment')
-                            .parameters({wikiPageId, filename: image.filename}).call()
-                        if (ec.message.hasError() || !out.attachmentReference) { ec.message.clearErrors(); continue }
-                        out.attachmentReference.putBytes(image.bytes, ec.l10n.localize('Captured'))
-                        imagesKept++
-                    } catch (err) {
-                        ec.logger.error(`An image of a capture was not kept as ${image.filename} of page ${wikiPageId}: ${err}`)
-                    }
+                const failed = (name, why) => {
+                    ec.logger.error(`A file of page ${wikiPageId} was not kept as ${name}: ${why}`)
+                    failedList.push(name)
+                }
+                const changes = ec.resource.makeChangeSet(refOut.pageReference.getChild('_attachments').location)
+                const given = new Set()
+                for (const {filename, content} of Array.from(fileList)) {
+                    const name = String(filename || '')
+                    // a name and no path, and never a script page (check#WikiPageType)
+                    if (!name || name.startsWith('.') || /[\/\\#\x00-\x1f]|\.fancy$/i.test(name)) { failed(name, 'not a name for a file of a page'); continue }
+                    if (given.has(name)) continue
+                    given.add(name)
+                    changes.write(name, content)
+                }
+                if (!given.size) return
+                try {
+                    for (const {path, error} of Array.from(changes.commit(versionNote || null).failures || [])) { failed(path, error); given.delete(path) }
+                    filesKept = given.size
+                } catch (err) {
+                    for (const name of given) failed(name, err)
                 }
             ]]></script>
         </actions>
+    </service>
+
+    <!-- ========== A document made a page ========== -->
+
+    <service verb="import" noun="WikiPage" transaction="ignore" allow-remote="false">
+        <description>A document made a page of a wiki space, with its pictures as files of the page (docs/data/Revision-Management.md,
+            A document made a page; what is kept of each format is convert#Document's). The document is an upload (file) or one the
+            user has here (fileSource, resolved as the user by DocumentSources.js fileFor); it is read and converted only once the
+            user may add the page. The text is cleaned of raw HTML whatever the space allows, the pictures pass the malware
+            scan, and one that is refused leaves its alternative text. The page takes the name given, else the document's
+            title, else the file's name, as far as a page may have it, and a number when a page has that name: nothing is ever written
+            over. The original is kept with the page unless keepOriginal is false, by default but for md, markdown and txt. With split an
+            EPUB becomes a page with the list of its chapters and a page under it for each, at most 200, each made in a
+            transaction of its own: a chapter that fails is logged and named in failedPaths, and the others are kept. In a notes space
+            a document is always one page. A document that is not made a page is an error that says why, and leaves nothing. Call it with
+            no transaction in place, as reading and scanning take time.</description>
+        <in-parameters>
+            <parameter name="fileSource" type="Object" allow-html="any"><description>The file's typed keys, a map or its JSON</description></parameter>
+            <parameter name="file" type="FileItem"><description>An uploaded file, in place of fileSource</description></parameter>
+            <parameter name="wikiSpaceId"><description>Default the user's own notes space, made on first use</description></parameter>
+            <parameter name="parentPath"><description>The path of the page it goes under; empty for the top level, and in a notes space
+                not used</description></parameter>
+            <parameter name="pageName" allow-html="any"/>
+            <parameter name="split" type="Boolean" default="false"/>
+            <parameter name="keepOriginal" type="Boolean"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiSpaceId"/>
+            <parameter name="wikiPageId"><description>The page, or a book's first page</description></parameter>
+            <parameter name="pagePath"/>
+            <parameter name="pageCount" type="Integer"/>
+            <parameter name="imagesKept" type="Integer"/>
+            <parameter name="warningList" type="List"><description>What the page does not have as the file has it, as localized
+                texts</description></parameter>
+            <parameter name="failedPaths" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const {importPage} = ec.resource.script('component://framework/service/org/moqui/resource/WikiImport.js')
+            const made = importPage({fileSource, file, wikiSpaceId, parentPath, pageName, split, keepOriginal})
+            wikiSpaceId = null
+            ec.context.putAll(made)
+        ]]></script></actions>
+    </service>
+    <service verb="keep" noun="ImportedPage" allow-remote="false" transaction-timeout="600">
+        <description>Internal, for import#WikiPage, which has the rules: one page and its files in one transaction, all or nothing,
+            under the first free name like pageName. A picture that will not write leaves its alternative text and is named in
+            failedList.</description>
+        <in-parameters>
+            <parameter name="wikiSpaceId" required="true"/>
+            <parameter name="parentPath"/>
+            <parameter name="pageName" required="true"/>
+            <parameter name="pageText" allow-html="any"/>
+            <parameter name="contents" type="Map" allow-html="any"><description>In place of pageText, a book's {title, chapters}:
+                the list of its chapters, each {title, name}</description></parameter>
+            <parameter name="sequenceNum" type="Integer"/>
+            <parameter name="versionNote"/>
+            <parameter name="fileList" type="List" allow-html="any"><description>As save#PageFiles takes it</description></parameter>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="wikiPageId"/>
+            <parameter name="pagePath"/>
+            <parameter name="versionName"/>
+            <parameter name="filesKept" type="Integer"/>
+            <parameter name="failedList" type="List"/>
+        </out-parameters>
+        <actions><script><![CDATA[
+            const {keepPage} = ec.resource.script('component://framework/service/org/moqui/resource/WikiImport.js')
+            ec.context.putAll(keepPage({wikiSpaceId, parentPath, pageName, pageText, contents, sequenceNum, versionNote, fileList}))
+        ]]></script></actions>
     </service>
     <service verb="clone" noun="WikiSpace" transaction-timeout="1800">
         <description>A new space with the pages of another, on the storage chosen as for create#WikiSpace (repositoryKind db
@@ -1534,7 +1786,8 @@ along with this software (see the LICENSE.md file). If not, see
             versions: every file under the base space is replayed oldest version first into the new storage (one commit
             each on git, each with its own author and date and a note naming where it came from), and the WikiPage,
             WikiPageHistory, user, alias and category rows follow with the new version names (copy#WikiPageRows);
-            without it each page is written once with its current text (clone#WikiPage). The space's members are
+            without it each page is written once with its current text (clone#WikiPage). A page the user may not view is
+            left out with the pages under it, and a message says how many. The space's members are
             copied, and the cloning user is an admin of the new space.</description>
         <in-parameters>
             <parameter name="baseWikiSpaceId" required="true"/>
@@ -1632,16 +1885,27 @@ along with this software (see the LICENSE.md file). If not, see
                 <service-call name="create#moqui.resource.wiki.WikiSpaceUser" in-map="{wikiSpaceId:wikiSpaceId, userId:ec.user.userId,
                         allowAdmin:'Y', allowView:'Y', allowUpdate:'Y', receiveNotifications:'N'}"/></if>
 
+            <!-- the pages the user may not view stay out, with those under them, and the user is told how many -->
+            <script><![CDATA[
+                const pageRows = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId).list())
+                        .filter((row) => row.pagePath)
+                hiddenPaths = pageRows.filter((row) => row.restrictView === 'Y' && !ec.service.sync()
+                        .name('org.moqui.resource.WikiServices.get#WikiPageAccess').parameters({wikiPageId: row.wikiPageId}).call().canView)
+                        .map((row) => String(row.pagePath))
+                const count = pageRows.filter((row) => hiddenPaths.some((path) => (row.pagePath + '/').startsWith(path + '/'))).length
+                if (count) ec.message.addMessage(ec.resource.expand('Not in the copy, as you may not view them: ${count} pages', '', {count}), 'warning')
+            ]]></script>
             <if condition="copyHistory"><then>
-                <!-- every file under the base space, oldest version first, then the page records with the new version names -->
+                <!-- every other file under the base space, oldest version first, then the page records with the new version names -->
                 <service-call name="org.moqui.resource.WikiServices.copy#WikiPageFiles" out-map="copyOut"
                         in-map="{sourceLocation:baseWikiSpace.rootPageLocation, targetLocation:rootPageLocation, withHistory:true,
-                            originNote:'Cloned from ' + baseWikiSpaceId, skipNames:(copyAttachments ? [] : ['_attachments'])}"/>
+                            originNote:'Cloned from ' + baseWikiSpaceId, skipNames:(copyAttachments ? [] : ['_attachments']), skipPages:hiddenPaths}"/>
                 <if condition="ec.message.hasError()"><return/></if>
                 <set field="versionCount" from="copyOut.versionCount"/>
                 <script><![CDATA[
                     const versionMaps = copyOut.versionMaps || {}
                     const basePages = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', baseWikiSpaceId).list())
+                            .filter((row) => !hiddenPaths.some((path) => ((row.pagePath || '') + '/').startsWith(path + '/')))
                     const newIds = {}
                     const made = []
                     // each page's rows with the new version names (copy#WikiPageRows), with its aliases, as the new space has none
@@ -1681,7 +1945,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <!-- walk the entire tree of pages under the space root and add them to the flat list and the tree of pages -->
                 <set field="allChildFileFlatList" from="[]"/>
                 <script>baseRootPageDirRef.walkChildTree(allChildFileFlatList, null)</script>
-                <iterate list="allChildFileFlatList" entry="pageInfo">
+                <iterate list="allChildFileFlatList.filter((pageInfo) => !hiddenPaths.some((path) => (pageInfo.path + '/').startsWith(path + '/')))" entry="pageInfo">
                     <service-call name="org.moqui.resource.WikiServices.clone#WikiPage"
                             in-map="{baseWikiSpaceId:baseWikiSpaceId, wikiSpaceId:wikiSpaceId, pagePath:pageInfo.path,
                                 copyAttachments:copyAttachments, publishNew:publishNew}"/>
@@ -2028,7 +2292,7 @@ along with this software (see the LICENSE.md file). If not, see
             check: internal work only.</description>
         <in-parameters><parameter name="wikiPageId" required="true"/></in-parameters>
         <actions><script><![CDATA[
-            const find = (name, keys) => ec.entity.find(name).condition(keys).disableAuthz()
+            const {find} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             const wiki = 'moqui.resource.wiki.'
             // a child page's record (one without a file) keeps no parent that is not there
             find(wiki+'WikiPage', {parentWikiPageId:wikiPageId}).updateAll({parentWikiPageId:null})
@@ -2047,6 +2311,7 @@ along with this software (see the LICENSE.md file). If not, see
             }
             // a board's co-editing and meetings: an open room of it closes at its server's next tick (the row gone)
             find('moqui.resource.CollabDocumentEditor', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
+            find('moqui.resource.CollabDocumentAgent', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.resource.CollabDocument', {documentKey:'WikiPage:'+wikiPageId}).deleteAll()
             find('moqui.call.CallBoard', {wikiPageId}).deleteAll()
             find('moqui.call.CallLink', {wikiPageId}).updateAll({wikiPageId:null})
@@ -2194,6 +2459,8 @@ along with this software (see the LICENSE.md file). If not, see
                     const walk = (pageRef, basePath, treeList, depth) => {
                         if (depth > 32) return
                         for (const child of names.childPages(pageRef, true, pageNameOf)) {
+                            // more than any page shows; a git folder may be there under many paths
+                            if (allChildFileFlatList.length >= 50000) return
                             const path = (basePath ? basePath + '/' : '') + child.name
                             const childList = []
                             allChildFileFlatList.push({path, name: child.name, location: child.ref.location})
@@ -2280,7 +2547,8 @@ along with this software (see the LICENSE.md file). If not, see
                         const heading = text.match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m)
                         item.title = heading ? heading[1] : (item.path ? item.name : (wikiSpace.description || wikiSpaceId))
                         const body = heading ? text.slice(text.indexOf(heading[0]) + heading[0].length) : text
-                        item.snippet = body.replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
+                        // a picture's words, without its address
+                        item.snippet = body.slice(0, 20000).replace(/!\[([^\[\]\n]{0,300})\]\([^()\n]{0,2000}\)/g, ' $1 ').replace(/[#>*_`~\[\]()!|-]+/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 200)
                         const members = page ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageCategoryMember')
                                 .condition('wikiPageId', page.wikiPageId).condition(dateFilter).list()) : []
                         item.categoryIdList = members.map((member) => member.wikiPageCategoryId)
@@ -2327,10 +2595,35 @@ along with this software (see the LICENSE.md file). If not, see
                     ec.message.clearErrors();
                     ec.message.popErrors();
                 }
-                if (fileOut == null || !fileOut.exists) return;
+                if (fileOut == null) return;
+                // deleted before it was indexed: out of the index, as a deleted page is, but only when it is certainly not
+                // there: a file or folder that cannot be looked at (a permission, a network file system's failure) keeps
+                // the page in the index until it can be
+                if (!fileOut.exists) {
+                    // true or false, or null when it cannot be told, which is logged
+                    const there = (location) => {
+                        try {
+                            return !!ec.resource.getLocationReference(location).tryExists();
+                        } catch (e) {
+                            ec.logger.warn(`Wiki page ${document.pagePath || ""} of space ${document.wikiSpaceId} is kept in the index: ${location} could not be looked at: ${e?.message ?? e}`);
+                            return null;
+                        }
+                    };
+                    const pageLocation = String(fileOut.pageLocation || "");
+                    const folder = pageLocation.substring(0, pageLocation.lastIndexOf("/"));
+                    if (pageLocation && there(pageLocation) === false && (!folder || there(folder) !== null)) deleted = true;
+                    return;
+                }
                 const pageLocation = fileOut.pageLocation;
                 const there = !fileOut.folderPage || !!fileOut.pageReference?.exists;
-                const text = there ? (ec.resource.getLocationText(pageLocation) || "") : "";
+                let text = "";
+                try {
+                    if (there) text = ec.resource.getLocationText(pageLocation) || "";
+                } catch (e) {
+                    // deleted since it was found: out of the index, as a deleted page is
+                    if (/not a file: |resource not found: /.test(String(e))) { deleted = true; return; }
+                    throw e;
+                }
                 if (pageLocation.endsWith('.excalidraw')) {
                     try {
                         const elements = JSON.parse(text).elements
@@ -2345,7 +2638,7 @@ along with this software (see the LICENSE.md file). If not, see
                 }
                 document.pageName = pageName;
                 const heading = String(document.content || "").match(/^\s{0,3}#{1,6}\s+(.+?)\s*#*\s*$/m) || String(document.content || "").match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-                document.title = heading ? heading[1].replace(/<[^>]+>/g, "").trim() : pageName;
+                document.title = heading ? StringUtilities.stripTags(heading[1]).trim() : pageName;
                 if (there) try {
                     const change = ec.resource.getLastChange(pageLocation);
                     document.updatedDate = change?.date ?? null;
@@ -2366,14 +2659,20 @@ along with this software (see the LICENSE.md file). If not, see
     <!-- WikiSpace and WikiPage are moqui.* entities, which entity filters never apply to, so the services check the wiki's
         own rules (R21, R28): a space with restrictView Y is seen through a WikiSpaceUser row with allowView (or
         allowAdmin) Y, a page with restrictView Y through a WikiPageUser row with allowView Y; restrictUpdate and allowUpdate
-        likewise for writes, which a space's administrators may make to what they may view. The ADMIN group sees and
+        likewise for writes, which a space's administrators may make to what they may view. A chat room's space follows the
+        room's rights, and a page's own restriction there too. The ADMIN group sees and
         writes everything, a mirror takes no writes, and internal work with no user and authorization disabled sees and
-        writes everything else. -->
+        writes everything else.
+        A space with no restriction is open to everybody of the organization, and not to an account from outside (WikiAccess.js
+        outside: one that holds EXTERNAL_USER or is in no group): for it every space counts as restricted both ways, so it has
+        what its own rows give, a WikiSpaceUser row the space and a WikiPageUser row that one page of a space with no
+        restriction, and a chat room's pages by the room's rights. A page it may not see is answered as one that is not there.
+        What a public site shows of a page is the site's to say (get#PublishedWikiPageText). -->
 
     <service verb="get" noun="WikiPageAccess">
         <description>What a user may do with a space, or a page of it, by the wiki's rules: canView (restrictView through
             the user's WikiSpaceUser row with allowView or allowAdmin, and a page's through a WikiPageUser row with
-            allowView; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
+            allowView; an account from outside only by such rows of its own; the ADMIN group sees all), canUpdate (also view, a storage that takes writes: not a mirror, nor
             on a production instance a component's folder; and restrictUpdate through allowUpdate rows, or canAdmin),
             canAdmin (allowAdmin Y on the space, or the ADMIN group), and the space's storage. A space or page that is not there is no access. With no user and
             authorization disabled (internal work) everything but writing to a mirror.</description>
@@ -2434,30 +2733,39 @@ along with this software (see the LICENSE.md file). If not, see
                     canAdmin = true
                     return
                 }
-                const room = ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId',wikiSpaceId).one()
-                if (room) {
-                    const rights = userId && ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
-                        .parameters({chatRoomId:room.chatRoomId,userId}).call()
-                    // a room's boards are seen by whoever may read the room (a public or record room's readers too) and
-                    // changed by its members who may post
-                    const member = !!rights?.isMember && !rights.member?.leftDate
-                    canView = member || !!rights?.canRead
-                    readOnly = !!room.archivedDate
-                    canUpdate = member && !!rights.canPost && !readOnly
-                    canAdmin = canUpdate && !!rights.canModerate
-                    return
-                }
-                const spaceUser = userId ? ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition({wikiSpaceId: wikiSpaceId, userId: userId}).one() : null
                 const pageUser = page && userId ? ec.entity.find('moqui.resource.wiki.WikiPageUser').condition({wikiPageId: page.wikiPageId, userId: userId}).one() : null
                 const adminGroup = !!userId && (current ? ec.user.isInGroup('ADMIN') : ec.entity.find('moqui.security.UserGroupMember')
                         .condition({userGroupId: 'ADMIN', userId: userId})
                         .condition(ec.entity.conditionFactory.makeConditionDate('fromDate', 'thruDate', null)).count() > 0)
-                canView = adminGroup || ((space.restrictView !== 'Y' || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
+                const room = ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId',wikiSpaceId).one()
+                if (room) {
+                    const call = ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
+                        .parameters({chatRoomId:room.chatRoomId,userId})
+                    // a caller that asks this with authorization off has made its own check (a call's board: that the user is in the
+                    // call and the room, CallBoards.js, MeetingBoardAccess.js; the co-editing socket's save), and asks here
+                    // only what the user named may do, which the room answers for that user
+                    const rights = userId && (authzOff ? call.disableAuthz() : call).call()
+                    // a room's boards are seen by whoever may read the room (a public or record room's readers too) and
+                    // changed by its members who may post; a page's own restriction holds there as in any space
+                    const member = !!rights?.isMember && !rights.member?.leftDate
+                    canView = (member || !!rights?.canRead) && (!page || page.restrictView !== 'Y' || adminGroup || pageUser?.allowView === 'Y')
+                    readOnly = !!room.archivedDate
+                    const moderator = member && !!rights.canModerate
+                    canUpdate = canView && member && !!rights.canPost && !readOnly &&
+                            (!page || page.restrictUpdate !== 'Y' || adminGroup || moderator || pageUser?.allowUpdate === 'Y')
+                    canAdmin = canUpdate && !!rights.canModerate
+                    return
+                }
+                const spaceUser = userId ? ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition({wikiSpaceId: wikiSpaceId, userId: userId}).one() : null
+                const outside = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(userId)
+                // open without a row of the space: to all but an account from outside, which a row of the page itself lets in
+                const open = (restricted, allowed) => restricted !== 'Y' && (!outside || allowed === 'Y')
+                canView = adminGroup || ((open(space.restrictView, pageUser?.allowView) || spaceUser?.allowView === 'Y' || spaceUser?.allowAdmin === 'Y') &&
                         (!page || page.restrictView !== 'Y' || pageUser?.allowView === 'Y'))
                 canAdmin = spaceUser?.allowAdmin === 'Y' || adminGroup
                 // an administrator of the space (who may give themselves update anyway) or the ADMIN group updates what
                 // they may view; others through restrictUpdate's rows
-                canUpdate = canView && !readOnly && !installed && (canAdmin || ((space.restrictUpdate !== 'Y' || spaceUser?.allowUpdate === 'Y') &&
+                canUpdate = canView && !readOnly && !installed && (canAdmin || ((open(space.restrictUpdate, pageUser?.allowUpdate) || spaceUser?.allowUpdate === 'Y') &&
                         (!page || page.restrictUpdate !== 'Y' || pageUser?.allowUpdate === 'Y')))
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
@@ -2480,7 +2788,9 @@ along with this software (see the LICENSE.md file). If not, see
         <description>What a user may view by the wiki's rules, for a query over many pages (search, reviews, backlinks, a
             space's page list): viewSpaceIdList, the spaces without restrictView Y or with a WikiSpaceUser row of the user
             with allowView or allowAdmin Y, and hiddenPageIdList, the pages with restrictView Y the user has no WikiPageUser
-            row with allowView Y for. With authorization disabled every space, and no page hidden.</description>
+            row with allowView Y for. For an account from outside the spaces its rows let it into, and a space with no
+            restriction that has a page one of its WikiPageUser rows opens, with every other page of it hidden. With no user
+            and authorization disabled every space, and no page hidden.</description>
         <in-parameters><parameter name="userId"><description>Default the current user</description></parameter></in-parameters>
         <out-parameters>
             <parameter name="viewSpaceIdList" type="List"><parameter name="wikiSpaceId"/></parameter>
@@ -2502,24 +2812,33 @@ along with this software (see the LICENSE.md file). If not, see
                     viewSpaceIdList = spaces.map((space) => space.wikiSpaceId)
                     return
                 }
-                const memberSpaces = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiSpaceUser').condition('userId', userId).list())
-                        .filter((row) => row.allowView === 'Y' || row.allowAdmin === 'Y').map((row) => row.wikiSpaceId) : [])
+                const wikiAccess = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js')
+                const memberSpaces = wikiAccess.memberSpaceIds(userId)
+                const outside = wikiAccess.outside(userId)
+                const viewPages = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageUser')
+                        .condition({userId: userId, allowView: 'Y'}).list()).map((row) => row.wikiPageId) : [])
+                // the spaces an account from outside has single pages of
+                const pageSpaces = new Set(outside && viewPages.size ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPage')
+                        .condition('wikiPageId', 'in', Array.from(viewPages)).selectField('wikiSpaceId').list()).map((row) => row.wikiSpaceId) : [])
                 const roomSpaces = new Map(Array.from(ec.entity.find('moqui.chat.ChatRoom').condition('wikiSpaceId','is-not-null',null)
                     .selectField('chatRoomId').selectField('wikiSpaceId').list(), r => [r.wikiSpaceId,r.chatRoomId]))
                 const memberships = new Set(userId ? Array.from(ec.entity.find('moqui.chat.ChatRoomMember').condition({userId,leftDate:null})
                     .selectField('chatRoomId').list(),r => r.chatRoomId) : [])
                 viewSpaceIdList = spaces.filter(space => {
                     const roomId = roomSpaces.get(space.wikiSpaceId)
-                    if (!roomId) return adminGroup || space.restrictView !== 'Y' || memberSpaces.has(space.wikiSpaceId)
+                    if (!roomId) return adminGroup || memberSpaces.has(space.wikiSpaceId) ||
+                            (space.restrictView !== 'Y' && (!outside || pageSpaces.has(space.wikiSpaceId)))
                     return memberships.has(roomId) && ec.service.sync().name('org.moqui.chat.ChatServices.get#RoomAccess')
                         .parameters({chatRoomId:roomId,userId}).call().isMember
                 })
                         .map((space) => space.wikiSpaceId)
                 if (adminGroup) return
-                const viewPages = new Set(userId ? Array.from(ec.entity.find('moqui.resource.wiki.WikiPageUser')
-                        .condition({userId: userId, allowView: 'Y'}).list()).map((row) => row.wikiPageId) : [])
                 hiddenPageIdList = Array.from(ec.entity.find('moqui.resource.wiki.WikiPage').condition('restrictView', 'Y')
                         .selectField('wikiPageId').list()).map((row) => row.wikiPageId).filter((id) => !viewPages.has(id))
+                const partSpaces = viewSpaceIdList.filter((id) => pageSpaces.has(id) && !memberSpaces.has(id) && !roomSpaces.has(id))
+                if (partSpaces.length) hiddenPageIdList = Array.from(new Set(hiddenPageIdList.concat(Array.from(ec.entity
+                        .find('moqui.resource.wiki.WikiPage').condition('wikiSpaceId', 'in', partSpaces).selectField('wikiPageId').list())
+                        .map((row) => row.wikiPageId).filter((id) => !viewPages.has(id)))))
             } finally {
                 if (!wasDisabled) ec.artifactExecution.enableAuthz()
             }
@@ -2537,7 +2856,8 @@ along with this software (see the LICENSE.md file). If not, see
             WikiPage rows keep their ids, so their history, categories, users, comments and reviews stay with them (a
             replay renames their version names to the copy's); a WikiPageHistory row records the move, a WikiPageAlias
             at the old path keeps links to it working (keepAlias), and the moved pages' own links are read again from
-            their new place. The user must be able to update the page and the target space. The root page of a space
+            their new place. The user must be able to update the page, the pages below
+            it and the target space. The root page of a space
             is not moved.</description>
         <in-parameters>
             <parameter name="wikiPageId"/>
@@ -2661,6 +2981,10 @@ along with this software (see the LICENSE.md file). If not, see
                 if (under(toWikiSpaceId, toPath).some((row) => !(toWikiSpaceId === fromSpaceId && (row.pagePath === fromPath || String(row.pagePath).startsWith(fromPath + '/')))))
                     return fail('There is a page named ${name} there already', {name: toPageName})
                 const moved = under(fromSpaceId, fromPath).sort((left, right) => String(left.pagePath).length - String(right.pagePath).length)
+                // the pages below come along, so the user may view and change them too (one with no restriction is as the space)
+                if (moved.some((row) => row.wikiPageId !== page.wikiPageId && (row.restrictView === 'Y' || row.restrictUpdate === 'Y') &&
+                        !access({wikiPageId: row.wikiPageId}).canUpdate))
+                    return fail('A page below this one is restricted: only those who may change it move them together')
 
                 // the files: moved on the same storage, else replayed with their history and then removed
                 const storeOf = (location) => location.startsWith('git://') ? 'git://' + location.slice(6).split('/')[0] : location.split('://')[0]
@@ -2770,6 +3094,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="withHistory" type="Boolean" default="true"/>
             <parameter name="originNote"><description>Where the copy comes from, as "Moved from SPACE/path"</description></parameter>
             <parameter name="skipNames" type="List"><description>Directory names to leave out, as _attachments</description></parameter>
+            <parameter name="skipPages" type="List"><description>Pages to leave out with everything under them, by their paths
+                under the source page</description></parameter>
             <parameter name="pageOnly" type="Boolean" default="false"><description>Only the page and its _attachments
                 directory, not the pages under it (clone#WikiPage copies those one by one)</description></parameter>
         </in-parameters>
@@ -2786,24 +3112,36 @@ along with this software (see the LICENSE.md file). If not, see
             fileCount = 0
             failureList = []
             const skip = new Set(Array.from(skipNames || []).map(String))
+            const skipPage = new Set(Array.from(skipPages || []).map(String))
+            const nameOf = skipPage.size ? ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').namer() : null
             const sourceRef = ec.resource.getLocationReference(sourceLocation)
             if (!sourceRef.exists || !sourceRef.isFile()) { ec.message.addError(`No page at ${sourceLocation}`); return }
             if (ec.resource.getLocationReference(targetLocation).exists) { ec.message.addError(`There is a file at ${targetLocation} already`); return }
             const dirOf = (location) => location.replace(/\.[^/.]*$/, '')
             const files = [{source: sourceLocation, target: targetLocation, rel: ''}]
+            // asked while the tree is read, as one folder of a git drive may be there under many paths
+            const MAX_ENTRIES = 100000
+            let entries = 0
             const walk = (source, target, base, depth) => {
                 const dir = ec.resource.getLocationReference(source)
                 if (!dir.exists || !dir.isDirectory() || depth > 32) return
                 for (const entry of dir.getDirectoryEntries()) {
+                    if (++entries > MAX_ENTRIES) return
                     const name = entry.fileName
                     if (name === '.gitkeep' || skip.has(name)) continue
                     if (pageOnly && depth === 0 && name !== '_attachments') continue
                     const rel = base ? `${base}/${name}` : name
+                    // a page is its file and the directory of its name
+                    if (nameOf && skipPage.has((base ? base + '/' : '') + (entry.isDirectory() ? name : nameOf(name)))) continue
                     if (entry.isDirectory()) walk(entry.location, `${target}/${name}`, rel, depth + 1)
                     else files.push({source: entry.location, target: `${target}/${name}`, rel: rel})
                 }
             }
             if (dirOf(sourceLocation) !== sourceLocation) walk(dirOf(sourceLocation), dirOf(targetLocation), '', 0)
+            if (entries > MAX_ENTRIES) {
+                ec.message.addError(ec.l10n.localize('Refused: more than 100000 files and folders are under this page'))
+                return
+            }
             // a script page (.fancy) runs for whoever views it: only a holder of DATABASE_ADMIN writes one, a copy too
             // (check#WikiPageType, SEC-SCR-81)
             const script = files.find((file) => /\.fancy$/i.test(file.target))
@@ -2931,8 +3269,10 @@ along with this software (see the LICENSE.md file). If not, see
                 const space = ec.entity.find('moqui.resource.wiki.WikiSpace').condition('wikiSpaceId', page.wikiSpaceId).useCache(true).one()
                 if (space == null || !space.rootPageLocation) return
                 // the page's file at its exact path, not a page of that name elsewhere in the space
-                const fileOut = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
-                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''}).call()
+                const call = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageFile')
+                        .parameters({rootPageLocation: space.rootPageLocation, pagePath: page.pagePath || ''})
+                const internal = ec.resource.script('component://framework/service/org/moqui/resource/WikiPageName.js').editorSave()
+                const fileOut = (internal ? call.disableAuthz() : call).call()
                 const pageRef = fileOut?.pageReference
                 let text = pageText
                 if (text == null) text = pageRef?.exists ? (pageRef.getText() ?? '') : ''
@@ -2945,7 +3285,7 @@ along with this software (see the LICENSE.md file). If not, see
                 let body = String(text || '')
                 if (isHtml) {
                     for (const match of body.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi))
-                        add(match[1] ?? match[2], match[3].replace(/<[^>]+>/g, ''))
+                        add(match[1] ?? match[2], StringUtilities.stripTags(match[3]))
                 } else {
                     // not in a fenced code block or a code span
                     const kept = []
@@ -3215,26 +3555,51 @@ along with this software (see the LICENSE.md file). If not, see
         <description>The compare of two versions of a page for the History tab and the Review screen: the server's line diff
             (getVersionDiff) from fromVersionName to toVersionName (empty: the current text), with its moqui-diff HTML
             table, unified diff and stats. Without fromVersionName, the version before toVersionName. Version names are
-            version names or commit ids (a unique prefix of 7 or more digits works on git).</description>
+            version names or commit ids (a unique prefix of 7 or more digits works on git). With wikiPageReviewId the change that
+            a review asks about: its version against the one published now, or the one before it when none is or it is the
+            published one itself, or all of its lines when it is the first. Whoever approves the review reads this first, and gives
+            comparedVersionName to decide#WikiPageReview.</description>
         <in-parameters>
             <parameter name="wikiPageId"/>
             <parameter name="wikiSpaceId"/>
             <parameter name="pagePath"/>
             <parameter name="fromVersionName"/>
             <parameter name="toVersionName"/>
+            <parameter name="wikiPageReviewId"><description>Names the page and both versions</description></parameter>
         </in-parameters>
         <out-parameters>
-            <parameter name="fromVersionName"/>
+            <parameter name="fromVersionName"><description>Null for a review of the first version, with none published</description></parameter>
             <parameter name="toVersionName"/>
+            <parameter name="comparedVersionName"><description>Of a review: the version published now, or none (the word), for
+                decide#WikiPageReview</description></parameter>
             <parameter name="diff" type="Map"><description>{fromName, toName, unifiedDiff, html, stats: {insertions, deletions, hunks}, hunks}</description></parameter>
         </out-parameters>
         <actions>
+            <if condition="wikiPageReviewId">
+                <entity-find-one entity-name="moqui.resource.wiki.WikiPageReview" value-field="review"/>
+                <if condition="review == null || (wikiPageId &amp;&amp; wikiPageId !== review.wikiPageId)">
+                    <return error="true" message="Review not found"/></if>
+                <set field="wikiPageId" from="review.wikiPageId"/>
+            </if>
             <service-call name="org.moqui.resource.WikiServices.get#WikiPageInfo" out-map="info"
                     in-map="{wikiPageId:wikiPageId, wikiSpaceId:wikiSpaceId, pagePath:pagePath}"/>
             <if condition="ec.message.hasError()"><return/></if>
             <script><![CDATA[
                 const ref = info.pageReference
                 if (!ref?.exists || !ref.supportsVersion()) { ec.message.addError(ec.l10n.localize('This page keeps no versions to compare')); return }
+                comparedVersionName = null
+                if (wikiPageReviewId) {
+                    const published = info.publishedVersionName || null
+                    toVersionName = review.versionName
+                    const asked = ref.getVersion(toVersionName)
+                    if (asked == null) { ec.message.addError(ec.resource.expand('This page has no version ${versionName}', '', {versionName: String(toVersionName)})); return }
+                    fromVersionName = published && published !== toVersionName ? published : asked.previousVersionName || null
+                    comparedVersionName = published || 'none'
+                    if (!fromVersionName) {
+                        diff = ec.resource.textDiff('', String(ref.getText(toVersionName) ?? ''), '', toVersionName)
+                        return
+                    }
+                }
                 if (!fromVersionName) {
                     const to = toVersionName ? ref.getVersion(toVersionName) : ref.getCurrentVersion()
                     fromVersionName = to?.previousVersionName || null
@@ -3279,10 +3644,11 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Review ========== -->
 
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="request" noun="WikiPageReview">
         <description>Ask for a review of a version of a page (the current one by default) before it is published: a
-            WikiPageReview row per reviewer, each told on topic WikiPageReview (an approval in the tray: approve publishes,
-            refuse asks for changes with a reason); with no reviewer any user who may update the page may decide it, and
+            WikiPageReview row per reviewer, each told on topic WikiPageReview (an approval, given on the page beside what the
+            version changes, which publishes it; refuse, in the tray too, asks for changes with a reason); with no reviewer any user who may update the page may decide it, and
             the space's administrators are told. A reviewer must be able to view the page. An open request of the same
             page for the same reviewer is replaced. The left side of the review's compare is the version published now
             (baseVersionName). A notification that cannot be sent is logged and the review stands.</description>
@@ -3349,7 +3715,7 @@ along with this software (see the LICENSE.md file). If not, see
                     review.setSequencedIdPrimary()
                     review.setFields({wikiPageId: pageId, versionName: versionName, baseVersionName: info.publishedVersionName || null,
                         statusId: 'WprRequested', requestedByUserId: me, reviewerUserId: reviewer, requestedDate: now, dueDate: dueDate || null,
-                        note: note || null}, true, null, null)
+                        comments: note || null}, true, null, null)
                     review.create()
                     wikiPageReviewIdList.push(review.wikiPageReviewId)
                     // the reviewer, or for anyone the space's administrators
@@ -3388,19 +3754,25 @@ along with this software (see the LICENSE.md file). If not, see
             ]]></script>
         </actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="decide" noun="WikiPageReview">
         <description>The reviewer's decision on a requested review: approve (the reviewed version is published unless
             publish is false) or changes (decisionNote says what to change). A review for a named reviewer is theirs
             (or a space administrator's) to decide; one for anyone, any user but the requester who may update the page.
             The reviewers' notification is marked decided, and the requester is told on topic
             WikiPageReviewDecision, a notification that opens link, by default what the request's notification opened
-            (request#WikiPageReview's link), so the tray's approve and refuse lead the requester to the page too. The
-            approval publishes the version itself: a named reviewer need not be able to update the page.</description>
+            (request#WikiPageReview's link), so the tray's refuse leads the requester to the page too. The
+            approval publishes the version itself: a named reviewer need not be able to update the page. An approval that publishes
+            is given only by who has read the change: with comparedVersionName, which get#WikiPageVersionDiff answers for the
+            review (wikiPageReviewId) with what the version changes.</description>
         <in-parameters>
             <parameter name="wikiPageReviewId" required="true"/>
             <parameter name="decision" required="true"><description>approve or changes</description></parameter>
             <parameter name="decisionNote"/>
             <parameter name="publish" type="Boolean" default="true"/>
+            <parameter name="comparedVersionName"><description>The version that was published when the reviewer was shown the change, or none
+                (the word) when none was: with another published by now an approval is refused, as it would take away what the
+                reviewer did not see. An approval that publishes needs it</description></parameter>
             <parameter name="link"><description>What the requester's notification opens; default the request's link</description></parameter>
         </in-parameters>
         <out-parameters>
@@ -3427,6 +3799,18 @@ along with this software (see the LICENSE.md file). If not, see
             if (!me || !mayDecide) { ec.message.addError(ec.l10n.localize('This review is not yours to decide')); return }
             const noteText = decisionNote ? String(decisionNote).trim() : ''
             if (changes && !noteText) { ec.message.addError(ec.l10n.localize('Say what to change')); return }
+            if (approve && publish) {
+                if (!comparedVersionName) {
+                    ec.message.addError(ec.l10n.localize('Look at what the version changes before you approve it: an approval names the version it was compared with'))
+                    return
+                }
+                // held until the version is published below
+                const published = ec.entity.find('moqui.resource.wiki.WikiPage').condition('wikiPageId', review.wikiPageId).forUpdate(true).one()?.publishedVersionName || null
+                if ((published || 'none') !== comparedVersionName) {
+                    ec.message.addError(ec.l10n.localize('Another version was published since you were shown this change. Look at the change again before you approve it.'))
+                    return
+                }
+            }
             review.statusId = approve ? 'WprApproved' : 'WprChangesRequested'
             review.decidedByUserId = me
             review.decidedDate = ec.user.nowTimestamp
@@ -3474,23 +3858,25 @@ along with this software (see the LICENSE.md file). If not, see
                     .parameter('notificationMessageId', review.notificationMessageId).call()
         ]]></script></actions>
     </service>
+    <!-- hemp: framework:process/ReviewPage -->
     <service verb="approve" noun="WikiPageReview">
-        <description>The approve service of topic WikiPageReview (R23): the tray's Approve on the reviewer's notification,
-            decide#WikiPageReview with approve (which publishes the version); the requester's notification opens the
-            request's link.</description>
+        <description>The approve service of topic WikiPageReview (R23): decide#WikiPageReview with approve, which publishes the
+            version and is refused without comparedVersionName. The topic is approved at its link (approveAtLink), so
+            approve#NotificationMessage never calls it.</description>
         <in-parameters>
             <parameter name="recordEntityName"/>
             <parameter name="recordId"/>
             <parameter name="message" type="Map"/>
             <parameter name="notificationMessageId"/>
             <parameter name="wikiPageReviewId"/>
+            <parameter name="comparedVersionName"><description>As decide#WikiPageReview's</description></parameter>
         </in-parameters>
         <out-parameters><parameter name="statusId"/><parameter name="publishedVersionName"/></out-parameters>
         <actions>
             <set field="reviewId" from="wikiPageReviewId || (recordEntityName == 'moqui.resource.wiki.WikiPageReview' ? recordId : null) || message?.wikiPageReviewId"/>
             <if condition="!reviewId"><return error="true" message="No review to approve"/></if>
             <service-call name="org.moqui.resource.WikiServices.decide#WikiPageReview" out-map="context"
-                    in-map="{wikiPageReviewId:reviewId, decision:'approve'}"/>
+                    in-map="{wikiPageReviewId:reviewId, decision:'approve', comparedVersionName:comparedVersionName}"/>
         </actions>
     </service>
     <service verb="refuse" noun="WikiPageReview">
@@ -3540,7 +3926,7 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
     <service verb="close" noun="WikiPageReviewNotification" allow-remote="false">
         <description>A review's notification is decided once the review is: every recipient's row marked viewed, so it
-            leaves the approvals waiting (as approve#NotificationMessage does from the tray).</description>
+            leaves the approvals waiting (as refuse#NotificationMessage does from the tray).</description>
         <in-parameters><parameter name="notificationMessageId" required="true"/></in-parameters>
         <actions><script><![CDATA[
             const now = ec.user.nowTimestamp
@@ -3632,7 +4018,7 @@ along with this software (see the LICENSE.md file). If not, see
                     publishedVersionName: page.publishedVersionName, statusId: review.statusId, statusDescription: status?.description || review.statusId,
                     requestedByUserId: review.requestedByUserId, requestedByName: userName(review.requestedByUserId),
                     reviewerUserId: review.reviewerUserId, reviewerName: userName(review.reviewerUserId), requestedDate: review.requestedDate,
-                    dueDate: review.dueDate, note: review.note, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
+                    dueDate: review.dueDate, note: review.comments, decidedByUserId: review.decidedByUserId, decidedByName: userName(review.decidedByUserId),
                     decidedDate: review.decidedDate, decisionNote: review.decisionNote, isMine: isMine,
                     canDecide: open && !!access && (access.canAdmin || (forAnyone ? (access.canUpdate && review.requestedByUserId !== me) : isMine))})
             }
@@ -3682,11 +4068,18 @@ along with this software (see the LICENSE.md file). If not, see
             page the user may not view (get#WikiViewScope; the R28 rule): through the search documents on WikiPage
             (any DataDocument whose primary entity is moqui.resource.wiki.WikiPage, such as Mantle's MantleWikiPage, with
             the content, title and last change get#WikiPageManualDocumentData adds) when search is available, else the
-            page paths. Each with its space, path, name, title, updatedDate (milliseconds) and updatedByUserId.</description>
+            page paths. Each with its space, path, name, title, updatedDate (milliseconds) and updatedByUserId. retrieval
+            hybrid also finds pages by meaning, fused with the words, when the install has an embedding model (the search's
+            semantic and hybrid capabilities; usedMeaning says so), else by the words alone; the view scope is the search's
+            filter on every branch and is checked again on each hit.</description>
         <in-parameters>
             <parameter name="text" required="true"/>
             <parameter name="wikiSpaceId"/>
+            <parameter name="wikiSpaceIdList" type="List"><description>Only the pages of these spaces, of those the user may view: they alone
+                are counted in the limit. None is all of them, and an empty list no page</description></parameter>
             <parameter name="limit" type="Integer" default="20"/>
+            <parameter name="retrieval" default-value="lexical"><description>lexical (the words), or hybrid (by meaning too,
+                where an embedding model is set up)</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="pageList" type="List"><parameter name="page" type="Map">
@@ -3694,15 +4087,18 @@ along with this software (see the LICENSE.md file). If not, see
                 <parameter name="pageName"/><parameter name="title"/><parameter name="updatedDate"/><parameter name="updatedByUserId"/>
             </parameter></parameter>
             <parameter name="usedIndex" type="Boolean"/>
+            <parameter name="usedMeaning" type="Boolean"/>
         </out-parameters>
         <actions><script><![CDATA[
             pageList = []
             usedIndex = false
+            usedMeaning = false
             const needle = String(text || '').trim()
             if (!needle) return
             const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').call()
             let spaceIds = Array.from(scope.viewSpaceIdList || [])
             if (wikiSpaceId) spaceIds = spaceIds.filter((id) => id === wikiSpaceId)
+            if (wikiSpaceIdList) spaceIds = spaceIds.filter((id) => Array.from(wikiSpaceIdList).includes(id))
             if (!spaceIds.length) return
             const hidden = Array.from(scope.hiddenPageIdList || [])
             const hiddenSet = new Set(hidden)
@@ -3726,11 +4122,18 @@ along with this software (see the LICENSE.md file). If not, see
             }
             if (documentTypes.length) {
                 try {
-                    const all = [{field: {name: 'wikiSpaceId', op: 'in', values: spaceIds}}, {text: {terms: needle, match: 'prefix'}}]
-                    if (hidden.length) all.push({field: {name: 'wikiPageId', op: 'in', values: hidden, negate: true}})
+                    // the view scope as the filter, which every branch of a hybrid search takes (and each hit is checked again)
+                    const scoped = [{field: {name: 'wikiSpaceId', op: 'in', values: spaceIds}}]
+                    if (hidden.length) scoped.push({field: {name: 'wikiPageId', op: 'in', values: hidden, negate: true}})
+                    const words = {text: {terms: needle, match: 'prefix'}}
+                    const capabilities = retrieval === 'hybrid' ? Array.from(ec.search.capabilities() || []).map(String) : []
+                    const meaning = capabilities.includes('hybrid') && capabilities.includes('semantic')
+                    const request = (documentType) => meaning
+                        ? {documentType: documentType, query: words, filter: {bool: {all: scoped}}, retrieval: 'hybrid', text: needle, limit: limit}
+                        : {documentType: documentType, query: {bool: {all: scoped.concat([words])}}, limit: limit}
                     const seen = new Set()
                     for (const documentType of documentTypes) {
-                        const found = ec.search.search({documentType: documentType, query: {bool: {all: all}}, limit: limit})
+                        const found = ec.search.search(request(documentType))
                         for (const hit of found.hits || []) {
                             const body = hit.body || {}
                             if (!body.wikiPageId || seen.has(body.wikiPageId) || hiddenSet.has(body.wikiPageId) || !spaceIds.includes(body.wikiSpaceId)) continue
@@ -3739,6 +4142,7 @@ along with this software (see the LICENSE.md file). If not, see
                         }
                     }
                     usedIndex = true
+                    usedMeaning = meaning
                     if (pageList.length > limit) pageList = pageList.slice(0, limit)
                     return
                 } catch (e) {
@@ -3758,7 +4162,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="get" noun="UserWikiSpaces">
         <description>The wiki spaces the user may view, each once, by wikiSpaceId: one not restricted, or restricted with the
-            user's own WikiSpaceUser allowing admin or view. A space's map has its fields and, from the user's own
+            user's own WikiSpaceUser allowing admin or view; for an account from outside only the latter. A space's map has its fields and, from the user's own
             WikiSpaceUser, userId, receiveNotifications, allowAdmin, allowView and allowUpdate (null without one: another user's
             row says nothing of this user), and pageCount, the pages of the space the user may view as get#UserSpaceWikiPages
             lists them.</description>
@@ -3785,6 +4189,12 @@ along with this software (see the LICENSE.md file). If not, see
             <script><![CDATA[
                 // a space is joined to every WikiSpaceUser row it has: keep it once, with the user's own row when there is one
                 const userFields = ['userId', 'receiveNotifications', 'allowAdmin', 'allowView', 'allowUpdate']
+                const wikiAccess = ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js')
+                const who = userId || ec.user.userId
+                if (wikiAccess.outside(who)) {
+                    const memberSpaces = wikiAccess.memberSpaceIds(who)
+                    wikiSpaceRowList = Array.from(wikiSpaceRowList).filter((row) => memberSpaces.has(row.wikiSpaceId))
+                }
                 const own = (row) => userId != null && userId !== '' && row.userId === userId
                 const bySpace = new Map()
                 for (const row of wikiSpaceRowList) {
@@ -3834,6 +4244,15 @@ along with this software (see the LICENSE.md file). If not, see
                     </econditions>
                 </econditions>
             </entity-find>
+            <script><![CDATA[
+                // an account from outside: the pages its rows open (get#WikiViewScope)
+                const who = userId || ec.user.userId
+                if (ec.resource.script('component://framework/service/org/moqui/resource/WikiAccess.js').outside(who)) {
+                    const scope = ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiViewScope').parameters({userId: who}).call()
+                    const spaces = new Set(Array.from(scope.viewSpaceIdList || [])), hidden = new Set(Array.from(scope.hiddenPageIdList || []))
+                    wikiPageAndUserList = Array.from(wikiPageAndUserList).filter((row) => spaces.has(row.wikiSpaceId) && !hidden.has(row.wikiPageId))
+                }
+            ]]></script>
         </actions>
     </service>
     <service verb="get" noun="UserSpaceWikiPageSimpleList">
@@ -3852,7 +4271,33 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
 
+    <!-- A blog post is its page's: whoever may change the page writes the post, its categories and its image. -->
+    <service verb="check" noun="WikiBlogAccess" allow-remote="false">
+        <description>That the current user may write a blog post (wikiBlogId): they may change the page it has, and the page it
+            gets (wikiPageId), by get#WikiPageAccess. An error otherwise; a post or page the user may not view, and a post with
+            no page, is not found.</description>
+        <in-parameters>
+            <parameter name="wikiBlogId"/>
+            <parameter name="wikiPageId"/>
+        </in-parameters>
+        <actions><script><![CDATA[
+            const writable = (pageId, notFound) => {
+                const access = pageId ? ec.service.sync().name('org.moqui.resource.WikiServices.get#WikiPageAccess')
+                        .parameters({wikiPageId: pageId}).call() : null
+                if (access?.canUpdate) return true
+                ec.message.addError(access?.canView ? ec.l10n.localize('You may not change this page') : notFound)
+                return false
+            }
+            if (wikiBlogId) {
+                const blog = ec.entity.find('moqui.resource.wiki.WikiBlog').condition('wikiBlogId', wikiBlogId).disableAuthz().one()
+                if (!writable(blog?.wikiPageId, `Blog post ${wikiBlogId} not found`) || blog.wikiPageId === wikiPageId) return
+            }
+            if (wikiPageId) writable(wikiPageId, `Wiki page ${wikiPageId} not found`)
+        ]]></script></actions>
+    </service>
     <service verb="create" noun="WikiBlog">
+        <description>A blog post of a page the user may change (check#WikiBlogAccess): wikiPageId, or a new page of the space
+            with blogText (update#WikiPage), named by the title.</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.resource.wiki.WikiBlog" include="nonpk">
                 <exclude field-name="smallImageLocation"/></auto-parameters>
@@ -3876,6 +4321,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="A page name is too long"/></if>
             <if condition="!blogText &amp;&amp; !wikiPageId">
                 <return error="true" message="Blog text or Wiki Page required to create a blog article"/></if>
+            <service-call name="org.moqui.resource.WikiServices.check#WikiBlogAccess" in-map="{wikiPageId:wikiPageId}"/>
             <if condition="blogText">
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="context"
                         in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:title, parentPath:wikiSpaceId, wikiType:'html', pageText:blogText}"/>
@@ -3895,6 +4341,8 @@ along with this software (see the LICENSE.md file). If not, see
         </actions>
     </service>
     <service verb="update" noun="WikiBlog">
+        <description>Changes a blog post, for a user who may change its page, and the page it gets with another wikiPageId
+            (check#WikiBlogAccess). With blogText the page's text too (update#WikiPage).</description>
         <in-parameters>
             <auto-parameters entity-name="moqui.resource.wiki.WikiBlog" include="nonpk">
                 <exclude field-name="smallImageLocation"/></auto-parameters>
@@ -3911,6 +4359,7 @@ along with this software (see the LICENSE.md file). If not, see
                 <return error="true" message="Invalid title (letters, digits, [.,'-_:()!? ] only)"/></if>
             <if condition="title &amp;&amp; encodeURIComponent(title).replace(/%[0-9A-F]{2}/g, '_').length &gt; 240">
                 <return error="true" message="A page name is too long"/></if>
+            <service-call name="org.moqui.resource.WikiServices.check#WikiBlogAccess" in-map="{wikiBlogId:wikiBlogId, wikiPageId:wikiPageId}"/>
             <if condition="blogText">
                 <service-call name="org.moqui.resource.WikiServices.update#WikiPage" out-map="context"
                         in-map="{wikiSpaceId:wikiSpaceId, wikiPageId:wikiPageId, pageName:title, parentPath:wikiSpaceId, wikiType:'html', pageText:blogText}"/>

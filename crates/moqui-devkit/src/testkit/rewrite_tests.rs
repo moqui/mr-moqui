@@ -153,7 +153,7 @@ fn suite_matrix_reads_the_paths() {
 
 #[test]
 fn suite_server_reads_the_declaration() {
-    let source = "suite([\"A\", \"B\"], {\n    server: { components: [\"mr-mantle\", 'mr-marble'], specs: [\"Render\"], conf: \"conf/MoquiProductionConf.xml\",\n        properties: { moqui_conf__email_client__capture_sends: \"true\", 'b.c': 'd' } },\n})\n";
+    let source = "suite([\"A\", \"B\"], {\n    server: { components: [\"mr-mantle\", 'mr-marble'], specs: [\"Render\"], conf: \"conf/MoquiProductionConf.xml\",\n        properties: { moqui_conf__email_client__capture_sends: \"true\", 'b.c': 'd' }, scanner: true },\n})\n";
     assert_eq!(suite_order(source).unwrap(), vec!["A".to_string(), "B".to_string()]);
     assert_eq!(
         suite_server(source).unwrap(),
@@ -168,6 +168,7 @@ fn suite_server_reads_the_declaration() {
                 ),
                 ("b.c".to_string(), "d".to_string()),
             ],
+            scanner: true,
         })
     );
     assert_eq!(
@@ -185,6 +186,7 @@ fn suite_server_reads_the_declaration() {
         "suite(['A'], { server: { properties: ['a'] } })",
         "suite(['A'], { server: { properties: { a: 1 } } })",
         "suite(['A'], { server: { properties: { ...more } } })",
+        "suite(['A'], { server: { scanner: 'clamd' } })",
         "suite(['A'], { server: { port: 1 } })",
         "suite(['A'], { server: { ...more } })",
         "suite([",

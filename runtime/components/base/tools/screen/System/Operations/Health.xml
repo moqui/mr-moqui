@@ -24,6 +24,7 @@ along with this software (see the LICENSE.md file). If not, see
     read is left out, and nothing unavailable shows as ready. The presentation is template/AdminReadiness.js. An app that
     adds a scope of its own (an organization) shows a screen of its own around ReadinessFind, ReadinessHeader and
     ReadinessChecks. No part is the instance administrator's alone. -->
+<!-- hemp: tools:outline/SystemHome -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Health" default-menu-index="4" menu-image="sym_o_health_and_safety" menu-image-type="icon">
     <parameter name="healthGroupEnumId"/>
@@ -31,7 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
     <parameter name="ownerApp"/>
     <parameter name="providerKey"/>
 
-    <transition name="requestRefresh">
+    <transition name="requestRefresh" method="post">
         <actions>
             <service-call name="org.moqui.admin.ReadinessServices.request#Refresh" out-map="refreshed"
                     in-map="{refreshKey:refreshKey, reason:(reason || null), operationKey:(operationKey || null),
@@ -78,11 +79,15 @@ along with this software (see the LICENSE.md file). If not, see
                         </widgets>
                     </section>
                     <container style="col-auto">
+                        <dynamic-dialog id="ExtendedHealth" button-text="Run extended checks" icon="sym_o_rule" width="960"
+                                title="Extended checks" transition="../ExtendedChecks" condition="health.hasExpensive"
+                                parameter-map="findValues"/>
                         <link url="../SupportSummary" text="Support summary" icon="sym_o_summarize" link-type="anchor-button"/>
                     </container>
                 </container>
             </widgets>
         </section>
+        <!-- hemp: tools:outline/SystemHome#evnu4 -->
         <form-single name="ReadinessFind" transition="." map="findValues">
             <field name="providerKey"><default-field><hidden/></default-field></field>
             <field name="healthGroupEnumId">
@@ -93,7 +98,7 @@ along with this software (see the LICENSE.md file). If not, see
             <field name="state">
                 <default-field title="State">
                     <drop-down allow-empty="true">
-                        <option key="failed" text="Failed"/><option key="unavailable" text="Unavailable"/>
+                        <option key="notReady" text="Not ready"/><option key="failed" text="Failed"/><option key="unavailable" text="Unavailable"/>
                         <option key="warning" text="Warning"/><option key="ready" text="Ready"/>
                     </drop-down>
                 </default-field>
@@ -119,18 +124,14 @@ along with this software (see the LICENSE.md file). If not, see
                 <label type="p" style="text-warning" condition="failedText" text="Could not be checked: ${failedText}"/>
                 <container-box>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/SystemHome#evnu4 -->
                         <form-list name="Readiness" list="checks" skip-form="true" paginate="false">
                             <field name="title"><default-field title="Check"><display text="${checkText}"/></default-field></field>
                             <field name="subject"><default-field title="For"><display/></default-field></field>
                             <field name="groupName"><default-field title="Area"><display/></default-field></field>
                             <field name="stateName">
                                 <default-field title="Result">
-                                    <render-mode>
-                                        <text type="qvt"><![CDATA[<q-chip dense square class="q-ma-none m-tonal text-${stateColor}">${
-                                            WebUtilities.encodeHtml(stateName)}</q-chip>]]></text>
-                                        <text type="tui"><![CDATA[${JSON.stringify({t: "text", text: stateName})}]]></text>
-                                        <text type="html">${stateName}</text>
-                                    </render-mode>
+                                    <status-chip text="${stateName}" color="${stateColor}"/>
                                 </default-field>
                             </field>
                             <field name="message"><default-field title="Explanation"><display/></default-field></field>
@@ -145,6 +146,7 @@ along with this software (see the LICENSE.md file). If not, see
                                     <container-dialog id="${dialogKey}" button-text="Request refresh" icon="sym_o_sync" width="520"
                                             title="Request ${refreshTitle}" condition="refreshKey">
                                         <label type="p" text="Runs ${refreshTitle} for ${subject}. The check shows the new state once it is done."/>
+                                        <!-- hemp: tools:outline/SystemHome#evnu4 -->
                                         <form-single name="RequestRefreshForm" transition="requestRefresh"
                                                 map="{refreshKey:refreshKey, scopeJson:scopeJson, operationKey:'refresh-' + ec.user.randomString(24)}">
                                             <field name="refreshKey"><default-field><hidden/></default-field></field>
@@ -161,8 +163,10 @@ along with this software (see the LICENSE.md file). If not, see
                                 <column><field-ref name="stateName"/><field-ref name="actions"/></column>
                             </columns>
                         </form-list>
-                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; filtered" text="No check matches."/>
-                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; !filtered &amp;&amp; !failure"
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; health.hasExpensive &amp;&amp; !failure"
+                                text="No matching checks. Extended checks run on request."/>
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; filtered &amp;&amp; !health.hasExpensive" text="No check matches."/>
+                        <label type="p" style="q-pa-md m-muted" condition="!checks.length &amp;&amp; !filtered &amp;&amp; !failure &amp;&amp; !health.hasExpensive"
                                 text="No check is open to you. Each owner's checks are shown to those who may read them."/>
                     </box-body-nopad>
                 </container-box>

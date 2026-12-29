@@ -40,8 +40,9 @@ fn framework() -> (EntityModel, Dialects) {
     conf.first_named("entity-facade")
         .unwrap()
         .set_attribute("sql-name-style", "legacy");
+    let framework = root.join("runtime/components/base/framework");
     let model =
-        EntityModel::load_directory(&conf, &root.join("runtime/components/base/framework/entity")).expect("model");
+        EntityModel::load_paths(&conf, &[&framework.join("entity"), &framework.join("test/entity")]).expect("model");
     let dialects = Dialects::load(&conf).expect("dialects");
     (model, dialects)
 }
@@ -806,7 +807,7 @@ fn fk_initially_deferred_and_constraint_keyword_follow_the_database() {
     postgres.always_use_constraint_keyword = true;
     let table = create_table(fts, &model, &postgres).unwrap();
     assert!(
-        table.contains("\"testFtsId\" VARCHAR(40) CONSTRAINT NOT NULL"),
+        table.contains("\"testFtsId\" VARCHAR(40) COLLATE \"C\" CONSTRAINT NOT NULL"),
         "{table}"
     );
 }
@@ -830,8 +831,18 @@ fn ddl_table_index_column_and_foreign_key() {
 
     let factor = model.entity("moqui.security.UserAuthcFactor").unwrap();
     let factor_sql = create_table(factor, &model, postgres).unwrap();
-    assert!(factor_sql.contains("\"userId\" VARCHAR(40) NOT NULL"), "{factor_sql}");
-    assert!(factor_sql.contains("\"factorId\" VARCHAR(40) NOT NULL"), "{factor_sql}");
+    for column in [
+        "\"userId\" VARCHAR(40) COLLATE \"C\" NOT NULL",
+        "\"factorId\" VARCHAR(40) COLLATE \"C\" NOT NULL",
+        "\"lastTotpStep\" BIGINT",
+        "\"fromDate\" TIMESTAMPTZ",
+        "\"factorOption\" TEXT,",
+    ] {
+        assert!(factor_sql.contains(column), "{column}: {factor_sql}");
+    }
+    let factor_mysql = create_table(factor, &model, mysql).unwrap();
+    assert!(factor_mysql.contains("`lastTotpStep` DECIMAL(20,0)"), "{factor_mysql}");
+    assert!(!factor_mysql.contains("\"C\""), "{factor_mysql}");
 
     let body = fts.field("body").unwrap();
     let added = add_column(fts, body, &model, postgres).unwrap();

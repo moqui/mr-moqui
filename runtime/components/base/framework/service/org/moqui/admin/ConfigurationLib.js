@@ -4,22 +4,11 @@
 // permission with ec.user.hasPermission, never a group name. A refusal a person can act on (an unregistered key, a value out of
 // range, a stale revision) is answered as a reason (applied false, reasonCode, reason), never written; a missing permission or
 // a malformed request is an error. No dependency on Mantle or an app.
-const find = (entity, conditions = {}) => ec.entity.find(entity).condition(conditions).disableAuthz()
-const one = (entity, conditions) => find(entity, conditions).one()
-const rows = (entity, conditions) => Array.from(find(entity, conditions).list())
-const map = row => (row?.getMap ? row.getMap() : Object.assign({}, row || {}))
-const ms = value =>
-    value == null || value === ""
-        ? null
-        : value instanceof Date
-          ? value.getTime()
-          : /^-?\d+$/.test(String(value))
-            ? Number(value)
-            : Date.parse(String(value))
-const iso = value => (value == null ? null : new Date(ms(value)).toISOString())
+const {find, one, rows, map, text, refusal: refused, toMillis: ms} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
+// what is not a time throws: a null of ms would read as 1970
+const iso = value => (value == null ? null : new Date(ms(value) ?? NaN).toISOString())
 // A row's revision: its lastUpdatedStamp, as the caller read it; "" for no row.
 const stamp = row => String(ms(row?.lastUpdatedStamp) ?? "")
-const text = value => String(value ?? "").trim()
 
 function signedIn() {
     if (!ec.user.userId) throw new Error(ec.l10n.localize("Sign in to administer the configuration"))
@@ -33,7 +22,6 @@ function requireManage(manage) {
     signedIn()
     if (!ec.user.hasPermission(manage)) throw new Error(manage + " is required")
 }
-const refused = (reasonCode, reason, extra = {}) => Object.assign({applied: false, reasonCode, reason}, extra)
 function reasonText(p) {
     const reason = text(p.reason)
     if (reason.length > 255) throw new Error(ec.l10n.localize("Give a reason of at most 255 characters"))
@@ -87,11 +75,10 @@ function plainText(value, what, maxLength = 255) {
 function urlText(value, what) {
     const found = plainText(value, what)
     if (!found) return ""
-    const parts = /^(https?):\/\/([^\/?#@\s]+)(\/[^\s#]*)?(\?[^\s#]*)?$/.exec(found)
-    if (!parts) throw new Error(what + " is not an http(s) URL with a host and no credentials or fragment")
-    const host = parts[2].replace(/:\d+$/, "").toLowerCase()
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(host)
-    if (parts[1] === "http" && (!local || text(ec.factory.getConfValue("instance@purpose")) === "production"))
+    const parts = /^https?:\/\/[^\/?#@\s\\]+(\/[^\s#]*)?(\?[^\s#]*)?$/.test(found) ? WebUtilities.urlParts(found) : null
+    if (!parts || !parts.host) throw new Error(what + " is not an http(s) URL with a host and no credentials or fragment")
+    const local = ["localhost", "127.0.0.1", "::1"].includes(parts.host)
+    if (parts.scheme === "http" && (!local || text(ec.factory.getConfValue("instance@purpose")) === "production"))
         throw new Error(what + " must be https")
     return found
 }

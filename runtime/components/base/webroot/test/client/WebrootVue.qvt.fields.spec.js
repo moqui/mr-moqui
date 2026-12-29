@@ -4,26 +4,54 @@ spec({ server: false, timeout: 60 })
 
 // BOSS PR-UI-042: required on a drop-down reached its search input, which is empty once an option is chosen, so the
 // browser refused a completed form. Required now checks the selected value.
-feature("a required drop-down refuses an empty choice and submits a chosen one", {
+// And m-editable, opened with the keyboard: its editor starts from what is saved now (load-url), and shows the answer's valueText. A
+// The button of a heading stays in the heading, Space opens it too, and beside a field's label it has the label in its name. A
+// refused save keeps what was typed in the editor, also when it was closed before the answer, and a second one writes over what is saved.
+// What is typed before the value of now comes stays, too.
+// A text area with a default by the drop-down's choice takes it while it is empty or has the one before, never over what was typed.
+// A required one is refused while it is empty, at the field.
+// The priority stands in a box with m-show-all, which hides what has no value until it is asked for, and then what got one no more.
+feature("a required drop-down refuses an empty choice and submits a chosen one; an editable opens at its value and saves, or stays open when refused; a text area keeps what was typed over its default", {
     expect() {
-        const page = browser.newPage()
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
-            <m-form action="/staff" :fields-initial="{projectId:''}" v-slot="form">
+        const page = browser.newPage({settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
+            <m-form action="/staff" :fields-initial="{projectId:'',about:'',why:''}" v-slot="form">
                 <m-drop-down id="staff-project" name="projectId" label="Project" required required-manual-select v-model="form.fields.projectId"
                     :options="[{value:'SUPP',label:'Support'},{value:'IRON',label:'IronStone'}]"></m-drop-down>
+                <m-text-area id="staff-about" name="about" label="About" v-model="form.fields.about" :fields="form.fields"
+                    default-url="/about" default-load-init :depends-on="{project:'projectId'}"></m-text-area>
+                <m-text-area id="staff-why" name="why" label="Why" required v-model="form.fields.why"></m-text-area>
                 <q-btn id="staff-submit" type="submit" label="Request"></q-btn>
             </m-form>
+            <div class="m-show-all-box"><div class="m-field-text m-empty" id="other">–</div><div class="m-field-text m-empty"><span class="m-field-text-label">Priority</span>
+                <m-editable id="priority" label-value="High (3)" url="/save" :url-parameters="{field:'priority'}" widget-type="select" load-url="/load" :load-parameters="{field:'priority'}"></m-editable></div>
+                <m-show-all preference-key="facts"></m-show-all></div>
+            <m-editable id="title" label-type="h5" label-value="Old title" url="/title" widget-type="text-line" load-url="/loadTitle"></m-editable>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            window.requests=[];
+            [Quasar.QDialog,Quasar.QMenu].forEach(one=>{one.props.transitionDuration.default=0;});
+            window.requests=[];window.abouts=[];
             const realFetch=window.fetch;window.fetch=async(url,init)=>{
-                if(String(url)==='/staff'){requests.push(Object.fromEntries(init.body.entries()));return new Response(JSON.stringify({messageInfos:['Requested']}),{status:200,headers:{'Content-Type':'application/json'}});}
+                const answer=(json)=>new Response(JSON.stringify(json),{status:200,headers:{'Content-Type':'application/json'}});
+                const sent=init?Object.fromEntries(new URLSearchParams(init.body)):{};
+                if(String(url)==='/staff'){requests.push(sent);return answer({messageInfos:['Requested']});}
+                if(String(url)==='/about'&&abouts.push(sent.project))return new Response({SUPP:'Which page?',IRON:'What for?'}[sent.project]||'',{status:200,headers:{'Content-Type':'text/plain'}});
+                if(String(url)==='/load')return answer({options:[{value:'2',label:'2 (high)'},{value:'4',label:'4'}],selected:'4'});
+                if(String(url)==='/save'){requests.push(sent);return answer({valueText:'High (2)',screenUrl:'/again'});}
+                if(String(url)==='/loadTitle'){if(window.slow)await new Promise(resolve=>{window.come=resolve;});return answer({value:window.savedTitle||'Old title'});}
+                if(String(url)==='/title'){
+                    requests.push(sent);
+                    if(window.held)await new Promise(resolve=>{window.release=resolve;});
+                    if(sent.currentValue!==(window.savedTitle||'Old title'))return new Response(JSON.stringify({errors:'Bob set Bob title'}),
+                        {status:400,headers:{'Content-Type':'application/json'}});
+                    return answer({});
+                }
                 return realFetch(url,init);
             };
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
-                methods:{getCsrfToken(){},addNotify(){}}});
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,userId:'JD'};},
+                methods:{getCsrfToken(){},addNotify(){},setPreference(key,value){(window.kept=window.kept||[]).push(key+'='+value);},setUrl(url){window.shownUrl=url;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
-            ['m-form','m-drop-down'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            ['m-form','m-drop-down','m-text-area','m-editable','m-show-all'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => window.vm && document.querySelector('#staff-submit'))
@@ -34,8 +62,90 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
         page.locator('#staff-project').click()
         page.locator('.q-menu').getByText('Support', {exact: true}).click()
         page.locator('#staff-submit').click()
+        page.waitFor(() => document.activeElement.id === 'staff-why' && document.activeElement.closest('.q-field').textContent.includes('Required'))
+        assert.equal(page.evaluate(() => requests.length), 0, 'an empty required text is refused')
+        page.locator('#staff-why').fill('A new page')
+        page.locator('#staff-submit').click()
         page.waitFor(() => requests.length === 1)
         assert.equal(page.evaluate(() => requests[0].projectId), 'SUPP')
+        const about = () => page.evaluate(() => document.querySelector('#staff-about').value)
+        const choose = (label) => { page.locator('#staff-project').click(); page.locator('.q-menu').getByText(label, {exact: true}).click() }
+        page.waitFor(() => document.querySelector('#staff-about').value === 'Which page?')
+        choose('IronStone')
+        page.waitFor(() => document.querySelector('#staff-about').value === 'What for?')
+        page.locator('#staff-about').fill('What for? For the demo')
+        choose('Support')
+        page.waitFor(() => abouts.length >= 3 && abouts[abouts.length - 1] === 'SUPP')
+        // its answer is there at once, and the field a tick later
+        page.evaluate(() => new Promise((resolve) => setTimeout(() => resolve(true), 25)))
+        assert.equal(about(), 'What for? For the demo', 'typed text stays')
+
+        // [the button, the row of the priority, the other row] as they are shown
+        const shown = () => page.evaluate(() => { const button = document.querySelector('.m-show-all')
+            return [button.querySelector('.block').textContent + ' ' + button.getAttribute('aria-expanded')].concat(['priority', 'other'].map((id) => !!document.getElementById(id).offsetParent)) })
+        const toggle = () => { const before = shown()[0]; page.locator('.m-show-all').click(); page.waitFor((was) => !document.querySelector('.m-show-all').textContent.includes(was), before.split(' ').slice(0, 2).join(' ')) }
+        assert.deepEqual(shown(), ['Show all fields false', false, false])
+        toggle()
+        assert.deepEqual(shown(), ['Show fewer true', true, true])
+        assert.deepEqual(page.evaluate(() => document.getElementById('priority').getAttribute('aria-labelledby').split(' ').map((id) => document.getElementById(id).textContent)), ['Priority', 'High (3)'])
+        assert.equal(page.evaluate(() => { const title = document.getElementById('title'); return title.parentElement.tagName + title.parentElement.getAttribute('role') + title.getAttribute('aria-labelledby') }), 'H5nullnull')
+        page.evaluate(() => { document.getElementById('priority').focus(); return true })
+        page.keyboard.press('Enter')
+        page.waitFor(() => /4/.test((document.querySelector('.q-popup-edit .q-field__native') || {}).textContent))
+        page.locator('.q-popup-edit .q-select').click()
+        page.locator('.q-menu').getByText('2 (high)', {exact: true}).click()
+        page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
+        page.waitFor(() => document.getElementById('priority').textContent === 'High (2)')
+        assert.deepEqual(page.evaluate(() => [requests[1].field, requests[1].currentValue, requests[1].value, shownUrl]), ['priority', '4', '2', '/again'])
+        toggle()
+        assert.deepEqual(shown(), ['Show all fields false', true, false], 'what got a value stays')
+        assert.deepEqual(page.evaluate(() => kept), ['facts=all', 'facts=some'])
+
+        page.allowProblems(/^notification: warning Bob set Bob title at/)
+        const field = '.q-popup-edit input'
+        const save = () => page.locator('.q-popup-edit').getByText('Save', {exact: true}).click()
+        page.evaluate(() => { document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
+        // Save can be pressed once the value of now is there
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Old title' && !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        page.evaluate(() => { window.savedTitle = 'Bob title'; window.held = true; return true })
+        page.locator(field).fill('My title')
+        save()
+        page.waitFor(() => !!window.release)
+        page.locator('.q-popup-edit').getByText('Cancel', {exact: true}).click()
+        page.waitFor(() => !document.querySelector('.q-popup-edit'))
+        page.evaluate(() => { window.held = false; window.release(); return true })
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'My title')
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        assert.equal(page.evaluate(() => document.getElementById('title').textContent), 'Old title')
+        page.evaluate(() => { window.savedTitle = 'Ann title'; return true })
+        save()
+        page.waitFor(() => requests.length === 4)
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]') && !document.querySelector('.q-popup-edit .q-btn--loading'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-popup-edit input').value), 'My title', 'open with what was typed')
+        save()
+        page.waitFor(() => document.getElementById('title').textContent === 'My title' && !document.querySelector('.q-popup-edit'))
+        assert.deepEqual(page.evaluate(() => requests.slice(2).map(sent => sent.currentValue)), ['Old title', 'Bob title', 'Ann title'])
+        // on a slow line what is typed before the value of now is there stays, and is saved as a change of that value
+        page.evaluate(() => { window.savedTitle = 'Eve title'; window.slow = true; document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
+        page.waitFor(() => !!window.come && !!document.querySelector('.q-popup-edit input'))
+        page.locator(field).fill('Our title')
+        page.evaluate(() => { window.slow = false; window.come(); return true })
+        page.waitFor(() => !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        assert.equal(page.evaluate(() => document.querySelector('.q-popup-edit input').value), 'Our title')
+        save()
+        page.waitFor(() => document.getElementById('title').textContent === 'Our title' && !document.querySelector('.q-popup-edit'))
+        assert.equal(page.evaluate(() => requests[requests.length - 1].currentValue), 'Eve title')
+        // and what was typed and not saved is gone when it is opened again
+        page.evaluate(() => { window.savedTitle = 'Our title'; document.getElementById('title').focus(); return true })
+        page.keyboard.press('Space')
+        page.waitFor(() => !!document.querySelector('.q-popup-edit input') && !document.querySelector('.q-popup-edit .q-btn[disabled]'))
+        page.locator(field).fill('No title')
+        page.locator('.q-popup-edit').getByText('Cancel', {exact: true}).click()
+        page.waitFor(() => !document.querySelector('.q-popup-edit'))
+        page.keyboard.press('Space')
+        page.waitFor(() => (document.querySelector('.q-popup-edit input') || {}).value === 'Our title')
     },
 })
 
@@ -44,7 +154,7 @@ feature("a required drop-down refuses an empty choice and submits a chosen one",
 // input keeps its box and its row. Comfortable draws the read-only box again, at once.
 feature("compact density draws a field that only shows a value as label and value text, in columns", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1440, height: 900 } })
+        const page = browser.newPage({ viewport: { width: 1440, height: 900 }, settleAfterAction: false })
         page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
             <body><div id="app" style="width:1100px">
             <m-form id="OrderHeader" action="/update" :fields-initial="{orderId:'SO100',orderId_display:'SO100',grandTotal:'56.5',placedBy:'Joe',note:''}" v-slot="formProps">
@@ -107,8 +217,9 @@ feature("compact density draws a field that only shows a value as label and valu
 // +n control in its header shows them, and they come back as it widens.
 feature("compact fields keep their value inside the box; a list's text wraps and its columns fit its width", {
     expect() {
-        const page = browser.newPage({ viewport: { width: 1700, height: 900 } })
-        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head>
+        const page = browser.newPage({viewport: {width: 1700, height: 900}, settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css">
+            <link rel="stylesheet" href="/libs/material-icons/material-icons.css"></head>
             <body><div id="app" style="width:2450px">
             <m-form id="EditInvoice" action="/update" :fields-initial="{description:'Office chairs',dueDate:'2026-12-31',settlementTermId:'Net30',quantity:'12'}" v-slot="form">
               <div class="row" style="width:1100px">
@@ -138,10 +249,10 @@ feature("compact fields keep their value inside the box; a list's text wraps and
               <div role="rowgroup" class="tbody"><div role="row" class="tr" tabindex="0"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="false"></q-checkbox></div>
                 <div role="gridcell" class="td"><div class="form-group"><a id="order" href="/order" class="m-link-text">CS_SO_PICK</a></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><span id="status" class="m-status">In Progress</span></div></div>
-                <div role="gridcell" class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Ziziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
+                <div role="gridcell" class="td"><div class="form-group"><a id="owner" href="/owner" class="m-link-text">Biziwork Industries Incorporated Holding Company</a>&nbsp;</div></div>
                 <div role="gridcell" class="td"><div class="form-group text-right"><span id="total" class="BigDecimal currency text-right">$1,234,567.89</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><span id="placed" class="Timestamp">2026-12-05 03:08</span></div></div>
-                <div role="gridcell" class="td"><div class="form-group"><span id="facility">Ziziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
+                <div role="gridcell" class="td"><div class="form-group"><span id="facility">Biziwork Main Warehouse and Distribution Center of the Northern Region</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><span id="note" class="m-clip">A long description kept to one line in its column of the list, whole on hover</span></div></div>
                 <div role="gridcell" class="td"><div class="form-group"><q-btn id="receive" dense no-caps label="Receive All Items"></q-btn></div></div>
               </div><div role="row" class="tr" id="short" tabindex="-1"><div role="gridcell" class="td"><q-checkbox dense size="sm" :model-value="true"></q-checkbox></div>
@@ -155,6 +266,12 @@ feature("compact fields keep their value inside the box; a list's text wraps and
                 <div role="gridcell" class="td"><div class="form-group"><q-btn dense no-caps label="Receive"></q-btn></div></div>
               </div></div>
             </div></div>
+            <div class="form-list-nav-row row items-center" style="width:680px">
+              <div class="col-xs-12 col-sm-6"></div><div class="col-xs-12 col-sm-6"><div class="row">
+                <q-space></q-space><m-form-go-page id-val="Pager" :max-index="185"></m-form-go-page>
+                <m-form-paginate :paginate="{count:7427,pageIndex:0,pageMaxIndex:185,pageRangeLow:1,pageRangeHigh:40}"></m-form-paginate>
+              </div></div>
+            </div>
             <div id="qvueBox" style="width:140px"><m-form-list name="Qvue" :rows="[{a:'one',b:'a longer text of a few words in its column'}]" skip-form selection>
               <template v-slot:header><div class="th">A</div><div class="th">B</div></template>
               <template v-slot:row="{fields}"><div class="td">{{fields.a}}</div><div class="td">{{fields.b}}</div></template>
@@ -168,7 +285,8 @@ feature("compact fields keep their value inside the box; a list's text wraps and
               </div></div></div></div>
             </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
             <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
-            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},methods:{getCsrfToken(){},addNotify(){}}});
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0};},
+                methods:{getCsrfToken(){},addNotify(){},setParameters(params){window.pageRequest=params;}}});
             app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
             ['m-form','m-text-line','m-date-time','m-drop-down','m-form-list','m-form-link','m-form-paginate','m-form-go-page'].forEach(name=>app.component(name,moqui.qvt.components[name]));
             app.directive('m-columns', moqui.qvt.columnsDirective);
@@ -176,6 +294,24 @@ feature("compact fields keep their value inside the box; a list's text wraps and
             window.vm=moqui.webrootVue=app.mount('#app');
             </script></body></html>`)
         page.waitFor(() => !!(window.vm && document.querySelector('#EditInvoice_settlementTermId') && document.querySelector('#receive')))
+        assert.ok(page.evaluate(() => {
+            const field = document.querySelector('input[name="pageIndex"]').closest(".q-field").getBoundingClientRect()
+            const buttons = Array.from(document.querySelectorAll(".q-pagination button"))
+            return buttons.length > 4 && buttons.every(button => {
+                const rect = button.getBoundingClientRect()
+                return Math.abs(rect.top + rect.height / 2 - field.top - field.height / 2) < 4
+            })
+        }), "the pager uses the empty toolbar space and keeps page numbers on one line")
+        const pageNumber = page.locator('input[name="pageIndex"]')
+        pageNumber.fill("0")
+        pageNumber.press("Enter")
+        page.waitFor(() => document.querySelector(".m-form-go-page .q-field--error") && !window.pageRequest, {timeout: 2})
+        pageNumber.fill("2")
+        page.locator('[aria-label="Go to page"]').click()
+        page.waitFor(() => window.pageRequest && pageRequest.pageIndex === 1, {timeout: 2})
+        pageNumber.fill("3")
+        pageNumber.press("Enter")
+        page.waitFor(() => pageRequest.pageIndex === 2, {timeout: 2})
         page.waitFor(() => document.querySelector('#EditInvoice_settlementTermId').closest('.q-field').textContent.includes('Net Due in 30 Days'))
         // each field: its box (the control), its label and the top of its value's text (an input's content box, a select's chosen
         // option), rounded to the pixel
@@ -321,5 +457,37 @@ feature("compact fields keep their value inside the box; a list's text wraps and
         const other = page.evaluate(() => ({ span: document.getElementById('span').getBoundingClientRect().height,
             button: document.getElementById('receive').getBoundingClientRect().height }))
         assert.ok(other.span > 30 && other.button < 40, JSON.stringify(other))
+    },
+})
+
+feature("Enter in a list row's one-line text area that grows saves the row, Shift+Enter breaks the line; elsewhere Enter breaks it", {
+    expect() {
+        const page = browser.newPage({settleAfterAction: false})
+        page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"></head><body><div id="app">
+            <div class="table"><div class="tbody"><div class="tr"><m-form action="/row" :fields-initial="{action:'Pack'}" v-slot="form">
+                <div class="td"><m-text-area id="row-action" name="action" rows="1" autogrow v-model="form.fields.action"></m-text-area></div>
+                <div class="td"><q-btn type="submit" label="Save"></q-btn></div></m-form></div></div></div>
+            <m-form action="/form" :fields-initial="{note:'Pack'}" v-slot="form">
+                <m-text-area id="form-note" name="note" rows="1" autogrow v-model="form.fields.note"></m-text-area><q-btn type="submit" label="Save"></q-btn></m-form>
+            </div><script src="/libs/vue/vue.global.prod.js"></script><script src="/libs/quasar/quasar.umd.prod.js"></script>
+            <script src="/js/MoquiLib.js"></script><script src="/js/WebrootVue.qvt.js"></script><script>
+            window.requests=[];
+            window.fetch=async(url,init)=>{requests.push(url+' '+Object.fromEntries(new URLSearchParams(init.body)).action);
+                return new Response('{}',{status:200,headers:{'Content-Type':'application/json'}});};
+            const app=Vue.createApp({data(){return {appRootPath:'',moquiSessionToken:'fixture-token',loading:0,userId:'JD'};},methods:{getCsrfToken(){},addNotify(){},setUrl(){}}});
+            app.use(Quasar,{plugins:moqui.qvt.quasarPlugins(Quasar)});app.config.globalProperties.moqui=moqui;
+            ['m-form','m-text-area'].forEach(name=>app.component(name,moqui.qvt.components[name]));
+            window.vm=moqui.webrootVue=app.mount('#app');
+            </script></body></html>`)
+        page.waitFor(() => window.vm && document.querySelector('textarea[name=note]'))
+        const type = (name, keys) => { page.locator(`textarea[name=${name}]`).click(); keys.forEach((key) => page.press(key)) }
+        type('note', ['End', 'Enter'])
+        type('action', ['End', 'Shift+Enter'])
+        assert.deepEqual(page.evaluate(() => [document.querySelector('textarea[name=note]').value, document.querySelector('textarea[name=action]').value, requests.length]),
+            ['Pack\n', 'Pack\n', 0])
+        page.press('x')
+        page.press('Enter')
+        page.waitFor(() => requests.length === 1)
+        assert.deepEqual(page.evaluate(() => requests.map((sent) => sent.replace(/\r/g, ''))), ['/row Pack\nx'])
     },
 })

@@ -22,8 +22,6 @@ const CHAT_BLOCKS = 'component://framework/service/org/moqui/chat/ChatBlocks.js'
 const ROOM = 'moqui.chat.ChatRoom'
 const MEMBER = 'moqui.chat.ChatRoomMember'
 const MAPPING = 'moqui.chat.ChatRoomBridge'
-const EXTERNAL = 'moqui.chat.ChatExternalUser'
-const ACTOR = 'moqui.chat.ChatActor'
 const BRIDGE = 'moqui.chat.ChatBridge'
 const NUMBER = 'moqui.call.PhoneNumber'
 const OPT_OUT = 'moqui.call.SmsOptOut'
@@ -33,15 +31,7 @@ const ACCOUNT = 'moqui.security.UserAccount'
 const DEFAULTS = { smsRoomMaxMembers: 10, smsRoomAddsPerDay: 20 }
 const DAY = 86400000
 
-const ms = (value) => {
-  if (value == null || value === '') return null
-  const number = Number(value)
-  return Number.isNaN(number) ? new Date(String(value)).getTime() : number
-}
-const nowMs = () => ms(ec.user.nowTimestamp)
-const find = (entity) => ec.entity.find(entity).disableAuthz()
-const one = (entity, fields) => find(entity).condition(fields).one()
-const blank = (value) => value == null || String(value).trim() === ''
+const {blank, find, one, toMillis: ms, nowMillis: nowMs} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
 const isTrue = (value) => value === true || value === 'true' || value === 'Y'
 const message = (err) => (err && err.message ? err.message : String(err))
 const today = () => new Date(nowMs()).toISOString().slice(0, 10)
@@ -261,26 +251,9 @@ function storeTextMember(p) {
   // Reserve in the new transaction that stores the member. A failed add rolls back its reservation.
   if (!countersApi.sms('roomAdds:' + me, today(), 1, policy().smsRoomAddsPerDay).allowed)
     return refuse('dailyLimit', 'The limit of text members added in a day is reached')
-  const findExternal = () => Array.from(find(EXTERNAL).condition({ chatBridgeId, externalUserId: p.theirNumber }).list())[0]
-  let external = findExternal()
-  if (!external) {
-    find(BRIDGE).condition('chatBridgeId', chatBridgeId).selectField('chatBridgeId').forUpdate(true).one()
-    external = findExternal()
-  }
-  if (!external) {
-    external = ec.entity.makeValue(EXTERNAL)
-    external.setSequencedIdPrimary()
-    // the number, never the adder's name for them: that is the room's (memberName)
-    external.setFields({ chatBridgeId, externalUserId: p.theirNumber, displayName: p.theirNumber, createdDate: now }, true, null, null)
-    external.create()
-  }
-  let actor = Array.from(find(ACTOR).condition('chatExternalUserId', external.chatExternalUserId).list())[0]
-  if (!actor) {
-    actor = ec.entity.makeValue(ACTOR)
-    actor.setSequencedIdPrimary()
-    actor.setFields({ kindEnumId: 'CakExternal', chatExternalUserId: external.chatExternalUserId, createdDate: now }, true, null, null)
-    actor.create()
-  }
+  // the number, never the adder's name for them: that is the room's (memberName)
+  const actor = ec.resource.script('component://framework/service/org/moqui/chat/ChatExternal.js')
+    .execute('externalActor', { chatBridgeId, externalUserId: p.theirNumber, newName: p.theirNumber })
   let member = one(MEMBER, { chatRoomId: room.chatRoomId, chatActorId: actor.chatActorId })
   if (member && !member.leftDate) return refuse('alreadyMember', 'This number is a text member of the room already')
   if (member) {
@@ -405,8 +378,8 @@ function noteAdderProblem(p) {
     try {
       ec.makeNotificationMessage().topic('ChatTextMember').userIds([userId]).reason('system')
         .message({ roomName, chatRoomId: mapping.chatRoomId, memberName, reason: String(p.message || '') })
-        .record('moqui.chat.ChatRoom', mapping.chatRoomId).link((ec.factory.getConfValue('comms@app-root') || '/qapps/BasicComms') + '/Chat?chatRoomId='
-          + encodeURIComponent(mapping.chatRoomId)).send()
+        .record('moqui.chat.ChatRoom', mapping.chatRoomId)
+        .link(ec.resource.script('component://framework/service/org/moqui/ui/CommsLinks.js').roomLinks(mapping.chatRoomId)).send()
       told++
     } catch (err) {
       ec.logger.error(`Moderator ${userId} of room ${mapping.chatRoomId} was not told that ${memberName}'s texts stopped: ${message(err)}`)
@@ -457,7 +430,7 @@ function findTextMembers(p) {
       ourNumber: ours, addedByName: adders[row.addedByUserId] || null, addedDate: ms(row.fromDate), welcomeDate: ms(row.welcomeDate),
       welcomeReasonCode: row.welcomeReasonCode || null, optedOut: !!optOut && optOut.optedOut === 'Y',
       roomTextsOff: (numbers[ours] || {}).roomTextsEnabled !== 'Y',
-      lastFailure: failure && failure.statusEnumId === 'CdsFailed' ? failure.reasonCode || 'failed' : null }
+      lastFailure: failure && failure.statusId === 'CdsFailed' ? failure.reasonCode || 'failed' : null }
   })
   const refusal = roomRefusal(room, roomAccess)
   return { memberList, canAdd: !refusal && roomNumbersOf(me).length > 0, addRefusal: refusal ? refusal.reasonCode : roomNumbersOf(me).length ? null : 'noRoomNumber',

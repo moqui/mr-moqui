@@ -71,7 +71,7 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section-iterate>
             <section name="AddStickerSection" condition="packList.length"><widgets>
                 <form-single name="AddSticker" transition="addSticker" map="addForm">
-                    <field name="chatStickerPackId"><default-field title="Pack"><drop-down allow-empty="false"><list-options list="packOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
+                    <field name="chatStickerPackId"><default-field title="Pack"><drop-down><list-options list="packOptions" key="${key}" text="${text}"/></drop-down></default-field></field>
                     <field name="file"><default-field title="Picture"><file/></default-field></field>
                     <field name="emoji"><default-field title="Emoji" tooltip="One emoji it stands for: search finds it by this"><text-line size="4" maxlength="16"/></default-field></field>
                     <field name="altText"><default-field title="Description" tooltip="What a screen reader reads"><text-line size="30" maxlength="80"/></default-field></field>

@@ -35,7 +35,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('trashLocation', context))</script></actions>
     </service>
 
-    <service verb="list" noun="Items">
+    <service verb="list" noun="Items" authz-action="view">
         <description>The items of the root trash (dbresource://.trash, not a drive's), newest first: trashId, location
             (where it was), name, isDirectory, size, trashedDate and expiresDate (milliseconds; no expiresDate when
             trash-days is 0), trashedByUserId.</description>
@@ -46,6 +46,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('listItems', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/SaveFile -->
     <service verb="restore" noun="Item">
         <description>Move an item of the root trash back to where it was, with its history, making the folders it needs.
             Refused while something else is there. The records of a deleted wiki page (WikiServices.delete#WikiPage) do not
@@ -83,6 +84,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/resource/Trash.js').execute('emptyTrash', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/NightlyClean -->
     <service verb="purge" noun="Trash" transaction="ignore">
         <description>Delete for good what has been in a trash, the root trash and every drive's, longer than daysToKeep
             (for the purge_ResourceTrash_daily ServiceJob), and a folder of the root trash with no row as old. One that

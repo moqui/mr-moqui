@@ -115,8 +115,16 @@ pub(crate) fn hook(factory: &Arc<ExecutionContextFactory>) -> Attend {
 
 async fn send(factory: Weak<ExecutionContextFactory>, notice: Notice) {
     let id = notice.id.clone();
-    let sent = crate::worker::on_pool(&factory, move |_| {
-        moqui_core::user::internal_login_user(&notice.username)?;
+    let sent = crate::worker::on_pool(&factory, move |factory| {
+        // the account's username now, which may not be the one it had when the session was opened
+        let facade = factory
+            .entity()
+            .ok_or_else(|| moqui_core::context::Error::new("the entity facade is not installed"))?;
+        let names = super::services::usernames_of(&facade, std::slice::from_ref(&notice.user_id));
+        let Some(username) = names.get(&notice.user_id) else {
+            return Ok(());
+        };
+        moqui_core::user::internal_login_user(username)?;
         let settings = Settings::of(
             moqui_core::user::get_preference(SETTINGS_PREFERENCE)
                 .ok()

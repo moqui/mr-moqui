@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Operator and Administrator set up, change and recover the instance"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>docs/Run-Deploy.md, docs/tools/Component-Deploy.md, docs/tools/Database.md.</description>
+    <activity id="ajfop" actors="Administrator">
+        <action>reviews what is not set up yet, and sets it up</action>
+    </activity>
+    <activity id="an2e2" actors="Administrator">
+        <action>changes a setting and sees where its value comes from</action>
+    </activity>
+    <activity id="a47rm" actors="Administrator">
+        <action>has the instance's names certified</action>
+    </activity>
+    <activity id="ak2ks" actors="Administrator">
+        <action>adds, updates and removes a component after reviewing what it changes</action>
+    </activity>
+    <activity id="awgne" actors="Operator">
+        <action>reviews the database's state and what would change in its tables</action>
+    </activity>
+    <activity id="aausk" actors="Operator">
+        <action>moves data in and out between sources</action>
+    </activity>
+    <break/>
+    <activity id="aei8g" actors="Operator">
+        <condition>If the organization runs several instances</condition>
+        <action>creates, starts, stops and removes them on its hosts</action>
+    </activity>
+    <activity id="akobn" actors="Operator">
+        <condition>If an instance was made elsewhere</condition>
+        <action>takes it under management</action>
+    </activity>
+    <activity id="a2c8h" actors="Operator">
+        <action>deploys a version that passed its checks, and goes back to an earlier one</action>
+    </activity>
+    <activity id="aow1i" actors="Operator">
+        <condition>Before a server is stopped</condition>
+        <action>lets it finish its work while others take the new</action>
+    </activity>
+    <activity id="ake75" actors="Operator">
+        <action>reviews the backups and has one made</action>
+    </activity>
+    <activity id="arkf2" actors="Operator">
+        <condition>If data was lost</condition>
+        <action>recovers from a backup</action>
+    </activity>
+    <activity id="ahz8f" actors="Operator">
+        <action>works on a server's command line, alone or with someone watching</action>
+    </activity>
+</process-story>

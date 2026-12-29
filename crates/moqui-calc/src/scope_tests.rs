@@ -26,6 +26,10 @@ fn a_condition_is_the_same_text_whatever_order_it_was_made_in() {
     let other_order = Condition::and(vec![status.clone(), orgs(&["ORG_B", "ORG_A", "ORG_A"])]);
     assert_eq!(canonical(&one), canonical(&other_order));
 
+    let of_member = |condition: &Condition| canonical(&Condition::of_member("ORDER", condition.clone()));
+    assert_eq!(of_member(&one), of_member(&other_order));
+    assert_ne!(of_member(&one), canonical(&one));
+
     let another_org = Condition::and(vec![orgs(&["ORG_A", "ORG_C"]), status.clone()]);
     assert_ne!(canonical(&one), canonical(&another_org));
     // and and or of the same parts differ, as do a value and its negation

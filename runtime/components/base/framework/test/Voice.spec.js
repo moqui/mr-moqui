@@ -34,7 +34,10 @@ function as(userId, name, parameters) {
     let out = {}
     let thrown = ""
     try {
-        out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.VoiceServices." + name).parameters(parameters || {}).call()) || {}
+        if (userId === A && name === "place#PhoneCall") {
+            // Emergency notification after commit rechecks the caller's Comms app grant.
+            out = ec.resource.script("component://framework/test/CallAccess.js").invoke("org.moqui.call.VoiceServices." + name, parameters)
+        } else out = sys(() => ec.service.sync().name(name.includes(".") ? name : "org.moqui.call.VoiceServices." + name).parameters(parameters || {}).call()) || {}
     } catch (err) {
         thrown = String(err.message || err)
     }
@@ -101,8 +104,8 @@ let trunkId = null
 spec({
     stepwise: true,
     setupSpec() {
-        makeUser(ADMIN, "ADMIN")
-        makeUser(A)
+        ec.resource.script("component://framework/test/GrantFixtures.js").install(() => makeUser(ADMIN, "ADMIN"))
+        makeUser(A, "BASIC_COMMS_USERS")
         makeUser(B)
         clean()
     },

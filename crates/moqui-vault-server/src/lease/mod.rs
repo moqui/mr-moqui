@@ -43,7 +43,7 @@ pub(crate) mod key;
 pub(crate) mod services;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -288,8 +288,9 @@ impl LeaseRegistry {
     }
 
     fn ask_in_tx(&self, facade: &EntityFacade, ask: &Ask) -> Result<Lease, LibError> {
-        let (lease, secret) = self.statement(facade, ask)?;
         let requested_by = moqui_core::user::current_user_id().ok().flatten().unwrap_or_default();
+        crate::limits::check_waiting_leases(facade, &requested_by)?;
+        let (lease, secret) = self.statement(facade, ask)?;
         let mut row = facade.make_value(LEASE)?;
         fill_statement(&mut row, &lease);
         row.set("statusId", Value::string(REQUESTED));
@@ -323,7 +324,9 @@ impl LeaseRegistry {
 
     /// The signed statement of a new lease and its private key.
     fn statement(&self, facade: &EntityFacade, ask: &Ask) -> Result<(Lease, hpke::SecretKey), LibError> {
-        let vault = vault_row(facade, ask.vault_id, false)?;
+        // locked to the end of the caller's transaction, which holds the lease's row too: a deletion of the vault or of an
+        // item, a removal or a write comes before it, and is seen here, or after it, and ends or outdates the lease
+        let vault = vault_row(facade, ask.vault_id, true)?;
         if field(&vault, "vaultKindEnumId") != OPERATIONAL {
             return Err(fail("A lease is of an operational vault's items"));
         }
@@ -514,9 +517,9 @@ impl LeaseRegistry {
         }
     }
 
-    /// Opens the approval on the row with the lease's private key: the approver's key is their active one and they
-    /// hold the approve role at the lease's key version (checked again here, since the row could have been written by
-    /// anyone with the database), then their signature over the lease this member signed (not the row's copy of it),
+    /// Opens the approval on the row with the lease's private key: the approver's key is their active one, they are a
+    /// member with the approve role at the lease's key version, and the member list its managers signed gives that role
+    /// to that key (checked again here, since any row could have been written by anyone with the database), then their signature over the lease this member signed (not the row's copy of it),
     /// then each item key.
     fn open_approval(&self, facade: &EntityFacade, lease_id: &str, row: &EntityValue) -> Result<(), LibError> {
         let approval = approval_of_row(row)?;
@@ -548,7 +551,9 @@ impl LeaseRegistry {
         if role != "VrApprove" {
             return Err(fail("The lease's approver does not hold the approve role in its vault"));
         }
-        let verify = crate::personal::public_of(&approver_key)?.verify;
+        let public = crate::personal::public_of(&approver_key)?;
+        require_listed_approver(facade, &vault_id, key_version, &approver_key, &public)?;
+        let verify = public.verify;
         let mut held = lock(&self.held);
         let Some(entry) = held.get_mut(lease_id) else {
             return Err(ended());
@@ -559,15 +564,17 @@ impl LeaseRegistry {
     }
 
     /// Opens the body of the item bound to `binding` in the lease, after the lease's checks and the item row's (the one
-    /// the lease names): its item, its row and its parsed body. The `VeLeaseUsed` event (`detail`) is written and
-    /// committed first; when it cannot be written nothing is opened.
+    /// the lease names): its item, whether the body is the item's current one, and its parsed body. The `VeLeaseUsed`
+    /// event (`detail`) is written and committed first; when it cannot be written nothing is opened. An item a member
+    /// wrote since the approval has a new item key, which this lease does not hold: the lease goes on with the revision
+    /// it was approved for ([`approved_body`]), and a second event says so.
     fn open_body(
         &self,
         facade: &EntityFacade,
         lease_id: &str,
         binding: &str,
         detail: &str,
-    ) -> Result<(LeaseItem, EntityValue, Json), LibError> {
+    ) -> Result<(LeaseItem, bool, Json), LibError> {
         let _authz = authz_off();
         // the row's state each time: a revoke on another member ends the lease here too, message or none
         let row = find(facade, LEASE)?
@@ -657,10 +664,32 @@ impl LeaseRegistry {
             }),
         };
         let sealed = unhex(&field(&item_row, "bodyCipher")).map_err(refused)?;
-        let body = moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed).map_err(refused)?;
+        let (body, current) = match moqui_vault::vault::open_item_body(&item_key, item_ref, &sealed) {
+            Ok(body) => (body, true),
+            Err(_) => {
+                let body = approved_body(facade, &row, &item_row, &item_key, item_ref)?;
+                // which revision it is shows only here, before anything of it is handed out
+                events::write_alone(
+                    facade,
+                    Event {
+                        kind: "VeLeaseUsed",
+                        vault_id: Some(&vault_id),
+                        item_id: Some(&item.item_id),
+                        lease_id: Some(lease_id),
+                        actor,
+                        detail: Some(format!(
+                            "{binding}: its earlier revision {}, which the lease was approved for, was used; it was written since",
+                            body.revision
+                        )),
+                        ..Event::default()
+                    },
+                )?;
+                (body, false)
+            }
+        };
         let parsed: Json =
-            serde_json::from_slice(&body).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;
-        Ok((item, item_row, parsed))
+            serde_json::from_slice(&body.json).map_err(|_| fail(format!("The item bound to {binding} is not JSON")))?;
+        Ok((item, current, parsed))
     }
 
     /// The value of the item bound to `binding` in the lease (§3.7, step 3): the item's fields, or the one named. The
@@ -728,12 +757,17 @@ impl LeaseRegistry {
         expected_revision: i64,
     ) -> Result<String, LibError> {
         let _authz = authz_off();
-        let (item, _, mut parsed) = self.open_body(
+        let (item, current, mut parsed) = self.open_body(
             facade,
             lease_id,
             binding,
             &format!("{binding} read to stage its rotation"),
         )?;
+        if !current {
+            return Err(fail(format!(
+                "The item bound to {binding} was written since the lease was approved: ask again (reasonCode itemChanged)"
+            )));
+        }
         let Some(fields) = parsed.get_mut("fields").and_then(Json::as_object_mut) else {
             return Err(fail(format!("The item bound to {binding} has no fields")));
         };
@@ -779,6 +813,39 @@ impl LeaseRegistry {
         let actor = (!requested_by.is_empty()).then_some(requested_by.as_str());
         mark_ended(facade, lease_id, ENDED, actor, "the operation ended")
     }
+}
+
+/// The body a lease was approved for, of an item a member wrote since: the latest revision in its history that the
+/// lease's key opens. Refused when the value itself was changed at its source since the approval (`rotatedDate`): the
+/// earlier one no longer works there.
+fn approved_body(
+    facade: &EntityFacade,
+    lease: &EntityValue,
+    item_row: &EntityValue,
+    item_key: &Key32,
+    item: ItemRef,
+) -> Result<moqui_vault::vault::OpenedBody, LibError> {
+    let millis_of = |row: &EntityValue, name: &str| row.get(name).and_then(moqui_core::user::value_millis);
+    let binding = field(item_row, "bindingKey");
+    let ask_again = |what: &str| {
+        fail(format!(
+            "The item bound to {binding} {what} the lease was approved: ask again"
+        ))
+    };
+    let approved = millis_of(lease, "approvedDate").ok_or_else(ended)?;
+    if millis_of(item_row, "rotatedDate").is_some_and(|rotated| rotated >= approved) {
+        return Err(ask_again("has another value at its source since"));
+    }
+    let earlier = find(facade, crate::common::ITEM_HISTORY)?
+        .eq("vaultItemId", Value::string(item.item_id))
+        .eq("vaultId", Value::string(item.vault_id))
+        .order_by("revision", true)
+        .list()?;
+    let opened = earlier.iter().find_map(|row| {
+        let sealed = unhex(&field(row, "bodyCipher")).ok()?;
+        moqui_vault::vault::open_item_body(item_key, item, &sealed).ok()
+    });
+    opened.ok_or_else(|| ask_again("was written since"))
 }
 
 /// Whether a field of an item whose type registers no fields holds a secret, by its name: `password`, `dbPassword`,
@@ -848,6 +915,82 @@ pub(crate) fn mark_ended(
             },
         )
     })
+}
+
+/// What the server let go of a deleted item or vault: the leases that name it (one item's with `item_id`, else every one
+/// of the vault's) are ended here and on the members that hold them, in the caller's transaction. The items it opened a
+/// lease of, now or before, whose keys and values it held: each id and its binding. A vault's lease rows are deleted too, since they
+/// name the vault; their events stay.
+pub(crate) fn end_for_deleted(
+    facade: &EntityFacade,
+    vault_id: &str,
+    item_id: Option<&str>,
+) -> Result<BTreeMap<String, String>, LibError> {
+    let mut opened = BTreeMap::new();
+    let mut leases = find(facade, LEASE)?.eq("vaultId", Value::string(vault_id));
+    for name in ["leaseId", "leaseItems", "statusId", "approvedDate", "clusterMemberId"] {
+        leases = leases.select_field(name);
+    }
+    for row in leases.list()?.into_values() {
+        let lease_id = field(&row, "leaseId");
+        // a row that does not read is ended with the vault, and names no item
+        let named: Vec<(String, String)> = serde_json::from_str::<Json>(&field(&row, "leaseItems"))
+            .ok()
+            .and_then(|items| {
+                items.as_array().map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|item| {
+                            let id = item["item_id"].as_str()?;
+                            Some((id.to_string(), item["binding"].as_str().unwrap_or(id).to_string()))
+                        })
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        if item_id.is_some_and(|id| !named.iter().any(|(name, _)| name == id)) {
+            continue;
+        }
+        if !field(&row, "approvedDate").is_empty() {
+            opened.extend(
+                named
+                    .into_iter()
+                    .filter(|(name, _)| item_id.is_none_or(|id| id == name)),
+            );
+        }
+        if [REQUESTED, OPEN].contains(&field(&row, "statusId").as_str()) {
+            let why = if item_id.is_some() {
+                "an item it names was deleted"
+            } else {
+                "its vault was deleted"
+            };
+            mark_ended(facade, &lease_id, REVOKED, None, why)?;
+            tell_member(facade, &lease_id, &field(&row, "clusterMemberId"), "revoked");
+        }
+        if item_id.is_none() {
+            row.delete(facade)?;
+        }
+    }
+    Ok(opened)
+}
+
+/// Ends the leases of `vault_id` that `user_id`, who left it, asked for and that wait or are open.
+pub(crate) fn end_of_requester(facade: &EntityFacade, vault_id: &str, user_id: &str) -> Result<(), LibError> {
+    let rows = find(facade, LEASE)?
+        .eq("vaultId", Value::string(vault_id))
+        .eq("requestedByUserId", Value::string(user_id))
+        .condition(moqui_core::entity::Condition::is_in(
+            "statusId",
+            vec![Value::string(REQUESTED), Value::string(OPEN)],
+        ))
+        .select_field("leaseId,statusId,clusterMemberId")
+        .list()?;
+    for row in rows.iter() {
+        let lease_id = field(row, "leaseId");
+        mark_ended(facade, &lease_id, REVOKED, None, "who asked for it left the vault")?;
+        tell_member(facade, &lease_id, &field(row, "clusterMemberId"), "revoked");
+    }
+    Ok(())
 }
 
 /// At boot: the leases this member asked for before it stopped are ended, since their private keys went with it
@@ -951,6 +1094,32 @@ pub(crate) fn approval_json(approval: &Approval) -> Json {
         .collect();
     json!({ "lease_id": approval.lease_id, "sealed": sealed, "approver_user_id": approval.approver_user_id,
             "signature": hex(&approval.signature) })
+}
+
+/// Refuses an approver's key (its row and public halves) that the member list its managers signed does not give the approve
+/// role at `key_version`. The list is read from the database, as the keys are, so this holds against a changed row and not
+/// against somebody who writes the whole database.
+fn require_listed_approver(
+    facade: &EntityFacade,
+    vault_id: &str,
+    key_version: u64,
+    key: &EntityValue,
+    public: &moqui_vault::personal::PersonalPublic,
+) -> Result<(), LibError> {
+    let entries = crate::members::chain_entries(facade, vault_id)?;
+    crate::members::verify_chain(&entries)?;
+    let listed = entries
+        .iter()
+        .rev()
+        .find(|entry| entry.version == key_version)
+        .and_then(|entry| entry.member(&field(key, "userId"), &field(key, "personalKeyId")))
+        .is_some_and(|member| member.role == moqui_vault::keyversion::Role::Approve && member.public == *public);
+    if listed {
+        return Ok(());
+    }
+    Err(fail(
+        "The vault's signed member list does not give the approver's key the approve role: a manager gives it access first",
+    ))
 }
 
 fn approval_of_row(row: &EntityValue) -> Result<Approval, LibError> {
@@ -1173,12 +1342,20 @@ pub(crate) fn before_shutdown(factory: &ExecutionContextFactory) {
     }
 }
 
-/// Tells the member that holds the lease it was approved or revoked, once the caller's transaction commits.
+/// Tells the member that holds the lease it was approved or revoked, once the caller's transaction commits. A revoked one
+/// this member holds is forgotten here at that moment too: a change that is rolled back leaves the operation its lease.
 pub(crate) fn tell_member(facade: &EntityFacade, lease_id: &str, member: &str, kind: &'static str) {
     let body = json!({ "leaseId": lease_id, "member": member, "kind": kind });
     let send = {
         let facade = facade.clone();
+        let held = (kind == "revoked")
+            .then(|| moqui_core::context::ExecutionContext::with_current(|ec| registry(ec.factory())))
+            .flatten();
+        let lease_id = lease_id.to_string();
         move || {
+            if let Some(registry) = held {
+                registry.forget(&lease_id);
+            }
             let message = moqui_core::notify::TopicMessage {
                 origin_id: moqui_core::notify::origin_id().to_string(),
                 message_id: String::new(),

@@ -8,6 +8,7 @@
     its rows; there is no raw DataDocument view or export. The dataset opens in Explore where the mount has one, with the
     range and the query and without this list's page (Explore's list has its own). Another app shows the screen under its
     own root in a screen of its own, taking in exportDocuments (BOSS Insights › Report builder › DatasetView). -->
+<!-- hemp: tools:outline/Datasets -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Preview" default-menu-include="false">
     <parameter name="datasetId"/>
@@ -65,6 +66,7 @@
                 <container-dialog id="ExportDocuments" button-text="Export" type="primary" icon="sym_o_download" width="520"
                         title="Export ${dataset?.title}" condition="dataset">
                     <label type="p" text="The rows you see here, up to ${viewed.exportCapText}; the export is recorded."/>
+                    <!-- hemp: tools:outline/Datasets#e59al -->
                     <form-single name="ExportDocumentsForm" transition="exportDocuments" map="exportValues">
                         <field name="datasetId"><default-field><hidden/></default-field></field>
                         <field name="from"><default-field><hidden/></default-field></field>
@@ -80,6 +82,7 @@
                 </container-dialog>
             </container>
         </container>
+        <!-- hemp: tools:outline/Datasets#e59al -->
         <form-single name="DatasetOptions" transition="." map="optionValues">
             <field name="datasetId">
                 <default-field title="Dataset">
@@ -99,6 +102,7 @@
             <widgets>
                 <container-box>
                     <box-body-nopad>
+                        <!-- hemp: tools:outline/Datasets#e59al -->
                         <form-list name="DataViewList" list="documentList" skip-form="true">
                             <field name="title"><default-field title="Row"><display/></default-field></field>
                             <field name="summary"><default-field title="Fields"><display/></default-field></field>

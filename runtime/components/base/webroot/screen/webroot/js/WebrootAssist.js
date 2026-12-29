@@ -29,6 +29,7 @@
  * qvt.registerLate. The shell root calls moqui.assist.start(root) once mounted. Its tests are
  * test/client/WebrootAssist.spec.js: nothing here touches the page until start.
  */
+// hemp: webroot:outline/AssistDrawer
 (function (root) {
     "use strict";
 
@@ -39,6 +40,9 @@
     const META_FIELDS = ["moquiFormName", "moquiSessionToken", "_isMulti", "pageIndex", "orderByField", "lastStandalone", "formListFindId"];
     // the widgets that never follow and are never sent
     const CLOSED_TYPES = ["hidden", "password", "file"];
+    // what a card and a canvas write's confirmation say of the characters nobody sees, each marked in its place: how many
+    // and which; empty for none
+    const hiddenSaid = (hidden, labels) => !hidden ? "" : (hidden.count === 1 ? labels.hiddenOne : labels.hiddenMany.replace("{count}", hidden.count)) + ": " + hidden.names;
     const PAUSED = ["TASK_STATE_INPUT_REQUIRED", "TASK_STATE_AUTH_REQUIRED"];
     const ENDED = ["TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED", "TASK_STATE_REJECTED"];
     const DEFAULT_LIMITS = { maxMessageChars: 64000, maxForms: 20, maxFormValues: 100, maxValueChars: 4000, maxAttachmentBytes: 10485760, maxAttachments: 5,
@@ -68,18 +72,19 @@
 
     const assist = {
         labels: { assist: "Assist", askAssist: "Ask {name}", newConversation: "New conversation", history: "History", tasks: "Tasks",
-            send: "Send", stop: "Stop", close: "Close", undock: "Undock", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
+            send: "Send", stop: "Stop", close: "Close", undock: "Undock", private: "Private", placeholder: "Ask {name} — / for commands, @ for records", approve: "Approve",
             editInScreen: "Edit in screen", acceptAll: "Accept all", reviewInEditor: "Review", reject: "Reject", rejectWith: "Reject with feedback", feedback: "What should {name} do instead?",
             preview: "Preview effects", previewNote: "a slower simulation", risk: "Risk", riskFrom: "says skill", previewHidden: "(hidden)", arguments: "Arguments",
+            hiddenOne: "1 hidden character in this", hiddenMany: "{count} hidden characters in this",
             editArguments: "Edit arguments", approveEdited: "Approve as edited", terminalUnavailable: "The terminal is not available on this page", queued: "Queued", sending: "Sending", notSent: "Not sent",
             retry: "Retry", followHere: "Follow here", followingElsewhere: "Following in another tab", followOn: "Follow on this page",
             skip: "Skip", handoff: "{name} filled the form. Review it, then Save.", handoffSaved: "Saved", handoffFailed: "The save was refused; fix it and Save again",
             letAssistSave: "Let {name} save it", returnEdited: "{name} saves what it proposed; Save the form yourself to keep your edits.", saveAnyway: "{name} saves its values",
-            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingCommand: "Waiting for the command to end",
+            working: "Working", waitingApproval: "Waiting for your approval", waitingAnswer: "Waiting for your answer", waitingHandoff: "Waiting for your save", waitingWorker: "Waiting for a worker agent", waitingWatch: "Waiting for a change", wokenByWatch: "Started by a change it watches for", waitingCommand: "Waiting for the command to end", judgeLoading: "Loading the model that judges",
             thought: "Thought", step: "step", steps: "steps", tokens: "tokens", seconds: "s", cost: "cost", conflict: "changed since this was proposed",
             reviewAgain: "Review again", show: "Show", opened: "{name} opened", filled: "{name} filled", heldUnsaved: "{name} went on, and your page stays here: it has changes you have not saved",
             editUnsaved: "This page has changes you have not saved. Save or clear them, then choose Edit in screen again.", noConversations: "No conversations",
-            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", failed: "Failed", recentlyDone: "Recently done",
+            searchConversations: "Search conversations", archive: "Archive", restore: "Restore", archived: "Archived", waiting: "Waiting for you", running: "Running", watching: "Watching for changes", outsideAgent: "An agent of another program", failed: "Failed", recentlyDone: "Recently done",
             open: "Open", answer: "Answer", continueRun: "Continue", stopRun: "Stop", copy: "Copy", image: "Image", unavailable: "Assist is not available",
             empty: "Ask about this page, or tell {name} what to do.", earlier: "Earlier messages", recommended: "recommended", other: "Other",
             commands: "Commands", help: "/new starts a conversation, /tier fast|balanced|thorough picks the tier, /skill <name> asks for a skill, /help shows this.",
@@ -90,9 +95,13 @@
             landingInto: "lands on", landingCommits: "Commits", landingSigned: "the merge commit is signed as git is set up", landingUnsigned: "the merge commit is not signed", landingMessage: "Message of the merge commit",
             landingSpecs: "Specs that ran on exactly what lands", landingLive: "What goes live", landingGit: "Git runs on this machine with the merge, in", landingOthers: "Changes that are not committed stay as they are, and no spec ran with them, in",
             landingDecides: "Decides security, or what runs", landingRuns: "Runs on this machine once landed", landingRest: "Other files", landingMore: "Show the other files", landingNotWhole: "Files that are not shown whole here", landingWhole: "All of it, in", landingNotRun: "Hooks that are not run, as the merge commit is made beside the tree, in", landingOlder: "older commits are not listed", landingNoPush: "Nothing is pushed.", landingFiles: "Files",
+            landingClean: "Clean build", landingCleanBuild: "Build clean and run the specs", landingCleanStop: "Stop", landingCleanNo: "No clean build here",
+            landingCleanAbout: "The server builds moqui from what lands, itself, in a volume that no command of the agent's had, and runs these specs on it: some minutes, and some 17 GB of disk while it runs.",
+            landingCleanPassed: "Built clean, and the specs passed on it", landingCleanFailed: "Built clean; not every spec passed or ran", landingCleanStopped: "Stopped", landingCleanError: "Not built",
             toolPage: "On", toolOtherPage: "This is not the page you are on.", toolHiddenPage: "A value of its page is hidden, so it cannot be told whether it is the page you are on.", toolPreview: "What it would change, as the tool says", toolDetails: "Details", toolDetailsMore: "Details, more than is said above: {names}", toolAgain: "With your edit it would change more than the values you edited, so look again.",
             fromDefault: "default", fromPage: "from the page", fromReplaceable: "from the page, unless the screen sets another", fromScreen: "set by the screen",
             fromDefaultOrScreen: "default, unless the screen sets another", fromMaybeScreen: "not given; the screen may set it", fromPageOnly: "of the page, which the screen may go by",
+            fromAddress: "from the page's address", fromPassword: "a password", fromHidden: "posted with it", fromAsItWas: "as the page had it",
             toolStays: "It failed after its change was made, and that stays. Look at it before you ask for it again.",
             takeBack: "Take back", takeBackNote: "Undoes what this step changed, but for what someone changed since", takenBack: "You took it back",
             toolGrants: "{name} may change without asking", toolGrantEnd: "End",
@@ -102,10 +111,13 @@
             canvasFailed: "The canvas could not be loaded", canvasWriteCanceled: "Not saved: the write was not confirmed",
             canvasWriteTitle: "Save with {transition}?", canvasWriteNone: "No parameters",
             externalTitle: "Open this link?", externalNote: "The answer's link carries data in its address, which goes to {host}:", externalOpen: "Open",
-            attach: "Attach", attachFile: "Attach a file", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
+            attach: "Attach", attachFile: "Attach a file", fromFiles: "From Files", findFile: "Find a file by name", noFiles: "No matching files",
+            openSource: "Open source", partialDocument: "Partial view", sourceChanged: "This document changed or is no longer available.", shareTab: "Share this tab with Assist", shareTabNote: "One picture, which you see first",
             shareTabNone: "This browser cannot share a tab", remove: "Remove", attachTooMany: "At most {n} files", attachTooBig: "{name} is larger than {size}",
             attachType: "{name}: this kind of file cannot be attached", attachFailed: "{name} was not attached", uploading: "Uploading",
-            waitUploads: "Wait for the files to upload", dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
+            waitUploads: "Wait for the files to upload",
+            noAgentHere: "There is no general agent for you here. An agent that a page has a button for is asked from that page.",
+            dictate: "Dictate", stopDictation: "Stop dictation", transcribing: "Transcribing",
             listen: "Listen for {name}", stopListening: "Stop listening", listeningFor: "Listening for \u201c{name}\u201d", listenGoOn: "Listening: go on",
             listenHeard: "Heard something\u2026", listenSpeaking: "Speaking\u2026", listenFailed: "The microphone could not be opened to listen",
             listenNamed: "Heard \u201c{name}\u201d: go on", listenHearing: "Hearing you\u2026",
@@ -162,7 +174,7 @@
             const text = String(name);
             return (form.aiOff || []).some((off) => text === off || (text.startsWith(off + "_") && /^(\d+|op|not|ic|from|thru|period|poffset|pdate)$/.test(text.slice(off.length + 1))));
         },
-        // Whether the page shows a screen opted out of AI: the drawer then does not dictate.
+        // Screen opt-out also covers actions in menus and dialogs rendered outside the screen element.
         pageAiOff(doc) {
             return !!(doc && doc.querySelector && doc.querySelector('[data-ai-opt-out="screen"]'));
         },
@@ -429,7 +441,9 @@
         },
         // what DOMPurify keeps of the thread's HTML
         purifyOptions: { ADD_ATTR: ["target"], FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "video", "audio", "source", "picture",
-            "iframe", "object", "embed", "svg", "math"], FORBID_ATTR: ["style", "srcset", "poster", "background"] },
+            "iframe", "object", "embed", "svg", "math"], FORBID_ATTR: ["style", "srcset", "poster", "background"],
+            // an id or a name in the text gets a prefix, so it names no element or variable of the page (OWASP ASVS 3.2.3)
+            SANITIZE_NAMED_PROPS: true },
         // The HTML of an assistant text, before DOMPurify: Markdown (moqui.markdown.render on Marked) with record chips from the
         // chip map; a path link only when safePath takes it (then through the shell, data-md-link); an external link with its
         // host, in a new tab; a link the server marked invented (answer.references), a mail, anchor or relative link as text;
@@ -471,10 +485,10 @@
 
         isPaused(state) { return PAUSED.indexOf(state) >= 0; },
         // a run paused for its user; one that waits for a command (wait) or this page (page) goes on by itself, and its stream with it
-        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker"].indexOf(run.pauseKind) < 0; },
+        waitsForUser(run) { return !!run && assist.isPaused(run.state) && ["AgpsWait", "wait", "AgpsPage", "page", "AgpsWorker", "worker", "AgpsWatch", "watch"].indexOf(run.pauseKind) < 0; },
         isEnded(state) { return ENDED.indexOf(state) >= 0; },
         emptyState() {
-            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, runs: {}, activeRunId: null, seq: {}, floor: {},
+            return { conversationId: null, title: "", agentId: null, items: [], results: {}, output: {}, judgeLoading: false, runs: {}, activeRunId: null, seq: {}, floor: {},
                 approvals: {}, questions: {}, handoffs: {}, grants: [], queued: [],
                 // the tasks its runs gave to workers, and for a worker's own thread the conversation it was opened from (js/WebrootAssistWorkers.js)
                 tasks: [], openedFrom: null, live: {}, references: {}, notes: [], chips: [],
@@ -482,6 +496,8 @@
                 canvas: null, canvasDraft: null, context: null, memory: null, summarizeNext: false,
                 // the mode chosen, those there are, what the server was told, and the conversation's plan (js/WebrootAssistModes.js)
                 mode: "manual", modes: null, modeTold: "manual", modeUnsent: false, modePosting: false, modeSeq: 0, runMode: {}, plan: null, plans: {},
+                // whether it is private: as the server has it, and as chosen before the first message (js/WebrootAssistPrivate.js)
+                privacy: null, privateNew: false, privatePosting: false,
                 // this very conversation: what answers after another took its place is not for it
                 key: {} };
         },
@@ -616,6 +632,7 @@
                 state.contextVersion = Math.max(Number(state.contextVersion) || 0, state.follow.contextVersion);
             }
             if (assist.modes) assist.modes.snapshot(state, data, ctx);
+            if (assist.privacy) assist.privacy.snapshot(state, data);
             if (assist.workers) assist.workers.snapshot(state, data);
             state.status = assist.statusOf(state);
             return state;
@@ -646,10 +663,11 @@
         // a message of this tab before the server answers it, with the files attached to it (POST attachments' answers)
         addOutgoing(state, clientMessageId, text, files) {
             const parts = [{ part: 1, kind: "text", text: String(text || "") }];
-            (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: "file", attachmentId: String(file.attachmentId), ref: file.ref || null,
+            (files || []).forEach((file) => parts.push({ part: parts.length + 1, kind: file.document ? "document" : "file", attachmentId: file.document ? null : String(file.attachmentId), ref: file.ref || null,
                 fileName: file.fileName || file.name || "", mediaType: file.mediaType || "", size: Number(file.size) || 0, image: file.image || null }));
             state.items.push({ messageId: null, seq: null, role: "user", runId: null, clientMessageId, parts, feedback: null, local: "sending",
-                attachmentIds: (files || []).map((file) => String(file.attachmentId)) });
+                documents: (files || []).filter((file) => file.document).map((file) => file.document),
+                attachmentIds: (files || []).filter((file) => !file.document).map((file) => String(file.attachmentId)) });
             return state;
         },
         turnFailed(state, clientMessageId, error) {
@@ -774,6 +792,7 @@
                 case "tool.result": {
                     state.results[p.toolCallId] = { status: p.status || (p.isError ? "failed" : "done"), isError: !!p.isError, text: p.text || "", name: p.name, brief: p.brief || "", images: p.images || [] };
                     delete state.output[p.toolCallId];
+                    state.judgeLoading = false;
                     const step = assist.stepOf(state, p.toolCallId);
                     if (step) step.status = p.status || (p.isError ? "failed" : "done");
                     break;
@@ -781,6 +800,11 @@
                 // the last line a tool printed while it works: shown under its step in place of the one before, never stored
                 case "tool.output": {
                     if (p.toolCallId && !state.results[p.toolCallId]) state.output[p.toolCallId] = String(p.line || "");
+                    break;
+                }
+                // the model that judges in Auto-approve is loaded before it judges this call: the status line says so
+                case "auto.loading": {
+                    state.judgeLoading = !!p.loading;
                     break;
                 }
                 case "input.folded": {
@@ -931,6 +955,7 @@
         // the messages of a run that ended stream no more
         endStreaming(state, runId) {
             state.output = {};
+            state.judgeLoading = false;
             state.items.forEach((item) => {
                 if (item.runId !== runId) return;
                 item.streaming = false;
@@ -965,9 +990,11 @@
                 if (run.pauseKind === "AgpsHandoff" || run.pauseKind === "handoff") return labels.waitingHandoff;
                 if (run.pauseKind === "AgpsWorker" || run.pauseKind === "worker") return assist.workers && assist.workers.asksUser(state) ? labels.workerAsks : labels.waitingWorker;
                 if (run.pauseKind === "AgpsPage" || run.pauseKind === "page") return labels.working;
+                if (run.pauseKind === "AgpsWatch" || run.pauseKind === "watch") return labels.waitingWatch;
                 if (!assist.waitsForUser(run)) return labels.waitingCommand;
                 return labels.waitingAnswer;
             }
+            if (state.judgeLoading) return labels.judgeLoading;
             const live = Object.keys(state.live).map((key) => state.live[key]).find((entry) => entry.tool);
             return live ? labels.working + ": " + live.tool : labels.working;
         },
@@ -991,6 +1018,7 @@
         threadRows(state) {
             const rows = [];
             const lastOfRun = {};
+            const woken = {};
             state.items.forEach((item, index) => { if (item.runId) lastOfRun[item.runId] = index; });
             const doneRow = (runId) => {
                 const run = state.runs[runId];
@@ -999,15 +1027,21 @@
                 rows.push({ key: "done:" + runId, kind: "done", runId, state: run.state, steps: Number(run.stepCount) || 0, tokens,
                     seconds: Number(run.activeSeconds) || 0, cost: run.cost === null || run.cost === undefined ? null : run.cost,
                     errorCode: run.errorCode || (run.done && run.done.errorCode) || null, errorText: run.errorText || null,
-                    failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
+                    woken: !!run.woken, failed: run.state === "TASK_STATE_FAILED", completed: run.state === "TASK_STATE_COMPLETED" });
             };
             state.items.forEach((item, index) => {
                 const key = item.messageId || "local:" + item.clientMessageId;
+                // a turn with no message of the user's says what began it
+                if (item.runId && !woken[item.runId] && state.runs[item.runId] && state.runs[item.runId].woken) {
+                    woken[item.runId] = true;
+                    rows.push({ key: "woken:" + item.runId, kind: "note", text: assist.labels.wokenByWatch });
+                }
                 if (item.role === "user") {
                     if (item.local === "queued") return;
                     rows.push({ key, kind: "user", text: item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"),
                         local: item.local, error: item.error || null, clientMessageId: item.clientMessageId, segments: assist.segments(
                             item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), null, true),
+                        documents: item.parts.filter((part) => part.kind === "document"),
                         files: item.parts.filter((part) => part.kind === "file" && part.attachmentId),
                         images: item.parts.filter((part) => part.kind === "file" && part.image).map((part) => part.image) });
                 } else if (item.role === "assistant") {
@@ -1304,9 +1338,10 @@
         // a file's media type: the browser's, else by its extension for the text kinds a browser leaves empty
         fileType(file) {
             const type = String((file && file.type) || "").toLowerCase();
-            if (type) return type;
+            if (type && type !== "application/octet-stream") return type;
             const match = /\.([a-z0-9]+)$/i.exec(String((file && file.name) || ""));
-            return (match && TEXT_TYPES[match[1].toLowerCase()]) || "application/octet-stream";
+            const ext = match && match[1].toLowerCase();
+            return (ext && ((assist.limits().attachmentExtensions || {})[ext] || TEXT_TYPES[ext])) || "application/octet-stream";
         },
         // Why a file cannot be attached ({code: count | size | type, text}), or null: the files attached already count, then its
         // size and its type against the limits (the server checks again, and refuses a program).
@@ -1341,6 +1376,7 @@
             const ids = (i.attachments || []).map((one) => (one && typeof one === "object" ? (one.status && one.status !== "ready" ? null : one.attachmentId) : one))
                 .filter((id) => id !== null && id !== undefined && id !== "").map(String);
             if (ids.length) params.attachments = ids;
+            if (i.documents && i.documents.length) params.documents = i.documents;
             return params;
         },
         // How the composer dictates, in the order of plans/archive/Machine-Learning.md §2.10: "device" (recorded and transcribed by this
@@ -1665,10 +1701,12 @@
     // A page's editor for the page state (plans/archive/design-dev-aide.md 13.4): a function answering { root, path, language, view,
     // unsaved, element, line, selection, problems, artifact }, set by the dev-aide's Workspace while it is the page.
     assist.editorState = null;
+    // The first agent of the picker's: one reached by its name only (listed false) is never what a tab starts with.
+    assist.firstAgent = (agents) => (agents || []).find((agent) => agent.listed !== false) || null;
     // The agent whose startPath (other than /apps) the page is under, the longest first: the dev agent on Dev AIDE's pages.
     assist.agentForPath = (agents, path) => {
         const page = String(path || "").replace(/^\/qapps(\/|$)/, "/apps$1");
-        const found = (agents || []).filter((agent) => agent.startPath && agent.startPath !== "/apps" && agent.startPath !== "/"
+        const found = (agents || []).filter((agent) => agent.listed !== false && agent.startPath && agent.startPath !== "/apps" && agent.startPath !== "/"
             && (page === agent.startPath || page.indexOf(agent.startPath + "/") === 0)).sort((a, b) => b.startPath.length - a.startPath.length);
         return found.length ? found[0].agentId : null;
     };
@@ -1682,7 +1720,7 @@
         streaming: false, polling: false, error: "", announce: "", busy: {}, canvasLoaded: false, canvasError: "",
         // 13.14: the files of the draft, the suggested prompts and response actions of the page, dictation, the panes' lists, the
         // skill editor, and the features a call the server does not have (501, 404) turned off
-        attachments: [], workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
+        attachments: [], driveSearch: null, workerDrafts: {}, prompts: { list: [], actions: null, pageActions: [], key: "" }, codeActionCount: 0, dictation: { recording: false, busy: false }, off: {},
         // listening for the assistant's name on this device (on, and its state: waiting, transcribing, following, speaking)
         listen: { on: false, state: "off", followUntil: 0 },
         // a web page the desktop app handed over (plans/archive/Autofill-Tools.md §3.11): {url, title, text}, sent with the next turn
@@ -1737,7 +1775,9 @@
         // a call of /assist (docs/ai/Assist.md): resolves to its JSON, rejects with {status, json, errors}
         call(name, params, method) {
             const verb = method || "GET";
-            return moqui.request(assist.base() + assist.paths().calls + "/" + name, { method: verb, params: assist.callParams(params) }).then((result) => result.json || {}, (err) => {
+            // approving some acts asks for a recent sign-in (docs/security/Recent-Auth.md): confirmed, the decision is sent again
+            const reauth = name === "decide" || name === "allowOnce";
+            return moqui.request(assist.base() + assist.paths().calls + "/" + name, { method: verb, params: assist.callParams(params), reauth }).then((result) => result.json || {}, (err) => {
                 const json = err && err.json ? err.json : null;
                 throw { status: err ? err.status : 0, json, errors: json && json.errors ? String(json.errors) : (err && err.status ? "HTTP " + err.status : "network") };
             });
@@ -1760,7 +1800,10 @@
         isAdmin() { return !!(S().bootstrap && S().bootstrap.features && S().bootstrap.features.admin); },
         features() { return (S().bootstrap && S().bootstrap.features) || {}; },
         // a feature of the bootstrap that the server has not answered 501 or 404 for
-        featureOn(name) { return !!(S().available && assist.features()[name] && !S().off[name]); },
+        featureOn(name) {
+            return !!(S().available && assist.features()[name] && !S().off[name] &&
+                (name !== "documents" || !assist.pageAiOff(root.document)));
+        },
         // whether a rich-text field offers Assist's text actions (m-rich-text's toolbar)
         textActionsOn() { return assist.featureOn("textActions"); },
         // what a Translate may target ([{code, name}], the user's language first: bootstrap features.languages)
@@ -1839,7 +1882,7 @@
                 // an agent picked already (the picker, a page action) stays; else the page's (its startPath), else the default
                 const page = assist.vm && assist.vm.screenContext ? assist.vm.screenContext.path : (root.location ? root.location.pathname : "");
                 const picked = S().agentId && json.agents.some((agent) => agent.agentId === S().agentId) ? S().agentId : null;
-                S().agentId = picked || assist.agentForPath(json.agents, page) || json.defaultAgentId || json.agents[0].agentId;
+                S().agentId = picked || assist.agentForPath(json.agents, page) || json.defaultAgentId || (assist.firstAgent(json.agents) || {}).agentId || null;
                 const wanted = assist.wantedConversation();
                 // floated when the page was left (localStorage, per device): a float again, shown or hidden as it was (§10.9)
                 if (moqui.floats && moqui.floats.wasFloated("assist", "")) assist.undock(true);
@@ -1972,11 +2015,13 @@
                 // over a page's modal dialog while one is open (issue 206); the other floats wait under it
                 overModal: () => assist.overDialog() });
         },
+        // How long after what opened Assist its composer has the focus (tests set it).
+        focusWait: 60,
         focusComposer() {
             setTimeout(() => {
                 const el = root.document && root.document.getElementById("m-assist-input");
                 if (el && el.focus) el.focus();
-            }, 60);
+            }, assist.focusWait);
         },
         // The drawer's width bounds: 320 to 720, and beside a canvas (Wide) up to 45% of the window when that is more.
         widthLimits(viewport, wide) {
@@ -2016,10 +2061,35 @@
             assist.openDrawer(true);
             if (String(text || "").trim()) assist.send(String(text), typed);
         },
+        // Open Assist at an agent, for a page's own button: a new conversation with it (the current one when nothing is in it and
+        // it is that agent's already), with `text` in the composer as a suggested prompt has it, after what the user typed. The files of
+        // a question not sent yet stay with it.
+        // `state` ({name: text}) goes with the page's state for the first turn. Sends nothing. False, with nothing changed, when
+        // Assist is off or the user is not offered the agent: never another agent in its place.
+        openAt(agentId, options) {
+            const agents = (S().bootstrap && S().bootstrap.agents) || [];
+            if (!S().available || !agentId || !agents.some((agent) => agent.agentId === agentId)) return false;
+            const opts = options || {};
+            const convo = S().convo;
+            const empty = !convo.conversationId && !convo.items.length;
+            const files = empty ? S().attachments : [];
+            if (!empty || S().agentId !== agentId) {
+                S().agentId = agentId;
+                assist.newConversation();
+                S().attachments = files;
+            } else S().pane = "chat";
+            S().error = "";
+            assist.openedAt = opts.state && typeof opts.state === "object" ? { key: S().convo.key, state: Object.assign({}, opts.state) } : null;
+            if (String(opts.text || "").trim()) assist.choosePrompt({ text: String(opts.text) });
+            assist.loadPrompts(true);
+            assist.openDrawer(true);
+            return true;
+        },
         newConversation() {
             assist.closeStream();
             Object.assign(S().convo, assist.emptyState());
             S().pane = "chat";
+            S().driveSearch = null;
             S().attachments = [];
             keep("sessionStorage", "moqui.assist.conversation", null);
             assist.focusComposer();
@@ -2035,7 +2105,11 @@
                 const convo = S().convo;
                 if (opts.onlyIf && convo.conversationId !== opts.onlyIf) return;
                 // in place of another, or of a new one not made yet: nothing of that one stays, the mode picked for it above all
-                if (convo.conversationId !== String(conversationId)) Object.assign(convo, assist.emptyState());
+                if (convo.conversationId !== String(conversationId)) {
+                    S().attachments = [];
+                    S().driveSearch = null;
+                    Object.assign(convo, assist.emptyState());
+                }
                 assist.snapshot(convo, json, Object.assign({ modeSeq }, assist.ctx()));
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 S().pane = opts.pane || S().pane;
@@ -2160,8 +2234,10 @@
             const rows = Object.entries(confirm.parameters || {}).map(([name, value]) => "<div><b>" + esc(name) + "</b>: " + esc(value) + "</div>");
             const message = "<div data-assist-canvas-confirm-path>" + esc(method + " " + (confirm.path || "")) + "</div>"
                 + (rows.length ? "<div class=\"q-mt-sm\" data-assist-canvas-confirm-parameters>" + rows.join("") + "</div>" : "<div class=\"q-mt-sm\">" + esc(assist.labels.canvasWriteNone) + "</div>");
+            const hidden = hiddenSaid(confirm.hidden, assist.labels);
             return new Promise((resolve) => {
-                open({ title: esc(assist.labels.canvasWriteTitle.replace("{transition}", confirm.transition || "this write")), message, html: true, persistent: true,
+                open({ title: esc(assist.labels.canvasWriteTitle.replace("{transition}", confirm.transition || "this write")),
+                    message: message + (hidden ? "<div class=\"q-mt-sm text-warning\" data-assist-canvas-confirm-hidden>" + esc(hidden) + "</div>" : ""), html: true, persistent: true,
                     ok: { label: assist.labels.save, color: "primary", unelevated: true, noCaps: true }, cancel: { label: assist.labels.cancel, flat: true, noCaps: true } })
                     .onOk(() => resolve(true)).onCancel(() => resolve(false)).onDismiss(() => resolve(false));
             });
@@ -2207,6 +2283,13 @@
             if (!value) return Promise.resolve(null);
             const command = assist.parseCommand(value, { admin: assist.isAdmin() });
             if (command) return Promise.resolve(assist.runCommand(Object.assign(command, { typed: !!typed })));
+            // those offered to the user are opened by their name only (openAt), and none of them is picked: the server would
+            // take the default agent, which is not theirs
+            if (S().bootstrap && !S().convo.conversationId && !S().agentId) {
+                S().error = assist.labels.noAgentHere;
+                if (!S().draft) S().draft = value;
+                return Promise.resolve(null);
+            }
             const limits = assist.limits();
             if (value.length > limits.maxMessageChars) { S().error = "At most " + limits.maxMessageChars + " characters"; return Promise.resolve(null); }
             if (S().attachments.some((file) => file.status === "uploading")) { S().error = assist.labels.waitUploads; return Promise.resolve(null); }
@@ -2217,24 +2300,29 @@
             const clientMessageId = assist.newId("m-");
             assist.addOutgoing(S().convo, clientMessageId, value, files);
             if (typed) Object.assign(S().convo.items[S().convo.items.length - 1], { typed: true }, heard ? { heard: true } : {});
-            return assist.sendTurn(clientMessageId, value, files.map((file) => file.attachmentId), web);
+            return assist.sendTurn(clientMessageId, value, files.filter((file) => !file.document).map((file) => file.attachmentId), web,
+                files.filter((file) => file.document).map((file) => file.document));
         },
-        sendTurn(clientMessageId, text, attachmentIds, webContext) {
+        sendTurn(clientMessageId, text, attachmentIds, webContext, documents) {
             const convo = S().convo;
             S().error = "";
             convo.followHeld = false;
             const params = assist.turnParams({ text, clientMessageId, clientId: assist.clientId, conversationId: convo.conversationId,
-                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds,
+                contextVersion: convo.contextVersion, state: assist.currentPageState(), agentId: S().agentId, tier: S().tier, attachments: attachmentIds, documents,
                 webContext });
             const item = convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (item) item.local = "sending";
             const mode = assist.modes ? assist.modes.toTurn(convo, params) : null;
+            if (assist.privacy) assist.privacy.toTurn(convo, params);
             if (assist.auto) assist.auto.toTurn(item, params);
             const key = convo.key;
             return assist.call("turn", params, "POST").then((json) => {
                 if (convo.key !== key) return json;
+                // what openAt was given is for the first turn (a retry of it too): the user may be on another page by now
+                assist.openedAt = null;
                 assist.turnAnswered(convo, clientMessageId, json, assist.ctx());
                 if (assist.modes) assist.modes.turnAnswered(convo, params, json, mode);
+                if (assist.privacy) assist.privacy.turnAnswered(convo, params);
                 keep("sessionStorage", "moqui.assist.conversation", convo.conversationId);
                 // a queued message's input id, and an earlier send's run, come from the conversation
                 // A run that ended before this answer has no stream; the conversation carries its persisted failure reason.
@@ -2256,7 +2344,7 @@
         resend(clientMessageId) {
             const item = S().convo.items.find((other) => !other.messageId && other.clientMessageId === clientMessageId);
             if (!item) return Promise.resolve(null);
-            return assist.sendTurn(clientMessageId, item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), item.attachmentIds);
+            return assist.sendTurn(clientMessageId, item.parts.filter((part) => part.kind === "text").map((part) => part.text).join("\n"), item.attachmentIds, null, item.documents);
         },
         dropLocal(clientMessageId) {
             const convo = S().convo;
@@ -2588,6 +2676,8 @@
             const ours = (payload.conversationId && String(payload.conversationId) === convo.conversationId) || (payload.runId && convo.runs[String(payload.runId)]);
             // another tab chose a mode: the conversation is read, whatever this tab streams
             if (ours && payload.event === "mode.chosen" && assist.modes) { if (assist.modes.heard(convo, payload.mode)) assist.refresh(); return; }
+            // another tab made it private, or took that back
+            if (ours && payload.event === "private.changed" && assist.privacy) { assist.privacy.heard(convo, payload.private); return; }
             // another tab ended a leave, or took a call back
             if (ours && (payload.event === "grants.changed" || payload.event === "approval.takenBack")) { assist.refresh(); return; }
             if (ours && !(assist.stream && assist.stream.runId === String(payload.runId))) assist.refresh();
@@ -2693,8 +2783,12 @@
             context.parameters = open(context.parameters);
             if (Array.isArray(context.filters)) context.filters = context.filters.map((filter) => Object.assign({}, filter, { parameters: open(filter.parameters) }))
                 .filter((filter) => Object.keys(filter.parameters).length);
+            // what the page opened Assist with (openAt), by the rules of what a component shows
+            const opened = assist.openedAt && assist.openedAt.key === S().convo.key ? assist.openedAt.state : null;
+            const given = opened ? assist.screenState([{ state: opened, $el: { isConnected: true } }], () => "", kept, assist.secretFields()) : {};
+            const shown = reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {};
             return assist.pageState(context, { title: vm.ScreenTitle, forms: assist.follow.unsaved(forms, assist.secretFields(), assist.limits()),
-                dialogs: assist.openDialogs(), state: reader ? assist.screenState(moqui.screenStates, reader.why, kept, assist.secretFields()) : {} });
+                dialogs: assist.openDialogs(), state: Object.assign({}, given, shown, given) });
         },
         // The registered forms of the page and its open dialogs, in DOM order, as follow.locate and follow.unsaved read them.
         gatherForms() {
@@ -2783,11 +2877,13 @@
         },
         // What the page's components show changed (the state of an m-screen-context): told while the agent works, so a tool asks of the
         // page as it is (which rows are not saved), and never as a navigation, which would take the agent's own screen along.
+        // After it is still for stateWait ms (tests set it).
+        stateWait: 500,
         pageStateChanged() {
             const convo = S().convo;
             if (!convo.conversationId || !convo.activeRunId || convo.follow.clientId !== assist.clientId) return;
             clearTimeout(assist.stateTimer);
-            assist.stateTimer = setTimeout(() => assist.postContext(true), 500);
+            assist.stateTimer = setTimeout(() => assist.postContext(true), assist.stateWait);
         },
         postContext(stateOnly) {
             const convo = S().convo;
@@ -3021,6 +3117,80 @@
 
         // ---- attachments and dictation ----
 
+        // Keep selections as typed keys. The server resolves them when sending and again on each read.
+        addDocument(source, label) {
+            if (!source || !source.kind || !assist.featureOn("documents")) return false;
+            const trigger = root.document && root.document.activeElement;
+            if (trigger && trigger.closest && trigger.closest("[data-ai-opt-out], [data-ai-field]")) return false;
+            assist.openDrawer(true);
+            S().pane = "chat";
+            const max = assist.limits().maxAttachments;
+            if (S().attachments.filter((one) => one.status !== "failed").length >= max) {
+                S().error = assist.labels.attachTooMany.replace("{n}", max);
+                return false;
+            }
+            const title = [source.kind, label || source.path, source.versionName || source.revision].filter(Boolean).join(" · ");
+            S().attachments.push({ key: assist.newId("d-"), fileName: title, status: "ready", document: Object.assign({}, source) });
+            return true;
+        },
+        searchDrive(text) {
+            if (!assist.featureOn("documents")) { S().driveSearch = null; return; }
+            const key = assist.newId("search-");
+            S().driveSearch = { key, text, busy: !!text, files: [] };
+            if (!text) return;
+            return assist.call("documentFiles", { text }, "POST").then((json) => {
+                if (S().driveSearch && S().driveSearch.key === key) Object.assign(S().driveSearch, { busy: false, files: json.files || [] });
+            }, (err) => {
+                if (S().driveSearch && S().driveSearch.key === key) { S().error = err.errors; S().driveSearch = null; }
+            });
+        },
+        pickDriveDocument(file) {
+            S().driveSearch = null;
+            return assist.addDocument({ kind: "drive", driveId: file.driveId, path: file.path }, (file.driveName || file.driveId) + " / " + file.path);
+        },
+        // Only tool result receipts carry links. Text in the answer never supplies a URL.
+        documentCitations(row) {
+            if (!row || row.kind !== "step" || !row.toolCallId || !row.result || row.isError) return [];
+            let data, args, name = row.name;
+            try {
+                data = JSON.parse(row.result);
+                args = typeof row.arguments === "string" ? JSON.parse(row.arguments) : row.arguments;
+                if (name === "run_tool") {
+                    name = args.name.trim();
+                    args = typeof args.parameters === "string" ? JSON.parse(args.parameters) : args.parameters;
+                }
+            } catch (_) { return []; }
+            if (!data || !/^[DF][a-zA-Z0-9_-]{1,80}$/.test(data.documentRef) || !Array.isArray(data.citations) || data.callId !== row.toolCallId) return [];
+            if (!["document_read", "document_search"].includes(name) || args?.ref !== data.documentRef) return [];
+            return data.citations.filter((c) => c && String(c.cite).startsWith(data.documentRef + ".") && c.at).map((c) => {
+                const place = Object.entries(c.at).map(([key, value]) => key + " " + (Array.isArray(value) ?
+                    (value[0] === value[1] ? value[0] : value.join("–")) : value)).join(", ");
+                return { ref: data.documentRef, cite: c.cite, at: c.at, label: [data.documentRef, place].filter(Boolean).join(" · ") };
+            });
+        },
+        documentUrl(source) {
+            if (source.kind === "upload") return assist.attachmentUrl(source.attachmentId);
+            const base = assist.vm && assist.vm.linkBasePath;
+            if (!base || source.versionName) return null;
+            if (source.kind === "drive") return base + "/Commons/Files?drive=" + encodeURIComponent(source.driveId) +
+                "&file=" + encodeURIComponent(source.path) + "&path=" + encodeURIComponent(source.path.split("/").slice(0, -1).join("/"));
+            if (source.kind === "wiki" || source.kind === "board") return base + "/Commons/Knowledge?wikiPageId=" + encodeURIComponent(source.wikiPageId);
+            return null;
+        },
+        openDocument(ref, locator) {
+            const conversationId = S().convo.conversationId;
+            return assist.call("document", { conversationId, ref, preview: true, at: locator || {} }).then((data) => {
+                if (conversationId !== S().convo.conversationId) return;
+                const url = assist.documentUrl(data.source || {});
+                const message = [locator && JSON.stringify(locator), data.preview, data.reasonCode,
+                    data.complete === false && assist.labels.partialDocument].filter(Boolean).join("\n");
+                const opts = { title: ref + " · " + data.fileName, message, html: false, style: "white-space:pre-wrap;overflow-wrap:anywhere" };
+                if (url) Object.assign(opts, { ok: assist.labels.openSource, cancel: true });
+                const dialog = assist.vm && assist.vm.$q ? assist.vm.$q.dialog(opts) : root.Quasar.Dialog.create(opts);
+                if (url) dialog.onOk(() => root.open(url, "_blank", "noopener"));
+                return data;
+            }, () => { S().error = assist.labels.sourceChanged; });
+        },
         attachmentUrl(attachmentId) { return assist.base() + assist.paths().calls + "/attachment?attachmentId=" + encodeURIComponent(attachmentId); },
         // Files the user attaches (the button, a drop or a paste): each checked against the limits, then uploaded (POST
         // attachments, with the conversation when there is one); a chip each above the composer, with its status.
@@ -3163,7 +3333,7 @@
             const text = assist.speakableText(rows.map((row) => row.text).join("\n\n"));
             if (!text || !moqui.speech || !moqui.speech.speak) { assist.followUp(); return; }
             S().listen.state = "speaking";
-            const reading = moqui.speech.speak(text, { language: assist.language() || undefined });
+            const reading = moqui.speech.speak(text, { language: assist.language() || undefined, held: assist.besidePrivate() });
             reading.done.catch((err) => console.info("Assist listening: the answer was not read", err))
                 .finally(() => { if (S().listen.on) assist.followUp(); });
         },
@@ -3176,10 +3346,14 @@
             // whether this device has its own speech to text model (moqui.speech, the apps' shell): asked here first, again as
             // the drawer opens and at each Dictate (checkDeviceDictation)
             if (S().deviceDictation === undefined) assist.checkDeviceDictation();
-            return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe }),
+            // the browser's recognizer sends the audio to its vendor, which a private conversation does not
+            return assist.dictationMode(Object.assign({}, features, { transcribe: features.transcribe && !S().off.transcribe,
+                browserDictation: features.browserDictation && !assist.besidePrivate() }),
                 { mediaRecorder: !!(root.MediaRecorder && nav && nav.mediaDevices && nav.mediaDevices.getUserMedia), speech: !!(root.SpeechRecognition || root.webkitSpeechRecognition),
                     device: !!S().deviceDictation });
         },
+        // what a call beside a private conversation says of it, else null (js/WebrootAssistPrivate.js)
+        besidePrivate() { return assist.privacy ? assist.privacy.beside() : null; },
         // the page's language ("en"), for transcribe and the browser's recognizer
         language() {
             const doc = root.document;
@@ -3257,6 +3431,8 @@
             form.append("audio", blob, "dictation." + ext);
             const language = assist.language().split(/[-_]/)[0].toLowerCase();
             if (language) form.append("language", language);
+            const beside = assist.besidePrivate();
+            Object.keys(beside || {}).forEach((name) => form.append(name, String(beside[name])));
             return assist.upload("transcribe", form).then((json) => {
                 dictation.busy = false;
                 S().draft = assist.insertDictation(S().draft, json.text);
@@ -3325,7 +3501,7 @@
             const opts = options || {};
             const built = assist.textActionParams(action, text, { maxChars: assist.limits().maxTextActionChars, language: opts.language, field: opts.field });
             if (!built.ok) return Promise.reject({ status: 0, errors: built.error });
-            return assist.call("textAction", built.params, "POST").catch((err) => { assist.turnOff("textActions", err); throw err; });
+            return assist.call("textAction", Object.assign(built.params, assist.besidePrivate()), "POST").catch((err) => { assist.turnOff("textActions", err); throw err; });
         },
 
         // ---- memory and skills (the Memory and My skills panes, Save as skill) ----
@@ -3625,6 +3801,8 @@
             convo() { return st().convo; },
             // what the header has no room for beside the agent's name is in its menu
             narrow() { return this.width > 0 && this.width < 480; },
+            // the lock of a private conversation (js/WebrootAssistPrivate.js)
+            privateOn() { return !!assist.privacy; },
             slim() { return this.width > 0 && this.width < 400; },
             actionsInMenu() { return this.narrow || this.pageActions.length > 1; },
             phone() { return this.$q.screen.width < 600; },
@@ -3632,10 +3810,11 @@
             canFloat() { return !!(moqui.floats && moqui.floats.canFloat()); },
             boot() { return st().bootstrap || {}; },
             agents() { return this.boot.agents || []; },
-            agent() { return this.agents.find((agent) => agent.agentId === (this.convo.agentId || st().agentId)) || this.agents[0] || {}; },
+            agent() { return this.agents.find((agent) => agent.agentId === (this.convo.agentId || st().agentId)) || assist.firstAgent(this.agents) || {}; },
             tiers() { return this.agent.tierFixed ? [] : (this.agent.tiers && this.agent.tiers.length ? this.agent.tiers : this.boot.tiers || []); },
             tierOptions() { return this.tiers.map((tier) => ({ label: tier.charAt(0).toUpperCase() + tier.slice(1), value: tier })); },
-            agentOptions() { return this.agents.map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
+            // one reached by its name only is listed while it is the current one
+            agentOptions() { return this.agents.filter((agent) => agent.listed !== false || agent.agentId === this.agent.agentId).map((agent) => ({ label: agent.name || agent.agentId, value: agent.agentId })); },
             // the page actions of the apps (page-action) whose agent this user has
             pageActions() { const ids = this.agents.map((agent) => agent.agentId); return (st().prompts.pageActions || []).filter((action) => action.screen || ids.indexOf(action.agent) >= 0); },
             paused() { const run = this.convo.activeRunId ? this.convo.runs[this.convo.activeRunId] : null; return assist.waitsForUser(run); },
@@ -3699,7 +3878,7 @@
                     root.location.href = base + "/" + String(action.screen).replace(/^\//, "") + "?page=" + encodeURIComponent(root.location.pathname + root.location.search);
                     return;
                 }
-                this.setAgent(action.agent); assist.loadPrompts(true); assist.openDrawer(true);
+                assist.openAt(action.agent);
             },
             newConversation() { assist.newConversation(); },
             pane(name) {
@@ -3781,6 +3960,7 @@
                         '<q-btn v-for="action in actionsInMenu ? [] : pageActions" :key="action.source + (action.agent || action.screen)" flat round dense :icon="action.icon || \'sym_o_bolt\'" :aria-label="action.label"' +
                             ' :data-assist-page-action="action.agent || action.screen" @click="runPageAction(action)"><q-tooltip>{{action.label}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_edit_square" id="m-assist-new" :aria-label="labels.newConversation" @click="newConversation"><q-tooltip>{{labels.newConversation}}</q-tooltip></q-btn>' +
+                        '<m-assist-private v-if="privateOn"></m-assist-private>' +
                         '<q-btn v-if="!slim" flat round dense icon="sym_o_history" id="m-assist-history" :class="{\'text-primary\': s.pane === \'history\'}" :aria-label="labels.history" @click="pane(\'history\')"><q-tooltip>{{labels.history}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_checklist" id="m-assist-tasks" :class="{\'text-primary\': s.pane === \'tasks\'}" :aria-label="labels.tasks" @click="pane(\'tasks\')">' +
                             '<q-badge v-if="s.taskCount" floating rounded color="negative">{{s.taskCount}}</q-badge><q-tooltip>{{labels.tasks}}</q-tooltip></q-btn>' +
@@ -3802,6 +3982,7 @@
                             '<q-tooltip>{{labels.undock}}</q-tooltip></q-btn>' +
                         '<q-btn flat round dense icon="sym_o_close" id="m-assist-close" :aria-label="labels.close" @click="close"></q-btn>' +
                     '</div>' +
+                    '<m-assist-private-line v-if="privateOn"></m-assist-private-line>' +
                     '<div v-if="convo.summarizeNext" class="row items-center no-wrap q-px-sm q-pb-xs text-caption m-assist-summarize-next" id="m-assist-summarize-next">' +
                         '<q-icon name="sym_o_compress" size="xs" class="q-mr-xs"></q-icon><span class="col">{{labels.summarizeNext}}</span>' +
                         '<q-btn flat dense no-caps size="sm" color="primary" id="m-assist-summarize-undo" :label="labels.undo" @click="summarize(false)"></q-btn></div>' +
@@ -4033,7 +4214,7 @@
                 if (this.reading && this.reading.key === row.key) { this.reading.handle.stop(); return; }
                 const text = assist.speakableText(row.text);
                 if (!text || !moqui.speech) return;
-                const handle = moqui.speech.speak(text, { language: assist.language() || undefined });
+                const handle = moqui.speech.speak(text, { language: assist.language() || undefined, held: assist.besidePrivate() });
                 const reading = this.reading = { key: row.key, handle };
                 handle.done.catch((err) => { st().error = this.labels.readFailed + (err && err.message ? ": " + err.message : ""); })
                     .finally(() => { if (this.reading === reading) this.reading = null; });
@@ -4042,6 +4223,8 @@
             doneText(row) { return assist.doneText(row); },
             earlier() { assist.loadEarlier(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
+            citations(row) { return assist.documentCitations(row); },
+            openDocument(ref, at) { return assist.openDocument(ref, at); },
             attachmentUrl(id) { return assist.attachmentUrl(id); },
             sizeText(size) { return assist.sizeText(size); },
             respond(action, row) { assist.runResponseAction(action, row.text); },
@@ -4073,6 +4256,9 @@
                             '<span v-if="segment.text !== undefined" class="m-assist-pre">{{segment.text}}</span>' +
                             '<q-chip v-else dense square size="sm" icon="sym_o_link" class="m-assist-record-chip">{{segment.chip.label}}</q-chip>' +
                         '</template></div>' +
+                        '<div v-if="row.documents && row.documents.length" class="row justify-end q-gutter-xs q-mt-xs">' +
+                            '<q-btn v-for="doc in row.documents" :key="doc.part" flat dense no-caps icon="sym_o_description" :disable="!doc.ref" :data-assist-document="doc.ref"' +
+                            ' @click="openDocument(doc.ref)">{{doc.ref}} {{doc.fileName}} {{doc.reasonCode}}</q-btn></div>' +
                         '<div v-if="row.files && row.files.length" class="row justify-end q-gutter-xs q-mt-xs m-assist-files">' +
                             '<a v-for="file in row.files" :key="file.attachmentId" class="m-assist-file" :href="attachmentUrl(file.attachmentId)" :download="file.fileName || true" target="_blank" rel="noopener"' +
                                 ' :data-assist-file="file.attachmentId" :title="file.mediaType"><q-icon name="sym_o_attach_file" size="xs"></q-icon>{{file.fileName}} <span class="m-muted">{{sizeText(file.size)}}</span></a></div>' +
@@ -4107,6 +4293,8 @@
                             '<div v-if="row.output" class="m-assist-step-output ellipsis" aria-hidden="true">{{row.output}}</div>' +
                             '<m-assist-images v-if="row.images && row.images.length" :images="row.images"></m-assist-images>' +
                             '<div v-if="openSteps[row.key]" class="m-assist-step-detail q-pl-md">' +
+                                '<q-btn v-for="citation in citations(row)" :key="citation.cite" flat no-caps dense size="sm" icon="sym_o_description" :data-assist-cite="citation.cite"' +
+                                    ' :label="citation.label" @click="openDocument(citation.ref, citation.at)"></q-btn>' +
                                 '<div class="m-assist-pre">{{row.arguments}}</div><div v-if="row.result" class="m-assist-pre q-mt-xs">{{row.result}}</div>' +
                                 '<q-btn flat dense no-caps size="xs" icon="sym_o_content_copy" :label="labels.copy" @click="copy(row.arguments + \'\\n\' + row.result)"></q-btn>' +
                             '</div>' +
@@ -4118,7 +4306,7 @@
                     '<m-assist-workers v-else-if="row.kind === \'workers\'" :tasks="row.tasks"></m-assist-workers>' +
                     '<div v-else-if="row.kind === \'done\'" class="m-assist-done text-caption m-muted q-mb-sm" data-assist-item="done" :data-state="row.state">' +
                         '<span v-if="row.failed" class="text-negative">{{row.errorText || row.errorCode || labels.errorTitle}} </span>{{doneText(row)}}' +
-                        '<q-btn v-if="row.failed" flat dense no-caps size="sm" :label="labels.retry" data-assist-action="retry" @click="retry"></q-btn>' +
+                        '<q-btn v-if="row.failed && !row.woken" flat dense no-caps size="sm" :label="labels.retry" data-assist-action="retry" @click="retry"></q-btn>' +
                         '<q-btn v-if="row.completed && saveSkillOn" flat dense no-caps size="sm" icon="sym_o_school" :label="labels.saveSkill" data-assist-action="save-skill" @click="saveSkill(row)"></q-btn>' +
                     '</div>' +
                     '<div v-else-if="row.kind === \'queued\'" class="m-assist-user m-assist-queued q-mb-sm" data-assist-item="queued" :data-input-id="row.inputId">' +
@@ -4277,15 +4465,21 @@
     // worktrees merged into their main trees. What decides comes first: where each lands, the specs that ran on exactly it, what is
     // live at once, what git runs; then each file, those that decide security before those that run here and the rest, opened by
     // itself. The server cuts what is long and says what it cut. Decided, it is the branches and the files.
+    // A pending one offers a clean build (src/agent/clean_build.rs) where the card names its screen (cleanBuild): its progress is
+    // asked every few seconds while it runs, and once it ended the card's specs are those the server reads again, its runs among them.
     components["m-assist-landing"] = {
         name: "mAssistLanding",
         props: { card: Object, pending: Boolean },
-        data() { return { opened: {}, all: {} }; },
+        data() { return { opened: {}, all: {}, clean: null, cleanError: "", cleanTimer: null }; },
         computed: {
             labels() { return labelsOf(this); },
             landing() { return this.card.landing || {}; },
             repositories() { return this.landing.repositories || []; },
-            specs() { return Object.assign({ runs: [], notes: [], counts: "" }, this.landing.specs); },
+            specs() { return Object.assign({ runs: [], notes: [], counts: "" }, this.landing.specs, this.clean && this.clean.specs); },
+            cleanState() {
+                const state = this.clean ? this.clean.state : "";
+                return { passed: this.labels.landingCleanPassed, failed: this.labels.landingCleanFailed, stopped: this.labels.landingCleanStopped, error: this.labels.landingCleanError }[state] || "";
+            },
             files() { return (this.landing.files || []).map((file, at) => Object.assign({ at }, file)); },
             // each part with its files: all of those with a mark, and of the others the first, with how many there are more
             groups() {
@@ -4298,8 +4492,26 @@
             },
             several() { return this.repositories.length > 1; }
         },
+        mounted() { if (this.pending && this.landing.cleanBuild) this.cleanAsk(); },
+        beforeUnmount() { clearTimeout(this.cleanTimer); },
         methods: {
             open(file, event) { if (event.target.open) this.opened[file.at] = true; },
+            cleanCall(name, method) {
+                return moqui.request(assist.base() + this.landing.cleanBuild + "/" + name, { method, params: { approvalId: this.card.approvalId } })
+                    .then((result) => result.json || {}, (err) => { throw (err && err.json && err.json.errors) || (err && err.status ? "HTTP " + err.status : "network"); });
+            },
+            cleanAsk() {
+                clearTimeout(this.cleanTimer);
+                this.cleanCall("cleanBuild", "GET").then((answer) => {
+                    this.clean = answer;
+                    if (answer.state === "running" && this.pending) this.cleanTimer = setTimeout(() => this.cleanAsk(), 3000);
+                }, (error) => { this.cleanError = String(error); });
+            },
+            cleanStart() {
+                this.cleanError = "";
+                this.cleanCall("startCleanBuild", "POST").then(() => this.cleanAsk(), (error) => { this.cleanError = String(error); });
+            },
+            cleanStop() { this.cleanCall("stopCleanBuild", "POST").then(() => this.cleanAsk(), (error) => { this.cleanError = String(error); }); },
             lines(file) { return String(file.diff || "").replace(/\n$/, "").split("\n").map((text) => ({ text: text || " ", kind: { "+": "added", "-": "removed", "@": "place" }[text.charAt(0)] || null })); }
         },
         template:
@@ -4312,8 +4524,21 @@
                     '<div v-if="one.notWhole" class="text-warning" data-assist-landing-whole>{{labels.landingNotWhole}}: {{one.notWhole}}. {{labels.landingWhole}} {{one.label}}: <code>{{one.diffCommand}}</code></div></div>' +
                 '<template v-if="pending">' +
                     '<div class="q-mt-sm" data-assist-landing-specs><div class="text-caption text-weight-medium">{{labels.landingSpecs}}: {{specs.counts}}</div>' +
-                        '<div v-for="(run, at) in specs.runs" :key="at" :class="run.passed ? \'text-positive\' : \'text-negative\'"><q-icon :name="run.passed ? \'sym_o_check_circle\' : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
+                        '<div v-for="(run, at) in specs.runs" :key="at" :class="run.passed ? \'text-positive\' : \'text-negative\'" :data-assist-landing-run="run.clean ? \'clean\' : null"><q-icon :name="run.passed ? (run.clean ? \'sym_o_verified\' : \'sym_o_check_circle\') : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
                         '<div v-for="note in specs.notes" :key="note" class="text-warning"><q-icon name="sym_o_warning" size="xs" aria-hidden="true"></q-icon> {{note}}</div></div>' +
+                    '<div v-if="landing.cleanBuild && clean" class="q-mt-sm" data-assist-landing-clean><div class="text-caption text-weight-medium">{{labels.landingClean}}</div>' +
+                        '<div v-if="clean.state === \'running\'" data-assist-landing-clean-line><q-spinner size="1em"></q-spinner> {{clean.line}}</div>' +
+                        '<div v-else-if="cleanState" :class="clean.state === \'passed\' ? \'text-positive\' : \'text-warning\'" data-assist-landing-clean-state>{{cleanState}}</div>' +
+                        '<div v-if="clean.error" class="m-assist-pre text-negative" data-assist-landing-clean-error>{{clean.error}}</div>' +
+                        '<div v-for="(run, at) in clean.ran || []" :key="\'r\' + at" :class="run.passed ? \'text-positive\' : \'text-negative\'"><q-icon :name="run.passed ? \'sym_o_verified\' : \'sym_o_cancel\'" size="xs" aria-hidden="true"></q-icon> {{run.line}}</div>' +
+                        '<div v-for="note in clean.notes || []" :key="note" class="text-warning"><q-icon name="sym_o_warning" size="xs" aria-hidden="true"></q-icon> {{note}}</div>' +
+                        '<div v-if="clean.specsError" class="text-warning">{{clean.specsError}}</div>' +
+                        '<q-btn v-if="clean.state === \'running\'" flat dense no-caps size="sm" icon="sym_o_stop" :label="labels.landingCleanStop" data-assist-action="landing-clean-stop" @click="cleanStop"></q-btn>' +
+                        '<template v-else><q-btn flat dense no-caps size="sm" icon="sym_o_build" :label="labels.landingCleanBuild" :disable="clean.available === false || !!clean.busy" data-assist-action="landing-clean" @click="cleanStart"></q-btn>' +
+                            '<div v-if="clean.available === false" class="text-warning" data-assist-landing-clean-why>{{labels.landingCleanNo}}: {{clean.reason}}</div>' +
+                            '<div v-else-if="clean.busy" class="text-warning">{{clean.busy}}</div>' +
+                            '<div v-else class="text-caption m-muted">{{labels.landingCleanAbout}}</div></template>' +
+                        '<div v-if="cleanError" class="text-negative" data-assist-landing-clean-fault>{{cleanError}}</div></div>' +
                     '<div v-if="(landing.live || []).length" class="q-mt-sm" data-assist-landing-live><div class="text-caption text-weight-medium">{{labels.landingLive}}</div><div v-for="line in landing.live" :key="line">{{line}}</div></div>' +
                     '<template v-for="one in repositories" :key="one.label">' +
                         '<div v-if="(one.gitRuns || []).length" class="q-mt-sm text-warning" data-assist-landing-git>{{labels.landingGit}} {{one.label}}: {{one.gitRuns.join(", ")}}</div>' +
@@ -4384,16 +4609,16 @@
                 const same = names(now.path) === names(page.path) && keys.every((key) => given[key] === "(hidden)" || String(now.parameters[key] === undefined ? "" : now.parameters[key]) === given[key]);
                 return !same ? this.labels.toolOtherPage : keys.some((key) => given[key] === "(hidden)") ? this.labels.toolHiddenPage : "";
             },
-            // The values in two parts: those shown, and under Details, closed, those that the tool's words say, as the server
-            // folded them. A value of a page that is not the one shown now is shown all the same.
+            // The values in two parts: those shown, and under Details, closed, those that the tool's words say or that a screen's
+            // form had, as the server folded them. A value of a page that is not the one shown now is shown all the same.
             changeParts() {
                 const changes = this.card.changes || [], tool = this.card.screenTool, away = !!(tool && this.elsewhere());
-                const folded = changes.filter((change) => tool && change.folded && !(away && change.origin));
+                const folded = changes.filter((change) => change.folded && !(away && change.origin));
                 const open = changes.filter((change) => folded.indexOf(change) < 0);
                 const parts = open.length ? [{ key: "shown", rows: open }] : [];
                 // what the words do not say whole is named on the fold
                 const more = folded.filter((change) => change.more).map((change) => change.label || change.field).join(", ");
-                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !away && !!tool.page && this.pending }) : parts;
+                return folded.length ? parts.concat({ key: "details", details: true, rows: folded, more, page: !!tool && !away && !!tool.page && this.pending }) : parts;
             },
             // the page has a line of its own but where Details has it
             pageOpen() {
@@ -4405,6 +4630,10 @@
                 const query = Object.keys(given).map((key) => key + "=" + given[key]).join("&");
                 const address = tool.page.path + (query ? "?" + query : "");
                 return tool.screen + " (" + (address.length > 300 ? address.slice(0, 300) + "…" : address) + ")";
+            },
+            // how many characters there are that nobody sees, and which: each has a mark in its place (docs/ai/Assist.md, Approvals)
+            hiddenText() {
+                return hiddenSaid(this.card.hidden, this.labels);
             },
             // where a value comes from that the agent did not give
             originOf(change) { return change.origin ? " (" + (this.labels["from" + change.origin.charAt(0).toUpperCase() + change.origin.slice(1)] || change.origin) + ")" : ""; },
@@ -4473,6 +4702,7 @@
                         '<div class="row items-center no-wrap"><q-icon :name="icon" :color="card.classification === \'destructive\' ? \'negative\' : \'primary\'" size="xs" class="q-mr-xs"></q-icon>' +
                             '<div class="text-weight-medium ellipsis">{{card.summary || card.targetName}}</div><q-space></q-space>' +
                             '<q-badge v-if="!pending" outline :color="badge.color" data-assist-card-status>{{badge.label}}</q-badge></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                         '<div v-if="card.record && card.record.label" class="q-mt-xs"><q-chip dense square size="sm" icon="sym_o_link">{{card.record.label}}</q-chip></div>' +
                         '<div v-if="card.risk && card.risk.risk" class="text-caption q-mt-xs" :class="card.risk.risk === \'irreversible\' ? \'text-negative\' : \'m-muted\'" data-assist-risk>{{labels.risk}}: {{card.risk.risk}} ({{labels.riskFrom}} {{card.risk.skill}})</div>' +
                         '<div v-if="pending && card.auto && card.auto.reason" class="text-caption q-mt-xs" data-assist-auto-reason>{{labels.autoAsks}}: {{card.auto.reason}}</div>' +
@@ -4492,7 +4722,7 @@
                                 '<div v-if="part.page" style="overflow-wrap:anywhere" data-assist-tool-page>{{labels.toolPage}} {{pageText()}}</div>' +
                                 '<table v-if="part.rows.length" class="m-assist-changes" :class="part.details ? null : \'q-mt-xs\'"><tbody>' +
                                     '<tr v-for="change in part.rows" :key="change.field" :data-field="change.field"><td class="text-weight-medium">{{change.label || change.field}}<span v-if="change.origin" class="m-muted" :data-origin="change.origin">{{originOf(change)}}</span></td>' +
-                                        '<td v-if="card.screenTool"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
+                                        '<td v-if="card.screenTool || change.origin"><span class="m-assist-proposed">{{change.proposed}}</span></td>' +
                                         '<td v-else><span class="m-assist-current">{{change.current === null || change.current === undefined || change.current === \'\' ? \'—\' : change.current}}</span> → <span class="m-assist-proposed">{{change.proposed}}</span></td></tr>' +
                                 '</tbody></table></component></template>' +
                         '<div v-if="status === \'conflict\'" class="text-caption text-negative q-mt-xs">{{card.targetName}} {{labels.conflict}}</div>' +
@@ -4535,7 +4765,8 @@
                 '<template v-else-if="kind === \'handoff\'">' +
                     '<q-card-section class="q-pa-sm" id="m-assist-handoff">' +
                         '<div class="text-weight-medium">{{card.lastOk === false || status === \'failed\' ? labels.handoffFailed : labels.handoff}}</div>' +
-                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.value}}</span></div>' +
+                        '<div v-for="value in handoffValues" :key="value.field" class="text-caption">{{value.label || value.field}}: <span class="m-assist-proposed">{{value.shown || value.value}}</span></div>' +
+                        '<div v-if="card.hidden" class="text-caption text-warning" data-assist-hidden>{{hiddenText()}}</div>' +
                     '</q-card-section>' +
                     '<div v-if="confirmReturn" class="text-caption text-warning q-px-sm q-pb-xs" data-assist-return-edited>{{labels.returnEdited}}</div>' +
                     '<q-card-actions class="q-pt-none q-px-sm q-pb-sm"><q-btn flat no-caps dense color="primary" :label="confirmReturn ? labels.saveAnyway : labels.letAssistSave" :loading="status === \'returning\'" :disable="status === \'abandoning\'" data-assist-action="return" @click="letAssistSave"></q-btn>' +
@@ -4554,6 +4785,7 @@
             s() { return st(); },
             draft: { get() { return st().draft; }, set(value) { st().draft = value; } },
             running() { return !!st().convo.activeRunId; },
+            documentsOn() { return assist.featureOn("documents"); },
             attachOn() { return assist.featureOn("attachments"); },
             shareOn() { return !!(assist.share && assist.share.available()); },
             accept() { return (assist.limits().attachmentTypes || []).join(","); },
@@ -4643,6 +4875,8 @@
             stop() { assist.stop(); },
             choosePrompt(prompt) { assist.choosePrompt(prompt); },
             shareTab() { if (assist.share) assist.share.start(); },
+            searchDrive(text) { assist.searchDrive(text); },
+            pickDrive(file) { assist.pickDriveDocument(file); },
             pickFiles() { const el = this.$refs.files; if (el) el.click(); },
             onFiles(event) { const files = event.target.files; assist.addFiles(files); event.target.value = ""; },
             removeFile(file) { assist.removeAttachment(file.key); },
@@ -4673,11 +4907,18 @@
                 '<div v-if="prompts.length" class="row q-gutter-xs q-mb-xs m-assist-prompts" id="m-assist-prompts">' +
                     '<q-chip v-for="(prompt, index) in prompts" :key="prompt.promptId || index" clickable dense size="sm" :icon="prompt.send ? \'sym_o_send\' : undefined" data-assist-prompt' +
                         ' :data-send="prompt.send ? \'true\' : \'false\'" @click="choosePrompt(prompt)">{{prompt.label || prompt.text}}</q-chip></div>' +
+                '<div v-if="s.driveSearch" class="q-mb-xs">' +
+                    '<q-input outlined dense autofocus :label="labels.findFile" :model-value="s.driveSearch.text" debounce="250" :loading="s.driveSearch.busy" @update:model-value="searchDrive">' +
+                    '<template #append><q-btn flat round dense icon="sym_o_close" :aria-label="labels.close" @click="s.driveSearch = null"></q-btn></template></q-input>' +
+                    '<q-list dense bordered style="max-height:14rem;overflow:auto" v-if="s.driveSearch.files.length">' +
+                    '<q-item v-for="hit in s.driveSearch.files" :key="[hit.driveId,hit.path].join()" clickable @click="pickDrive(hit)">' +
+                    '<q-item-section><q-item-label>{{hit.name}}</q-item-label><q-item-label caption>{{hit.driveName}} / {{hit.path}}</q-item-label></q-item-section></q-item></q-list>' +
+                    '<div v-else-if="s.driveSearch.text && !s.driveSearch.busy" class="text-caption">{{labels.noFiles}}</div></div>' +
                 '<div v-if="s.attachments.length" class="row q-gutter-xs q-mb-xs" id="m-assist-attachments">' +
                     '<q-chip v-for="file in s.attachments" :key="file.key" dense square removable size="sm" :icon="file.status === \'failed\' ? \'sym_o_error\' : \'sym_o_attach_file\'"' +
                         ' :color="file.status === \'failed\' ? \'negative\' : undefined" :text-color="file.status === \'failed\' ? \'white\' : undefined" :title="file.error || file.mediaType"' +
                         ' :data-assist-attachment="file.status" :remove-aria-label="labels.remove" @remove="removeFile(file)">' +
-                        '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
+                        '<q-spinner v-if="file.status === \'uploading\'" size="12px" class="q-mr-xs" :aria-label="labels.uploading"></q-spinner>{{file.fileName || file.name}}<span v-if="!file.document" class="q-ml-xs m-muted">{{sizeText(file.size)}}</span></q-chip>' +
                 '</div>' +
                 '<div v-if="s.webContext" class="row q-gutter-xs q-mb-xs" id="m-assist-web">' +
                     '<q-chip dense square removable size="sm" icon="sym_o_public" :title="s.webContext.url" :remove-aria-label="labels.remove" @remove="s.webContext = null">' +
@@ -4692,6 +4933,7 @@
                 '<div class="row items-end no-wrap q-gutter-x-xs">' +
                     '<template v-if="attachOn"><q-btn flat round dense icon="sym_o_attach_file" id="m-assist-attach" :aria-label="labels.attach" aria-haspopup="menu"><q-tooltip>{{labels.attach}}</q-tooltip>' +
                         '<q-menu class="m-assist-popup" anchor="top left" self="bottom left"><q-list dense>' +
+                            '<q-item v-if="documentsOn" clickable v-close-popup @click="searchDrive(\'\')" data-assist-action="from-files"><q-item-section avatar><q-icon name="sym_o_folder" size="xs"></q-icon></q-item-section><q-item-section>{{labels.fromFiles}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup @click="pickFiles" data-assist-action="attach-file"><q-item-section avatar><q-icon name="sym_o_attach_file" size="xs"></q-icon></q-item-section><q-item-section>{{labels.attachFile}}</q-item-section></q-item>' +
                             '<q-item clickable v-close-popup :disable="!shareOn" @click="shareTab" data-assist-action="share-tab"><q-item-section avatar><q-icon name="sym_o_screenshot_monitor" size="xs"></q-icon></q-item-section>' +
                                 '<q-item-section><q-item-label>{{labels.shareTab}}</q-item-label><q-item-label caption>{{shareOn ? labels.shareTabNote : labels.shareTabNone}}</q-item-label></q-item-section></q-item>' +
@@ -4788,6 +5030,7 @@
                                 ' :aria-label="labels.rename" data-assist-history-rename @click.stop @keydown.enter.prevent="endRename(item, true)" @keydown.esc.prevent="endRename(item, false)" @blur="endRename(item, true)"></q-input>' +
                             '<q-item-label v-else lines="1">{{item.title || item.conversationId}}</q-item-label>' +
                             '<q-item-label caption>{{when(item.lastMessageDate || item.createdDate)}}{{item.statusId === \'AgcArchived\' ? \' · \' + labels.archived : \'\'}}' +
+                                '<q-icon v-if="item.private" name="sym_o_lock" size="xs" class="q-ml-xs" :data-assist-history-private="item.conversationId"><q-tooltip>{{labels.private}}</q-tooltip></q-icon>' +
                                 '<q-icon v-if="item.recordId" name="sym_o_link" size="xs" class="q-ml-xs" :data-assist-history-record="item.recordId"><q-tooltip>{{labels.aboutRecord}}</q-tooltip></q-icon></q-item-label></q-item-section>' +
                         '<q-item-section side><q-icon v-if="item.waiting" name="sym_o_pending_actions" color="warning" size="xs"></q-icon><q-spinner v-else-if="item.activeRunId" size="14px"></q-spinner></q-item-section>' +
                         '<q-item-section side><q-btn dense flat round size="xs" :icon="item.statusId === \'AgcArchived\' ? \'sym_o_unarchive\' : \'sym_o_archive\'" :aria-label="item.statusId === \'AgcArchived\' ? labels.restore : labels.archive" ' +
@@ -4813,7 +5056,7 @@
             groups() {
                 const t = this.tasks;
                 return [{ key: "waiting", label: this.labels.waiting, items: t.waiting || [] }, { key: "running", label: this.labels.running, items: t.running || [] },
-                    { key: "failed", label: this.labels.failed, items: t.failed || [] }, { key: "done", label: this.labels.recentlyDone, items: t.done || [] }].filter((group) => group.items.length);
+                    { key: "watching", label: this.labels.watching, items: t.watching || [] }, { key: "failed", label: this.labels.failed, items: t.failed || [] }, { key: "done", label: this.labels.recentlyDone, items: t.done || [] }].filter((group) => group.items.length);
             }
         },
         methods: {
@@ -4821,7 +5064,11 @@
                 if (item.kind === "workerAnswer" && assist.workers) assist.workers.openAt(item.conversationId, item.taskId);
                 else if (item.conversationId) assist.load(item.conversationId, { pane: "chat" }).catch((err) => { st().error = err.errors; });
             },
-            cancel(item) { assist.call("cancel", { runId: item.runId }, "POST").then(() => assist.refreshTasks(), (err) => { st().error = err.errors; }); }
+            // stops a run, or ends what an agent watches
+            cancel(item) {
+                const [call, params] = item.kind === "watch" ? ["stopWatch", { watchId: item.watchId }] : ["cancel", { runId: item.runId }];
+                assist.call(call, params, "POST").then(() => assist.refreshTasks(), (err) => { st().error = err.errors; });
+            }
         },
         template:
             '<div class="m-assist-tasks scroll" id="m-assist-tasks-pane">' +
@@ -4829,12 +5076,12 @@
                 '<template v-for="group in groups" :key="group.key">' +
                     '<q-item-label header class="q-pb-xs">{{group.label}}</q-item-label>' +
                     '<q-list dense separator>' +
-                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.runId) + group.key" :data-assist-task="item.kind">' +
+                        '<q-item v-for="item in group.items" :key="(item.approvalId || item.questionId || item.handoffId || item.taskId || item.watchId || item.runId) + group.key" :data-assist-task="item.kind">' +
                             '<q-item-section><q-item-label lines="2">{{item.summary || item.conversationTitle || item.runId}}</q-item-label>' +
-                                '<q-item-label caption lines="1">{{item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
+                                '<q-item-label caption lines="1">{{item.outside ? labels.outsideAgent : item.conversationTitle}}{{item.surface ? \' · \' + item.surface : \'\'}}{{item.errorText ? \' · \' + item.errorText : \'\'}}</q-item-label></q-item-section>' +
                             '<q-item-section side class="row no-wrap"><div class="row no-wrap">' +
-                                '<q-btn flat dense no-caps size="sm" color="primary" :label="labels.open" @click="openOne(item)"></q-btn>' +
-                                '<q-btn v-if="group.key === \'running\'" flat dense no-caps size="sm" :label="labels.stop" @click="cancel(item)"></q-btn></div></q-item-section>' +
+                                '<q-btn v-if="!item.outside" flat dense no-caps size="sm" color="primary" :label="labels.open" @click="openOne(item)"></q-btn>' +
+                                '<q-btn v-if="group.key === \'running\' || group.key === \'watching\'" flat dense no-caps size="sm" :label="labels.stop" :data-assist-action="item.kind === \'watch\' ? \'stop-watch\' : null" @click="cancel(item)"></q-btn></div></q-item-section>' +
                         '</q-item>' +
                     '</q-list>' +
                 '</template>' +

@@ -338,6 +338,17 @@ pub(crate) trait GitStore: Send + Sync + std::fmt::Debug {
         Ok(false)
     }
 
+    /// Whether the store holds the commit `id` without its parents: it is where a shallow repository's history was cut
+    /// (git's `shallow` file). [`super::ops::read_commit`] gives such a commit no parents, as git does.
+    fn is_shallow(&self, _id: &ObjectId) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    /// Every commit [`GitStore::is_shallow`] is true of; none for a repository with all of its history.
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        Ok(Vec::new())
+    }
+
     /// The size of an object's content without reading it all, where the store can.
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {
         Ok(self.find(id)?.map(|(_, data)| data.len() as u64))
@@ -439,6 +450,16 @@ impl GitStore for Union<'_> {
             Some(found) => Ok(Some(found)),
             None => self.second.find(id),
         }
+    }
+
+    fn is_shallow(&self, id: &ObjectId) -> Result<bool, Error> {
+        Ok(self.first.is_shallow(id)? || self.second.is_shallow(id)?)
+    }
+
+    fn shallow_commits(&self) -> Result<Vec<ObjectId>, Error> {
+        let mut commits = self.first.shallow_commits()?;
+        commits.extend(self.second.shallow_commits()?);
+        Ok(commits)
     }
 
     fn object_size(&self, id: &ObjectId) -> Result<Option<u64>, Error> {

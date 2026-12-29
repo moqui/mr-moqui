@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 use gix::objs::Kind;
 use gix::ObjectId;
-use moqui_core::context::Error;
+use moqui_core::context::{Error, ErrorKind};
 
 use super::store::GitStore;
 use super::{fs, ops, revwalk, GitProvider};
@@ -74,11 +74,11 @@ impl GitProvider {
             username: credentials.username.clone(),
             token: credentials.token.clone(),
         };
-        let outcome = fs::fetch(path, url, branch, &credentials, false, None, &|| Ok(()))?;
+        let outcome = fs::fetch(path, url, branch, &credentials, None, None, &|| Ok(()))?;
         outcome
             .head
             .map(|head| head.to_string())
-            .ok_or_else(|| Error::new(format!("{redacted} has no branch {branch}")))
+            .ok_or_else(|| Error::of_kind(ErrorKind::NotFound, format!("{redacted} has no branch {branch}")))
     }
 
     /// Write the files of `revision` (a commit id or a prefix of one; the head of the repository's branch when
@@ -151,7 +151,7 @@ impl GitProvider {
     ///
     /// # Errors
     ///
-    /// When the repository or a commit is not found.
+    /// When the repository or a commit is not found, or more files differ than [`super::diff::WalkLimits::WHOLE`].
     pub fn changed_paths(&self, repository_id: &str, from: &str, to: &str) -> Result<Vec<String>, Error> {
         let repo = self.repo(repository_id)?;
         let store = repo.store.as_ref();
@@ -160,8 +160,14 @@ impl GitProvider {
             Ok(ops::read_commit(store, &commit)?.tree)
         };
         let (old, new) = (tree_of(from)?, tree_of(to)?);
-        let changes = super::diff::tree_changes(store, Some(&old), Some(&new))?;
-        Ok(changes.into_iter().map(|change| change.path).collect())
+        let changes = super::diff::tree_changes(store, Some(&old), Some(&new), &super::diff::WalkLimits::WHOLE)?;
+        // what is done with the paths is right only for all of them
+        if changes.cut {
+            return Err(Error::new(format!(
+                "too many files changed from {from} to {to} to list them"
+            )));
+        }
+        Ok(changes.files.into_iter().map(|change| change.path).collect())
     }
 }
 

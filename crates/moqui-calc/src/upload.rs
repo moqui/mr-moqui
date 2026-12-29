@@ -37,11 +37,13 @@
 //! inflated-size check and the stored overlay's 8 MB ([`prepare_for_room`]).
 
 use moqui_core::context::Error;
+use moqui_core::workbook::ironcalc::base::expressions::parser::Node;
 use moqui_core::workbook::ironcalc::base::types::{Cell, Col, Row, SheetState, Worksheet};
 use moqui_core::workbook::ironcalc::base::{
     Model, COLUMN_WIDTH_FACTOR, DEFAULT_COLUMN_WIDTH, DEFAULT_ROW_HEIGHT, ROW_HEIGHT_FACTOR,
 };
 
+use crate::book::Opened;
 use crate::fill::{self, SheetRows};
 use crate::service::{MAX_OVERLAY_BYTES, MAX_WORKBOOK_BYTES};
 
@@ -278,7 +280,6 @@ fn rename_to_first(
 ///
 /// The refusal, or the engine's error.
 pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Result<Model<'static>, Error> {
-    let engine = |message: String| Error::new(format!("Spreadsheet engine: {message}"));
     if let Some(refused) = refusal(&model, data_sheets, true) {
         return Err(Error::new(refused));
     }
@@ -310,7 +311,7 @@ pub fn saved_overlay(mut model: Model<'static>, data_sheets: &[String]) -> Resul
             to_stored_form(worksheet);
         }
     }
-    Model::from_workbook(workbook, "en").map_err(engine)
+    moqui_core::workbook::model_of(workbook)
 }
 
 /// An uploaded workbook's file name as a title may take it: its last part, no control character, at most 200.
@@ -336,17 +337,12 @@ pub fn workbook_name(given: &str) -> String {
 /// An uploaded workbook as a model, at most [`MAX_WORKBOOK_BYTES`] and read as a workbook file is
 /// (`book::workbook_model`: inflated within 64 MiB first), refused when it names a data sheet's
 /// ([`overlay_refusal`]), with its title: `title`, else its file name without the extension. A sheet that could not be
-/// read is named to the opener as a warning.
+/// read is named to the opener as a warning ([`tell_left_out`]).
 ///
 /// # Errors
 ///
 /// The size, the reader's error, or the refusal.
-pub fn open(
-    bytes: &[u8],
-    file_name: &str,
-    title: &str,
-    data_sheets: &[String],
-) -> Result<(Model<'static>, String), Error> {
+pub fn open(bytes: &[u8], file_name: &str, title: &str, data_sheets: &[String]) -> Result<(Opened, String), Error> {
     if bytes.len() > MAX_WORKBOOK_BYTES {
         return Err(Error::new(format!(
             "A workbook to open has at most {} MB",
@@ -354,19 +350,25 @@ pub fn open(
         )));
     }
     let name = workbook_name(file_name);
-    let (model, left_out) = crate::book::workbook_model(bytes, &name)?;
-    if !left_out.is_empty() {
-        let message = format!("Not opened, as they could not be read: {}", left_out.join(", "));
-        moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
-    }
-    if let Some(refused) = overlay_refusal(&model, data_sheets) {
+    let opened = crate::book::workbook_model(bytes, &name)?;
+    tell_left_out(&opened);
+    if let Some(refused) = overlay_refusal(&opened.model, data_sheets) {
         return Err(Error::new(refused));
     }
     let title = Some(title.trim())
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem))
         .to_string();
-    Ok((model, title))
+    Ok((opened, title))
+}
+
+/// Tell the opener, as a warning, which sheets of the file are not in the workbook.
+pub(crate) fn tell_left_out(opened: &Opened) {
+    if opened.left_out.is_empty() {
+        return;
+    }
+    let message = format!("Not opened, as they could not be read: {}", opened.left_out.join(", "));
+    moqui_core::context::ExecutionContext::with_current(|ec| ec.message().add_message_typed(message, "warning"));
 }
 
 /// An uploaded workbook over the data sheets whose rows are `rows`, as a room opens it: [`prepare`]d, and held to
@@ -392,8 +394,9 @@ pub fn prepare_for_room(model: Model<'static>, rows: &[SheetRows]) -> Result<Mod
 /// gave them; no row of theirs is written): each data sheet is added in its stored form, its header and the stub's
 /// empty rows ([`fill::fill`] with no row), and each formula of the workbook that named a data sheet's table before
 /// the sheet was there is typed again. The engine reads a table's name (`Orders[amount]`) only as a formula is typed,
-/// turning it into the table's range, so such a formula read from the file is an error until then; typed again over
-/// the stub, its range stretches with the rows a fill inserts, as the formulas of a saved document's do.
+/// turning it into the table's range, so such a formula read from the file does not parse until then; typed again over
+/// the stub, its range stretches with the rows a fill inserts, as the formulas of a saved document's do. Nothing is
+/// calculated here: the room that opens it does that, within `calc@max-ms`.
 ///
 /// # Errors
 ///
@@ -409,7 +412,6 @@ pub fn prepare(model: Model<'static>, data: &[SheetRows]) -> Result<Model<'stati
         })
         .collect();
     let mut model = fill::fill(model, &stubs)?;
-    model.evaluate();
     let mut again = Vec::new();
     for (index, worksheet) in model.workbook.worksheets.iter().enumerate() {
         let Ok(sheet) = u32::try_from(index) else {
@@ -419,11 +421,16 @@ pub fn prepare(model: Model<'static>, data: &[SheetRows]) -> Result<Model<'stati
             continue;
         }
         for (row, column, cell) in worksheet.sheet_data.cells() {
-            let failed = matches!(cell.as_ref(), Cell::CellFormula { .. })
-                && model
-                    .get_formatted_cell_value(sheet, row, column)
-                    .is_ok_and(|shown| shown == "#ERROR!");
-            if let (true, Ok(Some(formula))) = (failed, model.get_cell_formula(sheet, row, column)) {
+            let Cell::CellFormula { f, .. } = cell.as_ref() else {
+                continue;
+            };
+            let parsed = usize::try_from(*f)
+                .ok()
+                .and_then(|f| model.parsed_formulas.get(index)?.get(f));
+            if !parsed.is_some_and(|(node, _)| matches!(node.as_ref(), Node::ParseErrorKind(_))) {
+                continue;
+            }
+            if let Ok(Some(formula)) = model.get_cell_formula(sheet, row, column) {
                 again.push((sheet, row, column, formula));
             }
         }

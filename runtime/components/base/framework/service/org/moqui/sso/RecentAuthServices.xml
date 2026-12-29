@@ -21,6 +21,7 @@ along with this software (see the LICENSE.md file). If not, see
     Rust (crates/moqui-core/src/service/recent_auth.rs, crates/moqui-core/src/user/login.rs). No Java counterpart. -->
 <services xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-service-definition.xsd">
 
+    <!-- hemp: framework:process/RecentAuth -->
     <service verb="check" noun="RecentAuth" type="rust" location="moqui_core::service::recent_auth::check_recent_auth"
             authenticate="anonymous-all">
         <description>Whether the session's user signed in within maxAgeSeconds (default 300): recent, and authAgeSeconds
@@ -46,22 +47,28 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RecentAuth -->
+    <!-- anonymous-all as check#RecentAuth: it only answers about the caller's session, and a service that asks it may be
+         called where nothing grants it (an app's own request, qapps.xml meshLinkCode); the sign-in is asked all the same -->
     <service verb="require" noun="RecentAuth" type="rust" location="moqui_core::service::recent_auth::require_recent_auth_service"
-            allow-remote="false">
+            authenticate="anonymous-all" allow-remote="false">
         <description>The rule of an action that makes or ends a credential or a sign-in factor of the caller's own account
             (an access token, an app password, an SSH key, single use codes, a factor added or ended), and of an
             administrator's action on another account (its password set, its codes or factors made or ended, its email or
-            provider link changed, its credentials revoked, Login as): the session's user
+            provider link changed, its credentials revoked, Login as), and of uploading or importing a data snapshot (a
+            person who starts its job, or changes it, from any page or service, is asked the same): the session's user
             signed in, or confirmed who they are, in the last five minutes, as check#RecentAuth says. Not recent is an error
             ("Confirm it is you"), recent false and reasonCode reauthRequired, and the response carries the header
             X-Moqui-Reauth, so a browser form asks the user to confirm (moqui.reauth) and sends again. A caller that
-            disabled authorization (a job, a setup service) answers for the action and passes.</description>
+            disabled authorization (the schedule, a setup service) answers for the action and passes; one that called it
+            from an XML or script service does not when a user is signed in.</description>
         <out-parameters>
             <parameter name="recent" type="Boolean"/>
             <parameter name="reasonCode"/>
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/RecentAuth -->
     <service verb="reauthenticate" noun="User" type="rust" location="moqui_core::service::recent_auth::reauthenticate_user">
         <description>Confirm the signed-in user again: their password, then the code of their second factor when the account
             has one (a password checked here waits five minutes for the code, which may come without it). Nothing about the
@@ -70,7 +77,7 @@ along with this software (see the LICENSE.md file). If not, see
             is now. codeNeeded: codeText and sendableFactors ({factorId, label}: send#ReauthCode). An account without a
             password signs in again through its identity provider instead (an error here).</description>
         <in-parameters>
-            <parameter name="password"/>
+            <parameter name="password" allow-html="any"/>
             <parameter name="code"/>
         </in-parameters>
         <out-parameters>

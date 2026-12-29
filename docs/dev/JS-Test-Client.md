@@ -15,7 +15,8 @@ Tools › Load. Building, the two suites, the regression budget and the commands
 
 It is a pure client. It opens no database, starts no execution context, reads no conf and no `runtime/.env`, opens no
 `runtime/log/moqui.log`, and binds no listener of its own; the only port is the one Chromium opens on loopback for
-DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`. So it runs
+DevTools, with a temporary profile removed after each spec. It writes only under `--out` and `--junit`, and keeps
+[the last results](../Build-Test.md#the-last-results) of the specs in `runtime/tmp/spec-results/`. So it runs
 beside `./moq run` in the same runtime directory, or on another machine against any server. `ec`, `call`, `checkData`,
 `screenTest` and `uploadedFile` are not there: each throws an error that names the client equivalent.
 
@@ -108,8 +109,9 @@ Against `./moq run` (the dev conf) the specs that pass on any conf pass, and two
   `MOQUI_CONF`.
 
 From another machine, copy the binary and the component's `test/client` directory (a checkout is simplest) and pass
-`--server https://<host>`, with `--insecure` for a self-signed certificate. The specs read only their own component's
-files.
+`--server https://<host>`, with `--insecure` for a self-signed certificate. A server on the dev or the load test conf
+listens on its own machine only until
+[`http-bind` opens it](../Run-Deploy.md#develop-on-your-machine). The specs read only their own component's files.
 
 ### `--serve`
 
@@ -124,12 +126,14 @@ suite(["SecurityAccess", "SecurityHeaders", "SecurityAuthn", "SecurityScreens", 
 `components` are what the server loads (the suite's own component when empty), `specs` the server specs that run first
 as fixtures (with their `dependsOn`, looked up across the named components), `conf` the runtime conf, relative to
 the runtime as `MOQUI_CONF` is, and `properties` conf properties set in the server's environment (mr-boss's walks
-send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). The file is read as
-literals, not run.
+send invoices and reminders, so its suite has `properties: { moqui_conf__email_client__capture_sends: "true" }`). With `scanner: true` a stand-in for a
+malware scanner runs beside the server, which scans with it ([Run-Deploy](../Run-Deploy.md#malware-scan)): it finds the
+EICAR test string, which a spec writes in two halves so that no scanner takes the repository for infected. The file is
+read as literals, not run.
 
 `moqui test-client --serve` groups the selected components by their declaration: components with the same one, or
 with the same `conf` and `properties` and named `specs` on both, share a server, which loads the components of all of
-them and runs all of their specs (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
+them, runs all of their specs and has a scanner when one of them wants it (an empty `specs` list, every spec of its components, stays on a server of its own). For each group it starts this binary as `moqui test <components> --spec <specs> --db snapshot --serve
 127.0.0.1:0 --ready-file <file>`, with `MOQUI_CONF` set to the conf, the properties in its environment and a pipe on
 the child's standard input. The
 child's output goes to `server-<n>.log` in the output directory. Once the ready file names the URL, the group's specs
@@ -250,7 +254,7 @@ skips when its fixtures are missing:
 spec({
     setupSpec() {
         try {
-            login("test.load", params.loadPassword ?? "TestLoad1!!")
+            login("test.load", params.loadPassword ?? "Iris-ridge-84!")
         } catch (e) {
             skip(`test.load is not on this server (${e.message}): ` +
                 "run moqui test framework --spec ClientFixtures --db existing")
@@ -275,13 +279,14 @@ Every call blocks until it is done; there is no `await`. Conditions are plain va
 | `session(opts)` | A new session with its own cookie jar and token. `opts.headers` go on each of its requests; `opts.user` (and `opts.password`, `moqui` by default) logs it in; `opts.server`, a URL, is the server its relative paths go to in place of `server.url` (HTTP requests only, [Comparing with Moqui Java](#comparing-with-moqui-java)) |
 | `login(user, password = "moqui")`, `logout()` | `http.login` and `http.logout` |
 | `hmac` | `sha256Base64` and `sha256Timestamp`, the System Message signers ([HTTP](#http)) |
-| `vault` | `vault.client()`: a vault client, the vault crate's own session (`crates/moqui-vault` `ops`) run natively, as `moqui vault` runs it, holding its personal key and opened vault keys and refusing what a real client refuses. `client.call(op, args)` answers the op's result or throws the module's refusal; `client.try(op, args)` answers `{ ok, result, error }`; `close()`. The ops and their JSON are `ops.rs`; a client ends with its spec ([Vaults](../security/Vaults.md)) |
+| `vault` | `vault.client()`: a vault client, the vault crate's own session (`crates/moqui-vault` `ops`) run natively, as `moqui vault` runs it, holding its personal key and opened vault keys and refusing what a real client refuses. `client.call(op, args)` answers the op's result or throws the module's refusal; `client.try(op, args)` answers `{ ok, result, error }`; `close()`. The ops and their JSON are `ops.rs`, those of a large file (`stream_encrypt_start` and after it) `ops_stream.rs`; a client ends with its spec ([Vaults](../security/Vaults.md)) |
 | `ws` | WebSocket |
 | `ssh` | SSH: `connect` to a server, then `exec`, `agentApps` and `shell` ([SSH](#ssh)) |
 | `browser` | Headless Chromium: `newPage(opts)`, and `runInPage(opts)` at the top of an offline spec |
 | `load(opts)`, `parallel(n, fn, args, opts)` | Virtual users, and threads |
 | `step(name, fn)`, `pause(spec)`, `fail(message)`, `service.call(...)` | The load globals ([Load and parallel](#load-and-parallel)) |
 | `files.list(dir, regex)`, `files.read(path)` | Read-only, within the spec's own component directory. `list` gives every file under `dir` with its path relative to the component (`test/client/Http.spec.js`), filtered by the pattern when given. A path with `..`, an absolute path, or a link out of the component is refused |
+| `output.dir`, `output.write(name, value)` | `dir` is the output directory path (`--out`). `write` saves text as given and other values as indented JSON. It returns the file path. Use a plain file name without slashes, backslashes or `..`. |
 | `skip(reason)` | Skip the feature, or in `setupSpec` the spec |
 | `waitUntil(fn, { timeout, interval })` | Call `fn` until its value is true by the truth of a condition (an empty list or text is false) and return that value; else throw with the last value. `timeout` in seconds (`--timeout` by default), `interval` in milliseconds (100) |
 | `sleep(ms)` | Pause |
@@ -302,7 +307,7 @@ response and a session are objects the calls return; their classes are not globa
 | Request option | |
 |---|---|
 | `params` | Query parameters; an array value repeats the name |
-| `form`, `json`, `body`, `multipart` | The body: URL-encoded, JSON, text, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
+| `form`, `json`, `body`, `base64`, `multipart` | The body: URL-encoded, JSON, text, bytes in Base64, or parts (`{ name: value }`, or `{ name: { fileName, text, contentType } }` with `base64` in place of `text` for bytes) |
 | `headers` | Request headers. A header given here wins over the session's; a `Cookie` given here replaces the jar's |
 | `follow` | Follow redirects, up to 10. Off by default, so a test sees each 3xx and its `Location` |
 | `csrf` | The session token on POST, PUT, PATCH and DELETE: sent when the session has one by default, `false` to leave it out, or a text to send instead |
@@ -341,6 +346,8 @@ page's `moqui-config` JSON. The session sends it as `X-CSRF-Token`.
 **Logins.** `login(user, password)`, on `http` or any session, posts `/rest/login`, the API login, which needs no
 session token, and returns that response. The password is `moqui` when left out. It throws when the login fails
 (`login of no.such.user failed: HTTP 401: ...`) or needs a second factor (`login of <user> needs a second factor`).
+In the `deployment` profile a request to `/rest/login` or `/Login/...` that the server's limit refuses (429) waits as long
+as its `Retry-After` says, up to 90 seconds, and is sent once more; `waitLimit: false` in its options leaves the 429.
 `logout()` gets `/rest/logout`. `formLogin(user, password, { returnTo, headers })` gets `/Login` for its cookie, then posts `/Login/login` with
 redirects off and returns that response, for the redirect proofs.
 
@@ -363,7 +370,8 @@ feature("a POST runs with the session token and stores nothing without it (csrf:
 
 feature("an anonymous session cookie is HttpOnly and SameSite=Lax", {
     expect() {
-        const cookie = session().get("/Login").cookie("moqui.session")
+        // __Host- comes first over https, and the port last on a dev instance
+        const cookie = session().get("/Login").cookies.find((c) => /^(__Host-)?moqui\.session(\.\d+)?$/.test(c.name))
         cookie.httpOnly
         cookie.sameSite == "Lax"
     },
@@ -382,7 +390,7 @@ http.raw("GET /js/../../Login.xml HTTP/1.1\r\nHost: localhost\r\nConnection: clo
 
 ### WebSocket
 
-`ws.connect(path, { session, headers, origin, timeout })` opens a socket with the session's cookies (`http` by default)
+`ws.connect(path, { session, headers, origin, timeout })` opens a socket to the server, or to the server of a full URL (`http://host/notws`), with the session's cookies (`http` by default)
 and returns `{ status, headers, open, send(text), receive({ timeout }), close() }`. `headers` are the handshake
 response's, by lower-case name. A refused handshake does not throw: `open` is false and `status` is the HTTP answer,
 such as 401 or 403, because the security proofs check refusals. `receive` returns the next text frame, or null on
@@ -432,7 +440,7 @@ throws on each call.
 
 ### Browser
 
-`browser.newPage({ user, password, viewport: { width, height }, colorScheme, reducedMotion, javaScript, timeout, problems })`
+`browser.newPage({ user, password, viewport: { width, height }, device, cpuThrottle, network, colorScheme, reducedMotion, javaScript, timeout, problems, settleAfterAction })`
 opens a page in a browser context of its own, so each page has its own cookies. With `user` it signs in through the form
 at `/Login` (`password` is `moqui` by default) and fails when the page stays there. That is done once a spec for each
 user and password: later pages of the user are given the cookies of that sign-in, so they share its server session, and
@@ -447,9 +455,16 @@ are input events as before, so a link or a plain form submits as the browser doe
 and `settle`'s wait for that client are not there. A page opened in a feature closes after it; one opened in
 `setupSpec` lives for the spec.
 
+- `device` takes `{ width, height, deviceScaleFactor, mobile, touch }` and overrides `viewport`. Width and height must be at least 1. The scale factor must be positive and defaults to 1. `mobile` and `touch` default to false.
+- `cpuThrottle` sets the CPU slowdown factor. Use a number of at least 1. Use 1 for full speed.
+- `network` takes `{ latencyMs, downloadKbps, uploadKbps }`. Use nonnegative values in milliseconds and kilobits per second. Use `null` or `false` to turn network throttling off.
+
 On the first page of a headless offline spec, `browser.newPage({ captureThisTab: true })` starts Chromium with consent
 for capture of its own tab. Its synthetic microphone and camera remain available. This lets a spec call the real
 `getDisplayMedia` from a button click and check the tab's rendered pixels and audio.
+
+WebGL and WebGL 2 work in the page, drawn in software (SwiftShader), so a spec can check what a 3D page draws but not how
+fast: no graphics card is used.
 
 The spec has one Chromium, started on its first `newPage`, with a temporary profile removed after the spec. When no
 Chromium is found (or `--chromium` names a file that is not there), `newPage` skips the feature, or in `setupSpec` the
@@ -461,19 +476,20 @@ feature.
 | `goto(path)` | Navigate, wait for the load event (for the page's timeout, and at least 30 s), then settle. `{ status, url, headers }` of the document response: `headers` an object of its headers by name in lower case (`res.headers["referrer-policy"]`), a repeated header's values joined by a line break, empty when no response came. On an offline page a path is on `https://moqui.test` |
 | `setContent(html)` | Offline only. The document at `https://moqui.test/`, so `/js`, `/css` and `/libs` resolve on that origin |
 | `addScript(path \| { content })`, `addStyle(path \| { content })` | A path on the page's origin, waited on until it loads, or an inline script or stylesheet |
+| `addInitScript(source)` | Run the script in each new document before the page's scripts. Returns null. Call it before `goto` to set up a performance observer. |
 | `keyboard.type(text)`, `keyboard.press(key)` | `type` sends key events, one character at a time. `fill` inserts text and does not send keys |
 | `url()`, `title()`, `text()`, `html()` | The current URL, the title, `document.body.innerText`, the HTML |
 | `locator(css)`, `getByRole(role, { name, exact })`, `getByText(text, { exact })`, `getByLabel(text, { exact })` | Locators, resolved again on each use. A name or text is a substring ignoring case and spacing, the whole text with `exact`, or a regular expression |
 | `fill(css, value, { timeout })`, `click(css, { timeout })`, `press(key)`, `keyboard.press(key)` | Shortcuts for the locator actions; `press` goes to the focused element (`"Escape"`, `"Control+A"`) |
 | `evaluate(fn, arg)` | Run in the page: a function, called with `arg` (copied as JSON), or an expression text. A promise is awaited; the answer comes back as JSON |
-| `waitFor(fn, { arg, timeout })` | Evaluate in the page until truthy; its value. Else throw with the last value, the page's problems and the start of its text |
+| `waitFor(fn, { arg, timeout })` | Evaluate in the page until truthy, every 10 ms at first and every 100 ms after two seconds; its value. Else throw with the last value, the page's problems and the start of its text |
 | `waitForURL(match, { timeout })` | Until the URL is the text (the whole URL, or its path with or without the query), matches the regular expression, or the function of it is truthy; then settle. The current URL counts, so a navigation that already happened passes |
 | `settle({ timeout })` | Wait for the Moqui client to go idle; throw if it does not |
 | `screenshot(name, { fullPage })` | A PNG into the output directory (`.png` added); the path. `fullPage` up to 16,000 px |
 | `pdf(name, { landscape })` | Print to PDF into the output directory; `{ path, size, magic }` |
 | `problems()`, `takeProblems()`, `allowProblems(pattern)` | The page's problems so far; take them, so they do not fail the feature; ignore those matching, seen and to come |
 | `setViewport(width, height)`, `close()` | |
-| `setEmulation({ colorScheme, reducedMotion, javaScript })` | Change what `newPage` set; what is not named stays. `javaScript` takes effect for what runs next, so `goto` again for the document to load with or without its scripts |
+| `setEmulation({ device, cpuThrottle, network, colorScheme, reducedMotion, javaScript })` | Change the named options. Omitted options keep their values. After changing `javaScript`, call `goto` to load the document with the new setting. |
 
 | Locator | |
 |---|---|
@@ -502,6 +518,26 @@ visible element with the text. `getByLabel` finds the control of a matching `lab
 `moqui.webrootVue`, no `.q-loading-bar--visible` or `.q-inner-loading`, and no `fetch` or `XMLHttpRequest` in flight (a
 counter is injected into each new document). A page that is not the Moqui client settles when it is loaded and has no
 request in flight. `goto` and the actions settle within the page's timeout and go on when it ends; `settle()` throws.
+
+An offline fixture that knows exactly when each input has taken effect can use
+`browser.newPage({ settleAfterAction: false })`. Locator actions and key presses then return without the automatic
+idle wait. They still send browser input, check for page problems and, for locators, wait for an actionable element.
+Wait for the relevant result before continuing, for example with `page.waitFor(() => !document.querySelector(".q-menu"))`
+after Escape. Explicit `page.settle()` still waits for idle. The waits of the harness itself are a frame long on such a
+page (25 ms): how long the client is idle after `setContent` or `goto`, how long a box is still before a click, and how
+long a feature's end waits for late problems (100, 50 and 100 ms otherwise). So a feature that ends with an input waits
+for its effect. The default is `true`.
+
+What makes a spec of a component slow is nearly always time that passes with nothing done. In the order of what it costs:
+
+- A fixed wait: wait for what comes. For what must not come, wait a little longer than it would take.
+- A transition: `Quasar.QDialog.props.transitionDuration.default = 0` (and `QMenu`, `QSelect`) in the page before it mounts.
+- A timer of the client's: where a test has to sit it out it is a property that the page sets, such as `moqui.laneTimes`,
+  `moqui.watch.LOOK`, `moqui.together.TYPED`, `moqui.shellPalette.WAIT` or `moqui.qvt.quickKeyWaits`. Keep the order of two timers that
+  depend on each other, such as a search and the Enter that waits for it.
+- A page for each feature, 150 to 250 ms with Vue and Quasar: `setupSpec` opens one, and each feature mounts its app anew.
+- Zero timers one after another in an in-page test, which the browser holds back for 4 ms each: `settled(rounds)` of webroot's
+  `test/client/pages/settled.js` waits for what Vue draws without that.
 
 **Page problems** are:
 
@@ -675,7 +711,7 @@ feature("mixed reads and writes", {
     when() {
         return load({
             users: Number(params.users ?? 4), duration: Number(params.duration ?? 10), rampUp: 2, think: [50, 200],
-            args: { user: "test.load", password: params.loadPassword ?? "TestLoad1!!" },
+            args: { user: "test.load", password: params.loadPassword ?? "Iris-ridge-84!" },
             setup(user, args) { login(args.user, args.password) },          // once per user, not timed
             scenario(user, args) {                                           // repeated until the duration ends
                 http.get("/rest/s1/moqui/basic/enums", { params: { enumTypeId: "UserPreferenceKey" },
@@ -747,7 +783,9 @@ that a builder or a certifier runs against their own deployment. What a proof is
 - **Configuration rows.** A requirement the deployment meets by a setting is proved against the deployment: such a
   proof skips when the run cannot show it (`server.secure` false for a TLS proof, `server.insecure` for a certificate
   proof, the fixtures profile for a limit loopback is exempt from), and one that changes the client's standing (a rate
-  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs.
+  limit, a ban) is opt-in by a param (`--param bruteForce=yes`). Each says in its comment what it needs. The proofs of
+  the per-client limits run in the project too, by `./moq test-limits`, in the deployment profile against a server that
+  is not on loopback ([Build-Test](../Build-Test.md#the-limits-on-one-client)); a new one is added to its list.
 - **The summary.** After the run, `proofs.json` and `proofs.md` in the output directory list, for each component, the
   rows of its matrix (the requirement, its level, topic and status) with the run's proofs of each requirement and a
   result: `passed`, `partial` (some passed, the rest skipped), `failed`, `skipped` or `none`. A row marked `Inherited`
@@ -755,6 +793,58 @@ that a builder or a certifier runs against their own deployment. What a proof is
   row for gets a row of its own, with a note. The console gives a line per component and the summary's path.
 - **Budget and time.** They are regression specs: each under 15 seconds, run by `./moq test-framework` and `./moq
   test-apps`, against the component's `proofs` budget in `test/budget` when it has that line.
+
+## Journeys
+
+A component's `test/journeys/<App>/<name>.journey.js` files define approved core user flows run by `moqui journey`.
+Beside each `.journey.js` sit its recorded goldens:
+
+- `<name>.desktop.transcript.txt` and `<name>.phone.transcript.txt`
+- `<name>.layout.txt`
+- `<name>.loading.txt`
+- `test/journeys/catalog.txt` (one `<App>/<name>` per line; optional `quarantine: <reason>` suffix)
+
+### Writing a journey
+
+A journey uses the client testkit (`browser`, `page`, locators, `session`, `files`) plus four journey globals:
+
+| Global | Purpose |
+|---|---|
+| `journey(opts, (page) => { ... })` | Declares the journey; `opts` accepts `{ user, password, expectErrors }` where `expectErrors` lists expected error strings or RegExps |
+| `step(name, (page) => { ... })` | Runs one user action; the runner then settles the page and captures transcript, layout, loading, and a step screenshot |
+| `volatile(value)` | Marks a literal string or RegExp whose output is normalized to `<value>` |
+| `generatedName(prefix)` | Generates a run-unique name normalized to `<name1>`, `<name2>`, ... |
+
+`page.outline()` returns the current page's accessibility outline lines (from CDP `Accessibility.getFullAXTree`), grouped
+by landmark region.
+
+Journeys must not use `sleep()`, `setTimeout()`, `waitForTimeout()`, or `waitFor()` with a time. After each `step()`, the
+runner waits until the Moqui client is idle, no network requests are in flight, no finite animations are running, no
+spinner/skeleton is visible, and 2 animation frames pass with no layout shift.
+
+### Running, recording, upgrading, and gating
+
+```sh
+moqui journey run <component> [--viewport desktop|phone|all] [--out dir] [--serve | --server URL]
+moqui journey run --changed [--out dir]                     # uses MOQUI_CI_CHANGED_FILES + depends-on (fails open)
+moqui journey run --dependents-of <component> [--out dir]   # runs journeys of dependent components
+moqui journey record <component> <App>/<name> [--serve]     # local only; refused when MOQUI_CI is set
+moqui journey upgrade --from-release latest [--out dir]     # step 1 read-only against prior release snapshot
+moqui journey gate --require a,b,c [--artifacts dir]        # verifies required report.json artifacts and catalogs
+```
+
+- **Normalization**: record IDs (5+ digits, not amounts like `12345.67`) become `<id1>`, `<id2>`; generated names become
+  `<name1>`; dates/times become `<date>`, `<time>`, `<datetime>` (relative dates like `today` stay); `volatile()` matches
+  become `<value>`; table row counts and row order are kept.
+- **Layout**: always-fail checks (horizontal scroll, clipped text without ellipsis, interactive overlap > 2 px, off-screen
+  outside scroll containers, phone tap targets < 24 × 24 px, CLS > 0.05) need no golden. Golden changes are graded same
+  (≤ 8 px or ≤ 5% of region), minor (more inside the same region), or significant (region resize > 10%, region reorder, or
+  element moving between regions / appearing / disappearing).
+- **Loading**: request counts (by kind and total) and transfer bytes (+10%) are hard limits. Times (`settleMs`,
+  `longTasks`, `serverMs`) are compared against `--baseline loading-baseline.json` (failing when median exceeds baseline by
+  > 20%, > 3× spread, and > 100 ms); pass `--write-baseline` (or `--runs 5`) to produce a baseline.
+- **Locked files**: `test/journeys/**`, `test/surface/**`, `test/journeys/budget`, and `ci.xml` require
+  explicit user approval to change.
 
 ## Comparing with Moqui Java
 

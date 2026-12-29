@@ -22,10 +22,12 @@ along with this software (see the LICENSE.md file). If not, see
     ADMIN_CONNECTION_MANAGE: the services check them, and every refusal comes back as a reason shown here. The shared parts
     are template/ConnectionParts.xml, which an app's own connection screen includes too.
     For the instance administrator (README, "Mounting the administration screens"): RawRemote, for a remote system, the
-    remote's record changed directly, as the Message Remotes screen this one replaced did: any field of it, its stored
-    credentials and keys among them, and the values its enumerations are mapped to. No kind's rule, test or review applies
-    there, so each of its transitions carries raw() as its condition and an app that shows a connection takes in only
+    remote's record changed directly, as the Message Remotes screen this one replaced did: any field of it but its passwords
+    and shared secrets, which NativeConnection takes, and the values its enumerations are mapped to. A stored private key is
+    never shown: one entered replaces it, and none entered keeps it, unless its removal is ticked or an address or sign-in it
+    is used with changes in the same save, which clears it (Security.eecas.xml SystemMessageRemoteSecretMoves). No kind's rule, test or review applies there, so each of its transitions carries raw() as its condition and an app that shows a connection takes in only
     storeConnection, testConnection and setEnabled. -->
+<!-- hemp: tools:outline/Connections -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Connection" default-menu-include="false">
     <parameter name="adapterKey" required="true"/>
@@ -43,22 +45,59 @@ along with this software (see the LICENSE.md file). If not, see
     <transition-include name="setEnabled" location="component://tools/template/ConnectionParts.xml"/>
 
     <!-- the instance administrator's transitions: never under a mount, and only for a user who opens System by their own grant -->
-    <transition name="updateMessageRemote">
+    <transition name="updateMessageRemote" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
-        <service-call name="update#moqui.service.message.SystemMessageRemote"/>
+        <actions>
+            <set field="remoteValues" from="Object.assign({}, ec.web.parameters)"/>
+            <!-- the form shows no stored key, so an empty one is "keep it", unless its removal is ticked -->
+            <script><![CDATA[
+                if (!remoteValues.privateKey) {
+                    if (remoteValues.removePrivateKey === 'Y') remoteValues.privateKey = null
+                    else delete remoteValues.privateKey
+                }
+                delete remoteValues.removePrivateKey
+            ]]></script>
+            <service-call name="update#moqui.service.message.SystemMessageRemote" in-map="remoteValues"/>
+        </actions>
         <default-response url="."/>
     </transition>
-    <transition name="createMessageRemoteEnumMap">
+    <!-- The enumeration catalog spans every component. Search it only when the mapping dialog asks. -->
+    <transition name="enumOptions" method="get" read-only="true">
+        <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
+        <actions>
+            <entity-find entity-name="moqui.basic.EnumerationAndType" list="matches" limit="20">
+                <econditions combine="or">
+                    <econdition field-name="enumId" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="typeDescription" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                    <econdition field-name="description" operator="contains" value="${term ?? ''}" ignore-case="true"/>
+                </econditions>
+                <order-by field-name="typeDescription,sequenceNum,description,enumId"/>
+            </entity-find>
+            <script><![CDATA[
+                const options = Array.from(matches)
+                // The picker requests its initial label with the selected id as the term.
+                if (term && options.length === 20 && !options.some(row => row.enumId === term)) {
+                    const selected = ec.entity.find('moqui.basic.EnumerationAndType').condition('enumId', term).one()
+                    if (selected) options.unshift(selected)
+                }
+                ec.web.sendJsonResponse(options.map(row => ({
+                    value: row.enumId, label: (row.typeDescription || '') + ' - ' + (row.description || row.enumId)
+                })))
+            ]]></script>
+        </actions>
+        <default-response type="none"/>
+    </transition>
+    <transition name="createMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="create#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>
     </transition>
-    <transition name="updateMessageRemoteEnumMap">
+    <transition name="updateMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="update#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>
     </transition>
-    <transition name="deleteMessageRemoteEnumMap">
+    <transition name="deleteMessageRemoteEnumMap" method="post">
         <condition><expression>ec.resource.script('component://tools/template/AdminMount.js').raw()</expression></condition>
         <service-call name="delete#moqui.service.message.SystemMessageEnumMap"/>
         <default-response url="."/>
@@ -92,7 +131,7 @@ along with this software (see the LICENSE.md file). If not, see
             <widgets>
                 <label text="Instance administrator" type="h6" style="q-mt-md q-mb-none"/>
                 <label type="p" style="text-caption m-muted"
-                        text="The remote's record, changed directly: no rule of its kind, test or review applies, and its stored credentials and keys are shown. Use the configuration above where it offers the change."/>
+                        text="The remote's record, changed directly: no rule of its kind, test or review applies. Its stored private key is not shown. Use the configuration above where it offers the change."/>
                 <container-row>
                     <row-col md="6">
                         <container-box>
@@ -102,6 +141,7 @@ along with this software (see the LICENSE.md file). If not, see
                                         parameter-map="{systemMessageRemoteId:connectionKey, state:'all'}"/>
                             </box-toolbar>
                             <box-body>
+                                <!-- hemp: tools:outline/Connections#ehpfh -->
                                 <form-single name="SystemMessageRemoteForm" map="systemMessageRemote" transition="updateMessageRemote">
                                     <field name="adapterKey"><default-field><hidden/></default-field></field>
                                     <field name="connectionKey"><default-field><hidden/></default-field></field>
@@ -142,7 +182,13 @@ along with this software (see the LICENSE.md file). If not, see
                                     <field name="componentDelimiter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="escapeCharacter"><default-field><text-line size="1" maxlength="1"/></default-field></field>
                                     <field name="publicKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
-                                    <field name="privateKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
+                                    <field name="privateKey" from="''"><default-field tooltip="${ec.l10n.localize(systemMessageRemote.privateKey ? 'One is stored. Leave empty to keep it; a change of the send or receive URL, the username, the send authentication or the signature header clears it unless it is entered again.' : 'None is stored.')}"><text-area cols="100" maxlength="4000"/></default-field></field>
+                                    <field name="removePrivateKey" from="null">
+                                        <conditional-field condition="systemMessageRemote.privateKey" title=" ">
+                                            <check><option key="Y" text="Remove the stored key"/></check>
+                                        </conditional-field>
+                                        <default-field><ignored/></default-field>
+                                    </field>
                                     <field name="remotePublicKey"><default-field><text-area cols="100" maxlength="4000"/></default-field></field>
                                     <field name="submitButton"><default-field title="Update remote"><submit/></default-field></field>
                                 </form-single>
@@ -154,6 +200,7 @@ along with this software (see the LICENSE.md file). If not, see
                             <box-header title="Enumeration values at this remote"/>
                             <box-toolbar>
                                 <container-dialog id="AddRemoteEnumMapDialog" button-text="Add mapped value">
+                                    <!-- hemp: tools:outline/Connections#ehpfh -->
                                     <form-single name="CreateMessageRemoteEnumMap" transition="createMessageRemoteEnumMap" map="remoteKeys">
                                         <field name="adapterKey"><default-field><hidden/></default-field></field>
                                         <field name="connectionKey"><default-field><hidden/></default-field></field>
@@ -161,11 +208,8 @@ along with this software (see the LICENSE.md file). If not, see
                                         <field name="enumId">
                                             <default-field title="Enumeration">
                                                 <drop-down>
-                                                    <entity-options key="${enumId}" text="${typeDescription} - ${description}">
-                                                        <entity-find entity-name="moqui.basic.EnumerationAndType">
-                                                            <order-by field-name="typeDescription,sequenceNum,description"/>
-                                                        </entity-find>
-                                                    </entity-options>
+                                                    <dynamic-options transition="enumOptions" server-search="true" min-length="0"
+                                                            parameter-map="{adapterKey:adapterKey, connectionKey:connectionKey}"/>
                                                 </drop-down>
                                             </default-field>
                                         </field>
@@ -176,6 +220,7 @@ along with this software (see the LICENSE.md file). If not, see
                             </box-toolbar>
                             <box-body>
                                 <label type="p" style="m-muted" condition="!remoteEnumMapList.length" text="No enumeration has a value of its own at this remote."/>
+                                <!-- hemp: tools:outline/Connections#ehpfh -->
                                 <form-list name="SystemMessageEnumMapList" list="remoteEnumMapList" transition="updateMessageRemoteEnumMap" paginate="false">
                                     <row-actions>
                                         <entity-find-one entity-name="moqui.basic.Enumeration" value-field="keyEnum" cache="true">

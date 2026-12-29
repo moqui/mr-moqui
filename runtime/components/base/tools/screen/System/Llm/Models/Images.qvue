@@ -1,0 +1,198 @@
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- Making an image, served by Images.xml in the qvue render mode: ../make streams a JSON object a line, the steps done and
+    then the image in base64, read here as they come. Cancel ends the request, which stops the model at its next step. The
+    image stays in the page until it is saved to Files (../save) or downloaded. -->
+<template><div class="m-images q-pa-sm">
+    <q-banner v-if="provider && !ready && !(provider.mayMake && provider.maxImages)" class="m-tonal text-warning q-mb-sm" rounded id="ImagesNotReady">
+        {{provider.mayMake ? t('No image can be made now') + ': ' + (provider.errorText || '') : t('Making images needs the ImageGenerate permission')}}
+    </q-banner>
+    <div class="row q-col-gutter-md">
+        <div class="col-12 col-md-5">
+            <q-input v-model="prompt" type="textarea" outlined autogrow counter maxlength="4000" name="prompt"
+                    :label="editing ? t('What to change in the image') : t('What the image shows')" @keydown.ctrl.enter="make"></q-input>
+            <q-file v-if="provider && provider.maxImages" v-model="sources" multiple append use-chips outlined dense clearable accept="image/*"
+                    :max-files="provider.maxImages" :max-total-size="23 * 1024 * 1024" class="q-mt-sm" id="ImagesSources" :label="t('Images to change (optional)')"
+                    :hint="t('The first is changed as the text says; the others show what to put in it')" @rejected="tooMany">
+                <template v-slot:prepend><q-icon name="sym_o_add_photo_alternate"></q-icon></template></q-file>
+            <div class="row q-col-gutter-sm q-mt-xs">
+                <div class="col-7"><q-select v-model="size" :options="sizes" emit-value map-options outlined dense :label="t('Size')"></q-select></div>
+                <div class="col-5"><q-input v-model="seed" outlined dense clearable name="seed" :label="t('Seed')" :hint="t('Empty: a new one')"
+                        :rules="[(value) => !value || /^\d{1,10}$/.test(value) || t('A whole number')]"></q-input></div>
+            </div>
+            <div class="row items-center q-gutter-sm q-mt-sm">
+                <q-btn v-if="!busy" unelevated no-caps color="primary" icon="sym_o_draw" :label="editing ? t('Change image') : t('Make image')" id="ImagesMake"
+                        :disable="!able || !prompt.trim()" @click="make"></q-btn>
+                <q-btn v-else flat no-caps icon="sym_o_stop" :label="t('Cancel')" id="ImagesCancel" @click="cancel"></q-btn>
+                <span v-if="label" class="text-caption m-muted">{{label}}</span>
+            </div>
+            <p class="text-caption m-muted q-mt-md">{{t('Neither the prompt nor the image is checked for what it shows. The file says that an AI model made it.')}}</p>
+        </div>
+        <div class="col-12 col-md-7">
+            <div v-if="busy" class="q-mb-sm" id="ImagesProgress">
+                <q-linear-progress rounded :value="steps ? step / steps : 0" :indeterminate="!steps"></q-linear-progress>
+                <div class="text-caption m-muted q-mt-xs">{{steps ? t('Step') + ' ' + step + ' / ' + steps : t('Waiting for the model. Its first image waits for it to load.')}}</div>
+            </div>
+            <div v-if="error" class="text-negative q-mb-sm" id="ImagesError">{{error}}</div>
+            <q-card v-if="made" flat bordered>
+                <img :src="made.url" :alt="made.prompt" :width="made.width" :height="made.height" id="ImagesMade" style="display:block;max-width:100%;height:auto">
+                <q-card-section class="row items-center q-gutter-sm">
+                    <div class="col text-caption m-muted">{{made.modelName}} · {{made.width}} × {{made.height}}<span v-if="made.seed != null"> · {{t('seed')}}
+                        <a href="#" @click.prevent="seed = String(made.seed)">{{made.seed}}</a></span><span v-if="made.truncated"> · {{t('the end of the prompt was left out')}}</span></div>
+                    <q-btn v-if="provider && provider.maxImages" flat no-caps icon="sym_o_edit" :label="t('Change this image')" id="ImagesChange" :disable="busy" @click="change"></q-btn>
+                    <q-btn flat no-caps icon="sym_o_download" :label="t('Download')" tag="a" :href="made.url" :download="'image-' + (made.seed ?? 'new') + '.png'"></q-btn>
+                    <q-btn flat no-caps color="primary" :icon="made.saved ? 'sym_o_check' : 'sym_o_save'" :label="made.saved ? t('Saved') : t('Save to Files')"
+                            id="ImagesSave" :loading="saving" :disable="!!made.saved" @click="save"></q-btn>
+                </q-card-section>
+            </q-card>
+        </div>
+    </div>
+</div></template>
+
+<script>
+const t = (text) => moqui.t(text);
+const SIZES = [[1024, 1024], [1280, 720], [720, 1280], [1152, 864], [864, 1152], [512, 512]];
+
+module.exports = {
+    name: 'SystemImages',
+    inject: { mScreen: { default: null } },
+    data() {
+        return { provider: null, prompt: '', sources: null, size: '1024x1024', seed: '', busy: false, step: 0, steps: 0, error: null, made: null, saving: false };
+    },
+    computed: {
+        base() { return this.mScreen ? this.mScreen.path : this.$root.basePath + '/' + this.$root.currentPathList.join('/'); },
+        ready() { return !!this.provider && this.provider.mayMake && this.provider.available; },
+        // the model that changes images may be another one, or the only one
+        able() { return this.editing ? !!this.provider && this.provider.mayMake && this.provider.maxImages > 0 : this.ready; },
+        label() { return this.provider && (this.editing ? this.provider.editProviderLabel : this.provider.providerLabel); },
+        editing() { return !!(this.sources && this.sources.length); },
+        sizes() {
+            const sizes = SIZES.map(([width, height]) => ({ value: width + 'x' + height, label: width + ' × ' + height }));
+            return this.editing ? [{ value: '', label: t('As the image') }].concat(sizes) : sizes;
+        }
+    },
+    watch: {
+        // an image to change gives its own shape, unless another size is chosen after it
+        sources(now, before) {
+            if (!this.editing) this.size = this.size || '1024x1024';
+            else if (!before || !before.length) this.size = '';
+        }
+    },
+    methods: {
+        t,
+        post(name, body, signal) {
+            const headers = moqui.sessionToken ? { 'X-CSRF-Token': moqui.sessionToken } : {};
+            if (moqui.sessionToken) body.set('moquiSessionToken', moqui.sessionToken);
+            return fetch(this.base + '/' + name, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers, body, signal });
+        },
+        // what a refusal answered: the transition's JSON error, or the status
+        async refusal(response) {
+            const json = await response.json().catch(() => null);
+            const text = json && (json.errors || json.message || json.error);
+            return new Error(text ? String(text) : t('The server answered') + ' ' + response.status);
+        },
+        tooMany() { moqui.notifyMessages(null, t('Not added: the model takes image files, 23 MB together, and at most this many') + ': ' + this.provider.maxImages); },
+        change() {
+            this.sources = [new File([this.blob], 'image-' + (this.made.seed ?? 'new') + '.png', { type: this.blob.type })];
+            this.prompt = '';
+            this.size = '';
+        },
+        async make() {
+            if (this.busy || !this.able || !this.prompt.trim()) return;
+            const [width, height] = this.size ? this.size.split('x') : ['', ''];
+            const prompt = this.prompt.trim();
+            const abort = this.abort = new AbortController();
+            Object.assign(this, { busy: true, step: 0, steps: 0, error: null });
+            try {
+                const body = new FormData();
+                for (const [name, value] of Object.entries({ prompt, width, height, seed: this.seed || '' })) body.set(name, value);
+                (this.sources || []).forEach((file, at) => body.set('image' + (at + 1), file));
+                const response = await this.post('make', body, abort.signal);
+                if (!response.ok) throw await this.refusal(response);
+                const last = await this.read(response);
+                if (!last) throw new Error(t('The server ended the answer before the image came'));
+                if (last.reasonCode) throw new Error(last.errorText);
+                const bytes = Uint8Array.from(atob(last.image), (char) => char.charCodeAt(0));
+                delete last.image;
+                this.forget();
+                const blob = new Blob([bytes], { type: last.mediaType });
+                this.made = Object.assign(last, { prompt, url: URL.createObjectURL(blob), saved: null });
+                // outside of the page's data: a Blob is not made reactive
+                this.blob = blob;
+            } catch (err) {
+                if (!abort.signal.aborted) this.error = String((err && err.message) || err);
+            } finally {
+                if (this.abort === abort) this.busy = false;
+            }
+        },
+        // the lines as they come: a step each, then the image or why there is none
+        async read(response) {
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let parts = [];
+            let last = null;
+            const take = (line) => {
+                if (!line.trim()) return;
+                const json = JSON.parse(line);
+                if (json.image || json.reasonCode) last = json;
+                else Object.assign(this, { step: json.step, steps: json.steps });
+            };
+            for (;;) {
+                const { done, value } = await reader.read();
+                const lines = (done ? decoder.decode() : decoder.decode(value, { stream: true })).split('\n');
+                parts.push(lines[0]);
+                for (const line of lines.slice(1)) {
+                    take(parts.join(''));
+                    parts = [line];
+                }
+                if (done) break;
+            }
+            take(parts.join(''));
+            return last;
+        },
+        cancel() {
+            if (this.abort) this.abort.abort();
+            this.busy = false;
+        },
+        async save() {
+            const made = this.made;
+            this.saving = true;
+            try {
+                const body = new FormData();
+                body.set('file', this.blob, 'image.png');
+                for (const name of ['prompt', 'modelName', 'seed']) body.set(name, made[name] == null ? '' : String(made[name]));
+                const response = await this.post('save', body);
+                if (!response.ok) throw await this.refusal(response);
+                made.saved = (await response.json()).path;
+                moqui.notifyMessages([{ type: 'success', message: t('Saved to Files') + ': ' + made.saved }], null);
+            } catch (err) {
+                moqui.notifyMessages(null, String((err && err.message) || err));
+            } finally {
+                this.saving = false;
+            }
+        },
+        forget() {
+            if (this.made) URL.revokeObjectURL(this.made.url);
+            this.made = null;
+        }
+    },
+    mounted() {
+        moqui.request(this.base + '/provider').then((result) => { this.provider = result.json || {}; }, (err) => moqui.handleAjaxError(err));
+    },
+    beforeUnmount() {
+        if (this.abort) this.abort.abort();
+        this.forget();
+    }
+};
+</script>

@@ -111,7 +111,7 @@ fn tree(name: &str) -> PathBuf {
     );
     write(
         "Apps/ToolTest/Things.xml",
-        r#"<screen require-authentication="false" default-menu-title="Things">
+        r#"<screen require-authentication="false" default-menu-title="Things" description="Every thing, to find one by its text">
             <actions>
                 <entity-find entity-name="moqui.basic.Enumeration" list="enumList">
                     <search-form-inputs default-order-by="enumId"/>
@@ -186,6 +186,7 @@ fn bed_with_cap(name: &str, cap: usize) -> Bed {
                 <bind feature="assist" model="{endpoint}" reasoning="none"/>
                 <data-entity package="moqui.basic"/>
                 <data-entity package="moqui.test" entity="TestEntity"/>
+                <data-entity package="moqui.test" entity="TestCustom"/>
                 <data-entity package="moqui.maps" entity="LocationLatest"/>
                 <data-entity package="moqui.security" entity="UserGroupMemberUser"/>
             </llm-facade></moqui-conf>"#,
@@ -340,12 +341,13 @@ fn search_finds_screens_actions_and_palette_rows_with_alias_words() {
                 tool("s1", "search", json!({"text": "things"})),
                 tool("s2", "search", json!({"text": "gadget", "groups": ["Screens"]})),
                 tool("s3", "search", json!({"text": "widget board"})),
+                tool("s4", "search", json!({"text": "tool", "groups": ["Screens"]})),
             ]),
             fake::Reply::text("Found them."),
         ],
         RunState::Completed,
     );
-    assert_eq!(results.len(), 3, "{results:?}");
+    assert_eq!(results.len(), 4, "{results:?}");
     let things = &results[0];
     assert!(
         things.contains("Screens: Things (Tool Test) → /apps/tooltest/Things"),
@@ -372,6 +374,13 @@ fn search_finds_screens_actions_and_palette_rows_with_alias_words() {
         "{}",
         results[2]
     );
+    // of several screens, each says what its author wrote it is for
+    let several = &results[3];
+    assert!(
+        several.contains("Screens: Things (Tool Test): Every thing, to find one by its text → /apps/tooltest/Things"),
+        "{several}"
+    );
+    assert!(several.contains("Widget Board (Tool Test) → "), "{several}");
 }
 
 #[test]
@@ -412,12 +421,17 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
                     json!({"path": "/apps/tooltest/Things", "limit": 10, "offset": 40}),
                 ),
                 tool("d9", "data", json!({"path": "/shellData"})),
+                tool(
+                    "d10",
+                    "data",
+                    json!({"path": "/apps/tooltest/Things", "where": {"descriptoin": "%number 7 %"}}),
+                ),
             ]),
             fake::Reply::text("Here they are."),
         ],
         RunState::Completed,
     );
-    assert_eq!(results.len(), 9, "{results:?}");
+    assert_eq!(results.len(), 10, "{results:?}");
     let first: Vec<&str> = results[0].lines().collect();
     assert_eq!(
         first[0], "ThingList on /apps/tooltest/Things (showing 10 of 30)",
@@ -447,6 +461,14 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
         "{filtered}"
     );
     assert!(filtered.contains("E07 | Thing number 7 "), "{filtered}");
+    assert!(!filtered.contains("not applied"), "{filtered}");
+    // a filter the list does not know leaves every row, and says so
+    assert!(
+        results[9].starts_with("ThingList on /apps/tooltest/Things (showing 25 of 30)")
+            && results[9].contains("probably not applied: descriptoin. Its fields: description"),
+        "{}",
+        results[9]
+    );
     assert!(results[3].starts_with("{\"error\":\"no_list\""), "{}", results[3]);
     assert!(results[3].contains("\"did_you_mean\":[\"Notes\"]"), "{}", results[3]);
     assert!(results[4].starts_with("{\"error\":\"no_screen\""), "{}", results[4]);
@@ -475,8 +497,10 @@ fn data_reads_a_screen_list_by_pages_with_a_filter_and_the_row_link() {
 
 #[test]
 fn data_reads_basic_entities_directly_and_refuses_the_rest() {
+    use moqui_core::testing::json_fields;
     let bed = bed("entity");
     let _entered = bed._ctx.enter();
+    json_fields::limited_record(&bed.facade);
     let (_, results) = run_turn(
         &bed,
         request("Read types"),
@@ -504,6 +528,38 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
                 tool("e6", "data", json!({"entity": "LocationLatest"})),
                 // and a view over one (UserGroupMember, group membership)
                 tool("e7", "data", json!({"entity": "moqui.security.UserGroupMemberUser"})),
+                // of a record's custom fields, the ones the user sees; a filter on all of them would read the others
+                tool(
+                    "e8",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "fields": ["customFields"]}),
+                ),
+                tool(
+                    "e9",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields": "%few%"}}),
+                ),
+                tool(
+                    "e10",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields.shut": "x"}}),
+                ),
+                tool(
+                    "e11",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "where": {"customFields": null}}),
+                ),
+                tool(
+                    "e12",
+                    "data",
+                    json!({"entity": "moqui.test.TestCustom", "order": "-customFields"}),
+                ),
+                // grep is for an earlier result: a table read without it would pass for the rows with the text
+                tool(
+                    "e13",
+                    "data",
+                    json!({"entity": "moqui.basic.Enumeration", "grep": "TestType"}),
+                ),
             ]),
             fake::Reply::text("Done."),
         ],
@@ -545,6 +601,47 @@ fn data_reads_basic_entities_directly_and_refuses_the_rest() {
         "{}",
         results[3]
     );
+    assert!(
+        results[7].contains(r#"{"open":"value-for-all"}"#) && !results[7].contains("value-for-few"),
+        "{}",
+        results[7]
+    );
+    for refused in &results[8..12] {
+        assert!(refused.starts_with("{\"error\":\"unknown_field\""), "{refused}");
+    }
+    assert!(
+        results[12].starts_with("{\"error\":\"grep_without_artifact\"") && results[12].contains("%TestType%"),
+        "{}",
+        results[12]
+    );
+
+    // an administrator of the custom fields sees each, though no filter takes them all
+    {
+        let _authz = bed._ctx.disable_authz();
+        json_fields::join(&bed.facade, USER, json_fields::ADMINISTRATORS);
+    }
+    let custom = |id: &str, more: Json| {
+        let mut arguments = json!({"entity": "moqui.test.TestCustom", "fields": ["customFields"]});
+        arguments
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().cloned().unwrap());
+        tool(id, "data", arguments)
+    };
+    let (_, results) = run_turn(
+        &bed,
+        request("Read it again"),
+        vec![
+            calls(vec![
+                custom("a1", json!({})),
+                custom("a2", json!({"where": {"customFields": "%few%"}})),
+            ]),
+            fake::Reply::text("Done."),
+        ],
+        RunState::Completed,
+    );
+    assert!(results[0].contains(json_fields::SHUT_VALUE), "{}", results[0]);
+    assert!(results[1].starts_with("{\"error\":\"unknown_field\""), "{}", results[1]);
 }
 
 #[test]

@@ -83,11 +83,13 @@ another user is refused against an existing session. Session cookies are not wri
 ## Over SSH
 
 When the built-in SSH server runs (`ssh-server@enabled`, on by default, on `ssh-server@port`, 2222 by default; see `crates/moqui-host/src/ssh/server.rs`), the same client runs on an
-SSH channel, in the server's process, for any user, as the browser is for any user:
+SSH channel, in the server's process, for any user of the organization. An account from outside is refused it here, in the
+browser and by `agent-apps`: one that holds `EXTERNAL_USER`, or is in no group besides `ALL_USERS`, such as a customer who
+registered ([JS-Core-API](../dev/JS-Core-API.md), `isOutsideAccount`):
 
 ```
 ssh -p <ssh-server@port> <user>@<host>             the apps; with SSH_SHELL and a key or password login, the admin shell first
-ssh -t -p <ssh-server@port> <user>@<host> apps     the apps, for any account
+ssh -t -p <ssh-server@port> <user>@<host> apps     the apps, for any account of the organization
 moqui> apps                                 from the admin shell; quitting the apps (Ctrl+Q) comes back to the prompt
 moqui> attach <id>                          one of your kept terminal sessions (sessions lists them); Ctrl+\ detaches
 ```
@@ -125,7 +127,7 @@ moqui> attach <id>                          one of your kept terminal sessions (
 
 ## In the browser
 
-The account menu (the user's name in the header) has **Terminal UI**, for every signed in user: `/qapps/Terminal`, the
+The account menu (the user's name in the header) has **Terminal UI**, for every signed in user but an account from outside: `/qapps/Terminal`, the
 same client in xterm.js, on the `/termws` WebSocket (`crates/moqui-host/src/termws.rs`). It runs as the browser's user
 with no login of its own, and the apps alone, as a dialog login over SSH does. The socket is checked by origin and
 session cookie as `/notws` is. The limits, the idle close, the files and the log are as over SSH. `enabled="false"` on
@@ -196,7 +198,8 @@ button) has `writes: true`. A name that finds no element answers the nearest lab
 The Assist agents use the same client in process, one session per conversation (plans/archive/LLM-A2A-Assist.md 4.7): there
 each render is fenced and every write is held for the user's approval, so the answers mark such elements `[needs
 approval]` and add a `[needs approval] Save, Delete` line. `agent-apps` writes with its own credentials and is not
-gated.
+gated. A screen that opens or imports a user's file follows Assist's rules there: the user needs `AgentUse`, and no records
+drive is read. `moqui tui --agent` counts as the person's own terminal or browser.
 
 A worked example, the Tools task, abridged (the whole of it took 20 commands on Oct 21, 2026):
 
@@ -374,6 +377,7 @@ The keys both schemes share:
 | `o` | Open the screen or the focused link in the browser (its address on the message line) |
 | Alt+L | The log pane (in local mode; over SSH for a user who may view the System app) |
 | Alt+M | The last 25 messages |
+| Alt+E | Edit the form of a record together with the others who have it open, or stop |
 | Alt+T | The tray: Today, Chat and Notifications; Left and Right change the tab |
 | Alt+P | The mouse off (the terminal's own selection and menu back) or on again, kept for the user (`TUI_MOUSE`) |
 | F2, Alt+A | The Assist pane: show and focus it; again, close it ("Assist" below) |
@@ -406,9 +410,10 @@ picker the arrows move a day or a week, PgUp and PgDn a month, Home is today and
 
 A drop-down with no value takes its first choice as the browser's does: one that may not be empty (no `allow-empty`), is
 not multiple and whose first choice has a value, from its own options as the screen comes, and a dynamic one from the
-options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). The
-value is where the screen starts, not an edit. A dynamic drop-down that depends on another field loads its options as the
-screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
+options it loads (a `required-manual-select` takes it only when it has one choice, and does not submit on select). A
+search drop-down (`server-search`) takes none: opening it, or typing and leaving, chooses nothing, as in the browser
+(Big-Reviews1 4.4). The value is where the screen starts, not an edit. A dynamic drop-down that depends on another
+field loads its options as the screen comes, as the browser's `options-load-init` does: one with no value, so it takes its first, and one whose value the
 render could not label (a search asking for the value as its term), so the label shows before anything is searched.
 
 A `date-period` field is a period choice, then from and thru. The choice lists the common periods by the range each
@@ -430,7 +435,9 @@ is not counted in the footer. A `pre` text in a dialog wraps at the dialog's edg
 blanks a column and a row around its frame.
 
 A list row with fields (a list with a `transition`) opens in the row editor with Enter or `e`: its fields labelled by
-their column titles (a field with no title of its own takes its column's: the default-field's, not the field's name); Enter or Ctrl+S saves the row, or every row of a `multi` list. A row action (`row-selection` `action`)
+their column titles (a field with no title of its own takes its column's: the default-field's, not the field's name); Enter or Ctrl+S saves the row, or every row of a `multi` list.
+In a text area Enter breaks the line and Ctrl+S saves, but for one of a single line that grows (`rows="1" autogrow="true"`):
+there Enter saves as in the browser, and Shift+Enter breaks the line where the terminal tells it from Enter. A row action (`row-selection` `action`)
 with a `dialog` is on F10; one without is its form after the list. Either form posts the rows selected with Space. F10 also offers the current row's dialogs and write links,
 including those inside a cell container; each keeps its own row's values and confirmation. It then lists the row's
 navigation links as `column ▸ text` (a dashboard row's Name, Receivable, Payable and Settings), since Enter and Right
@@ -453,13 +460,17 @@ envelope's `pathTitles` beside `pathList`; a level whose title is empty or does 
 wiki page), keeps its name, which the screen URL decoded (`Getting started`). A level named as the one after it (a screen whose
 default subscreen is its own list) is one crumb, as in the browser.
 
-A list with `views` (`view-board`, `view-calendar`, `view-tree`; style guide §8.2) opens in the view the user chose last
+A list with `views` (`view-board`, `view-calendar`, `view-tree`, `view-lanes`; style guide §8.2) opens in the view the user chose last
 (the `LIST_VIEW_` preference the browser keeps), else the first the form names. The board shows the page's rows as cards in
 their status columns (titled by the board's `column-labels` where it names them, else by their descriptions), and `m`
 moves a card through the board's transition as a drag does in the browser; the calendar is the agenda of the rows'
 dates; the tree is the page's rows as an indented outline under their parents, `-` before an open row with children and
 `+` before a closed one, its roll-ups right-aligned (Left and Right close and open a row; the browser's levels fetched
-on open and its moves are not in the terminal yet). `v` goes to the next view.
+on open and its moves are not in the terminal yet). The lanes are the steps in order, each with its number, its lane, its
+fields and a line for each arrow (`→`, or `⇢` for a dotted one, with its label and the step it leads to), but a plain arrow to the
+next step, which is the `↓` after its number. `m` picks a step up, Left and Right choose its lane, Up and Down its place, Enter posts
+the move and Escape leaves it; the highlight stays on the step. A step picked up in a list that is read again without it is put down.
+Its arrows and new steps are changed in the browser. `v` goes to the next view.
 
 A `status-bar` is a row of its stages and a link per transition the user may take, each posting the new status after a
 confirmation; the stages, the current status's text, the links and their confirmations take the bar's `labels` (an
@@ -467,7 +478,8 @@ app's titles by status id, as a board's `column-labels` are) where it names the 
 
 A `status-chip` is its text in bold, drawn in its color: a text node's `tone` (`positive`, `warning`, `negative`, `info`,
 `primary`) in that role of the theme, a grey one muted, a color the theme has no role for as plain text; in a list cell
-it is not bold. A terminal older than the `tone` draws the text plain.
+it is not bold. One with `look="filled"`, a record's key, has no `tone`: its text in bold. A terminal older than the
+`tone` draws the text plain.
 
 An `editor-type="md"` text area shows its Markdown source styled as it is typed: headings and links in the primary
 color, bold and italic, code in the info color, and the markers (`#`, `**`, backticks, a link's brackets and url, list
@@ -490,8 +502,16 @@ with `keep-open` (plans/archive/MR-Upgrade-Framework.md F7), for a run of entrie
 first values but those named in `keep-values` (a party, a date), the form's `focus-field` (else its first field) takes
 the focus, the answer's message is
 on the message line, and the screen loads again on the screen shown (never the answer's), so its list shows the new
-record; a form with a `background-reload-id` loads only that container. A dynamic dialog asks for its body again. Esc
+record; a form with a `background-reload-id` loads only that container, and one with `background-submit` nothing. A dynamic dialog asks for its body again. Esc
 ends the run. The browser does the same ([Qvt-Client](Qvt-Client.md), Dialogs that stay open).
+
+A form with `background-submit` whose answer is this screen again, or none, leaves the screen as it is: what was sent is the
+form's value now, other edits and the cursor stay, and the levels above are not asked for either. A dialog it is in closes. One
+filled in together with others is as any form.
+
+On a screen with `update-in-place` a save answered with the same record is read again as F5 reads it: the other edits, the rows picked
+and the cursor stay, and no step is added to F3. The rule for the same record is the browser's
+([Qvt-Client](Qvt-Client.md), Pages updated in place).
 
 A form-single's `focus-field` puts the cursor in its field as the screen comes; while that field is empty and untouched
 (no key since), the screen's own keys act there, as the browser's do (Edit Product's New price and the record's letters).
@@ -500,19 +520,20 @@ Not in a list's add row, where a word typed would press its first letter's key, 
 A form whose submit is answered with the screen shown (the entry row: a transition with `url="."`) puts the cursor back in
 its `focus-field` when the screen comes (the form node's `focusField`); another form's save on the same screen, and any
 other reload, leaves the cursor where it was. A screen gone to with `_openDialog=<dialog id>` (a transition's answer, a
-"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does; its reloads,
-which keep the parameter, do not open it again. A box opens as the user left it when its screen comes again in the session,
-over its `initial`: by the screen that holds it (the box node's `memory`, a hash of that screen's location, so a record
-header's box is remembered on each of the record's subscreens) and the box's id, else by the screen's path.
+"Review" step handing back what to review, or a link) opens that dialog as it comes, as the browser does, one of the
+record's header too, which comes after the page; its reloads, which keep the parameter, do not open it again. A box
+opens as the user left it when its screen comes again in the session, over its `initial`: by the screen that holds it
+(the box node's `memory`, a hash of that screen's location, so a record header's box is remembered on each of the
+record's subscreens) and the box's id, else by the screen's path.
 
 A screen with a record (its `context`) is posted once for each record and screen to `/apps/recentRecord`, as the browser's
 shell posts it, so an app home's `recent-records` lists what the user opened in either client; `saved-find-pins` and
 `recent-records` draw as a section of links ([Qvt-Client](Qvt-Client.md), Home pins and recent records). The palette's
 Recent is the same list (`/apps/recentRecords`, the records the user may still see, newest first; at most 8 rows, each the
 record's title under its app's title, to its screen), asked as the palette opens once the answer is a minute old, in the
-background: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
+background and anew for each suite: the palette shows what it has and never waits, and an answer that comes while it is open is shown from its next
 opening. A record shown goes first at once; the record of the screen shown is left out. With no answer yet, or an empty
-one, Recent is the screens the session went to.
+one, Recent is the screens of the suite the session went to.
 
 A form-list's first, second and last rows with a transition of their own (`transition-last-row`: an entry list's add row)
 are forms after the list, their fields on one line under the columns' titles, posting to that transition with the row's
@@ -535,6 +556,11 @@ no `btn-type` is drawn as a plain one and a `primary` one bold, so a row of link
 the hint line gives its text and the reason, and Enter gives the reason as the message and does nothing. A link disabled
 with no reason (its transition out of the user's reach) is left out, as before.
 
+**Changes made elsewhere.** When others change what the screen shows, the title line says so and by whom ("Changed by Ana, F5
+reads it"), and it says who else has the record open ("Also here: Ben (editing)"). F5, or a click on the notice, reads the
+changes and keeps what was typed; a field typed in that others changed too is asked about. With others at the record Alt+E
+fills in its form together with them, and again Alt+E stops. What they typed there is not the user's to discard. See [Entity Watch](../logic/Entity-Watch.md#the-terminal).
+
 A successful write and F5 refresh the current screen and its cached parent screens, so a record's header and actions
 reflect child-screen changes. Moving between child tabs, or resizing the terminal, reuses those parents. Each parent
 screen is asked for naming the screen below it it is loaded for (`X-Moqui-Page-Path`): one the user may not open alone,
@@ -542,7 +568,11 @@ above a screen they may open (a self-service area under an app's area), answers 
 the subscreens they may open and nothing else of its own ([Attack-Surface](../security/Attack-Surface-Web.md#parent-frames)).
 A parent that renders as itself takes the menu items' `inPath` (`sri.getMenuItems()`, its tab bar's active tab) from
 that screen's path, when it is on the parent's screens below it, as a render of the whole path does: a screen that marks
-its current tab by `tab.inPath` (Product 360) marks it in the terminal too. Internal
+its current tab by `tab.inPath` (Product 360) marks it in the terminal too. What a screen's answer says it was opened for (its
+app root's [page parameters](Qvt-Client.md#page-parameters), in `X-Moqui-Page-Parameters`) is sent in the same header with what
+is asked from there, unless the request names it itself; the shell data is asked again for a screen of other values where what an app
+offers follows them. The menus of the shell (the palette, F6's quick create, the go-to keys, the
+tray and the counters) are those of the [suite](Qvt-Client.md#suites) of the app shown, whose name goes in `X-Moqui-Suite`. Internal
 links under `/qapps` use the terminal's `/apps` mount, a download reached by following a link included; explicitly
 opening a link in the browser preserves its browser address, as do external links. A form's or transition's own
 JSON request keeps its authored route.
@@ -699,7 +729,7 @@ The framework's components, with their props documented at the top of each file 
 | `artifact-browser` | A reference graph as Miller columns: what uses the center, the center (its lines and its links, each with its key), what it uses, each side in sections by kind; `source` answers `{center, usedBy, uses, kinds, filter}` and is asked again (`Act::Call`) for each new center or filter. The answer's `usedByTitle` and `usesTitle` name the sides over the props' (a HEMP item's are Toward requirements and Toward implementation) and `usedByTruncated` and `usesTruncated` mark a side cut at its limit, a section's `title` heads a group of its own (`designed by · outline`), and a row marked `removed` or with a `state` (broken) says so. A row on the trail is marked `↺`. Narrower than 100 columns the panes stack and one shows at a time. Dev AIDE's Browser twin (`Artifacts/BrowseTui`) | Up/Down, PgUp/PgDn, Home/End in a column; Left/Right the column (or pane); Enter makes the row the center; Backspace and `]` back and forward on the trail; `k` the next kind; `h` hide framework; `x` hide observed-only; each link's own key (`t` Text, `y` Try, `d` Data, `p` Preview, `r` Refs, `D` Doc, `T` Trace) |
 | `board` | Cards in columns by group from lg, else grouped under headings; `source` answers `{groups, rows}`, or the props hold them (a list's board view) | Up/Down, Left/Right (wide), `m` moves a card through `move`, Enter opens `open` |
 | `calendar` | An agenda by day, with the month grid from lg; `source` answers `{month, events}`, or the props hold the events; an event's `_open` is its screen | Up/Down, PgUp/PgDn months, `t` today |
-| `calcgrid` | A CalcGrid workbook's sheet ([Database](../tools/Database.md#calc-mode)): the formula bar, the column letters, the cells that fit (frozen rows and columns kept, numbers right, a text running on into empty cells, bold, italic and underline, the font colours and fills where they read: [Sheet colours](#sheet-colours), and merged cells as one box: [Merged cells](#merged-cells)), the sheet tabs, and a status line with who else has it open and where (one's own other clients, from the `userId` of `joined` or of a poll, as "You, in another tab") and the last calculation's time (a warning past the room's `slowMs`, the conf's `calc@slow-ms`, else 250 ms); `room` is what `open#CalcDocument` answered when the screen drew, and the screen's `calc*` transitions answer the rest | Arrows, PgUp/PgDn, Home/End, Shift to select; Enter or `e` edits a cell, `=` or a digit starts one (Tab takes a completion); Delete; `u`/`U` undo and redo; `b` `i` `_`; `[` `]` sheets; `<` `>` width; `F` freeze; `d` fill down; `c` charts, `C` the next chart; `z` kiosk; `R` refresh; `m` the rest (rows and columns, sheets, number formats, save, discard, export, and an author's chart edits: add one of the selection, its first column the labels and a series for each other column, as the browser's toolbar Chart does; the chosen chart's title, labels, series and type; remove it; each sent as the `charts` edit of the document's whole list; and an author's Merge and Unmerge of the selection, not on a data sheet) |
+| `calcgrid` | A CalcGrid workbook's sheet ([Database](../tools/Database.md#calc-mode)): the formula bar, the column letters, the cells that fit (frozen rows and columns kept, numbers right, a text running on into empty cells, bold, italic and underline, the font colours and fills where they read: [Sheet colours](#sheet-colours), and merged cells as one box: [Merged cells](#merged-cells)), the sheet tabs, and a status line with who else has it open and where (one's own other clients, from the `userId` of `joined` or of a poll, as "You, in another tab") and the last calculation's time (a warning past the room's `slowMs`, the conf's `calc@slow-ms`, else 250 ms) and how many formulas it had no time for, with the first three (`lateCount`, `lateCells`: `#CALC!` past `calc@max-ms`); `room` is what `open#CalcDocument` answered when the screen drew, and the screen's `calc*` transitions answer the rest | Arrows, PgUp/PgDn, Home/End, Shift to select; Enter or `e` edits a cell, `=` or a digit starts one (Tab takes a completion); Delete; `u`/`U` undo and redo; `b` `i` `_`; `[` `]` sheets; `<` `>` width; `F` freeze; `d` fill down; `c` charts, `C` the next chart; `z` kiosk; `R` refresh; `m` the rest (rows and columns, sheets, number formats, save, discard, export, and an author's chart edits: add one of the selection, its first column the labels and a series for each other column, as the browser's toolbar Chart does; the chosen chart's title, labels, series and type; remove it; each sent as the `charts` edit of the document's whole list; and an author's Merge and Unmerge of the selection, not on a data sheet; last, Save to Files, a copy as an XLSX, with the property `saveToFiles`; Save the document is left out with `documents` false, and with Discard for one who may not change the document: `editable`, and the room's `canChange`, whose `whyReadOnly` the status line says) |
 | `chart` | A table of the datasets (`labels`, `series`) with a bar for the first series | `r` reads again |
 | `code` | An editor for one text: line numbers with problem marks (`!` an error, `·` a warning), light highlighting, long lines scrolled sideways, and a status line (Ln/Col, the language, `●` when changed, the problem at the cursor); below. Dev AIDE's twins, System › Conf's Edit (`Conf/EditTui`) and Tools › SQL (`SqlTui`) | Arrows, Home/End, PgUp/PgDn, Ctrl+Home/End; Ctrl+Left/Right by word; Shift to select; Ctrl+C/X/V; Tab/Shift+Tab indent and outdent; Esc lets go; Ctrl+Z/Y; Ctrl+G; Ctrl+F, F3/Shift+F3; Ctrl+Space; F8/Shift+F8 |
 | `map` | The `map-view` element's form: the places as a list over a braille land mask, each its label, latitude and longitude, precision and source, then the attribution; with `pick` a point chosen by typing its latitude and longitude. Its props are the element's; `source` (Maps › Browse's `terminalMap`) answers the same keys, with `notes` shown above the places, its own `attribution`, `overlays` (the user's own and shared overlays, listed after the places; the saved places, a shared one marked read-only, are among the places) and `postalSearch`; with a source `s` types a postal code and its country (`US 02134`), sent as the source's `postal` parameter, whose approximate places from the local Geo data come first | Up/Down, `c` copies the place's coordinates, `p` types a point, `s` a postal search, Enter chooses or searches, Esc stops typing |
@@ -711,7 +741,10 @@ The `code` component's props:
   the cursor starts; `rows`, the lines shown (else what fits the terminal).
 - `form` and `field` name a field of the form the component is in, usually a `hidden` one. Each edit sets that field as
   typing in a field does, so the form's own submit posts the text: Ctrl+S or Alt+Enter with the editor focused submits
-  the form `form` names.
+  the form `form` names. The editor shows what the field holds: after a reload that brings another text, what was typed
+  while it is kept, and the other's once that is taken. A save that comes back to the same screen leaves the cursor, the
+  scroll and the undo log as they were, also for an editor in a dynamic container. When that container is read again and has no
+  field for the text any more, its old body stays with what was typed, and a message says so.
 - `problems`, `[{line, column, severity, message}]`, 1-based, severity `error`, `warning` or `info`.
 - `check`: a transition posted with `text` and `language` 800 ms after the typing stops. Its answer's `problems`
   take the place of the props'.
@@ -745,7 +778,8 @@ inventory::submit! { moqui_tui::Registered(&MyInbox) }
 ```
 
 There is no `diagram` component: Revue's Mermaid widget was tried and does not draw a status flow usably, so a
-Mermaid diagram's twin is text (Tools' Status Flows lists its transitions).
+Mermaid diagram's twin is text. Tools' Status Flows is a list with `view-lanes`, shown here as its statuses with a line for each
+transition.
 
 A component implements `moqui_tui::Component`: where its data comes from (a transition under the screen's path), its
 lines at a width (spans in theme roles, so it needs no Revue), its keys (moves, and what it asks of the session: reload,
@@ -810,6 +844,14 @@ user's messages, the answers, a step row per tool call such as `· screen /apps/
 decision, the done line `✓ Done · 2 steps · 940 tokens · 3 s`), the cards waiting, the status line (Working, Waiting
 for your approval, …) and the composer.
 
+**A link to an agent.** A link with the parameter `assistAgent=<agentId>` opens its page and then the pane at that agent,
+in a new conversation unless the one shown is empty and that agent's; what was typed stays, with the documents chosen
+for it while nothing was sent, and nothing is sent. A user who is offered only agents that a link opens is told in the
+pane that there is no general agent for them, and what they typed stays there. The
+parameter is the link's, not the page's: Back and a refresh do not open the pane again. An agent the user is not offered
+is ignored ([Who is offered an agent](../ai/Assist.md#who-is-offered-an-agent-and-where-it-may-be)), and in a session that
+an agent works (`--agent`, the screen tool) no pane opens.
+
 | Key | In the pane |
 | --- | --- |
 | Enter | In the composer: send. On a card: review it |
@@ -818,7 +860,7 @@ for your approval, …) and the composer.
 | Up, Down, PgUp, PgDn | On the cards: the next card. In the transcript: scroll |
 | `o` | The conversation's canvas in the browser (the screen's address with `?assist=`) |
 | Alt+X | Stop the run; what it wrote so far stays |
-| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off, Mode, Settings |
+| F10 | New conversation, History, Tasks (what waits for the user across surfaces), Agent, Follow on or off, Mode, Private (keeps the conversation [out of analysis](../ai/Assist.md#private-conversations); the title then begins with `Private`), Settings |
 | Esc | The keys back to the screen; F2 again closes the pane |
 
 A message is a turn with `surface=tui`, a client id made once per session, a message id per message, the page version
@@ -886,8 +928,18 @@ Assist **Approve, show me each step**), **Approve, auto-approve** where the serv
 what should change. Approved, its steps end the thread, `[x]` for one that is done. A plan is edited in its file or in the
 browser. A write that Plan refused is a step that says `not done, Plan is on`.
 
+Type `/files SEARCH` to choose a drive file by name, or `/file DRIVE PATH` to attach a known file to the
+next message. For other documents, use `/document` followed by a JSON object with
+[the source keys](../dev/JS-Framework-Services.md#documentservices). For example,
+`/document {"kind":"mail","store":"email","attachmentId":"A42"}` selects an Inbox attachment.
+Use string values for all keys. For a Dev AIDE worktree, supply `kind` of `dev`, `rootId` and a relative `path`.
+The server checks access when you send. Use `/files` to list and remove pending selections. Sending a message
+clears the list. `/cite D7` checks a reference in the current conversation and shows the source details.
+A tool step also shows the locations returned by the reader.
+[Reading documents](../ai/Assist.md#reading-documents) describes the formats and access checks.
+
 **Not in the terminal.** Canvases are not drawn (the canvas line and `o` open the browser), nor Markdown in the answers
-(they show as written), record chips, attachments, dictation, suggested prompts, response actions, thumbs, the approval's
+(they show as written), record chips, local file uploads, dictation, suggested prompts, response actions, thumbs, the approval's
 argument editor, Preview effects and the context meter; History and Tasks open a conversation but do not search,
 rename or delete. The mouse does nothing in the pane.
 

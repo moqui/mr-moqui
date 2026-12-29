@@ -535,6 +535,10 @@ impl ChatBridgeAdapter for GroupMeAdapter {
         true
     }
 
+    fn signs_in_as_owner(&self) -> bool {
+        true
+    }
+
     fn start(&self, bridge: &BridgeInfo) -> Result<(), String> {
         let config = Config::of(&bridge.config);
         config.check()?;

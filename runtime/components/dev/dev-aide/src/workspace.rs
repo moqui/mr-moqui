@@ -19,6 +19,7 @@
 //! editor opens as Compare. An upstream file (a root no site component is in) is read only unless the user has the full
 //! tier and "Allow editing upstream components" on (D17).
 
+// hemp: dev-aide:outline/Workspace dev-aide:process/SavePipeline
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -80,6 +81,107 @@ pub(crate) struct Context {
     /// An agent's session with worktrees (21.8): each main root's id and its worktree root's id, which the session's
     /// tools use in its place. Empty outside an agent's session.
     pub redirect: Vec<(String, String)>,
+    /// Those worktree roots of `redirect` that are the manager's of a worker's session, which the worker reads and never
+    /// writes.
+    pub borrowed: Vec<String>,
+    /// A worker's session: it writes in its own worktrees alone.
+    pub worker: bool,
+    /// The worktrees of a worker's manager, each as `redirect` has them: those of its own roots too, whose branch it merges.
+    pub manager: Vec<(String, String)>,
+    /// Whether a person writes, who is asked for a recent sign-in before a write of conf ([`Context::confirm_conf`]): not
+    /// an agent's session, whose writes are granted by its tier and approvals, nor work that answers for itself.
+    pub asks: bool,
+}
+
+#[cfg(test)]
+impl Context {
+    /// A context of the roots `roots` alone at the View tier, with the conf's settings and an empty database; the
+    /// execution context it gives keeps its factory.
+    pub(crate) fn of_roots(roots: Vec<Root>) -> (ExecutionContext, Self) {
+        let ec = ExecutionContextFactory::test_context();
+        let factory = Arc::clone(ec.factory());
+        let settings = Settings::of(&factory, None);
+        let context = Self {
+            factory,
+            facade: {
+                // with dev-aide's own entities
+                let entities = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("entity");
+                let facade = moqui_core::testing::open_groups_with_components("nosql", &[entities]);
+                facade.assume_db_tables();
+                facade
+            },
+            settings,
+            roots,
+            tier: Tier::View,
+            redirect: Vec::new(),
+            borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
+            asks: false,
+        };
+        (ec, context)
+    }
+
+    /// A repository at `dir` with `files` committed at its head, made when it is not there.
+    pub(crate) fn committed(dir: &Path, files: &[(&str, &str)]) {
+        std::fs::create_dir_all(dir).unwrap();
+        let git = |args: &[&str]| {
+            let done = std::process::Command::new("git")
+                .args([
+                    "-c",
+                    "user.name=T",
+                    "-c",
+                    "user.email=t@example.com",
+                    "-c",
+                    "commit.gpgsign=false",
+                ])
+                .args(args)
+                .current_dir(dir)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(
+                done.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&done.stderr)
+            );
+        };
+        if !dir.join(".git").exists() {
+            git(&["init", "-q", "-b", "main"]);
+        }
+        for (file, text) in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        git(&["add", "-A"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "Files"]);
+    }
+
+    /// A git root `id` at `path`, which exists.
+    pub(crate) fn root_at(id: &str, path: &Path) -> Root {
+        Root {
+            id: id.into(),
+            label: id.into(),
+            path: std::fs::canonicalize(path).unwrap(),
+            kind: RootKind::Git,
+            components: Vec::new(),
+            upstream: false,
+            read_only: false,
+            developed: false,
+            developed_set: false,
+            publish_branch: None,
+            publish_branch_required: false,
+            hosted: None,
+            worktree_of: None,
+            conversation_id: None,
+            worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
+            hosted_branch: None,
+        }
+    }
 }
 
 impl Context {
@@ -94,6 +196,9 @@ impl Context {
         // a hosted root only for a user who may view its repository (crate::hosted): every listing and `root` of this
         // context answers alike, as if the others were not there
         roots.retain(|root| root.hosted_branch.as_ref().is_none_or(crate::hosted::visible));
+        if tier != Tier::Full {
+            roots.iter_mut().for_each(Root::for_extend_tier);
+        }
         Ok(Self {
             factory,
             facade,
@@ -101,6 +206,10 @@ impl Context {
             roots,
             tier,
             redirect: Vec::new(),
+            borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
+            asks: moqui_core::service::asks_a_person(),
         })
     }
 
@@ -120,6 +229,10 @@ impl Context {
             roots,
             tier: Tier::View,
             redirect: Vec::new(),
+            borrowed: Vec::new(),
+            worker: false,
+            manager: Vec::new(),
+            asks: false,
         })
     }
 
@@ -151,6 +264,17 @@ impl Context {
         Ok(resolved)
     }
 
+    /// The most bytes of a file at `relative` of `root` that are written: `generated-max-bytes` for one git marks
+    /// generated, which its generator writes whole, else `max-edit-bytes`.
+    pub(crate) fn max_bytes_of(&self, root: &Root, relative: &str) -> u64 {
+        let generated = root.kind == RootKind::Git && self.git().is_generated(&root.path, relative);
+        if generated {
+            self.settings.generated_max_bytes.max(self.settings.max_edit_bytes)
+        } else {
+            self.settings.max_edit_bytes
+        }
+    }
+
     pub(crate) fn git(&self) -> Git {
         Git {
             command: self.settings.git_command.clone(),
@@ -169,6 +293,33 @@ impl Context {
             Some(value) => value == "true",
             None => self.settings.allow_upstream_edits,
         }
+    }
+
+    /// Whether `resolved` of `root` is conf this server runs with, or a directory that holds some: a file of `runtime/conf`, a
+    /// component's `MoquiConf.xml`, loaded or not, or the default conf. Never in a worktree, which is not loaded.
+    pub(crate) fn is_conf(&self, root: &Root, resolved: &confine::Resolved) -> bool {
+        let path = &resolved.path;
+        root.worktree_of.is_none()
+            && (path.file_name().is_some_and(|name| name == "MoquiConf.xml")
+                || path.join("MoquiConf.xml").is_file()
+                || confine::hidden_below_full(path, self.factory.runtime_dir())
+                || moqui_core::context::conf_reload::view::files(&self.factory).is_ok_and(|files| {
+                    let real = |file: &Path| file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+                    files.iter().any(|file| real(&file.path).starts_with(path))
+                }))
+    }
+
+    /// Ask the person who writes conf ([`Context::is_conf`]) for a recent sign-in, as System › Conf does for the same files
+    /// (docs/security/Recent-Auth.md).
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal, on which the page asks and sends again.
+    pub(crate) fn confirm_conf(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
+        if self.asks && self.is_conf(root, resolved) {
+            return moqui_core::service::assert_person_confirmed();
+        }
+        Ok(())
     }
 
     /// Why the current user may not write `relative` in `root`, or `Ok` when they may.
@@ -199,6 +350,35 @@ impl Context {
             str::to_string,
         );
         Err(LibError::new(format!("{what} is upstream: extend it in {site}")))
+    }
+
+    /// That the current user may move or delete what `resolved` is with all that is in it: each file of a directory is one
+    /// they may open and write by its own path. A link in it goes as a link, wherever it leads.
+    pub(crate) fn may_take(&self, root: &Root, resolved: &confine::Resolved) -> Result<(), LibError> {
+        self.may_write(root, &resolved.relative)?;
+        let mut left = vec![(resolved.entry.clone(), resolved.real.clone())];
+        while let Some((path, relative)) = left.pop() {
+            if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let entries = std::fs::read_dir(&path).map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+            for entry in entries {
+                let entry = entry.map_err(|err| LibError::new(format!("{relative}: {err}")))?;
+                if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                    continue;
+                }
+                let inside = format!("{relative}/{}", entry.file_name().to_string_lossy());
+                let may = self.resolve(root, &inside).and_then(|_| self.may_write(root, &inside));
+                may.map_err(|why| {
+                    LibError::new(format!(
+                        "{} is not moved or deleted whole, for what is in it: {why}",
+                        resolved.relative
+                    ))
+                })?;
+                left.push((entry.path(), inside));
+            }
+        }
+        Ok(())
     }
 }
 
@@ -333,8 +513,15 @@ fn get_roots(
         out.insert("fileRootId".into(), Value::string(&file.root.id));
         out.insert("filePath".into(), Value::string(&file.relative));
     }
-    out.insert("roots".into(), json_value(&context.roots));
-    out.insert("gitAvailable".into(), Value::Bool(context.git().available()));
+    let git_available = context.git().available();
+    let mut roots = serde_json::to_value(&context.roots).unwrap_or_default();
+    if flag(parameters, "instructions") && git_available {
+        for (row, root) in roots.as_array_mut().into_iter().flatten().zip(&context.roots) {
+            row["followed"] = crate::agent::agents_file::followed(&context, root).unwrap_or_default();
+        }
+    }
+    out.insert("roots".into(), json_value(&roots));
+    out.insert("gitAvailable".into(), Value::Bool(git_available));
     out.insert("tier".into(), Value::string(context.tier.name()));
     out.insert("siteComponents".into(), json_value(&context.settings.site_components));
     out.insert("upstreamEdits".into(), Value::Bool(context.upstream_edits()));
@@ -342,9 +529,9 @@ fn get_roots(
     Ok(out)
 }
 
-/// `get#Reloads`: the reload log alone, for the Workspace's Reloads (plans/Dev-HEMP.md H16): the last reports, newest
-/// first, a row per file with its root and its path in that root (the absolute path only for a file in no root), what
-/// was reloaded, and its problems. No git command runs.
+/// `get#Reloads`: the reload log alone, for the Workspace's Reloads (plans/archive/Dev-HEMP.md H16): the last reports,
+/// newest first, a row per file with its root and its path in that root (the absolute path only for a file in no root),
+/// what was reloaded, and its problems. No git command runs.
 fn get_reloads(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -500,7 +687,7 @@ pub(crate) fn directory_entries(
     let read = std::fs::read_dir(path).map_err(|err| LibError::new(format!("{dir}: {err}")))?;
     for entry in read.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if confine::HIDDEN.contains(&name.as_str()) {
+        if confine::is_hidden(&name) {
             continue;
         }
         let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
@@ -613,6 +800,10 @@ fn get_file(
         .map(|(_, letter)| letter.to_string())
         .unwrap_or_default();
     out.insert("status".into(), Value::string(status));
+    out.insert(
+        "asksRecentAuth".into(),
+        Value::Bool(read_only.is_none() && context.asks && context.is_conf(root, &resolved)),
+    );
     out.insert("readOnly".into(), Value::Bool(read_only.is_some()));
     out.insert("readOnlyReason".into(), read_only.map_or(Value::Null, Value::string));
     out.insert(
@@ -656,9 +847,9 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), LibError> {
     })
 }
 
-/// The HEMP checks of a saved file under a component's `hemp/` (plans/Dev-HEMP.md §8): its text's, and with `reloaded`
-/// (the save reloaded it, so the index's rows hold it) its links over the rows. A built-for link's target needs its tag
-/// in a site component, or in any while the upstream lock is off (D17).
+/// The HEMP checks of a saved file under a component's `hemp/` (plans/archive/Dev-HEMP.md §8): its text's, and with
+/// `reloaded` (the save reloaded it, so the index's rows hold it) its links over the rows. A built-for link's target
+/// needs its tag in a site component, or in any while the upstream lock is off (D17).
 fn hemp_problems(
     context: &Context,
     root: &Root,
@@ -697,10 +888,10 @@ pub(crate) struct SetFile<'a> {
     pub text: Option<String>,
 }
 
-/// The HEMP checks of a change set (plans/Dev-HEMP.md §3.2), once all of its files are written and reloaded, so the
-/// index holds every one: each HEMP file's ([`hemp_problems`]), and the links elsewhere that the set's changes broke
-/// and that are broken still (a link a later file of the set rewrote is not). Each problem with the path in its root
-/// of the file it is about: the one checked, or for a broken link the file whose change broke it.
+/// The HEMP checks of a change set (plans/archive/Dev-HEMP.md §3.2), once all of its files are written and reloaded, so
+/// the index holds every one: each HEMP file's ([`hemp_problems`]), and the links elsewhere that the set's changes
+/// broke and that are broken still (a link a later file of the set rewrote is not). Each problem with the path in its
+/// root of the file it is about: the one checked, or for a broken link the file whose change broke it.
 pub(crate) fn change_set_problems(context: &Context, files: &[SetFile<'_>]) -> Vec<(String, moqui_devkit::Problem)> {
     let mut problems = Vec::new();
     for file in files {
@@ -753,8 +944,8 @@ fn hemp_place(root: &Root, resolved: &confine::Resolved) -> Option<(String, Stri
 }
 
 /// Why a save of `content` is refused before it is written: a story whose detail links would make a loop of detailed
-/// stories (plans/Dev-HEMP.md §3.5, §8: the save that would make one is refused), named, over the index's rows. A
-/// worktree's files are not in the rows, so a worktree's save is checked after it is written instead.
+/// stories (plans/archive/Dev-HEMP.md §3.5, §8: the save that would make one is refused), named, over the index's rows.
+/// A worktree's files are not in the rows, so a worktree's save is checked after it is written instead.
 fn refused_save(context: &Context, root: &Root, resolved: &confine::Resolved, content: &str) -> Option<String> {
     if root.worktree_of.is_some() {
         return None;
@@ -801,7 +992,7 @@ fn after_write(
             problems.extend(hemp_problems(context, root, resolved, text, !paths.is_empty()));
         }
     }
-    // the HEMP links elsewhere whose target this save removed or renamed (plans/Dev-HEMP.md §3.5, H32)
+    // the HEMP links elsewhere whose target this save removed or renamed (plans/archive/Dev-HEMP.md §3.5, H32)
     if checks == HempChecks::Now {
         problems.extend(
             moqui_devkit::index::take_broken_links(&context.factory, paths)
@@ -929,6 +1120,7 @@ pub(crate) fn save_text_in_set(
     resolved: &confine::Resolved,
     content: &str,
     base_hash: &str,
+    endings: Endings,
 ) -> Result<Parameters, LibError> {
     save_checked(
         context,
@@ -937,7 +1129,7 @@ pub(crate) fn save_text_in_set(
         content,
         base_hash,
         None,
-        Endings::File,
+        endings,
         HempChecks::Deferred,
     )
 }
@@ -954,11 +1146,9 @@ fn save_checked(
     checks: HempChecks,
 ) -> Result<Parameters, LibError> {
     context.may_write(root, &resolved.relative)?;
-    if content.len() as u64 > context.settings.max_edit_bytes {
-        return Err(LibError::new(format!(
-            "the text is over {} bytes",
-            context.settings.max_edit_bytes
-        )));
+    let most = context.max_bytes_of(root, &resolved.relative);
+    if content.len() as u64 > most {
+        return Err(LibError::new(format!("the text is over {most} bytes")));
     }
     let mut out = Parameters::new();
     let existing = std::fs::read(&resolved.path).ok();
@@ -982,6 +1172,7 @@ fn save_checked(
     if let Some(why) = refused_save(context, root, resolved, content) {
         return Err(LibError::new(why));
     }
+    context.confirm_conf(root, resolved)?;
     let body = match endings {
         Endings::AsGiven => content.to_string(),
         Endings::File => {
@@ -1086,6 +1277,7 @@ fn create_file(
     if resolved.path.exists() {
         return Err(LibError::new(format!("{} is there already", resolved.relative)));
     }
+    context.confirm_conf(root, &resolved)?;
     let content = text(parameters, "text");
     write_atomic(&resolved.path, content.as_bytes())?;
     let hash = sha256(content.as_bytes());
@@ -1153,7 +1345,7 @@ fn rename_path(
     let _authz = ec.disable_authz();
     let from = context.resolve(root, &text(parameters, "path"))?;
     let to = context.resolve(root, &text(parameters, "to"))?;
-    context.may_write(root, &from.relative)?;
+    context.may_take(root, &from)?;
     context.may_write(root, &to.relative)?;
     if !from.path.exists() {
         return Err(LibError::new(format!("{} is not there", from.relative)));
@@ -1161,6 +1353,8 @@ fn rename_path(
     if to.path.exists() {
         return Err(LibError::new(format!("{} is there already", to.relative)));
     }
+    context.confirm_conf(root, &from)?;
+    context.confirm_conf(root, &to)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &to.relative)?;
     if let Some(parent) = to.path.parent() {
         std::fs::create_dir_all(parent).map_err(|err| LibError::new(err.to_string()))?;
@@ -1188,7 +1382,7 @@ fn rename_path(
             )?
             .checked("mv")?;
     } else {
-        std::fs::rename(&from.path, &to.path).map_err(|err| LibError::new(err.to_string()))?;
+        std::fs::rename(&from.entry, &to.entry).map_err(|err| LibError::new(err.to_string()))?;
     }
     audit::record(
         &context.facade,
@@ -1229,6 +1423,16 @@ fn delete_path(
     Ok(out)
 }
 
+/// Delete the entry `resolved` names: a directory with all that is in it, and of a symlink the link alone.
+pub(crate) fn delete_entry(resolved: &confine::Resolved) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(&resolved.entry)?.is_dir() {
+        std::fs::remove_dir_all(&resolved.entry)
+    } else {
+        // a link to a directory is a directory of its own kind on Windows
+        std::fs::remove_file(&resolved.entry).or_else(|err| std::fs::remove_dir(&resolved.entry).map_err(|_| err))
+    }
+}
+
 /// `path` removed (a directory with all in it), with its audit row (`detail`, as a save's) and the reload that takes it
 /// out of the running server and the index. `base` is the hash the file must still have. Out: the reload's report.
 ///
@@ -1242,18 +1446,14 @@ pub(crate) fn remove_path(
     base: Option<&str>,
     detail: Option<serde_json::Value>,
 ) -> Result<Value, LibError> {
-    context.may_write(root, &resolved.relative)?;
+    context.may_take(root, resolved)?;
     unfenced(moqui_core::entity::fence::Effect::Resource, &resolved.relative)?;
     let before = std::fs::read(&resolved.path).ok().map(|bytes| sha256(&bytes));
     if base.is_some() && before.as_deref() != base {
         return Err(LibError::new("it changed meanwhile, so it was not deleted"));
     }
-    if resolved.path.is_dir() {
-        std::fs::remove_dir_all(&resolved.path)
-    } else {
-        std::fs::remove_file(&resolved.path)
-    }
-    .map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
+    context.confirm_conf(root, resolved)?;
+    delete_entry(resolved).map_err(|err| LibError::new(format!("{}: {err}", resolved.relative)))?;
     audit::record(
         &context.facade,
         &Write {
@@ -1472,8 +1672,8 @@ pub(crate) fn search_root(
 }
 
 /// `check#File`: the problems of a file's text (an editor's buffer), as the save would find them: the XML checks, and
-/// for a file of a HEMP set its HEMP checks (plans/Dev-HEMP.md §8), its links over the index's rows only while the text
-/// is the file's on disk (the rows hold what was saved, not the buffer).
+/// for a file of a HEMP set its HEMP checks (plans/archive/Dev-HEMP.md §8), its links over the index's rows only while
+/// the text is the file's on disk (the rows hold what was saved, not the buffer).
 fn check_file(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
@@ -1524,13 +1724,13 @@ fn set_upstream_edits(
 }
 
 /// `set#Setting`: an instance-wide setting of Settings (siteComponents, networkGit), for the full tier; network git in
-/// shared mode is for admins.
+/// shared mode is for admins. It asks a person for a recent sign-in, as each setting of the instance does.
 fn set_setting(
     ec: &ExecutionContext,
     _service: &ServiceInfo<'_>,
     parameters: &Parameters,
 ) -> Result<Parameters, LibError> {
-    let _context = Context::of(ec, Tier::Full)?;
+    let context = Context::of(ec, Tier::Full)?;
     let _authz = ec.disable_authz();
     let name = text(parameters, "settingName");
     if !matches!(name.as_str(), "siteComponents" | "networkGit") {
@@ -1540,6 +1740,9 @@ fn set_setting(
         return Err(LibError::new(
             "Network git on a shared dev server is enabled by an admin",
         ));
+    }
+    if context.asks {
+        moqui_core::service::assert_person_confirmed()?;
     }
     let value = text(parameters, "settingValue");
     let facade = ec.factory().entity().ok_or_else(|| LibError::new("no entity facade"))?;
@@ -1626,8 +1829,9 @@ fn store_credential(
         .unwrap_or_default();
     let url_prefix = crate::vcs::url_prefix(&remote).ok_or_else(|| {
         LibError::new(format!(
-            "a token is for an https remote; {} has none ({remote}): give the remote's URL",
-            found.label
+            "a token is for an https remote; {} has none ({}): give the remote's URL",
+            found.label,
+            crate::vcs::hide_logins(&remote)
         ))
     })?;
     let mut find = context.facade.find(CREDENTIAL)?.eq("rootId", Value::string(&root));
@@ -1697,11 +1901,8 @@ fn store_root(
     if !location.is_dir() {
         return Err(LibError::new(format!("{} is not a directory", location.display())));
     }
-    let runtime = context.factory.runtime_dir().canonicalize().unwrap_or_default();
-    for denied in confine::DENIED_RUNTIME {
-        if confine::inside(&location, &runtime.join(denied)) {
-            return Err(LibError::new(format!("runtime/{denied} is not a root")));
-        }
+    if let Some(denied) = confine::denied_place(&location, context.factory.runtime_dir()) {
+        return Err(LibError::new(format!("runtime/{denied} is not a root")));
     }
     // a directory elsewhere on the host (`/`, a home directory) is an admin's to add: every tier reads a root
     let roots: Vec<&Path> = context.roots.iter().map(|root| root.path.as_path()).collect();
@@ -1739,7 +1940,36 @@ fn store_root(
     let shown = flag(parameters, "flagsShown");
     for field in ["readOnly", "developed", "publishBranchRequired"] {
         if shown || parameters.contains_key(field) {
+            let stored = row
+                .get(field)
+                .map(moqui_lib::object::to_plain_string)
+                .unwrap_or_default();
+            // the form's box left as the default shows it is no choice: stored, it would give the extend tier the root
+            // (Root::developed_set), or keep it from a later change of the default
+            if field == "developed"
+                && shown
+                && stored.is_empty()
+                && flag(parameters, field) == context.settings.developed_default
+            {
+                continue;
+            }
             row.set(field, Value::string(if flag(parameters, field) { "Y" } else { "N" }));
+        }
+    }
+    // whose instructions the agents follow is an administrator's to say; the same value sent again changes nothing
+    if parameters.contains_key("instructionsTrusted") {
+        let trusted = match text(parameters, "instructionsTrusted").trim() {
+            "Y" | "true" => "Y",
+            "N" | "false" => "N",
+            _ => "",
+        };
+        let stored = row
+            .get("instructionsTrusted")
+            .map(moqui_lib::object::to_plain_string)
+            .unwrap_or_default();
+        if trusted != stored {
+            require_admin("Whether a root's AGENTS.md is followed")?;
+            row.set("instructionsTrusted", Value::string(trusted));
         }
     }
     row.create_or_update(&context.facade)?;
@@ -1758,9 +1988,7 @@ fn delete_root(
     let _authz = ec.disable_authz();
     let location = PathBuf::from(text(parameters, "location"));
     let location = location.canonicalize().unwrap_or(location);
-    if let Some(row) = roots::root_row(&context.facade, &location) {
-        row.delete(&context.facade)?;
-    }
+    crate::worktree::forget(&context, &location)?;
     Ok(Parameters::new())
 }
 
@@ -2036,6 +2264,33 @@ mod tests {
         assert_eq!(sha256(b"").len(), 64);
     }
 
+    /// A person is asked before conf the server runs with is written, wherever it is; not about another file, nor in a
+    /// worktree, which is not loaded; an agent's session is not asked.
+    #[test]
+    fn a_person_who_writes_conf_is_asked() {
+        let dir = std::env::temp_dir().join(format!("dev-aide-conf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut root = Context::root_at("r", &dir);
+        let (ec, mut context) = Context::of_roots(vec![root.clone()]);
+        let _entered = ec.enter();
+        let asked = |context: &Context, root: &Root, path: &str| {
+            context
+                .confirm_conf(root, &context.resolve(root, path).unwrap())
+                .is_err()
+        };
+        assert!(!asked(&context, &root, "shop/MoquiConf.xml"), "an agent's session");
+        context.asks = true;
+        assert!(asked(&context, &root, "shop/MoquiConf.xml"));
+        assert!(!asked(&context, &root, "shop/component.xml"));
+        assert!(!asked(&context, &root, "shop"), "a directory without one");
+        std::fs::create_dir_all(dir.join("shop")).unwrap();
+        std::fs::write(dir.join("shop/MoquiConf.xml"), "<moqui-conf/>").unwrap();
+        assert!(asked(&context, &root, "shop"), "a component's directory");
+        root.worktree_of = Some("main".into());
+        assert!(!asked(&context, &root, "shop/MoquiConf.xml"), "a worktree");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn first_segments_under_a_directory() {
         let listing = "a.txt\0mixed/a.txt\0mixed/deep/c.xml\0runtime/conf/x.xml\0";
@@ -2060,12 +2315,15 @@ mod tests {
             upstream: true,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let roots = vec![
@@ -2120,12 +2378,15 @@ mod tests {
             upstream: true,
             read_only: false,
             developed: false,
+            developed_set: false,
             publish_branch: None,
             publish_branch_required: false,
             hosted: None,
             worktree_of: None,
             conversation_id: None,
             worktree_user_id: None,
+            discovered: false,
+            instructions_trusted: None,
             hosted_branch: None,
         };
         let git = Git {

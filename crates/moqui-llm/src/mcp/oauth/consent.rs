@@ -22,6 +22,7 @@ use moqui_lib::object::{is_empty, to_plain_string, Value};
 use serde_json::{json, Value as Json};
 
 use super::clients::{client_key_hash, new_id, uri_host};
+use super::keys::ClientAuth;
 use super::{
     authz_off, check_redirect, client_of, enabled, now, resource_url, stamp, Client, Settings, ASK, CLIENT, GRANT,
     READ_ONLY, SCOPE,
@@ -62,9 +63,11 @@ pub struct AuthorizeParams {
     pub state: String,
     pub resource: String,
     pub scope: String,
+    /// The thumbprint of the key the code is for (RFC 9449 §10), if the client names it here.
+    pub dpop_jkt: String,
 }
 
-const PARAM_NAMES: [&str; 8] = [
+const PARAM_NAMES: [&str; 9] = [
     "response_type",
     "client_id",
     "redirect_uri",
@@ -73,6 +76,7 @@ const PARAM_NAMES: [&str; 8] = [
     "state",
     "resource",
     "scope",
+    "dpop_jkt",
 ];
 
 impl AuthorizeParams {
@@ -93,10 +97,11 @@ impl AuthorizeParams {
             state: text("state"),
             resource: text("resource"),
             scope: text("scope"),
+            dpop_jkt: text("dpop_jkt"),
         }
     }
 
-    fn values(&self) -> [&str; 8] {
+    fn values(&self) -> [&str; 9] {
         [
             &self.response_type,
             &self.client_id,
@@ -106,6 +111,7 @@ impl AuthorizeParams {
             &self.state,
             &self.resource,
             &self.scope,
+            &self.dpop_jkt,
         ]
     }
 
@@ -243,6 +249,19 @@ pub fn check_authorize(
     if !scope_ok(&params.scope) {
         return Err(back("invalid_scope", "the scope may be mcp only"));
     }
+    // a thumbprint is written as a challenge is: the base64url of a SHA-256
+    if !params.dpop_jkt.is_empty() && !challenge_ok(&params.dpop_jkt) {
+        return Err(back(
+            "invalid_request",
+            "dpop_jkt is not the SHA-256 thumbprint of a key",
+        ));
+    }
+    if settings.require_client_key && client.auth == ClientAuth::Public {
+        return Err(back(
+            "unauthorized_client",
+            "this server takes only clients with a key (private_key_jwt)",
+        ));
+    }
     Ok(Authorize {
         client,
         redirect_uri,
@@ -304,7 +323,11 @@ fn factory() -> Option<std::sync::Arc<ExecutionContextFactory>> {
 /// The headers of the consent page and its redirects: never in a frame, never cached.
 fn page_headers(content_type: Option<&str>) -> Vec<(String, String)> {
     let mut headers: Vec<(String, String)> = [
-        ("Content-Security-Policy", "frame-ancestors 'none'"),
+        // no form-action: a browser would hold the form's redirect to the program's own address to it
+        (
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+        ),
         ("X-Frame-Options", "DENY"),
         ("Cache-Control", "no-store"),
         ("Referrer-Policy", "no-referrer"),
@@ -473,13 +496,13 @@ fn consent_page(checked: &Authorize, settings: &Settings, reauth: Option<&Reauth
     let who = if client.cimd {
         let host = uri_host(&client.client_id).map(|(_, host)| host).unwrap_or_default();
         format!(
-            "<strong>{}</strong>, described by <strong>{}</strong>",
+            "<strong><bdi>{}</bdi></strong>, described by <strong>{}</strong>",
             escape(&client.display_name()),
             escape(&host)
         )
     } else {
         format!(
-            "<strong>{}</strong> (the name it gave when it registered; not verified)",
+            "<strong><bdi>{}</bdi></strong> (the name it gave when it registered; not verified)",
             escape(&client.display_name())
         )
     };
@@ -741,6 +764,9 @@ pub fn issue_code(
     grant.set("redirectUri", Value::string(&checked.redirect_uri));
     if !checked.params.resource.is_empty() {
         grant.set("resource", Value::string(&checked.params.resource));
+    }
+    if !checked.params.dpop_jkt.is_empty() {
+        grant.set("dpopThumbprint", Value::string(&checked.params.dpop_jkt));
     }
     grant.set("codeExpireDate", stamp(at + code_seconds * 1000));
     grant.set("approvedDate", stamp(at));

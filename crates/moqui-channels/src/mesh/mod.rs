@@ -166,11 +166,13 @@ pub struct Inner {
     link_tries: Mutex<HashMap<String, (Instant, u32)>>,
     /// The rest of the last message cut for each key, for `more`: when it was cut, and the room it came from (none
     /// for an answer of the node's radio itself).
-    more: Mutex<HashMap<String, KeptMore>>,
+    more: Mutex<HashMap<(String, String), KeptMore>>,
     /// Each delivery's parts as first cut, and those acknowledged so far, so a retry sends the rest.
     progress: Mutex<HashMap<String, Progress>>,
     /// Each radio's airtime meter, by bridge (CM4): kept across its sessions.
     meters: Mutex<HashMap<String, Arc<budget::Meter>>>,
+    /// Held while a channel's message is posted, so two of this node's radios that hear one packet post it once.
+    pub(crate) channel_post: Mutex<()>,
 }
 
 /// The rest of a cut message, when it was cut, and its room (none for the radio's own answer).
@@ -228,26 +230,29 @@ impl Inner {
     }
 
     /// The rest of a message just cut (of room `room`), for `more`; a message that was not cut leaves the last rest as
-    /// it is. Kept an hour.
-    pub(crate) fn keep_more(&self, key: &str, rest: Option<String>, room: Option<&str>) {
+    /// it is. Kept an hour, for `key` on `bridge`: a radio that writes through two bridges has a rest of each.
+    pub(crate) fn keep_more(&self, bridge: &str, key: &str, rest: Option<String>, room: Option<&str>) {
         if let Some(rest) = rest {
             let mut more = lock(&self.more);
             let now = Instant::now();
             more.retain(|_, (_, at, _)| now.duration_since(*at) < MORE_KEEP);
-            more.insert(key.to_string(), (rest, now, room.map(str::to_string)));
+            more.insert(
+                (bridge.to_string(), key.to_string()),
+                (rest, now, room.map(str::to_string)),
+            );
         }
     }
 
-    /// The rest kept for `key`, unless it is older than an hour or of a room not in `rooms` (those it follows now).
-    pub(crate) fn take_more(&self, key: &str, rooms: &[String]) -> Option<String> {
-        let (rest, at, room) = lock(&self.more).remove(key)?;
+    /// The rest kept for `key` on `bridge`, unless it is older than an hour or of a room not in `rooms` (those it follows now).
+    pub(crate) fn take_more(&self, bridge: &str, key: &str, rooms: &[String]) -> Option<String> {
+        let (rest, at, room) = lock(&self.more).remove(&(bridge.to_string(), key.to_string()))?;
         let current = room.as_ref().is_none_or(|room| rooms.contains(room));
         (at.elapsed() < MORE_KEEP && current).then_some(rest)
     }
 
-    /// Forget what was kept for `key` (a follow ended, the key unlinked).
-    pub(crate) fn drop_more(&self, key: &str) {
-        lock(&self.more).remove(key);
+    /// Forget what was kept for `key` on `bridge` (a follow ended, the key unlinked).
+    pub(crate) fn drop_more(&self, bridge: &str, key: &str) {
+        lock(&self.more).remove(&(bridge.to_string(), key.to_string()));
     }
 
     /// A delivery's parts as it was first cut (else `fitted`, kept now), and the parts acknowledged.
@@ -623,9 +628,10 @@ impl MeshAdapter {
 
     /// A channel's message: `Sender: text`, its parts each taken by the radio (no acknowledgement on a channel).
     fn to_channel(&self, bridge: &BridgeInfo, radio: &Radio, request: &DeliveryRequest) -> DeliveryOutcome {
-        let Some(slot) = radio.slot_of(&request.external_room_id) else {
-            return retry("The channel is not set on the radio yet", false);
-        };
+        let not_set = || retry("The channel is not set on the radio yet", false);
+        if radio.slot_of(&request.external_room_id).is_none() {
+            return not_set();
+        }
         let classified = match self.classify(bridge, radio, request, None) {
             Ok(classified) => classified,
             Err(outcome) => return outcome,
@@ -672,10 +678,12 @@ impl MeshAdapter {
         };
         for (at, part) in progress.parts.iter().enumerate().skip(progress.done) {
             let sent_at = u32::try_from(now_millis() / 1000).unwrap_or(u32::MAX);
-            match radio.send_channel(&slot, part, sent_at) {
-                Ok(()) => self.inner.note_part(id, at + 1),
-                Err(MeshError::NotConnected) => return retry("The radio is not connected", true),
-                Err(error) => return retry(format!("The radio did not take it: {error}"), false),
+            // looked up for each part, as the channels may have been set again since the one before
+            match radio.send_to_room(&request.external_room_id, part, sent_at) {
+                None => return not_set(),
+                Some(Ok(())) => self.inner.note_part(id, at + 1),
+                Some(Err(MeshError::NotConnected)) => return retry("The radio is not connected", true),
+                Some(Err(error)) => return retry(format!("The radio did not take it: {error}"), false),
             }
         }
         DeliveryOutcome::Accepted {
@@ -845,7 +853,8 @@ impl MeshAdapter {
                 Err(error) => return retry(format!("The radio did not take it: {error}"), false),
             }
         }
-        self.inner.keep_more(&hex, progress.rest, Some(&request.chat_room_id));
+        self.inner
+            .keep_more(&bridge.chat_bridge_id, &hex, progress.rest, Some(&request.chat_room_id));
         DeliveryOutcome::Accepted {
             remote_event_id: format!("out:{id}"),
         }

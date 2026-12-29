@@ -23,6 +23,8 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="handoffJson" type="text-very-long" ai-opt-out="true">
             <description>Checkpoint and path metadata for a code channel. Only mode code uses it.</description>
         </field>
+        <field name="linkId" type="id"><description>The AgentEnvironmentLink the task runs on, none for a local one. Unlinking
+            the host fails its open tasks. Only mode code uses it.</description></field>
     </extend-entity>
 
     <extend-entity entity-name="LlmCall" package="moqui.llm">
@@ -106,6 +108,14 @@ along with this software (see the LICENSE.md file). If not, see
         <field name="channelState" type="text-short"><description>open, paused, closed.</description></field>
         <field name="ownerEpoch" type="number-integer"/>
         <field name="grantVersion" type="number-integer"/>
+        <relationship type="one" title="Engine" related="moqui.basic.Enumeration">
+            <key-map field-name="engineEnumId" related="enumId"/></relationship>
+        <relationship type="one" title="TitleSource" related="moqui.basic.Enumeration">
+            <key-map field-name="titleSourceEnumId" related="enumId"/></relationship>
+        <relationship type="one-nofk" title="Parent" related="moqui.agent.AgentConversation">
+            <key-map field-name="parentConversationId" related="conversationId"/></relationship>
+        <relationship type="one" title="CreationSource" related="moqui.basic.Enumeration">
+            <key-map field-name="creationSourceEnumId" related="enumId"/></relationship>
     </extend-entity>
 
     <extend-entity entity-name="AgentRun" package="moqui.agent">

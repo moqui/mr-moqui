@@ -32,6 +32,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== The user's devices ========== -->
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="create" noun="ChatDevice">
         <description>A new crypto device for the current user (one browser's store): a deviceId (10 letters) and the
             Matrix user ID (user_id) the store is made for. Up to 50 devices in use (not revoked, seen in the last
@@ -150,6 +151,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== keys/upload, keys/query, keys/claim ========== -->
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="upload" noun="Keys">
         <description>Matrix keys/upload for the current user's device deviceId: its signed device_keys (user_id and
             device_id must be this device's; its identity keys cannot change once set: keysChanged), one_time_keys (key ID
@@ -170,6 +172,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('uploadKeys', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="query" noun="Keys">
         <description>Matrix keys/query: device_keys is Matrix user ID to a list of device IDs (empty for all). Answers
             device_keys, user to device to the signed keys as uploaded with unsigned.device_display_name, for the users who
@@ -192,6 +195,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('queryKeys', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="claim" noun="Keys">
         <description>Matrix keys/claim: one_time_keys is Matrix user ID to device ID to algorithm. For each device of a
             user who shares a room or a live call with the current user (or is the user), one key: its oldest unclaimed
@@ -212,6 +216,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== To-device ========== -->
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="send" noun="ToDevice">
         <description>Matrix sendToDevice from the current user's device deviceId: event_type, txn_id and messages, Matrix
             user ID to device ID (or * for all their devices) to the event content (Olm ciphertext for an encrypted event;
@@ -234,6 +239,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('sendToDevice', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="sync" noun="ToDevice">
         <description>The to-device part of a Matrix sync for the current user's device deviceId. since is the stream
             position the device has handled: everything at or before it is acknowledged and deleted (a position past the last
@@ -312,6 +318,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Key backup (room_keys) ========== -->
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="create" noun="KeyBackupVersion">
         <description>Matrix POST room_keys/version for the current user: a new backup version ("1", "2", ...; never reused)
             with algorithm (m.megolm_backup.v1.curve25519-aes-sha2; stored as given) and auth_data (an object, at most 16 KB);
@@ -373,6 +380,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/chat/ChatKeys.js').execute('deleteBackupVersion', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/ChatEncryption -->
     <service verb="store" noun="BackupKeys">
         <description>Matrix PUT room_keys/keys into the current user's current backup version: rooms is room ID (opaque, at
             most 255 characters) to {sessions: session ID to KeyBackupData {first_message_index, forwarded_count,

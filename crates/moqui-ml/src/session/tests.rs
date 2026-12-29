@@ -70,6 +70,11 @@ impl Log {
     }
 }
 
+/// A time past the idle unload of [`config`]'s.
+fn past_idle() -> Instant {
+    Instant::now() + Duration::from_secs((config().idle_unload_minutes + 1) * 60)
+}
+
 fn config() -> EngineConfig {
     EngineConfig {
         max_concurrent: 2,
@@ -184,7 +189,7 @@ fn an_embed_session_loads_once_and_answers_float_vectors() {
     assert_eq!(log.lines().len(), 2, "reuse itself does not load");
     drop(again);
     settled(&engine);
-    assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(3600)), 1);
+    assert_eq!(engine.unload_idle(past_idle()), 1);
     assert!(engine.loaded().is_empty());
 }
 
@@ -1070,6 +1075,43 @@ fn a_file_that_is_not_the_catalogs_is_refused_before_it_is_used() {
     );
 }
 
+/// A file the caller found to have its hash is not read again while it is that file; one that changed since is.
+#[test]
+fn a_file_the_caller_checked_is_taken_while_it_is_unchanged() {
+    let scratch = Scratch::new("checked");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "known", Mode::Embed, EMBED, 1);
+    // what the caller says it found, which the helper would not
+    let said = super::worker::sha256_hex(b"what the caller found");
+    model.file_sha256 = vec![("config.json".to_string(), said.clone())];
+    let path = scratch.path().join("models/known/config.json");
+    let told = |identity| {
+        vec![crate::store::checked::CheckedFile {
+            file: "config.json".to_string(),
+            sha256: said.clone(),
+            identity,
+        }]
+    };
+    let Some(identity) = crate::store::checked::FileIdentity::of_path(&path) else {
+        // a file system that tells no identity: every file is checked
+        return;
+    };
+    let open = |checked: &[crate::store::checked::CheckedFile]| {
+        let bounds = OpenBounds {
+            checked,
+            ..OpenBounds::default()
+        };
+        engine.open_bounded(&model, "a", serde_json::json!({}), bounds)
+    };
+    drop(open(&told(identity)).expect("taken as the caller found it"));
+    settled(&engine);
+    engine.unload("known");
+    let mut other = identity;
+    other.changed += 1;
+    let err = open(&told(other)).expect_err("checked again");
+    assert!(err.to_string().contains("config.json: SHA-256"), "{err}");
+}
+
 #[test]
 fn loads_under_way_count_against_the_free_memory() {
     let scratch = Scratch::new("concurrent");
@@ -1256,7 +1298,7 @@ fn sessions_share_the_weights_after_the_collector_frees_the_state_dict_and_free_
     drop((again, second));
     settled(&engine);
     assert!(cached(), "idle sessions keep the weights");
-    assert_eq!(engine.unload_idle(Instant::now() + Duration::from_secs(16 * 60)), 2);
+    assert_eq!(engine.unload_idle(past_idle()), 2);
     let deadline = Instant::now() + Duration::from_secs(10);
     while cached() {
         assert!(
@@ -1448,6 +1490,7 @@ fn sessions_of_a_batching_model_share_its_thread_and_steps() {
                 wait: Some(Duration::from_millis(200)),
                 give_up: None,
                 affinity: None,
+                checked: &[],
             },
         )
         .expect_err("no place");
@@ -1541,6 +1584,38 @@ fn a_stop_reaches_a_call_in_its_prompt() {
     });
 }
 
+/// A pipeline can poll several times in one step. A late poll and a late token must both see the deadline,
+/// even when the step returns a completed response before yielding to the scheduler.
+#[test]
+fn a_batched_deadline_reaches_polls_within_one_step() {
+    let scratch = Scratch::new("batch-poll-deadline");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let script = r"
+    ({
+      load() { return {} },
+      info(m) { return {poll: m.poll, sent: m.sent} },
+      start(m, messages, opts, onToken) { return {onToken} },
+      step(m, jobs) {
+        const j = jobs[0];
+        j.onToken();
+        const t = Date.now();
+        while (Date.now() - t < 100) {}
+        m.poll = j.onToken();
+        m.sent = j.onToken('late');
+        return [{text: '', finish: 'stop'}];
+      }
+    })";
+    let mut model = spec(&scratch, "batch-poll-deadline", Mode::Chat, script, 1);
+    model.settings = serde_json::json!({"batches": true, "contexts": 1});
+    let session = engine.open(&model, "a", serde_json::json!({})).expect("open");
+    let mut pending = session.send_within(steps(1), Duration::from_millis(50));
+    match pending.next() {
+        Some(Event::Done(Err(e))) => assert!(matches!(e.kind, ErrorKind::Interrupted(_)), "{e}"),
+        other => panic!("expected interruption without a token, got {other:?}"),
+    }
+    assert_eq!(info_of(&session), serde_json::json!({"poll": false, "sent": false}));
+}
+
 /// A shared model whose settings set no `contexts` is shared among as many sessions as its loaded model says (Qwen4's
 /// plan's number, `contexts` on its model): one until it has loaded, then three here; a fourth waits for a place. A
 /// number written `2.0` reads as 2.
@@ -1576,6 +1651,7 @@ fn a_shared_model_holds_the_sessions_its_loaded_model_says() {
                 wait: Some(Duration::from_millis(100)),
                 give_up: None,
                 affinity: None,
+                checked: &[],
             },
         )
         .expect_err("no place");
@@ -1653,6 +1729,7 @@ fn a_caller_arriving_mid_load_joins_once_the_capacity_is_known() {
                     wait: Some(Duration::from_millis(50)),
                     give_up: None,
                     affinity: None,
+                    checked: &[],
                 },
             )
             .expect_err("no place yet");
@@ -1668,4 +1745,186 @@ fn a_caller_arriving_mid_load_joins_once_the_capacity_is_known() {
         assert_eq!(engine.loaded()[0].busy, 1, "one slot held by both");
         drop((held, joiner));
     });
+}
+
+const IMAGE: &str = r"
+({
+  load(weights, conf) { return {}; },
+  generate_image(model, prompt, opts, onStep) {
+    const {width, height, steps} = opts;
+    for (let i = 0; i <= steps; i++) {
+      if (onStep({step: i, steps, stage: 'step'}) === false) return {width, height, seed: opts.seed};
+    }
+    const pixels = new Uint8Array(prompt === 'short' ? 5 : width * height * 3).fill(7);
+    return {width, height, pixels, seed: opts.seed, noise: opts.noise === undefined};
+  },
+})
+";
+
+/// An image's steps stream, its pixels come back as bytes apart from the rest, and a stop gives none.
+#[test]
+fn an_image_streams_its_steps_and_gives_its_pixels() {
+    let scratch = Scratch::new("image");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let model = spec(&scratch, "tiny-image", Mode::Image, IMAGE, 1);
+    let session = engine
+        .open(&model, "call-1", serde_json::json!({"width": 4, "height": 2}))
+        .expect("opens");
+    let image = |prompt: &str, steps: u64| Request::GenerateImage {
+        prompt: prompt.to_string(),
+        options: serde_json::json!({"steps": steps, "seed": 9, "noise": [1]}),
+        images: Vec::new(),
+    };
+    let mut steps = Vec::new();
+    let mut pending = session.send(image("a fox", 2));
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Step { step }) => steps.push(step["step"].as_u64()),
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    assert_eq!(steps, [Some(0), Some(1), Some(2)]);
+    assert_eq!(
+        done.expect("an image"),
+        Response::Image {
+            pixels: vec![7; 24],
+            width: 4,
+            height: 2,
+            stopped: false,
+            result: serde_json::json!({"seed": 9, "noise": true}),
+        },
+        "and a request's options give no tensors"
+    );
+    let mut pending = session.send(image("a fox", 1_000_000));
+    pending.next();
+    pending.stop();
+    let Ok(Response::Image { pixels, stopped, .. }) = pending.wait() else {
+        panic!("a stopped image");
+    };
+    assert!(stopped && pixels.is_empty());
+    let error = session.call(image("short", 1)).expect_err("too few pixels");
+    assert!(error.to_string().contains("5 bytes of pixels for 4 by 2"), "{error}");
+}
+
+/// A side past the model's own `max_side` is refused as asked for, before its script runs, and the session goes on.
+#[test]
+fn an_image_past_the_models_own_size_is_refused_as_the_callers_mistake() {
+    let scratch = Scratch::new("image-side");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "small-image", Mode::Image, IMAGE, 1);
+    model.settings = serde_json::json!({"max_side": 8});
+    let session = engine
+        .open(&model, "call-1", serde_json::json!({"width": 4, "height": 2}))
+        .expect("opens");
+    let image = |options: serde_json::Value| Request::GenerateImage {
+        prompt: "a fox".to_string(),
+        options,
+        images: Vec::new(),
+    };
+    let error = session
+        .call(image(serde_json::json!({"steps": 1, "height": 16})))
+        .expect_err("too high");
+    let said = error.to_string();
+    let why = moqui_ml_proto::image::making_refusal(&said).expect("the caller's mistake");
+    assert!(why.contains("height 16") && why.contains('8'), "{said}");
+    let made = session.call(image(serde_json::json!({"steps": 1, "height": 8})));
+    assert!(matches!(made, Ok(Response::Image { height: 8, .. })), "{made:?}");
+}
+
+/// One loaded image model serves its callers in turn: another waits, also while the model gets its fresh state between
+/// two, and no copy is loaded beside it.
+#[test]
+fn callers_of_an_image_model_wait_for_the_one_loaded() {
+    let scratch = Scratch::new("image-turns");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let script = IMAGE.replace(
+        "load(weights, conf) { return {}; },",
+        "load(weights, conf) { return {}; },\n  reset(model) { const t = Date.now(); while (Date.now() - t < 60) {} },",
+    );
+    assert_ne!(script, IMAGE, "its reset was made slow");
+    let model = spec(&scratch, "turns", Mode::Image, &script, 1);
+    let short = OpenBounds {
+        wait: Some(Duration::from_millis(30)),
+        give_up: None,
+        affinity: None,
+        checked: &[],
+    };
+    let first = engine.open(&model, "a", serde_json::json!({})).expect("a loads it");
+    let busy = engine.open_bounded(&model, "b", serde_json::json!({}), short);
+    assert!(
+        matches!(&busy, Err(e) if matches!(e.kind, ErrorKind::Busy(_))),
+        "{busy:?}"
+    );
+    drop(first);
+    // at once, as the next request of a client that had its answer
+    let second = engine.open(&model, "b", serde_json::json!({})).expect("b has it next");
+    assert_eq!(engine.loaded().len(), 1, "one model, not a copy");
+    drop(second);
+}
+
+const VIDEO: &str = r"
+({
+  load(weights, conf) { return {}; },
+  generate_video(model, prompt, opts, onPart) {
+    const {width, height, frames} = opts;
+    // 'on' and 'on silent' go on until they are stopped
+    for (let i = 0; i <= 2 || prompt.startsWith('on'); i++) {
+      if (onPart({step: Math.min(i, 2), steps: 2, stage: 'step'}) === false) return prompt.endsWith('silent') ? {} : {stopped: true};
+    }
+    for (let i = 0; i < frames; i++) {
+      const pixels = new Uint8Array(prompt === 'short' ? 5 : width * height * 3).fill(i);
+      if (onPart({pixels, frames: 1, width, height}) === false) return {stopped: true};
+    }
+    return prompt === 'silent' ? {} : {seed: opts.seed, tensors: opts.noises !== undefined, stopped: false};
+  },
+})
+";
+
+/// A video's steps stream and then its frames, each as they are made; frames of another size than they say are refused, and a
+/// size past the model's own is the caller's mistake.
+#[test]
+fn a_video_streams_its_steps_and_then_its_frames() {
+    let scratch = Scratch::new("video");
+    let engine = Engine::new(config(), Log::default().hooks(None));
+    let mut model = spec(&scratch, "tiny-video", Mode::Video, VIDEO, 1);
+    model.settings = serde_json::json!({"max_pixels": 8, "max_frames": 5});
+    let session = engine.open(&model, "call-1", serde_json::json!({})).expect("opens");
+    let video = |prompt: &str, height: u32| Request::GenerateVideo {
+        prompt: prompt.to_string(),
+        options: serde_json::json!({"width": 2, "height": height, "frames": 3, "seed": 9, "noises": [1]}),
+    };
+    let (mut steps, mut frames) = (0, Vec::new());
+    let mut pending = session.send(video("a fox", 4));
+    let done = loop {
+        match pending.next().expect("an event") {
+            Event::Chunk(Chunk::Step { .. }) => steps += 1,
+            Event::Chunk(Chunk::Pictures {
+                pixels,
+                frames: 1,
+                width: 2,
+                height: 4,
+            }) => frames.push(pixels),
+            Event::Chunk(other) => panic!("{other:?}"),
+            Event::Done(result) => break result,
+        }
+    };
+    assert_eq!((steps, frames), (3, vec![vec![0; 24], vec![1; 24], vec![2; 24]]));
+    let result = serde_json::json!({"seed": 9, "tensors": false, "stopped": false});
+    assert_eq!(done.expect("a video"), Response::Video { stopped: false, result });
+    let mut pending = session.send(video("on", 4));
+    pending.next();
+    pending.stop();
+    assert!(matches!(pending.wait(), Ok(Response::Video { stopped: true, .. })));
+    // a script that does not say whether it was stopped: it was when the caller asked it to
+    let mut pending = session.send(video("on silent", 4));
+    pending.next();
+    pending.stop();
+    assert!(matches!(pending.wait(), Ok(Response::Video { stopped: true, .. })));
+    let done = session.call(video("silent", 4));
+    assert!(matches!(done, Ok(Response::Video { stopped: false, .. })), "{done:?}");
+    let error = session.call(video("short", 4)).expect_err("too few pixels").to_string();
+    assert!(error.contains("5 bytes for 1 frames of 2 by 4"), "{error}");
+    let error = session.call(video("a fox", 5)).expect_err("too large").to_string();
+    assert!(moqui_ml_proto::image::making_refusal(&error).is_some(), "{error}");
 }

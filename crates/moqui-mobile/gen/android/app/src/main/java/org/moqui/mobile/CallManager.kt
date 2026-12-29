@@ -2,6 +2,7 @@
 
 package org.moqui.mobile
 
+import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ComponentName
@@ -64,6 +65,8 @@ object CallManager {
         /** The nonce of the Answer's link: the app shows over the lock screen for this call only. */
         var answerNonce: String? = null
         var answeredAt = 0L
+        /** The permissions the person refused at this call's Answer: the page does not ask for them again to join. */
+        var refused: Set<String> = emptySet()
         /** The page joined its media. */
         var joined = false
         /** The caller's photo from the phone's contacts (a phone leg's number, [PhoneBook.lookup]), or null. */
@@ -72,9 +75,11 @@ object CallManager {
 
     private val main = Handler(Looper.getMainLooper())
     private val calls = LinkedHashMap<String, Call>()
-    /** Calls whose end came (a `ringEnded` before its ring), with when. */
+    /** Calls whose ring's end came, with until when a ring of them is not shown ([CallRules.endedMemory]). */
     private val ended = LinkedHashMap<String, Long>()
-    /** Declines still being sent: the foreground service stays until they are. */
+    /** Calls declined here, with until when the server's word of it is waited for: they rang, so the next ring shows. */
+    private val declined = LinkedHashMap<String, Long>()
+    /** Declines, and leaves of a page that went, still being sent: the foreground service stays until they are. */
     private var sending = 0
     private var ringScreen: WeakReference<IncomingCallActivity>? = null
     private var appScreen: WeakReference<MainActivity>? = null
@@ -158,6 +163,9 @@ object CallManager {
 
     fun ringing(): Call? = calls.values.firstOrNull { it.state == State.RINGING }
 
+    /** The calls that ring, the oldest first. */
+    fun ringingIds(): List<String> = calls.values.filter { it.state == State.RINGING }.map { it.id }
+
     /**
      * A ring: its account, the one whose keys opened it, or for an unsealed ring the one account its push id can be
      * (found by Rust on the opener's thread, which does no network work), then shown.
@@ -171,26 +179,33 @@ object CallManager {
             // a phone leg's caller (`callerNumber`, only in the sealed part): their name and photo from the phone's
             // contacts, the synced ones too (plans/archive/Comms-Messaging2.md §4), read off the main thread
             val number = data["callerNumber"]?.takeIf { it.isNotBlank() }
-            if (number == null) {
-                onMain { rang(context, data, id, opened, received, null) }
-                return
-            }
             Native.open {
+                val offset = clockOffset(context, opened)
+                if (number == null) {
+                    onMain { rang(context, data, id, opened, received, null, offset) }
+                    return@open
+                }
                 val contact = PhoneBook.lookup(context, number)
                 val photo = PhoneBook.bitmap(context, contact)
-                onMain { rang(context, data, id, opened, received, contact?.name, photo) }
+                onMain { rang(context, data, id, opened, received, contact?.name, offset, photo) }
             }
             return
         }
         val pushId = data["pushId"] ?: ""
         Native.open {
             val account = if (Native.ensure(context)) Native.ringAccount(Native.dataDir(context), pushId) else null
+            val offset = account?.let { clockOffset(context, it) }
             onMain {
                 if (account == null) Log.w(TAG, "A ring of $id that is no one account's here (push $pushId): dropped")
-                else rang(context, data, id, account, received, null)
+                else rang(context, data, id, account, received, null, offset)
             }
         }
     }
+
+    /** How far the clock of `account`'s server was ahead of the phone's at its last answer; null when not known. */
+    private fun clockOffset(context: Context, account: String): Long? =
+        if (!Native.ensure(context)) null
+        else runCatching { Native.clockOffset(Native.dataDir(context), account) }.getOrNull()?.takeIf { it != Long.MIN_VALUE }
 
     /** A ring shown: by the contact's name ([contactName], with its [photo]) when the phone has the caller, else the push's. */
     private fun rang(
@@ -200,21 +215,22 @@ object CallManager {
         account: String,
         received: Long,
         contactName: String?,
+        clockOffset: Long?,
         photo: android.graphics.Bitmap? = null,
     ) {
         val now = System.currentTimeMillis()
-        ended.entries.removeAll { now - it.value > CallRules.ENDED_MEMORY_MS }
-        if (ended.containsKey("$account/$id")) {
+        if (ended["$account/$id"]?.let { it > now } == true) {
             Log.i(TAG, "The ring of $id had ended before it came")
             return
         }
-        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"])
+        if (calls.containsKey(id)) return
+        val expiresAt = CallRules.expiresAt(received, data["ringSeconds"], data["expiresAt"], clockOffset)
+        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         if (expiresAt <= now) {
-            Log.i(TAG, "The ring of $id was over before it came")
+            Log.i(TAG, "The ring of $id was over before it came (its end by the server: ${data["expiresAt"]}, the phone's clock: $now)")
+            ChatNotifications.missedRing(context, account, id, caller)
             return
         }
-        if (calls.containsKey(id)) return
-        val caller = contactName ?: data["caller"]?.takeIf { it.isNotBlank() }?.take(200) ?: "MR Moqui"
         val call = Call(id, account, caller, data["title"]?.take(200) ?: "", data["video"] == "true", expiresAt, State.RINGING)
         call.photo = photo
         calls[id] = call
@@ -327,14 +343,17 @@ object CallManager {
         CallService.refresh(context)
     }
 
-    /** Answer, from the ring screen, its notification, or Telecom (a headset, a watch). */
-    fun answer(activity: Activity?, context: Context, id: String) {
+    /** Answer, from the ring screen, its notification, or Telecom (a headset, a watch). [refused]: the permissions the
+     *  person refused at this Answer; without the camera a video call is answered with sound alone. */
+    fun answer(activity: Activity?, context: Context, id: String, refused: Set<String> = emptySet()) {
         val call = calls[id]
         if (call == null || call.state != State.RINGING) {
             Log.i(TAG, "Answer of $id, which no longer rings")
             return
         }
         val app = context.applicationContext
+        call.refused = refused
+        if (Manifest.permission.CAMERA in refused) call.video = false
         val nonce = if (Native.ensure(app)) Native.callLink(call.id, call.account, call.video, false) else null
         if (nonce == null) {
             Log.e(TAG, "No link for the answer of $id: it is not opened")
@@ -361,10 +380,31 @@ object CallManager {
         Log.i(TAG, "Answered $id; the app joins it")
     }
 
+    /** The page's question for the camera or the microphone is open (MainActivity). */
+    private var asking = false
+
+    /** The page asks the person for the camera or the microphone ([open]), or they answered: a call answered on the phone
+     *  waits for it, and has its time to join again from the answer. */
+    fun askedPage(open: Boolean) {
+        asking = open
+        if (open) return
+        val now = System.currentTimeMillis()
+        for (call in calls.values) if (call.state == State.ANSWERED && !call.joined) call.answeredAt = now
+    }
+
+    /** Whether the person refused one of [wanted] at the Answer of a call the page is still joining. */
+    fun refusedAtAnswer(wanted: Collection<String>): Boolean =
+        calls.values.any { it.state == State.ANSWERED && CallRules.refusedAtAnswer(it.refused, it.joined, wanted) }
+
     /** An answered call the page has not joined by now is given up: the phone is not left in a call. */
     private fun watchdog(context: Context, call: Call) {
-        if (calls[call.id] !== call) return
-        if (!CallRules.watchdogEnds(call.state == State.ANSWERED, call.joined, call.answeredAt, System.currentTimeMillis())) return
+        if (calls[call.id] !== call || call.state != State.ANSWERED || call.joined) return
+        val now = System.currentTimeMillis()
+        if (!CallRules.watchdogEnds(true, false, call.answeredAt, now, asking)) {
+            // a question to the person is open, or was until a moment ago ([askedPage])
+            main.postDelayed({ watchdog(context, call) }, maxOf(1_000L, call.answeredAt + CallRules.joinWait(asking) - now))
+            return
+        }
         Log.w(TAG, "The page did not join ${call.id}: the call here ends")
         calls.remove(call.id)
         end(call, DisconnectCause.LOCAL)
@@ -376,6 +416,7 @@ object CallManager {
         val app = context.applicationContext
         val call = calls[id]?.takeIf { it.state == State.RINGING } ?: return
         calls.remove(id)
+        declined["${call.account}/$id"] = System.currentTimeMillis() + CallRules.ENDED_MEMORY_MS
         end(call, DisconnectCause.REJECTED)
         sending++
         changed(app)
@@ -396,16 +437,22 @@ object CallManager {
     fun ringEnded(context: Context, id: String, reason: String, account: String? = null) {
         if (!ID.matches(id)) return
         val call = calls[id]
-        if (call == null) {
-            if (account != null) ended["$account/$id"] = System.currentTimeMillis()
-            return
-        }
-        if (account != null && call.account != account) {
+        if (account != null && call != null && call.account != account) {
             Log.w(TAG, "A ring's end of $id for another account than the call's: not ended")
             return
         }
+        if (account != null) {
+            val now = System.currentTimeMillis()
+            ended.values.removeAll { it <= now }
+            declined.values.removeAll { it <= now }
+            val rang = call != null || declined.remove("$account/$id") != null
+            val until = now + CallRules.endedMemory(reason, rang)
+            if (until > now) ended["$account/$id"] = maxOf(until, ended["$account/$id"] ?: 0L)
+        }
+        if (call == null) return
         if (!CallRules.ringEndedEnds(call.state == State.ANSWERED, call.joined, reason)) return
         calls.remove(id)
+        ringScreen?.get()?.ringOver(id, reason)
         val cause = when (reason) {
             "answered" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) DisconnectCause.ANSWERED_ELSEWHERE else DisconnectCause.OTHER
             "declined" -> DisconnectCause.REJECTED
@@ -574,6 +621,27 @@ object CallManager {
         }
     }
 
+    /**
+     * The WebView's renderer went with the page (MainActivity.onRendererGone, before the activity is made again): the
+     * page cannot leave its calls, so Rust does, once each, and the others hear at once that this phone is gone rather
+     * than at the server's timeout. The calls here end as the new page starts ([pageGone]).
+     */
+    fun rendererGone(context: Context) {
+        val app = context.applicationContext
+        if (!Native.ensure(app) || !Native.rendererGone()) return
+        // the service, and with it the process, stays until the server was told
+        sending++
+        CallService.refresh(app)
+        Native.work {
+            val told = Native.leaveLost(Native.dataDir(app))
+            Log.i(TAG, "The page went with its renderer: $told")
+            onMain {
+                sending--
+                CallService.refresh(app)
+            }
+        }
+    }
+
     /** The token of the call screen shown last (its mount's, from the page). */
     private var screenToken = 0L
 
@@ -646,10 +714,20 @@ object CallManager {
 
     fun appScreenShown(activity: MainActivity?) {
         appScreen = activity?.let { WeakReference(it) }
+        // a question of the activity before it has no answer to come
+        asking = false
     }
 
     /** The app's activity, while it is there (a question the phone book asks; the media's picture-in-picture). */
     fun appActivity(): MainActivity? = appScreen?.get()
+
+    /** Open a screen of the app's own over its activity, in its task (so a switch to another app and back finds it), or in
+     *  a task of its own when there is none. */
+    fun openOver(context: Context, intent: Intent) {
+        val activity = appActivity()
+        if (activity != null && !activity.isFinishing && !activity.isDestroyed) activity.startActivity(intent)
+        else context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
 
     /**
      * An account signed in (src/android.rs ask_for_calls): what calls need is asked now, in the app's activity, not
@@ -663,7 +741,7 @@ object CallManager {
     }
 
     private fun closeRingScreen() {
-        ringScreen?.get()?.finish()
+        ringScreen?.get()?.close()
         ringScreen = null
     }
 

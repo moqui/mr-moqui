@@ -65,6 +65,18 @@ pub trait ClientHost: Send + Sync {
     fn check_key(&self, account: &Account);
 }
 
+/// The client's settings, read the first time they are asked for, and how the host reads them.
+struct Settings {
+    conf: OnceLock<ClientConf>,
+    read: Box<dyn Fn() -> ClientConf + Send + Sync>,
+}
+
+impl Settings {
+    fn get(&self) -> &ClientConf {
+        self.conf.get_or_init(|| (self.read)())
+    }
+}
+
 /// The client's state, shared by the host and the client's threads.
 pub struct Client {
     /// Shared with the proxy's paths, which remember the local addresses that answered ([`crate::lan`]).
@@ -74,11 +86,12 @@ pub struct Client {
     pub(crate) stores: Stores,
     /// The accounts' offline map packages, beside their stores (plans/archive/Maps-Offline.md §2.4).
     packages: Packages,
-    /// The client's settings once read, and how the host reads them.
-    conf: OnceLock<ClientConf>,
-    read_conf: Box<dyn Fn() -> ClientConf + Send + Sync>,
-    /// Each account's comms app (`calls.appRoot` of its client config), once known.
-    comms: Mutex<HashMap<String, String>>,
+    /// The client's settings, which each connection asks for the build's key pin too ([`crate::pins`]).
+    conf: Arc<Settings>,
+    /// Each account's comms apps ([`comms_roots_in`]), once known: the one its screens are under first, never empty.
+    comms: Mutex<HashMap<String, Vec<String>>>,
+    /// When each account's server that takes no app this old was last asked again, ms since the epoch ([`Self::waits_for_update`]).
+    asked_again: Mutex<HashMap<String, i64>>,
     pub(crate) mirror: Mirror,
     /// The changes feeds' runs (MD5).
     pub(crate) feeds: Feeds,
@@ -105,14 +118,20 @@ impl Client {
     pub fn new(dir: &Path, keys: Keys, read_conf: Box<dyn Fn() -> ClientConf + Send + Sync>) -> Result<Self, String> {
         let accounts = Arc::new(Mutex::new(Accounts::load(dir)));
         let routes = Arc::new(Routes::new(Some(Arc::clone(&accounts))));
+        let conf = Arc::new(Settings {
+            conf: OnceLock::new(),
+            read: read_conf,
+        });
+        let pinned = Arc::clone(&conf);
+        crate::pins::set_source(Box::new(move || pinned.get().pins.clone()));
         Ok(Self {
             accounts,
             keys,
             stores: Stores::new(dir),
             packages: Packages::new(dir),
-            conf: OnceLock::new(),
-            read_conf,
+            conf,
             comms: Mutex::new(HashMap::new()),
+            asked_again: Mutex::default(),
             mirror: Mirror::default(),
             feeds: Feeds::default(),
             flusher: Flusher::default(),
@@ -230,10 +249,7 @@ impl Client {
     /// Wait for `timeout`, or until the client is shut down; whether it is.
     pub(crate) fn wait_stopped(&self, timeout: Duration) -> bool {
         let guard = moqui_lib::sync::lock(&self.stopped);
-        let (stopped, _) = self
-            .stop
-            .wait_timeout_while(guard, timeout, |stopped| !*stopped)
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (stopped, _) = moqui_lib::sync::wait_timeout_while(&self.stop, guard, timeout, |stopped| !*stopped);
         *stopped
     }
 
@@ -258,7 +274,7 @@ impl Client {
 
     /// The client's settings, read the first time they are asked for.
     pub fn conf(&self) -> &ClientConf {
-        self.conf.get_or_init(|| (self.read_conf)())
+        self.conf.get()
     }
 
     /// Run `work` on the store of the account `id`, opened if it is not yet; none for an account no longer kept here
@@ -279,16 +295,20 @@ impl Client {
 
     /// The comms app of an account's server: `calls.appRoot` of its kept client config, else the default.
     pub fn comms_root_of(&self, id: &str) -> String {
-        if let Some(root) = moqui_lib::sync::lock(&self.comms).get(id) {
-            return root.clone();
+        self.comms_roots_of(id).swap_remove(0)
+    }
+
+    /// Every comms app the account may open, [`Self::comms_root_of`] first: a link under any of them is a link to a comms screen.
+    pub fn comms_roots_of(&self, id: &str) -> Vec<String> {
+        if let Some(roots) = moqui_lib::sync::lock(&self.comms).get(id) {
+            return roots.clone();
         }
-        let root = self
+        let kept = self
             .with_store(id, |store| store.answer("/qapps/clientConfig", ""))
-            .flatten()
-            .and_then(|config| comms_root_in(&config.body))
-            .unwrap_or_else(|| offline::DEFAULT_COMMS_ROOT.to_string());
-        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), root.clone());
-        root
+            .flatten();
+        let roots = comms_roots_in(kept.as_ref().map_or(&[], |config| &config.body));
+        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), roots.clone());
+        roots
     }
 
     /// What the account's server supports of the client's sync (its `clientApi` and features), from its kept client
@@ -297,9 +317,79 @@ impl Client {
         crate::sync::feeds::server_of(self, id)
     }
 
+    /// The oldest version the account's server takes, when this app is older ([`crate::outdated`]): by its last answer, else
+    /// by its kept client config. The account's data stays as it is, its outbox and drafts included.
+    pub fn outdated(&self, id: &str) -> Option<String> {
+        let server = moqui_lib::sync::lock(&self.accounts).get(id)?.server.clone();
+        self.proxy
+            .refused_as_older(&server)
+            .or_else(|| self.server_sync_of(id).outdated)
+    }
+
+    /// [`Self::outdated`] for what the app does by itself, which then sends and reads nothing. A server may take this version
+    /// again, and only the open app asks for its client config: one kept for an hour is asked for here first, once an hour.
+    pub(crate) fn waits_for_update(&self, account: &Account, key: &str) -> bool {
+        self.waits_for_update_at(account, key, crate::store::now_ms())
+    }
+
+    pub(crate) fn waits_for_update_at(&self, account: &Account, key: &str, now: i64) -> bool {
+        const AGAIN_MS: i64 = 60 * 60 * 1000;
+        const PATH: &str = "/qapps/clientConfig";
+        let id = &account.id;
+        if self.outdated(id).is_none() {
+            return false;
+        }
+        let is_old = |at: i64| now.saturating_sub(at) >= AGAIN_MS;
+        let kept_ms = self
+            .with_store(id, |store| store.answer(PATH, ""))
+            .flatten()
+            .map_or(0, |kept| kept.stored_ms);
+        {
+            let mut asked = moqui_lib::sync::lock(&self.asked_again);
+            if !is_old(kept_ms) || !asked.get(id).is_none_or(|at| is_old(*at)) {
+                return true;
+            }
+            asked.insert(id.clone(), now);
+        }
+        let request = crate::proxy::Request {
+            method: "GET".to_string(),
+            path: PATH.to_string(),
+            headers: vec![("Accept".to_string(), "application/json".to_string())],
+            body: Vec::new(),
+        };
+        // a refusal is noted by the proxy; a 401 is for the next request that needs the key
+        let answer = self.proxy.send_within(
+            &account.server,
+            Some(key),
+            crate::SHELL_ORIGIN,
+            request,
+            Some(Duration::from_secs(20)),
+        );
+        let config = answer
+            .ok()
+            .filter(|upstream| upstream.status == 200)
+            .and_then(|upstream| upstream.body().ok())
+            .filter(|body| serde_json::from_slice::<Value>(body).is_ok_and(|config| config["server"].is_object()));
+        if let Some(config) = config {
+            self.with_store(id, |store| {
+                offline::keep(store, offline::Kind::Shell, PATH, "", &config)
+            });
+        }
+        self.outdated(id).is_some()
+    }
+
+    /// Whether the account's server was refused at its last request because its key is not one this app was built for
+    /// ([`crate::pins`]).
+    pub fn wrong_key(&self, id: &str) -> bool {
+        let server = moqui_lib::sync::lock(&self.accounts)
+            .get(id)
+            .map(|account| account.server.clone());
+        server.is_some_and(|server| self.proxy.wrong_key(&server))
+    }
+
     /// The comms app of an account as noted in memory, never read from the store or the conf (for the main thread).
     pub fn noted_comms_root(&self, id: &str) -> Option<String> {
-        moqui_lib::sync::lock(&self.comms).get(id).cloned()
+        moqui_lib::sync::lock(&self.comms).get(id)?.first().cloned()
     }
 
     /// Forget the noted comms app of an account (it was removed).
@@ -307,12 +397,11 @@ impl Client {
         moqui_lib::sync::lock(&self.comms).remove(id);
     }
 
-    /// A client config of an account was answered by its server: its comms app noted, and the pin and local addresses
+    /// A client config of an account was answered by its server: its comms apps noted, and the pin and local addresses
     /// of its LAN path kept (`server.features.lan`, [`Routes::learn`]); a pin only from an answer over the public name
     /// (`over_lan` false: the sign-in's, or a page's request whose answer did not come on a local address).
     pub fn config_seen(&self, id: &str, body: &[u8], over_lan: bool) {
-        let root = comms_root_in(body).unwrap_or_else(|| offline::DEFAULT_COMMS_ROOT.to_string());
-        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), root);
+        moqui_lib::sync::lock(&self.comms).insert(id.to_string(), comms_roots_in(body));
         let server = moqui_lib::sync::lock(&self.accounts)
             .get(id)
             .map(|account| account.server.clone());
@@ -397,13 +486,21 @@ impl Client {
     }
 }
 
-/// `calls.appRoot` of a client config's JSON.
-fn comms_root_in(config: &[u8]) -> Option<String> {
-    let config: Value = serde_json::from_slice(config).ok()?;
-    config["calls"]["appRoot"]
+/// The comms apps of a client config's JSON: `calls.appRoot`, the default where it has none, then the others of `calls.appRoots`.
+fn comms_roots_in(config: &[u8]) -> Vec<String> {
+    let config: Value = serde_json::from_slice(config).unwrap_or_default();
+    let calls = &config["calls"];
+    let own = calls["appRoot"]
         .as_str()
         .filter(|root| !root.is_empty())
-        .map(str::to_string)
+        .unwrap_or(offline::DEFAULT_COMMS_ROOT);
+    let mut roots = vec![own.to_string()];
+    for root in calls["appRoots"].as_array().into_iter().flatten() {
+        if let Some(path) = root["path"].as_str().filter(|path| !path.is_empty() && *path != own) {
+            roots.push(path.to_string());
+        }
+    }
+    roots
 }
 
 #[cfg(test)]

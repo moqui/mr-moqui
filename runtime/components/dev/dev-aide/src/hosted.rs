@@ -21,6 +21,7 @@
 //! Compare as it does a file changed on disk. A hosted root is not loaded or run, as a worktree is not (question 19):
 //! its files are checked, never reloaded into the server.
 
+// hemp: dev-aide:outline/Repositories
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -109,12 +110,15 @@ pub(crate) fn root_of(row: &EntityValue) -> Option<Root> {
         upstream: false,
         read_only: field("readOnly") == "Y",
         developed: false,
+        developed_set: false,
         publish_branch: None,
         publish_branch_required: false,
         hosted: None,
         worktree_of: None,
         conversation_id: None,
         worktree_user_id: None,
+        discovered: false,
+        instructions_trusted: None,
         hosted_branch: Some(HostedBranch {
             repository_id,
             branch,

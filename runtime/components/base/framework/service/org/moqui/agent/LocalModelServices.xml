@@ -34,6 +34,8 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="builtIn" type="Boolean"/>
             <parameter name="running" type="Boolean"/>
             <parameter name="engineText"/>
+            <parameter name="heldText"><description>How the system holds the running helper to its directories and from new
+                sockets; none while no helper runs, or from an older one.</description></parameter>
             <parameter name="downloadPolicy"/>
             <parameter name="modelsLocation"/>
             <parameter name="modelRootsText"/>
@@ -44,10 +46,12 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="installedList" type="List"/>
             <parameter name="catalogList" type="List"/>
             <parameter name="scriptList" type="List"/>
+            <parameter name="deviceList" type="List"/>
             <parameter name="featureList" type="List"/>
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="add" noun="LocalModel" type="rust" location="moqui_llm::local::admin::add_local_model" outside-effect="process">
         <description>A model added from disk (D13): a directory or weight file under ml@models-location or
             ml@model-roots (refused elsewhere, symbolic links resolved), a mode and the script that runs it: a
@@ -87,6 +91,7 @@ along with this software (see the LICENSE.md file). If not, see
         </out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="download" noun="LocalModel" type="rust" location="moqui_llm::local::admin::download_local_model"
             transaction="ignore" outside-effect="resource">
         <description>Starts the download of a catalog model in the background, its progress on the page; a failed
@@ -109,6 +114,7 @@ along with this software (see the LICENSE.md file). If not, see
         <out-parameters><parameter name="removedText"/></out-parameters>
     </service>
 
+    <!-- hemp: framework:process/ServeModel -->
     <service verb="load" noun="LocalModel" type="rust" location="moqui_llm::local::admin::load_local_model"
             transaction="ignore" outside-effect="process">
         <description>Loads a built-in model for the next caller (a session opened and let go), within its fit; refused
@@ -121,6 +127,15 @@ along with this software (see the LICENSE.md file). If not, see
         <description>Unloads the idle sessions of a built-in model; a busy one stays until its caller lets it go.</description>
         <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
         <out-parameters><parameter name="unloaded" type="Integer"/></out-parameters>
+    </service>
+
+    <service verb="check" noun="LocalModelFiles" type="rust" location="moqui_llm::local::admin::check_local_model_files"
+            transaction="ignore" outside-effect="process">
+        <description>Reads the files of a catalog model whole and compares them with the catalog's SHA-256 (also
+            ML_MODEL_ADMIN), as a load does with those that changed since they were checked. An error names those that
+            are not the catalog's; nothing is removed.</description>
+        <in-parameters><parameter name="localModelId" required="true"/></in-parameters>
+        <out-parameters><parameter name="checkedText"/></out-parameters>
     </service>
 
     <service verb="store" noun="LocalModelSettings" type="rust" location="moqui_llm::local::admin::store_local_model_settings" outside-effect="process">
@@ -164,6 +179,10 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="installed" type="Boolean"/>
             <parameter name="loaded" type="Boolean"/>
             <parameter name="appliedText"/>
+            <parameter name="checkedText"><description>When its files were last checked; empty where they are not here.</description></parameter>
+            <parameter name="variantList" type="List"/>
+            <parameter name="activeText"/>
+            <parameter name="comparisonText"/>
             <parameter name="settingList" type="List"/>
             <parameter name="placesItself" type="Boolean"/>
             <parameter name="planList" type="List"/>
@@ -216,12 +235,14 @@ along with this software (see the LICENSE.md file). If not, see
             never the runtime directory, above it or in it other than in the models location, nor another model's
             files location. Whether it is a mount point (another disk's) is recorded as filesMounted: while nothing is
             mounted on it, it is refused. The files are checked against the catalog's hashes there as in the store, and
-            a download writes there. The engine takes it at once, and a change of what the helper reads restarts it
+            filesInPlace Y uses the files read-only, with Remove detaching the reference. N allows downloads and
+            removal of matching catalog files there. The engine takes it at once, and a change of what the helper reads restarts it
             (its loaded models load again at their next use). Refuses a model in no catalog and one being
             downloaded.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
             <parameter name="filesLocation"/>
+            <parameter name="filesInPlace"/>
         </in-parameters>
         <out-parameters>
             <parameter name="filesLocation"/>
@@ -236,8 +257,9 @@ along with this software (see the LICENSE.md file). If not, see
             embedder embeds text (a text a line) and answers its dimensions and the first values of a vector; a
             classifier classifies text among labels (comma or line separated); speech to text transcribes audioFile (WAV
             or Ogg Opus); text to speech speaks text, kept as a WAV at audioLocation (one per user, under the runtime);
-            a chat model answers text as a message (at most 128 tokens, no thinking) with its reply, the time to its
-            first token and its tokens a second. The rate (texts/s, times real time or tokens/s) is kept per model and
+            a chat model answers text as a message (128 tokens without thinking, or 4096 including low effort reasoning for Glimmer) with its reply, the time to its
+            first token and its tokens a second; an image model makes an image of text, kept as a PNG at imageLocation (one
+            per user too). The rate (texts/s, times real time, tokens/s or steps/s) is kept per model and
             device in LlmLocalModelSpeed.</description>
         <in-parameters>
             <parameter name="localModelId" required="true"/>
@@ -257,6 +279,7 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="transcript"/>
             <parameter name="audioSeconds" type="Double"/>
             <parameter name="audioLocation"/>
+            <parameter name="imageLocation"/>
             <parameter name="reply"/>
             <parameter name="firstTokenMs" type="Integer"/>
         </out-parameters>

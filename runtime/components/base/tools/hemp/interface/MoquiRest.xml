@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<system-interface title="Moqui REST API" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>What programs may ask of the framework's own services. Each call has the rights of the account
+        whose key it brings; an application's REST API is its own.</description>
+    <link type="designs" ref="story/LookUpDefinitions#ag8ru" pin="854fffd4"/>
+    <link type="designs" ref="framework:story/SystemMessages#auak5" pin="b542cc96"/>
+    <link type="designs" ref="framework:story/Reporting#azhd4" pin="15e8564e"/>
+    <link type="designs" ref="framework:story/Reporting#auvai" pin="c5613305"/>
+    <link type="designs" ref="framework:story/GitHosting#ah6ro" pin="2cf87d42"/>
+    <link type="designs" ref="framework:story/GitHosting#ai69z" pin="94c7f5a6"/>
+    <link type="designs" ref="framework:story/GitHosting#a75tb" pin="41c99c76"/>
+    <link type="designs" ref="framework:story/PrintAndConvert#a83io" pin="25c68b50"/>
+    <link type="implements" artifact="rest:/moqui"/>
+    <format>JSON</format>
+    <transport>REST over HTTPS at /rest/s1/moqui, with a sign-in or a key; a key may be limited to one kind of work,
+        such as git or terminals.</transport>
+</system-interface>

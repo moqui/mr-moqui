@@ -22,6 +22,7 @@ const appGroupId = "SPEC_CAP_APP"
 const otherAppGroupId = "SPEC_CAP_OTHER_APP"
 const setId = "SPEC_CAP_ORG"
 const otherSetId = "SPEC_CAP_OTHER_SET"
+const includedSetId = "SPEC_CAP_INCLUDED_SET"
 const viewPermission = "SPEC_CAP_VIEW"
 const editPermission = "SPEC_CAP_EDIT"
 const loosePermission = "SPEC_CAP_LOOSE_RUN"
@@ -36,6 +37,8 @@ const find = (entityName, conditions) => ec.entity.find(entityName).condition(co
 const rows = (entityName, conditions) => Array.from(find(entityName, conditions).list())
 function as(username, action) {
     ec.user.internalLoginUser(username)
+    // who they are is confirmed: an access write, an export and a backup ask (docs/security/Recent-Auth.md)
+    signedInAgo()
     ec.artifactExecution.enableAuthz()
     try {
         return action()
@@ -83,7 +86,23 @@ spec({
         make("moqui.security.ArtifactGroup", {artifactGroupId: appGroupId, description: "Spec capability app"})
         make("moqui.security.ArtifactGroup", {artifactGroupId: otherAppGroupId, description: "Spec other app"})
         make("moqui.security.EntityFilterSet", {entityFilterSetId: setId, description: "Spec organization rule"})
-        make("moqui.security.EntityFilterSet", {entityFilterSetId: otherSetId, description: "Spec other rule"})
+        // a rule of a record of its own, and that of the set it includes
+        make("moqui.security.EntityFilterSet", {entityFilterSetId: includedSetId, description: "Spec included rule"})
+        make("moqui.security.EntityFilterSet", {
+            entityFilterSetId: otherSetId,
+            description: "Spec other rule",
+            includeFilterSetId: includedSetId
+        })
+        for (const [filterSetId, entityName] of [
+            [otherSetId, "moqui.test.TestIntPk"],
+            [includedSetId, "moqui.test.TestEntity"]
+        ])
+            make("moqui.security.EntityFilter", {
+                entityFilterId: filterSetId,
+                entityFilterSetId: filterSetId,
+                entityName,
+                filterMap: "({})"
+            })
         make("moqui.security.CapabilityBundle", {
             userGroupId: bundleId,
             appName: "SpecCap",
@@ -176,7 +195,10 @@ spec({
         ])
             ec.entity.find(entityName).condition("userGroupId", "in", groups).deleteAll()
         ec.entity.find("moqui.security.UserGroup").condition("userGroupId", "in", groups).deleteAll()
-        ec.entity.find("moqui.security.EntityFilterSet").condition("entityFilterSetId", "in", [setId, otherSetId]).deleteAll()
+        // the including set before the one it includes
+        for (const filterSetId of [otherSetId, includedSetId, setId])
+            for (const entityName of ["moqui.security.EntityFilter", "moqui.security.EntityFilterSet"])
+                ec.entity.find(entityName).condition("entityFilterSetId", filterSetId).deleteAll()
         ec.entity
             .find("moqui.security.ArtifactGroup")
             .condition("artifactGroupId", "in", [appGroupId, otherAppGroupId])
@@ -366,6 +388,8 @@ feature("a row rule is bound only as a registered filter set on a registered bin
         // a binding scoped on purpose with a rule of its own is not completed, and is not listed as lacking one
         configured.allowed == false && configured.reasonCode == "SCOPE_CONFIGURED"
         scopedRules.missingCount == 0 && scopedRules.ruleList[0].source == "configuration"
+        // a set holds the records of the set it includes too
+        scopedRules.ruleList[0].entityNames.join() == "moqui.test.TestEntity,moqui.test.TestIntPk"
         bound.applied == true && bound.added == 1
         replay.applied == false && replay.reasonCode == "REVISION_CHANGED"
         sets.join() == setId

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="Database Administrator looks after the database"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Schema, SQL and Database in Tools. docs/tools/Database.md.</description>
+    <activity id="ahcy1" actors="DatabaseAdministrator">
+        <action>reviews the database's version, size, settings and backup, and what can be done on it</action>
+    </activity>
+    <activity id="akeo2" actors="DatabaseAdministrator">
+        <action>reviews what runs in the database now, and who holds up whom</action>
+    </activity>
+    <activity id="akf1f" actors="DatabaseAdministrator">
+        <condition>If a statement holds up others</condition>
+        <action>cancels it, or ends its session</action>
+    </activity>
+    <activity id="a8zkf" actors="DatabaseAdministrator">
+        <action>reviews which statements take the most time</action>
+    </activity>
+    <activity id="amfve" actors="DatabaseAdministrator">
+        <condition>If a statement is slow</condition>
+        <action>reviews how the database carries it out</action>
+    </activity>
+    <activity id="au9p5" actors="DatabaseAdministrator">
+        <action>measures how long the instance's basic operations on records take</action>
+    </activity>
+    <break/>
+    <activity id="awwaz" actors="DatabaseAdministrator">
+        <action>compares the tables, indexes and keys with the entity definitions</action>
+    </activity>
+    <activity id="ab4ub" actors="DatabaseAdministrator">
+        <condition>If something is only missing</condition>
+        <action>has the missing tables, columns, indexes and keys created at once</action>
+    </activity>
+    <activity id="ajczn" actors="DatabaseAdministrator">
+        <condition>If they differ</condition>
+        <action>has the statements planned that bring them in line</action>
+    </activity>
+    <activity id="an17a" actors="DatabaseAdministrator">
+        <condition>If a table or an index has grown or aged</condition>
+        <action>has its maintenance planned</action>
+    </activity>
+    <activity id="anklb" actors="DatabaseAdministrator">
+        <action>reviews the statements of a change, and confirms them for the database they are meant for</action>
+    </activity>
+    <activity id="arf31" actors="DatabaseAdministrator">
+        <action>follows a change until it is done, and cancels it if it holds up others</action>
+    </activity>
+    <break/>
+    <activity id="a5f1c" actors="DatabaseAdministrator">
+        <action>asks the database in SQL</action>
+    </activity>
+    <activity id="athkj" actors="DatabaseAdministrator">
+        <condition>If the same question comes again</condition>
+        <action>keeps the statement, and shares it</action>
+    </activity>
+    <activity id="aou8r" actors="DatabaseAdministrator">
+        <condition>If a database outside the instance is needed</condition>
+        <action>records the connection to it, and whether changes are allowed there</action>
+    </activity>
+</process-story>

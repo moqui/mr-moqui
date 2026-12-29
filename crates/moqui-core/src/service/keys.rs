@@ -38,7 +38,7 @@ pub const ROTATE_PERMISSION: &str = "KEY_ROTATE";
 /// A version of an encryption key past this many writes is warned of: a quarter of the nonce limit of a random
 /// 96-bit nonce (about 2^32 values under one key, plans/archive/Sealed-Secrets.md §6).
 pub const WRITE_WARNING: u64 = 1 << 30;
-const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
+pub(super) const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
 pub(in crate::service) fn register(
     map: &mut BTreeMap<&'static str, crate::service::rust_services::RustServiceFn>,
@@ -59,12 +59,12 @@ fn require_any(permissions: &[&str]) -> Result<(), LibError> {
     }
 }
 
-fn now_millis() -> i64 {
+pub(super) fn now_millis() -> i64 {
     jiff::Timestamp::now().as_millisecond()
 }
 
 /// `seal@key-rotation-days`: the age past which an active version is warned of; 0 warns of none.
-fn policy_days() -> i64 {
+pub(super) fn policy_days() -> i64 {
     crate::context::conf_env::setting("seal@key-rotation-days")
         .trim()
         .parse()
@@ -95,6 +95,9 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                 .max()
                 .unwrap_or(0);
             let near_limit = encryption && busiest >= WRITE_WARNING;
+            // of the version that is still written under: only this one's count is why to rotate
+            let active_near_limit =
+                encryption && active.is_some_and(|row| row["writeCount"].as_u64().unwrap_or(0) >= WRITE_WARNING);
             let mut warnings = Vec::new();
             if overdue {
                 warnings.push(format!(
@@ -142,6 +145,7 @@ pub fn purpose_report(rows: &[serde_json::Value], now: i64, policy_days: i64) ->
                 "ageDays": age_days,
                 "overdue": overdue,
                 "nearLimit": near_limit,
+                "activeNearLimit": active_near_limit,
                 "warning": warnings.join("; "),
                 "versionList": versions.iter().map(|row| json!({
                     "keyId": row["keyId"],
@@ -218,15 +222,26 @@ pub fn emergency_ends_sessions(purpose: &str) -> bool {
 /// An audit row of a rotation, with no value: who rotated which purpose to which version, whether in an emergency, or
 /// that it failed. Logged, not failed, when it cannot be written.
 pub fn audit_rotation(facade: &EntityFacade, purpose: &str, summary: &str) {
+    audit(facade, keyring::ENTITY, "rotation", purpose, summary);
+}
+
+/// An audit row of a command an operator ran on this server's seal, keys or stored secrets, with no value: `summary`
+/// says which command, by whom and how it ended, on `subject`, a row of `entity` or the seal. Logged, not failed, when
+/// it cannot be written.
+pub fn audit_operator(facade: &EntityFacade, entity: &str, subject: &str, summary: &str) {
+    audit(facade, entity, "operator", subject, summary);
+}
+
+fn audit(facade: &EntityFacade, entity: &str, field: &str, subject: &str, summary: &str) {
     const AUDIT_LOG: &str = "moqui.entity.EntityAuditLog";
     let written = facade.transactions_for(AUDIT_LOG).and_then(|tx| {
         tx.run(TransactionAttribute::ForceNew, None, || {
             let _authz = ExecutionContext::with_current(ExecutionContext::disable_authz);
             let mut row = facade.make_value(AUDIT_LOG)?;
             row.set_sequenced_id_primary(facade)?;
-            row.set("changedEntityName", Value::string(keyring::ENTITY));
-            row.set("changedFieldName", Value::string("rotation"));
-            row.set("pkPrimaryValue", Value::string(purpose));
+            row.set("changedEntityName", Value::string(entity));
+            row.set("changedFieldName", Value::string(field));
+            row.set("pkPrimaryValue", Value::string(subject));
             row.set("newValueText", Value::string(summary));
             row.set("changedDate", Value::Timestamp(jiff::Timestamp::now()));
             if let Some(user_id) = crate::user::session::current_user_id().ok().flatten() {
@@ -237,8 +252,8 @@ pub fn audit_rotation(facade: &EntityFacade, purpose: &str, summary: &str) {
     });
     if let Err(err) = written {
         tracing::error!(
-            purpose,
-            "the audit row of a key rotation ({summary}) was not written: {err}"
+            subject,
+            "the audit row of a change of the keys or the seal ({summary}) was not written: {err}"
         );
     }
 }
@@ -332,11 +347,15 @@ fn rotate_key(
     if emergency && emergency_ends_sessions(purpose) {
         if let Some(factory) = ExecutionContext::with_current(|ec| std::sync::Arc::clone(ec.factory())) {
             match crate::user::session::end_every_session(&factory, &ring.facade) {
-                Ok((accounts, sessions)) => {
-                    out["sessionsEnded"] = json!(sessions);
-                    out["accountsEnded"] = json!(accounts);
+                Ok(ended) => {
+                    out["sessionsEnded"] = json!(ended.sessions);
+                    out["accountsEnded"] = json!(ended.accounts);
+                    out["accountsNotEnded"] = json!(ended.accounts_not_ended);
                 }
-                Err(err) => tracing::error!(error = %err, "the sessions were not ended after an emergency rotation"),
+                Err(err) => {
+                    tracing::error!(error = %err, "the sessions were not ended after an emergency rotation");
+                    out["sessionsNotEnded"] = json!(true);
+                }
             }
         }
     }

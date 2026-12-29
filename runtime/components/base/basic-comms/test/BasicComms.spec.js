@@ -20,6 +20,15 @@ function sys(run) {
         if (!wasDisabled) ec.artifactExecution.enableAuthz()
     }
 }
+// The owner removes an account through Settings. The worker rechecks the screen grant after commit.
+function removeAccount(emailAccountId) {
+    ec.artifactExecution.push(root, "AT_XML_SCREEN", "AUTHZA_VIEW", true)
+    try {
+        call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true})
+    } finally {
+        ec.artifactExecution.pop()
+    }
+}
 function render(rootLocation, path, mode, parameters) {
     let test = ec.screen.makeTest().rootScreen(rootLocation).renderMode(mode)
     if (mode === "qvt") test = test.withStaticData()
@@ -136,13 +145,13 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
         }
         // the account is this run's own: its owner deletes it, so a later run starts with no mail account again
         for (const emailAccountId of [hostedAccountId, shared.emailAccountId, remote.emailAccountId])
-            if (emailAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId, deleteLocalCopies: true}))
+            if (emailAccountId) removeAccount(emailAccountId)
         const deleteErrors = ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
         // removed now; each account and its mail are deleted after the call commits, on a service worker
         ec.factory.waitWorkerPoolEmpty(50)
         const accountLeft =sys(() => ec.entity.find("moqui.basic.email.EmailAccount").condition("emailAccountId", hostedAccountId).count())
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const internalShown = Array.from(accounts.accountList || []).some(account => account.isInternal)
         const internalSource = Array.from(providers.providerList || []).length > 0
         return {index, list, wizard, accounts, internalShown, internalSource, accountDetail, hostedAccountId, accountErrors, capabilities, setupBannerProblems, inboxLinkProblems, deleteErrors, accountLeft}
@@ -202,9 +211,66 @@ feature("a user with no party sees the mail settings, the wizard and no Internal
     }
 })
 
+feature("an .mbox file of one's own Files is imported into a folder of an account one may send from, and only there", {
+    requires: ["imap"],
+    when() {
+        const Mail = "org.moqui.mail.EmailClientServices."
+        const account = fields => sys(() => call(Mail + "create#EmailAccount", Object.assign({statusId: "EasActive", smtpHost: "127.0.0.1",
+            smtpPort: "1", smtpStartTls: "N", smtpSsl: "N"}, fields))).emailAccountId
+        const folderOf = (emailAccountId, folderKindEnumId) => sys(() => ec.entity.find("moqui.basic.email.EmailFolder")
+            .condition({emailAccountId, folderKindEnumId}).one()).emailFolderId
+        const message = name => `From x@example.invalid Mon Oct 12 10:00:00 2026\r\nFrom: x@example.invalid\r\nSubject: ${name}\r\nMessage-ID: <${name}@example.invalid>\r\n\r\nHello.\r\n\r\n`
+        // an account of another user's, which this one may only read
+        const readOnly = account({accountKindEnumId: "EakShared", emailAddress: "basic.comms.readonly@example.invalid"})
+        const owner = ec.user.userId
+        sys(() => ec.entity.makeValue("moqui.basic.email.EmailAccountUser").setSequencedIdPrimary()
+            .setAll({emailAccountId: readOnly, userId: USER, permissionEnumId: "EapRead", fromDate: ec.user.nowTimestamp}).create())
+        ec.user.internalLoginUser("basic.comms.spec")
+        const own = account({accountKindEnumId: "EakHosted", emailAddress: "basic.comms.import@example.invalid", accountName: "Spec old mail"})
+        const source = {kind: "drive", path: "old mail.mbox"}
+        source.driveId = sys(() => call("org.moqui.resource.FileServices.ensure#PersonalDrive", {})).driveId
+        const root_ = sys(() => ec.entity.find("moqui.resource.ResourceDrive").condition("driveId", source.driveId).one()).rootLocation.replace(/\/+$/, "")
+        const file = ec.resource.getLocationReference(root_ + "/" + source.path)
+        sys(() => file.putText(message("one") + message("two")))
+        const fileSource = JSON.stringify(source)
+        const archive = folderOf(own, "EfkArchive")
+        const count = () => sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailAccountId", "in", [own, readOnly]).count())
+        const post = parameters => {
+            const out = ec.screen.makeTest().rootScreen(root).render("Settings/MailAccounts/Import/importFile", parameters, "post")
+            ec.message.clearErrors()
+            return {errors: out.errorMessages.join(" | "), count: count(), output: String(out.output || "")}
+        }
+        const out = {archive, folders: [folderOf(own, "EfkInbox"), folderOf(readOnly, "EfkArchive"), folderOf(own, "EfkTrash")],
+            qvt: render(root, "Settings/MailAccounts/Import", "qvt", {lastStandalone: "-3", fileSource}),
+            tui: render(root, "Settings/MailAccounts/Import", "tui", {lastStandalone: "-3", fileSource}), opened: count(),
+            refused: post({fileSource, emailFolderId: folderOf(readOnly, "EfkArchive")}),
+            gone: post({fileSource: JSON.stringify({...source, path: "none.mbox"}), emailFolderId: archive}),
+            imported: post({fileSource, emailFolderId: archive}), again: post({fileSource, emailFolderId: archive}),
+            inArchive: sys(() => ec.entity.find("moqui.basic.email.EmailMessage").condition("emailFolderId", archive).count())}
+        sys(() => file.delete())
+        removeAccount(own)
+        assert.ok(ec.user.internalLoginUser("john.doe"))
+        assert.ok(ec.user.userId === owner)
+        removeAccount(readOnly)
+        ec.message.clearErrors()
+        ec.factory.waitWorkerPoolEmpty(50)
+        return out
+    },
+    then({archive, folders, qvt, tui, opened, refused, gone, imported, again, inArchive}) {
+        // each names the file and offers the folders of the user's own account, its Archive chosen
+        [qvt, tui].every(({errors, broken, output}) => errors === "" && !broken && output.includes("old mail.mbox · ") && output.includes("Spec old mail · Archive"))
+        qvt.output.includes(archive) && qvt.output.includes(folders[0]) && !qvt.output.includes(folders[1]) && !qvt.output.includes(folders[2])
+        opened == 0
+        refused.errors.includes("You may not change the mail") && refused.count == 0
+        gone.errors == "This file is not there, or you may not open it." && gone.count == 0
+        imported.errors == "" && imported.count == 2 && inArchive == 2
+        again.errors == "" && again.count == 2
+    }
+})
+
 feature("the user search finds active people by name and leaves out disabled and system accounts", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const byName = sys(() => call("org.moqui.comms.CommsServices.search#Users", {term: "basic comms"})).userList
         const agent = sys(() => call("org.moqui.comms.CommsServices.search#Users", {term: "_agent"})).userList
         return {byName, agent}
@@ -220,7 +286,7 @@ feature("the user search finds active people by name and leaves out disabled and
 // org.moqui.chat.ChatPushServices.filter#RingUsers), kept beside the hours in Settings, Chat (its qvt render)
 feature("the do not disturb allowed list keeps users, not oneself, and Settings Chat lists them by name", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         // the screen's transitions call these as the user (the screen's grant); here directly
         const store = (action, userId) => {
             try {
@@ -245,6 +311,8 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
         const meshKey = "b1c2d3e4f5a6" + "0".repeat(52)
         const mesh = sys(() => {
             ec.entity.find("moqui.chat.ChatAddress").condition("externalKey", meshKey).condition("thruDate", null).updateAll({thruDate: ec.user.nowTimestamp})
+            // a code is made after the user confirmed who they are
+            call("org.moqui.sso.RecentAuthServices.reauthenticate#User", {password: "moqui"})
             const code = call("org.moqui.chat.MeshServices.create#LinkCode", {}).linkCode
             return call("org.moqui.chat.MeshServices.link#Address", {externalKey: meshKey, addressName: "Spec handheld", linkCode: code})
         })
@@ -286,7 +354,7 @@ feature("the do not disturb allowed list keeps users, not oneself, and Settings 
 // its counts, a device with pushes of the last day not acknowledged first and marked (its qvt render)
 feature("Push Health lists each device with its counts and marks one that acknowledges whose pushes went unacknowledged", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const now = Number(ec.user.nowTimestamp)
         sys(() => {
             if (!ec.entity.find("moqui.security.UserPermission").condition("userPermissionId", "PushHealthAdmin").count())
@@ -303,7 +371,7 @@ feature("Push Health lists each device with its counts and marks one that acknow
                     pushProviderEnumId: provider, endpoint: "bc-spec-" + id, endpointHash: "bc-spec-hash-" + id, platform: "android",
                     sentCount: 3, ackedCount: acked, failedCount: 1, lastPushDate: new Date(now - 3600000)}).create()
                 ec.entity.makeValue("moqui.chat.PushOutbox").setAll({pushOutboxId: id + "_PUSH", webPushSubscriptionId: id, userId: USER,
-                    chatRoomId: "BC_SPEC_ROOM", eventSeq: 1, kindEnumId: "PokMessage", statusEnumId: "PosSent", createdDate: new Date(now - 3600000),
+                    chatRoomId: "BC_SPEC_ROOM", eventSeq: 1, kindEnumId: "PokMessage", statusId: "PosSent", createdDate: new Date(now - 3600000),
                     sentDate: new Date(now - 3600000)}).create()
             }
         })
@@ -343,7 +411,7 @@ feature("a hook no app the caller may open declares is unavailable and a hook na
         }
         refused += ec.message.hasError() ? ec.message.errorsString : ""
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {none, refused}
     },
     then({none, refused}) {
@@ -355,8 +423,9 @@ feature("a hook no app the caller may open declares is unavailable and a hook na
 
 feature("an app that mounts BasicComms shows its screens with its extensions under both mounts, and one Comms in the launcher", {
     when() {
-        login("john.doe")
         if (!bossInstalled) return {skip: true}
+        // Exercise both mounts with the ordinary app grants, without loading every admin app in shellData.
+        assert.ok(ec.user.internalLoginUser("basic.comms.spec"))
         const own = render(root, "Settings/Index", "qvt", {})
         const app = render("component://mr-boss/screen/Comms.xml", "Settings/Index", "qvt", {})
         const shell = JSON.parse(String(ec.screen.makeTest().rootScreen(webroot).render("shellData", {}, null).output || "{}"))
@@ -365,23 +434,54 @@ feature("an app that mounts BasicComms shows its screens with its extensions und
             sys(() =>
                 call("org.moqui.ui.ShellServices.call#Providers", {hook: "inbox-source", parameters: {operation: "accounts"}})
             ) || {}
-        return {own, app, appNames, inbox}
+        const openers = (shell.apps || []).flatMap(found => found.providers?.fileOpeners || [])
+        return {own, app, appNames, inbox, openers}
     },
-    then({skip, own, app, appNames, inbox}) {
+    then({skip, own, app, appNames, inbox, openers}) {
         skip || own.status == 200
         skip || app.status == 200
         // the extension applies by screen location, so through either mount
         skip || own.output.includes("Reading and keys")
         skip || app.output.includes("Reading and keys")
         skip || (appNames.includes("Comms") && !appNames.includes("BasicComms"))
+        // a mail file, an event's file and a picture have a screen each to be opened with
+        skip || openers.filter(one => one.name === "mail").map(one => [one.url, one.dialog, one.extensions]) ==
+            [["/qapps/Comms/Settings/MailAccounts/Import", true, ["eml", "mbox"]]]
+        skip || openers.some(one => one.name === "calendar" && one.extensions.includes("ics"))
+        skip || openers.filter(one => one.name === "board").map(one => [one.url, one.dialog, one.extensions.includes("heic") && one.extensions.includes("mmd")]) ==
+            [["/qapps/Comms/Boards/Board", false, true]]
         skip || inbox.results.map(result => result.sourceId).includes("boss.internal")
         skip || inbox.failedParts.length == 0
     }
 })
 
+feature("a phone of one's own is added after a recent sign-in: the page answers who has none with what it asks by, and the terminal says so", {
+    when() {
+        const previousUser = ec.user.username || "john.doe"
+        const phones = () => Number(sys(() => ec.entity.find("moqui.call.SipDevice").condition("userId", USER).count()))
+        ec.user.logoutUser()
+        ec.user.internalLoginUser("basic.comms.spec")
+        const before = phones()
+        const out = ec.screen.makeTest().rootScreen(root).render("Settings/PhoneDevices/add", {name: "Desk"}, "post")
+        ec.message.clearErrors()
+        const asked = {answer: out.jsonObject, header: out.header("X-Moqui-Reauth"), added: phones() - before}
+        const terminal = render(root, "Settings/PhoneDevicesTui", "tui", {})
+        ec.user.internalLoginUser(previousUser)
+        return {asked, terminal}
+    },
+    then({asked, terminal}) {
+        asked.answer.reasonCode == "reauthRequired"
+        asked.answer.errors.includes("Confirm it is you")
+        asked.header == "required"
+        asked.added == 0
+        terminal.status == 200 && !terminal.broken
+        terminal.output.includes("Confirm it is you")
+    }
+})
+
 feature("the System Voice screens render in qvt and tui through the System app, and History has Call a number", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const systemRoot = "component://tools/screen/System.xml"
         // a row in each list, so the row dialogs render too
         const voice = (name, parameters) => sys(() => ec.service.sync().name("org.moqui.call.VoiceServices." + name).parameters(parameters).call()) || {}
@@ -457,7 +557,7 @@ feature("the System Voice screens render in qvt and tui through the System app, 
         ec.user.internalLoginUser("basic.comms.spec")
         const queuesQvt = render(root, "Calls/Queues", "qvt", {})
         const queuesTui = render(root, "Calls/Queues", "tui", {})
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         sys(() => {
             ec.entity.find("moqui.call.CallQueueAgent").condition("callQueueId", queue.callQueueId).deleteAll()
             ec.entity.find("moqui.call.CallQueue").condition("callQueueId", queue.callQueueId).deleteAll()
@@ -521,7 +621,7 @@ feature("Chat apps gives the XMPP settings, lists the app passwords and offers a
         const off = withConf("xmpp-server@enabled", "false", () => withConf("xmpp-server@domain", "moqui.local", () =>
             render(root, "Settings/ChatApps", "tui", {})))
         sys(() => ec.entity.find("moqui.security.UserAppPassword").condition("userId", USER).deleteAll())
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {served, off}
     },
     then({served, off}) {
@@ -621,7 +721,7 @@ feature("out of office retains user-zone date strings and supplies instants to t
             checkFormDates(cleared)
             // TUI can edit dates and subject, but deliberately omits the read-only HTML fields. Exercise the actual
             // transition's preparation with real services; the one QVT template/actions render above remains enough.
-            const prepare = /<transition name="storeReply">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
+            const prepare = /<transition name="storeReply" method="post">[\s\S]*?<script><!\[CDATA\[([\s\S]*?)\]\]><\/script>/.exec(source)[1]
             const parameters = {emailAccountId, enabled:"N", fromDate:"2026-11-08 09:00", thruDate:"2026-11-09 09:00",
                 subject:"Read-only body fixture", replyOncePerDays:"4"}
             assert.equal(settings("store#OutOfOffice", Object.assign({}, parameters, {
@@ -653,7 +753,7 @@ feature("out of office retains user-zone date strings and supplies instants to t
         } finally {
             ec.message.clearErrors()
             // the fixture account goes with this run, deleted by its owner while still signed in
-            if (fixtureAccountId) sys(() => call("org.moqui.mail.EmailClientServices.delete#EmailAccount", {emailAccountId: fixtureAccountId, deleteLocalCopies: true}))
+            if (fixtureAccountId) removeAccount(fixtureAccountId)
             ec.message.clearErrors()
             ec.user.internalLoginUser(previousUser)
         }
@@ -673,7 +773,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
             otherErrors = String(err.message || err)
         }
         ec.message.clearErrors()
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         return {mine, otherErrors}
     },
     then({mine, otherErrors}) {
@@ -688,7 +788,7 @@ feature("the framework's shell counts give the user's unread mail, chat and miss
 // which it says); and System, Voice, Trunks started from JMP's preset (UDP, plain RTP, registering, port 5008)
 feature("the JMP account screen says when federation cannot ask JMP, and the Trunks add dialog starts from a profile's preset", {
     when() {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
         const john = ec.user.userId
         const bridge = "BC_SPEC_JMP"
         sys(() => {

@@ -45,12 +45,14 @@
 
 pub mod conditional;
 mod direct;
+mod latest;
 pub mod lock;
 mod membership;
 #[cfg(all(test, feature = "cluster-tls"))]
 mod tests;
 
 pub use direct::{for_this_member, send_to, DIRECT_LIMIT};
+pub use latest::send_latest;
 pub use membership::{cluster_detected, on_membership, MembershipHook};
 
 use std::collections::{HashMap, VecDeque};
@@ -94,6 +96,7 @@ const MEMBER_COLUMNS: &[&str] = &[
     "edgeLinkUrl",
     "edgeMemberKey",
     "mailAddresses",
+    "lanPin",
 ];
 const DEFAULT_PORT: u16 = 8444;
 const RETRIES: u32 = 3;
@@ -159,6 +162,9 @@ pub(crate) struct ClusterState {
     /// The messages for one member each ([`send_to`]), and their thread.
     direct: Mutex<direct::DirectQueue>,
     direct_ready: Condvar,
+    /// What waits for each member by its address, the newest of each key ([`send_latest`]), and their threads.
+    latest: Mutex<latest::LatestQueues>,
+    latest_ready: Condvar,
 }
 
 /// The messages waiting for the sender thread, and whether that thread is running.
@@ -379,6 +385,8 @@ impl ClusterState {
             heartbeat_every: Mutex::new(None),
             direct: Mutex::new(direct::DirectQueue::default()),
             direct_ready: Condvar::new(),
+            latest: Mutex::new(latest::LatestQueues::new()),
+            latest_ready: Condvar::new(),
         }
     }
 
@@ -472,10 +480,27 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
         .entity()
         .ok_or_else(|| Error::new("the entity facade is not installed"))?;
     let instance_id = ensure_instance_id(factory)?;
-    let fingerprints = configured_fingerprints()?;
+    let fingerprints = configured_fingerprints().map_err(|err| {
+        // the certificate is a stored secret by default: with a seal from before a new root key none of them opens, and
+        // one a restored database holds from before is refused until an operator takes it
+        crate::seal::keyring::ring()
+            .and_then(|ring| {
+                crate::seal::keyring::earlier_seal(&ring.keeper, &facade)
+                    .or_else(|| crate::seal::secrets::refused(&ring.keeper, &facade, "cluster-member@tls-cert"))
+                    .or_else(|| crate::seal::secrets::refused(&ring.keeper, &facade, "cluster-member@tls-key"))
+            })
+            .unwrap_or(err)
+    })?;
     let base_url = cluster_base_url(factory)?;
+    if notify_is_not_used(factory) {
+        tracing::warn!(
+            "cluster-member@transport is notify, and cluster-member@base-url {base_url} makes the other members use that \
+             address and not Postgres NOTIFY: leave base-url empty for NOTIFY"
+        );
+    }
     reject_peer_mismatch(&facade, factory, &instance_id, &fingerprints)?;
     warn_ssh_key_mismatch(&facade, factory, &instance_id);
+    crate::watch::share_hash_key(&facade);
     let member = Member {
         instance_id: instance_id.clone(),
         base_url,
@@ -489,12 +514,16 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) -> Result<(), Error> {
             .to_string(),
         edge_member_key: env::get_prop_or_env(EDGE_MEMBER_KEY_PROPERTY),
         mail_addresses: mail_addresses(),
+        lan_pin: None,
     };
     write_member(&facade, &member)?;
     // a row a previous run of this member left says what its listeners did then: none until the first heartbeat
     // (plans/archive/Runtime-Config.md §3.6); a member table without the column is logged once and the start goes on
     if let Err(err) = write_summary(&facade, &instance_id, None) {
         warn_summary_once(&ClusterState::of(factory), &instance_id, &err);
+    }
+    if let Some(ring) = crate::seal::keyring::ring() {
+        crate::seal::keyring::member_started(&ring.keeper, &facade, &instance_id);
     }
     let state = ClusterState::of(factory);
     *lock(&state.member) = Some(member);
@@ -626,6 +655,8 @@ pub fn recover_missed(factory: Option<&ExecutionContextFactory>, facade: &Entity
     // a keyring notice lost in the gap: the keys held here are read again (plans/archive/Sealed-Secrets.md §3.4)
     crate::seal::keyring::reload_notice();
     let cleared = crate::entity::cache::clear_all_list_caches(facade).map_err(Error::from);
+    // and so may a change of a record a tab here shows
+    facade.watches().all_changed();
     if let Some(factory) = factory {
         // an edge cluster member's host table and what it built from the replicated copies (plans/archive/Edge-Node2.md §4.6)
         crate::edge::cluster_state::recovered(factory, facade);
@@ -754,6 +785,11 @@ pub fn has_live_peers(factory: &ExecutionContextFactory) -> bool {
     !lock(&ClusterState::of(factory).peers).urls.is_empty()
 }
 
+/// The addresses of those members, as the heartbeat last read them; one for all that listen on Postgres `NOTIFY`.
+pub(crate) fn peer_addresses(factory: &ExecutionContextFactory) -> Vec<String> {
+    lock(&ClusterState::of(factory).peers).urls.clone()
+}
+
 /// Whether `instance_id` is a live member of this factory's cluster (its heartbeat within the window): an edge node
 /// that names a member's id is refused (plans/archive/Edge-Node.md §5.4).
 ///
@@ -770,6 +806,37 @@ pub fn is_live_member(
     Ok(load_members(facade)?
         .iter()
         .any(|member| member.instance_id == instance_id && is_live(member.heartbeat, now, window)))
+}
+
+/// This member's id in the cluster `facade`'s factory started, none when it started none.
+pub fn member_id(facade: &EntityFacade) -> Option<String> {
+    linked_state(facade)
+        .map(|state| state.instance_id())
+        .filter(|id| !id.is_empty())
+}
+
+/// Milliseconds since the last heartbeat of member `instance_id` by the database's clock, once it is no longer live;
+/// none while it is, or when `facade` is in no cluster. A dead member's row is deleted after [`DEAD_WINDOWS`] windows,
+/// so one with no row has been gone for at least that long.
+///
+/// # Errors
+///
+/// When the member rows cannot be read.
+pub fn member_gone_millis(facade: &EntityFacade, instance_id: &str) -> Result<Option<i64>, Error> {
+    let Some(factory) = linked_state(facade).and_then(|state| lock(&state.factory).upgrade()) else {
+        return Ok(None);
+    };
+    let (now, window) = (db_now(facade), window_millis(&factory));
+    let row = load_members(facade)?
+        .into_iter()
+        .find(|member| member.instance_id == instance_id);
+    Ok(match row {
+        Some(member) if is_live(member.heartbeat, now, window) => None,
+        Some(LoadedMember {
+            heartbeat: Some(stamp), ..
+        }) => Some(now.saturating_sub(stamp).max(0)),
+        _ => Some(window.saturating_mul(DEAD_WINDOWS)),
+    })
 }
 
 /// One member of this factory's cluster as an edge node is told it (plans/archive/Edge-Node2.md §4.4): its id, how long ago
@@ -934,7 +1001,7 @@ fn publish_invalidation(facade: &EntityFacade, message: &TopicMessage, to_peers:
 /// One self-signed pair. Both values are standard base64 of DER, one line each.
 #[cfg(feature = "cluster-tls")]
 pub(crate) fn generate_cert_pair() -> Result<(String, String), Error> {
-    let key = rcgen::KeyPair::generate().map_err(cert_err)?;
+    let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).map_err(cert_err)?;
     let mut params = rcgen::CertificateParams::new(vec!["moqui-cluster".to_string()]).map_err(cert_err)?;
     let mut name = rcgen::DistinguishedName::new();
     name.push(rcgen::DnType::CommonName, "moqui-cluster");
@@ -994,6 +1061,9 @@ struct Member {
     edge_member_key: String,
     /// The addresses this member's mail leaves from ([`mail_addresses`]), read at start as `edge@link-url` is.
     mail_addresses: String,
+    /// The pin of the key this member presents to the apps on a local address, empty with its LAN path off; none until
+    /// the host said ([`set_lan_pin`]), and the row then keeps what it has.
+    lan_pin: Option<String>,
 }
 
 /// The property that names where a local node dials this member of an edge cluster (plans/archive/Edge-Node2.md §4.6).
@@ -1045,6 +1115,58 @@ pub fn set_edge_member_key(factory: &ExecutionContextFactory, fingerprint: &str)
             member.instance_id
         );
     }
+}
+
+/// Publish `pin`, the SHA-256 of the key this member presents to the apps on a local address (hex; empty with its LAN
+/// path off), on its member row, for the list of pins the client config gives an app ([`lan_pins`]). The host calls it
+/// once its LAN path started or stayed off. A row that cannot be written is logged; the next registration writes it.
+pub fn set_lan_pin(factory: &ExecutionContextFactory, pin: &str) {
+    let state = ClusterState::of(factory);
+    // one rewrite at a time, as [`refresh_member`]'s
+    let _one = lock(&state.rewrite);
+    let member = {
+        let mut kept = lock(&state.member);
+        let Some(member) = kept.as_mut() else {
+            return;
+        };
+        if member.lan_pin.as_deref() == Some(pin) {
+            return;
+        }
+        member.lan_pin = Some(pin.to_string());
+        member.clone()
+    };
+    let Some(facade) = factory.entity() else {
+        return;
+    };
+    // the database's clock, as the heartbeat writes it
+    let member = Member {
+        heartbeat: millis_value(db_now(&facade)),
+        ..member
+    };
+    if let Err(err) = write_member(&facade, &member) {
+        tracing::error!(
+            "cluster member {}: the pin of its LAN path was not published: {err}",
+            member.instance_id
+        );
+    }
+}
+
+/// The pins of the keys the members of this factory's cluster present to the apps on a local address, each once, by
+/// their rows. A member that is starting again, or whose heartbeat fell behind, still counts: its row goes only
+/// [`DEAD_WINDOWS`] liveness windows after its last heartbeat.
+///
+/// # Errors
+///
+/// When the member rows cannot be read.
+pub fn lan_pins(factory: &ExecutionContextFactory, facade: &EntityFacade) -> Result<Vec<String>, Error> {
+    let own = lock(&ClusterState::of(factory).member).clone();
+    let mut pins: Vec<String> = Vec::new();
+    for member in load_members(facade)? {
+        if same_material(&member, own.as_ref()) && !member.lan_pin.is_empty() && !pins.contains(&member.lan_pin) {
+            pins.push(member.lan_pin);
+        }
+    }
+    Ok(pins)
 }
 
 /// Write this member's row again with its base URL and SSH host key as they are now: the host calls it after its SSH
@@ -1203,6 +1325,17 @@ fn cluster_base_url(factory: &ExecutionContextFactory) -> Result<String, Error> 
         format!("https://127.0.0.1:{}", cluster_port(factory)?)
     };
     Ok(trim_base(&url))
+}
+
+/// Whether the other members reach this one over Postgres NOTIFY: by the address its row has, which a
+/// `cluster-member@base-url` set beside the transport `notify` makes another.
+pub(crate) fn reached_by_notify(factory: &ExecutionContextFactory) -> bool {
+    cluster_base_url(factory).is_ok_and(|url| url.starts_with(NOTIFY_BASE_URL))
+}
+
+/// Whether a `cluster-member@base-url` keeps the members from the transport `notify`, which is set.
+fn notify_is_not_used(factory: &ExecutionContextFactory) -> bool {
+    crate::context::conf_env::setting("cluster-member@transport") == "notify" && !reached_by_notify(factory)
 }
 
 fn cluster_port(factory: &ExecutionContextFactory) -> Result<u16, Error> {
@@ -1800,6 +1933,7 @@ struct LoadedMember {
     edge_link_url: String,
     edge_member_key: String,
     mail_addresses: String,
+    lan_pin: String,
 }
 
 fn load_members(facade: &EntityFacade) -> Result<Vec<LoadedMember>, Error> {
@@ -1826,6 +1960,7 @@ fn member_from_row(row: &DbRow) -> LoadedMember {
         edge_link_url: row_text(row, "edgeLinkUrl"),
         edge_member_key: row_text(row, "edgeMemberKey"),
         mail_addresses: row_text(row, "mailAddresses"),
+        lan_pin: row_text(row, "lanPin"),
     }
 }
 
@@ -1855,27 +1990,15 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
     let _authz = entered_authz();
     let fields: Vec<FieldRef> = MEMBER_COLUMNS.iter().copied().map(FieldRef::new).collect();
     let by_id = Condition::equals("instanceId", Value::string(&member.instance_id));
+    let mut updated = MEMBER_COLUMNS[1..].to_vec();
+    if member.lan_pin.is_none() {
+        updated.retain(|column| *column != "lanPin");
+    }
     let (select_sql, insert_sql, update_sql) = facade
         .with_entity(MEMBER, |entity, dialect, _| {
             let select_sql = sql_select(entity, dialect, &fields, Some(&by_id), &[], LimitOffset::default())?.sql;
             let insert_sql = sql_insert(entity, dialect, MEMBER_COLUMNS)?;
-            let update_sql = sql_update(
-                entity,
-                dialect,
-                &[
-                    "clusterBaseUrl",
-                    "heartbeat",
-                    "sessionKeyHash",
-                    "certHash",
-                    "sshHostKeyHash",
-                    "binaryVersion",
-                    "edgeLinkUrl",
-                    "edgeMemberKey",
-                    "mailAddresses",
-                ],
-                Some(&by_id),
-            )?
-            .sql;
+            let update_sql = sql_update(entity, dialect, &updated, Some(&by_id))?.sql;
             Ok((select_sql, insert_sql, update_sql))
         })
         .map_err(Error::from)?;
@@ -1891,19 +2014,11 @@ fn write_member(facade: &EntityFacade, member: &Member) -> Result<(), Error> {
         Value::string(&member.edge_link_url),
         Value::string(&member.edge_member_key),
         Value::string(&member.mail_addresses),
+        Value::string(member.lan_pin.as_deref().unwrap_or_default()),
     ];
-    let update_params = vec![
-        Value::string(&member.base_url),
-        member.heartbeat.clone(),
-        Value::string(&member.session_fp),
-        Value::string(&member.cert_fp),
-        Value::string(&member.ssh_fp),
-        Value::string(&member.version),
-        Value::string(&member.edge_link_url),
-        Value::string(&member.edge_member_key),
-        Value::string(&member.mail_addresses),
-        instance.clone(),
-    ];
+    // the update's values in the columns' order, then the row's key
+    let mut update_params = insert_params[1..=updated.len()].to_vec();
+    update_params.push(instance.clone());
     let tx = facade.transactions_for(MEMBER).map_err(Error::from)?;
     with_reserve_tx(&tx, |conn| {
         let rows = conn.query(&select_sql, &[instance])?;

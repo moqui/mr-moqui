@@ -389,6 +389,28 @@ feature("a stale revision is 409, and a revoked share is refused at the next req
     }
 })
 
+feature("an archive registered in a drive that holds it no more is refused until it is registered again", {
+    when() {
+        const row = layerRow(layers.drive)
+        const read = userId => source(userId, layers.drive, row.sourceRevision, "bytes=0-126").status
+        const root = rootLocation => ec.entity.makeValue("moqui.resource.ResourceDrive").setAll({driveId: DRIVE, rootLocation}).update()
+        const before = {holder: read(HOLDER), other: read(OTHER)}
+        root(ROOT + "-elsewhere")
+        let moved = null
+        try {
+            moved = {holder: read(HOLDER), other: read(OTHER)}
+        } finally {
+            root(ROOT)
+        }
+        return {before, moved, after: read(HOLDER)}
+    },
+    then({before, moved, after}) {
+        before.holder == 206 && before.other == 403
+        moved.holder == 403 && moved.other == 403
+        after == 206
+    }
+})
+
 feature("the tile transition answers a holder a tile with its ETag, and refuses a non-holder and a stale revision", {
     when() {
         const row = layerRow(layers.drive)

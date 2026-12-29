@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User reads and sorts mail"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Details the activity inbox of Communicate. How mail comes from the provider is in
+        framework:story/Mail. docs/tools/Comms.md.</description>
+    <activity id="atotj" actors="framework:User">
+        <action>sees what is unread, in all accounts together or in one</action>
+    </activity>
+    <activity id="a4b08" actors="framework:User">
+        <action>reads a conversation with its files and pictures</action>
+    </activity>
+    <activity id="avy26" actors="framework:User">
+        <action>finds messages by their words, people, dates or files, and keeps a search for later</action>
+    </activity>
+    <activity id="ap8c5" actors="framework:User">
+        <action>moves conversations to folders, labels them or archives them</action>
+    </activity>
+    <activity id="as5vx" actors="framework:User">
+        <condition>If it can wait</condition>
+        <action>puts a conversation away until a day they choose, or marks it to come back to</action>
+    </activity>
+    <activity id="a29lz" actors="framework:User">
+        <action>deletes mail, and restores what was deleted by mistake</action>
+    </activity>
+    <break/>
+    <activity id="az10w" actors="framework:User">
+        <action>reports unwanted mail, or says that mail was held as unwanted by mistake</action>
+    </activity>
+    <activity id="avfjx" actors="framework:User">
+        <action>keeps a sender out</action>
+    </activity>
+    <activity id="adkzv" actors="framework:User">
+        <condition>If it came from a mailing list</condition>
+        <action>ends the mailing</action>
+    </activity>
+    <activity id="a2vc4" actors="framework:User">
+        <condition>If the message invites to an event</condition>
+        <action>answers whether they come</action>
+    </activity>
+    <activity id="au5he" actors="framework:User">
+        <action>keeps a message or its files outside the mailbox</action>
+    </activity>
+    <activity id="aqify" actors="framework:User">
+        <condition>If an application keeps records</condition>
+        <action>links a conversation to the record it is about</action>
+    </activity>
+    <activity id="ar03k" actors="framework:User">
+        <action>learns who wrote, and records them as a contact</action>
+    </activity>
+</process-story>

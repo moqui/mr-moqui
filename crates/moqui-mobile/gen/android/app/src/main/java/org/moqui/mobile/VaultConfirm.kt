@@ -3,10 +3,6 @@
 package org.moqui.mobile
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * The app's own question before the vault's device memory keeps the open key on this phone or opens it from there
@@ -52,31 +48,8 @@ object VaultConfirm {
             }
             else -> return false
         }
-        val waiting = CountDownLatch(1)
-        var yes = false
-        var shown: android.app.AlertDialog? = null
-        val main = Handler(Looper.getMainLooper())
-        main.post {
-            if (activity.isFinishing || activity.isDestroyed) {
-                waiting.countDown()
-                return@post
-            }
-            val dialog = ObscuredTouches.show(
-                android.app.AlertDialog.Builder(activity)
-                    .setTitle(title)
-                    .setMessage(text)
-                    .setPositiveButton(accept) { _, _ -> yes = true }
-                    .setNegativeButton(R.string.ask_not_now, null)
-                    .setOnDismissListener { waiting.countDown() }
-            ) { created -> LocationShare.guardWindow(created) }
-            shown = dialog
-            LocationShare.guardSend(dialog)
-        }
-        if (!waiting.await(waitS, TimeUnit.SECONDS)) {
-            main.post { shown?.dismiss() }
-            return false
-        }
-        return LocationRules.confirmed(yes, LocationShare.foreground)
+        val said = AppQuestion.ask(activity, title, text, accept, R.string.ask_not_now, waitS)
+        return LocationRules.confirmed(said == AppQuestion.Said.YES, LocationShare.foreground)
     }
 
     /** `minutes` as the dialog says it: "15 minutes", "1 hour", "8 hours 30 minutes", in the phone's language. */

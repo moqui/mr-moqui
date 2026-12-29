@@ -4,8 +4,8 @@ Part of [Agent Code](README.md). Rules: [.agents/skills/testing/SKILL.md](../../
 [docs/Build-Test.md](../../docs/Build-Test.md#the-two-suites), [docs/dev/JS-Testkit.md](../../docs/dev/JS-Testkit.md).
 
 Agent Code is framework work: the component is in `runtime/components/base/agent-code` and the crate is
-`crates/moqui-code`. Before a commit run `./moq test-framework`. While working run the specs of what changed
-(`./moq test agent-code --spec ...`, `cargo test -p moqui-code <filter>`).
+`crates/moqui-code`. While working and before a commit run the specs of what changed (`./moq test agent-code --spec ...`,
+`cargo test -p moqui-code <filter>`); `./moq test-framework` runs once, in the [full run](../../docs/Build-Test.md#the-full-run).
 
 ## 1. Where tests go
 

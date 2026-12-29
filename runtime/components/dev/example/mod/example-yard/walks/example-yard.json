@@ -1,0 +1,19 @@
+{
+    "id": "example-yard",
+    "sequence": 90,
+    "title": "Round the Example yard",
+    "about": "What a mod adds to the town",
+    "stops": [
+        {"at": "gate", "title": "Gate", "say": "This walk is a file of the example mod. It is gone when the mod is turned off."},
+        {
+            "at": "exampleyard",
+            "say": "This house stands on a lot that was a garden before. An administrator gave it to the mod.",
+            "try": {"screen": "exampleYard/Work"}
+        },
+        {
+            "at": "exampleyard",
+            "station": "bench",
+            "say": "Each plank on the bench is an example that is not done yet. The card leads to the list of exactly those."
+        }
+    ]
+}

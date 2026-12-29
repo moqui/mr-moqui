@@ -15,7 +15,8 @@
 use tauri::http::{HeaderMap, HeaderValue};
 
 use super::{
-    document_request, forwarded_on_shell, has_script_policy, page_policies, upgraded_page, PAGE_PERMISSIONS_POLICY,
+    check_key_in, document_request, forwarded_on_shell, header_policy, page_policies, upgraded_page,
+    PAGE_PERMISSIONS_POLICY,
 };
 use crate::tests::{fixture, Fixture};
 use crate::{APP_ORIGIN, SHELL_ORIGIN};
@@ -56,14 +57,57 @@ fn a_navigation_is_a_document_and_a_fetch_is_not() {
     assert!(!document_request(&headers(&[])));
 }
 
+/// A policy stays a header only when the hashes the CEF runtime adds to its `script-src` leave the page's own scripts
+/// running: not one with no script policy, nor one whose inline scripts run by `'unsafe-inline'`.
 #[test]
-fn only_a_servers_script_policy_is_kept() {
-    assert!(!has_script_policy("frame-ancestors 'none'; form-action 'self';"));
-    assert!(has_script_policy(
-        "frame-ancestors 'none'; script-src 'self' 'unsafe-eval'"
+fn a_servers_policy_is_a_header_only_when_the_runtimes_hashes_leave_it_as_it_is() {
+    assert!(!header_policy("frame-ancestors 'none'; form-action 'self';"));
+    assert!(header_policy("frame-ancestors 'none'; script-src 'self' 'unsafe-eval'"));
+    assert!(header_policy("Default-Src 'self'"));
+    assert!(!header_policy(""));
+    assert!(!header_policy("script-src 'self' 'UNSAFE-INLINE'"));
+    assert!(!header_policy(
+        "script-src 'self'; script-src-elem 'self' 'unsafe-inline'"
     ));
-    assert!(has_script_policy("Default-Src 'self'"));
-    assert!(!has_script_policy(""));
+    assert!(!header_policy("default-src 'self' 'unsafe-inline'"));
+    // the script directive decides, not the one it stands in for, nor the styles'
+    assert!(header_policy("default-src 'self' 'unsafe-inline'; script-src 'self'"));
+    assert!(header_policy("script-src 'self'; style-src 'self' 'unsafe-inline'"));
+    // a meta tag would lose the sandbox
+    assert!(header_policy("sandbox allow-scripts; script-src 'unsafe-inline'"));
+}
+
+/// The policy a server ships (MoquiDefaultConf.xml `screen-render`), in an app's window: it is in the page, not the
+/// header, so the runtime's hashes do not end its inline scripts; it comes in the head, so after the scripts the runtime
+/// puts first there; and it names no `connect-src` or `default-src`, so the page's calls to the app
+/// (`http://ipc.localhost`) go on.
+#[test]
+fn the_shipped_policy_reaches_the_page_and_leaves_the_apps_scripts_and_calls_alone() {
+    let conf = include_str!("../../../runtime/components/base/framework/conf/MoquiDefaultConf.xml");
+    let entry = conf
+        .split("<response-header ")
+        .find(|entry| entry.starts_with("type=\"screen-render\" name=\"Content-Security-Policy\""))
+        .unwrap();
+    let shipped = entry.split("value=\"").nth(1).unwrap().split('"').next().unwrap();
+    assert!(!header_policy(shipped), "{shipped}");
+    let policies = page_policies(&[shipped]);
+    for kept in [
+        "object-src 'none'",
+        "base-uri 'none'",
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'",
+    ] {
+        assert!(policies[0].contains(kept), "{kept} in {policies:?}");
+    }
+    assert!(!policies[0].contains("connect-src") && !policies[0].contains("default-src"));
+    let page = String::from_utf8(upgraded_page(
+        b"<html><head><script>app()</script></head></html>".to_vec(),
+        &policies,
+    ))
+    .unwrap();
+    assert!(
+        page.starts_with("<html><head><meta http-equiv=\"Content-Security-Policy\""),
+        "{page}"
+    );
 }
 
 /// SEC-CLI-105: a server's page in an app window gets `upgrade-insecure-requests` as a meta tag at the start of its
@@ -310,4 +354,138 @@ fn a_servers_policy_with_no_script_policy_is_kept_in_the_page() {
         page,
         "<html><head><meta http-equiv=\"Content-Security-Policy\" content=\"form-action 'self' https://sso.example.com/?a=1&amp;b=&quot;2&quot;\"><meta http-equiv=\"Content-Security-Policy\" content=\"upgrade-insecure-requests\"></head></html>"
     );
+}
+
+/// A server on a local port that answers one request with each status of `statuses`, in turn; its base URL, and the
+/// heads of the requests it got once all are answered.
+fn answering(statuses: &'static [&'static str]) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    use std::io::{Read as _, Write as _};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let heads = std::thread::spawn(move || {
+        let mut heads = Vec::new();
+        for status in statuses {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while !head.windows(4).any(|at| at == b"\r\n\r\n") {
+                match stream.read(&mut buffer).unwrap() {
+                    0 => break,
+                    read => head.extend_from_slice(&buffer[..read]),
+                }
+            }
+            let answer = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            stream.write_all(answer.as_bytes()).unwrap();
+            heads.push(String::from_utf8_lossy(&head).to_ascii_lowercase());
+        }
+        heads
+    });
+    (base, heads)
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-AUTH-1 (docs/security/proofs/clients/README.md): a 401 to a page's
+/// request with the account's key has the host check the key; the check asks the server for its client config with that
+/// key, and only its 401 forgets the key and signs the account out here. A key the server still takes, an error of the
+/// server's and a server that does not answer leave it signed in.
+#[test]
+fn a_401_checks_the_key_and_one_that_no_longer_signs_in_is_forgotten_and_signed_out() {
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = fixture("dead-key", true);
+    let at = |server: &str| {
+        let mut accounts = moqui_lib::sync::lock(state.core.accounts());
+        let mut kept = accounts.get(&account).unwrap().clone();
+        kept.server = server.to_string();
+        accounts.put(kept.clone());
+        accounts.set_current(&account);
+        kept
+    };
+    let signed_out = || moqui_lib::sync::lock(&host.signed_out).clone();
+    // the page's request: the 401 asks for the check
+    *moqui_lib::sync::lock(&host.network) = true;
+    let (base, heads) = answering(&["401 Unauthorized"]);
+    at(&base);
+    let page = get("/qapps/shell.json", &[("sec-fetch-dest", "empty")]);
+    assert_eq!(
+        super::answer(&state, "main", page, SHELL_ORIGIN, &super::NoHooks).status(),
+        401
+    );
+    assert!(heads.join().unwrap()[0].contains("login_key: the-key"));
+    assert_eq!(moqui_lib::sync::lock(&host.checked).clone(), vec![account.clone()]);
+    assert!(
+        state.core.keys().get(&account).is_some(),
+        "the 401 alone forgets nothing"
+    );
+    // the check: the key still signs in, or the server fails
+    let (base, heads) = answering(&["200 OK", "500 Internal Server Error", "403 Forbidden"]);
+    let kept = at(&base);
+    for _ in 0..3 {
+        check_key_in(&state, &kept);
+    }
+    for head in heads.join().unwrap() {
+        assert!(
+            head.starts_with("get /qapps/clientconfig ") && head.contains("login_key: the-key"),
+            "{head}"
+        );
+    }
+    // the server gone: nothing listens on its port now
+    check_key_in(&state, &kept);
+    assert_eq!(state.core.keys().get(&account).as_deref(), Some("the-key"));
+    assert!(signed_out().is_empty());
+    // the key refused
+    let (base, heads) = answering(&["401 Unauthorized"]);
+    check_key_in(&state, &at(&base));
+    heads.join().unwrap();
+    assert!(state.core.keys().get(&account).is_none(), "the dead key is forgotten");
+    assert_eq!(signed_out(), vec![account.clone()], "and the account signed out");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The security proof of OWASP MASVS v2.1.0 MASVS-CODE-2 (docs/security/proofs/clients/README.md): the shell hears with its
+/// account's settings that the server takes no app this old, whether the server refused the request or a kept answer says
+/// so; the server's pages get the refusal's text, and the account stays signed in here.
+#[test]
+fn the_shell_hears_that_its_server_takes_no_app_this_old() {
+    let Fixture {
+        state,
+        dir,
+        account,
+        host,
+    } = fixture("outdated", true);
+    *moqui_lib::sync::lock(&host.network) = true;
+    let (base, heads) = answering(&["426 Upgrade Required\r\nX-Moqui-Oldest-Client: 99.0.0"; 2]);
+    {
+        let mut accounts = moqui_lib::sync::lock(state.core.accounts());
+        let mut kept = accounts.get(&account).unwrap().clone();
+        kept.server = base;
+        accounts.put(kept);
+        accounts.set_current(&account);
+    }
+    let settings = |path: &str, origin: &str| super::answer(&state, "main", get(path, &[]), origin, &super::NoHooks);
+    let refused = settings("/qapps/clientConfig", SHELL_ORIGIN);
+    assert_eq!(refused.headers().get("X-Moqui-Outdated").unwrap(), "99.0.0");
+    let page = settings("/qapps/Other/data", APP_ORIGIN);
+    assert_eq!(page.status(), 502);
+    assert!(page.headers().get("X-Moqui-Outdated").is_none());
+    assert!(String::from_utf8_lossy(page.body()).contains("update the app"));
+    heads.join().unwrap();
+    assert!(state.core.keys().get(&account).is_some(), "the account stays signed in");
+    assert!(moqui_lib::sync::lock(&host.signed_out).is_empty());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// MASVS-NETWORK-2: the shell hears that the server's key is not one the app was built for, and nothing when it is. (The
+/// refusal itself: moqui-client's tests/key_pin.rs.)
+#[test]
+fn the_shell_hears_that_its_servers_key_is_refused() {
+    let mut answer = super::unreachable("the key");
+    super::say_refused(&mut answer, None, false);
+    assert!(answer.headers().get("X-Moqui-Wrong-Key").is_none() && answer.headers().get("X-Moqui-Outdated").is_none());
+    super::say_refused(&mut answer, None, true);
+    assert_eq!(answer.headers().get("X-Moqui-Wrong-Key").unwrap(), "1");
 }

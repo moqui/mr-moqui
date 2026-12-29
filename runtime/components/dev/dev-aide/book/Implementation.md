@@ -70,7 +70,9 @@ activity marked supported or not applicable, or does not. Each mark records who 
 an activity whose condition was not met in the review, a mark taken from Coarchy's checklist ("Condition not met").
 There are no roles in Dev AIDE: anyone who may change the component marks, and the file says who did. When the
 implementation changes after a review, the next round is added to the same file, and its items are the ones marked; the
-earlier rounds stay below it, so the file and its git history are the whole record.
+earlier rounds stay below it, so the file and its git history are the whole record. An item whose activity was reworded
+after the round started says **Changed since**: read the two sentences, and confirm with **Still fits** or review the
+activity again.
 
 The review is what finishes an activity's state: on the story's rows, in Existing System and on the Overview, an
 activity reads its newest review item first, so it is "accepted", "functionally supported", "not applicable" or "not
@@ -99,7 +101,10 @@ scenario above its `spec({})` and one naming each step above the feature made fo
 (`// hemp: my-site:scenario/FulfilOrder#c5jx`), all written in one change, so `moqui refs` finds the spec from the story and the
 story from the spec, and `moqui check --hemp` reports a spec link without its tag. Saved again, the spec gets a feature
 for each step it has none of yet, and what was written stays. The Overview's High Level Test Scenario card counts the
-scenarios and the stories with one.
+scenarios and the stories with one. Each step then shows what the last run of its feature came to, passed, failed,
+ignored or not run, and when; a result of an earlier text of the spec says "older than the spec", and one of an agent's own
+files "an agent's copy". The implementation review shows the same steps beside the activity they test. A passed test is not
+a review: it never changes the state of an activity, which stays with the marks that people make.
 
 ### Low level (task) test scenario
 
@@ -151,6 +156,22 @@ the migrated data will be ready for testing and deployment with the software.
 
 A large system requires significant effort to get all the pieces in place, but an experienced team will find the process
 much easier with the details available in the business requirement and system design artifacts used in HEMP.
+
+**In Dev AIDE, the end user documentation.** [End User Documentation](/qapps/dev/Implementation/Documentation) lists the
+Markdown pages in the component's `docs/` with the stories, outlines and activities each one documents, and below them
+the stories and outlines with no page. Add page on one of those makes its page with the headings only: a story's
+activities in their order, or an outline's sections, so the page has the structure of the business process before a
+word of it is written. A page that is there already can be linked instead. The story or outline names its page
+(`documents`), and the page names it in a tag below its title, so whoever changes the story finds the page to change.
+
+**In Dev AIDE, the deployment and migration plan.** On [Deployment and Migration
+Plan](/qapps/dev/Implementation/Deployment) a plan is the file `hemp/deployment/<Name>.xml`, one for each time something
+goes into use. It has the environments and what each is for; the migration items, each with what it comes from, how it
+is moved, how it is checked, the entities and fields it goes to (`maps`, as in a [data
+mapping](Technical-Design.md#data-mapping)) and the service or data file that moves it (`implements`); and the
+cut-over steps in the order of the day, each with who does it and, where there is one, the activity it serves
+(`serves`). A plan is kept in git and many people read it, so it says where a password or a key is kept and never what it
+is. Dev AIDE warns when a text looks like one.
 
 ## Packaged Software and Marketing
 

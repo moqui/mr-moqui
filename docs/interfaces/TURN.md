@@ -51,8 +51,13 @@ join from then on are offered it, and those already in a call keep what they wer
 
 The TCP and TLS connections to TURN are bounded: 512 at once and 16 from one source (an IPv4 address or an IPv6 /64);
 one must send a whole message, its TLS handshake included, within 10 seconds, and one with nothing either way for 10
-minutes is closed, as is one that does not read what it is sent (512 messages waiting). ICE-TCP takes 1,000 connections,
-64 from one source, and closes one that sends nothing for 30 seconds.
+minutes is closed, as is one that does not read what it is sent (512 messages waiting). One must also have a relay
+allocated, which needs its credential, within 20 seconds; at most 256 connections, 10 from one source, wait for that at
+once. ICE-TCP takes 1,000 connections,
+64 from one source, and closes one that sends nothing for 30 seconds or 100 datagrams in a row that are no call's, and
+one of which no call has taken a datagram 15 seconds after it opened (500 may wait for that, 16 from one source). A
+connection is read at up to 3,000 datagrams a second, and the node takes them a few at a time between the UDP media and
+the signaling, so one connection does not hold up the others' calls.
 
 Open these ports on the firewall:
 
@@ -167,6 +172,10 @@ fingerprint
 With the deny-all and allow-one rule, coturn relays to nothing but the media nodes, as the embedded server does.
 coturn has no hook for Moqui's leg revocation. A coturn credential lasts until `media-server/turn-server@credential-hours`, so keep that
 short. A revoked leg's media still stops at the SFU, which drops the peer.
+
+**coturn's log says who was connected.** For each session it writes the credential's username, which ends in the id of the call's leg or of
+the line of a [voice in a place](WebRTC.md#voices-in-a-place), with the browser's address and the times. This server keeps nothing of who was
+in a place or had a line there, and beside the sign-ins such a log can say it. `no-stdout-log` with `log-file=/dev/null` turns it off.
 
 ## Checks
 

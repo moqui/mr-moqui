@@ -49,7 +49,7 @@
 //   the bytes of their buffers, the running conversation's included: together at most `cache_bytes` (by default the
 //   model's working memory, `weights.working_bytes`, less 256 MiB for the rest, and never less than one context),
 //   the least recently used dropped first, before a turn makes room for its own and after it; at most
-//   `max_conversations` of them (8), each dropped once idle for `cache_idle_minutes` (30). They go with the session
+//   `max_conversations` of them (8), each dropped once idle for `cache_idle_minutes` (120). They go with the session
 //   (`ml@idle-unload-minutes`); `reset` keeps them. With `cache_whole` (the gateway's, for callers outside), `cache`
 //   names a caller's namespace of several kept caches, and one is taken only by a prompt that starts with all of its
 //   messages as the template renders them (without the generation prompt): then the generation prompt's tokens are
@@ -59,8 +59,9 @@
 // - **Untrusted text.** An added token's text in a message (`<|im_end|>`, or Qwen's `<tool_response>` and `<think>`,
 //   which are added tokens matched anywhere in the text) would otherwise be read as the token: in user, system and
 //   tool messages, in the tools' names, descriptions and schemas and in an assistant's tool call arguments, each has
-//   a zero-width non-joiner put after its first character, so it is ordinary text. An assistant's own text is left as
-//   the model wrote it (Llama 3's `<|python_tag|>` is part of a call), unless the option `neutral_assistant` is true
+//   a zero-width non-joiner put after its first character, so it is ordinary text. So has an assistant's own text, but
+//   for the marks of the model's calls and thought (Llama 3's `<|python_tag|>` is part of a call sent back as written):
+//   they stay unless the message has `tool_calls` or `neutral_assistant` true, or the option `neutral_assistant` is true
 //   (the LLM gateway's, whose callers write the assistant messages too).
 //
 // The script is one function's scope: a library's functions share the runtime's global scope (JS-ML, Libraries).
@@ -203,7 +204,7 @@ function cache_budget(model) {
 // Drops the kept caches idle past `cache_idle_minutes`.
 function expire_caches(model) {
     const now = Date.now()
-    const idle = pick("cache_idle_minutes", {}, model.conf, 30) * 60000
+    const idle = pick("cache_idle_minutes", {}, model.conf, 120) * 60000
     for (const [k, entry] of model.conversations) {
         if (now - entry.used > idle) model.conversations.delete(k)
     }

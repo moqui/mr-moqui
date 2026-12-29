@@ -183,7 +183,7 @@ pub fn parse_preview(bytes: &[u8], content_type: Option<&str>) -> Preview {
     let sink = HeadSink::default();
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
     let input = BufferQueue::default();
-    input.push_back(StrTendril::from_slice(&text));
+    input.push_back(StrTendril::from_slice(&moqui_lib::html_bounds::bounded(&text)));
     let _ = tokenizer.feed(&input);
     tokenizer.end();
     let head = tokenizer.sink.head.into_inner();

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<!-- The workers of the dev agent (docs/ai/Assist.md, Workers; DevAideAgentData.xml has that agent): they read the tree of the
+    conversation that gives them a task, and change nothing. Each has a feature of its own name (System > LLM > Models), and
+    with none bound the model of its manager, so no featureId, tier or reasoningLevel is set here. A worker runs on its
+    manager's surface whatever its own are; job alone keeps them out of the agent menus, as nobody talks to them.
+
+    What they may use is said by their rules and not by their prompts. The last rule is here with them and offers nothing: an
+    agent with no rule is offered writes. The rules before it, which offer each of their tools, are an administrator's to
+    reorder and so seed-initial (DevAideWorkerData.xml): where that file was not loaded they have no tool. A file of their own,
+    so that one of these places taken by another rule keeps no other row from loading. -->
+<entity-facade-xml type="seed">
+    <moqui.agent.AgentDefinition agentId="dev-explore" agentName="Dev Explorer" maxSteps="80" maxRunSeconds="3600"
+            surfaces="job" constitutionDomains="dev" modes="manual,plan,auto"
+            instructionsLocation="component://dev-aide/prompt/dev-explore.md"
+            description="Finds and explains: where a thing is, how it works, what uses it. Reads only, in this conversation's tree. Its task: one question and where to begin."/>
+    <moqui.agent.AgentDefinition agentId="dev-review" agentName="Dev Reviewer" maxSteps="120" maxRunSeconds="3600"
+            surfaces="job" constitutionDomains="dev" modes="manual,plan,auto"
+            instructionsLocation="component://dev-aide/prompt/dev-review.md"
+            description="Reads finished work with fresh eyes, runs specs on it and reports its faults. Its task: the request in the user's own words, and nothing of what you think of the work; the server adds the diff."/>
+    <moqui.agent.AgentDefinition agentId="dev-implement" agentName="Dev Implementer" maxSteps="150" maxRunSeconds="3600"
+            surfaces="job" constitutionDomains="dev" modes="manual,auto"
+            instructionsLocation="component://dev-aide/prompt/dev-implement.md"
+            description="Does one piece of work in a worktree of its own: edits, runs its specs and commits there, and nothing else. Its task: the goal, the files or component (paths), the specs, and what not to touch. Its manager lands what it committed."/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_EXPLORE_LAST" agentId="dev-explore" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_IMPLEMENT_LAST" agentId="dev-implement" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
+    <moqui.agent.AgentToolPolicy agentToolPolicyId="DEV_REVIEW_LAST" agentId="dev-review" sequenceNum="1000" toolPattern="*" approvalModeEnumId="AgamNever"/>
+</entity-facade-xml>

@@ -16,7 +16,8 @@
 //!
 //! - `fresh`: a scratch runtime (the runtime's `conf` copied, `components/base` and each component linked) with its own
 //!   embedded Postgres, loaded with every data type. Removed when the run ends, unless kept.
-//! - `snapshot`: the same, but the loaded database is dumped to `runtime/save/test-<hash>/moqui.dump`, by a hash of the
+//! - `snapshot`: the same, but the loaded database is dumped to the suite's private directory or, for a standalone
+//!   run, `runtime/save/test-<hash>/moqui.dump`, by a hash of the
 //!   components the load reads, their entity and data files and the day; a later run that day that loads the same
 //!   components with the same files restores the dump instead of loading. When a run ends it removes the other
 //!   snapshots, superseded by a later day or changed files, that no run has used for an hour ([`prune_snapshots`]).
@@ -37,7 +38,8 @@ use crate::db::entity_db::EntityDb;
 
 use super::DbMode;
 
-/// A booted factory on a loaded database. Dropping it closes the database and removes a scratch runtime.
+/// A booted factory, with a loaded database for processes that run specs. Dropping it closes the
+/// database and removes a scratch runtime.
 pub struct TestFixture {
     // Field order is drop order: the factory and facade go before the database they use.
     pub factory: Arc<ExecutionContextFactory>,
@@ -51,7 +53,7 @@ pub struct TestFixture {
     db: Option<EntityDb>,
     /// The scratch runtime to remove, when there is one.
     scratch: Option<PathBuf>,
-    /// The snapshot (`runtime/save/test-*`) this run restored or made: kept when the run ends, the others pruned.
+    /// The snapshot this run restored or made. A standalone run prunes old snapshots at its end.
     snapshot: Option<PathBuf>,
     /// The data files the database is missing, when the run loaded it: the specs run, and the run does not pass.
     pub failed_files: Vec<LoadFailure>,
@@ -99,6 +101,29 @@ impl TestFixture {
 
 /// Open the database a run uses and boot a factory on it.
 pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Result<TestFixture, Error> {
+    open_fixture(runtime, framework, mode, keep, Role::Runner)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Runner,
+    Coordinator,
+}
+
+/// Make the snapshot once on a miss. The coordinator needs the same conf and component order as a worker,
+/// but only workers run specs, so leave restoring and opening the database to them.
+pub(super) fn prepare_workers(
+    runtime: &Path,
+    framework: &Path,
+    components: &mut Vec<super::TestComponent>,
+) -> Result<Vec<LoadFailure>, Error> {
+    let mut fixture = open_fixture(runtime, framework, DbMode::Snapshot, false, Role::Coordinator)?;
+    super::drop_unloaded(components, &fixture.factory);
+    super::order_by_load(components, &fixture.factory);
+    Ok(std::mem::take(&mut fixture.failed_files))
+}
+
+fn open_fixture(runtime: &Path, framework: &Path, mode: DbMode, keep: bool, role: Role) -> Result<TestFixture, Error> {
     let runtime = canonical(runtime)?;
     let framework = canonical(framework)?;
     // The first attach wins: the log files stay in the runtime's log directory, not a scratch runtime that goes.
@@ -116,7 +141,7 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
             if keep {
                 let _ = std::fs::write(scratch.join(super::interrupt::KEEP_MARK), "");
             }
-            match prepare_database(&runtime, &framework, &scratch, mode) {
+            match prepare_database(&runtime, &framework, &scratch, mode, role) {
                 Ok(database) => prepared = database,
                 Err(err) => {
                     if !keep {
@@ -134,30 +159,35 @@ pub fn open(runtime: &Path, framework: &Path, mode: DbMode, keep: bool) -> Resul
             tracing::info!("Test runtime is {}", path.display());
         }
     }
-    let booted = boot(&run_runtime, &framework);
-    match booted {
-        Ok((factory, facade, sim, search, pdf, db)) => Ok(TestFixture {
-            factory,
-            facade: Some(facade),
-            sim: Some(sim),
-            _search: search,
-            pdf: Some(pdf),
-            db: Some(db),
-            on_scratch: run_runtime != runtime,
-            scratch,
-            snapshot: prepared.snapshot,
-            failed_files: prepared.failed_files,
-            runtime_dir: run_runtime,
-            log_dir,
-        }),
+    let factory = match super::boot_test_factory(&run_runtime, &framework) {
+        Ok(factory) => factory,
         Err(err) => {
             if let Some(scratch) = scratch {
                 super::interrupt::untrack(&scratch);
                 super::interrupt::remove_scratch(&scratch);
             }
-            Err(err)
+            return Err(err);
         }
+    };
+    let mut fixture = TestFixture {
+        factory,
+        facade: None,
+        sim: None,
+        _search: None,
+        pdf: None,
+        db: None,
+        on_scratch: run_runtime != runtime,
+        scratch,
+        // moq owns the private suite directory. Only prune standalone snapshots under runtime/save.
+        snapshot: prepared.snapshot.filter(|path| path.starts_with(runtime.join("save"))),
+        failed_files: prepared.failed_files,
+        runtime_dir: run_runtime,
+        log_dir,
+    };
+    if role == Role::Runner {
+        attach_database(&mut fixture)?;
     }
+    Ok(fixture)
 }
 
 fn canonical(dir: &Path) -> Result<PathBuf, Error> {
@@ -189,7 +219,10 @@ fn scratch_runtime(runtime: &Path) -> Result<PathBuf, Error> {
     let built = (|| -> Result<(), Error> {
         std::fs::create_dir_all(layout::set_dir(&scratch, Set::Addon))
             .map_err(io("could not create the scratch runtime"))?;
-        std::fs::create_dir_all(scratch.join("db")).map_err(io("could not create the scratch db directory"))?;
+        let cluster = scratch.join("db/embedded");
+        moqui_lib::private_fs::create_dir_all(&cluster).map_err(io("could not create the scratch db directory"))?;
+        std::fs::write(cluster.join(crate::db::embedded::SCRATCH_MARK), "")
+            .map_err(io("could not mark the scratch cluster"))?;
         copy_files(&runtime.join("conf"), &scratch.join("conf"))?;
         for set in Set::ALL {
             let dir = layout::set_dir(runtime, set);
@@ -271,7 +304,7 @@ fn copy_files(from: &Path, to: &Path) -> Result<(), Error> {
 /// The test database of a run.
 #[derive(Default)]
 struct Prepared {
-    /// The snapshot's directory (`runtime/save/test-*`) when the run restored or made one.
+    /// The snapshot's directory when the run restored or made one.
     snapshot: Option<PathBuf>,
     /// The data files that failed to load. A snapshot is saved only without any, so a restored database has none.
     failed_files: Vec<LoadFailure>,
@@ -279,12 +312,19 @@ struct Prepared {
 
 /// Load the test database into `scratch`, or restore it from its snapshot. A data file that fails is named and the run
 /// goes on without its rows, so one component's broken file does not stop the specs of the others.
-fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMode) -> Result<Prepared, Error> {
+fn prepare_database(
+    runtime: &Path,
+    framework: &Path,
+    scratch: &Path,
+    mode: DbMode,
+    role: Role,
+) -> Result<Prepared, Error> {
     let cluster = scratch.join("db/embedded");
     let dump = match mode {
         DbMode::Snapshot => Some(
-            runtime
-                .join("save")
+            std::env::var_os("MOQUI_TEST_SNAPSHOT_DIR")
+                .filter(|dir| !dir.is_empty())
+                .map_or_else(|| runtime.join("save"), PathBuf::from)
                 .join(format!("test-{:016x}", data_hash(scratch, framework)?))
                 .join("moqui.dump"),
         ),
@@ -304,12 +344,14 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
     }
     if let Some(dump) = dump.as_ref().filter(|dump| dump.is_file()) {
         let started = Instant::now();
-        tracing::warn!("Restoring the test database from {}", dump.display());
         if let Some(dir) = dump.parent() {
             restore_runtime_env(dir, scratch)?;
         }
-        crate::db::embedded::load_save(scratch, &cluster, dump)?;
-        tracing::warn!("Restored in {:.1}s", started.elapsed().as_secs_f64());
+        if role == Role::Runner {
+            tracing::warn!("Restoring the test database from {}", dump.display());
+            crate::db::embedded::load_save(scratch, &cluster, dump)?;
+            tracing::warn!("Restored in {:.1}s", started.elapsed().as_secs_f64());
+        }
         let dir = dump.parent().map(Path::to_path_buf);
         if let Some(dir) = &dir {
             mark_used(dir);
@@ -326,6 +368,8 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
         // a snapshot keeps the artifact index of a dev instance, so each spec's server does not build it again from
         // every component's files (the dev-aide specs; moqui-devkit index)
         build_artifact_index: matches!(mode, DbMode::Snapshot),
+        // the specs' own database, whatever the purpose of the conf
+        confirm_demo_data: true,
         ..crate::LoadFlags::default()
     };
     let report = crate::load_data(scratch, framework, &cluster, &flags)?;
@@ -338,26 +382,39 @@ fn prepare_database(runtime: &Path, framework: &Path, scratch: &Path, mode: DbMo
             failed_files: report.failed_files,
         });
     }
-    if let Some(dump) = dump {
-        if let Some(dir) = dump.parent() {
-            std::fs::create_dir_all(dir).map_err(io("could not create the snapshot directory"))?;
-            keep_runtime_env(scratch, dir)?;
+    if let Some(dir) = dump.as_deref().and_then(Path::parent) {
+        // in a directory of this run's own, put in place once whole: a run that stops in the save leaves no snapshot,
+        // and two runs that load at once never mix one's dump with the other's seal
+        let making = dir.with_extension(format!("{}.making", std::process::id()));
+        let _ = std::fs::remove_dir_all(&making);
+        std::fs::create_dir_all(&making).map_err(io("could not create the snapshot directory"))?;
+        mark_used(&making);
+        let saved = keep_runtime_env(scratch, &making)
+            .and_then(|()| crate::db::embedded::save_db(scratch, &cluster, &making.join("moqui.dump")).map(drop))
+            .and_then(|()| place_snapshot(&making, dir));
+        if saved.is_err() {
+            let _ = std::fs::remove_dir_all(&making);
         }
-        // the dump under a part name, put in place once whole: a run that stops in the save leaves no snapshot
-        let partial = dump.with_file_name("moqui.dump.partial");
-        crate::db::embedded::save_db(scratch, &cluster, &partial)?;
-        std::fs::rename(&partial, &dump).map_err(io("could not put the test snapshot in place"))?;
-        tracing::warn!("Saved the test database to {}", dump.display());
-        let dir = dump.parent().map(Path::to_path_buf);
-        if let Some(dir) = &dir {
-            mark_used(dir);
-        }
+        saved?;
+        tracing::warn!("Saved the test database to {}", dir.display());
         return Ok(Prepared {
-            snapshot: dir,
+            snapshot: Some(dir.to_path_buf()),
             ..Prepared::default()
         });
     }
     Ok(Prepared::default())
+}
+
+/// Put the whole snapshot at `making` in place at `dir`. Where another run put its own there first, that one stays, as a
+/// run may be restoring it, and this one goes: the two are loads of the same files.
+fn place_snapshot(making: &Path, dir: &Path) -> Result<(), Error> {
+    match std::fs::rename(making, dir) {
+        Ok(()) => Ok(()),
+        Err(_) if dir.join("moqui.dump").is_file() => {
+            std::fs::remove_dir_all(making).map_err(io("could not remove a test snapshot another run had made"))
+        }
+        Err(err) => Err(io("could not put the test snapshot in place")(err)),
+    }
 }
 
 /// The loader's `runtime/.env`, kept beside a snapshot's dump: the settings the load ran with.
@@ -467,6 +524,8 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
     // snapshot of yesterday's load reads as a day old to the specs that count on it.
     jiff::ZonedDateTime::now().date().to_string().hash(&mut hasher);
     hash_tree(&framework.join("entity"), &mut hasher);
+    // the moqui.test entities, which the framework's test/MoquiConf.xml adds
+    hash_tree(&framework.join("test/entity"), &mut hasher);
     hash_tree(&framework.join("data"), &mut hasher);
     // the default conf: the datasources and which secrets the load generates under which names (its `.env` goes with
     // the dump), so a snapshot of another conf is not restored into this one's keys (plans/archive/Conf-Paths.md §5)
@@ -479,6 +538,10 @@ fn data_hash(scratch: &Path, framework: &Path) -> Result<u64, Error> {
         let location = std::fs::canonicalize(&component.location).unwrap_or(component.location);
         hash_tree(&location.join("entity"), &mut hasher);
         hash_tree(&location.join("data"), &mut hasher);
+        // the load runs on the test confs too
+        std::fs::read(location.join("test/MoquiConf.xml"))
+            .ok()
+            .hash(&mut hasher);
     }
     Ok(hasher.finish())
 }
@@ -500,51 +563,42 @@ fn hash_tree(dir: &Path, hasher: &mut DefaultHasher) {
     }
 }
 
-type Booted = (
-    Arc<ExecutionContextFactory>,
-    EntityFacade,
-    Arc<crate::db::sim::SimOverlay>,
-    Option<crate::search::SearchStore>,
-    crate::PdfSlot,
-    EntityDb,
-);
-
-/// Boot the factory, open its database, and attach the entity facade and search, as `load` does.
-fn boot(runtime: &Path, framework: &Path) -> Result<Booted, Error> {
-    // A test run merges each component's test/MoquiConf.xml (plans/archive/ClientTestHarness.md 6).
-    let options = moqui_core::context::BootOptions {
-        test_confs: true,
-        hold_schedules: true,
-        ..moqui_core::context::BootOptions::default()
-    };
-    let factory = ExecutionContextFactory::boot_with_options(runtime, framework, options)
-        .map_err(|err| Error::new(err.to_string()))?;
-    let mut conf = crate::db::entity_db::transactional_conf(&factory)?;
+/// Open the database and attach the entity facade and search, as `load` does.
+fn attach_database(fixture: &mut TestFixture) -> Result<(), Error> {
+    let runtime = &fixture.runtime_dir;
+    let factory = &fixture.factory;
+    let conf = crate::db::entity_db::transactional_conf(factory)?;
     let pool = conf.pool.clone();
     let cluster = runtime.join("db/embedded");
     std::fs::create_dir_all(&cluster).map_err(io("could not create the cluster directory"))?;
-    crate::db::entity_db::embedded_password(&factory, &mut conf, &cluster)?;
+    let passwords = crate::db::entity_db::embedded_passwords(factory, &conf, &cluster)?;
     let install = crate::db::embedded::shared_install_dir(runtime, &cluster);
-    let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(&factory);
-    let db = crate::db::entity_db::open(conf, &cluster, &install, connections)?;
-    let facade = crate::db::entity_facade::open_entity_facade_for_db(&factory, &db, pool)?;
-    crate::db::entity_facade::attach(&factory, facade.clone());
+    let connections = pool.max + crate::db::entity_facade::embedded_group_pool_max(factory);
+    let db = crate::db::entity_db::open(conf, &cluster, passwords, &install, connections)?;
+    let facade = crate::db::entity_facade::open_entity_facade_for_db(factory, &db, pool)?;
+    crate::db::entity_facade::attach(factory, facade.clone());
     // the sim overlay starts at the first enter_sim, on the same install, as a server's does
     let sim = crate::db::sim::SimOverlay::install(&facade, &cluster, Some(install));
-    let search = match crate::search::attach_search(&factory, &facade, db.is_postgres()) {
+    let search = match crate::search::attach_search(factory, &facade, db.is_postgres()) {
         Ok(store) => Some(store),
         Err(err) => {
             tracing::warn!("Search is not available for the tests: {err}");
             None
         }
     };
-    let pdf = crate::install_pdf(&factory);
+    crate::search::attach_vector_embedders(factory, &facade);
+    let pdf = crate::install_pdf(factory);
     // the SSO client, as a server has it: a spec tests a provider's configuration through it (an OAuth flow with its
     // endpoints given starts with no request; an OpenID discovery is the provider's to answer)
     #[cfg(feature = "sso")]
     crate::sso::install();
     factory.init_tools().map_err(Error::from)?;
-    Ok((factory, facade, sim, search, pdf, db))
+    fixture.facade = Some(facade);
+    fixture.sim = Some(sim);
+    fixture._search = search;
+    fixture.pdf = Some(pdf);
+    fixture.db = Some(db);
+    Ok(())
 }
 
 #[cfg(test)]

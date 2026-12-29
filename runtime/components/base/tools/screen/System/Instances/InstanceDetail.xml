@@ -26,6 +26,7 @@ along with this software (see the LICENSE.md file). If not, see
     change); each runs now or goes to the lease dialog, as the actions do. Rotate on a secret binding (§4.7, M5) posts
     request#InstanceRotation: a new value at its source, on each instance that uses it, then the item's next revision; it
     runs now or goes to the lease dialog, and one the manager cannot change is refused with what to do by hand. -->
+<!-- hemp: tools:outline/ManagedInstances -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Instance" default-menu-include="false">
 
@@ -35,13 +36,17 @@ along with this software (see the LICENSE.md file). If not, see
         <conditional-response url="../../Vaults/Lease"><condition><expression>leaseId</expression></condition>
             <parameter name="leaseId"/></conditional-response>
         <default-response url="."/></transition>
-    <transition name="instanceDetail"><default-response url="."/></transition>
+    <transition name="instanceDetail" method="get"><default-response url="."/></transition>
     <transition name="requestDeploy" method="post"><service-call name="org.moqui.dev.InstanceServices.request#InstanceDeploy"/>
         <conditional-response url="../../Vaults/Lease"><condition><expression>leaseId</expression></condition>
             <parameter name="leaseId"/></conditional-response>
         <default-response url="."/><error-response url="."/></transition>
     <transition name="approveDeploy" method="post">
         <service-call name="org.moqui.dev.InstanceServices.approve#InstanceDeploy" in-map="{instanceActionId:instanceActionId}"/>
+        <default-response url="."/><error-response url="."/></transition>
+    <transition name="approveUnseal" method="post">
+        <service-call name="org.moqui.dev.InstanceLinkServices.approve#InstanceUnseal"
+                in-map="{instanceActionId:instanceActionId, linkGeneration:linkGeneration, remoteAddress:remoteAddress}"/>
         <default-response url="."/><error-response url="."/></transition>
     <transition name="rollbackDeploy" method="post">
         <service-call name="org.moqui.dev.InstanceServices.request#InstanceDeploy"
@@ -91,7 +96,6 @@ along with this software (see the LICENSE.md file). If not, see
                     out-map="previewOut" ignore-error="true" transaction="force-new"/>
             <set field="preview" from="previewOut?.preview"/>
             <set field="previewError" from="ec.message.hasError() ? ec.message.getErrorsString() : null"/>
-            <script>ec.message.clearErrors()</script>
         </if>
         <set field="made" from="recordFound &amp;&amp; !!appInstance.instanceUuid"/>
         <!-- the manager link: what this manager holds of it now, for INSTANCE_ADMIN (the service asks it) -->
@@ -101,7 +105,7 @@ along with this software (see the LICENSE.md file). If not, see
             <service-call name="org.moqui.dev.InstanceLinkServices.get#InstanceLink" in-map="{appInstanceId:appInstanceId}"
                     out-map="link" ignore-error="true" transaction="force-new"/>
             <set field="linkError" from="ec.message.hasError() ? ec.message.getErrorsString() : null"/>
-            <script>ec.message.clearErrors()</script>
+            <set field="confirmHours" from="Number(ec.factory.getConfValue('manage@address-confirm-hours')) || 0"/>
         </if>
     </actions>
     <widgets>
@@ -112,23 +116,44 @@ along with this software (see the LICENSE.md file). If not, see
         <section name="Found" condition="recordFound"><widgets>
             <container-box><box-header title="Instance ${appInstanceId}"/><box-toolbar>
                 <section name="NotMadeActions" condition="!made"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#e9rk1 -->
                 <form-single name="Provision" transition="requestInstanceAction">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatProvision"/></default-field></field>
                     <field name="submitButton"><default-field title="Provision"><submit/></default-field></field>
                 </form-single>
                 </widgets></section>
+                <!-- a removal that failed once its container was gone: asked for again, it goes on -->
+                <section name="HalfRemovedActions" condition="!made &amp;&amp; appInstance.desiredStateEnumId &amp;&amp; appInstance.desiredStateEnumId != 'IdsRemoved'"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
+                <form-single name="FinishRemove" transition="requestInstanceAction">
+                    <field name="appInstanceId"><default-field><hidden/></default-field></field>
+                    <field name="actionEnumId"><default-field><hidden default-value="IatRemove"/></default-field></field>
+                    <field name="submitButton"><default-field title="Finish the removal"><submit confirmation="Finish the removal of ${appInstanceId}? Its link to this manager ends for good and its database user is locked."/></default-field></field>
+                </form-single>
+                </widgets></section>
+                <section name="RemovedActions" condition="appInstance.desiredStateEnumId == 'IdsRemoved' &amp;&amp; Array.from(dependencyList).some(dependency =&gt; dependency.dependencyRole == 'database')"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
+                <form-single name="LockDatabase" transition="requestInstanceAction">
+                    <field name="appInstanceId"><default-field><hidden/></default-field></field>
+                    <field name="actionEnumId"><default-field><hidden default-value="IatLockDatabase"/></default-field></field>
+                    <field name="submitButton"><default-field title="Lock database user"><submit confirmation="Keep the database user of ${appInstanceId} from signing in? Its database stays."/></default-field></field>
+                </form-single>
+                </widgets></section>
                 <section name="MadeActions" condition="made"><widgets>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Start" transition="requestInstanceAction">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatStart"/></default-field></field>
                     <field name="submitButton"><default-field title="Start"><submit/></default-field></field>
                 </form-single>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Stop" transition="requestInstanceAction">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatStop"/></default-field></field>
                     <field name="submitButton"><default-field title="Stop"><submit/></default-field></field>
                 </form-single>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Restart" transition="requestInstanceAction">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatRestart"/></default-field></field>
@@ -136,6 +161,7 @@ along with this software (see the LICENSE.md file). If not, see
                 </form-single>
                 <container-dialog id="DeployDialog" button-text="Deploy" type="primary">
                     <label type="p" text="A new image of its kind, or a component's commit over its link. Only a commit the environment's required pipeline passed is deployed; a change that touches its database backs it up first, and a deploy that opens vault items asks for its lease."/>
+                    <!-- hemp: tools:outline/ManagedInstances#e9b8a -->
                     <form-single name="Deploy" transition="requestDeploy">
                         <field name="appInstanceId"><default-field><hidden/></default-field></field>
                         <field name="instanceImageId"><default-field title="New image">
@@ -151,14 +177,16 @@ along with this software (see the LICENSE.md file). If not, see
                         <field name="submitButton"><default-field title="Deploy"><submit confirmation="Deploy to ${appInstanceId}?"/></default-field></field>
                     </form-single>
                 </container-dialog>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="Remove" transition="requestInstanceAction">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="actionEnumId"><default-field><hidden default-value="IatRemove"/></default-field></field>
                     <field name="removeVolumes"><default-field title="Remove its volumes (its data)"><check><option key="true" text=" "/></check></default-field></field>
-                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}?"/></default-field></field>
+                    <field name="submitButton"><default-field title="Remove"><submit confirmation="Remove the container of ${appInstanceId}? Its link to this manager ends for good and its database user is locked. With its volumes ticked, its data is deleted and cannot be brought back. Volumes kept are for recovery by hand: no new provision takes them."/></default-field></field>
                 </form-single>
                 </widgets></section>
             </box-toolbar><box-body>
+                <!-- hemp: tools:outline/ManagedInstances#eu9z6 -->
                 <form-single name="InstanceState" map="appInstance" skip-start="true" skip-end="true">
                     <field name="instanceKindId"><default-field title="Kind"><display/></default-field></field>
                     <field name="environmentId"><default-field title="Environment"><display/></default-field></field>
@@ -189,21 +217,24 @@ along with this software (see the LICENSE.md file). If not, see
             </widgets></section>
 
             <container-box condition="link || linkError"><box-header title="Manager link"/><box-toolbar>
+                <!-- hemp: tools:outline/ManagedInstances#ep0n1 -->
                 <form-single name="PairingCode" transition="makePairingCode">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Make a pairing code"><submit/></default-field></field>
                 </form-single>
+                <!-- hemp: tools:outline/ManagedInstances#ep0n1 -->
                 <form-single name="ConfirmLinkAddress" transition="confirmLinkAddress">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
-                    <field name="submitButton"><default-field title="Allow a new address"><submit confirmation="Let the next link of ${appInstanceId} come from another address? A holder of its stolen link key could take its place."/></default-field></field>
+                    <field name="submitButton"><default-field title="Allow a new address"><submit confirmation="Let the next link of ${appInstanceId} come from another address? A holder of its stolen link key could take its place.${confirmHours ? ' Unused, this ends after ' + confirmHours + ' hours.' : ''}"/></default-field></field>
                 </form-single>
+                <!-- hemp: tools:outline/ManagedInstances#ep0n1 -->
                 <form-single name="RevokeLink" transition="revokeLink">
                     <field name="appInstanceId"><default-field><hidden/></default-field></field>
                     <field name="submitButton"><default-field title="Revoke"><submit confirmation="Unpin the link key of ${appInstanceId} and close its link? It pairs again only with a new code."/></default-field></field>
                 </form-single>
             </box-toolbar><box-body>
                 <label text="${linkError}" type="div" style="text-danger" condition="linkError"/>
-                <label text="${link?.linked ? 'Linked (generation ' + link.generation + ', from ' + link.remote + '), ' + (link.sealState || 'state not reported') + (link.serving ? ', taking commands' : '') : 'Not linked: ' + (link?.linkState || 'never paired')}" type="div" condition="link"/>
+                <label text="${link?.linked ? 'Linked (generation ' + link.generation + ', from ' + link.remote + '), ' + (link.sealState || 'state not reported') + (link.serving ? ', taking commands' : '') : (link?.linkState == 'linked' &amp;&amp; appInstance.linkMember ? 'Linked at cluster member ' + appInstance.linkMember : 'Not linked: ' + (link?.linkState || 'never paired'))}" type="div" condition="link"/>
                 <label text="Health ${link?.health}, version ${link?.binaryVersion}, schema ${link?.schemaHash || '(sealed)'}, members ${link?.clusterMembers || '-'}" type="div" condition="link?.linked"/>
                 <label text="Its link key: ${link?.linkKeyHash || '(not paired)'}" type="div" condition="link"/>
                 <label text="Paired ${appInstance.linkPairedDate ? ec.l10n.format(appInstance.linkPairedDate, 'yyyy-MM-dd HH:mm') : '-'}; bootstrap bundle taken ${appInstance.bootstrapDate ? ec.l10n.format(appInstance.bootstrapDate, 'yyyy-MM-dd HH:mm') : '-'}; last from ${appInstance.linkAddress || '-'}" type="div" condition="link"/>
@@ -222,6 +253,7 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
 
             <container-box><box-header title="Dependencies"/><box-body>
+                <!-- hemp: tools:outline/ManagedInstances#ebgql -->
                 <form-list name="DependencyList" list="dependencyList" skip-form="true">
                     <field name="dependencyRole"><default-field title="Role"><display/></default-field></field>
                     <field name="dependsOnInstanceId"><default-field title="Instance">
@@ -232,6 +264,7 @@ along with this software (see the LICENSE.md file). If not, see
 
             <container-box><box-header title="Secret bindings"/><box-body>
                 <label text="Each is a vault item of the environment's vault, by its binding; no value is shown here or kept on these rows." type="p"/>
+                <!-- hemp: tools:outline/ManagedInstances#ebgql -->
                 <form-list name="SecretList" list="secretList" skip-form="true">
                     <field name="secretName"><default-field title="Secret"><display/></default-field></field>
                     <field name="bindingKey"><default-field title="Binding"><display/></default-field></field>
@@ -248,10 +281,12 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
 
             <container-box><box-header title="Settings and volumes"/><box-body>
+                <!-- hemp: tools:outline/ManagedInstances#ebgql -->
                 <form-list name="EnvList" list="envList" skip-form="true">
                     <field name="envName"><default-field title="Setting"><display/></default-field></field>
                     <field name="envValue"><default-field title="Value"><display/></default-field></field>
                 </form-list>
+                <!-- hemp: tools:outline/ManagedInstances#ebgql -->
                 <form-list name="VolumeList" list="volumeList" skip-form="true">
                     <field name="mountPoint"><default-field><display/></default-field></field>
                     <field name="volumeName"><default-field title="Volume"><display/></default-field></field>
@@ -259,12 +294,13 @@ along with this software (see the LICENSE.md file). If not, see
             </box-body></container-box>
 
             <container-box><box-header title="Actions"/><box-body>
+                <!-- hemp: tools:outline/ManagedInstances#ei31g -->
                 <form-list name="ActionList" list="actionList" skip-form="true">
                     <field name="startDate"><default-field title="Started"><display format="yyyy-MM-dd HH:mm:ss"/></default-field></field>
                     <field name="actionEnumId"><default-field title="Action">
                         <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
-                    <field name="statusEnumId"><default-field title="State">
-                        <display-entity entity-name="moqui.basic.Enumeration" key-field-name="enumId" text="${description}"/></default-field></field>
+                    <field name="statusId"><default-field title="State">
+                        <display-entity entity-name="moqui.basic.StatusItem" key-field-name="statusId" text="${description}"/></default-field></field>
                     <field name="leaseId"><default-field title="Lease">
                         <link url="../../Vaults/Lease" text="${leaseId || ''}" parameter-map="{leaseId:leaseId}" link-type="anchor" condition="leaseId"/></default-field></field>
                     <field name="machineAccess"><default-field title="Machine"><display/></default-field></field>
@@ -279,13 +315,17 @@ along with this software (see the LICENSE.md file). If not, see
                         <link url="approveDeploy" text="Approve" link-type="hidden-form"
                                 parameter-map="{appInstanceId:appInstanceId, instanceActionId:instanceActionId}"
                                 confirmation="Approve the deploy of action ${instanceActionId}? It runs now, as it was asked."
-                                condition="statusEnumId == 'IasWaiting' &amp;&amp; !leaseId &amp;&amp; (actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback')"/>
+                                condition="statusId == 'IasWaiting' &amp;&amp; !leaseId &amp;&amp; (actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback')"/>
+                        <link url="approveUnseal" text="Approve" link-type="hidden-form"
+                                parameter-map="{appInstanceId:appInstanceId, instanceActionId:instanceActionId, linkGeneration:linkGeneration, remoteAddress:remoteAddress}"
+                                confirmation="Approve the unseal asked on link generation ${linkGeneration} from ${remoteAddress}?"
+                                condition="statusId == 'IasWaiting' &amp;&amp; actionEnumId == 'IatUnseal'"/>
                     </default-field></field>
                     <field name="rollback"><default-field title="">
                         <link url="rollbackDeploy" text="Roll back" link-type="hidden-form" btn-type="danger"
                                 parameter-map="{appInstanceId:appInstanceId, rollbackOfActionId:instanceActionId}"
                                 confirmation="Roll ${appInstanceId} back to the versions before action ${instanceActionId}?"
-                                condition="(actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback') &amp;&amp; statusEnumId == 'IasDone'"/>
+                                condition="(actionEnumId == 'IatDeploy' || actionEnumId == 'IatRollback') &amp;&amp; statusId == 'IasDone'"/>
                     </default-field></field>
                 </form-list>
             </box-body></container-box>

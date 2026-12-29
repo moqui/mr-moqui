@@ -267,6 +267,18 @@ fn a_patch_merges_once_and_a_rename_is_the_edit_section() {
     .unwrap()
     .unwrap_err();
     assert!(broken[0].parse, "{broken:?}");
+    // the length holds for the program with its patch, each of them within it
+    let half = "x".repeat(MAX_PROGRAM_CHARS / 2);
+    let grown = prepare(
+        &sources,
+        Some(&format!("root = Stack([a])\na = CardHeader(\"{half}\")")),
+        None,
+        Some(&format!("root = Stack([a, b])\nb = CardHeader(\"{half}\")")),
+        &NoPaths,
+    )
+    .unwrap()
+    .unwrap_err();
+    assert!(grown[0].message.contains("with this patch"), "{grown:?}");
 }
 
 #[test]

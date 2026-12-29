@@ -52,7 +52,7 @@ const OFFLINE_CALLER: &str = "+15557771111";
 /// The edge node's registrar's realm, which the local node's phones' verifiers must be for.
 const EDGE_REALM: &str = "sip.edge.example.test";
 const DESK: &str = "edge.desk";
-const DESK_PASSWORD: &str = "Edge-desk-77!";
+const DESK_PASSWORD: &str = "Lagoon-quartz-77!";
 
 /// The edge node's process: an edge node with call media and a SIP engine on its own database, until its stdin closes.
 #[test]

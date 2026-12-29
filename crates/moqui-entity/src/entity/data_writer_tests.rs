@@ -20,6 +20,7 @@ use moqui_lib::object::Value;
 use super::{DataFileType, EntityDataWriter};
 use crate::entity::load_feed::{load_entity_data, LoadOptions};
 use crate::entity::EntityFacade;
+use crate::hooks::viewer::as_user;
 
 struct DirGuard(PathBuf);
 
@@ -153,6 +154,37 @@ fn a_csv_of_a_view_has_a_column_per_alias() {
     assert!(
         header.contains(&"ENUM_TYPE_ID") && header.contains(&"TYPE_DESCRIPTION"),
         "{csv}"
+    );
+}
+
+/// v5.0.0-1.2.10 (docs/security/proofs/V1-Encoding-and-Sanitization.md): an entity CSV written for a person starts no formula
+/// in a cell, and one written to load back, the default, has the text as it is stored.
+#[test]
+fn a_csv_for_a_person_starts_no_formula_and_one_to_load_back_is_as_stored() {
+    let source = seeded(0);
+    let mut row = source.make_value("moqui.basic.Enumeration").unwrap();
+    row.set("enumId", Value::string("CsvFormula"));
+    row.set("description", Value::string("=1+1"));
+    row.set("optionValue", Value::string("-12.50"));
+    row.create(&source).unwrap();
+    let csv = |guard: bool| {
+        let mut writer = EntityDataWriter::new(&source);
+        writer
+            .entity_name("moqui.basic.Enumeration")
+            .file_type(DataFileType::Csv)
+            .formula_guard(guard)
+            .filter_map(BTreeMap::from([("enumId".to_string(), Value::string("CsvFormula"))]));
+        writer.text().unwrap().0
+    };
+    assert!(
+        csv(true).contains(",'=1+1,") && csv(true).contains("-12.50"),
+        "{}",
+        csv(true)
+    );
+    assert!(
+        csv(false).contains(",=1+1,") && !csv(false).contains('\''),
+        "{}",
+        csv(false)
     );
 }
 
@@ -374,4 +406,66 @@ fn a_replica_carries_the_ciphertext_and_an_answer_only_whether_the_field_is_set(
         opened_before,
         "nothing was opened"
     );
+}
+
+/// An export of every entity writes the records a foreign key names before the ones that have it, so an import finds
+/// nearly every one as it reads: in the framework's model no foreign key but one to its own entity goes the other way.
+#[test]
+fn every_entity_is_exported_after_the_ones_its_foreign_keys_name() {
+    let facade = seeded(0);
+    let mut writer = EntityDataWriter::new(&facade);
+    writer.all_entities();
+    let at: BTreeMap<&str, usize> = writer
+        .entity_names
+        .iter()
+        .enumerate()
+        .map(|(at, name)| (name.as_str(), at))
+        .collect();
+    let mut late = Vec::new();
+    let mut keys = 0;
+    facade.with_model(|model| {
+        for entity in model.entities().iter().filter(|entity| !entity.is_view) {
+            for relationship in &entity.relationships {
+                let related = model.entity(&relationship.related).unwrap();
+                if relationship.is_auto_reverse || relationship.relationship_type != "one" || related.is_view {
+                    continue;
+                }
+                keys += 1;
+                if at[related.full_name.as_str()] > at[entity.full_name.as_str()] {
+                    late.push(format!("{} before {}", entity.full_name, related.full_name));
+                }
+            }
+        }
+    });
+    assert!(keys > 500, "{keys}");
+    assert!(late.is_empty(), "{late:?}");
+}
+
+/// Of a record's custom fields an export has the ones the user sees, in each file type; a full backup has all, whoever
+/// makes it.
+#[test]
+fn an_export_has_the_custom_fields_the_user_sees() {
+    use crate::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+    let facade = crate::testing::open();
+    limited_record(&facade);
+    let export = |file_type: DataFileType, full: bool| {
+        let mut writer = EntityDataWriter::new(&facade);
+        writer
+            .entity_name("moqui.test.TestCustom")
+            .file_type(file_type)
+            .full(full);
+        writer.text().unwrap()
+    };
+    for file_type in [DataFileType::Xml, DataFileType::Json, DataFileType::Csv] {
+        for full in [false, true] {
+            let nobody = export(file_type, full);
+            let mut exports = vec![("nobody", false, nobody)];
+            exports.extend(VIEWERS.map(|(user, sees, _)| (user, sees, as_user(user, || export(file_type, full)))));
+            for (user, sees, (text, written)) in exports {
+                assert_eq!(written, 1, "{text}");
+                assert!(text.contains(OPEN_VALUE), "{text}");
+                assert_eq!(text.contains(SHUT_VALUE), full || sees, "{user} full {full}: {text}");
+            }
+        }
+    }
 }

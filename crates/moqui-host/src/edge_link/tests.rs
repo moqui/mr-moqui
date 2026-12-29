@@ -537,3 +537,13 @@ async fn a_content_call_is_bounded_in_its_order() {
         .unwrap();
     assert_eq!((id.as_str(), content.as_slice()), ("item-1", b"abcd".as_slice()));
 }
+
+#[test]
+fn a_pairing_request_with_the_longest_names_fits_a_pairing_connection() {
+    use prost::Message as _;
+    let request = super::proto::PairRequest {
+        code: "x".repeat(64),
+        hello: Some(super::hello(&"i".repeat(40), &"n".repeat(255), &[], &[])),
+    };
+    assert!(request.encoded_len() < crate::link::PAIRING_MAX_MESSAGE / 16);
+}

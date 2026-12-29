@@ -55,7 +55,7 @@ const PRECISION = {
 
 const L = value => ec.l10n.localize(value)
 const say = (value, values) => ec.resource.expand(L(value), "", values || {})
-const text = value => (value == null ? "" : String(value).trim())
+const {text} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 const privateAllowed = row => row?.allowPrivateNetwork === "Y" || (row?.allowPrivateNetwork !== "N" && !production())
@@ -63,8 +63,10 @@ const num = value => {
     const found = value == null || value === "" ? NaN : Number(value)
     return Number.isFinite(found) ? found : null
 }
+// A provider's text as words, at most max of the first 4,000 characters it sent.
 const plain = (value, max) =>
     text(value)
+        .slice(0, 4000)
         .replace(/<[A-Za-z\/!?][^>]*>/g, " ")
         .replace(/[\u0000-\u001f\u007f​-‏‪-‮⁦-⁩]/g, " ")
         .replace(/\s+/g, " ")
@@ -468,7 +470,7 @@ const operationAllowed = provider => {
 // the test and readiness, never refused, since an administrator may have an agreement
 const PUBLIC_HOSTS = ["nominatim.openstreetmap.org", "photon.komoot.io"]
 const publicHost = provider => {
-    const host = (/^https?:\/\/([^\/:?#]+)/i.exec(text(provider.endpointUrl))?.[1] || "").toLowerCase()
+    const host = WebUtilities.urlParts(text(provider.endpointUrl))?.host || ""
     return PUBLIC_HOSTS.includes(host) ? host : null
 }
 const publicHostText = host =>
@@ -535,9 +537,12 @@ function enabledGeocoders() {
     ).filter(row => row.disabled !== "Y")
 }
 const isLocal = provider => !!ADAPTERS[text(provider?.providerKindEnumId)]?.local
-// Whether a geocoder may be asked now: tested as it is configured; an outside one only with outside requests on, a local one
-// only while its data is active
-const usable = provider => tested(provider) && (isLocal(provider) ? overtureReady() : !offline())
+// The user's own right to have a text sent to an outside geocoder; the local one, which sends nothing, needs none
+const OUTSIDE = "MAPS_OUTSIDE_SEARCH"
+const mayAskOutside = () => !!ec.user.userId && !!ec.user.hasPermission(OUTSIDE)
+// Whether a geocoder may be asked now, by this user: tested as it is configured; an outside one only with outside requests on and
+// MAPS_OUTSIDE_SEARCH, a local one only while its data is active
+const usable = provider => tested(provider) && (isLocal(provider) ? overtureReady() : !offline() && mayAskOutside())
 // Whether a search may ask a geocoder now: an enabled, usable geocoder; {available, providerName, local}
 function availability() {
     const provider = enabledGeocoders().find(row => usable(row))
@@ -612,6 +617,9 @@ function findPlaces(p) {
             "EXTERNAL_REQUESTS_OFF",
             L("Outside requests are turned off (maps@external-requests): no address or place search is asked")
         )
+    // which outside service there is, is not said
+    if (!provider && !mayAskOutside())
+        return refusal("SEARCH_NOT_PERMITTED", L("Address search outside this server is not turned on for you"))
     if (!provider)
         return refusal("NO_GEOCODER", L("No address or place search is configured: an administrator enables a geocoder"))
     const adapter = ADAPTERS[text(provider.providerKindEnumId)]

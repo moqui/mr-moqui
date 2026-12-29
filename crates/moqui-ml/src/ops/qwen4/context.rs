@@ -34,7 +34,7 @@
 //! [`Parked::resume`] writes it back into a context's caches (see the `park` module).
 //!
 //! **A prompt in pieces.** A prompt given to [`Context::queue`] runs a piece at each [`Context::step_many`] in the same
-//! call of the main model as the other contexts' tokens (plans/Qwen4-Local.md §6, "A long prompt holds up the others'
+//! call of the main model as the other contexts' tokens (plans/archive/Qwen4-Local.md §6, "A long prompt holds up the others'
 //! replies"): a step's prompt rows are the model's prefill chunk less the others' rows, so the others keep getting a
 //! token about every chunk's time, and a context alone runs its prompt in the chunks [`Context::prefill`] would.
 //!
@@ -46,9 +46,10 @@
 
 use super::model::{MixerState, Qwen4, Qwen4State, Seq};
 use super::mtp::{DraftStats, MtpSeq, MtpState};
-use super::positions::{common_prefix, HeldImage};
+use super::positions::{common_prefix, HeldImage, Images};
 use super::vision::{check_held, check_spans, ImageSpan};
 use crate::error::{Error, OpContext, Result};
+use crate::ops::draft_count::DraftCount;
 use crate::ops::sample::{
     draw_sparse, penalized, sparse_probabilities, sparse_probabilities_of, speculate, SampleOptions, Sampler,
 };
@@ -101,8 +102,60 @@ pub struct Context {
     rng: Sampler,
     max_len: usize,
     stats: DraftStats,
+    /// How this reply's drafts fare.
+    draft_count: DraftCount,
     /// Names the attention caches, which snapshots share ([`Parked`]).
     caches: u64,
+}
+
+/// The draft state is disjoint from the main caches that the pipeline borrows.
+struct PromptPairs<'a> {
+    mtp: &'a mut MtpState,
+    last: &'a mut Option<Tensor>,
+    h: &'a mut Vec<Tensor>,
+    tokens: &'a mut Vec<u32>,
+    images: &'a [ImageSpan],
+}
+
+impl PromptPairs<'_> {
+    /// Pair each token with the preceding main residual. A pending token already
+    /// has a pair, possibly after earlier decisions the block has yet to read.
+    fn append(&mut self, model: &Qwen4, piece: &[u32], pending: bool, h: &Tensor, held: &Images) -> Result<()> {
+        if !pending {
+            self.h.push(before(model, self.last)?);
+        }
+        self.tokens.extend_from_slice(&piece[usize::from(pending)..]);
+        let last = piece.len() - 1;
+        if last > 0 {
+            self.h.push(h.narrow(0, 0, last).op(OP, &[("h", h)])?);
+        }
+        *self.last = Some(h.narrow(0, last, 1).op(OP, &[("h", h)])?);
+        self.read(model, held)
+    }
+
+    fn read(&mut self, model: &Qwen4, held: &Images) -> Result<()> {
+        let h = Tensor::cat(self.h.as_slice(), 0).op(OP, &[])?;
+        model.mtp_cache(MtpSeq {
+            h,
+            tokens: std::mem::take(self.tokens),
+            images: self.images,
+            held,
+            state: self.mtp,
+        })?;
+        self.h.clear();
+        Ok(())
+    }
+}
+
+/// The residual before the next token, zeros before any.
+fn before(model: &Qwen4, last: &Option<Tensor>) -> Result<Tensor> {
+    match last {
+        Some(h) => Ok(h.clone()),
+        None => {
+            let device = model.mtp.as_ref().map_or(&model.device, |m| &m.layer.device);
+            Tensor::zeros((1, model.hc, model.d), DType::F32, device).op(OP, &[])
+        }
+    }
 }
 
 impl Qwen4 {
@@ -130,6 +183,7 @@ impl Qwen4 {
             rng: Sampler::new(seed),
             max_len,
             stats: DraftStats::default(),
+            draft_count: DraftCount::default(),
             caches: park::new_caches(),
         })
     }
@@ -273,9 +327,15 @@ impl Context {
         self.stats
     }
 
-    /// The draws from here on seeded by `seed`.
+    /// The drafts for the next step that pay, at most `most` ([`DraftCount`]).
+    pub fn drafts(&self, most: usize) -> usize {
+        self.draft_count.next(most)
+    }
+
+    /// A new reply, its draws seeded by `seed`.
     pub fn reseed(&mut self, seed: u64) {
         self.rng = Sampler::new(seed);
+        self.draft_count = DraftCount::default();
     }
 
     /// This context as it stands, to go on from later (see the module's notes: only one of them goes on at a time).
@@ -322,35 +382,15 @@ impl Context {
         Ok(())
     }
 
-    /// The residual before the next token: the last run's, zeros before any.
-    fn before(&self, model: &Qwen4) -> Result<Tensor> {
-        match &self.last_h {
-            Some(h) => Ok(h.clone()),
-            None => {
-                let device = model.mtp.as_ref().map_or(&model.device, |m| &m.layer.device);
-                Tensor::zeros((1, model.hc, model.d), DType::F32, device).op(OP, &[])
-            }
-        }
-    }
-
-    /// The block reads the unread pairs, with the images among them.
-    fn read_pairs(&mut self, model: &Qwen4, images: &[ImageSpan]) -> Result<()> {
-        let Some(mtp) = self.mtp.as_mut() else {
-            return Ok(());
-        };
-        if self.pend_t.is_empty() {
-            return Ok(());
-        }
-        let h = Tensor::cat(&self.pend_h, 0).op(OP, &[])?;
-        model.mtp_forward_many(&mut [MtpSeq {
-            h,
-            tokens: std::mem::take(&mut self.pend_t),
-            images,
-            held: &self.state.images,
-            state: mtp,
-        }])?;
-        self.pend_h.clear();
-        Ok(())
+    fn prompt_parts(&mut self) -> (&mut Qwen4State, Option<PromptPairs<'_>>) {
+        let pairs = self.mtp.as_mut().map(|mtp| PromptPairs {
+            mtp,
+            last: &mut self.last_h,
+            h: &mut self.pend_h,
+            tokens: &mut self.pend_t,
+            images: &self.queued_images,
+        });
+        (&mut self.state, pairs)
     }
 
     /// Runs `tokens` after the context's (the pending token and the queued first), a piece of the model's prefill chunk
@@ -371,11 +411,55 @@ impl Context {
             model.prefill_chunk
         };
         while self.pending.is_some() || !self.queued.is_empty() {
+            if self.prompt_group(model)? {
+                continue;
+            }
             let (piece, pending) = self.take_piece(chunk);
             let (h, logits) = model.forward_hidden(&piece, &self.queued_images, &mut self.state)?;
             self.ran(model, &piece, pending, &h, logits)?;
         }
         self.generated.clear();
+        Ok(())
+    }
+
+    /// One bounded step on a model with only one active slot. The script queues
+    /// a segment only up to its next snapshot. Leave images on the ordinary
+    /// path. Poll for stops between groups.
+    pub(crate) fn prompt_group(&mut self, model: &Qwen4) -> Result<bool> {
+        if !self.queued_images.is_empty() || self.queued.is_empty() {
+            return Ok(false);
+        }
+        let rows = self.queued.len() + usize::from(self.pending.is_some());
+        let Some(split) = model.pipeline_split(rows) else {
+            return Ok(false);
+        };
+        self.pipeline_group(model, split)?;
+        Ok(true)
+    }
+
+    fn pipeline_group(&mut self, model: &Qwen4, split: usize) -> Result<()> {
+        let (piece, mut pending) = self.take_piece(model.prefill_chunk.saturating_mul(4));
+        self.full(piece.len())?;
+        let (state, mut pairs) = self.prompt_parts();
+        let logits = match model.pipeline_with(&piece, state, split, |tokens, h, held| {
+            if let Some(pairs) = pairs.as_mut() {
+                pairs.append(model, tokens, pending, h, held)?;
+                pending = false;
+            }
+            Ok(())
+        }) {
+            Ok(logits) => logits,
+            Err(e) => {
+                self.release();
+                return Err(e);
+            }
+        };
+        self.pending = None;
+        self.tokens.extend_from_slice(&piece);
+        self.logits = Some(logits);
+        if self.queued.is_empty() {
+            self.generated.clear();
+        }
         Ok(())
     }
 
@@ -395,19 +479,8 @@ impl Context {
         if pending {
             self.pending = None;
         }
-        if self.mtp.is_some() {
-            let mut before = self.before(model)?;
-            for (i, &token) in piece.iter().enumerate() {
-                if !(i == 0 && pending) {
-                    self.pend_h.push(before.clone());
-                    self.pend_t.push(token);
-                }
-                before = h.narrow(0, i, 1).op(OP, &[("h", h)])?;
-            }
-            self.last_h = Some(before);
-            let images = std::mem::take(&mut self.queued_images);
-            self.read_pairs(model, &images)?;
-            self.queued_images = images;
+        if let (state, Some(mut pairs)) = self.prompt_parts() {
+            pairs.append(model, piece, pending, h, &state.images)?;
         }
         self.tokens.extend_from_slice(piece);
         // an image run whole needs its embeddings no more
@@ -454,10 +527,12 @@ impl Context {
     /// `token` decided after the last token run: its pair taken, it pending.
     fn decide(&mut self, model: &Qwen4, token: u32) -> Result<()> {
         if self.pend_t.len() >= PAIRS_HELD {
-            self.read_pairs(model, &[])?;
+            if let (state, Some(mut pairs)) = self.prompt_parts() {
+                pairs.read(model, &state.images)?;
+            }
         }
         if self.mtp.is_some() {
-            self.pend_h.push(self.before(model)?);
+            self.pend_h.push(before(model, &self.last_h)?);
             self.pend_t.push(token);
         }
         self.pending = Some(token);
@@ -708,6 +783,7 @@ impl Context {
                     draw_sparse(&p, self.rng.next_f64())
                 };
                 self.decide(model, token)?;
+                self.draft_count.saw(0, 0);
                 return Ok(vec![token]);
             }
         };
@@ -743,6 +819,7 @@ impl Context {
         self.stats.steps += 1;
         self.stats.drafted += drafts;
         self.stats.accepted += kept;
+        self.draft_count.saw(drafts, kept);
         self.tokens.push(pending);
         self.tokens.extend_from_slice(&drafted[..kept]);
         // Each decided token's pair: the residual of the token before it (the pending token's for the first).
@@ -826,7 +903,7 @@ type Pairs = Vec<(u32, f32)>;
 /// each row's drafts not yet kept. With a top-k, on a GPU, a top-k there gives each row's candidates (the top-k and the
 /// tokens the penalties count) in one small copy; otherwise, or where those cannot decide (ties at the k-th), a row is
 /// read whole.
-struct Dists<'a> {
+pub(crate) struct Dists<'a> {
     logits: &'a Tensor,
     opts: &'a SampleOptions,
     generated: &'a [u32],
@@ -836,7 +913,12 @@ struct Dists<'a> {
 
 impl<'a> Dists<'a> {
     /// `logits`' rows, their drafts among `drafts`.
-    fn new(logits: &'a Tensor, opts: &'a SampleOptions, generated: &'a [u32], drafts: &[u32]) -> Result<Self> {
+    pub(crate) fn new(
+        logits: &'a Tensor,
+        opts: &'a SampleOptions,
+        generated: &'a [u32],
+        drafts: &[u32],
+    ) -> Result<Self> {
         let mut dists = Dists {
             logits,
             opts,
@@ -858,7 +940,7 @@ impl<'a> Dists<'a> {
         seen.dedup();
         let (rows, vocab) = c.dims2().op(OP, &[("logits", logits)])?;
         // one past the top-k and the penalized, to tell the k-th from a tie with those outside
-        let (n, m) = (k + seen.len() + 1, seen.len());
+        let (n, m) = (k.saturating_add(seen.len() + 1), seen.len());
         if n >= vocab || n > MAX_CANDIDATES {
             return Ok(dists);
         }
@@ -879,7 +961,7 @@ impl<'a> Dists<'a> {
     }
 
     /// Row `i`'s distribution, its drafts `extra`.
-    fn row(&self, i: usize, extra: &[u32]) -> Result<Vec<(u32, f32)>> {
+    pub(crate) fn row(&self, i: usize, extra: &[u32]) -> Result<Vec<(u32, f32)>> {
         let mut previous = self.generated.to_vec();
         previous.extend_from_slice(extra);
         if let Some([top, pen]) = self.candidates.as_ref().and_then(|c| c.get(i)) {
@@ -901,7 +983,7 @@ fn row(logits: &Tensor, i: usize) -> Result<Vec<f32>> {
 /// Each row's largest logit's index (of equal ones the first), on the logits' device: on a GPU from each row's 4
 /// highest (`candle_nn::fused::top_k`, a quarter of `argmax`'s time over a vocabulary), the full argmax where those
 /// all tie.
-fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
+pub(crate) fn argmax_rows(logits: &Tensor) -> Result<Vec<u32>> {
     let c = logits
         .as_candle()
         .ok_or_else(|| Error::op(OP, &[("logits", logits)], "needs candle's tensors"))?;

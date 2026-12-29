@@ -31,11 +31,16 @@ mod archive;
 mod cache;
 pub(crate) mod conditions;
 mod context;
+mod custom_fields;
 mod ec_web;
+pub(crate) use ec_web::json_plain;
 mod edi;
 pub(crate) mod entities;
 pub(crate) mod error_info;
 mod files;
+pub(crate) use files::{check_grant, make_grant};
+#[cfg(feature = "image")]
+pub(crate) use files::{sticker_apart, APART_STICKER};
 pub(crate) mod globals;
 mod l10n;
 pub(crate) mod list_iterator;
@@ -49,7 +54,7 @@ mod screen;
 mod search;
 mod service;
 mod sftp;
-mod sqlite;
+pub(crate) mod sqlite;
 mod sri;
 mod theme;
 mod tools;
@@ -58,6 +63,8 @@ pub(crate) mod upload;
 mod urls;
 mod user;
 mod utilities;
+mod vectors;
+mod watch;
 mod web;
 
 pub(crate) use l10n::rounding_strategy_named;
@@ -102,6 +109,8 @@ pub enum ArgKind {
     OptTexts,
     /// A function, called back through [`EngineOps::call_back`].
     Callback,
+    /// [`ArgKind::Callback`], optional; null or undefined is none.
+    OptCallback,
     /// An optional additional context: an object's entries (a map or an entity value's fields), else none.
     Context,
     /// A whole number (QuickJS's `js_i64`): an integer, else `limit is not an integer` for a fraction and `limit is not a
@@ -112,6 +121,11 @@ pub enum ArgKind {
     /// A parameters map: `ec.context` itself is [`Arg::WholeContext`] (the whole context, read from the stack), anything
     /// else a value.
     Parameters,
+    /// What gives a find its conditions, as [`ArgKind::Parameters`]: a condition, a map or a list of them. A script `Map`,
+    /// alone or in the list, is the map of its entries.
+    Conditions,
+    /// [`ArgKind::Conditions`], optional, `ec.context` a map as any other.
+    OptConditions,
     /// The optional exception of a log call, as text: `name: message` of an error, its `message` alone, or a string.
     Thrown,
     /// An object of a host class ([`Arg::Host`], its state); anything else throws a `TypeError`.
@@ -137,6 +151,7 @@ impl ArgKind {
                 | Self::Callback
                 | Self::Whole
                 | Self::Parameters
+                | Self::Conditions
                 | Self::Host
                 | Self::Node
         )
@@ -149,13 +164,15 @@ impl ArgKind {
             Self::Bool | Self::OptBool => "bool",
             Self::Int | Self::OptInt => "i32",
             Self::OptNumber | Self::Number => "f64",
-            Self::Callback => "function",
+            Self::Callback | Self::OptCallback => "function",
             Self::Whole | Self::OptWhole => "i64",
             Self::Value
             | Self::OptValue
             | Self::Context
             | Self::Thrown
             | Self::Parameters
+            | Self::Conditions
+            | Self::OptConditions
             | Self::Node
             | Self::OptNode => "value",
             Self::Host => "object",
@@ -193,7 +210,7 @@ pub enum Arg {
     Number(f64),
     /// The index of a function for [`EngineOps::call_back`].
     Callback(usize),
-    /// `ec.context` passed as a parameters map ([`ArgKind::Parameters`]).
+    /// `ec.context` passed as a parameters map ([`ArgKind::Parameters`], [`ArgKind::Conditions`]).
     WholeContext,
     /// The entries of an additional-context object.
     Context(Option<moqui_lib::object::ValueMap>),
@@ -672,6 +689,11 @@ pub fn truthy(value: &Value) -> bool {
 pub fn with_ec<T>(body: impl FnOnce(&crate::context::ExecutionContext) -> T) -> Result<T, HostError> {
     crate::context::ExecutionContext::with_current(body)
         .ok_or_else(|| HostError::message("no execution context is entered"))
+}
+
+/// Refuse the host member `what` to the services of proposed code ([`crate::context::proposed`]).
+pub(super) fn not_proposed(what: &str) -> Result<(), HostError> {
+    moqui_lib::proposal::refuse(what).map_err(HostError::message)
 }
 
 /// What a script's `disableAuthz()` (of `ec.artifactExecution`, a find or a service call) answers where it is refused.

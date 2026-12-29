@@ -17,7 +17,7 @@
 use super::{
     db,
     owners::index,
-    shared::{field, project_columns, table},
+    shared::{calendar_day, field, project_columns, table},
     Journal, Mapper, Mapping, Outcome, SnapshotSource, Table,
 };
 use moqui_lib::{
@@ -39,7 +39,10 @@ const PRIVATE_AP: &[&str] = &[
     "InvoicePmtSent",
     "InvoiceBilledThrough",
 ];
-struct Invoices;
+#[derive(Default)]
+struct Invoices {
+    zone: Option<jiff::tz::TimeZone>,
+}
 
 pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
     let header = table("invoice","invoice_id",
@@ -66,7 +69,7 @@ pub(super) fn prepare() -> (Vec<Mapping>, impl Mapper) {
         table,
     })
     .collect();
-    (mappings, Invoices)
+    (mappings, Invoices::default())
 }
 
 pub(super) fn evidence() -> Vec<Table> {
@@ -209,6 +212,7 @@ impl Mapper for Invoices {
         journal: &mut Journal,
         limit: usize,
     ) -> Result<(), Error> {
+        self.zone = Some(source.zones().database);
         index(evidence(), source, journal, limit)?;
         journal.conn.execute_batch("CREATE INDEX d1_invoice_post ON d1_acctg_trans(invoice_id);
             CREATE INDEX d1_invoice_history ON d1_entity_audit_log(pk_primary_value,changed_entity_name,changed_field_name)").map_err(db)
@@ -257,6 +261,7 @@ impl Mapper for Invoices {
             row.shift_remove("paidDate");
             row.shift_remove("acctgTransResultEnumId");
             row.insert("statusId".into(), Value::string(books.shared));
+            calendar_day(&mut row, "dueDate", self.zone.as_ref());
             return Ok(Outcome::Write {
                 key: vec![id.clone()],
                 row,

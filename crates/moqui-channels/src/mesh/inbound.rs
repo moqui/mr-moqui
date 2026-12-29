@@ -26,15 +26,19 @@
 //!     was added to rooms has the line too, without `to` and `!`, and posts as that external actor through
 //!     `ingest#Event`; anyone else is a **stranger**: silence, unless the radio's `strangersEnabled`, then one line of
 //!     help at most once a day for a key (and at most [`STRANGERS_AN_HOUR`] a radio).
+//! - **A line that changes what the radio follows** (`follow`, `unfollow`, `quiet`) is taken once, by its sender's time or
+//!   packet (`accept#Line`, its `followOnly`): the same one heard again changes nothing.
 //! - **A channel message** of a channel a room is mapped to is posted through `ingest#Event` as the name before its
 //!   colon (where the network puts the sender in the text, as MeshCore does; else the sending node as its driver shows
 //!   it, a radio running Meshtastic's `Ann (!a1b2c3d4)`), an external actor with no key behind it (`name:<name>`):
-//!   nothing verifies it.
+//!   nothing verifies it. Past [`NEW_NAMES_A_DAY`] names new to a bridge, one no one has yet is posted under a person all
+//!   of them share, the name before what it said.
 //!
 //! - **Admin over a mesh** (plans/archive/Chat-Mesh.md §4.6, CM6; moqui-core's `mesh_admin`): from a registered
 //!   address, every command line (`!<command>`, and a confirmation number when one waits for the address) passes the
-//!   replay checks first (`MeshAdminServices.accept#Line`: the sender timestamp, the line's hash, an app's command MAC,
-//!   the wait after failures) and is posted under the event id it was accepted with, by which the node finds it;
+//!   replay checks first (`MeshAdminServices.accept#Line`: the sender timestamp, or the packet's id where the network's
+//!   messages carry no time, the line's hash, an app's command MAC, the wait after failures) and is posted
+//!   under the event id it was accepted with, by which the node finds it;
 //!   `unlock` and `where` pass them too and are answered here, never posted to a room (a code stays out of the room);
 //!   `lock` and `lock all` are taken whatever the address's state, since they only take access away.
 //!
@@ -42,14 +46,17 @@
 
 use std::collections::BTreeMap;
 
-use moqui_lib::object::Value;
-use moqui_mesh::{ChannelRef, MeshError, MeshNetwork, NetworkTraits, NodeKey, SenderMatch};
+use moqui_core::entity::{Condition, EntityFacade, EntityValue};
+use moqui_lib::error::Error as LibError;
+use moqui_lib::object::{to_plain_string, Value};
+use moqui_lib::sync::lock;
+use moqui_mesh::{ChannelRef, MeshError, MeshNetwork, NetworkTraits, NodeKey, PacketMark, SenderMatch};
 use serde_json::{json, Value as Json};
 
 use super::fit::fit;
 use super::line::{bare_code, parse, AppRoom, Line};
-use super::radio::{fingerprint, Session, REPLY_FLIGHT_WAIT};
-use super::{Inner, LinkTry};
+use super::radio::{fingerprint, stamp, Session, REPLY_FLIGHT_WAIT};
+use super::{now_millis, Inner, LinkTry};
 use crate::sms::with_mark;
 use moqui_core::service::mesh_admin;
 
@@ -59,6 +66,11 @@ const MESH_ADMIN: &str = "org.moqui.chat.MeshAdminServices";
 pub const REFUSED: &str = "That is not available here.";
 /// The most strangers a radio answers an hour, whatever their keys.
 pub const STRANGERS_AN_HOUR: u32 = 10;
+/// The most names new on a bridge's channels that become people of their own in a day.
+pub const NEW_NAMES_A_DAY: i64 = 50;
+/// Who a name past that is posted as, on every channel of the bridge: no name a radio gives reads as this id.
+const OTHERS_ID: &str = "name:";
+const OTHERS_NAME: &str = "Others on the mesh";
 /// The help a stranger gets, when the radio answers strangers.
 pub const STRANGER_HELP: &str =
     "This radio is a Moqui server's. To use it, link your radio: Settings > Chat > Mesh in the app shows a code to send here.";
@@ -96,6 +108,15 @@ fn short_hash(text: &str) -> String {
         .collect()
 }
 
+/// The part of an event's id that says which of its sender's messages it is, from what the message's own packet carries:
+/// the same each time the packet is heard, however late. A message whose packet carries nothing goes by when it was heard.
+fn mark_text(mark: PacketMark, sent_at: u32) -> String {
+    match mark {
+        PacketMark::Id(id) => format!("p{id:08x}"),
+        PacketMark::SenderTime | PacketMark::None => sent_at.to_string(),
+    }
+}
+
 /// One direct message's sender and the work of its line.
 struct Incoming<'a> {
     inner: &'a Inner,
@@ -104,6 +125,7 @@ struct Incoming<'a> {
     hex: String,
     name: String,
     sent_at: u32,
+    mark: PacketMark,
     /// The line as it came, with an app's MAC suffix: what the replay checks read.
     raw: String,
     sender: Json,
@@ -130,7 +152,7 @@ impl Incoming<'_> {
             }
         }
         if whole {
-            self.inner.keep_more(&self.hex, fitted.rest, None);
+            self.inner.keep_more(self.bridge(), &self.hex, fitted.rest, None);
         }
     }
 
@@ -142,35 +164,102 @@ impl Incoming<'_> {
         crate::call(&format!("{MESH_ADMIN}.{service}"), params(values)).map(|out| json_of(&out))
     }
 
-    /// The id a line of this message is posted under.
-    fn event_id(&self, text: &str) -> String {
+    /// The id this message is posted under, whichever room its line goes to: its sender's key, what its packet carries
+    /// and the line as it came (a radio that begins its packet ids anew says other words under one).
+    fn event_id(&self) -> String {
         format!(
             "dm:{}:{}:{}",
             self.hex.get(..12).unwrap_or_default(),
-            self.sent_at,
-            short_hash(text)
+            mark_text(self.mark, self.sent_at),
+            short_hash(&self.raw)
         )
+    }
+
+    /// The sender's own time for the message, in seconds; none on a network whose messages carry none, never when it
+    /// was heard.
+    fn sender_stamp(&self) -> Option<i64> {
+        (self.mark == PacketMark::SenderTime).then(|| i64::from(self.sent_at))
+    }
+
+    /// The packet's id, on a network whose messages carry one in place of a time.
+    fn packet_id(&self) -> Option<i64> {
+        match self.mark {
+            PacketMark::Id(id) => Some(i64::from(id)),
+            PacketMark::SenderTime | PacketMark::None => None,
+        }
+    }
+
+    /// The message this one was posted as before, if it was: the room and its number there. Asked before a line follows a
+    /// room to post in it, so the same one heard again follows nothing anew.
+    fn posted_before(&self) -> Option<(String, Option<i64>)> {
+        let facade = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity()).flatten()?;
+        let row = facade
+            .find("moqui.chat.ChatEventExternal")
+            .and_then(|find| {
+                find.eq("chatBridgeId", Value::string(self.bridge()))
+                    .eq("externalEventId", Value::string(self.event_id()))
+                    .condition(Condition::like(
+                        "externalRoomId",
+                        Value::string(format!("follow:{}#%", self.hex)),
+                    ))
+                    .disable_authz()
+                    .list()
+            })
+            .map(|rows| rows.values().first().cloned());
+        match row {
+            Ok(row) => row.map(|row| {
+                let seq = row.get("eventSeq").and_then(|seq| to_plain_string(seq).parse().ok());
+                (row.get("chatRoomId").map(to_plain_string).unwrap_or_default(), seq)
+            }),
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {}: whether a line was posted before was not read: {error}",
+                    self.bridge()
+                );
+                None
+            }
+        }
     }
 
     /// The replay checks of this message's line (§4.6 item 6), kept under `event_id` when it is to be posted: true
     /// when accepted. A refusal is answered vaguely; a line seen before is dropped with no answer.
     fn accepted(&self, event_id: Option<&str>) -> bool {
-        let out = self.call_admin(
+        self.accepted_as(event_id, false)
+    }
+
+    /// The same for a line that only changes what the radio follows, of a registered address or of a key in rooms: seen
+    /// once and in order, whatever else its address needs for a command.
+    fn accepted_once(&self) -> bool {
+        self.accepted_as(None, true)
+    }
+
+    fn accepted_as(&self, event_id: Option<&str>, follow_only: bool) -> bool {
+        self.is_accepted(&self.check_line(event_id, follow_only))
+    }
+
+    fn check_line(&self, event_id: Option<&str>, follow_only: bool) -> Result<Json, String> {
+        self.call_admin(
             "accept#Line",
-            json!({"externalKey": self.hex, "senderStamp": i64::from(self.sent_at), "text": self.raw,
-                "externalEventId": event_id, "chatBridgeId": self.bridge()}),
-        );
+            json!({"externalKey": self.hex, "senderStamp": self.sender_stamp(), "packetId": self.packet_id(),
+                "text": self.raw, "externalEventId": event_id, "chatBridgeId": self.bridge(),
+                "followOnly": follow_only}),
+        )
+    }
+
+    /// Whether [`Self::check_line`]'s answer is that the line is accepted; what a refusal says is sent.
+    fn is_accepted(&self, out: &Result<Json, String>) -> bool {
         match out.as_ref().ok().and_then(|out| word(out, "outcome")) {
             Some("accepted") => true,
             // seen before, a counter used before, an earlier timestamp: dropped with no answer
             Some("dropped") => false,
-            // a radio whose clock is ahead is told so, and its line not taken
-            Some("clockAhead") => {
+            // a radio whose clock is ahead or far behind, or whose message came without its packet's id, is told so, its
+            // line not taken
+            Some("clockAhead" | "clockBehind" | "noMark") => {
                 self.reply(out.as_ref().ok().and_then(|out| word(out, "text")).unwrap_or(REFUSED));
                 false
             }
             _ => {
-                if let Err(error) = &out {
+                if let Err(error) = out {
                     tracing::warn!(
                         "Mesh radio of bridge {}: a line from {} was not checked: {error}",
                         self.bridge(),
@@ -180,6 +269,40 @@ impl Incoming<'_> {
                 self.reply(REFUSED);
                 false
             }
+        }
+    }
+
+    /// The user's room with the node, for a line to it: the replay checks first, under the id the line is posted as, so
+    /// the node finds it accepted. None when it is not, which is answered here. Both are one transaction, so a line whose
+    /// room could not be opened for an error was not seen yet and may come again; one whose user may not have the room
+    /// (`reasonCode`, which they are told) was seen.
+    fn open_node(&self) -> Option<Result<Json, String>> {
+        let event_id = self.event_id();
+        let mut checked = None;
+        let opened = moqui_core::context::ExecutionContext::with_current(|ec| ec.factory().entity())
+            .flatten()
+            .ok_or_else(|| LibError::new("no database"))
+            .and_then(|facade| {
+                moqui_core::service::chat_bridge::force_new(&facade, "moqui.chat.MeshAdminLine", || {
+                    let line = self.check_line(Some(&event_id), false);
+                    let is_accepted = line.as_ref().is_ok_and(|out| word(out, "outcome") == Some("accepted"));
+                    checked = Some(line);
+                    if !is_accepted {
+                        return Ok(None);
+                    }
+                    let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"});
+                    self.call_as_user("open#FollowedRoom", values)
+                        .map(Some)
+                        .map_err(LibError::new)
+                })
+            });
+        match opened {
+            Ok(Some(room)) => Some(Ok(room)),
+            Ok(None) => {
+                checked.map(|line| self.is_accepted(&line));
+                None
+            }
+            Err(error) => Some(Err(error.to_string())),
         }
     }
 
@@ -201,7 +324,7 @@ impl Incoming<'_> {
     fn call_as_user(&self, service: &str, values: Json) -> Result<Json, String> {
         let user = word(&self.sender, "userId").unwrap_or_default().to_string();
         moqui_core::user::as_user(&user, || self.call(service, values))
-            .unwrap_or_else(|| Err(format!("user {user} not found")))
+            .unwrap_or_else(|| Err(format!("user {user} not found, or their account is closed")))
     }
 
     fn linked(&self) -> bool {
@@ -251,12 +374,13 @@ impl Incoming<'_> {
                     self.reply(&list.join(", "));
                 }
             }
-            Line::More => match self.inner.take_more(&self.hex, &self.follow_rooms()) {
+            Line::More => match self.inner.take_more(self.bridge(), &self.hex, &self.follow_rooms()) {
                 Some(rest) => self.reply(&rest),
                 None => self.reply("Nothing more."),
             },
             Line::Post { tag, text } => self.post(Some(tag), &text),
             Line::Bare(text) => self.post(None, &text),
+            Line::Follow(_) | Line::Unfollow(_) | Line::Quiet { .. } if !self.accepted_once() => {}
             Line::Follow(room) => match self.call(
                 "store#Follow",
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "roomName": room}),
@@ -269,7 +393,7 @@ impl Incoming<'_> {
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag}),
             ) {
                 Ok(out) if word(&out, "reasonCode").is_none() => {
-                    self.inner.drop_more(&self.hex);
+                    self.inner.drop_more(self.bridge(), &self.hex);
                     self.reply(&format!("Unfollowed {tag} {}", word(&out, "roomName").unwrap_or_default()));
                 }
                 Ok(_) => self.reply(&format!("No room {tag}: send rooms")),
@@ -290,6 +414,7 @@ impl Incoming<'_> {
                 }),
                 Err(error) => self.failed("quiet", &error),
             },
+            Line::To { .. } if linked && self.posted_before().is_some() => {}
             Line::To { name, text } if linked => match self.call_as_user(
                 "open#FollowedRoom",
                 json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "person", "personName": name}),
@@ -312,28 +437,27 @@ impl Incoming<'_> {
                 },
                 Err(error) => self.failed("to", &error),
             },
-            Line::Command(command) if linked => match self.call_as_user(
-                "open#FollowedRoom",
-                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
-            ) {
-                Ok(out) if word(&out, "reasonCode").is_none() => {
-                    // the replay checks first, under the id it is posted as, so the node finds it accepted
-                    if self.accepted(Some(&self.event_id(&command))) {
-                        self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
-                    }
+            Line::Command(command) if linked => match self.open_node() {
+                None => {}
+                Some(Ok(out)) if word(&out, "reasonCode").is_none() => {
+                    self.post(out.get("tagNum").and_then(Json::as_i64).or(Some(0)), &command);
                 }
-                Ok(_) => self.reply(REFUSED),
-                Err(error) => self.failed("command", &error),
+                Some(Ok(_)) => self.reply(REFUSED),
+                Some(Err(error)) => self.failed("command", &error),
             },
             Line::Unlock(code) if linked => {
                 if self.accepted(None) {
-                    self.admin("unlock#Session", json!({"externalKey": self.hex, "code": code}));
+                    self.admin(
+                        "unlock#Session",
+                        json!({"externalKey": self.hex, "code": code, "senderStamp": self.sender_stamp()}),
+                    );
                 }
             }
             // it only takes access away: taken whatever the address's state
             Line::Lock { all } if linked => self.admin(
                 "lock#Session",
-                json!({"externalKey": self.hex, "all": all, "text": self.raw, "senderStamp": i64::from(self.sent_at)}),
+                json!({"externalKey": self.hex, "all": all, "text": self.raw, "senderStamp": self.sender_stamp(),
+                    "packetId": self.packet_id()}),
             ),
             Line::Where if linked => {
                 if self.accepted(None) {
@@ -388,7 +512,7 @@ impl Incoming<'_> {
     /// `post#Line` of `text` to the follow tagged `tag` (else the room used last), under this message's event id, with
     /// the `clientRef` an app's line gives.
     fn post_line(&self, tag: Option<i64>, text: &str, client_ref: Option<&str>) -> Result<Json, String> {
-        let event = self.event_id(text);
+        let event = self.event_id();
         let values = json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "tagNum": tag, "text": text,
             "externalEventId": event, "originDate": i64::from(self.sent_at) * 1000, "displayName": self.name,
             "clientRef": client_ref});
@@ -399,17 +523,28 @@ impl Incoming<'_> {
     /// An app's line (plans/archive/Chat-Mesh.md §4.7): to the follow tagged so, or to the room of that id (followed
     /// first); posted with the `clientRef` `mesh.<ref>`, so the app's later send over IP is a duplicate; answered
     /// `~<ref> <eventSeq> <tag>`, or `~<ref> no <reasonCode>`. To the node's room (tag 0) it is a command, and passes the
-    /// replay checks first, as `!<command>` does.
+    /// replay checks first, as `!<command>` does. One posted before follows no room again: it is answered as the first was,
+    /// while its room is followed.
     fn app_post(&self, room: AppRoom, reference: &str, text: &str) {
         let refused = |reason: &str| self.reply(&format!("~{reference} no {reason}"));
         if text.is_empty() {
             return refused("empty");
         }
+        if matches!(room, AppRoom::Id(_)) {
+            if let Some((room, seq)) = self.posted_before() {
+                let follows = self.follows();
+                let follow = follows.iter().find(|follow| word(follow, "chatRoomId") == Some(&room));
+                if let (Some(seq), Some(tag)) = (seq, follow.and_then(|follow| follow.get("tagNum")?.as_i64())) {
+                    self.reply(&format!("~{reference} {seq} {tag}"));
+                }
+                return;
+            }
+        }
         let opened = match room {
-            AppRoom::Tag(0) => self.call_as_user(
-                "open#FollowedRoom",
-                json!({"chatBridgeId": self.bridge(), "externalKey": self.hex, "kind": "node"}),
-            ),
+            AppRoom::Tag(0) => match self.open_node() {
+                Some(opened) => opened,
+                None => return,
+            },
             AppRoom::Tag(tag) => Ok(json!({"tagNum": tag})),
             AppRoom::Id(chat_room_id) => self.call(
                 "store#Follow",
@@ -433,10 +568,6 @@ impl Incoming<'_> {
         let Some(tag) = opened.get("tagNum").and_then(Json::as_i64) else {
             return refused("notFound");
         };
-        // a command to the node: the replay checks first, under the id it is posted as
-        if tag == 0 && !self.accepted(Some(&self.event_id(text))) {
-            return;
-        }
         let client_ref = format!("mesh.{reference}");
         match self.post_line(Some(tag), text, Some(&client_ref)) {
             Ok(out) => match (word(&out, "outcome"), out.get("eventSeq").and_then(Json::as_i64)) {
@@ -566,7 +697,7 @@ pub fn direct(
     session: &Session,
     from: &NodeKey,
     sender_key: Option<&NodeKey>,
-    sent_at: u32,
+    (sent_at, mark): (u32, PacketMark),
     text: &str,
 ) -> String {
     let bridge = &session.row.chat_bridge_id;
@@ -609,6 +740,7 @@ pub fn direct(
         hex,
         name: name.clone(),
         sent_at,
+        mark,
         raw: text.to_string(),
         sender,
     };
@@ -636,7 +768,7 @@ pub fn direct(
         line.dispatch(parsed);
     } else {
         // linked to no one and in no room: nothing kept for it stays
-        inner.drop_more(&line.hex);
+        inner.drop_more(bridge, &line.hex);
         if session.row.strangers && inner.stranger_due(&line.hex, &session.row.chat_bridge_id) {
             line.reply(STRANGER_HELP);
         }
@@ -705,8 +837,94 @@ pub fn channel_sender(traits: &NetworkTraits, from: Option<&NodeKey>, text: &str
     (name, text.trim().to_string())
 }
 
+/// Whether another radio of ours posted `event` to the room that `external_room` of `bridge` is mapped to: two radios
+/// that hear one packet of a channel both carry to one room post it once.
+fn heard_by_another(facade: &EntityFacade, bridge: &str, external_room: &str, event: &str) -> Result<bool, LibError> {
+    let open = |field: &str, value: &str| {
+        facade
+            .find("moqui.chat.ChatRoomBridge")?
+            .eq(field, Value::string(value))
+            .eq("thruDate", Value::Null)
+            .disable_authz()
+            .list()
+    };
+    let field = |row: &EntityValue, name: &str| row.get(name).map(to_plain_string).unwrap_or_default();
+    let ours = open("chatBridgeId", bridge)?;
+    let Some(ours) = ours
+        .values()
+        .iter()
+        .find(|row| field(row, "externalRoomId") == external_room)
+    else {
+        return Ok(false);
+    };
+    for other in open("chatRoomId", &field(ours, "chatRoomId"))?.values() {
+        let (other_bridge, room) = (field(other, "chatBridgeId"), field(other, "externalRoomId"));
+        if other_bridge == bridge || !room.starts_with("ch:") {
+            continue;
+        }
+        let posted = facade
+            .find("moqui.chat.ChatEventExternal")?
+            .eq("chatBridgeId", Value::string(other_bridge))
+            .eq("externalRoomId", Value::string(room))
+            .eq("externalEventId", Value::string(event))
+            .disable_authz()
+            .one()?;
+        if posted.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Who `name` of a channel is on `bridge`, with what the message shows: a person of that name, or past
+/// [`NEW_NAMES_A_DAY`] (or when that is not read) the one the others share, the name before the text.
+fn channel_person(facade: &EntityFacade, bridge: &str, name: &str, said: &str) -> (String, String, String) {
+    let id = format!("name:{name}");
+    let people = || -> Result<_, LibError> {
+        Ok(facade
+            .find("moqui.chat.ChatExternalUser")?
+            .eq("chatBridgeId", Value::string(bridge))
+            .disable_authz())
+    };
+    let is_own = || -> Result<bool, LibError> {
+        if people()?.eq("externalUserId", Value::string(&id)).one()?.is_some() {
+            return Ok(true);
+        }
+        let day_ago = stamp(now_millis() - 24 * 3_600_000);
+        let new = people()?
+            .condition(Condition::like("externalUserId", Value::string("name:%")))
+            .condition(Condition::greater("createdDate", day_ago))
+            .count()?;
+        Ok(new < NEW_NAMES_A_DAY)
+    };
+    match is_own() {
+        Ok(true) => (id, name.to_string(), said.to_string()),
+        Ok(false) => (
+            OTHERS_ID.to_string(),
+            OTHERS_NAME.to_string(),
+            format!("{name}: {said}"),
+        ),
+        Err(error) => {
+            tracing::warn!("Mesh radio of bridge {bridge}: the names on its channels were not read: {error}");
+            (
+                OTHERS_ID.to_string(),
+                OTHERS_NAME.to_string(),
+                format!("{name}: {said}"),
+            )
+        }
+    }
+}
+
 /// A channel message on `channel`: to the room mapped to that channel, as its sender ([`channel_sender`]).
-pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, sent_at: u32, text: &str) {
+pub fn channel(
+    inner: &Inner,
+    session: &Session,
+    facade: &EntityFacade,
+    channel: &ChannelRef,
+    from: Option<&NodeKey>,
+    (sent_at, mark): (u32, PacketMark),
+    text: &str,
+) {
     let Some(room) = session.radio.channel_of(channel) else {
         return;
     };
@@ -721,10 +939,30 @@ pub fn channel(session: &Session, channel: &ChannelRef, from: Option<&NodeKey>, 
         return;
     }
     let bridge = &session.row.chat_bridge_id;
-    let event = format!("ch:{channel}:{sent_at}:{}", short_hash(text));
+    let event = match (mark, from) {
+        // by its sending node and packet, whatever slot the channel has on this radio
+        (PacketMark::Id(_), Some(node)) => {
+            format!("ch:{}:{}:{}", node.to_hex(), mark_text(mark, sent_at), short_hash(text))
+        }
+        _ => format!("ch:{channel}:{}:{}", mark_text(mark, sent_at), short_hash(text)),
+    };
+    // this node's radios one at a time, so of two that hear a packet at once the second finds it posted
+    let alone = matches!(mark, PacketMark::Id(_)).then(|| lock(&inner.channel_post));
+    if alone.is_some() {
+        match heard_by_another(facade, bridge, &room, &event) {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => {
+                tracing::warn!(
+                    "Mesh radio of bridge {bridge}: whether another radio posted {event} was not read: {error}"
+                );
+            }
+        }
+    }
+    let (person, shown, said) = channel_person(facade, bridge, name, said);
     let item = json!({"itemId": "1", "type": "message", "externalRoomId": room, "externalEventId": event,
         // a name with no key behind it: nothing verifies it (plans/archive/Chat-Mesh.md §4.3)
-        "externalUserId": format!("name:{name}"), "displayName": name, "text": said,
+        "externalUserId": person, "displayName": shown, "text": said,
         "originDate": i64::from(sent_at) * 1000});
     let values = params(
         json!({"chatBridgeId": bridge, "transactionId": event, "transportVerified": true,

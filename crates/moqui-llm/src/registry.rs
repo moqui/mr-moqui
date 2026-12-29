@@ -29,7 +29,7 @@ use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
 use super::conf::{
-    json_object, parse_screen_size, BindConf, EndpointConf, LlmConf, ModelConf, PromptVariant, ProtocolId,
+    json_object, parse_screen_size, BindConf, CacheTtl, EndpointConf, LlmConf, ModelConf, PromptVariant, ProtocolId,
     ReasoningLevel, ReasoningReplay, Secret, Tier, ToolMode,
 };
 use super::{decimal_of, flag_of, int_of, text_of};
@@ -155,6 +155,11 @@ pub struct Want<'a> {
 /// The endpoints, models and bindings in effect.
 #[derive(Clone, Debug, Default)]
 pub struct Registry {
+    pub(crate) managed: BTreeMap<String, Endpoint>,
+    pub(crate) pools: BTreeMap<String, Vec<crate::helpers::pool::Member>>,
+    /// The chat models of the `local` endpoint this server's local helper in a container answers now, by model id.
+    pub(crate) contained: BTreeMap<String, crate::helpers::pool::Member>,
+    pub(crate) non_chat: std::collections::BTreeSet<String>,
     pub endpoints: BTreeMap<String, Endpoint>,
     pub models: BTreeMap<String, Model>,
     pub bindings: BTreeMap<String, Binding>,
@@ -215,6 +220,13 @@ impl Registry {
         registry.apply_endpoint_rows(&rows(LLM_ENDPOINT)?);
         registry.apply_model_rows(&rows(LLM_MODEL)?);
         registry.apply_binding_rows(&rows(LLM_FEATURE_BINDING)?);
+        match (rows(crate::helpers::HELPER), rows(crate::helpers::MEMBER)) {
+            (Ok(helpers), _) if helpers.is_empty() => {}
+            (Ok(helpers), Ok(members)) => crate::helpers::pool::populate(&mut registry, &helpers, &members),
+            (Err(error), _) | (_, Err(error)) => registry
+                .problems
+                .push(format!("Could not load ML helper pool: {error}")),
+        }
         // the verdicts only add to the models: without them each has its default
         match rows(LLM_MODEL_CAPABILITY) {
             Ok(rows) => registry.apply_vision_rows(&rows),
@@ -254,7 +266,16 @@ impl Registry {
                 endpoint.protocol = protocol;
             }
             let row_url = text_of(row, "baseUrl");
-            let row_key = text_of(row, "apiKey");
+            let secrets = row
+                .secret_text("apiKey")
+                .and_then(|key| Ok((key, row.secret_text("headersJson")?)));
+            let (row_key, row_headers) = match secrets {
+                Ok(secrets) => secrets,
+                Err(problem) => {
+                    self.problems.push(format!("LlmEndpoint {id} is left out: {problem}"));
+                    continue;
+                }
+            };
             // the conf's key goes only to the conf's host: a row that moves the endpoint elsewhere brings its own
             if let Some(url) = &row_url {
                 let keyed = endpoint.api_key.is_some() || endpoint.api_key_env.is_some();
@@ -277,7 +298,7 @@ impl Registry {
             }
             set_some(&mut endpoint.auth_header, text_of(row, "authHeader"));
             set_some(&mut endpoint.auth_scheme, text_of(row, "authScheme"));
-            if let Some(text) = text_of(row, "headersJson") {
+            if let Some(text) = row_headers {
                 match json_object(&text) {
                     Ok(serde_json::Value::Object(map)) => {
                         for (name, value) in map {
@@ -427,6 +448,22 @@ impl Registry {
                 behavior.no_side_calls = !on;
             }
             set_some(&mut behavior.prompt_cache_key, flag_of(row, "promptCacheKey"));
+            if let Some(text) = text_of(row, "cacheTtl") {
+                match CacheTtl::parse(&text) {
+                    Some(ttl) => behavior.cache_ttl = ttl,
+                    None => self
+                        .problems
+                        .push(format!("LlmModel {id} cacheTtl {text} is not 1h or 5m")),
+                }
+            }
+            if let Some(text) = text_of(row, "promptCacheTtl") {
+                match super::conf::prompt_cache_ttl(&text) {
+                    Some(ttl) => behavior.prompt_cache_ttl = Some(ttl),
+                    None => self
+                        .problems
+                        .push(format!("LlmModel {id} promptCacheTtl {text} is not 30m or 12h")),
+                }
+            }
             set_some(&mut behavior.image_max_side, positive(row, "imageMaxSide"));
             set_some(
                 &mut model.chars_per_token,
@@ -504,13 +541,23 @@ impl Registry {
             .map(|model| model.conf.id.as_str())
     }
 
+    /// A usable model on an endpoint marked local, of `tier` first, for calls that prefer one to what they are bound to
+    /// (a private conversation's, [`crate::private`]).
+    pub fn any_local(&self, tier: Tier, reasoning: ReasoningLevel) -> Option<Target> {
+        self.tier_model(tier, true)
+            .or_else(|| Tier::ALL.into_iter().find_map(|tier| self.tier_model(tier, true)))
+            .and_then(|model_id| self.target(model_id, reasoning, true).ok())
+    }
+
     /// Whether a tier or a fallback for an unreachable endpoint may pick `model`: not one on the built-in engine
     /// (protocol `local`), which embeds, classifies and speaks but does not chat yet (plans/archive/Machine-Learning.md
     /// §2.2, M11); such a model is reached by a binding or its id.
     fn chats(&self, model: &ModelConf) -> bool {
-        self.endpoints
-            .get(&model.endpoint)
-            .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
+        !self.non_chat.contains(&model.id)
+            && self
+                .endpoints
+                .get(&model.endpoint)
+                .is_none_or(|endpoint| endpoint.conf.protocol != ProtocolId::Local)
     }
 
     /// The tiers some usable model has, in order: what a client may choose from.
@@ -540,6 +587,22 @@ impl Registry {
         if model.conf.name.is_empty() {
             return Err(Unusable::fault(format!("model {model_id} has no provider model name")));
         }
+        if model.conf.endpoint == crate::helpers::pool::POOL {
+            let member = self
+                .pools
+                .get(model_id)
+                .and_then(|p| p.iter().find(|m| !local_only || m.endpoint.local));
+            let endpoint = member.and_then(|m| self.managed.get(&m.endpoint.id)).ok_or_else(|| {
+                Unusable::of(
+                    ErrorKind::Conflict,
+                    format!(
+                        "No available {}helper serves {model_id}",
+                        if local_only { "local " } else { "" }
+                    ),
+                )
+            })?;
+            return Ok((model, endpoint));
+        }
         let endpoint = self.endpoints.get(&model.conf.endpoint).ok_or_else(|| {
             Unusable::fault(format!(
                 "model {model_id} names endpoint {}, which is not configured",
@@ -564,13 +627,30 @@ impl Registry {
                 format!("endpoint {} of model {model_id} is not local", endpoint.conf.id),
             ));
         }
+        if let Some(contained) = self
+            .contained
+            .get(model_id)
+            .and_then(|member| self.managed.get(&member.endpoint.id))
+        {
+            return Ok((model, contained));
+        }
         Ok((model, endpoint))
     }
 
     fn target(&self, model_id: &str, reasoning: ReasoningLevel, local_only: bool) -> Result<Target, Unusable> {
         let (model, endpoint) = self.usable(model_id, local_only)?;
+        let mut endpoint = endpoint.conf.clone();
+        if let Some(pool) = self.pools.get(model_id) {
+            endpoint.members = pool
+                .iter()
+                .filter(|m| !local_only || m.endpoint.local)
+                .cloned()
+                .collect();
+        } else if let Some(member) = self.contained.get(model_id) {
+            endpoint.members = vec![member.clone()];
+        }
         Ok(Target {
-            endpoint: endpoint.conf.clone(),
+            endpoint,
             model: model.conf.clone(),
             reasoning,
             feature: None,

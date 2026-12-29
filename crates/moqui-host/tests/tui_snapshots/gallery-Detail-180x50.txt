@@ -18,10 +18,10 @@
      Editor              │ ┌─ Header ────────────────────────────────────────────────────────────────┐ ▣ chatter has a browser-only part · o=Open in browser
      Message             │ │ ID  . . . . . : STT_ERROR                                               │ ▣ record-files has a browser-only part · o=Open in browser
      Views               │ │ Type  . . . . : Screen Theme Type                                       │
-     Handheld            │ │ Description . : Error Screens                                           │
-     Nav cards           │ │ Code  . . . . : ERROR                                                   │
- ◂ Home                  │ │ Sequence  . . :                                                         │
-                         │ │ Parent  . . . :                                                         │
+     Lanes               │ │ Description . : Error Screens                                           │
+     Handheld            │ │ Code  . . . . : ERROR                                                   │
+     Nav cards           │ │ Sequence  . . :                                                         │
+ ◂ Home                  │ │ Parent  . . . :                                                         │
                          │ │ Option value  :                                                         │
                          │ │ Related . . . :                                                         │
                          │ │ Last updated  : <today> hh:mm                                        │

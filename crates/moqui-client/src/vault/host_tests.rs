@@ -127,7 +127,7 @@ fn server(vaults: &Vaults) -> FakeRest {
                     ACCOUNT,
                     maker,
                     "item_seal",
-                    json!({ "vault_id": "v1", "item_id": id, "key_version": 1, "body": body.to_string() }),
+                    json!({ "vault_id": "v1", "item_id": id, "key_version": 1, "revision": 1, "body": body.to_string() }),
                 )
                 .unwrap();
             json!({ "vaultItemId": id, "keyVersion": 1, "revision": 1, "wrappedItemKey": sealed["wrapped_item_key"],
@@ -220,7 +220,7 @@ fn the_host_reads_its_vaults_again_past_an_age() {
             ACCOUNT,
             other,
             "item_seal",
-            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "body": body.to_string() }),
+            json!({ "vault_id": "v1", "item_id": "i-later", "key_version": 1, "revision": 1, "body": body.to_string() }),
         )
         .unwrap();
     moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": "i-later", "keyVersion": 1, "revision": 1,
@@ -305,7 +305,7 @@ fn add_item(vaults: &Vaults, rest: &FakeRest, item_id: &str) {
             ACCOUNT,
             other,
             "item_seal",
-            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "body": body.to_string() }),
+            json!({ "vault_id": "v1", "item_id": item_id, "key_version": 1, "revision": 1, "body": body.to_string() }),
         )
         .unwrap();
     moqui_lib::sync::lock(&rest.rows).push(json!({ "vaultItemId": item_id, "keyVersion": 1, "revision": 1,
@@ -769,7 +769,7 @@ fn ops_server(vaults: &Vaults) -> OpsRest {
             alice,
             a,
             "item_seal",
-            json!({ "vault_id": "ops", "item_id": "o-admin", "key_version": 1, "label": label,
+            json!({ "vault_id": "ops", "item_id": "o-admin", "key_version": 1, "revision": 1, "label": label,
                     "body": body.to_string() }),
         )
         .unwrap();
@@ -949,4 +949,40 @@ fn a_passkey_is_made_found_by_its_site_and_signs_for_it_alone() {
     assert!(vaults
         .host_passkey_create(ACCOUNT, &rest, "nope", "example.com", &user, true, None)
         .is_err());
+}
+
+/// A row put back at an earlier revision than the app has seen is left out and told in the status, and no write is
+/// sealed after it.
+#[test]
+fn an_item_the_server_puts_back_is_left_out_and_told() {
+    let vaults = Vaults::new(&dir("put-back"));
+    let rest = server(&vaults);
+    vaults.host_open_vault(ACCOUNT, &rest, "v1", PASSWORD).unwrap();
+    let find = |rows: &[Value]| {
+        rows.iter()
+            .position(|row| row["vaultItemId"] == json!("i-shop"))
+            .unwrap()
+    };
+    let first = {
+        let rows = moqui_lib::sync::lock(&rest.rows);
+        rows[find(&rows)].clone()
+    };
+    let add = |origin: &str| vaults.host_add_uri(ACCOUNT, &rest, "v1", "i-shop", origin);
+    let status = add("https://shop.example").unwrap();
+    assert!(status["vaults"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|vault| vault["leftOut"].is_null()));
+    let items = status["items"].as_u64().unwrap();
+    {
+        let mut rows = moqui_lib::sync::lock(&rest.rows);
+        let at = find(&rows);
+        rows[at] = first;
+    }
+    let status = vaults.host_load(ACCOUNT, &rest).unwrap();
+    assert_eq!(status["items"].as_u64(), Some(items - 1));
+    let told = status["vaults"][0]["leftOut"].as_str().unwrap().to_string();
+    assert!(told.starts_with("1 of its items"), "{told}");
+    assert!(add("https://other.example").is_err());
 }

@@ -41,6 +41,11 @@ test("a block is rows of cells by column, with the fills of its runs", () => {
     assert.deepEqual(rows.get(6)[2], { text: "12.5", css: { "text-align": "right" }, number: true });
     assert.equal(rows.get(6)[0], undefined);
 });
+test("an answer whose code says that the room is gone has the document opened again", () => {
+    assert.equal(calc.roomGone({errors: "Open it again", reasonCodes: ["ROOM_GONE"]}), true);
+    assert.equal(calc.roomGone({errors: "The cell is locked", reasonCodes: ["CELL_LOCKED"]}), false);
+    assert.equal(calc.roomGone({errors: "The cell is locked"}), false);
+});
 test("the rows asked for are the ones in view and a margin that are not loaded", () => {
     const have = new Set();
     assert.deepEqual(calc.neededRange(have, 1, 30, 100000, 60), { row: 1, height: 90 });
@@ -125,12 +130,21 @@ test("the view's own user's other tab is named as theirs, in its chip and in wha
     assert.equal(calc.changedText({ type: "changed", kind: "refresh", userId: "otto", name: "Otto" }, "ann"), "Otto read the data again");
     // what an agent does for the view's user is not theirs
     assert.equal(calc.changedText({ type: "changed", kind: "edit", userId: "assist:ann", name: "Assist for Ann" }, "ann"), "Assist for Ann edited");
+    // each text is looked up whole and its values put in after, so a language may order them as it does; a value is not read again
+    const kept = moqui.l10n, rows = { "{name} is at {place}": "{place}: {name}", "Value between {value} and {value2}": "Valor entre {value} y {value2}" };
+    moqui.l10n = { localize: (text) => rows[text] || text };
+    try {
+        assert.equal(calc.peerTitle({ userId: "otto", name: "{place}" }, "ann", "B3"), "B3: {place}");
+        assert.equal(calc.ruleLabel({ type: "CellIs", operator: "Between", formula: "5", formula2: "10" }), "Valor entre 5 y 10");
+    } finally { moqui.l10n = kept; }
     // the sheet shown, as Assist's tools name it
     const cells = { row: 2, column: 2, lastRow: 7, lastColumn: 4 };
     assert.deepEqual(calc.shownState({ roomId: "d1", definitionId: "goods", title: "Goods", unsaved: 2 }, cells, { name: "Summary" }),
         { roomId: "d1", documentId: "goods", sheetTitle: "Goods", selectedRange: "Summary!B2:D7", unsavedEdits: 2 });
     assert.equal(calc.shownState({ roomId: "r1" }, cells, null).unsavedEdits, "never saved");
     assert.deepEqual(calc.shownState(null, cells, null), {});
+    // the sheet of a file that Assist may not open: neither its title nor its sheets' names
+    assert.deepEqual(calc.shownState({ roomId: "r1", title: "Dismissals", keptFromAgents: true }, cells, { name: "Names" }), {});
     // their outline is drawn as another's is
     assert.equal(calc.peerCells([Object.assign({ sheet: 0, area: { row: 2, column: 2 } }, own)], 0).get("2:2"), calc.peerColor(0));
 });
@@ -379,9 +393,9 @@ async function until(check, what) {
 /**
  * The sheet component mounted on `sheet` (of a room's layout), its cells answered from `texts` ("row:column" to a text,
  * a number when it is one), with no server: what moqui.request and the shell's loaders answer here. The table built
- * and its rows loaded; `done` takes it away.
+ * and its rows loaded; `done` takes it away. `props`: more of the component's.
  */
-async function mountSheet(sheet, texts) {
+async function mountSheet(sheet, texts, props) {
     const element = document.createElement("div");
     document.body.appendChild(element);
     const own = { request: moqui.request, loadScript: moqui.loadScript, loadStylesheet: moqui.loadStylesheet };
@@ -400,7 +414,7 @@ async function mountSheet(sheet, texts) {
         return Promise.resolve({ json: { row, column: 1, width, height, styles: [], style_indices: [], texts: out } });
     };
     const room = { roomId: "r1", seq: 1, sheets: [Object.assign({ index: 0, name: "Sheet1", rows: 20, columns: 6, widths: [90, 90, 90, 90, 90, 90] }, sheet)], charts: [] };
-    const app = Vue.createApp({ render() { return Vue.h(calc.sheet, { ref: "sheet", room, cellsUrl: "cells", editUrl: "edit", height: "300px" }); } });
+    const app = Vue.createApp({ render() { return Vue.h(calc.sheet, Object.assign({ ref: "sheet", room, cellsUrl: "cells", editUrl: "edit", height: "300px" }, props)); } });
     app.config.globalProperties.$q = { dark: { isActive: false } };
     app.config.warnHandler = () => null;
     const vm = app.mount(element).$refs.sheet;
@@ -509,6 +523,73 @@ test("while a frozen cell is picked the keys are the sheet's: arrows, Tab, Enter
         if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard); else delete navigator.clipboard;
         done();
     }
+});
+
+test("an edit told of while the cells are being read is shown, though that read was made before it", async () => {
+    const texts = { "2:1": "old", "4:1": "old" };
+    const { vm, cell, done } = await mountSheet({}, texts);
+    const answer = moqui.request;
+    let release = null, held = 0;
+    // the cells as they are now, answered when the test says so
+    moqui.request = (url, options) => {
+        const answered = answer(url, options);
+        if (url !== "cells" || held++) return answered;
+        return new Promise((resolve) => { release = () => resolve(answered); });
+    };
+    try {
+        vm.frame({ type: "changed", seq: 2, kind: "edit" });
+        await until(() => !!release, "the cells are asked for");
+        texts["2:1"] = "new";
+        vm.frame({ type: "changed", seq: 3, from: 2, kind: "edit", changed: [{ sheet: 0, row: 2, column: 1, width: 1, height: 1 }] });
+        release();
+        await until(() => cell(2, 1).textContent === "new", "the later edit is shown");
+        assert.equal(cell(4, 1).textContent, "old");
+        assert.equal(vm.busy, false);
+    } finally { done(); }
+});
+
+test("a state that has a later edit too shows both, as that one's own frame is then not followed", async () => {
+    const texts = { "2:1": "old", "4:1": "old" };
+    const { vm, cell, done } = await mountSheet({}, texts, { stateUrl: "state" });
+    const answer = moqui.request;
+    const changed = (row) => [{ sheet: 0, row, column: 1, width: 1, height: 1 }];
+    moqui.request = (url, options) => (url === "state" ? Promise.resolve({ json: { roomId: "r1", seq: 3, sheets: vm.room.sheets, charts: [] } }) : answer(url, options));
+    try {
+        texts["2:1"] = "second"; texts["4:1"] = "third";
+        vm.frame({ type: "changed", seq: 2, from: 1, kind: "edit", changed: changed(2) });
+        await until(() => vm.seq === 3, "the state is read");
+        vm.frame({ type: "changed", seq: 3, from: 2, kind: "edit", changed: changed(4) });
+        await until(() => cell(2, 1).textContent === "second" && cell(4, 1).textContent === "third", "both edits are shown");
+    } finally { done(); }
+});
+
+test("an edit made between the opening and the join is shown, and a read that did not come is made again", async () => {
+    const texts = { "2:1": "old" };
+    const { vm, cell, done } = await mountSheet({}, texts, { stateUrl: "state" });
+    const answer = moqui.request, waits = calc.READ_AGAIN;
+    let seq = 1, reads = 0, down = false;
+    moqui.request = (url, options) => {
+        if (url !== "state") return answer(url, options);
+        reads++;
+        return down ? Promise.reject({ status: 429 }) : Promise.resolve({ json: { roomId: "r1", seq, sheets: vm.room.sheets, charts: [] } });
+    };
+    calc.READ_AGAIN = [0.05];
+    try {
+        const joined = { type: "joined", client: vm.clientId, userId: "ann", peers: [] };
+        vm.frame(joined);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.deepEqual([reads, vm.forgets], [1, 0], "nothing new: the cells are kept");
+        texts["2:1"] = "between"; seq = 2;
+        vm.frame(joined);
+        await until(() => cell(2, 1).textContent === "between", "the edit it was not told of");
+        texts["2:1"] = "later"; seq = 3; down = true;
+        vm.frame({ type: "changed", seq: 3, from: 2, kind: "edit", changed: [{ sheet: 0, row: 2, column: 1, width: 1, height: 1 }] });
+        await until(() => vm.notice.includes("asked for again"), "it is said");
+        assert.equal(cell(2, 1).textContent, "between");
+        down = false;
+        await until(() => cell(2, 1).textContent === "later", "read again by itself");
+        assert.equal(vm.behind, 0);
+    } finally { calc.READ_AGAIN = waits; done(); }
 });
 
 test("a copy is the texts of the cells, a line for each row and tabs between", () => {

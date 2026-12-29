@@ -305,6 +305,27 @@ fn a_drawer_run_is_narrowed_and_a_job_run_is_not() {
     );
 }
 
+/// The permission by which an agent is offered is read as granted though the user turned it off for agents: the run it
+/// starts is narrowed, and does not end at its first step for want of it.
+#[test]
+fn a_permission_turned_off_for_agents_still_offers_the_agent() {
+    let bed = bed("offered", "", "");
+    let _entered = bed.ctx.enter();
+    let mut agent = bed
+        .facade
+        .find("moqui.agent.AgentDefinition")
+        .unwrap()
+        .eq("agentId", Value::string("assist"))
+        .one()
+        .unwrap()
+        .unwrap();
+    agent.set("usePermissionId", Value::string(PERMISSION));
+    agent.update(&bed.facade).unwrap();
+    withhold(&bed, AWT_PERMISSION, PERMISSION);
+    let (_, results, _) = turn(&bed, &request(Surface::Drawer, None), &[("p1", "narrow_probe")]);
+    assert_eq!(results, ["narrowed=true holds=false"]);
+}
+
 #[test]
 fn parallel_reads_are_narrowed_as_the_step_is() {
     // room for one agent worker and one more read beside its own (run/tests.rs, the parallel reads)
@@ -816,4 +837,119 @@ fn code_is_headless_and_needs_an_explicit_opt_in() {
     assert!(!agent.serves(code));
     agent.surfaces.push(code);
     assert!(agent.serves(code));
+}
+
+/// A message under a narrow credential to a run that a full sign-in started: from then on the run keeps the credential's
+/// scope, and a step that loaded it before takes the message only once it is loaded again.
+#[test]
+fn a_message_under_a_narrow_credential_holds_the_run_to_its_scope() {
+    let bed = bed("scopedinput", "", "");
+    let _entered = bed.ctx.enter();
+    for permission in ["CONF_EDIT", "LlmGatewayUse"] {
+        crate::run::test_support::grant(&bed.facade, USER, permission);
+    }
+    {
+        let _authz = bed.ctx.disable_authz();
+        moqui_core::user::internal_login_user(USER).unwrap();
+    }
+    fake::script(
+        &bed.endpoint,
+        vec![
+            fake::Reply::steps(vec![
+                Step::Tool {
+                    id: "si1".to_string(),
+                    name: "test_read".to_string(),
+                    arguments: json!({"key": "narrow-scoped-input", "waitMs": 1500}).to_string(),
+                    pieces: 1,
+                },
+                Step::Finish("tool_calls".to_string()),
+            ]),
+            calls(&[("si2", "scope_probe")]),
+            fake::Reply::text("Done."),
+            fake::Reply::text("Done again."),
+        ],
+    );
+    let job = start_run(&bed.factory, &request(Surface::Job, None)).unwrap();
+    let before = load_run(&bed.facade, &job.run_id).unwrap().unwrap();
+    assert_eq!(before.narrow_scope, None, "a run of a full sign-in");
+    // the message's sign-in by an app password taken for `ai`, as an A2A client's
+    bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+        mesh_session: None,
+        agent_id: String::new(),
+        run_id: None,
+        withheld: None,
+        floor_scope: Some("ai".to_string()),
+    }));
+    crate::run::submit_input(&bed.factory, &job.run_id, USER, "message", "And this", None).unwrap();
+    let run = load_run(&bed.facade, &job.run_id).unwrap().unwrap();
+    assert_eq!(run.narrow_scope.as_deref(), Some("ai"));
+    let input = crate::run::step::OpenInput {
+        input_id: "I1".to_string(),
+        kind: "message".to_string(),
+        text: "And this".to_string(),
+        data: None,
+        client_message_id: None,
+    };
+    let since = |run: &crate::run::RunRow| {
+        crate::run::step::narrowed_since(&bed.facade, run, std::slice::from_ref(&input)).unwrap()
+    };
+    assert!(since(&before) && !since(&run));
+    assert_eq!(wait_for(&bed.factory, &job.run_id, WAIT).unwrap(), RunState::Completed);
+    let sent = fake::requests(&bed.endpoint);
+    let result = sent[sent.len() - 1]["messages"].to_string();
+    assert!(result.contains("conf=false gateway=true"), "{result}");
+}
+
+/// What a person writes with a decision drives the run as a message does; an approval alone gives it nothing.
+#[test]
+fn a_decision_with_words_under_a_narrow_credential_holds_the_run_to_its_scope() {
+    use crate::approval::Decision;
+    let bed = bed("scopeddecision", "", "");
+    let _entered = bed.ctx.enter();
+    let scoped = || {
+        bed.ctx.set_agent_origin(Some(moqui_core::context::AgentOrigin {
+            mesh_session: None,
+            agent_id: String::new(),
+            run_id: None,
+            withheld: None,
+            floor_scope: Some("ai".to_string()),
+        }));
+    };
+    let edited = Decision::Approve {
+        arguments: Some(json!({"key": "narrow-edited"})),
+    };
+    let told = Decision::Reject {
+        feedback: "Take the other one".to_string(),
+        pasted: Vec::new(),
+    };
+    for (decision, scope) in [
+        (Decision::Approve { arguments: None }, None),
+        (edited, Some("ai")),
+        (told, Some("ai")),
+    ] {
+        bed.ctx.set_agent_origin(None);
+        let (run_id, approval_id) = paused(&bed, "test_approve", json!({"key": "narrow-decided"}));
+        {
+            let _authz = bed.ctx.disable_authz();
+            moqui_core::user::internal_login_user(USER).unwrap();
+        }
+        scoped();
+        decided(&bed, &run_id, &approval_id, &decision);
+        let run = load_run(&bed.facade, &run_id).unwrap().unwrap();
+        assert_eq!(run.narrow_scope.as_deref(), scope, "{decision:?}");
+    }
+    // and a refusal says so
+    let note = crate::tools::discover::key_note();
+    assert!(
+        note.contains("a key made for one service") && note.contains("a new message"),
+        "{note}"
+    );
+    bed.ctx.set_agent_origin(None);
+}
+
+#[test]
+fn the_scopes_of_a_run_are_kept_once_each() {
+    assert_eq!(join_scopes(None, "ai"), "ai");
+    assert_eq!(join_scopes(Some("ai"), "ai"), "ai");
+    assert_eq!(join_scopes(Some("ai"), "gateway"), "ai,gateway");
 }

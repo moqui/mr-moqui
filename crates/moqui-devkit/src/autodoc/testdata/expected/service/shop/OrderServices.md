@@ -13,3 +13,4 @@ The shop's order services: create and read.
 | [`define#OrderInfo`](OrderServices/define-OrderInfo.md) | The parameters an order service takes |
 | [`create#Order`](OrderServices/create-Order.md) | Create an order with its items |
 | [`get#Order`](OrderServices/get-Order.md) | inline |
+| [`count#Orders`](OrderServices/count-Orders.md) | rust |

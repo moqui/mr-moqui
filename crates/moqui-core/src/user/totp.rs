@@ -13,7 +13,7 @@
  */
 
 //! TOTP (RFC 6238) on HMAC-SHA1, as Java's `DefaultCodeVerifier` and the authenticator apps use it: a base32 secret,
-//! six digits, a 30 second step, and one step either side accepted. The `otpauth://totp/` URI an app scans.
+//! six digits, a 30 second step, and by default one step either side accepted. The `otpauth://totp/` URI an app scans.
 
 use moqui_vault::otp::{self, Algorithm};
 
@@ -22,7 +22,6 @@ const MIN_KEY_BYTES: usize = 16;
 
 pub(super) const DIGITS: u32 = 6;
 pub(super) const STEP: u64 = 30;
-pub(super) const SKEW: u64 = 1;
 
 /// `bytes` as base32, without padding.
 pub(super) fn base32(bytes: &[u8]) -> String {
@@ -39,22 +38,22 @@ pub(super) fn code(key: &[u8], counter: u64) -> String {
     otp::hotp(key, counter, Algorithm::Sha1, DIGITS)
 }
 
-/// Whether `entered` is the code of `key` at `time` (seconds since the epoch), or one step either side. Only
+/// Whether `entered` is the code of `key` at `time` (seconds since the epoch), or `drift` steps either side. Only
 /// [`DIGITS`] ASCII digits can match, and each comparison takes the same time whatever it finds.
-pub(super) fn matches(key: &[u8], entered: &str, time: u64) -> bool {
-    matching_step(key, entered, time, None).is_some()
+pub(super) fn matches(key: &[u8], entered: &str, time: u64, drift: u64) -> bool {
+    matching_step(key, entered, time, drift, None).is_some()
 }
 
-/// The step (`time / STEP`, one either side) whose code of `key` is `entered`, when it is after `after`: a code is taken
-/// once, so a step at or before the last one accepted is refused (SEC-WEB-12). Only [`DIGITS`] ASCII digits can match,
-/// and each comparison takes the same time whatever it finds.
-pub(super) fn matching_step(key: &[u8], entered: &str, time: u64, after: Option<u64>) -> Option<u64> {
+/// The step (`time / STEP`, `drift` either side) whose code of `key` is `entered`, when it is after `after`: a code is
+/// taken once, so a step at or before the last one accepted is refused (SEC-WEB-12). Only [`DIGITS`] ASCII digits can
+/// match, and each comparison takes the same time whatever it finds.
+pub(super) fn matching_step(key: &[u8], entered: &str, time: u64, drift: u64, after: Option<u64>) -> Option<u64> {
     if entered.len() != DIGITS as usize || !entered.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
     let step = time / STEP;
     let mut found = None;
-    for counter in step.saturating_sub(SKEW)..=step + SKEW {
+    for counter in step.saturating_sub(drift)..=step + drift {
         let expected = code(key, counter);
         let differ = expected
             .bytes()
@@ -102,12 +101,12 @@ mod tests {
             (20_000_000_000, "65353130"),
         ] {
             assert_eq!(code(key, time / 30), eight[2..], "{time}");
-            assert!(matches(key, &eight[2..], time));
-            assert!(matches(key, &eight[2..], time + 30), "one step after");
-            assert!(!matches(key, &eight[2..], time + 90), "three steps after");
+            assert!(matches(key, &eight[2..], time, 1));
+            assert!(matches(key, &eight[2..], time + 30, 1), "one step after");
+            assert!(!matches(key, &eight[2..], time + 90, 1), "three steps after");
         }
-        assert!(!matches(key, "+87082", 59));
-        assert!(!matches(key, "2870820", 59));
+        assert!(!matches(key, "+87082", 59, 1));
+        assert!(!matches(key, "2870820", 59, 1));
     }
 
     /// A code is taken once (SEC-WEB-12): its step, and any step before the last one taken, is refused.
@@ -117,20 +116,20 @@ mod tests {
         let now = 1_111_111_111;
         let step = now / 30;
         let current = code(key, step);
-        assert_eq!(matching_step(key, &current, now, None), Some(step));
-        assert_eq!(matching_step(key, &current, now, Some(step - 1)), Some(step));
+        assert_eq!(matching_step(key, &current, now, 1, None), Some(step));
+        assert_eq!(matching_step(key, &current, now, 1, Some(step - 1)), Some(step));
         assert_eq!(
-            matching_step(key, &current, now, Some(step)),
+            matching_step(key, &current, now, 1, Some(step)),
             None,
             "the same code again"
         );
         assert_eq!(
-            matching_step(key, &code(key, step - 1), now, Some(step)),
+            matching_step(key, &code(key, step - 1), now, 1, Some(step)),
             None,
             "an older code"
         );
         assert_eq!(
-            matching_step(key, &code(key, step + 1), now, Some(step)),
+            matching_step(key, &code(key, step + 1), now, 1, Some(step)),
             Some(step + 1)
         );
     }

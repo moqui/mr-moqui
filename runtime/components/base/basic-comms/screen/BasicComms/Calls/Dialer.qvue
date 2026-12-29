@@ -32,9 +32,12 @@ along with this software (see the LICENSE.md file). If not, see
 <template><div class="m-dialer column q-gutter-sm" :class="compact ? 'q-pa-sm' : 'q-pa-md'" :style="compact ? '' : 'max-width:420px'">
     <div v-if="!compact" class="text-h6">{{t('Dialer')}}</div>
     <q-banner v-if="noConnection" dense rounded class="m-tonal text-warning m-dialer-offline">{{t('Calls need a connection to the server: try again when it is back.')}}</q-banner>
-    <q-banner v-else-if="loaded && !phone && !data.phoneActive" dense rounded class="m-tonal">{{t('Phone calls are not available here.')}}</q-banner>
+    <q-banner v-else-if="loaded && !phone && !data.phoneActive" dense rounded class="m-tonal">{{words.phoneOff || t('Phone calls are not available here.')}}</q-banner>
     <q-banner v-else-if="loaded && !phone && !data.callerIdList.length" dense rounded class="m-tonal">
-        {{t('You have no number to call from; an administrator can give you one.')}}</q-banner>
+        {{words.phoneNoNumber || t('You have no number to call from; an administrator can give you one.')}}</q-banner>
+    <!-- an app that leaves the phone's part out for who has none (phoneForms): the way to the people here instead -->
+    <q-btn v-if="formsOff" unelevated no-caps color="primary" icon="sym_o_call" :label="t('Call somebody here')" @click="$root.setUrl(callsUrl)"></q-btn>
+    <template v-else>
     <q-input outlined v-model="text" :label="t('Name or number')" autofocus clearable class="text-h6" @keyup.enter="call"
             @update:model-value="typed" input-class="text-mono" aria-label="Name or number">
         <template v-slot:append><q-btn flat dense round icon="sym_o_backspace" :aria-label="t('Delete')" @click="back" v-if="text"></q-btn></template>
@@ -79,6 +82,7 @@ along with this software (see the LICENSE.md file). If not, see
         <div class="row q-gutter-xs"><q-chip v-for="r in data.recentList" :key="r.number" clickable dense icon="sym_o_history" @click="pick(r.number)">
             <span class="text-mono">{{r.number}}</span></q-chip></div>
     </div>
+    </template>
 </div></template>
 
 <script>
@@ -91,7 +95,7 @@ module.exports = {
     name: 'Dialer',
     inject: { mScreen: { default: null } },
     data() {
-        return { loaded: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
+        return { loaded: false, loadFailed: false, data: { callerIdList: [], recentList: [], phoneActive: false }, text: '', number: null, results: [],
             fromNumber: null, hideCallerId: false, hideFromCode: false, busy: false, keys: KEYS, timer: null, seq: 0,
             // the phone APK's: its SIMs, the lines offered for this call and the one chosen, the person picked, Recents
             phone: false, sims: [], lineList: [], lineKey: null, lineSeq: 0, pickedUserId: null,
@@ -101,6 +105,9 @@ module.exports = {
     },
     computed: {
         base() { return (this.mScreen && this.mScreen.path) || (this.$root.basePath + '/BasicComms/Calls/Dialer'); },
+        words() { return this.data.mount?.words || {}; },
+        formsOff() { return this.loaded && !this.phone && !!this.data.mount?.hide.phoneForms && !(this.data.phoneActive && this.data.callerIdList.length); },
+        callsUrl() { return this.base.replace(/^\/apps\//, '/qapps/').replace(/\/(Panel|Calls)\/Dialer$/, '/Calls'); },
         compact() { return /\/Panel\//.test(this.base); },
         // the desktop client's server out of reach (never on the web)
         noConnection() { return !!(moqui.connection && moqui.connection.offline); },
@@ -164,8 +171,27 @@ module.exports = {
                 this.fromNumber = this.data.callerIdList.length ? this.data.callerIdList[0].phoneNumber : null;
                 this.hideCallerId = !!json.hideCallerId || this.hideFromCode;
                 this.loaded = true;
+                this.loadFailed = !!json.errors;
                 this.loadLines();
-            }, (err) => { this.loaded = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+            }, (err) => { this.loaded = this.loadFailed = true; if (!(moqui.unreachable && moqui.unreachable(err))) moqui.handleAjaxError(err); });
+        },
+        // The shell's refresh of the tray (a shellCounts push, the poll while the socket is down): the recent numbers, and whether
+        // and from which numbers the user can call now (a provider turned on, a number given or taken, a first load that
+        // failed). What the user typed and chose stays, and so does the focus: the number to call from changes only when it is
+        // not theirs (any more), and Hide my number takes the user's setting only when no load brought it yet. The phone app
+        // shows its own Recents and lines, not these.
+        shellRefresh() {
+            if (this.phone || this.noConnection || !this.loaded) return Promise.resolve();
+            return moqui.request(this.url('dialerData'), { params: {} }).then((result) => {
+                const json = result.json || {};
+                if (json.errors || !Array.isArray(json.callerIdList)) return;
+                this.data = Object.assign({ recentList: [] }, json);
+                if (!json.callerIdList.some((n) => n.phoneNumber === this.fromNumber)) {
+                    this.fromNumber = json.callerIdList.length ? json.callerIdList[0].phoneNumber : null;
+                }
+                if (this.loadFailed) this.hideCallerId = this.hideCallerId || !!json.hideCallerId;
+                this.loadFailed = false;
+            }, () => null);
         },
         press(key, event) {
             // the click that may follow a 1 the pointer typed or a long 1 types nothing; a keyboard's or switch access's click

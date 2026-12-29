@@ -60,7 +60,7 @@ const LAYER = "moqui.maps.MapLayer"
 const CHECK = "moqui.server.ConnectionCheck"
 const ADAPTER_KEY = "mapProvider"
 const OVERVIEW = "ADMIN_OVERVIEW_VIEW"
-const yes = value => value === true || value === "true" || value === "Y"
+const {yes} = ec.resource.script("component://framework/service/org/moqui/ScriptLib.js")
 const offline = () => text(ec.factory.getConfValue("maps@external-requests")) === "false"
 const production = () => text(ec.factory.getConfValue("instance@purpose")) === "production"
 const privateAllowed = row => row?.allowPrivateNetwork === "Y" || (row?.allowPrivateNetwork !== "N" && !production())
@@ -667,6 +667,13 @@ const plainKeyed = provider =>
     !!text(provider.apiKey) &&
     !/^https:\/\//i.test(text(provider.endpointUrl)) &&
     provider.allowPrivateNetwork !== "Y"
+// Whether a proxied provider's key could not be decrypted: it is not asked (logged by its id, never the key)
+const keyUnreadable = provider => {
+    if (!proxied(provider) || !provider.isUnreadable?.("apiKey")) return false
+    ec.logger.error("Map provider " + provider.providerId + ": its apiKey could not be decrypted, so it is not asked")
+    return true
+}
+const keyUnreadableRow = () => ({check: "Key", ok: false, text: L("The provider's key could not be decrypted: set it again")})
 // The origin a proxied provider is asked at: its endpoint's (the first tile subdomain)
 const proxyOrigin = provider => mapConfig.originOf(templateUrls(provider.endpointUrl)[0])
 // A URL with the key added as the provider takes it: {url, headers}
@@ -827,6 +834,7 @@ function collectRules(provider, url, json, context) {
 function proxiedTest(provider, url, kind, context) {
     if (plainKeyed(provider))
         return [{check: "Proxy", ok: false, text: L("A provider reached through this server with a key needs an https URL")}]
+    if (keyUnreadable(provider)) return [keyUnreadableRow()]
     const asked = Object.assign({}, context, {provider, rules: []})
     const results = kind === "MPK_VECTOR_STYLE" ? styleTest(url, asked) : rasterTest(url, asked)
     const layers = rows(LAYER, {providerId: provider.providerId})
@@ -865,6 +873,7 @@ function proxiedTest(provider, url, kind, context) {
 function ogcTest(provider, context) {
     if (plainKeyed(provider))
         return [{check: "Proxy", ok: false, text: L("A provider reached through this server with a key needs an https URL")}]
+    if (keyUnreadable(provider)) return [keyUnreadableRow()]
     let found
     try {
         found = ogc().test(provider, Object.assign({}, context, {proxied: proxied(provider)}), {
@@ -1024,6 +1033,7 @@ function providerAsset(p) {
         return refused(404, "PROVIDER_MISSING")
     if (offline()) return refused(403, "EXTERNAL_REQUESTS_OFF")
     if (plainKeyed(provider)) return refused(404, "PROVIDER_MISSING")
+    if (keyUnreadable(provider)) return refused(502, "PROVIDER_FAILED")
     const decided = proxyDecision(provider)
     if (decided !== "OK") return refused(404, decided)
     // only a path a recorded rule names, with the query that rule names: the browser's own query is not passed on
@@ -1248,12 +1258,10 @@ const defaultPort = scheme => (scheme === "https" ? "443" : "80")
 // too), a host with an optional scheme (a source without one has the page's, and an http page's also allows https), a
 // wildcard subdomain, a port (the scheme's default when none is given) and a path (a prefix when it ends with /).
 function sourceAllows(sources, url, pageScheme) {
-    const parts = /^(https?):\/\/([^\/?#:]+)(?::(\d+))?([^?#]*)/i.exec(url)
-    if (!parts) return false
-    const scheme = parts[1].toLowerCase()
-    const host = parts[2].toLowerCase()
-    const port = parts[3] || defaultPort(scheme)
-    const path = parts[4] || "/"
+    const parts = WebUtilities.urlParts(url)
+    if (!parts || !parts.host || !/^https?$/.test(parts.scheme)) return false
+    const {scheme, host, path} = parts
+    const port = String(parts.port)
     const schemeOk = given => given === scheme || (given === "http" && scheme === "https")
     for (const raw of sources) {
         const source = raw.toLowerCase()
@@ -1301,7 +1309,6 @@ function cspBlocked(urls, directives) {
 }
 const outsideUrl = url => /^https?:\/\//i.test(text(url))
 function providerChecks() {
-    if (!ec.user.hasPermission(VIEW) && !ec.user.hasPermission(MANAGE)) denied(VIEW)
     // the fields the checks and the test state read, not an OGC provider's recorded capabilities
     const enabled = Array.from(find(PROVIDER, {}).selectFields(PROVIDER_FIELDS).orderBy("providerId").limit(500).list())
         .filter(row => row.disabled !== "Y")
@@ -1504,7 +1511,10 @@ function providerChecks() {
 function readiness(p) {
     const key = text(p.providerKey)
     if (key === "maps.profile") return {checks: profileChecks()}
-    if (key === "maps.providers") return {checks: providerChecks()}
+    if (key === "maps.providers") {
+        if (!ec.user.hasPermission(VIEW) && !ec.user.hasPermission(MANAGE)) denied(VIEW)
+        return {checks: providerChecks()}
+    }
     throw new Error("Unknown Maps readiness check " + key)
 }
 
@@ -1514,6 +1524,8 @@ const operations = {runMapProviderAdapter, readiness, providerAsset}
         if (!Object.hasOwn(operations, op)) throw new Error("Unknown map provider operation " + op)
         return operations[op](parameters || {})
     },
+    // the checks for the server itself (admin/ServiceStatus.js), with no caller check
+    providerChecks,
     // for the effective configuration (MapConfig.js): a provider's test state, and a proxied provider's URLs and access
     tested,
     // for the COG readiness check (MapSources.js): the page's policy, each directive with its sources

@@ -27,7 +27,9 @@
 
 pub mod a2a;
 mod agent_admin;
+pub mod agent_watch;
 pub mod ai_task;
+pub mod allowed_agents;
 pub mod approval;
 pub mod assist;
 pub mod browser;
@@ -43,14 +45,19 @@ pub mod embed;
 pub mod facts;
 pub mod feedback;
 pub mod gateway;
+mod helpers;
 pub mod images;
+pub mod imagine;
 pub mod json_mode;
 pub mod local;
+mod marks;
 pub mod mcp;
 pub mod memory;
 pub mod name;
+pub mod outside;
 pub mod picture;
 pub mod presenter;
+pub mod private;
 pub mod prompt;
 pub mod provider;
 pub mod registry;
@@ -73,6 +80,7 @@ pub mod trigger;
 pub mod turns;
 pub mod ui;
 pub mod usage;
+pub mod video;
 pub mod window;
 
 #[cfg(test)]
@@ -102,6 +110,8 @@ fn register_services(
     map: &mut std::collections::BTreeMap<&'static str, moqui_core::llm_hooks::RustServiceFn>,
 ) -> Result<(), String> {
     services::register(map)?;
+    imagine::register(map)?;
+    video::register(map)?;
     call_assist::register(map)?;
     call_look::register(map)?;
     mcp::oauth::register_services(map)?;
@@ -186,12 +196,27 @@ impl LlmFacade {
             return Err(Error::new("the llm-facade is disabled"));
         }
         let registry = self.registry(facade);
+        let run_id = run::model::context_run();
         let local_only = want.local_only
-            || run::model::context_run().is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, &run_id));
-        registry.resolve(&Want {
+            || run_id
+                .as_deref()
+                .is_some_and(|run_id| run::model::run_keeps_local(&registry, facade, run_id));
+        let target = registry.resolve(&Want {
             local_only,
             ..want.clone()
-        })
+        })?;
+        // a private conversation with no local model goes where its user was told and nowhere else ([`private`])
+        let private = match &run_id {
+            Some(run_id) => private::of_run(facade, run_id)?,
+            None => None,
+        };
+        if private.is_some_and(|private| !private.may_go(&target)) {
+            return Err(Error::new(format!(
+                "the conversation is private, and model {} is neither local nor at the endpoint its user was told of",
+                target.model.id
+            )));
+        }
+        Ok(target)
     }
 
     /// The model bound to `feature`, else its fallback.
@@ -227,7 +252,8 @@ impl LlmFacade {
     ///
     /// # Errors
     ///
-    /// Returns an error when the facade is off, the current user is external (`EXTERNAL_USER`), no model can take the
+    /// Returns an error when the facade is off, the models are refused to the current user
+    /// ([`moqui_core::user::models_refused`]), no model can take the
     /// call, the quota is used up, or the call ends without an answer (an error, a refusal, a filter, an overflow, an
     /// empty reply, a reply that does not fit the schema).
     pub fn complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<Completion, Error> {
@@ -261,7 +287,8 @@ impl LlmFacade {
     ///
     /// As [`Self::complete`], for the checks.
     pub fn prepare_complete(&self, facade: &EntityFacade, ask: &CompleteRequest) -> Result<PreparedComplete, Error> {
-        let (target, user_id) = self.admitted(
+        let ask = &*self.of_alias(facade, ask)?;
+        let (mut target, user_id) = self.admitted(
             facade,
             &Want {
                 model: ask.model.as_deref(),
@@ -271,6 +298,10 @@ impl LlmFacade {
                 local_only: ask.local_only,
             },
         )?;
+        // a model named for a feature's call is still that feature's in the usage
+        if target.feature.is_none() {
+            target.feature.clone_from(&ask.feature);
+        }
         if !run::wall::may_read(ask.kept_to.as_deref(), &target) {
             return Err(Error::new(format!(
                 "the conversation these words are of keeps to another endpoint than the one of model {}",
@@ -320,15 +351,48 @@ impl LlmFacade {
         })
     }
 
+    /// `ask` with the model or the feature its alias names ([`gateway::aliases`]) in the alias's place. The gateway need not
+    /// be on: the alias is only a name here, and the call is as one that names the model or the feature.
+    ///
+    /// # Errors
+    ///
+    /// No such alias, or one given beside a model or a feature.
+    pub(crate) fn of_alias<'a>(
+        &self,
+        facade: &EntityFacade,
+        ask: &'a CompleteRequest,
+    ) -> Result<std::borrow::Cow<'a, CompleteRequest>, Error> {
+        let Some(name) = &ask.alias else {
+            return Ok(std::borrow::Cow::Borrowed(ask));
+        };
+        if ask.model.is_some() || ask.feature.is_some() {
+            return Err(Error::new("give an alias, or a model or feature, not both"));
+        }
+        let alias = gateway::aliases(&self.conf.gateway, facade)
+            .into_iter()
+            .find(|alias| alias.name == *name)
+            .ok_or_else(|| Error::new(format!("alias {name} is not bound to a model or a feature")))?;
+        Ok(std::borrow::Cow::Owned(CompleteRequest {
+            alias: None,
+            // of an alias that names both, the model, as the gateway has it
+            feature: alias.feature.filter(|_| alias.model.is_none()),
+            model: alias.model,
+            ..ask.clone()
+        }))
+    }
+
     /// The model of a completion for `want`, and the current user it is for, when they may make one now.
     ///
     /// # Errors
     ///
-    /// The user is an external one or over their quota, or nothing asked for can take a call.
+    /// The models are refused to the user, or they are over their quota, or nothing asked for can take a call.
     pub(crate) fn admitted(&self, facade: &EntityFacade, want: &Want<'_>) -> Result<(Target, Option<String>), Error> {
         let user_id = moqui_core::user::current_user_id().ok().flatten();
-        // an external user (EXTERNAL_USER: a client contact) gets nothing from a model, by any app's call either
-        if user_id.as_deref().is_some_and(moqui_core::user::is_external_user) {
+        // an external user (a client contact) or a guarded account gets nothing from a model, by any app's call either
+        if user_id
+            .as_deref()
+            .is_some_and(|id| moqui_core::user::models_refused(id, moqui_core::user::ModelUse::Text))
+        {
             return Err(Error::new(
                 "the LLM call is refused: the models are not available to this user",
             ));
@@ -391,6 +455,7 @@ impl LlmFacade {
             _ => {}
         };
         let mut options = CallOptions::new(ask.source);
+        options.log_content = ask.log_content;
         options.cancel = cancel.clone();
         if streaming {
             options.sink = Some(&mut sink);
@@ -489,6 +554,8 @@ pub struct PreparedComplete {
 /// What `ec.llm.complete` asks for; its source is `api` by default.
 #[derive(Clone, Debug)]
 pub struct CompleteRequest {
+    /// A name of the gateway's ([`gateway::aliases`]), in place of `model` and `feature`.
+    pub alias: Option<String>,
     pub model: Option<String>,
     pub feature: Option<String>,
     pub tier: Option<Tier>,
@@ -514,6 +581,8 @@ pub struct CompleteRequest {
     /// Make the call though a transaction is open (`allowInTransaction`): it is suspended for the call, which is cut to
     /// the time it has left. Without it a completion with a transaction open is refused ([`provider::call`]).
     pub allow_in_transaction: bool,
+    /// The content log may keep the call's bodies.
+    pub log_content: bool,
 }
 
 /// The limit of a completion that gives none.
@@ -522,6 +591,7 @@ pub const COMPLETE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs
 impl Default for CompleteRequest {
     fn default() -> Self {
         Self {
+            alias: None,
             model: None,
             feature: None,
             tier: None,
@@ -538,6 +608,7 @@ impl Default for CompleteRequest {
             source: CallSource::Api,
             timeout: None,
             allow_in_transaction: false,
+            log_content: true,
         }
     }
 }
@@ -590,6 +661,7 @@ pub fn start(factory: &Arc<ExecutionContextFactory>) {
     approval::handoff::install(factory);
     a2a::push::start(factory);
     call_assist::listen(factory);
+    agent_watch::keeper::start(factory);
     mcp::oauth::check_conf(factory);
     if let Some(facade) = factory.entity() {
         skills::sync::ensure_synced(factory, &facade);

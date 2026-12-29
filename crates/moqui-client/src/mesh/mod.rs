@@ -436,6 +436,8 @@ pub fn set_radio(client: &Arc<Client>, account: &str, setting: Option<RadioSetti
                             .to_string(),
                     );
                 }
+                // asked now that the radio is added, as the phone's other radios' permissions are
+                crate::local_network::person_connects(setting.host.trim()).map_err(|err| err.to_string())?;
             }
             _ => return Err("A radio needs its port or device, or its host and port".to_string()),
         }
@@ -558,10 +560,16 @@ pub fn signed_out(client: &Client, account: &str) -> bool {
         link.stop();
     }
     client.mesh.keep_background();
+    key_replaced(client, account);
+    linked
+}
+
+/// The device key of an account ends on its server, signed out or replaced by a new sign-in's: the command key made with it
+/// ends there too, and is forgotten here. The radio stays linked.
+pub fn key_replaced(client: &Client, account: &str) {
     if let Err(err) = client.keys().delete(&command_key_entry(account)) {
         tracing::warn!("The mesh command key of {account} was not removed from the key store: {err}");
     }
-    linked
 }
 
 /// An account removed here: its radio closed and its mesh secrets forgotten.
@@ -644,7 +652,9 @@ pub fn path_down(ip_reached: bool, radio_up: bool, server_heard_ms: Option<i64>,
 
 /// The radio of an account as the shell shows it: `{available, configured, setting, connected, link, radioName,
 /// radioKey, linked, chatAddressId, commandKey, keyKept, batteryMv, serverHeardMs, lastError, directMax, follows
-/// {chatRoomId: tag}, peerRooms, down}`; `down` ([`path_down`]) `network` or `server` while IP fails, else null.
+/// {chatRoomId: tag}, peerRooms, sharedPrefixMs, contactsError, down}`; `sharedPrefixMs` when a line was last left out
+/// because its sender's prefix begins the keys of two of the radio's contacts, `contactsError` why the contacts are not
+/// read, `down` ([`path_down`]) `network` or `server` while IP fails, else null.
 pub fn status(client: &Client, account: &str) -> Value {
     let setting = moqui_lib::sync::lock(client.accounts())
         .get(account)

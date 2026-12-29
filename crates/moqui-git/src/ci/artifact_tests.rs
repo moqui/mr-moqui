@@ -56,7 +56,7 @@ fn the_chunks_an_ended_job_left_become_its_log() {
                 ("repositoryId", s("app")),
                 ("jobName", s(job)),
                 ("attempt", Value::I64(1)),
-                ("statusId", s(status)),
+                ("statusId", super::super::status_value(super::super::JOB_RUN, status)),
                 ("nextChunkSeq", Value::I64(2)),
                 ("startedDate", stamp_value(ended)),
                 ("finishedDate", finished.map_or(Value::Null, stamp_value)),

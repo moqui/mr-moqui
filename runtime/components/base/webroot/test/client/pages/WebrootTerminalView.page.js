@@ -6,15 +6,10 @@ const store = moqui.terminal
 const floats = moqui.floats
 
 const write = (term, text) => new Promise(resolve => term.write(text, resolve))
-const settle = async () => {
-    for (let i = 0; i < 4; i++) {
-        await Vue.nextTick()
-        await new Promise(resolve => setTimeout(resolve, 0))
-    }
-}
+const settle = () => settled()
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async check => {
-    for (let i = 0; i < 100 && !check(); i++) await sleep(20)
+    for (let i = 0; i < 200 && !check(); i++) await sleep(10)
     assert.ok(check(), "waited for " + check)
 }
 const menus = () => [...document.querySelectorAll(".q-menu")]
@@ -53,6 +48,9 @@ const app = Vue.createApp({
         "<m-float-layer></m-float-layer><m-terminal-floats></m-terminal-floats>"
 })
 app.use(Quasar)
+// menus and dialogs open at once, and a finger is held 60 ms for a long press
+;[Quasar.QDialog, Quasar.QMenu].forEach(one => (one.props.transitionDuration.default = 0))
+store.PRESS = 60
 Object.keys(floats.components).forEach(name => app.component(name, floats.components[name]))
 Object.keys(moqui.qvtComponents).forEach(name => app.component(name, moqui.qvtComponents[name]))
 const vm = app.mount(host)
@@ -91,7 +89,7 @@ test("a long press opens the menu once at the finger, with the line selected and
     const x = box.left + 20,
         y = box.top + rowHeight * 1.5
     touch(session.el, "touchstart", x, y)
-    await sleep(600)
+    await until(() => menus().length === 1)
     // the browser's own contextmenu of the hold (Android's) opens nothing more
     session.el.dispatchEvent(new MouseEvent("contextmenu", {clientX: x, clientY: y, bubbles: true, cancelable: true}))
     touch(session.el, "touchend", x, y)

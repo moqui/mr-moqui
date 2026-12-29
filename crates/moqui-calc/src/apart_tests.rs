@@ -14,7 +14,7 @@
 
 use std::io;
 
-use moqui_helper::process::HelperChild;
+use moqui_helper::process::{CommandSpawn, HelperChild, HelperProcess};
 use serde_json::json;
 
 use super::*;
@@ -23,6 +23,7 @@ use crate::room::Opening;
 fn request(value: &str) -> Request {
     let mut room = Room::build(Opening {
         user_id: "ana".to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,
@@ -82,17 +83,17 @@ fn an_edit_tried_apart_answers_as_one_tried_here() {
     for value in ["2", "0", "=1+"] {
         let (here, apart) = (
             request(value).answer().unwrap(),
-            run_with(&Here, Bounds::default(), request(value)).unwrap(),
+            run_with(&Here, BOUNDS, request(value)).unwrap(),
         );
         assert_eq!(here, apart);
     }
-    let told = run_with(&Here, Bounds::default(), request("0")).unwrap();
+    let told = run_with(&Here, BOUNDS, request("0")).unwrap();
     assert_eq!(told["broken"], json!(["Goods!A2 #DIV/0!"]));
     assert_eq!(told["rangesBefore"][0]["contents"], json!([["4"], ["=8/A1"]]));
     assert_eq!(told["charts"][0]["title"], "T");
     let mut unknown = request("2");
     unknown.ops[0]["ref"] = json!("Nowhere!A1");
-    let refused = run_with(&Here, Bounds::default(), unknown).unwrap_err();
+    let refused = run_with(&Here, BOUNDS, unknown).unwrap_err();
     assert!(refused.message().contains("Nowhere"), "{refused:?}");
     // a row of the log comes along: the cell was changed after it was read
     let mut late = request("2");
@@ -104,7 +105,7 @@ fn an_edit_tried_apart_answers_as_one_tried_here() {
         target: None,
         undone: None,
     }];
-    let refused = run_with(&Here, Bounds::default(), late).unwrap_err();
+    let refused = run_with(&Here, BOUNDS, late).unwrap_err();
     assert!(refused.message().starts_with("Goods!A1 was changed"), "{refused:?}");
 }
 
@@ -123,6 +124,7 @@ impl Spawn for Silent {
     fn spawn(&self, _args: &[String]) -> io::Result<HelperProcess> {
         CommandSpawn {
             program: "sleep".to_string(),
+            env: Vec::new(),
         }
         .spawn(&["60".to_string()])
     }
@@ -138,13 +140,10 @@ fn a_process_that_takes_too_long_or_too_much_is_ended() {
     let started = Instant::now();
     let short = Bounds {
         time: Duration::from_millis(200),
-        ..Bounds::default()
+        ..BOUNDS
     };
     assert_eq!(run_with(&Silent, short, request("2")).unwrap_err().message(), TOO_MUCH);
-    let small = Bounds {
-        memory: 1,
-        ..Bounds::default()
-    };
+    let small = Bounds { memory: 1, ..BOUNDS };
     assert_eq!(run_with(&Silent, small, request("2")).unwrap_err().message(), TOO_MUCH);
     assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
 }
@@ -181,7 +180,11 @@ impl Spawn for Again {
         assert_eq!(args, [MODE]);
         let program = std::env::current_exe()?.to_string_lossy().into_owned();
         let args = ["apart::tests::answers", "--exact", "--ignored", "--nocapture"];
-        let mut started = CommandSpawn { program }.spawn(&args.map(str::to_string))?;
+        let mut started = CommandSpawn {
+            program,
+            env: Vec::new(),
+        }
+        .spawn(&args.map(str::to_string))?;
         started.stdout = Box::new(AfterMark {
             from: io::BufReader::new(started.stdout),
             found: false,
@@ -230,6 +233,7 @@ fn beside_rows(formula: &str) -> Request {
     use crate::fill::{CellData, SheetRows};
     let room = Room::build(Opening {
         user_id: "ana".to_string(),
+        kept_from_agents: false,
         shared: None,
         profile_id: None,
         definition_id: None,
@@ -272,7 +276,7 @@ fn what_a_save_would_calculate_is_tried_too() {
     let tried = |formula: &str, seconds: u64| {
         let bounds = Bounds {
             time: Duration::from_secs(seconds),
-            ..Bounds::default()
+            ..BOUNDS
         };
         run_with(&Again, bounds, beside_rows(formula))
     };

@@ -14,10 +14,10 @@ along with this software (see the LICENSE.md file). If not, see
 -->
 <screen-outline title="Story editor" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
         xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
-    <description>Requirements › Process Story › Edit (plans/Dev-HEMP.md §5, H34, H17): one story's sentences as rows,
-        each activity edited in its row, rows added, moved, cut, copied, moved to another story, made a detailed story,
-        deleted and restored, with the detailed story and the objectives of an activity in dialogs. Every write is given
-        the story's hash as read, so a change saved by someone else first is refused.</description>
+    <description>Requirements › Process Story › Edit: one story's sentences as rows, each activity edited in its
+        row, rows added, moved, cut, copied, moved to another story, made a detailed story, deleted and restored, with
+        the detailed story and the objectives of an activity in dialogs. Every write is given the story's hash as read,
+        so a change saved by someone else first is refused.</description>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/AddActivity.xml"/>
     <link type="implements" artifact="screen:component://dev-aide/screen/DevAide/Requirements/Stories/Edit/Detail.xml"/>
@@ -29,86 +29,118 @@ along with this software (see the LICENSE.md file). If not, see
     <link type="code" file="src/hemp/links.rs"/>
     <section id="sq7dk" title="Head">
         <element id="eu2mc" kind="field" label="Component">
-            <shows>the component whose stories are edited, the site component first; the story's file with Text, and
-                read only with the reason for an upstream set</shows>
+            <shows>the component whose stories are edited, the site component first; the story's file with Text,
+                where a supporting document is named; and read only with the reason for an upstream set</shows>
             <interaction>another component picked and Show clicked</interaction>
             <response>its stories, with no story picked</response>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn" pin="001a8a35"/>
         </element>
         <element id="eh5vr" kind="label" label="Story">
             <shows>the story's title, whether it is a story or a time flow, and its reference; View, and in More its title
                 and description, Rename, New actor, Add period (a time flow) and Paste at the end</shows>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
-            <link type="designs" ref="story/GatherRequirements#acowv"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj" pin="1d7368d0"/>
+            <link type="designs" ref="story/GatherRequirements#acowv" pin="a553e596"/>
         </element>
         <element id="eir2g" kind="form" label="Filters">
-            <interaction>an actor picked, a text recorded or a state picked, and Find clicked</interaction>
+            <interaction>an actor picked, a text recorded, a state picked or the links changed since, and Find
+                clicked</interaction>
             <response>only the activities that pass the filters; Show every row takes the filters off</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryFilter"/>
-            <link type="designs" ref="story/GatherRequirements#abpg4"/>
-            <link type="designs" ref="story/GatherRequirements#alsgp"/>
+            <link type="designs" ref="story/GatherRequirements#abpg4" pin="18a3c8b9"/>
+            <link type="designs" ref="story/GatherRequirements#alsgp" pin="af86f273"/>
             <field id="fm3xq" label="Actor"><description>the actors the story names</description></field>
             <field id="fk8tz" label="Text"><description>a text in the sentence, any case</description></field>
             <field id="fw1jd" label="State"><description>the activity's derived state, where the rows have one</description></field>
+            <field id="fyz69" label="Links"><description>changed since: the activities with a link that is, where there are
+                any</description></field>
         </element>
         <element id="e4hsg" kind="table" label="Clipboard">
             <shows>the activities cut or copied, the story they are from, and whether Paste moves them or adds copies</shows>
             <interaction>Paste at the end, or Clear</interaction>
             <response>the activities below the last row, or the clipboard emptied</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#ClipboardItems"/>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
         </element>
     </section>
     <section id="sbn6w" title="Rows">
         <element id="ey3l5" kind="table" label="Story rows">
             <shows>each row in the file's order: an activity's number (2a in an alternate flow), its actors, condition,
-                action and phase, its period in a time flow, its derived state where it has one, and its detailed story;
-                a paragraph break and a period as rows of their own; and a last, empty row</shows>
+                action and phase, the pages written for it, its period in a time flow, its derived state where it has one, the mark Changed since with
+                how many links to it are (outline/ChangedLinks), and its detailed story;
+                a paragraph break, a period and a supporting document as rows of their own; and a
+                last, empty row</shows>
             <interaction>an activity's fields changed and Save clicked, or the last row filled and Add clicked; Move up
                 and Move down; Paragraph and Paste in the last row; Trace on an activity</interaction>
             <response>the story saved with the one change; a refusal or the save's problems shown; Trace opens the
                 Artifact Browser on the activity</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#StoryRows"/>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:any"/>
-            <link type="designs" ref="story/GatherRequirements#atmpg"/>
-            <link type="designs" ref="story/GatherRequirements#axxjj"/>
-            <link type="designs" ref="story/GatherRequirements#a5fnj"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#saveActivity:post"/>
+            <link type="designs" ref="story/GatherRequirements#atmpg" pin="6434fb1d"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj" pin="0f6316b3"/>
+            <link type="designs" ref="story/GatherRequirements#a5fnj" pin="1d7368d0"/>
+            <link type="designs" ref="story/GatherRequirements#asyg9" pin="7dd6e424"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri" pin="66182332"/>
+            <link type="designs" ref="story/GatherRequirements#ajadn" pin="001a8a35"/>
+            <link type="designs" ref="story/Implement#as5f0" pin="e3107bf2"/>
             <link type="target" ref="outline/StoryView"/>
             <link type="target" ref="outline/ArtifactBrowser"/>
+            <link type="target" ref="outline/ChangedLinks"/>
             <field id="fp4ce" label="Actors"><description>the actors the activity names, from the component's Actor
                 Definitions</description></field>
             <field id="fy0gh" label="Condition"><description>when it happens, optional, shown in italics</description></field>
-            <field id="fs6vn" label="Action"><description>what the actor does, an active verb phrase</description></field>
+            <field id="fs6vn" label="Action"><description>what the actor does, an active verb phrase; a sentence typed whole in the last row, with no actor picked, gives its actors and its condition too, and a message says whom it named</description></field>
             <field id="fc2kb" label="Phase"><description>for trimming scope: now, next, later or a name of the
                 team's</description></field>
             <field id="fd9ra" label="Period"><description>a time flow's period</description></field>
+        </element>
+        <element id="et5rq" kind="table" label="Tree">
+            <shows>the same rows as a tree: the activities of a period under it, those of an alternate flow under the activity
+                they follow; not to be moved while a filter is on</shows>
+            <interaction>a row dragged, or moved with Alt and an arrow key</interaction>
+            <response>the row at its new place, an activity with its alternate flow (process/PlaceItem); refused where it means
+                nothing, with where it may go</response>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#placeRow:post"/>
+        </element>
+        <element id="el8wz" kind="table" label="Lanes">
+            <shows>a lane for each first actor, each activity a step with its number, action, condition, other actors, state and
+                the mark Changed since, and the arrows that follow from the order of the story, dotted into and out of an
+                alternate flow; a paragraph break or a period as a line across the lanes</shows>
+            <interaction>a step moved to another place or lane; Add an activity in a lane</interaction>
+            <response>the activity at its new place, the actor of the lane its first, in one change, with the links made from
+                it marked Changed since when that is another actor; or the dialog of a new activity with that actor</response>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/GatherRequirements#ae3dv" pin="1eaf66a5"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#placeStep:post"/>
         </element>
         <element id="eb459" kind="button" label="More of a row">
             <interaction>Add below, Paragraph below, Paste below, Alternate flow, Detailed story, Objectives, Remove period
                 or Delete</interaction>
             <response>an activity added below the row or in its alternate flow (a dialog), a break or the clipboard put
                 below it, the dialogs of its detailed story and its objectives, or the row deleted</response>
-            <link type="designs" ref="story/GatherRequirements#atelo"/>
-            <link type="designs" ref="story/GatherRequirements#ae3dv"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/GatherRequirements#atelo" pin="78e8fe0b"/>
+            <link type="designs" ref="story/GatherRequirements#ae3dv" pin="1eaf66a5"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
+            <link type="designs" ref="story/DesignUserInterface#aruri" pin="66182332"/>
+            <link type="designs" ref="story/Implement#as5f0" pin="e3107bf2"/>
         </element>
         <element id="eyyg4" kind="form" label="Detailed story">
             <shows>the activity and its detailed story</shows>
             <interaction>a story of any component picked, or a new one made, or the detailed story cleared</interaction>
             <response>the high-level activity names the story; a loop of detailed stories is refused with the loop
                 named</response>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#axxjj"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#axxjj" pin="0f6316b3"/>
         </element>
         <element id="e8vhh" kind="form" label="Objectives of the activity">
             <shows>every objective of the business case, those the activity serves checked</shows>
             <interaction>objectives checked and Save clicked</interaction>
             <response>the business case links exactly the objectives checked to the activity</response>
-            <link type="designs" ref="story/GatherRequirements#a713g"/>
-            <link type="designs" ref="story/GatherRequirements#asyg9"/>
+            <link type="designs" ref="story/GatherRequirements#a713g" pin="ae8553d8"/>
             <link type="target" ref="outline/BusinessCase"/>
         </element>
         <element id="evjgx" kind="button" label="Selected rows">
@@ -116,18 +148,19 @@ along with this software (see the LICENSE.md file). If not, see
             <response>the activities on the clipboard; copied or moved to a story of this or another component below a
                 row of it, a moved activity keeping its id and every link and tag to it rewritten; made a detailed story
                 that a new high-level activity names; or deleted, an activity left as its tombstone</response>
-            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:any"/>
-            <link type="designs" ref="story/GatherRequirements#a08v4"/>
-            <link type="designs" ref="story/GatherRequirements#av2ln"/>
-            <link type="designs" ref="story/GatherRequirements#ajs4m"/>
+            <link type="implements" artifact="transition:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#deleteRows:post"/>
+            <link type="designs" ref="story/GatherRequirements#a08v4" pin="51b06c71"/>
+            <link type="designs" ref="story/GatherRequirements#av2ln" pin="58d32e0a"/>
+            <link type="designs" ref="story/GatherRequirements#ajs4m" pin="bf12b0ea"/>
         </element>
         <element id="ec7mt" kind="button" label="Commits of an activity">
             <shows>on the row of an activity that commits name in an Activity: line, how many; the column only when some
                 row has one</shows>
             <interaction>clicked</interaction>
             <response>a dialog lists those commits of every repository, newest first, whoever made them</response>
-            <link type="designs" ref="story/Implement#ar4da"/>
-            <link type="designs" ref="story/ReviewImplementation#aqq34"/>
+            <link type="designs" ref="story/Implement#ar4da" pin="5dff8fa7"/>
+            <link type="designs" ref="story/ReviewImplementation#aqq34" pin="e2c5038c"/>
+            <link type="designs" ref="story/Implement#agw9d" pin="9f52fc67"/>
             <field id="fk3wd" label="Commit"><description>its short id and subject</description></field>
             <field id="fr6ty" label="Author and date"><description>who made it and when, and its repository</description></field>
         </element>
@@ -136,7 +169,7 @@ along with this software (see the LICENSE.md file). If not, see
             <interaction>Restore</interaction>
             <response>the activity back where it was</response>
             <link type="implements" artifact="form:component://dev-aide/screen/DevAide/Requirements/Stories/Edit.xml#RemovedActivities"/>
-            <link type="designs" ref="story/GatherRequirements#aslet"/>
+            <link type="designs" ref="story/GatherRequirements#aslet" pin="22ee74e4"/>
         </element>
     </section>
 </screen-outline>

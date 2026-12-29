@@ -36,6 +36,8 @@ use moqui_lib::sync::{read, write};
 
 use crate::context::{Error, ExecutionContext};
 
+mod legacy_zones;
+
 const LOCALIZED_MESSAGE: &str = "moqui.basic.LocalizedMessage";
 const MAX_ORIGINAL: usize = 255;
 const DEFAULT_LOCALE: &str = "en_US";
@@ -126,7 +128,7 @@ pub fn with_time_zone<T>(zone: &str, body: impl FnOnce() -> T) -> T {
             HELD_ZONE.with(|held| *held.borrow_mut() = self.0.take());
         }
     }
-    let Ok(zone) = TimeZone::get(zone.trim()) else {
+    let Some(zone) = zone_by_name(zone) else {
         return body();
     };
     let _restore = Restore(HELD_ZONE.with(|held| held.borrow_mut().replace(zone)));
@@ -147,24 +149,39 @@ pub fn time_zone() -> TimeZone {
         .unwrap_or_else(server_time_zone)
 }
 
-/// The zone a user's stored name names. One this machine's zoneinfo does not have is logged, once for each name, since
-/// the user's times are then read and shown in the server's zone: Debian and Ubuntu keep the old names (`US/Central`) in a
-/// package of their own, `tzdata-legacy`.
+/// The zone a user's stored name names ([`zone_by_name`]). One this machine does not know is logged, once for each name,
+/// since the user's times are then read and shown in the server's zone.
 fn user_zone(name: &str) -> Option<TimeZone> {
     static UNKNOWN: std::sync::Mutex<std::collections::BTreeSet<String>> =
         std::sync::Mutex::new(std::collections::BTreeSet::new());
-    match TimeZone::get(name) {
-        Ok(zone) => Some(zone),
-        Err(err) => {
-            if moqui_lib::sync::lock(&UNKNOWN).insert(name.to_string()) {
-                tracing::error!(
-                    "The time zone {name} of a user is not known on this machine ({err}); the server's is used. An old \
-                     name may need the system's tzdata-legacy package"
-                );
-            }
-            None
+    if let Some(zone) = zone_by_name(name) {
+        return Some(zone);
+    }
+    if moqui_lib::sync::lock(&UNKNOWN).insert(name.to_string()) {
+        let err = TimeZone::get(name)
+            .err()
+            .map_or_else(|| "not a time zone name".to_string(), |err| err.to_string());
+        tracing::error!("The time zone {name} of a user is not known on this machine ({err}); the server's is used");
+    }
+    None
+}
+
+/// The zone a time zone name names: a current IANA name, else one of the tzdata backward links the separate
+/// `tzdata-legacy` package holds (`US/Central` is `America/Chicago`), else `None`.
+pub fn zone_by_name(name: &str) -> Option<TimeZone> {
+    let name = name.trim();
+    if let Some(canonical) = legacy_zones::canonical(name) {
+        if let Ok(zone) = TimeZone::get(canonical) {
+            return Some(zone);
         }
     }
+    TimeZone::get(name).ok()
+}
+
+/// The names [`zone_by_name`] knows, sorted: the time zone database's, and the legacy names of its zones where the
+/// machine has no `tzdata-legacy`, so that a list to choose from and a check against it have a stored `US/Central`.
+pub fn zone_names() -> Vec<String> {
+    legacy_zones::with_legacy(jiff::tz::db().available().map(|name| name.to_string()).collect())
 }
 
 /// The server's zone once [`init_server_time_zone`] has read it.
@@ -180,12 +197,12 @@ pub fn init_server_time_zone(name: &str) {
     if name.is_empty() {
         return;
     }
-    match TimeZone::get(name) {
-        Ok(zone) => {
+    match zone_by_name(name) {
+        Some(zone) => {
             *write(&SERVER_TIME_ZONE) = Some(zone);
             tracing::info!("Default time zone {name}");
         }
-        Err(err) => tracing::error!("Error setting default time zone to {name}: {err}"),
+        None => tracing::error!("Error setting default time zone to {name}: it is not known"),
     }
 }
 
@@ -373,13 +390,26 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
             }
         }
     };
-    let chain = |text: &str| -> Option<String> {
+    let in_locale = |text: &str| -> Option<String> {
         find(text, locale)
             .or_else(|| locale.split_once('_').and_then(|(language, _)| find(text, language)))
             .or_else(|| find(text, "default"))
     };
+    // an attribute of a screen written over several lines has its line ends here, and spaces for them in a message made
+    // with an XML parser, which reads them so (XML 1.0 3.3.3); the translation's expressions are compared with those of
+    // the text its row was found by
+    let chain = |text: &str| -> Option<String> {
+        if let Some(found) = in_locale(text) {
+            return Some(kept_placeholders(text, found));
+        }
+        if !text.contains('\n') {
+            return None;
+        }
+        let spaced = text.replace('\n', " ");
+        in_locale(&spaced).map(|found| kept_placeholders(&spaced, found))
+    };
     if let Some(found) = chain(original) {
-        return (kept_placeholders(original, found), true);
+        return (found, true);
     }
     if failed.get() {
         return (without_suffix(original).to_string(), false);
@@ -387,7 +417,7 @@ fn lookup(original: &str, locale: &str) -> (String, bool) {
     // Words that precede a `##` suffix are the message when the full text has no row.
     let base = without_suffix(original);
     if base.len() < original.len() {
-        let text = chain(base).map_or_else(|| base.to_string(), |found| kept_placeholders(base, found));
+        let text = chain(base).unwrap_or_else(|| base.to_string());
         return (text, !failed.get());
     }
     (original.to_string(), !failed.get())
@@ -762,6 +792,17 @@ pub fn parse_number(input: &str) -> Option<Value> {
     format::parse_decimal(input, &locale()).map(Value::Decimal)
 }
 
+/// The text of `value` in a hidden input or a link: [`moqui_lib::object::to_plain_string`], a number written so that the
+/// request that comes back with it reads the same one in the user's locale ([`format::sent_decimal`]).
+pub fn sent_text(value: &Value) -> String {
+    let text = moqui_lib::object::to_plain_string(value);
+    if matches!(value, Value::Decimal(_) | Value::F64(_)) {
+        format::sent_decimal(text, &locale())
+    } else {
+        text
+    }
+}
+
 /// [`parse_number`] by the Java `DecimalFormat` pattern `format` when there is one, as `ec.l10n.parseNumber(input,
 /// format)`. None for text the pattern does not read.
 pub fn parse_number_format(input: &str, format: Option<&str>) -> Option<Value> {
@@ -872,21 +913,27 @@ pub fn add_period(value: &Value, amount: f64, unit: PeriodUnit, zone: Option<&Ti
             return Err(Error::new("A date moves by whole days, weeks, months or years"));
         }
         #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
-        let span = unit.calendar_span(amount as i64).map_err(|err| Error::new(err.to_string()))?;
+        let span = unit
+            .calendar_span(amount as i64)
+            .map_err(|err| Error::new(err.to_string()))?;
         date.checked_add(span).map_err(|err| Error::new(err.to_string()))
     };
     match value {
         Value::Null => Ok(Value::Null),
         Value::Date(date) => as_date(*date).map(Value::Date),
         Value::String(text) if text.trim().len() == 10 && text.trim().as_bytes()[4] == b'-' => {
-            let date: jiff::civil::Date =
-                text.trim().parse().map_err(|_| Error::new(format!("{text} is not a date (yyyy-MM-dd)")))?;
+            let date: jiff::civil::Date = text
+                .trim()
+                .parse()
+                .map_err(|_| Error::new(format!("{text} is not a date (yyyy-MM-dd)")))?;
             as_date(date).map(|date| Value::String(date.to_string()))
         }
         Value::Timestamp(stamp) => add_to_timestamp(*stamp, amount, unit, zone).map(Value::Timestamp),
         other => {
             let converted = match other {
-                Value::I64(_) | Value::I32(_) | Value::F64(_) => moqui_lib::object::basic_convert(other, "Timestamp").value,
+                Value::I64(_) | Value::I32(_) | Value::F64(_) => {
+                    moqui_lib::object::basic_convert(other, "Timestamp").value
+                }
                 Value::String(text) => match text.trim().parse::<i64>() {
                     Ok(millis) => moqui_lib::object::basic_convert(&Value::I64(millis), "Timestamp").value,
                     Err(_) => basic_convert(other, "Timestamp").value,
@@ -895,7 +942,10 @@ pub fn add_period(value: &Value, amount: f64, unit: PeriodUnit, zone: Option<&Ti
             };
             match converted {
                 Value::Timestamp(stamp) => add_to_timestamp(stamp, amount, unit, zone).map(Value::Timestamp),
-                _ => Err(Error::new(format!("{} is not a date or a time", to_plain_string(other)))),
+                _ => Err(Error::new(format!(
+                    "{} is not a date or a time",
+                    to_plain_string(other)
+                ))),
             }
         }
     }
@@ -923,7 +973,9 @@ fn add_to_timestamp(
         return Err(Error::new("A month or a year moves by whole ones"));
     }
     #[allow(clippy::cast_possible_truncation)] // whole, and the span checks its range
-    let span = unit.calendar_span(whole as i64).map_err(|err| Error::new(err.to_string()))?;
+    let span = unit
+        .calendar_span(whole as i64)
+        .map_err(|err| Error::new(err.to_string()))?;
     let zone = zone.cloned().unwrap_or_else(time_zone);
     let moved = stamp
         .to_zoned_datetime(zone)
@@ -933,7 +985,11 @@ fn add_to_timestamp(
     if fraction == 0.0 {
         return Ok(moved);
     }
-    let length = if unit == PeriodUnit::Week { 604_800_000.0 } else { 86_400_000.0 };
+    let length = if unit == PeriodUnit::Week {
+        604_800_000.0
+    } else {
+        86_400_000.0
+    };
     moved
         .checked_add(exact(fraction * length)?)
         .map_err(|err| Error::new(err.to_string()))

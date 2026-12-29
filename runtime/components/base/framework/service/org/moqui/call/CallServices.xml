@@ -21,8 +21,8 @@ along with this software (see the LICENSE.md file). If not, see
     (calls@ring-seconds, 45) or canceled; the first answer wins (the session row is locked) and the other tabs hear it. Only
     a group call's host ends it for everyone; anyone else leaves. Repeated requests are safe: start#Call with the same
     idempotencyKey answers the same call, and answering, joining or leaving again answers the state as it is. Refusals
-    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyJoins, noCallee,
-    mediaUnavailable, notSignedIn, notInCall; for end-to-end encrypted calls unsupportedClient, noCryptoDevice, callNotEncrypted,
+    carry reasonCode (notFound, callEnded, notRinging, notAllowed, notAdmitted, legClosed, callFull, tooManyTabs, answeredElsewhere, tooManyJoins, tooManyRooms,
+    noCallee, mediaUnavailable, notSignedIn, notInCall; for end-to-end encrypted calls unsupportedClient, noCryptoDevice, callNotEncrypted,
     encryptedNoGuests, notEncrypted).
 
     The pushes, on chatUser:<userId> to each participant's tabs (after the commit):
@@ -30,6 +30,7 @@ along with this software (see the LICENSE.md file). If not, see
       {kind: 'call', action: 'answered' | 'declined' | 'joined' | 'left' | 'timedOut' | 'ended', callSessionId, revision, call}
       {kind: 'call', action: 'moving' (callLegId, fromLegId) | 'legMoved' (callLegId, fromLegIds) | 'held' | 'resumed'
        (callLegId), callSessionId, revision, call}: a move to another device (move#Call) and call waiting (hold#OwnLeg)
+      {type: 'roomCall', chatRoomId, callSessionId, inCount}: to a room's members, in its call or not (send#RoomCall)
     call is get#Call's view for that user. A ring also goes by Web Push (send#WebPush), expiring with the ring; an old push
     opens the call's current state, never a finished ring. To a native app (FCM) the ring is a high-priority data message
     {kind: 'ring', title, link, topic, tag, callSessionId, chatRoomId, caller, video, expiresAt, and a phone leg's caller
@@ -57,20 +58,27 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Calls ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="start" noun="Call" transaction="cache">
         <description>Start a call: to the users of calleeUserIdList (a direct call to one, through their direct room;
             a group call of several, through the direct room of the set), or the call of chatRoomId (a member of it; a direct
             room of two is a direct call, any other a group call, ringing its current members). A room with a call going
-            answers that call with reasonCode callActive instead. The caller is the host and is in the call at once
-            (callLegId). The same idempotencyKey answers the same call (repeated). An external user (EXTERNAL_USER) starts
+            answers that call with reasonCode callActive instead, unless it began quietly and this start is not quiet: then the
+            members who are not in it are rung, and the caller is in it at once (callLegId), who is not its host; it is an
+            ordinary call from then on. Otherwise the caller is the host and is in the call at once (callLegId). The same idempotencyKey answers the same call (repeated). An external user (EXTERNAL_USER) starts
             calls only from a room. requireE2ee, an encrypted room (ChatRoom.encrypted, direct rooms too) or the room's policy
             (set#RoomCallEncryption) makes it end-to-end encrypted
             (W8, encryptionMode e2ee-sframe), for good: a room's call going on that is not is refused (callNotEncrypted),
             never answered in its place; the caller's browser names its device here or with register#CallDevice before
-            its media binds.</description>
+            its media binds. A call going on in the room that the caller may not join (the host removed them from it) is
+            refused (notAllowed). The room's row is locked, so two who start its call at once make one.</description>
         <in-parameters>
             <parameter name="calleeUserIdList" type="List"/>
             <parameter name="chatRoomId"/>
+            <parameter name="quiet" type="Boolean" default="false"><description>For someone who walks into the room's
+                meeting, with chatRoomId only and not in a direct room (notAllowed): the call rings nobody, so nobody missed
+                it, asks no agent member, and starts no kept transcript by itself, now or as others join. As without it, a
+                call going on is answered with callActive, to be joined with join#Call</description></parameter>
             <parameter name="video" type="Boolean" default="true"/>
             <parameter name="idempotencyKey"/>
             <parameter name="requireE2ee" type="Boolean" default="false"/>
@@ -78,6 +86,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The tab the caller's page is in, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callSessionId"/>
@@ -89,9 +98,11 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('start', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="answer" noun="Call">
-        <description>Answer a call ringing for the current user. The first answer wins; a second (another tab)
-            answers the leg already in the call (repeated). An end-to-end encrypted call is answered only by a browser that
+        <description>Answer a call ringing for the current user. The first answer wins, and the ring ends in
+            the user's other tabs; a second answers the leg already in the call (repeated), but one whose tab is another is
+            refused (answeredElsewhere) and may join beside it (join#Call). An end-to-end encrypted call is answered only by a browser that
             can take part (scriptTransform and a crypto device of the user's, else unsupportedClient or noCryptoDevice,
             and the call rings on).</description>
         <in-parameters>
@@ -100,6 +111,7 @@ along with this software (see the LICENSE.md file). If not, see
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The tab of the page that answers, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -124,16 +136,23 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('decline', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="Call">
         <description>Join a call: one ringing for the user is answered; a group call of a room the user is a member of
-            is joined with a new leg. A removed participant cannot come back. An end-to-end encrypted call is joined only
-            by a browser that can take part, as for answer#Call.</description>
+            is joined with a new leg. A removed user cannot come back. An end-to-end encrypted call is joined only
+            by a browser that can take part, as for answer#Call. With a tab, each tab of a user is a leg of its own: the one
+            this tab has in the call is answered (repeated, a reload), else one of theirs that says no tab and has no socket,
+            else a new one beside the user's others, which stay. Four at most: those whose socket is lost leave first, and
+            then it is refused (tooManyTabs). Without a tab a user who is in the call is answered with their newest leg.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="cryptoDeviceId"><description>An end-to-end encrypted call (W8): the browser's crypto device
                 (ChatDevice), which the others send their call keys to</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform, to SFrame-encrypt its media</description></parameter>
+            <parameter name="tab"><description>The browser tab the page is in, by the random digits it has
+                for it (moqui.tab): 8 to 32 small hexadecimal digits, and anything else is none. The leg keeps it while it is
+                open; others are told its first four digits, and only of a user in the call with more than one tab</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -150,6 +169,9 @@ along with this software (see the LICENSE.md file). If not, see
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callLegId"/>
+            <parameter name="generation" type="Integer"><description>The connection (bind#Connection) of the page the leg is left
+                for, when an app leaves for a page it lost: the leg is not left (reasonCode cameBack) once a later connection
+                was made, as a leave may come after the person is back in the call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="call" type="Map"/>
@@ -159,6 +181,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leave', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="end" noun="Call">
         <description>End a call for everyone: its host, or either side of a direct call.</description>
         <in-parameters>
@@ -175,7 +198,8 @@ along with this software (see the LICENSE.md file). If not, see
     <service verb="move" noun="Call">
         <description>Move to this device (plans/archive/Comms-Messaging.md §8.3 item 6): the user, in the call on another device or
             tab, takes it here. A new browser leg of theirs joins the call (movedFromLegId names the leg it moves from), and
-            their other legs leave once its media is connected (note#MediaEvent), so the others hear no gap; the pushes are
+            that leg leaves once its media is connected (note#MediaEvent), so the others hear no gap, and no other leg of the
+            user's leaves with it; the pushes are
             moving, then legMoved. notInCall for a user who is not in the call (join#Call is theirs). An end-to-end
             encrypted call is taken only by a browser that can take part, as for join#Call.</description>
         <in-parameters>
@@ -183,6 +207,9 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="cryptoDeviceId"><description>An end-to-end encrypted call: the browser's crypto device</description></parameter>
             <parameter name="scriptTransform" type="Boolean"><description>An end-to-end encrypted call: the browser has
                 RTCRtpScriptTransform</description></parameter>
+            <parameter name="fromLegId"><description>The leg to move from, where the user is in the call with more than one tab;
+                without it their newest</description></parameter>
+            <parameter name="tab"><description>The tab the call is taken to, as for join#Call</description></parameter>
         </in-parameters>
         <out-parameters>
             <parameter name="callLegId"/>
@@ -235,6 +262,7 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('holdOwn', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="set" noun="CallShareMode">
         <in-parameters><parameter name="callSessionId" required="true"/><parameter name="shareModeEnumId" required="true"/></in-parameters>
         <out-parameters><parameter name="call" type="Map"/><parameter name="reasonCode"/></out-parameters>
@@ -252,6 +280,43 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('get', context))</script></actions>
+    </service>
+
+    <!-- hemp: framework:process/MeetInCall -->
+    <service verb="get" noun="RoomCalls">
+        <description>What goes on in the user's rooms, for a page that shows where people meet: of chatRoomIdList (at most 100,
+            else tooManyRooms) the rooms whose call the user may join, in that order. A room the user is not a member of,
+            whose call the host removed them from, or that is not there, is left out, and no answer tells one from another,
+            nor does its time.
+            A change comes as the push roomCall (send#RoomCall).</description>
+        <in-parameters>
+            <parameter name="chatRoomIdList" type="List"/>
+        </in-parameters>
+        <out-parameters>
+            <parameter name="roomCallList" type="List"><description>Each {chatRoomId, callSessionId, inCount, startedDate,
+                isE2ee}: callSessionId null when no call goes on, inCount the people in it, startedDate in epoch
+                milliseconds, isE2ee whether it is end-to-end encrypted (with none going on, whether one would
+                be)</description></parameter>
+            <parameter name="reasonCode"/>
+        </out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('roomCalls', context))</script></actions>
+    </service>
+
+    <service verb="publish" noun="RoomCall" type="rust" location="moqui_core::service::room_call::publish_room_call"
+            authenticate="false" allow-remote="false" transaction="ignore">
+        <description>Internal: the call of a room began, ended or has another number of people. After the caller's transaction
+            commits send#RoomCall tells the room's members (nothing on a rollback); in a room of more than 30 members at most
+            every 2 seconds, the changes between in one. Nothing where no notification socket or cluster member listens.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+    </service>
+
+    <service verb="send" noun="RoomCall" authenticate="false" allow-remote="false">
+        <description>Internal (publish#RoomCall): the room's call as it is now to the members who may join it, on
+            chatUser:&lt;userId&gt;: {type: 'roomCall', chatRoomId, callSessionId (null when none goes on), inCount}. It
+            names nobody.</description>
+        <in-parameters><parameter name="chatRoomId" required="true"/></in-parameters>
+        <out-parameters><parameter name="userIdList" type="List"><description>The users it went to</description></parameter></out-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('sendRoomCall', context))</script></actions>
     </service>
 
     <service verb="get" noun="CallContext" transaction="ignore">
@@ -430,7 +495,9 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="open" noun="CallLink">
-        <description>The owner opens a call link's meeting: it starts when none is going, and the owner joins it as its host.
+        <description>The owner opens a call link's meeting: it starts when none is going, and the owner joins it as its host. A
+            call that goes on in the link's room is the meeting: the owner joins it as a member; one that is not encrypted is
+            refused where the link has to be (callNotEncrypted, with its callSessionId).
             An end-to-end encrypted meeting: the browser names its device here or with register#CallDevice.</description>
         <in-parameters>
             <parameter name="callLinkId" required="true"/>
@@ -451,7 +518,8 @@ along with this software (see the LICENSE.md file). If not, see
 
     <service verb="check" noun="CallLinkToken" authenticate="anonymous-all">
         <description>The token check of the /call/&lt;token&gt; route (the token-route in basic-comms MoquiConf): valid when the
-            token names a link that is not revoked or expired. routeContext is what the guest page may show: the link's
+            token names a link that is not revoked or expired and whose owner's account is open (not disabled for good or
+            past its end date). routeContext is what the guest page may show: the link's
             name, its owner's name, the policy, whether it has video, and whether its meeting is being recorded (recording:
             state and ackRequired, the notice before joining). Nothing else is read for a bad token.</description>
         <in-parameters>
@@ -465,10 +533,13 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('checkToken', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="join" noun="AsGuest" authenticate="anonymous-all">
-        <description>A guest opens a call link with their name: the link's meeting (started when none is going) gets them as a
-            participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
-            people in the call and the link's owner hear of it). credential is for the guest's page only: it sends it in the
+        <description>A guest opens a call link with their name: the link's meeting (the call going on in its room, else started when
+            none is going) gets them as a participant with no login and a guest leg, admitted at once by a link policy, else waiting in the lobby (the
+            people in the call and the link's owner hear of it). Once a guest was removed from the meeting or not let in,
+            every guest who joins it later waits in the lobby, whatever the policy; so does one who joins a call the link did not
+            open while the link's owner is not in it. credential is for the guest's page only: it sends it in the
             first frame of its call socket (/callws), never in a URL; it lasts 4 hours. Refused with callFull while 50 guests
             are waiting or in the call (an open leg), and with tooManyJoins past calls@guest-joins-per-minute joins by the link
             in the last minute.</description>
@@ -537,8 +608,9 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('guestBind', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="admit" noun="Guest">
-        <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the link's owner.</description>
+        <description>Let a waiting guest (callParticipantId) into the call: someone in the call, or the owner of the guest's link.</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callParticipantId" required="true"/>
@@ -566,8 +638,8 @@ along with this software (see the LICENSE.md file). If not, see
     </service>
 
     <service verb="remove" noun="Participant">
-        <description>The host (or the link's owner) removes someone from the call: their legs close and they cannot come
-            back (a guest's credential ends).</description>
+        <description>The host (or the link's owner) removes someone from the call: their legs close, and a user cannot come
+            back. A guest's credential ends, and the call's later guests wait to be let in (join#AsGuest).</description>
         <in-parameters>
             <parameter name="callSessionId" required="true"/>
             <parameter name="callParticipantId" required="true"/>
@@ -578,6 +650,19 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="repeated" type="Boolean"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('removeParticipant', context))</script></actions>
+    </service>
+
+    <service verb="leave" noun="RoomCalls" authenticate="anonymous-all" allow-remote="false">
+        <description>Internal: a user no longer in a room is out of its group calls and meetings that go on: their legs close and
+            they may join again only as a member of the room again. Not from a direct or phone call. A meeting of their own call
+            link goes on with them and is the room's no more: Assist and the presenter leave it, and nothing of it is posted
+            there. Registered by ChatServices.remove#Member to run once the removal has committed.</description>
+        <in-parameters>
+            <parameter name="chatRoomId" required="true"/>
+            <parameter name="userId" required="true"/>
+            <parameter name="removed" type="Boolean"><description>Taken out by another (the end reason they see)</description></parameter>
+        </in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('leaveRoom', context))</script></actions>
     </service>
 
     <!-- ========== The signaling socket and the media node (internal, called by the host) ========== -->
@@ -607,6 +692,14 @@ along with this software (see the LICENSE.md file). If not, see
             <parameter name="reasonCode"/>
         </out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('bind', context))</script></actions>
+    </service>
+
+    <service verb="recheck" noun="GuardedCalls" authenticate="anonymous-all" allow-remote="false" transaction="ignore">
+        <description>Internal (agent/AccountPolicy.js, once the change is committed): userId became a guarded account, or agents and captions are no
+            longer allowed around it (docs/ai/Guarded-Accounts.md). In each call it is in the captions, the transcript and the
+            agents stop now, as when a guarded account joins. With no userId every running call is asked, each in a transaction of its own.</description>
+        <in-parameters><parameter name="userId"/></in-parameters>
+        <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('recheckGuarded', context))</script></actions>
     </service>
 
     <service verb="heartbeat" noun="Connections" authenticate="false" allow-remote="false">
@@ -666,11 +759,15 @@ along with this software (see the LICENSE.md file). If not, see
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('registerNode', context))</script></actions>
     </service>
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="get" noun="IceServers">
         <description>The ICE servers for the current user's leg in the call, for its RTCPeerConnection: the TURN servers of
             the call's media node and any external ones (media-server/turn-server@external-urls), with a short-lived credential for this leg
             (media-server/turn-server@credential-hours, 4). Only for a leg that is admitted and in the call; empty when no TURN is set up.</description>
-        <in-parameters><parameter name="callSessionId" required="true"/></in-parameters>
+        <in-parameters>
+            <parameter name="callSessionId" required="true"/>
+            <parameter name="callLegId"><description>The user's leg the servers are for; without it their newest</description></parameter>
+        </in-parameters>
         <out-parameters><parameter name="iceServers" type="List"/><parameter name="reasonCode"/></out-parameters>
         <actions><script>ec.context.putAll(ec.resource.script('component://framework/service/org/moqui/call/Calls.js').execute('iceServers', context))</script></actions>
     </service>
@@ -736,6 +833,7 @@ along with this software (see the LICENSE.md file). If not, see
 
     <!-- ========== Cleanup and counts ========== -->
 
+    <!-- hemp: framework:process/MeetInCall -->
     <service verb="expire" noun="Calls" authenticate="anonymous-all" transaction="ignore">
         <description>The job every minute: a ringing call past its ring time ends (CerNoAnswer), a leg ringing past it
             times out (the callee missed it), an answered leg whose socket closed and did not come back within 30 seconds,

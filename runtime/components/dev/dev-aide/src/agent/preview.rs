@@ -123,10 +123,8 @@ fn run(ctx: &mut TurnContext<'_>, args: &Json) -> Result<ToolOutcome, ToolError>
     let path = match path.strip_prefix("component://") {
         None => path.to_string(),
         Some(_) => {
-            let base = match path.split_once("/screen-extend/") {
-                Some((_, rest)) => format!("component://{rest}"),
-                None => path.to_string(),
-            };
+            let base = crate::screens::shown_screen(&context.factory, path)
+                .map_err(|err| ToolError::new("no_page", err.to_string()))?;
             crate::screens::path_of(&context.factory, &base).ok_or_else(|| {
                 ToolError::new("no_page", format!("No app has a page of {path}."))
                     .hint("Name the page itself: /apps/<app>/<screen>.")

@@ -267,8 +267,8 @@ fn next_steps(
             ));
             steps.push(format!(
                 "This dev seal was made {}: when it came with the runtime from elsewhere (an archive of a development \
-                 runtime), its secrets are that runtime's too; once the server serves, `moqui operator rotate field` \
-                 makes new data keys",
+                 runtime), its secrets are that runtime's too; once the server serves, `moqui operator rotate all \
+                 --emergency` makes new keys",
                 seal.created
             ));
         }

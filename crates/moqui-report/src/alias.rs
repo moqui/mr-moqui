@@ -70,22 +70,19 @@ fn viewer_holds(source: &str, action: &str) -> bool {
 }
 
 /// Whether the owner of a saved definition holds a telemetry index's artifact by their own grants, asked in a context of
-/// their own with authorization on. No owner, or one that is not an account, holds nothing.
+/// their own with authorization on, whether or not their account is closed. No owner, or one that is not an account,
+/// holds nothing.
 fn owner_granted(definition: &Json, index: &str) -> bool {
     let owner = text(definition, "ownerId", "");
-    !owner.is_empty() && moqui_core::user::as_user(owner, || viewer_holds(index, "view")).unwrap_or(false)
+    !owner.is_empty() && moqui_core::user::as_user_even_closed(owner, || viewer_holds(index, "view")).unwrap_or(false)
 }
 
-/// Whether the owner of a saved definition vouches for its readers: they hold the index ([`owner_granted`]) and their
-/// account is open. An owner disabled for good or past their end date vouches for nobody, as their session, schedules
-/// and alert rules stop (`user_account_closed`); an account that cannot be read is taken as closed.
+/// Whether the owner of a saved definition vouches for its readers: they hold the index as [`owner_granted`] asks, and
+/// their account is open. An owner disabled for good or past their end date vouches for nobody, as their session,
+/// schedules and alert rules stop; an account that cannot be read is taken as closed.
 fn owner_holds(definition: &Json, index: &str) -> bool {
     let owner = text(definition, "ownerId", "");
-    let closed = moqui_core::user::user_account_closed(owner).unwrap_or_else(|error| {
-        tracing::error!(owner, %error, "could not read a dataset owner's account; its alias is not opened by it");
-        true
-    });
-    !closed && owner_granted(definition, index)
+    !owner.is_empty() && moqui_core::user::as_user(owner, || viewer_holds(index, "view")).unwrap_or(false)
 }
 
 /// Whether a saved definition goes to a new owner with a schedule that references it (delivery.rs

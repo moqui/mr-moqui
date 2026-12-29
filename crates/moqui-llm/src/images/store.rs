@@ -25,6 +25,7 @@ use moqui_core::entity::{EntityFacade, EntityValue};
 use moqui_core::service::model_image::{self, ModelImage, RenderError};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
+use moqui_ml_api::making::{self, Mark};
 use serde_json::{json, Value as Json};
 
 use super::{ImageRef, ToolImage, MAX_RESULT_IMAGES, STORED_SIDE};
@@ -211,6 +212,9 @@ pub fn copy(
     place: &Place<'_>,
     image: &ImageRef,
 ) -> Result<ImageRef, Error> {
+    check_upload(facade, image).map_err(|error| match error {
+        Unread::Passing(error) | Unread::Lasting(error) => error,
+    })?;
     let (bytes, _) = read(resources, facade, image).map_err(|error| match error {
         Unread::Passing(error) | Unread::Lasting(error) => error,
     })?;
@@ -255,7 +259,9 @@ pub fn keep(
     let unstored = || "it could not be stored".to_string();
     for image in images {
         if kept.len() >= MAX_RESULT_IMAGES {
-            let (ToolImage::Stored(ImageRef { name, .. }) | ToolImage::Taken { name, .. }) = image;
+            let (ToolImage::Stored(ImageRef { name, .. })
+            | ToolImage::Taken { name, .. }
+            | ToolImage::Made { name, .. }) = image;
             let name = clean(&name);
             notes.push_str(&format!(
                 "\n[image {name}: not kept, a result keeps at most {MAX_RESULT_IMAGES} images]"
@@ -279,6 +285,19 @@ pub fn keep(
                 };
                 (name, stored)
             }
+            ToolImage::Made {
+                name,
+                bytes,
+                model,
+                seed,
+            } => {
+                let stored = match made_by(&bytes, &Mark { model: &model, seed }) {
+                    Ok(made) => store_made(resources, facade, place, &name, &made)
+                        .map_err(|error| failed(&name, &error, unstored())),
+                    Err(error) => Err(failed(&name, &error, error.to_string())),
+                };
+                (name, stored)
+            }
         };
         let why = match stored {
             Ok(image) => {
@@ -290,6 +309,20 @@ pub fn keep(
         notes.push_str(&format!("\n[image {}: not kept, {why}]", clean(&name)));
     }
     (kept, notes)
+}
+
+/// The image a model made, as one is stored, saying so again: what [`model_image::render`] gives has no metadata.
+fn made_by(bytes: &[u8], mark: &Mark<'_>) -> Result<ModelImage, RenderError> {
+    let mut image = model_image::render(bytes, STORED_SIDE)?;
+    let marked = if image.media_type == "image/png" {
+        let pixels = model_image::pixels(&image.bytes)?;
+        making::png(&pixels.rgb, pixels.width, pixels.height, mark).ok()
+    } else {
+        making::mark_jpeg(&image.bytes, mark)
+    };
+    image.bytes =
+        marked.ok_or_else(|| RenderError::Refused("it could not be marked as made by a model".to_string()))?;
+    Ok(image)
 }
 
 /// A name as kept: one line, at most [`NAME_CHARS`], with none of the brackets of the line that names it.
@@ -446,9 +479,23 @@ fn owned(
         Some(id) => ("conversationId", Some(id)),
         None => ("agentRunId", place.run_id),
     };
-    let bound = row.and_then(|row| text_of(&row, field));
+    let bound = row.as_ref().and_then(|row| text_of(row, field));
     if id.is_none() || bound.as_deref() != id {
         return Ok(None);
+    }
+    match row.and_then(|row| text_of(&row, "artifactKind")).as_deref() {
+        Some("image") => {}
+        Some("file") => {
+            let Some(conversation) = place.conversation_id else {
+                return Ok(None);
+            };
+            if quietly(|| crate::assist::files::sent_upload(facade, place.user_id, conversation, artifact_id))?
+                .is_none()
+            {
+                return Ok(None);
+            }
+        }
+        _ => return Ok(None),
     }
     let image = part(facade, artifact_id, part_seq)?;
     Ok(image
@@ -507,6 +554,18 @@ fn read(resources: &ResourceFacade, facade: &EntityFacade, image: &ImageRef) -> 
     Ok((bytes, data))
 }
 
+/// Only store_beside puts a model image in the upload's STORED_SIDE part.
+/// Independent chat pictures, screenshots and generated images use part 1.
+fn check_upload(facade: &EntityFacade, image: &ImageRef) -> Result<(), Unread> {
+    if image.part_seq == i64::from(STORED_SIDE) && !crate::assist::files::permits_rendition(facade, &image.artifact_id)?
+    {
+        return Err(Unread::lasting(
+            "the image attachment is no longer permitted".to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// `image` with its long side at most `side`, as its media type and bytes: itself when it fits, else the one stored for
 /// that side, made and stored the first time. Nothing else is ever sent in its place: other bytes would not be what the
 /// model was sent before ([`super::steady`]).
@@ -520,6 +579,7 @@ pub fn rendition(
     image: &ImageRef,
     side: u32,
 ) -> Result<(String, Vec<u8>), Unread> {
+    check_upload(facade, image)?;
     if image.width.max(image.height) <= side {
         let (bytes, _) = read(resources, facade, image)?;
         return Ok((image.media_type.clone(), bytes));

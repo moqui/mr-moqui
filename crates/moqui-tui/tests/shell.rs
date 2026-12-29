@@ -287,6 +287,45 @@ fn the_counters_come_with_the_shell_and_are_read_again_each_minute() {
     assert!(session.timer(&Timer::Counts).is_some());
 }
 
+/// Of an answer with the counts of a suite of its own, the shell of that suite takes its own and the theme's its own.
+#[test]
+fn the_counts_of_an_answer_are_those_of_the_shells_suite() {
+    let answer = serde_json::json!({ "counts": { "today": 4 }, "suites": { "home": { "today": 1 } } });
+    assert_eq!(moqui_tui::counts_for(&answer, "")["today"], 4);
+    assert_eq!(moqui_tui::counts_for(&answer, "home")["today"], 1);
+    assert!(moqui_tui::counts_for(&answer, "other").is_empty());
+}
+
+/// In an app of another suite the counters are that shell's, none where it has none, and the palette's screens gone to are not
+/// the other suite's. A shell of the same suite whose counts failed leaves them as they were.
+#[test]
+fn another_suites_shell_has_its_own_counters_and_recent_screens() {
+    let (mut session, link) = started();
+    let recent = |session: &mut Session| {
+        session.press(&KeyPress::with_ctrl(Key::Char('k')), &link);
+        let rows = session.palette_rows().into_iter().filter(|row| row.group == "Recent");
+        let titles = rows.map(|row| row.title).collect::<Vec<_>>().join(",");
+        press(session, &link, Key::Escape);
+        titles
+    };
+    let mut go = |to: &str, suite: &str, others: &str, today: Option<i64>| {
+        let mut next = shell();
+        next.suite = suite.to_string();
+        next.other_apps = vec![others.to_string()];
+        next.counts = today.map(|count| ("today".to_string(), count)).into_iter().collect();
+        link.answer_shell(next);
+        session.navigate(to, true);
+        session.run_now(&link);
+        (session.counts().get("today").copied(), recent(&mut session))
+    };
+    assert_eq!(go("/apps/sales", "home", "app", None), (None, String::new()));
+    assert_eq!(
+        go("/apps/app/Main", "", "sales", Some(5)),
+        (Some(5), "/apps/app/Main".to_string())
+    );
+    assert_eq!(go("/apps/hub/Today", "", "sales", None).0, Some(5));
+}
+
 #[test]
 fn the_tray_shows_its_tabs_and_left_and_right_go_between_them() {
     let (mut session, link) = started();

@@ -25,9 +25,10 @@
 //! embedded Postgres of `crates/moqui-drivers/src/sim.rs`) can preview ([`available`]); elsewhere the card has no
 //! Preview effects.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use moqui_db::json_field::JsonKey;
 use moqui_lib::error::Error;
 use moqui_lib::object::{to_plain_string, Value};
 use serde_json::{json, Value as Json};
@@ -38,6 +39,7 @@ use crate::screen::PendingWrite;
 use moqui_core::context::framework_thread;
 use moqui_core::context::{ExecutionContext, ExecutionContextFactory};
 use moqui_core::entity::cache::{self, SimChange};
+use moqui_core::entity::custom_fields::CustomFieldLimits;
 use moqui_core::entity::{fence, EntityFacade};
 use moqui_core::screen::{RenderOrigin, TransitionGate};
 use moqui_core::user::withhold::Withheld;
@@ -48,6 +50,15 @@ pub(super) const MAX_ROWS: usize = 50;
 /// Whether this process can preview: it has the sim overlay, or can start it.
 pub fn available(facade: &EntityFacade) -> bool {
     facade.sim_available()
+}
+
+/// What narrows a run: what its user turned off for agents, and the scope of the narrow credential it goes by.
+pub(super) type Narrowing = (Option<Arc<Withheld>>, Option<String>);
+
+/// What narrows the current context.
+pub(super) fn narrowing_here() -> Narrowing {
+    use moqui_core::user::withhold;
+    (withhold::withheld(), withhold::floor_scope())
 }
 
 /// What a preview runs.
@@ -68,21 +79,25 @@ pub(crate) fn run_target(factory: &Arc<ExecutionContextFactory>, target: &Previe
     // a drawer or terminal run's write is previewed as narrowed as it would run, also when the user asks for the
     // preview in their own request
     let narrowing = || match target.run_id {
-        Some(run_id) => run::facade_of(factory).and_then(|facade| run::narrow::of_run(&facade, run_id)),
-        None => Ok(moqui_core::user::withhold::withheld()),
+        Some(run_id) => run::facade_of(factory).and_then(|facade| {
+            let run = run::quietly(|| run::load_run(&facade, run_id))?;
+            let scope = run.and_then(|run| run.narrow_scope);
+            Ok((run::narrow::of_run(&facade, run_id)?, scope))
+        }),
+        None => Ok(narrowing_here()),
     };
     // a caller with no context of its own (an admin service's thread) reads it in one made for the read
-    let withheld = if ExecutionContext::with_current(|_| ()).is_some() {
+    let narrowing = if ExecutionContext::with_current(|_| ()).is_some() {
         narrowing()
     } else {
         let context = factory.new_context();
         let _entered = context.enter();
         narrowing()
     };
-    let outcome = match withheld {
-        Ok(withheld) => std::thread::scope(|scope| {
+    let outcome = match narrowing {
+        Ok(narrowing) => std::thread::scope(|scope| {
             scope
-                .spawn(framework_thread(|| in_sim(factory, target, withheld)))
+                .spawn(framework_thread(|| in_sim(factory, target, narrowing)))
                 .join()
                 .unwrap_or_else(|_| Err(Error::new("the preview failed unexpectedly")))
         }),
@@ -99,10 +114,10 @@ pub(crate) fn run_target(factory: &Arc<ExecutionContextFactory>, target: &Previe
 fn in_sim(
     factory: &Arc<ExecutionContextFactory>,
     target: &PreviewTarget<'_>,
-    withheld: Option<Arc<Withheld>>,
+    narrowing: Narrowing,
 ) -> Result<Json, Error> {
     let label = format!("the preview of approval {}", target.approval_id);
-    let run = sim_body(factory, target.username, &label, None, withheld, || {
+    let run = sim_body(factory, target.username, &label, None, narrowing, || {
         run_write(factory, target)
     })?;
     Ok(json!({"ok": true, "rows": run.rows, "more": run.more}))
@@ -149,11 +164,11 @@ pub fn run_in_sim_within<T: Send>(
     body: impl FnOnce() -> Result<T, Error> + Send,
 ) -> Result<SimRun<T>, Error> {
     // the sim of a narrowed context (a drawer or terminal run's tool) is as narrowed
-    let withheld = moqui_core::user::withhold::withheld();
+    let narrowing = narrowing_here();
     std::thread::scope(|scope| {
         scope
             .spawn(framework_thread(|| {
-                sim_body(factory, username, label, within, withheld, body)
+                sim_body(factory, username, label, within, narrowing, body)
             }))
             .join()
             .unwrap_or_else(|_| Err(Error::new("the sim run failed unexpectedly")))
@@ -190,7 +205,7 @@ fn sim_body<T>(
     username: &str,
     label: &str,
     within: Option<&str>,
-    withheld: Option<Arc<Withheld>>,
+    (withheld, floor_scope): Narrowing,
     body: impl FnOnce() -> Result<T, Error>,
 ) -> Result<SimRun<T>, Error> {
     let context = factory.new_context();
@@ -200,9 +215,7 @@ fn sim_body<T>(
         moqui_core::user::internal_login_user(username).map_err(|error| Error::new(error.to_string()))?;
     }
     // after the login and before any frame, as a step sets it
-    if withheld.is_some() {
-        moqui_core::user::withhold::set_withheld(withheld);
-    }
+    moqui_core::user::withhold::set_narrowing(withheld, floor_scope.as_deref());
     let _within = match within {
         Some(service) => {
             context
@@ -327,13 +340,9 @@ fn run_write(factory: &Arc<ExecutionContextFactory>, target: &PreviewTarget<'_>)
                 Value::Map(map) => map.into_iter().collect(),
                 _ => BTreeMap::new(),
             };
-            moqui_core::service::call::sync_checked(
-                target.name,
-                &parameters,
-                &moqui_core::service::call::CallOptions::default(),
-            )
-            .map(|_| ())
-            .map_err(|error| Error::new(error.to_string()))
+            moqui_core::service::call::sync_checked(target.name, &parameters, &crate::tools::lazy::of_a_tool())
+                .map(|_| ())
+                .map_err(|error| Error::new(error.to_string()))
         }
         TargetKind::ScreenTool => {
             crate::tools::screen_tool::run_held(factory, target.args, target.agent_id, target.run_id)
@@ -366,6 +375,27 @@ pub(super) fn key_json(change: &SimChange) -> serde_json::Map<String, Json> {
         .collect()
 }
 
+/// A field's name and its texts before and after. A json field has one for each key in either (`customFields.severity`).
+fn field_texts(field: &str, before: Option<&Value>, after: &Value) -> Vec<(String, Option<String>, Option<String>)> {
+    let text = |value: Value| (!value.is_null()).then(|| to_plain_string(&value));
+    let documents = [before, Some(after)].into_iter().flatten();
+    let keys: BTreeSet<&String> = documents
+        .filter_map(|value| match value {
+            Value::Map(map) => Some(map.keys()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if keys.is_empty() {
+        let old = before.cloned().and_then(text);
+        return vec![(field.to_string(), old, text(after.clone()))];
+    }
+    keys.into_iter()
+        .filter_map(|key| JsonKey::new(field, key, None).ok())
+        .map(|key| (key.name(), text(key.read(before)), text(key.read(Some(after)))))
+        .collect()
+}
+
 /// One changed row against its values `before` (none when it was not there): created, updated (the fields that differ)
 /// or deleted, in the preview row shape `{entity, key, action, fields: [{field, before, after}]}`.
 pub(super) fn compared_to(
@@ -377,7 +407,6 @@ pub(super) fn compared_to(
     if change.values.is_none() && production.is_none() {
         return json!({"entity": change.entity, "action": "unavailable", "error": "deleted row is not visible to the user"});
     }
-    let text = |value: Option<&Value>| value.filter(|value| !value.is_null()).map(to_plain_string);
     // an encrypted or secret-named field is shown changed, never its value
     let hidden: Vec<String> = facade
         .with_entity(&change.entity, |definition, _, _| {
@@ -389,7 +418,12 @@ pub(super) fn compared_to(
                 .collect())
         })
         .unwrap_or_default();
-    let is_hidden = |field: &str| hidden.iter().any(|name| name == field);
+    let custom = CustomFieldLimits::of(facade, &change.entity);
+    let is_hidden = |field: &str| match JsonKey::split(field) {
+        Some(_) if custom.hides(field) => true,
+        Some((field, key)) => hidden.iter().any(|name| name == field) || crate::tools::data::secret_name(key),
+        None => hidden.iter().any(|name| name == field),
+    };
     let shown = |field: &str, value: Option<String>| {
         if is_hidden(field) {
             value.map(|_| "(hidden)".to_string())
@@ -401,17 +435,20 @@ pub(super) fn compared_to(
     match (&change.values, &production) {
         (None, _) => json!({"entity": change.entity, "key": key, "action": "delete"}),
         (Some(values), None) => json!({"entity": change.entity, "key": key, "action": "create",
-            "fields": values.iter().filter(|(field, value)| !skip(field) && !value.is_null())
-                .map(|(field, value)| json!({"field": field, "after": shown(field, Some(to_plain_string(value)))}))
+            "fields": values.iter().filter(|(field, _)| !skip(field))
+                .flat_map(|(field, value)| field_texts(field, None, value))
+                .filter(|(_, _, after)| after.is_some())
+                .map(|(field, _, after)| { let after = shown(&field, after); json!({"field": field, "after": after}) })
                 .collect::<Vec<_>>()}),
         (Some(values), Some(before)) => {
             let fields: Vec<Json> = values
                 .iter()
                 .filter(|(field, _)| !skip(field))
-                .filter_map(|(field, value)| {
-                    let (old, new) = (text(before.get(field)), text(Some(value)));
-                    (old != new)
-                        .then(|| json!({"field": field, "before": shown(field, old), "after": shown(field, new)}))
+                .flat_map(|(field, value)| field_texts(field, before.get(field), value))
+                .filter(|(_, old, new)| old != new)
+                .map(|(field, old, new)| {
+                    let (old, new) = (shown(&field, old), shown(&field, new));
+                    json!({"field": field, "before": old, "after": new})
                 })
                 .collect();
             json!({"entity": change.entity, "key": key, "action": "update", "fields": fields})
@@ -524,6 +561,41 @@ mod tests {
         assert!(!shown.to_string().contains("private-name"));
         assert!(shown.get("fields").is_none());
         moqui_core::user::session::reset_session();
+    }
+
+    /// A custom field the user does not see is shown changed, and neither value.
+    #[test]
+    fn a_previewed_custom_field_limited_to_others_is_shown_without_its_values() {
+        use moqui_core::testing::json_fields::{limited_record, OPEN_VALUE, SHUT_VALUE, VIEWERS};
+        let context = moqui_core::context::ExecutionContextFactory::test_context();
+        let facade = moqui_core::testing::open();
+        context.factory().set_entity(facade.clone());
+        let _entered = context.enter();
+        let _authz = context.disable_authz();
+        limited_record(&facade);
+        let after = [("open", "new-for-all"), ("shut", "new-for-few")];
+        let after = after.map(|(key, value)| (key.into(), Value::string(value)));
+        let change = SimChange {
+            entity: "moqui.test.TestCustom".into(),
+            key: vec![("testId".into(), "LIMITED".into())],
+            values: Some(BTreeMap::from([(
+                "customFields".into(),
+                Value::Map(after.into_iter().collect()),
+            )])),
+        };
+        let check = |who: &str, sees: bool| {
+            let shown = compared(&facade, &change).to_string();
+            assert!(shown.contains(OPEN_VALUE) && shown.contains("new-for-all"), "{shown}");
+            for value in [SHUT_VALUE, "new-for-few"] {
+                assert_eq!(shown.contains(value), sees, "{who}: {shown}");
+            }
+            assert!(shown.contains("customFields.shut"), "{shown}");
+        };
+        check("nobody", false);
+        for (user, sees, _) in VIEWERS {
+            moqui_core::user::session::set_user(user, user);
+            check(user, sees);
+        }
     }
 
     /// An encrypted or secret-named field of a previewed row is shown changed, never its value.

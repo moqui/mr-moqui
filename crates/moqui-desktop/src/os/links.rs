@@ -59,6 +59,23 @@ pub(crate) fn route(link: &Url, node: &Url, comms_root: &str) -> Option<Url> {
     Some(url)
 }
 
+/// Whom `link` writes to or calls, as [`route`] fills it in, for a question about it: at most 200 characters, none a
+/// control.
+pub(crate) fn whom(link: &Url) -> String {
+    let whom = match link.scheme() {
+        "mailto" => mail_params(link)
+            .into_iter()
+            .find(|(name, _)| name == "to")
+            .map(|(_, to)| to),
+        _ => call_number(link),
+    };
+    whom.unwrap_or_default()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(200)
+        .collect()
+}
+
 /// The Comms app's Chat on `node` with `text` to share into a room the user picks (`Chat?shareText=`: the room's draft,
 /// sent by the user; plans/archive/Autofill-Tools.md §3.10), at most 4000 characters of it.
 pub(crate) fn chat_share(node: &Url, comms_root: &str, text: &str) -> Url {

@@ -237,8 +237,19 @@ is still reusable for its 300 seconds). The port keeps each rule below and must 
 
 ## 10. Proof tests
 
-Each gate of this file gets a proof test in the regression suite (see [15](15-Tests.md) and
-[docs/security/Proof-Tests.md](../../docs/security/Proof-Tests.md)): scope refused, permission refused, approval by
-a non-owner refused, `full-access` without `AgentCodeHost` refused, pairing code reuse refused, wrong environment id
-gets no key, link fencing, guest write refused, sandbox iframe has no same-origin, harness env has no server
-variables.
+Each gate of this file gets a refusal test in the regression suite ([15](15-Tests.md)). Only P0 is built (2026-12-23), so
+most gates have nothing to test yet: the phase that builds one writes its test, named in
+[16 §2.1](16-Phases.md#21-the-refusal-tests-each-phase-writes).
+
+| Gate | State | Test |
+|---|---|---|
+| Scope refused | Tested | `crates/moqui-code/src/scopes_tests.rs` `a_key_holds_only_its_scopes_and_a_session_all_its_permissions_allow` (a key with `code:read` may not dispatch a command, and the refusal names the scope); `crates/moqui-host/tests/it/agentws.rs` `the_agent_code_socket_checks_origin_sign_in_key_scope_permission_and_its_cap` (a login key of another scope is 401 at the upgrade). No login key can hold a `code:*` scope until P6 |
+| Permission refused | Tested | `AgentCodeCommands.spec.js` "a command writes once ... and no AgentCodeUse is refused" and "... a server setting needs AgentCodeAdmin"; the socket's 1008 in the `agentws.rs` test above |
+| Approval by a non-owner refused | Tested in the shared engine; Agent Code has no approvals yet (P1) | `crates/moqui-llm/src/approval/tests.rs` `an_approved_write_runs_once_and_only_for_its_user`, `only_an_interactive_request_of_the_user_decides` and `a_member_approves_only_a_write_they_may_make_themselves` |
+| `full-access` without `AgentCodeHost` refused | Tested when a thread is created or its mode set. Not built: the check again when a run starts (P1) | `AgentCodeCommands.spec.js` "full-access is refused without AgentCodeHost ...", and the policy's ceiling in "a policy is written through Agent Code alone ...". The project setting `allowFullAccess` comes with projects |
+| Pairing code reuse refused | Not built, P6 | None |
+| Wrong environment id gets no key | Not built, P6 | None |
+| Link fencing | Not built, P6 | None |
+| Guest write refused | Not built, P8 | None |
+| Sandbox iframe has no same-origin | Tested for the Assist canvas; Agent Code's HTML renders are P7 | `crates/moqui-host/src/llm/sandbox.rs` `the_frame_document_has_its_own_strict_policy`; the frame's messages, `V3WebFrontend` "v5.0.0-3.5.5" |
+| Harness environment has no server variables | Tested for the adapter there is; the drivers and the process host are P1 | `crates/moqui-core/src/service/external_agent.rs` `the_adapter_does_not_see_the_servers_environment`; the shared rule, `crates/moqui-lib/src/env_tests.rs` `a_child_keeps_only_the_named_environment` |

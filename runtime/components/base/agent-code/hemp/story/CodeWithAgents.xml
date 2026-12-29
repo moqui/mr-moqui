@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+This software is in the public domain under CC0 1.0 Universal plus a
+Grant of Patent License.
+
+To the extent possible under law, the author(s) have dedicated all
+copyright and related and neighboring rights to this software to the
+public domain worldwide. This software is distributed without any
+warranty.
+
+You should have received a copy of the CC0 Public Domain Dedication
+along with this software (see the LICENSE.md file). If not, see
+<http://creativecommons.org/publicdomain/zero/1.0/>.
+-->
+<process-story title="User and Agent change code together"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-hemp.xsd">
+    <description>Threads, settings, runs on record and the socket a client works through (docs/ai/Agent-Code.md).
+        The component has no screens: the client is a program that speaks its protocol.</description>
+    <activity id="a4m1p" actors="framework:Administrator">
+        <action>decides what holds for everyone's threads</action>
+    </activity>
+    <activity id="andqh" actors="framework:User">
+        <action>records how they like to work</action>
+    </activity>
+    <activity id="acmzc" actors="framework:User">
+        <action>begins a thread, with the model and the rights the agent has in it</action>
+    </activity>
+    <activity id="aiw3o" actors="framework:User">
+        <action>changes the model or the rights of a thread</action>
+    </activity>
+    <activity id="acjqq" actors="framework:User">
+        <action>chooses which threads they are told about</action>
+    </activity>
+    <activity id="a8fub" actors="framework:User">
+        <action>reviews their threads and what is new in them</action>
+    </activity>
+    <activity id="a2x4e" actors="framework:User">
+        <action>pins, sorts, names and tags threads, and puts one aside until later</action>
+    </activity>
+    <activity id="amz9x" actors="framework:User">
+        <action>settles or archives a thread that is done, or deletes it</action>
+    </activity>
+    <activity id="agivm" actors="framework:ClientProgram">
+        <condition>If it is not sure a request arrived</condition>
+        <action>repeats it</action>
+    </activity>
+    <break/>
+    <activity id="apgzw" actors="framework:Agent">
+        <condition>When a piece of work is done</condition>
+        <action>records the run with what it made</action>
+    </activity>
+    <activity id="aeuju" actors="framework:User framework:Administrator">
+        <action>review recorded runs and their outputs</action>
+    </activity>
+</process-story>

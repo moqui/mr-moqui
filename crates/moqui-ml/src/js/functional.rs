@@ -449,6 +449,7 @@ fn sdpa(s: &mut Scope<'_>) -> Res<Tensor> {
         attn_mask: mask.as_ref(),
         causal,
         scale,
+        half: get_bool(s, o, "half", false)?,
     };
     Ok(ops::scaled_dot_product_attention(&q, &k, &v, &options)?)
 }
@@ -573,6 +574,12 @@ pub(crate) fn install(context: &mut Context, ml: &Rc<Ml>, target: &ObjectRef) ->
         wrap(s, ml, r)
     })?;
     act(context, ml, target, "silu", Tensor::silu)?;
+    func(context, ml, target, "silu_mul", 2, |s, ml| {
+        let gate = float_of(&arg_tensor(s, 0, "silu_mul")?, "silu_mul")?;
+        let up = float_of(&arg_tensor(s, 1, "silu_mul")?, "silu_mul")?;
+        let r = ops::silu_mul(&gate, &up)?;
+        wrap(s, ml, r)
+    })?;
     act(context, ml, target, "relu", Tensor::relu)?;
     act(context, ml, target, "sigmoid", tensor::nn::sigmoid)?;
     act(context, ml, target, "tanh", Tensor::tanh)?;

@@ -34,7 +34,7 @@ function as(username, name, parameters) {
         ec.message.clearErrors()
         return {error: String(error.message)}
     } finally {
-        login("john.doe")
+        assert.ok(ec.user.internalLoginUser("john.doe"))
     }
 }
 const one = (entityName, fields) => sys(() => ec.entity.find(entityName).condition(fields).useCache(false).one())
@@ -111,6 +111,8 @@ feature("a business rule takes an audience, never a contact point, and is saved 
         sys(() => {
             for (const name of [
                 "get#AlertState",
+                "find#FiringAlerts",
+                "list#Definitions",
                 "find#AlertDeliveries",
                 "evaluate#Alerts",
                 "copy#Definition",
@@ -216,6 +218,10 @@ feature("one evaluation as the owner tells each equivalent recipient separately 
         const other = as("rda.other", "get#AlertState", {definitionId: "rba-rule"})
         // a shipped rule (Tools' memory rule): a template, with no owner and no state
         const shipped = call(R + "get#AlertState", {definitionId: "system-memory-high"})
+        const firing = ["rda.next", "rda.equal", "rda.other"].map(username => {
+            const found = as(username, "find#FiringAlerts", {businessOnly: true})
+            return found.error || Array.from(found.out.alerts, row => row.definitionId + ":" + row.own + ":" + row.firingCount).join()
+        })
         const received = as("rda.equal", "find#AlertDeliveries", {received: true})
         const everyOwners = as("rda.equal", "find#AlertDeliveries", {administrative: true})
         const administrative = call(R + "find#AlertDeliveries", {administrative: true, definitionId: "rba-rule"})
@@ -236,6 +242,7 @@ feature("one evaluation as the owner tells each equivalent recipient separately 
             equal: equal.out || {},
             north,
             otherState: other.out || {},
+            firing,
             shipped,
             received: Array.from(received.out?.deliveries || [])
                 .map(delivery => delivery.userId + ":" + delivery.alertState)
@@ -258,6 +265,7 @@ feature("one evaluation as the owner tells each equivalent recipient separately 
         equal,
         north,
         otherState,
+        firing,
         shipped,
         received,
         everyOwners,
@@ -292,6 +300,8 @@ feature("one evaluation as the owner tells each equivalent recipient separately 
         otherState.available == false
         otherState.reasonCode == "scope-differs"
         Array.from(otherState.instances).length == 0
+        // it fires for those who may know it does, and for nobody else
+        firing == ["rba-rule:true:1", "rba-rule:false:1", ""]
         // whose rule it is, by name, for anyone who reads the rule, whatever of its state they read; a shipped rule has
         // no owner
         equal.ownerName == "rda.next"
@@ -430,7 +440,7 @@ feature("a copy waits for its owner, and a leaving owner's rule is paused and ha
                 ec.message.clearErrors()
                 return {error: String(error.message)}
             } finally {
-                login("john.doe")
+                assert.ok(ec.user.internalLoginUser("john.doe"))
             }
         }
         // the drill spec's reader reads the dataset but may not save a rule

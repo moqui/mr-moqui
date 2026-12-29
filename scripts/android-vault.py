@@ -56,7 +56,7 @@ started = time.time()
 DEVICE_SERVER = f"http://localhost:{opts.port}"
 HOST_SERVER = f"http://127.0.0.1:{opts.port}"
 USERNAME = "vault.droid"
-PASSWORD = "VaultDroid1!!"
+PASSWORD = "Juniper-quartz-47!"
 # VaultAndroidFixtures' single-use codes, each good for one sign-in
 CODES = ["70320001", "70320002", "70320003", "70320004", "70320005", "70320006", "70320007", "70320008"]
 PASSPHRASE = "android vault walk passphrase 2026"

@@ -73,6 +73,30 @@ fn the_token_goes_only_to_a_configured_server_the_remote_is_on() {
     assert!(agreement_server(None, "http://127.0.0.1.evil.example/git/a.git").is_err());
 }
 
+/// `moqui surface` writes its files only when told to, and never beside a check or a grading.
+#[test]
+fn surface_writes_only_when_told_to() {
+    use super::parse_surface_args;
+    let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_string()).collect::<Vec<_>>();
+    for compares in [
+        &["example"][..],
+        &["example", "--check"],
+        &["example", "--out", "other"],
+        &["example", "--grade", "base"],
+    ] {
+        assert!(!parse_surface_args(&args(compares)).unwrap().write, "{compares:?}");
+    }
+    assert!(parse_surface_args(&args(&["example", "--write"])).unwrap().write);
+    for refused in [
+        &["example", "--write", "--check"][..],
+        &["example", "--write", "--grade", "base"],
+        &["example", "--check", "--grade", "base"],
+        &["--write"],
+    ] {
+        assert!(parse_surface_args(&args(refused)).is_err(), "{refused:?}");
+    }
+}
+
 /// `moqui refs --hemp` takes `--toward` and `--limit`, and refuses the flags of one step with it (and its own without it).
 #[test]
 fn refs_hemp_takes_its_own_flags() {

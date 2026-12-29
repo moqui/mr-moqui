@@ -14,7 +14,7 @@
 // take part in a sign-in: an account signs in to the server, and what it may reach in an organization is
 // authorization's, not this matrix's.
 
-const PASSWORD = "SecSignIn1!!"
+const PASSWORD = "Walnut-ridge-73!"
 const KEYS = {
     expired: "sec-signin-expired-key-fixed-40-chars-v1",
     closed: "sec-signin-closed-key-fixed-40-chars-v01",
@@ -22,7 +22,7 @@ const KEYS = {
 }
 const ENTITY = "/rest/e1/moqui.basic.Enumeration"
 const MFA_USER = "sec.mfa.totp"
-const MFA_PASSWORD = "SecMfaTotp1!!"
+const MFA_PASSWORD = "Saffron-ridge-69!"
 
 // The matrix's users are on this server, else every feature skips.
 const requireFixtures = () => {
@@ -43,8 +43,10 @@ const PATHS = {
         json: { username, password }, accept: "json", csrf: false,
     })),
     "HTTP Basic": (username, password) => session().get(ENTITY, { basic: [username, password], accept: "json" }).status == 200,
-    "the authUsername parameters": (username, password) => session().get(ENTITY, {
-        params: { authUsername: username, authPassword: password }, accept: "json",
+    // in the request's body, never its query
+    "the authUsername parameters": (username, password) => session().post(ENTITY, {
+        json: { authUsername: username, authPassword: password }, headers: { "X-HTTP-Method-Override": "GET" }, accept: "json",
+        csrf: false,
     }).status == 200,
 }
 const KEY_PATHS = {

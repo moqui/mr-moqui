@@ -19,6 +19,7 @@
 //! it offers the restart (`restart#Server`) once it ended with 0. Offered only where the runtime has `moq` beside it, as
 //! Repositories' "Get a component" is.
 
+// hemp: dev-aide:process/RebuildRestart
 use std::path::Path;
 
 use moqui_core::context::{Error, ExecutionContext};

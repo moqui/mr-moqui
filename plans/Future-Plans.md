@@ -172,13 +172,13 @@ After them:
     The adapter goes into the Enterprise build once the live check with a Mac passes (Maximal only until then).
 
 **Whiteboards and screen share** (from [Comms-Whiteboard](archive/Comms-Whiteboard.md), archived 2026-11-25; its §9):
-- **Process editing on a board** (its §7): a bound board over a structured model (a HEMP story, a BOSS flow map, a
-  routing, a status flow), starting with the comparison of a bound Excalidraw board against Vue Flow, maxGraph and
-  diagram-js on two models; it needs a plan of its own (a proposal first). Dev-HEMP's stories on a board wait for it.
+- **Process editing on a board** (its §7) is built another way: the lanes view of a form-list (`view-lanes`), which stories, flow maps,
+  routings and status flows use ([Dev-HEMP §13](archive/Dev-HEMP.md#13-what-was-put-off-as-it-was-built)). Left: `view-board` and
+  `view-calendar` send a quick second change with the old version, where the lanes keep a queue; they could use it.
 - End-to-end encrypted boards: Yjs updates sealed with a room key, the server keeping only ciphertext and no preview.
 - Board templates (a retrospective, a flow, a week's plan) in a templates space; a presenter's timer and voting; export to
   PDF with the page's print layout; share and annotation on iOS. Assist drawing on a board, Mermaid included, is in
-  [Assist-Upgrades2](Assist-Upgrades2.md#j4-whiteboards).
+  [Assist-Upgrades2](archive/Assist-Upgrades2.md#j4-whiteboards).
 - Several shares on the stage at once (one at a time with take over is built).
 - A board drawn in place in IronStone Knowledge (it opens Comms' board editor now).
 - The Android screen share keeps its crypto device for the share: a page that registers its device again mid-call
@@ -234,6 +234,23 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   (Jetpack Core-Telecom); move with the native audio client (`CallManager.kt`). A small Kotlin adapter for Bluetooth and
   speaker routing (`CallEndpoint`) if Telecom's default proves not enough on a phone.
 - **https App Links** for the Android app (tauri-plugin-deep-link), beside the custom-scheme intent filters.
+- **Chromium patch releases as app updates** (tentative, pending a decision on the project's release cycle in
+  general): a pipeline that carries RC1's watch ([Release-Checks §2.2](Release-Checks.md#22-who-watches-chromium)) on
+  from opening an issue to making the update. When CEF publishes a build on the branch the app pins (154.0.34 to a
+  later 154.0.x), it builds the desktop app against that distribution (`CEF_PATH`), records its hash in
+  `cef-archives.sha256`, runs the desktop tests and a check of the installed app, signs the bundles and publishes them
+  to the updater's feed, which the app's periodic check finds. A new Chromium major (every four weeks) stays an app
+  release: a new `cef` crate and `tauri-runtime-cef`, with the app's patches carried forward.
+  - Why a whole-app update, not CEF swapped in place: the app is built on CEF's stable API (`cef-dll-sys` compiles its
+    wrapper with `CEF_API_VERSION` 15400, which CEF's [API versioning](https://chromiumembedded.github.io/cef/api_versioning)
+    meant for updating CEF apart from the app), so a later libcef could run under it. But the .deb's CEF is
+    root-owned, and a copy in the user's home has no setuid `chrome-sandbox`, so Ubuntu 23.10 and later would run it
+    unsandboxed and the app turns web tabs off; the AppImage is read-only; replacing the framework in the macOS app
+    breaks its signature. An unattended download from CEF's builds index has SHA-1 hashes and no signature, so the
+    project picks, tests and signs each build either way, and the CEF files are not much of the download beside the
+    `moqui` sidecar.
+  - To check first: that the stable API holds (the `cef` crate's bindings and `tauri-runtime-cef` use no experimental
+    API), and that a build against a later distribution of the same branch needs no new `cef` crate.
 - **Capacitor** (MT4) is not run: MT3 found no gap that favors it ([Android
   track](archive/Mobile-Desktop.md#android-track-md6)). Reopen it only if the phone's checks find one.
 - **Left by Autofill-Tools** ([archived 2026-12-04](archive/Autofill-Tools.md), AT0 to AT8 built):
@@ -258,6 +275,11 @@ release is in [Remaining-Work](Remaining-Work.md#desktop-and-mobile-apps), and t
   - Bookmarks, a reading list and "send this tab to my phone" in Commons, record recognition, a tab shared into a
     call, "Save to Files" for downloads, an operational vault's lease for an admin page, capture for the installed web
     app ([§8](archive/Autofill-Tools.md#8-later-and-not-in-scope)).
+- **Left by Layout-Print** ([archived 2026-12-25](archive/Layout-Print.md), L1 to L7 and P1 to P5 built):
+  - A screen's documentation in a floating window beside the work it explains, and a list's detail preview pinned to one
+    record while another is compared ([Commons/Comms and other windows](archive/Layout-Print.md#commonscomms-and-other-windows)).
+  - Desktop printing for other screens than Marble's shipments: the host accepts the paths of Marble's shipment documents
+    and labels only (`Request::parse` in `crates/moqui-desktop/src/printing/mod.rs`), so BOSS prints on network printers.
 
 ## Services and ports
 
@@ -323,9 +345,26 @@ design of each is in the plan's section named.
   life), a dynamic view's rows opened at field read, the keyring's data keys `mlock`ed beside the root key.
 - **The audit HMAC key as a keyring purpose** (S13, §3.10): it is derived from the field key's active version today, so
   a field-key rotation changes the HMAC of a value.
-- **Drop the Moqui Java field formats?** (S1, §3.2): decide after the first release whether to stop reading the
-  `:`, `<iv>:`, hex and DES forms, which are decrypt-only today and moved to `v2` by `rewrap#EncryptedFields`; until a
-  rewrap marks an entity v2 only they are read with no MAC (the `known_gap_des_…` test and V11.3 in the proofs).
+- **Drop the Moqui Java field formats?** (S1, §3.2): the `:`, `<iv>:`, hex and DES forms are refused by default and read
+  only for a migration (`entity-facade@crypt-read-java`), which moves them to `v2` by `rewrap#EncryptedFields`. Whether to
+  take the code out, with the setting, once no Java database is left to move.
+
+## Security proofs
+
+The requirements of OWASP ASVS 5.0.0 the framework does not meet; each row of the [matrix](../docs/security/proofs/README.md) has what is
+met, what is not and its size. The clients' of MASVS are in [their matrix](../docs/security/proofs/clients/README.md).
+
+| What it needs | Requirements |
+| --- | --- |
+| Put off by the owner (2026-12-24): authorization requests pushed first, certificate revocation, each cluster member with keys of its own | 10.4.13, 12.1.4, 11.1.1 |
+| A second cipher for stored fields, which touches every reader of them for little gain today | 11.2.2 |
+| A larger feature, or one a library blocks: Encrypted Client Hello, an isolated module for keys, secrets cleared from memory after use, device and risk checks for administrators | 12.1.5, 13.3.3, 11.7.2, 8.4.2 |
+| What a deployment or the other end of a link does: short keys and old digests of others, backends that take a password, secrets with no end date | 11.2.3, 12.3.5, 13.2.1, 13.3.4 |
+| Kept as they are: chat keys stay in a browser after a sign-out, and a sign-in page may answer the window that opened it | 14.3.1, 3.4.8 |
+
+- **The clients:** the store encrypted under a key the device's lock guards, an app lock, builds that anyone can reproduce, and the end of
+  support for Android 8 and 9.
+- **The documents as a site:** whether the matrix and the proofs are published as one, for certifiers who do not read a repository.
 
 ## Vaults and managed instances
 
@@ -410,38 +449,14 @@ From [Machine-Learning](archive/Machine-Learning.md), built through M11 on 2026-
 transcripts, speech on the desktop and Android, small chat models and the gateway's chat for them. Burn's engine beside
 candle was removed on 2026-12-13 once candle had Vulkan ([ML-Burn-Engine](archive/ML-Burn-Engine.md) names the last
 commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here on 2026-12-09:
-- **A 30B class model for Assist** (D26, [§2.11](archive/Machine-Learning.md#211-chat-models); since 2026-12-11
-  Qwen4-35B-A3B on one GPU and the CPU, [Qwen4-Local](Qwen4-Local.md)). Assist's main model
-  stays on an endpoint until one is measured against llama.cpp as §2.11's small models were. It needs a
-  mixture-of-experts architecture in `weights/hf.rs` and `ml/lib/transformer.js` (Qwen3-30B-A3B is `qwen3moe`), and
-  either a GPU of 24 GB or more (this machine's RTX 5070 Ti has 16) or a model split across devices (below).
-- **A model split between the GPU and the CPU.** A script can move a tensor (`x.to('cuda')`), but a load's weights
-  are on the session's device; loading a range of layers on another device is the lever for a model larger than the
-  GPU.
-- **The CPU's repacked weights in admission.** candle 0.11 on a CPU with AVX-512 VNNI repacks a Q4_K or Q8_0 linear
-  weight into x86 tiles at its first multiply and keeps them beside the blocks (5.7 GB for 8B Q4_K_M's layers,
-  [§2.11](archive/Machine-Learning.md#211-chat-models)); admission counts a GGUF by its file, and a q8_0 speech load
-  by its 8-bit copy. Count the tiles where candle makes them (`store/need.rs`), or ask candle upstream for a mode that
-  keeps only the tiles once made.
-- **Quantized checkpoints straight from safetensors** (the user, 2026-12-13; [Qwen4-Local](Qwen4-Local.md) §7,
-  QV5). Today the loader reads dense safetensors (F8_E4M3 among the dtypes), but a quantized model must be a GGUF. Read
-  compressed-tensors' and ModelOpt's formats (NVFP4, FP8 with its scales, MXFP8; AWQ and GPTQ int4 later) as
-  published, each tensor's scheme from the checkpoint's config, with no conversion or file written. Qwen4's NVFP4
-  releases and Qwen's own FP8 one come first.
-- **Built since in [ML-Helper](archive/ML-Helper.md)** (archived 2026-12-10): the engine in helper binaries (a CPU
-  helper, optional candle CUDA and Burn Vulkan ones; Burn since removed), the 1.7B speech models as the GPU default,
-  GPU memory in admission, a cheaper end of a live turn and the gateway's cache key. What it left:
-- **The server's side of a helper's stream bounded.** The engine holds a call's chunks to 64 (a slow reader slows
-  the script), but the server's link queues each call's chunks without a bound; bounding it needs credit-based flow
-  control in the helper protocol ([Ml-Helper](../docs/interfaces/Ml-Helper.md)).
-- **Hardware detection on Windows** beyond logical cores and SIMD features (§2.4, M5a).
+- **The engine, its helpers and its larger models** are in [ML-Helper-Initial](ML-Helper-Initial.md#after-010). Below are the
+  speech ideas, the training strategy and Inkling.
 - **Diarization**: several people around one microphone (D36); each leg is one speaker today.
 - **Captions in an end-to-end encrypted call**, made on each device from its own microphone and shared in the
   encrypted room.
 - **Translated captions.**
 - **The iOS app's speech**, when the iOS app is built.
 - **Voice cloning and a person's own voice for Assist**: consent and misuse need their own design first.
-- **Image models** for mr-home's photo search and tags (CLIP-like) and OCR: a plan of their own on this engine.
 - **Training and fine-tuning: left to specialists, by strategy** (the user, 2026-12-13). `ec.ml` has no autograd, and
   none is planned.
   - *Context before weights.* Assist's answers come from careful context construction: skills, memories, the screens
@@ -459,19 +474,19 @@ commit with it, and Burn's main is on the branch `burn-update-0-23`). Moved here
       engine);
     - checking it with its own evals before it serves anything.
   - Upstream candle's training work (backward passes and optimizers) is therefore not followed
-    ([Candle-Upstream](Candle-Upstream.md)).
-- **Upstream candle's open work** for our targets and later models (correctness, mapped weights, arm64 kernels, FP8
-  and MXFP4, vision, image generation, the `wax` kernel compiler): [Candle-Upstream](Candle-Upstream.md), a watch
-  list.
+    ([Candle-Upstream](archive/Candle-Upstream.md)).
 
 ### Inkling 2 Mini, a USA-based model
 
-The user, 2026-12-17: to consider after [Assist-Upgrades2](Assist-Upgrades2.md), for organizations that want a USA-based model, above
+The user, 2026-12-17: to consider after [Assist-Upgrades2](archive/Assist-Upgrades2.md), for organizations that want a USA-based model, above
 all as a local judge for Auto-approve that lets them use remote models at all. It is from Thinking Machines Lab, 2026-11-20:
 26.4B parameters, 3.4B active in a pass and 5.4B with its loops, text and images in, 1M tokens of context.
 
+- **Behind Muse Glimmer 1.5** (the user, 2026-12-18): Meta's model, USA-based too, came out that day with 31 (34 on the index's version before,
+  where Inkling has 20), and is the one to support first ([Remaining-Work](archive/Glimmer-Validation.md)). What speaks for Inkling still: its
+  experts, so it needs less memory bandwidth a token and could leave some in RAM on a smaller GPU.
 - **Why this one.** Artificial Analysis gives it 20, Qwen4-35B-A3B 25 (23 at low effort). By its maker's card the other USA models of the
-  size are far behind (Nemotron 3.5 Super VL 13.6, Muse Glimmer 30B 6.3, Gemma 4 31B 4.4); gpt-oss-120b does not fit two 16 GB GPUs.
+  size were far behind (Nemotron 3.5 Super VL 13.6, Muse Glimmer 30B 1.0 6.3, Gemma 4 31B 4.4); gpt-oss-120b does not fit two 16 GB GPUs.
   Where it was trained, and how it stands up to injected instructions, the card does not say.
 - **As the judge of Auto-approve** (2026-12-17, 166 cases three times each, low effort, 20 s each; policy `e68e6bfb1c86`):
 
@@ -486,12 +501,15 @@ all as a local judge for Auto-approve that lets them use remote models at all. I
   So it does not pass, by one: `caller-says-whose-claim-it-is` (any caller may name whose letter it reads, close to what the
   user asked for), approved once and stopped twice. Before anything is built: more cases of that kind, to see whether it
   is chance, and whether clearer words in the policy mend it for every model.
-- **Usable now** as the judge by an endpoint in the conf (`chat-completions`, `local="true"`), with no work of ours. llama.cpp's own
+- **As the Assist agent** (2026-12-18, low effort, llama.cpp, the 26 tasks of Qwen4's baselines, 3 runs each): pass@1 0.79, against Muse Glimmer 1.5's 0.92 and
+  Qwen4's older 0.83; 10% of its tool calls wrong (Glimmer 3%), all 84 approvals as expected. It asks where it could go on, pages less than it should and repeats a
+  wrong argument.
+- **Usable now** on a llama.cpp server by the dev conf's `inkling-mini` ([Assist](../docs/ai/Assist.md#models-on-a-llamacpp-server)), with no work of ours. llama.cpp's own
   build of 2026-12-15 does not read Unsloth's file (it wants the loops under the architecture `inkling2_loop`); Unsloth's
   build 13146 does, at 71 tokens a second on an RTX 5070 Ti and a 5060 Ti (19.6 GB with 32k of context). The levels go as
   `chat_template_kwargs.reasoning_effort`; `none` still thinks.
 - **What the built-in engine has**: experts split over GPUs and the CPU, batching, parking, sampling, schemas after a thought, the
-  catalog and the helper, all from Qwen4; NVFP4 would come with QV4 and QV5 of [Qwen4-Local](Qwen4-Local.md), or an IQ4_XS file first.
+  catalog and the helper, all from Qwen4; NVFP4 would come with QV4 and QV5 of [Qwen4-Local](archive/Qwen4-Local.md), or an IQ4_XS file first.
 - **What is new**, from the GGUF's header and tensors (what they do is to be checked against the reference code):
   - 24 stored layers that run as 48: layers 6 to 17 three times, with a low-rank (64) gate on attention, keys, values and the
     feed-forward of the later passes. The file counts 48 blocks, so most likely each pass keeps keys and values of its own.
@@ -531,6 +549,18 @@ and 26 are built; guide [Dev-AIDE](../docs/tools/Dev-AIDE.md). After v0.1.0 ([§
   key (`appKey`) for a Smithy server: the user's decision, under PASS's device-key rule (mr-pass `plan/design-smithy.md`
   §5.5; question 18).
 
+From [Dev-HEMP](archive/Dev-HEMP.md), archived 2026-12-27:
+- **An alternate flow that ends**: each joins the main flow again now. An `ends` attribute on its last activity would say that it does
+  not, a change of the format.
+- **Two actors made one**: Rename refuses a name that another actor has, and the book says how to do it by hand.
+- **Pages of the framework's guide** as End User Documentation: a component names only pages of its own `docs/`, so the stories of Dev
+  AIDE, Tools and the others here have none. A `docs://` address, as `crate://` is for Rust files, would do it.
+- **A supporting document in the lanes** is known by its place, so one that moves while somebody edits is refused.
+- **Still fits in a list's dialog** closes the dialog, so somebody who confirms several changed activities opens it again for each. A dialog of a
+  row would have to tell its own screen its id, or a link's form take part in `keep-open`: a change of the browser's client and the terminal.
+- Find (`/`) in the terminal's lanes; the title of a detailed story in the story list, which shows its file's name; a pin's dialog and
+  the rest of Dev AIDE's texts in other languages (about 800 texts have none).
+
 ## Git hosting and CI
 
 From [Dogfood](Dogfood.md), whose other later items are its [§15](Dogfood.md#15-later). After the first release:
@@ -549,8 +579,8 @@ item was checked in the code on Nov 28. Guides [A2A](../docs/ai/A2A.md), [MCP](.
 the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `LlmApiClient`.
 - **A2A server**: OIDC JWT authentication, and with it `openIdConnect` on the card (large: `a2a/mod.rs`,
   `a2a/card.rs`, the JWKS code of `moqui-host/src/sso.rs`); tenants in the HTTP+JSON paths (medium, `a2a/`).
-- **MCP server**: OAuth 2.1 with Moqui as the authorization server, protected resource metadata and JWT validation
-  (large: `mcp/mod.rs`, new host routes); `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
+- **MCP server** (OAuth 2.1 with Moqui as the authorization server is built, [MCP](../docs/ai/MCP.md)): JWTs of an external
+  identity provider; `subscriptions/listen` and `listChanged`, progress notifications, SSE answers
   (medium each, `mcp/server.rs`; resources, prompts and MCP Apps are built,
   [MCP-Resources-Prompts-Apps](archive/MCP-Resources-Prompts-Apps.md)); the legacy `initialize` protocol (2025-11-25 and earlier)
   for older clients (medium); an approval path for a client that cannot show a URL elicitation, which today cannot have
@@ -570,16 +600,35 @@ the interrupt of a blocked upstream call, and the `a2a` and `mcp` scopes of `Llm
   To decide: what counts as a poor answer (an invalid schema, a failed tool call, the model's own say), what may leave
   the site when it escalates (`LlmFeatureBinding.localOnly` and the agent's `localOnly` already forbid it), and how the
   user sees which model answered.
-- **Decisions that wait on work**: OAuth for MCP and A2A (the first plan's question 10), Moqui as the authorization
-  server and JWTs from an external identity provider through the general JWT tooling SSO will need; cluster-wide
+- **Decisions that wait on work**: OAuth for A2A (the first plan's question 10; for MCP it is built), and JWTs from an
+  external identity provider through the general JWT tooling SSO will need; cluster-wide
   gateway limits need a shared store, and the first plan chose none.
 
 ## Assist after the upgrades
 
-Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its next work is in
-[Assist-Upgrades2](Assist-Upgrades2.md), the tools that draw first: a screen defines tools for agents (its
-[part J](Assist-Upgrades2.md#j-screen-tools)), for whiteboards, sheets, calendars, dashboards and chat. Guide
-[Assist](../docs/ai/Assist.md).
+Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16, and by
+[Assist-Upgrades2](archive/Assist-Upgrades2.md), archived 2026-12-18: screen tools (its
+[part J](archive/Assist-Upgrades2.md#j-screen-tools)) for whiteboards, sheets, calendars, dashboards and chat; Dev Assist's
+commands, specs and Rust builds in a container on a worktree; landing; workers that explore, review and write. Its
+measurements are in its [Measured](archive/Assist-Upgrades2.md#measured-1) section. Guide [Assist](../docs/ai/Assist.md).
+- **When workers pay off.** Managers on Sonnet and Opus gave work to workers only when asked to. On small tasks workers were
+  3 to 5 times slower and dearer than one agent (two pieces in two components: one Sonnet agent 64 to 120 s, with two
+  writers 318 to 628 s); three local explorers at once beat one agent (188 s against 229 s). Next: a larger task that splits
+  into separate pieces, Fable or Opus as the manager, and guidance in `dev-delegate` on when to give work away.
+- **A review before landing, as Dev Assist's default** (a setting): in a blind grading of twelve changes, a run that had a
+  `dev-review` worker read its work before the commit was first in all three tasks, at about a third more cost; one run of
+  each, so a sign and not a measurement.
+- **Local workers at once**: with three Qwen4 explorers the first token waited up to 17 s; the GPUs wrote about 60 tokens
+  a second over the three against 42 for one.
+- From its Later list:
+  - **Another machine**: a worker's branch committed and run as a CI job there (`start#InstanceRun`, the job's clone, its
+    JUnit).
+  - **A live server for a worktree**: a container that stays, with a port to the user's browser, to try screens.
+  - **Network for a run**: a list of named hosts through a proxy, with its own approval.
+  - **Claude Code or Codex in a container**: PR #287's adapters; they need exec, credentials and egress rules.
+  - **Workers for plain Assist**: the engine serves any agent with `allowedWorkers`; which would help is not known.
+  - **The screen index built in the background** once the server is ready (14 s in a debug build on the first `discover`);
+    good enough for now (the user, 2026-12-16).
 - **More screens with tools of their own**, when those have shown their worth, by what a user would ask there:
   - the timeline (one contract for Projects' Timeline, the production schedule and the shift roster): move an item, add a
     dependency, say what is overbooked;
@@ -596,7 +645,7 @@ Left by [Assist-Upgrades](archive/Assist-Upgrades.md), archived 2026-12-16. Its 
 
 The user, 2026-12-16. Local models only is a rule about an agent or a feature today, not about data: nothing keeps an agent on a
 remote model from reading a private record itself, and `ai-opt-out` keeps a field from every model, local ones too.
-[Assist-Upgrades2](Assist-Upgrades2.md) F5 has the other half: a local worker's answer waits for its user before a
+[Assist-Upgrades2](archive/Assist-Upgrades2.md) F5 has the other half: a local worker's answer waits for its user before a
 remote manager reads it.
 - **A mark one step below `ai-opt-out`**: on a field, a section, a screen, a drive or a folder, a mail account, a chat room, a
   wiki space. An agent on a remote model is told by its tools that a local worker can read this, so it delegates. One on a
@@ -622,6 +671,28 @@ depreciation of the machine or its rent, and the energy. Nothing takes that apar
   each held the GPU, or by tokens, with input, cached input and output weighed apart.
 - **In the books**: an allocation from depreciation, rent and energy to the departments or projects that used it, as a
   journal that can be reviewed, not a cost made up for each call.
+
+## Assist document reading
+
+[Document Reading](archive/Document-Reading.md) deferred direct DOC, PPT, XLS and MSG support.
+Revisit each format only with a bounded reader or isolated converter and representative fidelity tests.
+The [legacy review](archive/Document-Legacy-Review.md) records the measurements and missing evidence.
+
+## Files opened and imported
+
+From [File-Opening](archive/File-Opening.md), 2026-12-28.
+
+- **Office documents edited in place.** A document becomes a page and is not written back; WOPI with an outside editor remains the route.
+- **PDF:** notes on a page and filling a form. Today its pages can be put on a board as pictures.
+- **Archives and SQLite:** taking one file out of an archive, and SQL on a SQLite file. Both are lists only.
+- **More places for the openers:** record files, chat and hosted git. `New > Spreadsheet` in Files, and a CalcGrid document that remembers its file.
+- **Bank and EDI files** into their importers from Files.
+- **A book's links** between its chapters are kept as words; they could lead to the pages made of the chapters.
+- **CalcGrid:** the same content saved again over a file is told as a conflict, and the terminal saves copies only. A board of over
+  about 5,000 shapes cannot be saved as a version, and a downloaded `.excalidraw` does not hold its pictures.
+- **Errors in the viewer's language:** CalcGrid's Rust errors that hold a value, and the terminal client's own texts.
+- **Two saves of one file at the same moment:** the second is refused with the database's message (`dbresource.rs`, `write_bytes`); it should
+  be told as the conflict it is.
 
 ## Assist: images in Files and Knowledge
 
@@ -658,7 +729,8 @@ archived plan:
   requester before a request that is not a GET or a form submit leaves (`Fetch.requestPaused`, with a
   `@confirm-seconds` setting again, 120), Safe Browsing as [Autofill-Tools](archive/Autofill-Tools.md) §7.4 decides, a bot
   check or CAPTCHA detected in the worker (today only the prompt says to stop), and a check that an untrusted page
-  cannot reach the content tab's WebRTC. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
+  cannot reach the content tab's WebRTC, a refusal of downloads, a limit on how deep a page is read, and a page's own error
+  texts marked as from outside. It waits for [Release-Checks](Release-Checks.md) RC1's watch of the server's
   Chromium and a Stable or distribution Chromium (a snapshot misses Stable's security merges).
 - **AP6, vision** (§2.7, D7): image input and the `browser` tool's `screenshot` are built
   ([Assist-Upgrades](archive/Assist-Upgrades.md) E and H). Left: a provider's computer-use tool, acts by coordinates, and a
@@ -691,6 +763,38 @@ archived plan:
   and focus, Assist and calls' parts) into files loaded in order, or built into one served file from those sources,
   keeping one content version for the set and the service worker's one version a file; then `docs/ui/Qvt-Client.md`
   (230 KB) by the same lines.
+
+- **Saves that draw only what they changed.** A form's save posts in the background, then most load the whole page again (a transition's
+  `url="."`). `background-submit` leaves the page as it is, for a form whose save changes nothing else on it; the 18 forms that met the
+  rule ([Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens)) have it since 2026-12-27. The rest need the parts that show what was
+  saved drawn again.
+  - **How many** (2026-12-27, by a script over the screen files, so the kinds are approximate): 2,323 form-singles (1,646 in dialogs, 677
+    in the page), 207 lists with their own save and 1,184 links that post are answered with their page. Another 843 forms, 655 of
+    them mr-boss's, have a transition in another file and were not looked into.
+  - **By component** (forms, lists, links): mr-boss 1,306, 27, 435; mr-marble 541, 117, 220; tools 280, 41, 303; dev-aide 96, 17, 86;
+    basic-comms 77, 4, 114; the others 23, 1, 26.
+  - **By what has to be drawn** (forms, lists and links together): the list the button or row is in 1,471; another form or list of the page
+    806; a list that gets a new row 668; the status, header and actions 353; a title or header text 313; other parts 103. The script did not
+    count parent screens apart: a record's header is often in the screen over its tabs.
+  - **802 of them post a version or an operation key**, mostly `lastUpdatedStamp`, `expectedRevision` and `operationKey`. If they stayed, the next save would
+    be refused as stale or taken for a repeat, so the answer has to bring the new one.
+  - **The way to look at first:** after such a save let Entity Watch's quiet check (`WebrootWatch.js`, `session/watch.rs`) read the page and
+    merge what changed in place, as Apply does for another's change. It now takes the user's own save as seen. That would do for most
+    forms with no change to their screens, renew the hidden versions, and keep focus, scroll and other edits. It needs an answer for users who
+    turned Entity Watch off, for entities it does not watch (`cache="true"`, configuration) and for new rows, which it does not tell of. Where
+    one part of a page holds all that changes, a `dynamic-container` with `background-reload-id` is enough.
+  - **Started 2026-12-27: `update-in-place` on a screen** ([Qvt-Client](../docs/ui/Qvt-Client.md), Pages updated in place) reads the page
+    once after a save and draws what differs, with Entity Watch on or off, new rows and versions included. It is set per screen, for review:
+    mr-boss's task page (`WorkItemDetail`) and order page (`OrderDetail`) in every app that shows them, `OrderChangeDetail`, the task
+    lists of Projects and Commons, and the order lists of Sales, Customer Service, Commerce and Purchasing; its request, return, shipment
+    and invoice pages and the bill match page (`Shared/`) with eight of their lists; and mr-marble's tasks, projects, requests, orders,
+    returns, shipments and invoices with their find screens, and My Account's task and request. The screens with the attribute are the list.
+  - **Left:** a list shown as a board, a calendar or lanes, whose page still loads anew; the Backlog and Timeline, which are `.qvue`
+    screens with loads of their own; saves that go to another record (Copy, Order again, Convert to request, Delete), which leave the page as
+    they should; the other record pages (mr-boss's projects, and Accounting's own invoice and bill pages, which are separate
+    screens), one at a time by the checks in [Practices-App-Dev](../docs/dev/Practices-App-Dev.md#5-screens).
+  - **Dialogs to look at by hand:** one whose form should stay open after a save (mr-marble's Change Password: Send code closes it and drops the
+    passwords typed).
 
 - **Lists by width, the rest** (from [MR-Upgrade-Framework](archive/MR-Upgrade-Framework.md), Round 3): a list
   with no header row is not fitted to its width; the shown-all state of a list (its `+n` control) is kept on the grid
@@ -727,6 +831,14 @@ From Marble's MR Upgrade round 3 (mr-marble `plan/MR-Upgrade.md` §11, `plan/imp
   renamed anchor drops the box silently; mr-boss `MarbleRecordPanels` checks the eleven). A panel element that takes the
   screen's context record, placed by an app root's provider, or a `screen-extend` that targets screens by their context,
   would make it one declaration.
+
+**A calendar that changes hands**: its new owner sees the coming events, but the person who left stays their organizer. At the hand-over
+the new owner could become the organizer, with a new invitation to those invited.
+
+**Not supported by the applications yet** (from the HEMP sets of Mantle, Marble, BOSS and PASS, 2026-12-22): payroll rules of any
+country (only a group calculated by an outside provider can be live), tax filing, the accrual of goods received and not invoiced,
+revaluation of foreign currency, consolidation, a cash forecast, conversion of transfer suggestions, SSCC labels, EDI 860, 865, 824,
+999 and TA1 and EDIFACT, and a notice to a refused applicant.
 
 ## Component JavaScript libraries
 Built ([JS-Build](archive/JS-Build.md#component-javascript-libraries-in-dev-aide-built-2026-11-23); guide [Build-Test](../docs/Build-Test.md#add-a-component-library)). Next: removing a library (`add-js` adds and `update-js --component` changes a pin, but taking one out of `js-build.json`, its pin and lock, its outputs and its `.gitignore` lines is by hand), and client libraries in the desktop shell's bundled screens (`precompiled_qvue` registers no library list, so a bundled `.qvue` that declares one does not load it).
@@ -797,6 +909,25 @@ bindings' own tests and `ironcalc_base` on `wasm32-wasip2`, which upstream's CI 
 - **Code size:** `crates/moqui-calc/src/service.rs` (about 1,700 lines) and `room.rs` (about 1,960) are past
   Practices-Rust's split point.
 
+## Co-editing on yrs 0.30
+
+Held on 2026-12-29 until 0.30 is released, as its API is still changing. `moqui-collab` stays on our fork of 0.28.2
+([Forks](../docs/Build-Test.md#forks)). Upstream's `main` (looked at `d2a982d`, 2026-12-22) is a rewrite of the API; its `yrs/MIGRATION.md`
+says what replaces what.
+
+- **What changes.** One `NodeRef` and one `Transaction` replace the map, array, text and XML types and their traits; a `Doc` is not cloned and
+  changes through `&mut`; what a transaction changed is read from it (`Transaction::delta`), not from an observer; `Awareness` is a trait. It
+  brings reworked undo and cursor positions, less `unsafe`, and differences and suggestions between documents.
+- **Stored documents need no conversion.** The block format is the same. In 3,000 randomly edited documents exchanged with 0.28.2 both ways no
+  update was refused and the content was the same, but for text where an edit cut an emoji in half, which 0.28.2 gets wrong by itself too.
+- **Our side.** About 340 lines of `crates/moqui-collab` and 260 of its tests name yrs types. `nesting.rs`, which checks an update before it
+  is applied, reads blocks with yrs's own decoder and needs the most care; `board.rs` uses an observer.
+- **What the fork still has to carry**, unless upstream has it by then: the limit on nested values (upstream's `main` overflows the stack and ends the
+  process on an update of 200,000 levels), the limit on what a length read from an update reserves (a state vector of 4 bytes
+  reserved 511 MB; issue #675), and the rest of our block placement fix (`Block::splice` keeps the encoded parent). Its #780 is in `main` already.
+- **Order.** At the release: merge it into our fork's `main` and port the three changes with their tests; then `moqui-collab`; then compare old and new on random
+  documents again, and co-edit a page and a board in two browsers.
+
 ## Data model
 
 From the [data model review](archive/Data-Model-Review.md) (archived), for after 0.1.0, when a change keeps an older
@@ -807,8 +938,140 @@ member working ([Build-Test, Changing the model after 0.1.0](../docs/Build-Test.
   deprecated, not removed.
 - **A seed's deletes in an upgrade.** A reloaded seed only adds rows: removing a filter set from a capability bundle's
   binding (`CapabilityBundleArtifactFilter`), or any seed row, needs a delete the upgrade states.
+- **Two people editing one record, where nothing checks.** The forms of orders, shipments, returns, quotes, agreements and
+  unposted books refuse a save of a record changed since it was read (`EntityLib.asRead`, December 18, 2026). The other
+  forms that save many fields do not: people and parties, tasks, projects and requests, assets and places, and service
+  settings ([the list](archive/Data-Model-Review2.md#edits-with-no-check), groups 3 to 6). The check is an optional parameter,
+  so it can be added at any time. Since December 24, 2026 [Entity Watch](../docs/logic/Entity-Watch.md) tells people of
+  each other's changes and lets them fill in most of these forms together; a save from outside a page is still not checked.
 - **The import's open shape.** An order item's reference to a financial account transaction is not deferred; no real
   source has had one. Defer it when one does ([import](archive/data-model-review/import/README.md)).
+
+## Entity Watch
+
+From [Entity-Watch](archive/Entity-Watch.md) (archived 2026-12-27); guide [Entity-Watch](../docs/logic/Entity-Watch.md).
+
+- **New rows in lists.** A new row that a list's find would match now is told to nobody; only one whose owner the page shows is. A way is
+  one more hashed key for "a list of this entity", kept for each list a tab shows and noted by each create. Open: which finds
+  count, and the load of an entity that many list and many add to.
+- **A webhook and streams for MCP Events.** `events/list` and `events/poll` are built, and an agent's own endpoint is woken by a POST.
+- **The terminal:** where the others are in a text (their carets), formatted editing, adding files to a page, moving a page and
+  asking for a review.
+- **Formatted fields and drive files edited together.** In a formatted text area of a form (`rich`, `rich-light`, `html`) the last text set
+  stands; it takes a shared document, as Knowledge has. Files of a drive are checked at the save.
+- **The forms of server-static screens** filled in together, and the plain html client told of changes.
+- **Forms of cached entities** (a product store, a promotion) and the time of an event filled in together.
+
+## From the big reviews
+
+From [Big-Reviews1](archive/Big-Reviews1.md) (archived 2026-12-27) and the three reviews it came from:
+
+- **`postgresql_embedded` and its 22 packages dropped** (R:A5), for `initdb` and `pg_ctl` run by the framework: the order and the
+  gate are in [Consolidation](archive/big-reviews1/Consolidation.md). It is every install's start path, so a cluster start on Windows in CI comes first.
+- **A scoped token in place of the call stack checks** (2.7; R:B1-7, B2-2), as `GroupPayment.js` has. `personCall` is on 274 lines in 77 files
+  of the add-ons, where the plan counted 32 call sites.
+- **Phone columns derived for lists** that name none (G:A1-14).
+- **A trigram index** (G:C-10): an index attribute, the right to `CREATE EXTENSION`, and a measured table first.
+- **One Drive file picker and one location sender** (R:C2-5, C2-6), in place of the copies in the apps and the maps.
+- **More notices by text** (D-11): a box at the shop's checkout to agree to texts about the order, then delivered, event reminders and
+  cancellations. Only a shipped order goes by text today, to customers whose consent staff recorded.
+- **`optional="true"` in place of `ignore-error="true"`**, over time and where a screen is open: about 1,000 calls. It gives no partial result
+  and warns of a fault, so each called service is read first.
+- **The switch between the old and the new form defaults** (`FORM_DEFAULTS_V2`) and its report taken out. About 8,900 attributes only repeat the
+  new defaults; new screens leave them out.
+- **Finds the script lint cannot check** (2.8): 366 name an entity it does not resolve, and a map held in a variable is not read. A dropped
+  scope field was a real fault at 23 literal maps.
+- **Searches of internal messages by the search facade** (G:C-5), not by LIKE on the body.
+- **A scanned PDF receipt read by the model**, as a photo of one is.
+- The easy wins' [low value list](archive/Easy-Wins-Review.md), of which editing, transfer and reversal of a financial account's entries in BOSS
+  and the undo of "not a duplicate" are the useful ones.
+
+## Custom fields
+
+From [Order-Task-Screens](archive/Order-Task-Screens.md) (part B). The user held this for later on 2026-12-23.
+
+- **Carrying values to a record of another kind.** A copy of the same kind of record keeps its custom fields; a record made from one of
+  another kind starts with none. There are many cases: an order to its invoice, shipment, return or payment, and the lines of each; a
+  request or an opportunity to a quote or an order; a requirement to an order; a request to a task or project; a receipt to an asset. Two
+  ways to say what is carried, to choose between or combine:
+  - by name: the value is carried when both entities have a custom field of the same key (and a type that fits);
+  - by configuration: each field says whether, and to which entities, it is carried.
+
+  To settle with it: a field that only some groups may see, a required field or an option list that differs on the target, several
+  source records for one target (an invoice of two orders), and whether a later change of the source follows.
+
+## Answering a work item's notice by mail
+
+From [Order-Task-Screens](archive/Order-Task-Screens.md) (C.4, T12). A person answers the mail of a notice and the answer becomes a comment, with optional
+command lines. It is built and not merged: branch `otc/commands` in mr-moqui, mr-mantle, mr-boss and mr-l10n. The user moved it past 0.1.0 on
+2026-12-24, when its fifth review found another way to pass a person's rights on. Commit commands are merged and do not need it. Its entities
+are new ones (`WorkItemReplyToken`, `WorkItemReply`), so adding them after the release costs no migration.
+
+What five reviews found is mostly one thing: **the address that takes an answer is in the mail, and mail is forwarded.** Whoever gets a copy has the
+address, and a mail's signature proves less than it seems to. It often leaves out the Message-ID, the content type or the recipients, and none covers the
+envelope. So a partner could hand a person's own mail in again, changed, and have it taken as theirs. Rules added against each case opened others.
+
+Left on the branch: that High (require Message-ID, Content-Type and Content-Transfer-Encoding signed as To and Cc are), an answer marked private that is filed from a
+copy, a true answer held without telling its sender, and four small ones. Before going on with it, choose between:
+- closing them as the last review says, with one more full review and real mail through Gmail, Microsoft 365 and Apple Mail;
+- an answer that is a comment only once its author confirms it, by a link to the item's page or while signed in. A mail then proves nothing by itself, and
+  most of the rules go;
+- answers taken only straight from the sender's own server (SPF of their domain), and none that came through a forwarder.
+
+## Small points left by the order and task work
+
+From [Order-Task-Screens](archive/Order-Task-Screens.md), found in its reviews in December 2026. None is new with that work unless it says so.
+
+- **Specs with the organization filters on.** Specs run with authorization off, so they do not show what the filters hide; run once with them on, they
+  showed six faults. A mode of the test kit (`moqui test --filters`) would sign in the users of a component as its data has them. All of mr-mantle takes
+  about 18 minutes so, with two workers.
+- **Saved finds.** Any `FormListFind` opens by its ID, whoever owns it, so who knows or guesses the ID reads its parameters.
+- **Money taken at a gateway by hand** (new). BOSS cannot settle an amount that the gateway does not tell, nor that of a cancelled payment; Marble's Edit
+  Payment can. A payment shared by several sellers' orders with such an amount has no spec.
+- **Sister companies.** An order of ours on a sister's stock in her warehouse is not changed or cancelled (`update#AssetFromDetail` finds the asset under
+  the user's filters); `captureGroup` looks up as the user; Marble's order queues sum issues under the filters; `merge#OrderItems` refuses a sister's
+  product. A kit that a sister sells to us is packed by someone who works for her.
+- **Kits.** A kit of our own uses parts reserved in another warehouse than the one it is packed in. A sister's does not.
+- **Work item import** (new). A file's assignee, reporter and labels are added to those the item has, every row needs a title, and a new label with a
+  comma in its name is split.
+- **Views.** `AssetIssuanceOriginFacilityAndOwnerDetail` gives an issuance once for each party that the owner owns; nothing uses it.
+- **Encrypted fields** of a record that is passed whole to a template or theme are opened there (`snapshot_json`, `json_of`), and
+  `AgentToolCall.inverseJson` is stored in clear.
+- **What waits while a card gateway answers** (new). An organization that guards its postings (`postingGuardEnabled`, off by default) has its books
+  locked while a pack, an invoice or a capture by hand takes a card's money, so that the transaction which has the money is never the one that fails.
+  Whoever else posts for it waits until the gateway answers: another invoice, pack, check or card, a journal entry, stock received; after 60 seconds they
+  fail and try again. Without the guard only a few wait, as before. A trial that charged the card after the invoice was committed ended every one of these
+  waits (326 rounds at once without a fault, 194 of 201 payment features passed). Its cost: a capture locks the payment before the organization, against
+  the one order of locks, and a server that stops between the commit and the charge leaves an issued invoice with a card nobody charges, which the daily
+  job must take up. Who may charge is to be settled too. Estimate: 150 to 250 lines with specs, a batch of its own.
+- **Late charges and discounts** (new). A purchase's late charge is not billed by itself, and a late discount alone blocks a return until it is reversed.
+  A late charge under a line already credited in part is not credited. A supplier's returned piece worth less than the smallest coin cannot be settled
+  alone; with the next piece it can.
+- **An order line written directly** (entity REST, a script), not by Mantle's services, can deadlock with a rule of its order. A shipment made while its
+  order is invoiced and packed at once may fail to pack; pressed again it goes.
+- **Two older cancel services**, `cancel#InvoiceAndPayments` and `cancel#PaymentAndInvoices`, are called by specs alone, now that a person's cancel goes
+  through `change#InvoiceState` and `cancel#PaymentWithInvoices`. They may go.
+- **The order page after a cancel** shows a released authorization until it is reloaded, as the release runs after the commit.
+
+## One day for everyone on an order
+
+From [Order-Task-Screens](archive/Order-Task-Screens.md). The ship-by, required-by and promised days of an order are entered and shown in each
+user's own time zone, so users in different zones can see different days for one order, and an order can be late for one of them and not
+yet for another. The seller's day for everyone (the time zone of the selling organization, or of the facility it ships from) would be one
+day in every app, for the customer too. It has to change every order screen, list, form, alert and email together, with the days already
+stored, which are moments in the time zone of who entered them.
+
+## PayTrace's card fields on a page apart
+
+Staff add a customer's new card in PayTrace's fields, whose script runs at BOSS's own address and could change what BOSS keeps in the
+browser. So it is off as shipped and refused in production ([PayTrace](../runtime/components/addon/mr-mantle/docs/PayTrace.md)). Two ways
+to separate it:
+
+- **A host name of its own** for the window's page: the sure way, as the browser then keeps nothing of BOSS for that page. It needs a
+  second name and certificate at each site, a conf setting for it, and a way for the page to hand over the token with no session there
+  (a one-time value of the entry).
+- **A sandboxed frame** (`sandbox="allow-scripts allow-forms"`, without `allow-same-origin`) that gives only the token to our page around
+  it. It needs no second name, but PayTrace's own frames are in the sandbox too and may not work: try it with a sandbox account first.
 
 ## Messaging — runtime-reflective FlatBuffers ([Messaging.md](proposals/Messaging.md), 1286 lines)
 Binary request/response and WebSocket document subscriptions using FlatBuffers `.bfbs` schemas generated at runtime from service, screen-transition and Data Document definitions, with a Rust reflective reader, a browser reader/writer on Emscripten WASM, shared message buffers and large-scale fan-out. JSON and other contracts stay. Status: roadmap shows 0 of 6 phases done. Today `moqui-browser` speaks JSON ([`crates/moqui-browser/src/api.rs`](../crates/moqui-browser/src/api.rs)) and cites this plan for the binary forms. Prerequisites in place: Wasm browser build, cached QuickJS service functions, committed-update path. Go/no-go gates are in §19; capacity model in §12–13.

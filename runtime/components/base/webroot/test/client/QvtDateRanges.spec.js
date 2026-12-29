@@ -2,7 +2,7 @@
 spec({ server: false, timeout: 60 })
 
 function mount() {
-    const page = browser.newPage()
+    const page = browser.newPage({settleAfterAction: false})
     page.setContent(`<!doctype html><html><head><link rel="stylesheet" href="/libs/quasar/quasar.prod.css"><link rel="stylesheet" href="/css/WebrootVue.qvt.css"></head><body><div id="app">
         <m-date-period id="date-find" name="changedDate" label="Date" :fields="fields"></m-date-period>
         <form id="window-form"><m-time-range id="window" name="window" label="Window" :fields="fields" form="window-form"></m-time-range></form>

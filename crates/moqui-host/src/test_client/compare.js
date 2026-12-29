@@ -48,7 +48,7 @@
                 const reader = session();
                 const readerUser = params.rustRowsUser || "sec.ent.all";
                 try {
-                    reader.login(readerUser, params.rustRowsPassword || "SecEntAll1!!");
+                    reader.login(readerUser, params.rustRowsPassword || "Jasper-ridge-60!");
                 } catch (e) {
                     throw new Error(`rust: ${e.message}: rows are read as ${readerUser}, a fixture of ` +
                         "framework/test/ClientFixtures.spec.js (--serve runs it; else moqui test framework --spec ClientFixtures --db existing)");

@@ -37,12 +37,16 @@ along with this software (see the LICENSE.md file). If not, see
     adapter's route keys) show where a registered moqui.maps.MapRoute resolves one to a screen the user's own grants open
     (record.resolvedLinks): the host app's rows (routeApp, which an app's mount sets, as a dynamic-dialog parameter or a field
     of its wrapper before the include), then those of no app, never another app's; the rest are left out; and none with routeLinks false, which a wrapper of an app that
-    resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app. -->
+    resolves its links itself sets. Open in Maps shows only to a user who may open the Maps app; it passes the record, which Browse
+    reads again as the user, or with passRecord false the place alone (an approximate one as its area): a wrapper sets that whose
+    records are read only under its own root, as those of a household. -->
+<!-- hemp: tools:outline/RecordMap -->
 <screen xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://moqui.org/xsd/mr-xml-screen.xsd"
         default-menu-title="Map" default-menu-include="false" history="false">
     <parameter name="profileId"/>
     <parameter name="routeApp"/>
     <parameter name="routeLinks"/>
+    <parameter name="passRecord"/>
     <parameter name="adapterKey"/>
     <parameter name="recordKey"/>
     <parameter name="addressPurpose"/>
@@ -97,7 +101,7 @@ along with this software (see the LICENSE.md file). If not, see
         its type, gzipped as stored when the client takes it (Content-Encoding gzip) or decompressed, a strong ETag of the
         revision and the tile (304 for If-None-Match), Cache-Control private for resource-facade@pinned-max-age, immutable;
         no such tile is 204 for vector tiles (an empty tile) and 404 for images. -->
-    <transition name="tile" method="get" read-only="true">
+    <transition name="tile" allow-extra-path="true" method="get" read-only="true">
         <actions><script><![CDATA[
             const extra = Array.from(sri.getScreenUrlInfo().extraPathNameList || []).map(String)
             const header = name => String(ec.web.request?.getHeader(name) ?? '')
@@ -140,7 +144,7 @@ along with this software (see the LICENSE.md file). If not, see
         (MapSourceServices.get#ProviderAsset: one of the provider's layers offered to them, outside requests on, a path its
         last test recorded) and asks the provider's origin with its key added on the server, never returned. Always
         Cache-Control private. A proxy hides the user's address from the provider, not the area they view. -->
-    <transition name="providerProxy" method="get" read-only="true">
+    <transition name="providerProxy" allow-extra-path="true" method="get" read-only="true">
         <actions><script><![CDATA[
             const extra = Array.from(sri.getScreenUrlInfo().extraPathNameList || []).map(String)
             const out = ec.service.sync().name('org.moqui.maps.MapSourceServices.get#ProviderAsset')
@@ -161,9 +165,9 @@ along with this software (see the LICENSE.md file). If not, see
     </transition>
     <!-- Save location: the adapter registered as adapterKey (get#AdapterService, store), called with the record's key, the
         version the dialog read and the point; its refusal (a changed record, no right to write) comes back as the error -->
-    <transition name="storeLocation">
+    <transition name="storeLocation" method="post">
         <actions><script><![CDATA[
-            const blank = value => value == null || String(value).trim() === ''
+            const {blank} = ec.resource.script('component://framework/service/org/moqui/ScriptLib.js')
             let key = null
             try { key = typeof recordKey === 'string' ? JSON.parse(recordKey) : recordKey } catch (err) { key = null }
             const lat = Number(String(latitude ?? '').trim()), lon = Number(String(longitude ?? '').trim())
@@ -279,12 +283,16 @@ along with this software (see the LICENSE.md file). If not, see
             const keyText = recordKey == null ? '' : typeof recordKey === 'string' ? recordKey : JSON.stringify(recordKey)
             storeValues = {adapterKey: adapterKey || '', recordKey: keyText, addressPurpose: addressPurpose || '', recordVersion: record?.recordVersion || '',
                 latitude: place ? place.lat.toFixed(6) : '', longitude: place ? place.lon.toFixed(6) : ''}
-            openParameters = adapterKey ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
+            const isRecordPassed = !!adapterKey && String(passRecord ?? '') !== 'false'
+            openParameters = isRecordPassed ? {adapterKey, recordKey: keyText, addressPurpose: addressPurpose || ''}
+                : adapterKey && mapExtent ? {extent: mapExtent}
                 : place ? {longitude: String(place.lon), latitude: String(place.lat), label: place.label} : {}
+            // Browse declares them too, so a link to it would take them from this page
+            if (!isRecordPassed) Object.assign(openParameters, {adapterKey: '', recordKey: '', addressPurpose: '', routeApp: ''})
             // a consumer's profile (HOME's, say) goes on to Browse, where the same precedence decides it again
             if (profileId) openParameters.profileId = String(profileId)
             // and the host app, whose routes the record's links resolve to there too
-            if (adapterKey && routeApp) openParameters.routeApp = String(routeApp)
+            if (isRecordPassed && routeApp) openParameters.routeApp = String(routeApp)
         ]]></script>
     </actions>
     <widgets>
@@ -321,6 +329,7 @@ along with this software (see the LICENSE.md file). If not, see
                     <label text="Choose location" type="h6" style="q-mt-md q-mb-none"/>
                     <label type="p" style="text-caption m-muted"
                             text="Click the map, press Enter on it to take its center, or enter a latitude and a longitude. Nothing is saved until Save location."/>
+                    <!-- hemp: tools:outline/RecordMap#ehldl -->
                     <form-single name="ChooseLocation" transition="storeLocation" map="storeValues" background-submit="true"
                             background-hide-id="${hideId}" background-reload-id="_screen">
                         <field name="adapterKey"><default-field><hidden/></default-field></field>

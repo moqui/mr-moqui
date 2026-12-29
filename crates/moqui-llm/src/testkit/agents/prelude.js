@@ -4,7 +4,7 @@
 // here, so a check may use any JavaScript RegExp.
 (function (g) {
     const define = (name, value) => Object.defineProperty(g, name, { value, writable: true, configurable: true });
-    const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "setup", "cleanup"];
+    const SPEC_FIELDS = ["agent", "surface", "user", "role", "tasks", "timeout", "requires", "unread", "setup", "cleanup"];
     const TASK_FIELDS = ["name", "start", "user", "role", "say", "turns", "approvals", "answers", "expect", "verify", "setup",
         "cleanup", "timeout", "ignore", "judge", "mode", "attach"];
     const TURN_FIELDS = ["say", "attach", "expect"];
@@ -14,7 +14,7 @@
     // the work a task stands for, which the summary reports apart: app navigation and use, development, analysis
     const ROLES = ["nav", "dev", "analysis"];
     // the mode the conversation starts in (docs/ai/Assist.md, Modes)
-    const MODES = ["manual", "plan"];
+    const MODES = ["manual", "plan", "auto"];
 
     const A = {};
     define("__agentEval", A);
@@ -130,19 +130,20 @@
         return JSON.stringify({
             errors: A.errors,
             spec: { agent: spec.agent || "assist", surface: spec.surface || "drawer", user: spec.user || "john.doe",
-                timeout: spec.timeout || null, requires: spec.requires || [] },
+                timeout: spec.timeout || null, requires: spec.requires || [], unread: spec.unread === true },
             tasks,
         });
     };
 
     // ---- setup and cleanup ----
 
-    const run = (fn) => {
+    const run = (fn, about) => {
         if (typeof fn !== "function") return JSON.stringify({});
-        try { fn(); return JSON.stringify({}); } catch (e) { return JSON.stringify({ error: message(e) }); }
+        try { fn(about || {}); return JSON.stringify({}); } catch (e) { return JSON.stringify({ error: message(e) }); }
     };
     A.specPhase = (name) => run(A.spec && A.spec[name]);
-    A.taskPhase = (index, name) => run(A.spec && A.spec.tasks[index] && A.spec.tasks[index][name]);
+    // a task's setup gets its conversation: {conversationId, userId, replay}
+    A.taskPhase = (index, name, about) => run(A.spec && A.spec.tasks[index] && A.spec.tasks[index][name], about);
 
     // ---- checks ----
 
@@ -272,9 +273,17 @@
         }
         const view = whole(observed);
         if (task.expect) failures.push(...evaluate("", task.expect, view));
+        // what a verify measured, a line each, for the report
+        let notes = [];
         if (typeof task.verify === "function") {
-            try { task.verify(view); } catch (e) { failures.push(`verify: ${message(e)}`); }
+            // or {notes, failures}, so that what it measured is told of a run that fails too
+            try {
+                const told = task.verify(view) || [];
+                const both = typeof told === "object" && !Array.isArray(told);
+                notes = [].concat((both ? told.notes : told) || []).map(String);
+                if (both) failures.push(...[].concat(told.failures || []).map((one) => `verify: ${one}`));
+            } catch (e) { failures.push(`verify: ${message(e)}`); }
         }
-        return JSON.stringify({ failures });
+        return JSON.stringify({ failures, notes });
     };
 })(globalThis);

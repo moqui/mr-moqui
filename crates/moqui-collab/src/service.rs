@@ -33,6 +33,10 @@ pub(crate) fn register(map: &mut BTreeMap<&'static str, RustServiceFn>) -> Resul
     rust_service!(map, append_markdown)?;
     rust_service!(map, get_board)?;
     rust_service!(map, edit_board)?;
+    rust_service!(map, get_page)?;
+    rust_service!(map, edit_page)?;
+    rust_service!(map, merge_page_text)?;
+    rust_service!(map, store_page_text)?;
     Ok(())
 }
 
@@ -134,6 +138,266 @@ fn edit_board(
     Ok(out)
 }
 
+fn refused(refusal: crate::Refusal) {
+    ExecutionContext::with_current(|ec| ec.message().add_error(refusal.message));
+}
+
+fn map<const N: usize>(fields: [(&str, Value); N]) -> Value {
+    Value::Map(
+        fields
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+    )
+}
+
+/// The parts of a page, the agents at it and the people whose own changes are in no version yet, as `get#CollabPage` and
+/// `edit#CollabPage` answer them.
+fn page_parts(key: &str, text: &str) -> Result<[(String, Value); 3], crate::Refusal> {
+    let sections = crate::page::named(text)
+        .into_iter()
+        .filter(|part| part.level > 0 || part.end > part.start);
+    let sections = sections.map(|part| {
+        map([
+            ("section", Value::string(part.name)),
+            ("level", Value::I64(i64::try_from(part.level).unwrap_or(0))),
+            ("revision", Value::string(part.revision)),
+            ("heading", Value::string(&text[part.start..part.body])),
+            ("text", Value::string(&text[part.body..part.end])),
+        ])
+    });
+    let own = crate::agents::own_key()?;
+    let agents = crate::agents::at([key])?.remove(key).unwrap_or_default();
+    let agents = agents.into_iter().map(|one| {
+        map([
+            ("own", Value::Bool(own.as_ref() == Some(&one.agent_key))),
+            ("agent", Value::string(one.agent)),
+            ("userId", Value::string(one.user_id)),
+            ("section", Value::string(one.section)),
+            ("taken", Value::Bool(one.taken)),
+            (
+                "untilDate",
+                jiff::Timestamp::from_millisecond(one.until).map_or(Value::Null, Value::Timestamp),
+            ),
+        ])
+    });
+    let editors = crate::page::being_edited_by(key)?;
+    let people = editors
+        .iter()
+        .filter(|editor| crate::user_of(editor) == editor.as_str());
+    Ok([
+        ("sectionList".to_string(), Value::List(sections.collect())),
+        ("agentList".to_string(), Value::List(agents.collect())),
+        (
+            "editorIdList".to_string(),
+            Value::List(people.map(Value::string).collect()),
+        ),
+    ])
+}
+
+fn page_call(parameters: &BTreeMap<String, Value>) -> Result<(String, String), crate::Refusal> {
+    let key = text(parameters, "documentKey").ok_or_else(|| crate::Refusal::new(400, "documentKey is required"))?;
+    let user_id = moqui_core::user::current_user_id()
+        .ok()
+        .flatten()
+        .filter(|id| !id.is_empty());
+    let user_id = user_id.ok_or_else(|| crate::Refusal::new(401, "log in to open a page"))?;
+    Ok((key, user_id))
+}
+
+/// `get#CollabPage`: a wiki page's text as it is now (`crate::page::read_page_text`), its parts and the agents at it.
+fn get_page(parameters: &BTreeMap<String, Value>, _facade: &EntityFacade) -> Result<BTreeMap<String, Value>, LibError> {
+    let read = page_call(parameters).and_then(|(key, user_id)| {
+        if is_true(parameters, "onlyEdited") && crate::page::being_edited_by(&key)?.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let page = crate::page::read_page_text(&key, &user_id)?;
+        let mut out: BTreeMap<String, Value> = page_parts(&key, &page.text)?.into();
+        out.insert("canEdit".to_string(), Value::Bool(page.can_edit));
+        out.insert("markdown".to_string(), Value::Bool(page.markdown));
+        out.insert("text".to_string(), Value::string(page.text));
+        Ok(out)
+    });
+    Ok(read.unwrap_or_else(|refusal| {
+        refused(refusal);
+        BTreeMap::new()
+    }))
+}
+
+/// `edit#CollabPage`: changes made on a wiki page (`crate::page::edit_page`). Out: the page's text and parts as they are
+/// then, with `changedSectionList`, or `movedList` when nothing was written.
+fn edit_page(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let changes = match parameters.get("changeList").map(moqui_lib::json::to_json) {
+        Some(serde_json::Value::Array(changes)) => changes,
+        _ => Vec::new(),
+    };
+    let working = match parameters.get("workingOn") {
+        None | Some(Value::Null) => None,
+        Some(section) => Some(crate::agents::Working {
+            section: to_plain_string(section),
+            minutes: text(parameters, "workingMinutes").and_then(|minutes| minutes.parse().ok()),
+        }),
+    };
+    let preview = is_true(parameters, "previewOnly");
+    let texts = |name: &str, one: &str, other: &str| match parameters.get(name) {
+        Some(Value::Map(texts)) => {
+            let of = |name: &str| texts.get(name).filter(|value| !value.is_null()).map(to_plain_string);
+            Some((of(one).unwrap_or_default(), of(other).unwrap_or_default()))
+        }
+        _ => None,
+    };
+    let back = texts("takeBack", "before", "after");
+    let rewrite = texts("rewrite", "from", "to");
+    let of_rewrite = |name: &str| match parameters.get("rewrite") {
+        Some(Value::Map(given)) => given.get(name).filter(|value| !value.is_null()).map(to_plain_string),
+        _ => None,
+    };
+    let edited = page_call(parameters).and_then(|(key, user_id)| {
+        let mut left = Vec::new();
+        let edit = match (&back, &rewrite) {
+            (Some((before, after)), _) => {
+                let (edit, kept) = crate::page::take_back(&key, &user_id, before, after)?;
+                left = kept.into_iter().map(Value::string).collect();
+                edit
+            }
+            (None, Some((from, to))) => {
+                // with no text it was made of, all of the page would be there twice
+                if of_rewrite("from").is_none() {
+                    let text = "Read the page again, then edit it.";
+                    let text = moqui_core::l10n::localize(text).unwrap_or_else(|_| text.to_string());
+                    return Err(crate::Refusal::new(400, text));
+                }
+                let section = of_rewrite("section");
+                let made = crate::page::Rewrite {
+                    section: section.as_deref(),
+                    from,
+                    to,
+                    mine: of_rewrite("mine").as_deref() == Some("true"),
+                };
+                let (edit, both) = crate::page::put_together(&key, &user_id, made)?;
+                left = both.into_iter().map(Value::string).collect();
+                edit
+            }
+            _ if preview => crate::page::preview_page(&key, &user_id, &changes, working.as_ref())?,
+            _ => crate::page::edit_page(&key, &user_id, &changes, working.as_ref())?,
+        };
+        let (mut was, mut gone) = (None, Vec::new());
+        let (now, name, list) = match edit {
+            crate::page::PageEdit::Written {
+                text,
+                changed,
+                removed,
+                before,
+            } => {
+                was = before;
+                gone = removed.into_iter().map(Value::string).collect();
+                (
+                    text,
+                    "changedSectionList",
+                    changed.into_iter().map(Value::string).collect(),
+                )
+            }
+            crate::page::PageEdit::Moved { text, moved } => {
+                let list = moved.into_iter().map(|one| {
+                    map([
+                        ("change", Value::I64(i64::try_from(one.change).unwrap_or(0))),
+                        ("section", Value::string(one.section)),
+                        ("why", Value::string(one.why)),
+                    ])
+                });
+                (text, "movedList", list.collect())
+            }
+        };
+        let mut out: BTreeMap<String, Value> = page_parts(&key, &now)?.into();
+        out.insert(name.to_string(), Value::List(list));
+        out.insert("removedSectionList".to_string(), Value::List(gone));
+        out.insert("beforeText".to_string(), was.map_or(Value::Null, Value::string));
+        out.insert("leftList".to_string(), Value::List(left));
+        out.insert("text".to_string(), Value::string(now));
+        Ok(out)
+    });
+    Ok(edited.unwrap_or_else(|refusal| {
+        refused(refusal);
+        BTreeMap::new()
+    }))
+}
+
+/// `merge#CollabPageText`: what others write in a page's document goes into a text about to be written as the page
+/// (`crate::page::before_write`), or a whiteboard about to be written is refused while others draw on it
+/// (`crate::page::before_board_write`).
+fn merge_page_text(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let whole = |name: &str| {
+        parameters
+            .get(name)
+            .filter(|value| !value.is_null())
+            .map(to_plain_string)
+    };
+    let key = text(parameters, "documentKey").unwrap_or_default();
+    // the caller holds the page: its file is read now, and not as the caller's transaction read it before
+    let location = text(parameters, "pageLocation").unwrap_or_default();
+    let merged = crate::file_now(&location).and_then(|(file, _)| {
+        let page_text = whole("pageText").unwrap_or_default();
+        if location.ends_with(".excalidraw") {
+            return crate::page::before_board_write(&key, &file, &page_text).map(|()| None);
+        }
+        crate::page::before_write(&key, &file, whole("baseText").as_deref(), &page_text)
+    });
+    let mut out = BTreeMap::new();
+    match merged {
+        Ok(Some(writing)) => {
+            out.insert(
+                "mergedText".to_string(),
+                writing.text.map_or(Value::Null, Value::string),
+            );
+            out.insert(
+                "documentState".to_string(),
+                writing.state.map_or(Value::Null, Value::Bytes),
+            );
+            // the document's own save ends what is unsaved in it, though the page has it all already
+            let own = moqui_core::watch::saving_document(&key);
+            out.insert("documentSave".to_string(), Value::Bool(own));
+        }
+        Ok(None) => {}
+        Err(refusal) => {
+            // others changed it too, and not anything that a later try would get past
+            out.insert("conflict".to_string(), Value::Bool(refusal.code == 409));
+            refused(refusal);
+        }
+    }
+    Ok(out)
+}
+
+/// `store#CollabPageText`: a page's document becomes the text that was written (`crate::page::after_write`).
+fn store_page_text(
+    parameters: &BTreeMap<String, Value>,
+    _facade: &EntityFacade,
+) -> Result<BTreeMap<String, Value>, LibError> {
+    let Some(Value::Bytes(state)) = parameters.get("documentState") else {
+        return Ok(BTreeMap::new());
+    };
+    let page_text = parameters
+        .get("pageText")
+        .filter(|value| !value.is_null())
+        .map(to_plain_string);
+    let key = text(parameters, "documentKey").unwrap_or_default();
+    let version = text(parameters, "versionName");
+    crate::page::after_write(&key, &page_text.unwrap_or_default(), version.as_deref(), state)
+        .map_err(|err| LibError::new(err.message()))?;
+    Ok(BTreeMap::new())
+}
+
+fn is_true(parameters: &BTreeMap<String, Value>, key: &str) -> bool {
+    parameters
+        .get(key)
+        .is_some_and(|value| to_plain_string(value) == "true")
+}
+
 fn text(parameters: &BTreeMap<String, Value>, key: &str) -> Option<String> {
     parameters
         .get(key)
@@ -193,23 +457,23 @@ fn save_meeting_board(
     let note = meeting_note(facade, session.as_ref());
     let result = (|| -> Result<Option<String>, crate::Refusal> {
         crate::check_live(&key)?;
-        let room = match crate::room_of(&key) {
-            Some(room) => room,
-            None => {
-                if crate::stored(&key)?.is_none() || crate::stored_editors(&key)?.is_empty() {
-                    return Ok(None);
-                }
-                let access = crate::access(&page, &writer)?;
-                if !access.can_edit {
-                    return Err(crate::Refusal::new(403, "host cannot save this board"));
-                }
-                crate::load(&key, &page, access.on_database)?
+        let done = crate::save_found(&key, &writer, Some(&note), || {
+            if let Some(room) = crate::open_room(&key) {
+                let unsaved = !crate::lock(&room).unsaved.is_empty();
+                // or by editors at another server, which the save takes in
+                let unsaved = unsaved || !crate::stored_editors(&key)?.is_empty();
+                return Ok(unsaved.then_some(room));
             }
-        };
-        if crate::lock(&room).unsaved.is_empty() {
-            return Ok(None);
-        }
-        crate::save_room(&key, &room, &writer, Some(&note)).map_err(Into::into)
+            if crate::stored(&key)?.is_none() || crate::stored_editors(&key)?.is_empty() {
+                return Ok(None);
+            }
+            let access = crate::access(&page, &writer)?;
+            if !access.can_edit {
+                return Err(crate::Refusal::new(403, "host cannot save this board"));
+            }
+            crate::load(&key, &page, access.on_database).map(Some)
+        })?;
+        Ok(done.and_then(|(_, version)| version))
     })();
     let version = result.map_err(|err| LibError::new(err.message))?;
     Ok(BTreeMap::from([(
@@ -356,10 +620,10 @@ fn get_document(
         .eq("documentKey", Value::string(&key))
         .one()?;
     let open = crate::snapshot(&key);
-    let active = crate::room_of(&key)
-        .map(|room| {
-            crate::lock(&room)
-                .can_edit
+    let active = crate::present_in(&key)
+        .map(|present| {
+            crate::lock(&present)
+                .grants
                 .iter()
                 .filter(|(_, grant)| grant.can_edit && grant.clients > 0)
                 .filter_map(|(user, grant)| {

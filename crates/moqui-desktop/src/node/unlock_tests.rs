@@ -175,18 +175,39 @@ fn a_wrong_wallet_entry_is_replaced_by_the_typed_passphrase() {
 
 /// The new seal's shares are shown until said saved; a cancel (the node stopped, the app quitting) ends a wait.
 #[test]
-fn the_shares_wait_for_saved_and_a_cancel_ends_a_wait() {
+fn the_shares_stay_until_saved_while_the_node_goes_on_and_a_cancel_ends_a_wait() {
     let (answers, _) = answers(None);
     let recovery = Ask::Recovery {
         shares: vec!["one".to_string(), "two".to_string()],
         threshold: 3,
     };
-    let saved = ask_and_reply(&answers, recovery, |shown| {
-        assert_eq!(shown.to_json()["threshold"], 3);
-        assert!(answers_short().is_err());
-        Answer::Saved
+    // the node is answered at once, and the window waits
+    assert!(!answers.prompts().shows_shares());
+    assert_eq!(answers.answer(&recovery), Answer::Saved);
+    assert_eq!(answers.answer(&Ask::Opened), Answer::Saved);
+    let prompts = answers.prompts();
+    assert!(prompts.shows_shares());
+    assert_eq!(prompts.shown().unwrap().to_json()["threshold"], 3);
+    assert!(prompts
+        .answer(Answer::Passphrase("not an answer to it".to_string()))
+        .is_err());
+    let window = std::thread::spawn({
+        let prompts = Arc::clone(&prompts);
+        move || prompts.shares_saved()
     });
-    assert_eq!(saved, Answer::Saved);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!window.is_finished(), "until they are saved");
+    prompts.answer(Answer::Saved).unwrap();
+    assert!(window.join().unwrap());
+    assert!(prompts.shown().is_none());
+
+    // a quit with them on the page: the window goes nowhere
+    assert_eq!(answers.answer(&recovery), Answer::Saved);
+    let quit = Arc::new(Prompts::default());
+    quit.show_shares(prompts.shown().unwrap(), &|| {});
+    quit.cancel();
+    assert!(!quit.shares_saved());
+    prompts.answer(Answer::Saved).unwrap();
 
     let asking = Arc::clone(&answers);
     let waiting = std::thread::spawn(move || asking.answer(&open("")));
@@ -196,6 +217,61 @@ fn the_shares_wait_for_saved_and_a_cancel_ends_a_wait() {
     answers.prompts().cancel();
     assert_eq!(waiting.join().unwrap(), Answer::Cancel);
     assert!(answers.prompts().answer(Answer::Saved).is_err());
+}
+
+/// Shares that were on the page when the app quit are replaced at the next start, and only then: not once they are
+/// saved, nor for a backup's `moqui`; opening the seal with them says they are kept.
+#[test]
+fn shares_not_saved_before_a_quit_are_made_anew_at_the_next_start() {
+    let dir = moqui_lib::private_fs::new_dir_in(&std::env::temp_dir(), "moqui-unsaved-shares").unwrap();
+    let file = dir.join("db").join(UNSAVED_FILE);
+    let start = || {
+        let (answers, _) = answers(Some(Wallet::default()));
+        *answers.prompts().unsaved.lock().unwrap() = Some(file.clone());
+        answers
+    };
+    let shares = || Ask::Recovery {
+        shares: vec!["one".to_string()],
+        threshold: 3,
+    };
+    let create = Ask::Open {
+        create: true,
+        dev: false,
+        error: String::new(),
+    };
+    let first = start();
+    assert_eq!(
+        first.answer(&Ask::SharesSaved),
+        Answer::Saved,
+        "a seal from before this file"
+    );
+    assert!(matches!(first.answer(&create), Answer::Passphrase(_)));
+    assert!(file.exists(), "before the seal is made");
+    first.answer(&shares());
+    assert_eq!(first.prompts().shown().unwrap().to_json()["again"], false);
+    assert!(
+        first.prompts().answer(Answer::Cancel).is_err(),
+        "only saving them takes them away"
+    );
+    first.prompts().cancel();
+    assert!(file.exists());
+
+    let tool = Answers::with("node-seal:/runtime".to_string(), None, start().prompts(), None);
+    assert_eq!(tool.answer(&Ask::SharesSaved), Answer::Saved);
+
+    let second = start();
+    assert_eq!(second.answer(&Ask::SharesSaved), Answer::NewShares);
+    second.answer(&shares());
+    assert_eq!(second.prompts().shown().unwrap().to_json()["again"], true);
+    second.prompts().answer(Answer::Saved).unwrap();
+    assert!(!file.exists());
+    assert_eq!(start().answer(&Ask::SharesSaved), Answer::Saved);
+
+    std::fs::write(&file, "").unwrap();
+    let opened_by_them = start();
+    opened_by_them.answer(&Ask::Rekey { error: String::new() });
+    assert!(!file.exists());
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 /// A new start's prompts cancel the last start's.

@@ -17,7 +17,10 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{data_hash, keep_runtime_env, prune_snapshots, restore_runtime_env, scratch_runtime, USED_MARK};
+use super::{
+    data_hash, keep_runtime_env, place_snapshot, prune_snapshots, restore_runtime_env, scratch_runtime, RUNTIME_SEAL,
+    USED_MARK,
+};
 
 /// A runtime with the framework, `components/addon/plain` and the dev component `components/dev/devonly`.
 fn runtime() -> PathBuf {
@@ -156,6 +159,34 @@ fn removing_a_scratch_runtime_leaves_the_linked_directory() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Two runs that load at once each make a whole snapshot: the first put in place stays, with its own seal beside its own
+/// dump, and the second's goes.
+#[test]
+fn a_second_runs_snapshot_never_mixes_with_the_first() {
+    let save = std::env::temp_dir().join(format!("moqui-fixture-place-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&save);
+    let made = |run: &str| {
+        let making = save.join(format!("test-a.{run}.making"));
+        std::fs::create_dir_all(&making).unwrap();
+        for name in ["moqui.dump", RUNTIME_SEAL] {
+            std::fs::write(making.join(name), run).unwrap();
+        }
+        making
+    };
+    let (first, second, dir) = (made("1"), made("2"), save.join("test-a"));
+    place_snapshot(&first, &dir).unwrap();
+    place_snapshot(&second, &dir).unwrap();
+    for name in ["moqui.dump", RUNTIME_SEAL] {
+        assert_eq!(std::fs::read_to_string(dir.join(name)).unwrap(), "1");
+    }
+    assert!(!first.exists() && !second.exists());
+    assert!(
+        place_snapshot(&second, &save.join("test-b")).is_err(),
+        "nothing to put in place"
+    );
+    let _ = std::fs::remove_dir_all(&save);
+}
+
 /// At a run's end the other snapshots go once no run has used them for an hour: the one the run used stays however old,
 /// one another run restored a minute ago stays, an old one goes, and so does one with no mark whose dump is old; a
 /// directory that is not a snapshot stays.
@@ -267,4 +298,34 @@ fn the_scratch_runtime_gets_the_manifest_the_runtime_reads_from_the_binary() {
     for dir in [scratch, runtime] {
         super::super::interrupt::remove_scratch(&dir);
     }
+}
+
+/// An existing snapshot provides the coordinator with the runtime settings for discovery.
+/// Only the children should try to read the dump or open a cluster.
+#[test]
+fn the_coordinator_leaves_the_snapshot_restore_to_workers() {
+    let runtime = runtime_named("coordinator");
+    let framework = framework();
+    let scratch = scratch_runtime(&runtime).unwrap();
+    let hash = data_hash(&scratch, &framework).unwrap();
+    let snapshot = runtime.join(format!("save/test-{hash:016x}"));
+    std::fs::create_dir_all(&snapshot).unwrap();
+    std::fs::write(snapshot.join("moqui.dump"), "unreadable as a dump").unwrap();
+    std::fs::write(snapshot.join(RUNTIME_SEAL), "test seal").unwrap();
+    let prepared = super::prepare_database(
+        &runtime,
+        &framework,
+        &scratch,
+        super::DbMode::Snapshot,
+        super::Role::Coordinator,
+    )
+    .unwrap();
+    assert_eq!(prepared.snapshot.as_ref(), Some(&snapshot));
+    assert!(snapshot.join(USED_MARK).is_file());
+    assert_eq!(
+        std::fs::read_to_string(moqui_core::seal::file::path_in(&scratch)).unwrap(),
+        "test seal"
+    );
+    super::super::interrupt::remove_scratch(&scratch);
+    super::super::interrupt::remove_scratch(&runtime);
 }

@@ -26,8 +26,13 @@ mod cluster {
     use postgresql_embedded::{Settings, BOOTSTRAP_SUPERUSER};
 
     use super::super::postgres::PostgresDriver;
+    use super::ClusterPasswords;
 
-    const DATABASE: &str = "moqui";
+    mod roles;
+    pub use roles::{APP_ROLE, REPLICATION_ROLE};
+
+    /// The transactional datasource's database, and a dedicated search cluster's.
+    pub(crate) const DATABASE: &str = "moqui";
     #[cfg(unix)]
     const PORT: u16 = 5432;
     /// `.cargo/config.toml` forces `POSTGRESQL_VERSION` to this exact theseus build; build.rs passes it on.
@@ -36,7 +41,24 @@ mod cluster {
     /// The theseus archive of [`SHIPPED_VERSION`] that build.rs staged, psql and readline taken out. [`install`]
     /// unpacks it.
     static ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/postgresql.tar.gz"));
-    const CLI_MAX_CONNECTIONS: u32 = 20;
+    /// pgvector for that Postgres, which build.rs staged from the file `scripts/pg-payload.sh pgvector` builds: the
+    /// extension's library, control file and SQL scripts at their paths inside the install. Empty when the build had
+    /// none; the embedded database then has no vector search (docs/data/Vector-Search.md).
+    static PGVECTOR_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/pgvector.tar.gz"));
+    /// The pgvector version of [`PGVECTOR_ARCHIVE`], empty when there is none.
+    const PGVECTOR_VERSION: &str = env!("MOQUI_PGVECTOR_VERSION");
+    /// The extension's control file in an install, and the line that lets a database's owner make the extension.
+    const PGVECTOR_CONTROL: &str = "share/extension/vector.control";
+    const PGVECTOR_TRUSTED: &str = "trusted = true";
+    const CLI_MAX_CONNECTIONS: u32 = 200;
+    /// What every `pg_dump` of the server's is asked for: an archive that a plain `pg_restore --no-owner` takes on any
+    /// server. It names no role of this cluster, whose grants a restore here makes again, and leaves out the extension
+    /// that is the superuser's to make, which a start makes where the datasource has it on.
+    pub(crate) const DUMP_ARGS: [&str; 3] = [
+        "--format=custom",
+        "--no-privileges",
+        "--exclude-extension=pg_stat_statements",
+    ];
 
     /// One theseus postmaster. The install and data directory stay under the caller's path.
     pub struct EmbeddedCluster {
@@ -44,15 +66,152 @@ mod cluster {
         server: std::mem::ManuallyDrop<PostgreSQL>,
         data_dir: PathBuf,
         stopped: bool,
-        /// A postmaster another live process started. This handle never stops it.
+        /// A postmaster another live process started. This handle stops it only as its last user ([`Self::named`]).
         adopted: bool,
+        /// Whether the owner file names this process for this handle: whoever ends last of those named stops the
+        /// postmaster.
+        named: bool,
+        /// The passwords of the application's role and the replication role, which [`roles::prepare`] sets.
+        app_password: String,
+        replication_password: String,
     }
 
-    /// The file beside `postmaster.pid` that names the process owning the postmaster, and the image of it ([`Owner`]):
-    /// the one that started it, or took over one whose owner was gone. A postmaster outlives a node that was killed,
+    /// The file beside `postmaster.pid` that names the processes that use the postmaster, a line each, and the image of each
+    /// ([`Owner`]): first the one that owns it, which started it or took over one whose owner was gone. The last of them to
+    /// end stops it, so a dump or a load is whole whoever starts or ends beside it. A postmaster outlives a node that was killed,
     /// and the next node takes it over rather than leaving it running for good (plans/archive/Mobile-Desktop.md, configuration
     /// 1); so does the image a restart's exec starts in the same process.
     const OWNER_FILE: &str = "moqui-owner.pid";
+
+    /// A file in the cluster directory of a throwaway database (the scratch runtime of `moqui test`, which writes it
+    /// before the first start): no crash of the machine is recovered from, so nothing waits for the disk. A server's
+    /// own directory never has one.
+    pub const SCRATCH_MARK: &str = "scratch-cluster";
+
+    /// The file in a cluster directory that is locked while a command works on the cluster of a stopped server
+    /// ([`lock_offline`]). The system lets go of the lock when the process that holds it ends, however it ends, so the
+    /// file itself says nothing and stays.
+    const OFFLINE_FILE: &str = ".snapshot-lock";
+
+    /// The file in a cluster directory that is locked while a start finds out whose the postmaster is, and while
+    /// one of its users ends: so none is stopped under a process that has just begun to use it.
+    const OWNER_LOCK: &str = ".owner-lock";
+
+    /// The cluster directories this process holds an [`OfflineLock`] of, whose own starts go on.
+    static OFFLINE: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+
+    /// A stopped cluster kept to this process: until it drops, another process starts no cluster on the directory.
+    #[derive(Debug)]
+    pub struct OfflineLock {
+        dir: PathBuf,
+        _file: std::fs::File,
+    }
+
+    impl Drop for OfflineLock {
+        fn drop(&mut self) {
+            moqui_lib::sync::lock(&OFFLINE).retain(|held| *held != self.dir);
+        }
+    }
+
+    /// Keep the cluster in `dir`, whose server is stopped, to this process (`moqui operator end-links`, `moqui
+    /// import-snapshot`). Look for a `postmaster.pid` once it is held: a cluster that is starting holds the same file
+    /// until that is written.
+    ///
+    /// # Errors
+    ///
+    /// Another process holds it or starts the cluster, or the file cannot be locked.
+    pub fn lock_offline(dir: &Path) -> Result<OfflineLock, Error> {
+        let dir = super::plain_path(
+            std::fs::canonicalize(dir)
+                .map_err(|err| Error::new(format!("could not read {}", dir.display())).with_source(err))?,
+        );
+        let file = offline_file(&dir)?;
+        file.try_lock().map_err(|err| match err {
+            std::fs::TryLockError::WouldBlock => Error::new(format!(
+                "another command or a start works on the database in {}",
+                dir.display()
+            )),
+            std::fs::TryLockError::Error(err) => {
+                Error::new(format!("could not lock the database in {}", dir.display())).with_source(err)
+            }
+        })?;
+        moqui_lib::sync::lock(&OFFLINE).push(dir.clone());
+        Ok(OfflineLock { dir, _file: file })
+    }
+
+    fn offline_file(dir: &Path) -> Result<std::fs::File, Error> {
+        let path = dir.join(OFFLINE_FILE);
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .map_err(|err| Error::new(format!("could not open {}", path.display())).with_source(err))
+    }
+
+    /// Held by a start of the cluster in `dir` until its postmaster is there: refused while another process works on the
+    /// stopped cluster ([`lock_offline`]). None in the process that does, and, logged, where the file cannot be locked:
+    /// that alone keeps no server from starting.
+    fn starting(dir: &Path) -> Result<Option<std::fs::File>, Error> {
+        if moqui_lib::sync::lock(&OFFLINE).iter().any(|held| held == dir) {
+            return Ok(None);
+        }
+        let locked = offline_file(dir).and_then(|file| match file.try_lock_shared() {
+            Ok(()) => Ok(Some(file)),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(err)) => Err(Error::new("the lock failed").with_source(err)),
+        });
+        match locked {
+            Ok(Some(file)) => Ok(Some(file)),
+            Ok(None) => Err(Error::new(format!(
+                "a command works on the stopped database in {} (moqui operator end-links or import-snapshot): start again \
+                 once it has ended",
+                dir.display()
+            ))),
+            Err(err) => {
+                tracing::warn!(
+                    "could not check whether a command works on the database in {}: {err}",
+                    dir.display()
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// Hold [`OWNER_LOCK`] of the cluster in `dir`, once whoever holds it is done. None, logged, where the file cannot be
+    /// locked: that alone keeps no server from starting or stopping.
+    fn owner_turn(dir: &Path) -> Option<std::fs::File> {
+        let locked = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(OWNER_LOCK))
+            .and_then(|file| file.lock().map(|()| file));
+        locked
+            .inspect_err(|err| tracing::warn!("could not lock {}: {err}", dir.join(OWNER_LOCK).display()))
+            .ok()
+    }
+
+    /// [`owner_turn`] for a process that ends by a signal: it goes on without the lock where that is held for long, as its
+    /// own thread that was interrupted may hold it.
+    fn short_turn(dir: &Path) -> Option<std::fs::File> {
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(OWNER_LOCK))
+            .ok()?;
+        for _ in 0..40 {
+            if file.try_lock().is_ok() {
+                return Some(file);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        None
+    }
 
     struct PostmasterLock {
         pid: u32,
@@ -86,20 +245,14 @@ mod cluster {
         /// datasource's conf (plans/archive/Tools-Database.md §4.4); `None` keeps the default from code.
         /// Postmaster-level, as the others here: they apply when this process starts the cluster.
         pub settings: moqui_core::entity::datasource::EmbeddedSettings,
-        /// The superuser's password, from the server's `seal.json` (plans/archive/Sealed-Secrets.md S4): no `pgpass` file is
-        /// written or read, and initdb gets it from a file of its own that is removed once it ran. `None` keeps the
-        /// password in `pgpass` beside the data, for a test or a tool that opens a cluster with no seal.
-        pub password: Option<SuperuserPassword>,
-    }
-
-    /// The embedded cluster's superuser password. Its `Debug` shows nothing of it.
-    #[derive(Clone)]
-    pub struct SuperuserPassword(pub String);
-
-    impl std::fmt::Debug for SuperuserPassword {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str("SuperuserPassword(..)")
-        }
+        /// The passwords of the cluster's roles, from the server's `seal.json` (plans/archive/Sealed-Secrets.md S4). With
+        /// the superuser's given no `pgpass` file is written or read, and initdb gets it from a file of its own that is
+        /// removed once it ran. Each one left out is kept in a file beside the data (`pgpass`, `pgpass-app`,
+        /// `pgpass-replication`), for a test or a tool that opens a cluster with no seal.
+        pub passwords: ClusterPasswords,
+        /// A command that ends soon (`save-db`, `load-save`), not a server: the postmaster it starts has the settings of
+        /// one, of which a server that starts meanwhile warns.
+        pub command: bool,
     }
 
     impl StartOptions {
@@ -111,13 +264,15 @@ mod cluster {
                 install_dir: None,
                 pg_stat_statements: false,
                 settings: moqui_core::entity::datasource::EmbeddedSettings::default(),
-                password: None,
+                passwords: ClusterPasswords::default(),
+                command: false,
             }
         }
     }
 
     impl EmbeddedCluster {
-        /// Install, initdb, start, and create the `moqui` database.
+        /// Install, initdb, start, and make the cluster's roles and the `moqui` database ([`roles`]). The driver
+        /// returned signs in as [`APP_ROLE`], which owns the database; the superuser's own connections are closed.
         ///
         /// On Unix the socket is in the data directory or a short private directory, and `listen_addresses` is empty.
         /// On Windows `listen_addresses` is `127.0.0.1` and the postmaster binds an ephemeral port.
@@ -125,16 +280,18 @@ mod cluster {
         /// is `scram-sha-256` before the client connects.
         ///
         /// A live postmaster is adopted when `PG_VERSION` matches this theseus major, and refused
-        /// with that pid when it does not. An adopted postmaster keeps running after this handle,
-        /// unless the process that owned it is gone: then it is taken over and stopped as one
-        /// started here. A dead pid is not live. A stopped data directory whose
-        /// major differs is an error: this build ships theseus 18.6.0 and does not run `pg_upgrade`.
-        /// A second start reloads `pgpass` (with no password given in the options) and skips `CREATE DATABASE` when
-        /// `moqui` already exists.
+        /// with that pid when it does not. The last of the processes that use a postmaster stops it, whichever started
+        /// it, and one whose owner is gone is taken over. A dead pid is not live.
+        /// A stopped data directory whose major differs is an error: this build ships one major and does not run
+        /// `pg_upgrade`.
+        /// A second start reloads the passwords' files (those not given in the options) and makes only the roles and
+        /// databases that are missing.
         ///
         /// # Errors
         ///
-        /// Returns an error when setup, start, the version check, or `CREATE DATABASE` fails.
+        /// Returns an error when setup, start, the version check or making the roles and the database fails, while another
+        /// process works on the stopped cluster ([`lock_offline`]), and for a cluster of an earlier build, whose database
+        /// is the superuser's: it is left as it is.
         pub fn start(dir: impl AsRef<Path>, max_connections: u32) -> Result<(Self, PostgresDriver), Error> {
             Self::start_with(dir, &StartOptions::new(max_connections))
         }
@@ -155,7 +312,9 @@ mod cluster {
                 std::fs::canonicalize(dir).map_err(|err| Error::new("resolve embedded dir").with_source(err))?,
             );
             let data_dir = dir.join("data");
-            let started = match postmaster_lock(&data_dir)? {
+            let _starting = starting(&dir)?;
+            let turn = owner_turn(&dir);
+            let mut cluster = match postmaster_lock(&data_dir)? {
                 Some(lock) if process_live(lock.pid) => adopt(&dir, &data_dir, options, lock)?,
                 _ => {
                     let install_root = options.install_dir.clone().unwrap_or_else(|| dir.join("install"));
@@ -163,8 +322,44 @@ mod cluster {
                     launch(&dir, &data_dir, options, None)?
                 }
             };
-            ensure_reader_role(&started.1);
-            Ok(started)
+            drop(turn);
+            let passwords = roles::prepare(&cluster, &dir, &options.passwords)?;
+            cluster.app_password = passwords.app;
+            cluster.replication_password = passwords.replication;
+            let driver = cluster.app_driver(DATABASE);
+            if cluster.adopted {
+                // the running server's password is the role's: another one is refused here, by name, never set
+                driver.connect_postgres().map_err(|err| {
+                    Error::new(format!(
+                        "sign in to the running embedded cluster {} as {APP_ROLE} (its server set the password)",
+                        dir.display()
+                    ))
+                    .with_source(err)
+                })?;
+            }
+            roles::let_reader_read(&driver);
+            remove_left_passwords(&dir, &options.passwords);
+            Ok((cluster, driver))
+        }
+
+        /// A driver of the role `user` for `database`.
+        fn driver_as(&self, user: &str, password: &str, database: &str) -> PostgresDriver {
+            let settings = self.server.settings();
+            #[cfg(unix)]
+            {
+                let socket = settings.socket_dir.clone().unwrap_or_else(|| settings.data_dir.clone());
+                PostgresDriver::unix_socket(user, database, socket)
+                    .port(settings.port)
+                    .password(password)
+            }
+            #[cfg(not(unix))]
+            {
+                PostgresDriver::tcp_no_tls(user, database, settings.host.clone(), settings.port).password(password)
+            }
+        }
+
+        fn app_driver(&self, database: &str) -> PostgresDriver {
+            self.driver_as(APP_ROLE, &self.app_password, database)
         }
 
         /// `pg_dump --format=custom` of the whole `moqui` database, including a `search` schema.
@@ -183,13 +378,13 @@ mod cluster {
         /// Returns an error when `pg_dump` is missing or exits non-zero.
         pub fn save_database(&self, database: &str, dump: &Path) -> Result<(), Error> {
             let mut args = connect_args(self, database);
-            args.push("--format=custom".to_string());
+            args.extend(DUMP_ARGS.map(str::to_string));
             args.push("--file".to_string());
             args.push(dump.display().to_string());
             // pg_dump opens the file it is given as it is, so it takes the process umask unless made first
             // (SEC-TLS-97)
             private_dump(dump)?;
-            run_tool(self, "pg_dump", &args)
+            tool_output(self, "pg_dump", &args).map(|_| ())
         }
 
         /// [`Self::save_database`] sealed to `recipient` as `pg_dump` writes it, into `dump` made owner-only first:
@@ -200,11 +395,10 @@ mod cluster {
         /// Returns an error when `pg_dump` is missing or exits non-zero, or the dump cannot be written.
         pub fn save_database_sealed(&self, database: &str, dump: &Path, recipient: &Recipient) -> Result<(), Error> {
             let mut args = connect_args(self, database);
-            args.push("--format=custom".to_string());
+            args.extend(DUMP_ARGS.map(str::to_string));
             private_dump(dump)?;
             let bin = tool_bin(&self.server.settings().binary_dir(), "pg_dump");
-            let password = self.server.settings().password.clone();
-            crate::backup::run_bounded_to(&bin, &args, &password, Duration::MAX, Some((dump, recipient)))
+            crate::backup::run_bounded_to(&bin, &args, &self.app_password, Duration::MAX, Some((dump, recipient)))
         }
 
         /// `pg_restore --format=custom` of a dump from [`Self::save_db`].
@@ -217,19 +411,50 @@ mod cluster {
         }
 
         /// `pg_restore --format=custom` of a dump from [`Self::save_database`] into `database`, which is created when
-        /// it is missing.
+        /// it is missing. The restore is [`APP_ROLE`]'s: whoever owned the tables dumped, the role owns them here, and
+        /// nothing in a dump runs as the superuser. An extension only the superuser may make is left out
+        /// ([`roles::restorable_list`]), and so are the grants: the read-only role's come with the tables, by the
+        /// database's default privileges ([`roles::let_reader_read`]).
         ///
         /// # Errors
         ///
         /// Returns an error when the database cannot be created, or `pg_restore` is missing or exits non-zero.
         pub fn load_database(&self, database: &str, dump: &Path) -> Result<(), Error> {
-            self.ensure_database(database)?;
+            roles::ensure_database(self, database)?;
             let mut args = connect_args(self, database);
             args.push("--format=custom".to_string());
             args.push("--clean".to_string());
             args.push("--if-exists".to_string());
+            args.push("--no-owner".to_string());
+            args.push("--no-privileges".to_string());
+            let dir = self.data_dir.parent().unwrap_or(&self.data_dir);
+            let list = roles::restorable_list(self, dir, database, dump)?;
+            if let Some(list) = &list {
+                args.push(format!("--use-list={}", list.0.display()));
+            }
+            let cpus = std::thread::available_parallelism().map_or(1, usize::from);
+            let jobs = self.restore_jobs(database, cpus);
+            if jobs > 1 {
+                args.push(format!("--jobs={jobs}"));
+            }
             args.push(dump.display().to_string());
-            run_tool(self, "pg_restore", &args)
+            tool_output(self, "pg_restore", &args).map(|_| ())
+        }
+
+        // The main test snapshot rebuilds thousands of indexes and foreign keys. Share the CPUs
+        // among the usual four simultaneous test workers, with at most four jobs per restore.
+        // Keep ordinary restores and the small sibling databases serial.
+        fn restore_jobs(&self, database: &str, cpus: usize) -> usize {
+            if database == DATABASE
+                && self
+                    .data_dir
+                    .parent()
+                    .is_some_and(|dir| dir.join(SCRATCH_MARK).is_file())
+            {
+                (cpus / 4).clamp(1, 4)
+            } else {
+                1
+            }
         }
 
         /// A driver for another database of the cluster than `moqui`, such as the content group's, which is created
@@ -239,62 +464,70 @@ mod cluster {
         ///
         /// Returns an error when the name is not a plain identifier or the database cannot be created.
         pub fn database_driver(&self, database: &str) -> Result<PostgresDriver, Error> {
-            self.ensure_database(database)?;
-            Ok(driver_for(&self.server, &self.server.settings().password, database))
+            roles::ensure_database(self, database)?;
+            Ok(self.app_driver(database))
         }
 
-        fn ensure_database(&self, database: &str) -> Result<(), Error> {
-            if database.is_empty() || !database.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
-                return Err(Error::new(format!(
-                    "embedded database name {database:?} is not a plain identifier"
-                )));
-            }
-            let exists = self
-                .server
-                .database_exists(database)
-                .map_err(|err| embedded("check embedded database", &self.data_dir, err))?;
-            if !exists {
-                self.server
-                    .create_database(database)
-                    .map_err(|err| embedded("create embedded database", &self.data_dir, err))?;
-                tracing::info!("Created database {database} in the embedded cluster");
-            }
-            Ok(())
+        /// Make the `pg_stat_statements` extension in `database`, which is the superuser's to make.
+        ///
+        /// # Errors
+        ///
+        /// Returns an error when the superuser cannot connect or the extension cannot be made.
+        pub fn create_pg_stat_statements(&self, database: &str) -> Result<(), Error> {
+            roles::create_pg_stat_statements(self, database)
         }
 
-        /// The databases of the cluster other than `moqui` and Postgres's own, such as the content group's.
+        /// The databases of the cluster that [`APP_ROLE`] owns other than `moqui`, such as the content group's. One
+        /// made by hand for another role is named in a warning: no dump of the server's has it.
         ///
         /// # Errors
         ///
         /// Returns an error when the cluster cannot be queried.
         pub fn other_databases(&self) -> Result<Vec<String>, Error> {
             use moqui_core::driver::DbDriver as _;
-            let driver = driver_for(&self.server, &self.server.settings().password, DATABASE);
-            let mut conn = driver.connect()?;
+            let mut conn = self.app_driver(DATABASE).connect()?;
             let rows = conn.query(
-                "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', 'moqui') \
-                 ORDER BY datname",
+                "SELECT datname::text AS name, pg_get_userbyid(datdba)::text AS owner FROM pg_database \
+                 WHERE NOT datistemplate AND datname NOT IN ('postgres', 'moqui') ORDER BY datname",
                 &[],
             )?;
-            Ok(rows
-                .iter()
-                .filter_map(|row| {
-                    row.get("datname")
-                        .and_then(moqui_lib::object::Value::as_str)
-                        .map(str::to_string)
-                })
-                .collect())
+            let mut databases = Vec::new();
+            for row in &rows {
+                let text = |name: &str| {
+                    row.get(name)
+                        .map(moqui_lib::object::to_plain_string)
+                        .unwrap_or_default()
+                };
+                let (name, owner) = (text("name"), text("owner"));
+                if owner == APP_ROLE {
+                    databases.push(name);
+                } else {
+                    tracing::warn!("Database {name} of the embedded cluster is the role {owner}'s: it is not dumped");
+                }
+            }
+            Ok(databases)
         }
 
-        /// Stop the postmaster. A second call is a no-op, and so is a call on an adopted postmaster.
+        /// Stop the postmaster, unless another process uses it still: the last one stops it. A second call is a no-op, and
+        /// so is a call on a postmaster this process is not named a user of.
         ///
         /// # Errors
         ///
         /// Returns an error when `pg_ctl stop` fails.
         pub fn stop(&mut self) -> Result<(), Error> {
-            if self.stopped || self.adopted {
+            if self.stopped || (self.adopted && !self.named) {
                 return Ok(());
             }
+            let _turn = self.data_dir.parent().and_then(owner_turn);
+            if std::mem::take(&mut self.named) && !last_user(&self.data_dir) {
+                tracing::info!(
+                    "Another process uses the postmaster of {}: it keeps running, and that one stops it",
+                    self.data_dir.display()
+                );
+                self.adopted = true;
+                return Ok(());
+            }
+            self.adopted = false;
             self.server
                 .stop()
                 .map_err(|err| embedded("stop embedded postgres", &self.data_dir, err))?;
@@ -321,7 +554,14 @@ mod cluster {
             (BOOTSTRAP_SUPERUSER.to_string(), self.server.settings().password.clone())
         }
 
-        /// Connection and binary paths for `pg_dump` and `pg_basebackup`. `prefix` is `moqui` or `search`.
+        /// [`APP_ROLE`] and its password, for a test that connects on its own.
+        #[must_use]
+        pub fn app_login(&self) -> (String, String) {
+            (APP_ROLE.to_string(), self.app_password.clone())
+        }
+
+        /// Connection and binary paths for `pg_dump` ([`APP_ROLE`]) and `pg_basebackup` ([`REPLICATION_ROLE`]).
+        /// `prefix` is `moqui` or `search`.
         #[must_use]
         pub fn tool_connect(&self, prefix: &str) -> ToolTarget {
             self.tool_connect_database(prefix, DATABASE)
@@ -343,8 +583,10 @@ mod cluster {
             ToolTarget {
                 prefix: prefix.to_string(),
                 bin_dir: settings.binary_dir(),
-                username: BOOTSTRAP_SUPERUSER.to_string(),
-                password: settings.password.clone(),
+                username: APP_ROLE.to_string(),
+                password: self.app_password.clone(),
+                replication_username: REPLICATION_ROLE.to_string(),
+                replication_password: self.replication_password.clone(),
                 port: settings.port,
                 host,
                 database: database.to_string(),
@@ -358,8 +600,12 @@ mod cluster {
     pub struct ToolTarget {
         pub prefix: String,
         pub bin_dir: PathBuf,
+        /// Who dumps the database, and reads the cluster's settings: its owner.
         pub username: String,
         pub password: String,
+        /// Who takes a physical backup.
+        pub replication_username: String,
+        pub replication_password: String,
         pub port: u16,
         pub host: String,
         pub database: String,
@@ -559,7 +805,7 @@ mod cluster {
 
     /// The dumps of the other databases beside `dump` that one save wrote with it ([`database_dump_path`]), by
     /// database name: only `moqui_<name>` ones, the names the framework gives a datasource group's database. A file
-    /// beside the chosen dump is restored by the cluster's superuser into the database its name names, so another name
+    /// beside the chosen dump is restored into the database its name names, so another name
     /// that shares the suffix (`template1.dump`, a file someone put in a shared backup folder) is left out with a
     /// warning, never restored (SEC-TLS-98); a group whose conf names a database of its own is restored by hand.
     pub fn sibling_dumps(dump: &Path) -> Vec<(String, PathBuf)> {
@@ -609,24 +855,26 @@ mod cluster {
         );
         let mut options = StartOptions::new(CLI_MAX_CONNECTIONS);
         options.install_dir = Some(shared_install_dir(runtime_dir, &dir));
-        options.password = sealed_password(runtime_dir, &dir)?;
+        options.passwords = sealed_passwords(runtime_dir, &dir)?;
+        options.command = true;
         Ok(options)
     }
 
-    /// The cluster's superuser password from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for `save-db`,
-    /// `load-save` and a test snapshot: the seal this process opened already, else the runtime's own opened with no
-    /// operator (an automatic method). `None` with no seal, an ephemeral one, or no password in it: the cluster's own
-    /// `pgpass` then, as a cluster made before S4 has it.
+    /// The passwords of the cluster's roles from the runtime's `seal.json` (plans/archive/Sealed-Secrets.md S4), for
+    /// `save-db`, `load-save` and a test snapshot: the seal this process opened already (the two commands open it by the
+    /// runtime's conf, or ask at a terminal, first), else the runtime's own opened with no operator (an automatic
+    /// method). None with no seal, an ephemeral one, or no superuser's password in it: the cluster's own `pgpass` files
+    /// then. A role's password the seal does not have yet is made there.
     ///
     /// A seal that does not open (one that needs an operator, a `seal.json` that is not read) falls back to that
     /// `pgpass` only when the cluster in `dir` has one, with a warning. Otherwise it is an error: with no password the
     /// start would write a new `pgpass` the cluster does not know, and fail to connect to a postmaster that is serving.
-    fn sealed_password(runtime_dir: &Path, dir: &Path) -> Result<Option<SuperuserPassword>, Error> {
+    fn sealed_passwords(runtime_dir: &Path, dir: &Path) -> Result<ClusterPasswords, Error> {
         use moqui_core::seal::{file, keeper_for, keeper_of, secrets, Mode, SealConf};
         let not_open = |reason: String| {
             if dir.join("pgpass").is_file() {
                 tracing::warn!("{reason}: the cluster's password is read from its pgpass");
-                Ok(None)
+                Ok(ClusterPasswords::default())
             } else {
                 Err(Error::new(format!(
                     "{reason}, and the cluster has no pgpass: open the seal first (the server's operator, or the \
@@ -638,7 +886,7 @@ mod cluster {
             Some(keeper) => keeper,
             None => {
                 if !file::path_in(runtime_dir).exists() {
-                    return Ok(None);
+                    return Ok(ClusterPasswords::default());
                 }
                 let purpose = moqui_core::context::conf_env::instance_purpose();
                 let keeper = match keeper_for(runtime_dir, SealConf::with_purpose(&purpose)) {
@@ -655,17 +903,32 @@ mod cluster {
             }
         };
         if keeper.is_ephemeral() {
-            return Ok(None);
+            return Ok(ClusterPasswords::default());
         }
         if !keeper.is_unsealed() {
-            return not_open(format!("The seal of {} is closed", runtime_dir.display()));
+            let reason = keeper.status().reason;
+            let why = if reason.is_empty() {
+                reason
+            } else {
+                format!(" ({reason})")
+            };
+            return not_open(format!("The seal of {} is closed{why}", runtime_dir.display()));
         }
         let Some(value) = keeper.bootstrap_secret(secrets::DATASOURCE_PASSWORD)? else {
-            return Ok(None);
+            return Ok(ClusterPasswords::default());
         };
-        String::from_utf8(value.to_vec())
-            .map(|password| Some(SuperuserPassword(password)))
-            .map_err(|_| Error::new("the embedded cluster's password in the seal is not UTF-8"))
+        let superuser = String::from_utf8(value.to_vec())
+            .map_err(|_| Error::new("the embedded cluster's password in the seal is not UTF-8"))?;
+        let made = |name: &str| {
+            secrets::bootstrap_or_make(&keeper, name, secrets::random_password)
+                .map(|password| Some(password.to_string()))
+                .map_err(|err| Error::new(format!("the secret {name}")).with_source(err))
+        };
+        Ok(ClusterPasswords {
+            superuser: Some(superuser),
+            app: made(secrets::EMBEDDED_APP_PASSWORD)?,
+            replication: made(secrets::EMBEDDED_REPLICATION_PASSWORD)?,
+        })
     }
 
     /// The one theseus install of a runtime ([`super::install_dir`]), shared by the entity, search and sim clusters.
@@ -705,7 +968,7 @@ mod cluster {
         data_dir: &Path,
         options: &StartOptions,
         lock: PostmasterLock,
-    ) -> Result<(EmbeddedCluster, PostgresDriver), Error> {
+    ) -> Result<EmbeddedCluster, Error> {
         // A data directory copied from a live cluster carries that cluster's lock. Its postmaster
         // serves the other directory, so it is not adopted here.
         let same_dir = std::fs::canonicalize(&lock.data_dir).ok() == std::fs::canonicalize(data_dir).ok();
@@ -725,30 +988,83 @@ mod cluster {
                 data_dir.display()
             )));
         }
-        let (mut cluster, driver) = launch(dir, data_dir, options, Some(lock.port))?;
-        let owner = owner_of(data_dir);
-        if takes_over(owner.as_ref(), &Owner::this_image(), process_live) {
+        let mut cluster = launch(dir, data_dir, options, Some(lock.port))?;
+        let me = Owner::this_image(options.command);
+        let mut users = users_of(data_dir);
+        let Some(owner) = users.first().cloned() else {
+            return Ok(cluster);
+        };
+        if takes_over(Some(&owner), &me, process_live) {
             tracing::warn!(
-                "Postmaster {} of {} was started by process {} (image {}), which is gone; this process takes it over \
-                 and stops it",
+                "Postmaster {} of {} was started by process {} (image {}), which is gone; this process takes it over",
                 lock.pid,
                 data_dir.display(),
-                owner.as_ref().map_or(0, |owner| owner.pid),
-                owner
-                    .as_ref()
-                    .and_then(|owner| owner.image.as_deref())
-                    .unwrap_or("unknown")
+                owner.pid,
+                owner.image.as_deref().unwrap_or("unknown")
             );
+            users.retain(|user| !takes_over(Some(user), &me, process_live));
+            users.insert(0, me);
             cluster.adopted = false;
-            write_owner(&cluster.data_dir);
+            warn_of_settings(lock.pid, data_dir, options);
+        } else if owner.same_namespace(&me) && !users.iter().any(|user| user.is(&me)) {
+            warn_of_settings(lock.pid, data_dir, options);
+            users.push(me);
+        } else {
+            return Ok(cluster);
         }
-        Ok((cluster, driver))
+        write_users(&cluster.data_dir, &users);
+        cluster.named = true;
+        Ok(cluster)
     }
 
-    /// What the owner file records: the process that owns the postmaster, the image of it that does, and (on Linux) its
-    /// PID namespace. An exec (a restart from the app, `run_again` in the host) keeps the process id and starts a new
-    /// image, which must take the postmaster over to stop it, so the id alone does not name the owner; and the same id
-    /// in another namespace (two containers sharing a runtime volume, each its pid 1) is another process.
+    /// Tell a server that the postmaster it did not start has other settings than its own: one a command started
+    /// ([`StartOptions::command`]) has that command's until the last process that uses it ends.
+    fn warn_of_settings(pid: u32, data_dir: &Path, options: &StartOptions) {
+        if options.command {
+            return;
+        }
+        let Some((connections, statements)) = running_settings(data_dir) else {
+            return;
+        };
+        if connections != options.max_connections || statements != options.pg_stat_statements {
+            tracing::warn!(
+                "Postmaster {pid} of {} was started with other settings than this server's, as one that moqui save-db or \
+                 load-save started has: {connections} connections in place of {}, pg_stat_statements {} in place of {}. \
+                 It keeps them until this server is started again with no other process using it",
+                data_dir.display(),
+                options.max_connections,
+                on_off(statements),
+                on_off(options.pg_stat_statements)
+            );
+        }
+    }
+
+    fn on_off(on: bool) -> &'static str {
+        if on {
+            "on"
+        } else {
+            "off"
+        }
+    }
+
+    /// The connections the postmaster of `data_dir` was started with and whether `pg_stat_statements` was preloaded, from
+    /// the command line that Postgres keeps beside the data; none where it does not say.
+    pub(crate) fn running_settings(data_dir: &Path) -> Option<(u32, bool)> {
+        let line = std::fs::read_to_string(data_dir.join("postmaster.opts")).ok()?;
+        let (_, rest) = line.split_once("max_connections=")?;
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let connections = rest.get(..digits)?.parse().ok()?;
+        Some((
+            connections,
+            line.contains("shared_preload_libraries=pg_stat_statements"),
+        ))
+    }
+
+    /// What a line of the owner file records: a process that uses the postmaster, the image of it that does, (on Linux) its
+    /// PID namespace, and whether it is a short command. An exec (a
+    /// restart from the app, `run_again` in the host) keeps the process id and starts a new image, which must take the
+    /// postmaster over to stop it, so the id alone does not name the owner; and the same id in another namespace (two
+    /// containers sharing a runtime volume, each its pid 1) is another process.
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub(crate) struct Owner {
         pub pid: u32,
@@ -756,15 +1072,31 @@ mod cluster {
         pub image: Option<String>,
         /// The `/proc/self/ns/pid` link of the writer (`pid:[4026531836]`); none off Linux or from an older build.
         pub namespace: Option<String>,
+        /// [`StartOptions::command`] of the start that made or took over the postmaster.
+        pub command: bool,
     }
 
     impl Owner {
-        /// This image of this process.
-        pub(crate) fn this_image() -> Self {
+        /// This image of this process, as a short command or not.
+        pub(crate) fn this_image(command: bool) -> Self {
             Self {
                 pid: std::process::id(),
                 image: Some(image_token().to_string()),
                 namespace: pid_namespace(),
+                command,
+            }
+        }
+
+        /// Whether both name one image of one process.
+        fn is(&self, other: &Self) -> bool {
+            self.pid == other.pid && self.image == other.image && self.same_namespace(other)
+        }
+
+        /// Whether the ids of both can be compared: one of an older build or another system names no namespace.
+        fn same_namespace(&self, other: &Self) -> bool {
+            match (&self.namespace, &other.namespace) {
+                (Some(one), Some(two)) => one == two,
+                _ => true,
             }
         }
     }
@@ -801,18 +1133,16 @@ mod cluster {
 
     /// Whether a live postmaster whose owner file names `owner` is taken over by `me` (this image of this process):
     /// only when that owner is gone, another process that no longer runs or an earlier image of this one (replaced by
-    /// exec, so it can stop nothing). A postmaster with no owner file, or whose owner still runs, is only adopted and
-    /// keeps running: a server whose cluster `save-db` reaches, and a second handle in the owner's own image (a backup
-    /// run in the server). An owner in another PID namespace is another process whose liveness cannot be told from
+    /// exec, so it can stop nothing). A postmaster with no owner file, or whose owner still runs, is only adopted: a server
+    /// whose cluster `save-db` reaches, and a second handle in the owner's own image (a backup run in the server), which
+    /// never stops it. An owner in another PID namespace is another process whose liveness cannot be told from
     /// here, whatever its id: adopted only.
     pub(crate) fn takes_over(owner: Option<&Owner>, me: &Owner, live: impl Fn(u32) -> bool) -> bool {
         let Some(owner) = owner else {
             return false;
         };
-        if let (Some(theirs), Some(mine)) = (&owner.namespace, &me.namespace) {
-            if theirs != mine {
-                return false;
-            }
+        if !owner.same_namespace(me) {
+            return false;
         }
         if owner.pid != me.pid {
             return !live(owner.pid);
@@ -820,42 +1150,69 @@ mod cluster {
         owner.image != me.image
     }
 
-    /// The owner named in `data_dir`'s owner file (`<pid> <image> [<namespace>]`, or `<pid>` from an older build), if
-    /// it reads.
-    pub(crate) fn owner_of(data_dir: &Path) -> Option<Owner> {
-        let text = std::fs::read_to_string(data_dir.join(OWNER_FILE)).ok()?;
-        let mut fields = text.split_whitespace();
+    /// The users named in `data_dir`'s owner file, the owner first: a line each of `<pid> <image> [<namespace>] [command]`,
+    /// or `<pid>` from an older build. None where it does not read.
+    pub(crate) fn users_of(data_dir: &Path) -> Vec<Owner> {
+        let text = std::fs::read_to_string(data_dir.join(OWNER_FILE)).unwrap_or_default();
+        text.lines().filter_map(user_of).collect()
+    }
+
+    fn user_of(line: &str) -> Option<Owner> {
+        let mut fields = line.split_whitespace();
         let pid = fields.next()?.parse().ok()?;
+        let image = fields.next().map(str::to_string);
+        let (command, namespace): (Vec<&str>, Vec<&str>) = fields.partition(|field| *field == COMMAND);
         Some(Owner {
             pid,
-            image: fields.next().map(str::to_string),
-            namespace: fields.next().map(str::to_string),
+            image,
+            namespace: namespace.first().map(|namespace| (*namespace).to_string()),
+            command: !command.is_empty(),
         })
     }
 
     /// The owner process named in `data_dir`'s owner file, for the cluster's tests (Unix only).
     #[cfg(all(test, unix))]
     pub(crate) fn owner_pid(data_dir: &Path) -> Option<u32> {
-        owner_of(data_dir).map(|owner| owner.pid)
+        users_of(data_dir).first().map(|owner| owner.pid)
     }
 
-    /// Name this image of this process the owner of the postmaster of `data_dir`. Without the file a postmaster this
-    /// process leaves behind is only adopted by the next start, so a failure is logged and the start goes on.
-    pub(crate) fn write_owner(data_dir: &Path) {
+    /// The owner file's word for [`Owner::command`].
+    const COMMAND: &str = "command";
+
+    /// Name `users` those of the postmaster of `data_dir`. Without the file a postmaster this process leaves behind is only
+    /// adopted by the next start, so a failure is logged and the start goes on.
+    pub(crate) fn write_users(data_dir: &Path, users: &[Owner]) {
         let path = data_dir.join(OWNER_FILE);
-        let me = Owner::this_image();
-        let mut line = format!("{} {}", me.pid, me.image.unwrap_or_default());
-        if let Some(namespace) = me
-            .namespace
-            .filter(|namespace| !namespace.contains(char::is_whitespace))
-        {
-            line.push(' ');
-            line.push_str(&namespace);
+        let mut text = String::new();
+        for user in users {
+            text.push_str(&format!("{} {}", user.pid, user.image.as_deref().unwrap_or("-")));
+            let namespace = user.namespace.as_deref();
+            for field in namespace
+                .filter(|namespace| !namespace.contains(char::is_whitespace))
+                .into_iter()
+                .chain(user.command.then_some(COMMAND))
+            {
+                text.push(' ');
+                text.push_str(field);
+            }
+            text.push('\n');
         }
-        line.push('\n');
-        if let Err(err) = std::fs::write(&path, line) {
+        if let Err(err) = std::fs::write(&path, text) {
             tracing::error!("could not write {}: {err}", path.display());
         }
+    }
+
+    /// This image of this process uses the postmaster of `data_dir` no longer: whether no other process does, so that it is
+    /// to be stopped now. One that is gone counts for nothing.
+    fn last_user(data_dir: &Path) -> bool {
+        let me = Owner::this_image(false);
+        let mut users = users_of(data_dir);
+        users.retain(|user| !user.is(&me) && !takes_over(Some(user), &me, process_live));
+        if users.is_empty() {
+            return true;
+        }
+        write_users(data_dir, &users);
+        false
     }
 
     fn remove_owner(data_dir: &Path) {
@@ -885,16 +1242,17 @@ mod cluster {
         }
     }
 
+    /// The cluster with its postmaster up. Its roles and database are [`roles::prepare`]'s.
     fn launch(
         dir: &Path,
         data_dir: &Path,
         options: &StartOptions,
         adopt_port: Option<u16>,
-    ) -> Result<(EmbeddedCluster, PostgresDriver), Error> {
+    ) -> Result<EmbeddedCluster, Error> {
         // the cluster's tools put the password into a connection URL as it is (postgresql_embedded's `Settings::url`)
-        if let Some(given) = &options.password {
+        let given = &options.passwords;
+        for given in [&given.superuser, &given.app, &given.replication].into_iter().flatten() {
             if !given
-                .0
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~'))
             {
@@ -908,16 +1266,16 @@ mod cluster {
         // with the password given, initdb's file is written new (0600) only for a cluster not made yet, and removed
         // when this start is done with it, by a guard, on every path out; one an earlier process left goes first
         let mut initdb_guard = None;
-        if options.password.is_some() {
+        if options.passwords.superuser.is_some() {
             remove_stale_initdb_files(dir);
             if !data_dir.join("postgresql.conf").exists() {
                 new_private_file(&settings.password_file, &settings.password)?;
-                initdb_guard = Some(InitdbFile(settings.password_file.clone()));
+                initdb_guard = Some(TempFile(settings.password_file.clone()));
             }
         } else {
             private_password_file(&settings.password_file, &settings.password)?;
         }
-        let owned = if options.password.is_some() {
+        let owned = if options.passwords.superuser.is_some() {
             dir.to_path_buf()
         } else {
             settings.password_file.clone()
@@ -950,9 +1308,11 @@ mod cluster {
             server: std::mem::ManuallyDrop::new(PostgreSQL::new(settings)),
             stopped: adopt_port.is_none(),
             adopted: adopt_port.is_some(),
+            named: false,
+            app_password: String::new(),
+            replication_password: String::new(),
         };
         let server = &mut *cluster.server;
-        provide_libxml2(server.settings())?;
         let set_up = server.setup();
         drop(initdb_guard);
         set_up.map_err(|err| embedded("setup embedded postgres", data_dir, err))?;
@@ -977,28 +1337,10 @@ mod cluster {
                 .start()
                 .map_err(|err| embedded("start embedded postgres", data_dir, err))?;
             cluster.stopped = false;
-            write_owner(&server.settings().data_dir);
+            write_users(&server.settings().data_dir, &[Owner::this_image(options.command)]);
+            cluster.named = true;
         }
-        let exists = server
-            .database_exists(DATABASE)
-            .map_err(|err| embedded("check embedded database", &cluster.data_dir, err))?;
-        if !exists {
-            server
-                .create_database(DATABASE)
-                .map_err(|err| embedded("create embedded database", &cluster.data_dir, err))?;
-        }
-        let password = server.settings().password.clone();
-        let driver = driver_for(server, &password, DATABASE);
-        Ok((cluster, driver))
-    }
-
-    /// `postgres` needs `libxml2.so.2`. When the host lacks it, [`crate::xmlshim`] puts a shim in the install's
-    /// `lib`, which [`install`] has unpacked before `setup` runs initdb.
-    fn provide_libxml2(settings: &Settings) -> Result<(), Error> {
-        if !crate::xmlshim::needed() {
-            return Ok(());
-        }
-        crate::xmlshim::provide(&settings.installation_dir.join("lib"))
+        Ok(cluster)
     }
 
     /// Unpack [`ARCHIVE`] into `install_dir` (`<install>/<version>`) when it is not there yet. The archive's top
@@ -1006,6 +1348,8 @@ mod cluster {
     /// that stops part way leaves no half install, and two processes that unpack at once both end with one.
     fn install(install_dir: &Path) -> Result<(), Error> {
         if install_dir.join("bin").is_dir() {
+            // an install from before this build had pgvector, or with another version of it
+            add_pgvector(install_dir);
             return Ok(());
         }
         let parent = install_dir
@@ -1015,7 +1359,7 @@ mod cluster {
             .map_err(|err| Error::new(format!("could not create {}", parent.display())).with_source(err))?;
         let unpack = parent.join(format!(".unpack-{SHIPPED_VERSION}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&unpack);
-        let unpacked = unpack_archive(&unpack);
+        let unpacked = unpack_archive(&unpack).and_then(|()| unpack_pgvector(&unpack));
         if let Err(err) = unpacked {
             let _ = std::fs::remove_dir_all(&unpack);
             return Err(err);
@@ -1044,16 +1388,119 @@ mod cluster {
         for entry in archive.entries().map_err(failed)? {
             let mut entry = entry.map_err(failed)?;
             // theseus archives hold one top directory, postgresql-<version>-<target>/, which is dropped.
-            let inner: PathBuf = entry.path().map_err(failed)?.components().skip(1).collect();
-            if inner.as_os_str().is_empty() {
+            let inner = |path: std::borrow::Cow<'_, Path>| -> Result<PathBuf, Error> {
+                let inner: PathBuf = path.components().skip(1).collect();
+                if inner
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+                {
+                    return Ok(dir.join(inner));
+                }
+                Err(Error::new(format!(
+                    "the embedded Postgres archive has an entry outside its directory: {}",
+                    inner.display()
+                )))
+            };
+            let target = inner(entry.path().map_err(failed)?)?;
+            if target == dir {
                 continue;
             }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent).map_err(failed)?;
+            }
+            // a hard link names its file by the path in the archive, top directory included (the time zones' other names)
+            if entry.header().entry_type().is_hard_link() {
+                let link = entry.link_name().map_err(failed)?.unwrap_or_default();
+                let file = inner(link)?;
+                std::fs::hard_link(&file, &target)
+                    .or_else(|_| std::fs::copy(&file, &target).map(|_| ()))
+                    .map_err(failed)?;
+                continue;
+            }
+            entry.unpack(&target).map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// The pgvector archive built in and its version, `None` for a build without it.
+    #[must_use]
+    pub fn pgvector() -> Option<(&'static [u8], &'static str)> {
+        (!PGVECTOR_ARCHIVE.is_empty() && !PGVECTOR_VERSION.is_empty()).then_some((PGVECTOR_ARCHIVE, PGVECTOR_VERSION))
+    }
+
+    /// The `default_version` an install's `vector.control` names, `None` when it has no pgvector, or one that is not
+    /// trusted ([`trust_pgvector`]).
+    fn installed_pgvector(install_dir: &Path) -> Option<String> {
+        let control = std::fs::read_to_string(install_dir.join(PGVECTOR_CONTROL)).ok()?;
+        if !control.contains(PGVECTOR_TRUSTED) {
+            return None;
+        }
+        control.lines().find_map(|line| {
+            let value = line
+                .trim()
+                .strip_prefix("default_version")?
+                .trim_start()
+                .strip_prefix('=')?;
+            Some(value.trim().trim_matches('\'').to_owned())
+        })
+    }
+
+    /// Put the pgvector built in into an install that is already there, when it has none or another version. An install
+    /// this process may not write (a packaged one) stays as it is, with a warning: the start goes on, and vector search
+    /// is as that install has it.
+    fn add_pgvector(install_dir: &Path) {
+        let Some((_, version)) = pgvector() else {
+            return;
+        };
+        if installed_pgvector(install_dir).as_deref() == Some(version) {
+            return;
+        }
+        match unpack_pgvector(install_dir) {
+            Ok(()) => tracing::info!(
+                "Added pgvector {version} to the embedded Postgres in {}",
+                install_dir.display()
+            ),
+            Err(err) => tracing::warn!(
+                error = %err,
+                "Could not add pgvector {version} to the embedded Postgres in {}; vector search stays as that install has it",
+                install_dir.display()
+            ),
+        }
+    }
+
+    /// Mark the extension of the control file `control` trusted, which pgvector's own is not: the owner of a database
+    /// may then make it there, as it may `pg_trgm` and `unaccent`. The application's role makes it at the first vector
+    /// field or semantic search, and restores a dump that has it, with no superuser.
+    fn trust_pgvector(control: &Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        if std::fs::read_to_string(control)?.contains(PGVECTOR_TRUSTED) {
+            return Ok(());
+        }
+        let mut file = std::fs::OpenOptions::new().append(true).open(control)?;
+        writeln!(file, "\n{PGVECTOR_TRUSTED}")
+    }
+
+    /// Unpack [`PGVECTOR_ARCHIVE`] over the install in `dir`. Each file is written beside its place and renamed, so a
+    /// postmaster that has the library loaded keeps its own copy, and a stop part way leaves whole files. build.rs has
+    /// checked that every entry is one of the extension's files.
+    fn unpack_pgvector(dir: &Path) -> Result<(), Error> {
+        if PGVECTOR_ARCHIVE.is_empty() {
+            return Ok(());
+        }
+        let failed = |err: std::io::Error| Error::new("could not unpack the pgvector archive").with_source(err);
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(PGVECTOR_ARCHIVE));
+        for entry in archive.entries().map_err(failed)? {
+            let mut entry = entry.map_err(failed)?;
+            if entry.header().entry_type().is_dir() {
+                continue;
+            }
+            let inner: PathBuf = entry.path().map_err(failed)?.into_owned();
             if !inner
                 .components()
                 .all(|part| matches!(part, std::path::Component::Normal(_)))
             {
                 return Err(Error::new(format!(
-                    "the embedded Postgres archive has an entry outside its directory: {}",
+                    "the pgvector archive has an entry outside its directory: {}",
                     inner.display()
                 )));
             }
@@ -1061,7 +1508,17 @@ mod cluster {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent).map_err(failed)?;
             }
-            entry.unpack(&target).map_err(failed)?;
+            let mut name = target.file_name().unwrap_or_default().to_os_string();
+            name.push(format!(".new-{}", std::process::id()));
+            let staged = target.with_file_name(name);
+            entry.unpack(&staged).map_err(failed)?;
+            if inner == Path::new(PGVECTOR_CONTROL) {
+                trust_pgvector(&staged).map_err(failed)?;
+            }
+            if let Err(err) = std::fs::rename(&staged, &target) {
+                let _ = std::fs::remove_file(&staged);
+                return Err(failed(err));
+            }
         }
         Ok(())
     }
@@ -1084,41 +1541,6 @@ mod cluster {
         Ok(dir)
     }
 
-    /// Make the role a superuser's read-only run of written SQL takes (`moqui_core::entity::sql_read_only`,
-    /// SEC-TLS-86). The start goes on without it, with an error: such a run then stays the superuser's, and only its
-    /// refused calls keep it from the server's files and programs.
-    fn ensure_reader_role(driver: &PostgresDriver) {
-        use moqui_core::driver::DbDriver as _;
-        use moqui_core::entity::sql_read_only::{READER_ROLE, READER_ROLE_SQL};
-        let made = driver.connect().and_then(|mut conn| {
-            READER_ROLE_SQL
-                .iter()
-                .try_for_each(|sql| conn.execute(sql, &[]).map(|_| ()))
-        });
-        if let Err(err) = made {
-            tracing::error!(
-                error = %err,
-                "Could not make the role {READER_ROLE} in the embedded cluster: a read-only SQL run stays the superuser's"
-            );
-        }
-    }
-
-    fn driver_for(server: &PostgreSQL, password: &str, database: &str) -> PostgresDriver {
-        let settings = server.settings();
-        #[cfg(unix)]
-        {
-            let socket = settings.socket_dir.clone().unwrap_or_else(|| settings.data_dir.clone());
-            PostgresDriver::unix_socket(BOOTSTRAP_SUPERUSER, database, socket)
-                .port(settings.port)
-                .password(password)
-        }
-        #[cfg(not(unix))]
-        {
-            PostgresDriver::tcp_no_tls(BOOTSTRAP_SUPERUSER, database, settings.host.clone(), settings.port)
-                .password(password)
-        }
-    }
-
     fn settings(dir: &Path, data_dir: &Path, options: &StartOptions, adopt_port: Option<u16>) -> Settings {
         let StartOptions {
             max_connections,
@@ -1126,7 +1548,11 @@ mod cluster {
             ref install_dir,
             pg_stat_statements,
             settings: ref conf_settings,
-            ref password,
+            passwords: ClusterPasswords {
+                superuser: ref password,
+                ..
+            },
+            command: _,
         } = *options;
         let mut settings = Settings::new();
         // The unpacked install of this build's version (`install`), trusted as it is: nothing is looked up or
@@ -1166,8 +1592,12 @@ mod cluster {
                 settings.configuration.insert(name.to_string(), value.to_string());
             }
         }
-        settings.configuration.insert("fsync".to_string(), "on".to_string());
-        if role == ClusterRole::Sim {
+        let scratch = dir.join(SCRATCH_MARK).is_file();
+        let durable = if scratch { "off" } else { "on" };
+        for name in ["fsync", "full_page_writes"] {
+            settings.configuration.insert(name.to_string(), durable.to_string());
+        }
+        if role == ClusterRole::Sim || scratch {
             settings
                 .configuration
                 .insert("synchronous_commit".to_string(), "off".to_string());
@@ -1213,16 +1643,47 @@ mod cluster {
                 .insert("listen_addresses".to_string(), "127.0.0.1".to_string());
         }
         match password {
-            Some(given) => settings.password.clone_from(&given.0),
+            Some(given) => settings.password.clone_from(given),
             None => reuse_password(&mut settings),
         }
         settings
     }
 
-    /// initdb's password file, removed when dropped, whether setup ran or failed: no password stays on disk.
-    struct InitdbFile(PathBuf);
+    /// Remove the password files a boot with no seal left in the cluster directory `dir`, each once a start opened the
+    /// cluster with that password `given`: its caller keeps it (`seal.json`). A `pgpass` with another password than the
+    /// one given stays, as it may be another cluster's.
+    fn remove_left_passwords(dir: &Path, given: &ClusterPasswords) {
+        let same = |file: &Path, given: &str| std::fs::read_to_string(file).is_ok_and(|left| left.trim() == given);
+        let superuser = dir.join("pgpass");
+        let mut files = Vec::new();
+        if given.superuser.as_ref().is_some_and(|given| same(&superuser, given)) {
+            files.push(superuser);
+        }
+        // these the start gives the roles, so a file with another one is out of date
+        if given.app.is_some() {
+            files.push(dir.join(super::APP_PASSWORD_FILE));
+        }
+        if given.replication.is_some() {
+            files.push(dir.join(super::REPLICATION_PASSWORD_FILE));
+        }
+        for file in files {
+            match std::fs::remove_file(&file) {
+                Ok(()) => tracing::warn!(
+                    "Removed {}: the password of the embedded cluster is in seal.json now \
+                     (plans/archive/Sealed-Secrets.md S4)",
+                    file.display()
+                ),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => tracing::error!("Could not remove {}: {err}", file.display()),
+            }
+        }
+    }
 
-    impl Drop for InitdbFile {
+    /// A file for one run of a Postgres tool, removed when dropped, whether the tool ran or failed: initdb's password
+    /// file, so no password stays on disk, and a restore's list.
+    struct TempFile(PathBuf);
+
+    impl Drop for TempFile {
         fn drop(&mut self) {
             match std::fs::remove_file(&self.0) {
                 Ok(()) => {}
@@ -1332,6 +1793,19 @@ mod cluster {
         let text = std::fs::read_to_string(&path).map_err(|err| Error::new("read postmaster.pid").with_source(err))?;
         let mut lines = text.lines();
         let pid_line = lines.next().unwrap_or("").trim();
+        // a standalone backend writes its pid negative: initdb's, or a person's `postgres --single`. Left by one that is
+        // gone the file holds nothing, and the postmaster takes its place (as Postgres itself does); a live one has the
+        // data directory to itself.
+        if let Some(standalone) = pid_line.strip_prefix('-').and_then(|pid| pid.parse::<u32>().ok()) {
+            if process_live(standalone) {
+                return Err(Error::new(format!(
+                    "{} is in use by the standalone Postgres process {standalone}: the first start of another server \
+                     that is making it, or a `postgres --single`. Start again when it has ended",
+                    data_dir.display()
+                )));
+            }
+            return Ok(None);
+        }
         let pid: u32 = pid_line
             .parse()
             .map_err(|_| Error::new(format!("postmaster.pid pid {pid_line:?} is not a pid")))?;
@@ -1548,10 +2022,13 @@ mod cluster {
         !postmaster_live(data_dir)
     }
 
-    /// [`stop_postmaster`] of a postmaster this process owns, cleanly, as its cluster's drop does: for a process that
-    /// ends by a signal. One another process owns keeps running.
+    /// [`stop_postmaster`] of a postmaster this process is the last user of, cleanly, as its cluster's drop does: for a
+    /// process that ends by a signal. One another process uses keeps running.
     pub fn stop_own_postmaster(data_dir: &Path, install_dir: &Path) {
-        if owner_of(data_dir) == Some(Owner::this_image()) && stop_postmaster(data_dir, install_dir, "fast") {
+        let _turn = data_dir.parent().and_then(short_turn);
+        let me = Owner::this_image(false);
+        let named = users_of(data_dir).iter().any(|user| user.is(&me));
+        if named && last_user(data_dir) && stop_postmaster(data_dir, install_dir, "fast") {
             remove_owner(data_dir);
         }
     }
@@ -1722,7 +2199,7 @@ mod cluster {
         let settings = cluster.server.settings();
         let mut args = vec![
             "--username".to_string(),
-            BOOTSTRAP_SUPERUSER.to_string(),
+            APP_ROLE.to_string(),
             "--port".to_string(),
             settings.port.to_string(),
             "--dbname".to_string(),
@@ -1764,15 +2241,16 @@ mod cluster {
             .map_err(|err| Error::new(format!("create {}", dump.display())).with_source(err))
     }
 
-    fn run_tool(cluster: &EmbeddedCluster, name: &str, args: &[String]) -> Result<(), Error> {
+    /// Run the Postgres tool `name` as [`APP_ROLE`] and give what it printed.
+    fn tool_output(cluster: &EmbeddedCluster, name: &str, args: &[String]) -> Result<String, Error> {
         let bin = tool_bin(&cluster.server.settings().binary_dir(), name);
         let output = std::process::Command::new(&bin)
             .args(args)
-            .env("PGPASSWORD", &cluster.server.settings().password)
+            .env("PGPASSWORD", &cluster.app_password)
             .output()
             .map_err(|err| Error::new(format!("run {}", bin.display())).with_source(err))?;
         if output.status.success() {
-            return Ok(());
+            return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
         }
         let detail = format!(
             "{}{}",
@@ -1805,6 +2283,8 @@ mod cluster {
 
     // Inline `mod cluster` loads children from embedded/cluster/, not from beside embedded.rs.
     // The rewriter test is its own module: `tests` is Unix-only, and this one runs on every platform.
+    #[cfg(all(test, unix))]
+    mod client_cert_tests;
     #[cfg(test)]
     mod hba_tests;
     #[cfg(all(test, windows))]
@@ -1818,17 +2298,50 @@ mod cluster {
 #[cfg(all(feature = "embedded-postgres", unix))]
 pub use cluster::remove_scratch_socket;
 #[cfg(feature = "embedded-postgres")]
-pub use cluster::{archive, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
+pub use cluster::{archive, pgvector, process_live, stop_own_postmaster, stop_postmaster, unpack_install};
 #[cfg(feature = "embedded-postgres")]
 pub use cluster::{
-    database_dump_path, load_save, load_save_with, save_db, save_db_to, shared_install_dir, sibling_dumps, ClusterRole,
-    EmbeddedCluster, StartOptions, SuperuserPassword, ToolTarget,
+    database_dump_path, load_save, load_save_with, lock_offline, save_db, save_db_to, shared_install_dir,
+    sibling_dumps, ClusterRole, EmbeddedCluster, OfflineLock, StartOptions, ToolTarget, APP_ROLE, REPLICATION_ROLE,
+    SCRATCH_MARK,
 };
+#[cfg(feature = "embedded-postgres")]
+pub(crate) use cluster::{DATABASE, DUMP_ARGS};
+
+/// The files beside the data that keep the roles' passwords of a cluster with no seal, as `pgpass` keeps the
+/// superuser's.
+pub(crate) const APP_PASSWORD_FILE: &str = "pgpass-app";
+pub(crate) const REPLICATION_PASSWORD_FILE: &str = "pgpass-replication";
+
+/// The passwords of an embedded cluster's roles, each `None` when the server has no seal that keeps it. Its `Debug`
+/// shows nothing of them.
+#[derive(Clone, Default)]
+pub struct ClusterPasswords {
+    /// The bootstrap superuser's, which signs in only while the cluster starts.
+    pub superuser: Option<String>,
+    /// The application's role's, which every pool of the server signs in with.
+    pub app: Option<String>,
+    /// The replication role's, for a physical backup.
+    pub replication: Option<String>,
+}
+
+impl std::fmt::Debug for ClusterPasswords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClusterPasswords(..)")
+    }
+}
 
 /// Without embedded Postgres there is no archive.
 #[cfg(not(feature = "embedded-postgres"))]
 #[must_use]
 pub fn archive() -> Option<(&'static [u8], &'static str)> {
+    None
+}
+
+/// Without embedded Postgres there is no pgvector built in.
+#[cfg(not(feature = "embedded-postgres"))]
+#[must_use]
+pub fn pgvector() -> Option<(&'static [u8], &'static str)> {
     None
 }
 
@@ -1888,6 +2401,21 @@ pub fn install_root(runtime_dir: &std::path::Path) -> std::path::PathBuf {
             .unwrap_or_else(|_| runtime_dir.to_path_buf())
             .join("install"),
     }
+}
+
+/// Without embedded Postgres there is no cluster to keep to this process.
+#[cfg(not(feature = "embedded-postgres"))]
+#[derive(Debug)]
+pub struct OfflineLock;
+
+/// Without embedded Postgres there is no cluster to keep to this process.
+///
+/// # Errors
+///
+/// Always: this build has no embedded Postgres.
+#[cfg(not(feature = "embedded-postgres"))]
+pub fn lock_offline(_dir: &std::path::Path) -> Result<OfflineLock, moqui_lib::error::Error> {
+    Err(moqui_lib::error::Error::new("embedded postgres is not in this build"))
 }
 
 /// Without embedded Postgres there is no install: the path is passed along and never used.

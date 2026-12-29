@@ -37,7 +37,6 @@ use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use futures_util::StreamExt as _;
 use moqui_core::edge::LinkState;
 use moqui_host::edge_link::{local_web, xmpp_probe, Backoff, Dialer, LocalConfig};
 use moqui_lib::object::Value;
@@ -47,14 +46,17 @@ use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio_xmpp::minidom::Element;
 use tokio_xmpp::xmlstream::Timeouts;
-use tokio_xmpp::{Client, Event};
 
 use crate::edge_web::{authority, down, issue, pair_node, wait_status, wait_until};
-use crate::xmpp::{as_user, call, get, next_where, stanza, tls_over, DirectTls, Raw, WAIT};
+use crate::xmpp::{as_user, call, get, next_where, stanza, tls_over, Client, DirectTls, Raw, WAIT};
 
 const DATA: &str = r#"<entity-facade-xml type="seed">
-    <moqui.security.UserAccount userId="EDGE_XMPP_ANN" username="edge.ann" userFullName="Ann Outside"/>
-    <moqui.security.UserAccount userId="EDGE_XMPP_BEN" username="edge.ben" userFullName="Ben Outside"/>
+    <moqui.security.UserAccount userId="EDGE_XMPP_ANN" username="edge.ann" userFullName="Ann Outside"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="EDGE_XMPP_ANN" fromDate="0"/>
+    <moqui.security.UserAccount userId="EDGE_XMPP_BEN" username="edge.ben" userFullName="Ben Outside"
+        currentPassword="16ac58bbfa332c1c55bd98b53e60720bfa90d394" passwordHashType="SHA"/>
+    <moqui.security.UserGroupMember userGroupId="BASIC_COMMS_USERS" userId="EDGE_XMPP_BEN" fromDate="0"/>
 </entity-facade-xml>"#;
 
 const STREAM: &str = "<?xml version='1.0'?><stream:stream xmlns='jabber:client' \
@@ -117,6 +119,8 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
     if !crate::common::own_process() {
         return;
     }
+    // the servers' template is made once for all the tests, so its time is not this one's
+    crate::common::build_missing_template();
     let started = Instant::now();
     let authority = authority();
     let (local_cert, local_key) = issue(&authority, &["localhost", "moqui.local"]);
@@ -213,18 +217,8 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
             .unwrap_or_else(|why| panic!("the probe (direct {direct}): {why}"));
         assert!(reached.contains("moqui.local"), "{reached}");
     }
-    let password = |username: &str| {
-        as_user(&factory, username, || {
-            get(
-                &call(
-                    "org.moqui.impl.UserServices.create#UserAppPassword",
-                    &[("name", Value::string("phone")), ("scope", Value::string("xmpp"))],
-                ),
-                "password",
-            )
-        })
-    };
-    let (ann_password, ben_password) = (password("edge.ann"), password("edge.ben"));
+    let ann_password = crate::xmpp::app_password(&factory, "edge.ann", "phone");
+    let ben_password = crate::xmpp::app_password(&factory, "edge.ben", "phone");
 
     rt.block_on(async {
         // ---- Ben: the STARTTLS tunnel, SASL2 with SCRAM-SHA-256-PLUS (the local node's exporter) and Bind 2 ----
@@ -249,13 +243,7 @@ fn outside_xmpp_clients_chat_through_the_edge_nodes_tunnel_ports() {
         // ---- Ann: tokio-xmpp on the direct TLS tunnel, SCRAM-SHA-256-PLUS ----
         let jid: tokio_xmpp::jid::Jid = "edge.ann@moqui.local".parse().unwrap();
         let mut ann = Client::new_with_connector(jid, ann_password, DirectTls(tunnel_tls), Timeouts::tight());
-        let online = tokio::time::timeout(WAIT, ann.next())
-            .await
-            .expect("signed in in time")
-            .expect("an event");
-        let Event::Online { bound_jid, .. } = online else {
-            panic!("not online: {online:?}");
-        };
+        let bound_jid = ann.online().await;
         assert!(bound_jid.to_string().starts_with("edge.ann@moqui.local/"), "{bound_jid}");
         ann.send_stanza(stanza("<presence xmlns='jabber:client'/>")).await.unwrap();
 

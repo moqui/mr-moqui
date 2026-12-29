@@ -20,7 +20,8 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
-use moqui_db::sql::{Condition, OrderBy};
+use moqui_db::json_field::compared_whole;
+use moqui_db::sql::{Condition, FieldRef, OrderBy};
 use moqui_lib::error::Error;
 use moqui_lib::object::Value;
 
@@ -179,16 +180,28 @@ fn children_first(rows: Vec<EntityValue>, pk: &[String], self_refs: &[Vec<(Strin
 /// transaction cache holds the deletes, one at a time through the value path, in the pager's order. As a row's delete,
 /// a row another transaction deleted first is not an error, and each row read counts as deleted, as Java's
 /// `deleteAll` counts them.
-fn delete_chunk(facade: &EntityFacade, pager: &KeyPager, by_key: bool, list: &EntityList) -> Result<(), Error> {
+fn delete_chunk(
+    facade: &EntityFacade,
+    pager: &KeyPager,
+    by_key: bool,
+    list: &EntityList,
+    retained: bool,
+) -> Result<(), Error> {
     if by_key
         && pager.self_refs.is_empty()
         && !pager.pk.is_empty()
-        && facade.delete_keys(&pager.base.entity_name, list.values())?.is_some()
+        && facade
+            .delete_keys(&pager.base.entity_name, list.values(), retained)?
+            .is_some()
     {
         return Ok(());
     }
     for value in list.values() {
-        value.delete(facade)?;
+        if retained {
+            facade.delete_retained(value)?;
+        } else {
+            value.delete(facade)?;
+        }
     }
     Ok(())
 }
@@ -217,6 +230,16 @@ fn after_key(pk: &[String], last: &[Value]) -> Condition {
     }
 }
 
+/// Each field `condition` compares with a value or a field, a null test left aside.
+fn compared(condition: &Condition, visit: &mut impl FnMut(&FieldRef)) {
+    match condition {
+        Condition::And(parts) | Condition::Or(parts) => parts.iter().for_each(|part| compared(part, visit)),
+        Condition::Not(inner) | Condition::IgnoreCase(inner) => compared(inner, visit),
+        Condition::IsNull(_) | Condition::IsNotNull(_) => {}
+        other => other.visit_fields(visit),
+    }
+}
+
 impl EntityFind {
     /// Rows `update_all`, `delete_all` and `purge` read in one query; at least 1. [`BULK_CHUNK`] when not set.
     #[must_use]
@@ -232,12 +255,59 @@ impl EntityFind {
         let eca =
             crate::hooks::entered() && !load_feed::match_rules_with(facade, &self.entity_name, operation).is_empty();
         let held = holds && facade.transactions_for(&self.entity_name)?.transaction_cache_active();
-        Ok(eca || held || facade.sim_active() || load_feed::feed_keeps_values(facade, &self.entity_name))
+        Ok(eca || held || facade.sim_active() || load_feed::feed_reads_rows(facade, &self.entity_name))
+    }
+
+    /// An error for a find that would take more rows than its caller meant: its conditions name a field the entity does
+    /// not have, give a json field a value as a whole, or were read from an input that has nothing for them. Raised
+    /// before any row is read, as a purge logs what the read of a chunk fails on and goes on.
+    fn refuse_wider(&self) -> Result<(), Error> {
+        let mut unknown = self.left_out.names.clone();
+        let mut json = self.left_out.json.clone();
+        self.facade.with_entity(&self.entity_name, |entity, _, _| {
+            for condition in &self.conditions {
+                condition.visit_fields(&mut |field| {
+                    // a member's own field, and SQL, are not names of the entity
+                    if field.entity_alias.is_none()
+                        && field.expr.is_none()
+                        && !entity.can_read(&field.name)
+                        && !unknown.contains(&field.name)
+                    {
+                        unknown.push(field.name.clone());
+                    }
+                });
+                compared(condition, &mut |field| {
+                    if entity.is_json_field(&field.name) {
+                        json.get_or_insert_with(|| field.name.clone());
+                    }
+                });
+            }
+            Ok(())
+        })?;
+        let why = if !unknown.is_empty() {
+            format!("its conditions name {}, which it does not have", unknown.join(", "))
+        } else if let Some(field) = json {
+            compared_whole(&field).message().to_string()
+        } else if self.left_out.input && self.conditions.is_empty() {
+            "the context or input its conditions are read from has none of its fields, and it would take every row"
+                .to_string()
+        } else {
+            return Ok(());
+        };
+        Err(Error::new(format!(
+            "a bulk update or delete of {} is refused: {why}",
+            self.entity_name
+        )))
     }
 
     /// The pager of this find's rows. With `select`, the rows read only the primary key and these fields. A `delete`
     /// orders the rows of an entity that refers to itself so that none is deleted before a row that refers to it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a find that would take more rows than its caller meant ([`Self::refuse_wider`]).
     fn key_pager(mut self, select: Option<Vec<String>>, delete: bool) -> Result<KeyPager, Error> {
+        self.refuse_wider()?;
         let (pk, self_refs, guarded) = self.facade.with_entity(&self.entity_name, |entity, _, _| {
             if entity.is_view {
                 return Ok((Vec::new(), Vec::new(), false));
@@ -337,7 +407,7 @@ impl EntityFind {
         let mut pager = self.key_pager(select, true)?;
         let mut deleted = 0_i64;
         while let Some(list) = pager.next()? {
-            delete_chunk(&facade, &pager, by_key, &list)?;
+            delete_chunk(&facade, &pager, by_key, &list, false)?;
             deleted = deleted.saturating_add(i64::try_from(list.len()).unwrap_or(i64::MAX));
         }
         Ok(deleted)
@@ -351,12 +421,22 @@ impl EntityFind {
         self.purge_while(|| deadline.is_none_or(|deadline| Instant::now() < deadline))
     }
 
+    /// [`Self::purge`] of a create-only entity past its retention (the audit log). Scripts have no such call: each use
+    /// is a service of its own in Rust that says who may run it.
+    pub fn purge_create_only(self, deadline: Option<Instant>) -> Result<Purged, Error> {
+        self.purge_chunks(true, || deadline.is_none_or(|deadline| Instant::now() < deadline))
+    }
+
     /// [`Self::purge`], asking `more` before each chunk whether to begin it.
-    pub fn purge_while(self, mut more: impl FnMut() -> bool) -> Result<Purged, Error> {
+    pub fn purge_while(self, more: impl FnMut() -> bool) -> Result<Purged, Error> {
+        self.refuse_create_only("deleted")?;
+        self.purge_chunks(false, more)
+    }
+
+    fn purge_chunks(self, retained: bool, mut more: impl FnMut() -> bool) -> Result<Purged, Error> {
         let _authz = self.authz_guard();
         let facade = self.facade.clone();
         let entity_name = self.entity_name.clone();
-        self.refuse_create_only("deleted")?;
         let tx = facade.transactions_for(&entity_name)?;
         // Each chunk begins a transaction of its own, which holds nothing in a transaction cache.
         let select = (!self.bulk_reads_whole_rows("delete", false)?).then(Vec::new);
@@ -379,7 +459,7 @@ impl EntityFind {
                 let Some(list) = pager.next()? else {
                     return Ok(None);
                 };
-                delete_chunk(&facade, &pager, by_key, &list)?;
+                delete_chunk(&facade, &pager, by_key, &list, retained)?;
                 Ok(Some(i64::try_from(list.len()).unwrap_or(i64::MAX)))
             });
             match chunk {

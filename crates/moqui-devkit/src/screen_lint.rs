@@ -297,6 +297,9 @@ pub struct FileReport {
     /// is, so the page bar, which reads the list's own keys, is never drawn and the rows past the first page cannot be
     /// reached. A failure.
     pub page_keys: Vec<(u32, String)>,
+    /// Declared actions and panels that are not valid ([`moqui_core::screen::ext::problems`]): the load logs each and leaves
+    /// it out, so the item is never shown. A failure.
+    pub ext_items: Vec<(u32, String)>,
     /// Attributes the XSD does not define on their element (`<container condition>`), which the renderers ignore: the
     /// schema.unknown-attribute warning of `moqui check`. A warning, not a failure, as every schema finding is: the XSD
     /// may lag what the framework reads.
@@ -311,6 +314,13 @@ pub struct FileReport {
     /// `//Name...` or an expression reading `sharedLinks`, `appLinks` or `linkBase` ([`scan_plain_screen_links`]). A
     /// plain url is written as it is, so the browser reads `//People/...` as a host. A warning.
     pub plain_screen_links: Vec<(u32, String)>,
+    /// Written form attributes equal to the default under the old answers and the new, as (line,
+    /// `element@attribute="value"`) ([`crate::form_defaults::written_defaults`], Big-Reviews1 4.3). A warning, counted by
+    /// attribute: `moqui lint --report-defaults` lists the sites.
+    pub written_defaults: Vec<(u32, String)>,
+    /// Form-list attributes that contradict each other ([`crate::form_defaults::contradictions`]): `skip-form="true"`
+    /// with a transition, or with `multi="true"`. A warning.
+    pub form_contradictions: Vec<(u32, String)>,
     /// Screen action keys (`shortcut`) that never act: not one character, a key the clients keep, in a form-list row,
     /// or the second of a key in its scope ([`crate::shortcut_lint`]). A warning.
     pub shortcut_findings: Vec<(u32, String)>,
@@ -418,7 +428,12 @@ impl ScreenLintReport {
                     file.path.display()
                 ));
             }
-            for (line, detail) in file.transition_reads.iter().chain(&file.page_keys) {
+            for (line, detail) in file
+                .transition_reads
+                .iter()
+                .chain(&file.page_keys)
+                .chain(&file.ext_items)
+            {
                 out.push(format!("{}:{line} {detail}", file.path.display()));
             }
             for (line, error) in file.generated_errors.iter().chain(&file.template_errors) {
@@ -618,6 +633,31 @@ impl ScreenLintReport {
                     let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
                 }
             }
+            let mut written: BTreeMap<String, usize> = BTreeMap::new();
+            for file in &self.files {
+                for (_, detail) in &file.written_defaults {
+                    *written.entry(detail.clone()).or_default() += 1;
+                }
+            }
+            let total: usize = written.values().sum();
+            let _ = writeln!(
+                out,
+                "\nForm attributes written with their default, before the 4.3 flip and after: {total}, which say nothing \
+                 (warning; moqui lint --report-defaults lists them)"
+            );
+            for (detail, count) in &written {
+                let _ = writeln!(out, "  {detail}: {count}");
+            }
+            let contradictions: usize = self.files.iter().map(|file| file.form_contradictions.len()).sum();
+            let _ = writeln!(
+                out,
+                "\nForm-list attributes that contradict each other: {contradictions} (warning)"
+            );
+            for file in &self.files {
+                for (line, detail) in &file.form_contradictions {
+                    let _ = writeln!(out, "  {}:{line} {detail}", file.path.display());
+                }
+            }
             let keys: usize = self.files.iter().map(|file| file.shortcut_findings.len()).sum();
             let _ = writeln!(out, "\nScreen action keys (shortcut) that never act: {keys} (warning)");
             for file in &self.files {
@@ -694,10 +734,7 @@ pub fn lint_screens(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
 }
 
 fn lint_screens_here(roots: &[PathBuf]) -> Result<ScreenLintReport, Error> {
-    let mut paths = Vec::new();
-    for root in roots {
-        collect(root, false, &mut paths)?;
-    }
+    let mut paths = collect_screen_files(roots)?;
     paths.sort();
     paths.dedup();
     let mut report = ScreenLintReport::default();
@@ -794,7 +831,13 @@ fn scan_screen_text(
     scan_plain_screen_links(&root, &mut file);
     scan_transition_reads(&root, &mut file);
     scan_page_keys(&root, &mut file);
+    file.ext_items = moqui_core::screen::ext::problems(&root)
+        .into_iter()
+        .map(|(line, problem)| (line, format!("{problem}; the screen leaves it out")))
+        .collect();
     scan_form_field_names(&root, &mut file);
+    file.written_defaults = crate::form_defaults::written_defaults(&root);
+    file.form_contradictions = crate::form_defaults::contradictions(&root);
     scan_list_priorities(&root, &mut file);
     crate::shortcut_lint::scan(&root, &mut file.shortcut_findings);
     if root.has_name("screen") {
@@ -837,11 +880,19 @@ const ELEMENT_PROPERTIES: &[&str] = &[
 ];
 
 /// Each field of a form element (a `form-single`, or a `form-list` that is not `skip-form`) named for an
-/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked.
+/// [`ELEMENT_PROPERTIES`] entry. A `skip-form` list renders no `<form>`, so its fields are not checked; whether a list
+/// is one is the renderers' rule ([`moqui_lib::form_defaults::skip_form`]).
 fn scan_form_field_names(node: &MNode, file: &mut FileReport) {
     for child in node.child_iter() {
         let is_form = child.has_name("form-single")
-            || (child.has_name("form-list") && child.attribute("skip-form").as_deref() != Some("true"));
+            || (child.has_name("form-list")
+                && !moqui_lib::form_defaults::skip_form(
+                    child.attribute("skip-form").as_deref(),
+                    child
+                        .attribute("transition")
+                        .is_some_and(|transition| !transition.is_empty()),
+                    moqui_lib::form_defaults::FORM_DEFAULTS_V2,
+                ));
         if is_form {
             for field in child.child_iter().filter(|field| field.has_name("field")) {
                 if let Some(name) = field.attribute("name") {
@@ -1340,11 +1391,7 @@ pub(crate) fn scan_for_tests(root: &MNode, file: &mut FileReport) {
 ///
 /// Returns an error when a directory cannot be read.
 pub fn lint_groovy(roots: &[PathBuf], show_all: bool) -> Result<ScreenLintReport, Error> {
-    let mut paths = Vec::new();
-    let mut groovy = Vec::new();
-    for root in roots {
-        collect_all(root, &mut paths, &mut groovy)?;
-    }
+    let (mut paths, mut groovy) = collect_all(roots)?;
     paths.sort();
     groovy.sort();
     let mut report = ScreenLintReport {
@@ -1376,47 +1423,31 @@ pub fn lint_groovy(roots: &[PathBuf], show_all: bool) -> Result<ScreenLintReport
     Ok(report)
 }
 
-/// Every `.xml` and `.groovy` file under `path`, skipping hidden directories and build output.
-pub(crate) fn collect_all(path: &Path, xml: &mut Vec<PathBuf>, groovy: &mut Vec<PathBuf>) -> Result<(), Error> {
-    if path.is_file() {
-        match path.extension().and_then(|ext| ext.to_str()) {
-            Some("xml") => xml.push(path.to_path_buf()),
-            Some("groovy") => groovy.push(path.to_path_buf()),
-            _ => {}
-        }
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(path).map_err(|err| Error::new(format!("{}: {err}", path.display())))?;
-    for entry in entries {
-        let entry = entry.map_err(|err| Error::new(err.to_string()))?;
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') || name == "build" || name == "target" || name == "node_modules" {
-            continue;
-        }
-        collect_all(&entry.path(), xml, groovy)?;
-    }
-    Ok(())
+/// Every `.xml` file under `roots`, then every `.groovy` one, skipping hidden directories and build output.
+pub(crate) fn collect_all(roots: &[PathBuf]) -> Result<(Vec<PathBuf>, Vec<PathBuf>), Error> {
+    let enters = |name: &str| !name.starts_with('.') && !["build", "target", "node_modules"].contains(&name);
+    let takes = |path: &Path| {
+        let hidden = path
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+        !hidden && (has_extension(path, "xml") || has_extension(path, "groovy"))
+    };
+    let files = crate::walk::project_files(roots, &enters, &takes)?;
+    Ok(files.into_iter().partition(|path| has_extension(path, "xml")))
 }
 
-fn collect(path: &Path, in_screen: bool, out: &mut Vec<PathBuf>) -> Result<(), Error> {
-    if path.is_file() {
-        if path.extension().is_some_and(|ext| ext == "xml") {
-            out.push(path.to_path_buf());
-        }
-        return Ok(());
-    }
-    let entries = std::fs::read_dir(path).map_err(|err| Error::new(format!("{}: {err}", path.display())))?;
-    for entry in entries {
-        let entry = entry.map_err(|err| Error::new(err.to_string()))?;
-        let child = entry.path();
-        let name = entry.file_name().to_string_lossy().to_string();
-        if child.is_dir() {
-            collect(&child, in_screen || SCREEN_DIRS.contains(&name.as_str()), out)?;
-        } else if in_screen || path_in_screen_dirs(path) {
-            collect(&child, true, out)?;
-        }
-    }
-    Ok(())
+/// The XML files under `roots` the screen lint reads: those in their `screen`, `template` and `screen-extend`
+/// directories, and a root that is a file.
+pub(crate) fn collect_screen_files(roots: &[PathBuf]) -> Result<Vec<PathBuf>, Error> {
+    let takes = |path: &Path| {
+        has_extension(path, "xml")
+            && (path.parent().is_some_and(path_in_screen_dirs) || roots.iter().any(|root| root == path))
+    };
+    Ok(crate::walk::project_files(roots, &|_| true, &takes)?)
+}
+
+fn has_extension(path: &Path, extension: &str) -> bool {
+    path.extension().is_some_and(|ext| ext == extension)
 }
 
 /// The directories whose XML files are screens, templates of screen parts, or screen extensions.
